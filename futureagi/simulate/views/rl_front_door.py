@@ -20,12 +20,16 @@ from rest_framework.views import APIView
 
 from simulate.authentication import TrainerApiKeyAuthentication
 from simulate.models import RlSession
+from simulate.serializers.rl_evaluations import (
+    RlEvaluationRequestSerializer,
+    RlEvaluationSerializer,
+)
 from simulate.serializers.rl_runs import (
     RlRunEpisodesSerializer,
     RlRunRequestSerializer,
     RlRunSerializer,
 )
-from simulate.services import rl_runs, rl_sessions
+from simulate.services import rl_evaluations, rl_runs, rl_sessions
 from simulate.services.harness_provider import _usage_limit_response
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.sandbox_relay import request_body
@@ -267,6 +271,71 @@ class RunEpisodesView(_TrainerView):
     def get(self, request, run_id):
         run = rl_runs.run_of(request, run_id)
         return Response({**rl_runs.run_view(run), "episodes": rl_runs.episodes(run)})
+
+
+# --- RL WS-1: score a checkpoint on the test split, blind -----------------------------------
+
+
+def _evaluation_refused(errors: dict) -> Response:
+    """A request naming tasks or a split is refused as one: the whole test split is always
+    scored. Anything else its serializer refuses is answered as a runs request is."""
+    if any(
+        name in errors and errors[name] == ["Unknown field."]
+        for name in ("task_specs", "split")
+    ):
+        refused = HostedHarnessError(
+            "evaluation_tasks_fixed",
+            "An evaluation always scores the whole test split; task_specs and split are"
+            " not fields.",
+        )
+        return Response(refused.as_dict(), status=refused.status_code)
+    return _run_refused(errors)
+
+
+class _EvaluationView(_TrainerView):
+    def handle_exception(self, exc):
+        response = super().handle_exception(exc)
+        if isinstance(exc, HostedHarnessError):
+            # A daily cap names when a place frees up; a target's lifetime cap never frees.
+            for name, value in exc.headers().items():
+                response[name] = value
+            if exc.code == "evaluation_target_cap" and response.has_header(
+                "Retry-After"
+            ):
+                del response["Retry-After"]
+        return response
+
+
+class RlEvaluationsView(_EvaluationView):
+    """Start a blind evaluation of a checkpoint on the environment's whole test split."""
+
+    @validated_request(
+        RlEvaluationRequestSerializer,
+        responses={200: RlEvaluationSerializer, 202: RlEvaluationSerializer},
+        reject_unknown_fields=True,
+        validation_error_response=_evaluation_refused,
+    )
+    def post(self, request):
+        evaluation, created = rl_evaluations.start_evaluation(
+            request,
+            request.validated_data,
+            idempotency_key=request.headers.get("Idempotency-Key", "").strip() or None,
+        )
+        return Response(
+            rl_evaluations.evaluation_view(evaluation), status=202 if created else 200
+        )
+
+
+class RlEvaluationView(_EvaluationView):
+    """An evaluation's counts and range; never a task."""
+
+    @validated_request(responses={200: RlEvaluationSerializer})
+    def get(self, request, evaluation_id):
+        return Response(
+            rl_evaluations.evaluation_view(
+                rl_evaluations.evaluation_of(request, evaluation_id)
+            )
+        )
 
 
 # --- the record of each session -------------------------------------------------------------

@@ -1,0 +1,360 @@
+"""RL WS-1, hosted_agent: a trainer scores a Path B checkpoint on its environment's whole test
+split. One hosted test run plays it; each trial is scored with the train reward rule, and the
+trainer reads back counts only."""
+
+import json
+
+import pytest
+
+from simulate.models import (
+    HarnessLockedVersionMember,
+    HostedHarnessJob,
+    HostedHarnessSecret,
+    RlEvaluation,
+)
+from simulate.services import rl_evaluations, rl_runs
+from simulate.services.hosted_harness import HostedHarnessError, register_attempt
+from simulate.tests.test_rl_front_door import BASE, ENV
+from simulate.tests.test_rl_path_b import _receipt
+from simulate.tests.test_rl_path_b import chat_agent as _chat_agent_fixture
+from simulate.tests.test_rl_path_b import started as _started_fixture
+
+pytestmark = pytest.mark.django_db
+
+chat_agent = _chat_agent_fixture
+started = _started_fixture
+
+KEY = "sk-checkpoint-SENTINEL-77aa"
+POLICY = {"base_url": "https://checkpoint.example.com/v1", "api_key": KEY}
+
+
+@pytest.fixture(autouse=True)
+def evaluations_on(settings):
+    settings.HARNESS_VERSIONING_ENABLED = True
+    settings.RL_TEST_EVALUATION_HOSTED_AGENT = True
+
+
+def _test_tasks(lock):
+    return sorted(
+        HarnessLockedVersionMember.no_workspace_objects.filter(
+            locked_version=lock, split="test"
+        ).values_list("scenario__scenario_key", flat=True)
+    )
+
+
+def _start(client, body=None, **headers):
+    return client.post(
+        f"{BASE}/evaluations",
+        json.dumps(
+            {
+                "env_name": ENV,
+                "checkpoint_id": "ckpt-1",
+                "mode": "hosted_agent",
+                "policy": POLICY,
+                **(body or {}),
+            }
+        ),
+        content_type="application/json",
+        **headers,
+    )
+
+
+def _run_of(response):
+    evaluation = RlEvaluation.no_workspace_objects.get(
+        id=response.json()["evaluation_id"]
+    )
+    return evaluation, evaluation.run
+
+
+# --- start -----------------------------------------------------------------------------------
+
+
+def test_an_evaluation_is_one_test_run_of_the_whole_split(trainer, chat_agent, started):
+    response = _start(trainer, {"trials": 2})
+
+    assert response.status_code == 202, response.content
+    evaluation, run = _run_of(response)
+    assert (run.split, run.locked_version_id) == ("test", chat_agent.id)
+    metadata = run.payload["metadata"]
+    assert sorted(metadata["selected_scenario_keys"]) == _test_tasks(chat_agent)
+    assert metadata["rl_test_eval"] == str(evaluation.id)
+    assert metadata["policy_endpoint"]["base_url"] == POLICY["base_url"]
+    assert evaluation.state == RlEvaluation.State.RUNNING
+    assert evaluation.total == 2 * len(_test_tasks(chat_agent))
+    assert started == [str(run.id)]
+    # The key is a stored secret, never in the run or the answer.
+    assert KEY not in json.dumps(run.payload)
+    assert KEY not in response.content.decode()
+    assert (
+        HostedHarnessSecret.no_workspace_objects.get(
+            name=evaluation.policy_secret
+        ).get_value()
+        == KEY
+    )
+
+
+def test_no_task_appears_in_the_answer(trainer, chat_agent, started):
+    response = _start(trainer)
+
+    text = response.content.decode()
+    for task in _test_tasks(chat_agent):
+        assert task not in text
+    assert set(response.json()) == {
+        "evaluation_id",
+        "env_name",
+        "checkpoint_id",
+        "mode",
+        "split",
+        "state",
+        "stop_reason",
+        "trials_per_task",
+        "test_tasks",
+        "total",
+        "graded",
+        "passed",
+        "failed",
+        "ungraded",
+        "ungraded_by",
+        "pass_rate",
+        "pass_rate_wilson_95",
+        "coverage_too_low",
+        "limited_validation",
+        "test_exposures",
+        "reward_definition",
+        "provenance",
+        "created_at",
+        "ended_at",
+    }
+
+
+@pytest.mark.parametrize(
+    "body, status, code",
+    [
+        ({"task_specs": ["x"]}, 400, "evaluation_tasks_fixed"),
+        ({"split": "train"}, 400, "evaluation_tasks_fixed"),
+        ({"trials": 4}, 400, "trials_invalid"),
+        ({"policy": {**POLICY, "extra": 1}}, 400, "policy_invalid"),
+        ({"policy": {**POLICY, "model": "m"}}, 400, "policy_model_not_used"),
+        ({"agent_prompt": "hi"}, 400, "agent_prompt_not_used"),
+        (
+            {"policy": {**POLICY, "base_url": "http://checkpoint.example.com"}},
+            400,
+            "policy_invalid",
+        ),
+        ({"env_name": "nope"}, 404, "environment_not_found"),
+    ],
+)
+def test_refusals_create_nothing(trainer, chat_agent, started, body, status, code):
+    response = _start(trainer, body)
+
+    assert response.status_code == status, response.content
+    assert response.json()["error"] == code
+    assert not RlEvaluation.no_workspace_objects.exists()
+    assert not HostedHarnessSecret.no_workspace_objects.exists()
+    assert started == []
+
+
+def test_hosted_agent_is_refused_until_switched_on(
+    trainer, chat_agent, started, settings
+):
+    settings.RL_TEST_EVALUATION_HOSTED_AGENT = False
+
+    response = _start(trainer)
+
+    assert (response.status_code, response.json()["error"]) == (
+        422,
+        "evaluation_mode_unavailable",
+    )
+
+
+def test_an_empty_test_split_is_refused(trainer, chat_agent, started):
+    HarnessLockedVersionMember.no_workspace_objects.filter(
+        locked_version=chat_agent, split="test"
+    ).update(split="train")
+
+    response = _start(trainer)
+
+    assert (response.status_code, response.json()["error"]) == (
+        409,
+        "evaluation_no_test_tasks",
+    )
+
+
+def test_a_repeat_returns_the_same_evaluation_until_it_failed(
+    trainer, chat_agent, started
+):
+    first = _start(trainer)
+    again = _start(trainer)
+
+    assert again.status_code == 200
+    assert again.json()["evaluation_id"] == first.json()["evaluation_id"]
+    RlEvaluation.no_workspace_objects.update(state=RlEvaluation.State.FAILED)
+    retried = _start(trainer)
+    assert retried.status_code == 202
+    assert retried.json()["evaluation_id"] != first.json()["evaluation_id"]
+
+
+def test_an_idempotency_key_is_bound_to_its_body(trainer, chat_agent, started):
+    first = _start(trainer, HTTP_IDEMPOTENCY_KEY="k1")
+    same = _start(trainer, HTTP_IDEMPOTENCY_KEY="k1")
+    other = _start(trainer, {"trials": 2}, HTTP_IDEMPOTENCY_KEY="k1")
+
+    assert same.json()["evaluation_id"] == first.json()["evaluation_id"]
+    assert (other.status_code, other.json()["error"]) == (409, "idempotency_key_reused")
+    assert RlEvaluation.no_workspace_objects.count() == 1
+
+
+def test_the_daily_cap_names_when_to_retry(trainer, chat_agent, started, settings):
+    settings.RL_TEST_EVALUATIONS_PER_DAY = 1
+    _start(trainer)
+
+    response = _start(trainer, {"checkpoint_id": "ckpt-2"})
+
+    assert (response.status_code, response.json()["error"]) == (
+        429,
+        "evaluation_daily_cap",
+    )
+    assert int(response["Retry-After"]) > 0
+
+
+def test_the_target_cap_has_no_retry_after(trainer, chat_agent, started, settings):
+    settings.RL_TEST_EVALUATIONS_PER_TARGET = 1
+    _start(trainer)
+
+    response = _start(trainer, {"checkpoint_id": "ckpt-2"})
+
+    assert (response.status_code, response.json()["error"]) == (
+        429,
+        "evaluation_target_cap",
+    )
+    assert not response.has_header("Retry-After")
+
+
+def test_a_failed_launch_frees_its_place_and_deletes_the_key(
+    trainer, chat_agent, started, monkeypatch, settings
+):
+    settings.RL_TEST_EVALUATIONS_PER_DAY = 1
+
+    def refuse(*args, **kwargs):
+        raise HostedHarnessError("split_empty", "nothing to play", status_code=422)
+
+    from simulate.services import hosted_harness
+
+    original = hosted_harness.create_selected_harness_run
+    monkeypatch.setattr(hosted_harness, "create_selected_harness_run", refuse)
+    response = _start(trainer)
+
+    assert (response.status_code, response.json()["error"]) == (422, "split_empty")
+    evaluation = RlEvaluation.no_workspace_objects.get()
+    assert (evaluation.state, evaluation.stop_reason) == ("failed", "launch_failed")
+    assert evaluation.started_at is None
+    assert not HostedHarnessSecret.no_workspace_objects.exists()
+    monkeypatch.setattr(hosted_harness, "create_selected_harness_run", original)
+    assert _start(trainer).status_code == 202
+
+
+# --- scoring ---------------------------------------------------------------------------------
+
+
+def _finish(run, state="completed"):
+    HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(state=state)
+    run.refresh_from_db()
+
+
+def test_each_trial_is_scored_with_the_train_reward_rule(trainer, chat_agent, started):
+    evaluation, run = _run_of(_start(trainer, {"trials": 3}))
+    attempt = register_attempt(run.id, endpoint_base_url="https://p.example").attempt
+    executions = list(run.scenario_executions.order_by("trial_index"))
+    _receipt(run, attempt, executions[0], "passed", policy_calls=2)
+    _receipt(run, attempt, executions[1], "failed", policy_calls=1)
+    _receipt(run, attempt, executions[2], "passed", policy_calls=0)
+    if len(executions) > 3:
+        _receipt(
+            run,
+            attempt,
+            executions[3],
+            "passed",
+            policy_calls=1,
+            reward_definition="other.reward.v9",
+        )
+    _finish(run)
+
+    rl_evaluations.advance_one(evaluation.id)
+
+    body = trainer.get(f"{BASE}/evaluations/{evaluation.id}").json()
+    assert (body["state"], body["graded"], body["passed"], body["failed"]) == (
+        "completed",
+        2,
+        1,
+        1,
+    )
+    assert body["ungraded_by"]["policy_not_called"] == 1
+    if len(executions) > 3:
+        assert body["ungraded_by"]["reward_definition_mismatch"] == 1
+    assert body["ungraded"] == body["total"] - 2
+    # The checkpoint's key is gone once the evaluation ends.
+    assert not HostedHarnessSecret.no_workspace_objects.exists()
+
+
+def test_a_task_the_run_could_not_play_counts_as_unservable(
+    trainer, chat_agent, started
+):
+    evaluation, run = _run_of(_start(trainer))
+    dropped = run.scenario_executions.order_by("source_scenario__scenario_key").first()
+    dropped.delete()
+    _finish(run)
+
+    rl_evaluations.advance_one(evaluation.id)
+
+    body = trainer.get(f"{BASE}/evaluations/{evaluation.id}").json()
+    assert body["ungraded_by"]["task_unservable"] == 1
+    assert body["total"] == len(_test_tasks(chat_agent))
+
+
+def test_a_canceled_run_cancels_the_evaluation_with_its_reason(
+    trainer, chat_agent, started
+):
+    evaluation, run = _run_of(_start(trainer))
+    HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+        state="canceled", cancel_reason="rl_key_revoked"
+    )
+
+    rl_evaluations.advance_one(evaluation.id)
+
+    body = trainer.get(f"{BASE}/evaluations/{evaluation.id}").json()
+    assert (body["state"], body["stop_reason"]) == ("canceled", "key_revoked")
+    assert body["pass_rate"] is None
+    assert body["ungraded_by"]["canceled"] == body["total"]
+
+
+def test_revoking_the_starting_key_stops_the_test_run(trainer, chat_agent, started):
+    evaluation, run = _run_of(_start(trainer))
+    evaluation.api_key.enabled = False
+    evaluation.api_key.save(update_fields=["enabled"])
+
+    stopped = rl_runs.stop_runs()
+
+    assert stopped["rl_key_revoked"] == 1
+    run.refresh_from_db()
+    assert run.cancel_reason == "rl_key_revoked"
+
+
+def test_the_test_run_has_no_episodes_route(trainer, chat_agent, started):
+    _, run = _run_of(_start(trainer))
+
+    response = trainer.get(f"{BASE}/runs/{run.id}/episodes")
+
+    assert response.status_code == 404
+
+
+def test_another_organizations_evaluation_is_not_found(trainer, chat_agent, started):
+    from simulate.tests.test_rl_front_door import _tenant
+
+    evaluation, _ = _run_of(_start(trainer))
+
+    response = _tenant().get(f"{BASE}/evaluations/{evaluation.id}")
+
+    assert (response.status_code, response.json()["error"]) == (
+        404,
+        "evaluation_not_found",
+    )

@@ -80,6 +80,13 @@ SIMULATE_SCHEDULES: list[ScheduleConfig] = [
         description="Expire idle outside-trainer sessions and delete the sandboxes of ended ones",
     ),
     ScheduleConfig(
+        schedule_id="advance-rl-test-evaluations",
+        activity_name="advance_rl_test_evaluations",
+        interval_seconds=30,
+        queue="default",
+        description="Dispatch and finish blind test evaluations of trainers' checkpoints",
+    ),
+    ScheduleConfig(
         schedule_id="sweep-stale-design-readings",
         activity_name="sweep_stale_design_readings",
         interval_seconds=300,

@@ -516,6 +516,17 @@ def _path_b_runs():
     )
 
 
+def _stoppable_runs():
+    """Path B's train runs and the test runs of blind evaluations: both are stopped when the
+    key that started them is revoked or their lock is unlocked."""
+    from django.db.models import Q
+
+    return HostedHarnessJob.no_workspace_objects.filter(
+        Q(split=TaskSplit.TRAIN, payload__metadata__has_key="policy_endpoint")
+        | Q(split=TaskSplit.TEST, payload__metadata__has_key="rl_test_eval")
+    )
+
+
 def stop_runs() -> dict[str, int]:
     """Stop live "train my model" runs whose key was disabled or deleted, or whose environment
     was unlocked: their episodes end cancelled, not scored. The sweep calls this with the
@@ -528,7 +539,7 @@ def stop_runs() -> dict[str, int]:
     )
     from simulate.temporal.client import cancel_hosted_harness_gateway_workflow
 
-    live = _path_b_runs().exclude(state__in=TERMINAL_JOB_STATES)
+    live = _stoppable_runs().exclude(state__in=TERMINAL_JOB_STATES)
     unlocked = list(live.filter(locked_version__unlocked_at__isnull=False))
     unlocked_ids = {run.id for run in unlocked}
     key_ids = {

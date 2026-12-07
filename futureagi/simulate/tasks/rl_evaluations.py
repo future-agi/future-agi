@@ -1,0 +1,31 @@
+"""Background work for blind test evaluations: moving them along, and playing one trial."""
+
+from django.db import close_old_connections
+
+from tfc.temporal.drop_in import temporal_activity
+
+__all__ = ["advance_rl_test_evaluation", "advance_rl_test_evaluations"]
+
+
+# No retry: the 30-second schedule moves every evaluation along again.
+@temporal_activity(time_limit=120, max_retries=0, queue="default")
+def advance_rl_test_evaluation(evaluation_id: str) -> None:
+    from simulate.services.rl_evaluations import advance_one
+
+    close_old_connections()
+    try:
+        advance_one(evaluation_id)
+    finally:
+        close_old_connections()
+
+
+@temporal_activity(time_limit=120, max_retries=0, queue="default")
+def advance_rl_test_evaluations() -> dict[str, int]:
+    """Dispatch the next trials of running evaluations and finish those that are done."""
+    from simulate.services.rl_evaluations import advance_all
+
+    close_old_connections()
+    try:
+        return advance_all()
+    finally:
+        close_old_connections()

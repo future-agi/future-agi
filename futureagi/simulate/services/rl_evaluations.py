@@ -1,0 +1,681 @@
+"""RL WS-1: score a trainer's checkpoint on an environment's test split, blind.
+
+A trainer key starts an evaluation and reads back counts and a range, never a task, transcript,
+judge reason or per-task outcome.
+
+* ``hosted_agent`` (a Path B checkpoint): the organization's own source-built chat agent runs
+  the whole test split as one hosted run, its model calls relayed to the checkpoint, each trial
+  scored with the train reward rule (``rl_runs.reward``).
+* ``policy_only`` (a Path A checkpoint): our worker plays each (test task, trial) as its own RL
+  session, exactly as a Path A trainer plays a train task, calling the checkpoint for each turn.
+
+Guards against a training pipeline optimising on test: always the whole split, one evaluation
+per (target, checkpoint) at a time, a daily and a per-target cap, and the exposure count in
+every result.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import uuid
+from collections import Counter
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import timedelta
+from typing import Any
+
+import structlog
+from django.conf import settings
+from django.db import transaction
+from django.db.models import Q
+from django.utils import timezone
+
+from simulate.models import HostedHarnessJob, HostedHarnessSecret, RlEvaluation
+from simulate.models.harness_versioning import HarnessLockedVersion, TaskSplit
+from simulate.pydantic_schemas.agent_fix import HELD_BACK_VERIFIED_MIN
+from simulate.services import rl_runs, rl_sessions
+from simulate.services.harness_environment import environment_name
+from simulate.services.harness_provider import request_organization
+from simulate.services.harness_versioning.locked_versions import locked_version_splits
+from simulate.services.hosted_harness import HostedHarnessError
+
+logger = structlog.get_logger(__name__)
+
+POLICY_ONLY = RlEvaluation.Mode.POLICY_ONLY
+HOSTED_AGENT = RlEvaluation.Mode.HOSTED_AGENT
+REWARD_DEFINITION = rl_runs.REWARD_DEFINITION
+_LIVE_STATES = (
+    RlEvaluation.State.PENDING,
+    RlEvaluation.State.RUNNING,
+    RlEvaluation.State.COMPLETED,
+)
+_TERMINAL_STATES = (
+    RlEvaluation.State.COMPLETED,
+    RlEvaluation.State.FAILED,
+    RlEvaluation.State.CANCELED,
+)
+# A hosted evaluation whose launch never finished (its process died between the commit and
+# the run's start) is failed after this long, so it stops blocking a retry of its checkpoint.
+_LAUNCH_GRACE = timedelta(minutes=10)
+_RUN_CANCEL_REASONS = {"rl_key_revoked": "key_revoked", "rl_unlocked": "unlocked"}
+
+
+def _refuse(
+    code: str,
+    message: str,
+    status_code: int = 400,
+    *,
+    retryable: bool = False,
+    details: dict[str, Any] | None = None,
+) -> HostedHarnessError:
+    return HostedHarnessError(
+        code, message, status_code=status_code, retryable=retryable, details=details
+    )
+
+
+# --- what is scored --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Target:
+    env_name: str
+    organization: Any
+    workspace: Any
+    lock: HarnessLockedVersion | None
+    target_key: str
+    test_keys: list[str]
+    release: dict[str, Any]
+    environment_release: Any = None
+    suite_release: Any = None
+    # Test keys a built sandbox said it cannot serve: ungraded without a session.
+    unserved: frozenset[str] = field(default_factory=frozenset)
+
+
+def _hosted_target(request, env_name: str | None) -> _Target:
+    lock = rl_runs._authored_lock(request, env_name)
+    environment = lock.environment
+    rl_runs._require_eligible(environment)
+    return _Target(
+        env_name=environment_name(environment),
+        organization=environment.organization,
+        workspace=environment.workspace,
+        lock=lock,
+        target_key=f"lock:{lock.id}",
+        test_keys=sorted(locked_version_splits(lock.id).test_keys),
+        release={
+            "environment": {
+                "name": environment_name(environment),
+                "digest": lock.environment_version.hash,
+            },
+            "suite": {"name": lock.label, "digest": lock.suite_version.hash},
+        },
+    )
+
+
+def _policy_target(request, env_name: str | None) -> _Target:
+    playable = rl_sessions.resolve_playable(request, env_name)
+    lock = playable.lock
+    if lock is not None and not settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY:
+        raise _refuse(
+            "evaluation_mode_unavailable",
+            "policy_only evaluations of your organization's own environments are not"
+            " enabled yet; ready environments from the catalogue can be evaluated.",
+            422,
+        )
+    rl_sessions.require_chat_environment(lock)
+    if lock is not None:
+        organization = lock.environment.organization
+        workspace = lock.environment.workspace
+        target_key = f"lock:{lock.id}"
+    else:
+        organization = request_organization(request)
+        workspace = getattr(getattr(request, "org_api_key", None), "workspace", None)
+        target_key = f"release:{playable.suite_release.id}"
+    return _Target(
+        env_name=playable.public_name,
+        organization=organization,
+        workspace=workspace,
+        lock=lock,
+        target_key=target_key,
+        test_keys=sorted(
+            key for key, split in playable.roster.items() if split == TaskSplit.TEST
+        ),
+        release=dict(playable.release_record),
+        environment_release=playable.environment_release if lock is None else None,
+        suite_release=playable.suite_release if lock is None else None,
+        unserved=frozenset(playable.unserved),
+    )
+
+
+# --- POST /rl/v1/evaluations -----------------------------------------------------------------
+
+
+def _digest(body: Mapping[str, Any]) -> str:
+    """The request as a fingerprint: the same body gives the same digest, and the key is in it
+    only as its own hash."""
+    policy = dict(body.get("policy") or {})
+    if "api_key" in policy:
+        policy["api_key"] = hashlib.sha256(str(policy["api_key"]).encode()).hexdigest()
+    canonical = json.dumps({**body, "policy": policy}, sort_keys=True, default=str)
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def _counted(queryset):
+    """The evaluations that use up a place under the caps: started, or starting now. A launch
+    that failed before it started does not."""
+    return queryset.filter(
+        Q(started_at__isnull=False) | Q(state=RlEvaluation.State.PENDING)
+    )
+
+
+def _require_caps(organization, target_key: str) -> None:
+    now = timezone.now()
+    in_org = _counted(
+        RlEvaluation.no_workspace_objects.filter(organization=organization)
+    )
+    today = list(
+        in_org.filter(created_at__gte=now - timedelta(days=1))
+        .order_by("created_at")
+        .values_list("created_at", flat=True)
+    )
+    daily = int(settings.RL_TEST_EVALUATIONS_PER_DAY)
+    if len(today) >= daily:
+        retry_after = max(1, int((today[0] + timedelta(days=1) - now).total_seconds()))
+        raise _refuse(
+            "evaluation_daily_cap",
+            f"Your organization has started {daily} test evaluations in the last 24 hours;"
+            " start another later.",
+            429,
+            retryable=True,
+            details={"retry_after": retry_after},
+        )
+    per_target = int(settings.RL_TEST_EVALUATIONS_PER_TARGET)
+    if in_org.filter(target_key=target_key).count() >= per_target:
+        raise _refuse(
+            "evaluation_target_cap",
+            f"This environment's test split has been evaluated {per_target} times by your"
+            " organization, the most allowed.",
+            429,
+        )
+
+
+def start_evaluation(
+    request, body: Mapping[str, Any], *, idempotency_key: str | None
+) -> tuple[RlEvaluation, bool]:
+    """Start a blind test evaluation, or return the one this request repeats. ``body`` is the
+    request serializer's validated data. Returns (evaluation, created)."""
+    rl_sessions.require_admissions_open()
+    mode = body["mode"]
+    if mode == HOSTED_AGENT and not settings.RL_TEST_EVALUATION_HOSTED_AGENT:
+        raise _refuse(
+            "evaluation_mode_unavailable",
+            "hosted_agent evaluations are not enabled yet; use policy_only.",
+            422,
+        )
+    policy = body["policy"]
+    base_url, api_key = rl_runs._policy(policy)
+    model = str(policy.get("model") or "").strip()
+    if mode == POLICY_ONLY and not model:
+        raise _refuse(
+            "policy_model_required",
+            "policy.model is required for policy_only: the model name your endpoint serves.",
+        )
+    if mode == HOSTED_AGENT and model:
+        raise _refuse(
+            "policy_model_not_used",
+            "policy.model is not used for hosted_agent: your agent names its own model.",
+        )
+    if mode == HOSTED_AGENT and body.get("agent_prompt"):
+        raise _refuse(
+            "agent_prompt_not_used",
+            "agent_prompt is for policy_only; a hosted agent uses its own prompt.",
+        )
+    env_name = body.get("env_name") or request.headers.get("X-Deployment")
+    if mode == HOSTED_AGENT:
+        target = _hosted_target(request, env_name)
+    else:
+        target = _policy_target(request, env_name)
+    if not target.test_keys:
+        raise _refuse(
+            "evaluation_no_test_tasks",
+            "This environment's lock has no test tasks to evaluate on.",
+            409,
+        )
+    trials = int(body["trials"])
+    limit = int(settings.HARNESS_MAX_EXECUTIONS_PER_RUN)
+    if len(target.test_keys) * trials > limit:
+        raise _refuse(
+            "evaluation_too_large",
+            f"test tasks x trials must not exceed {limit}; ask for fewer trials.",
+        )
+    rl_sessions.require_rl_usage(target.lock, target.organization.id)
+
+    from simulate.services.harness_agent_versions import advisory_xact_lock
+
+    digest = _digest(body)
+    key = getattr(request, "org_api_key", None)
+    with transaction.atomic():
+        # One lock per organization covers idempotency, dedupe and both caps.
+        advisory_xact_lock(f"rl-test-eval-org:{target.organization.id}")
+        evaluations = RlEvaluation.no_workspace_objects.filter(
+            organization=target.organization
+        )
+        if idempotency_key:
+            repeat = evaluations.filter(idempotency_key=idempotency_key).first()
+            if repeat is not None:
+                if repeat.request_digest != digest:
+                    raise _refuse(
+                        "idempotency_key_reused",
+                        "This Idempotency-Key was used for a different request.",
+                        409,
+                    )
+                return repeat, False
+        existing = (
+            evaluations.filter(
+                target_key=target.target_key,
+                checkpoint_id=body["checkpoint_id"],
+                state__in=_LIVE_STATES,
+            )
+            .order_by("-created_at")
+            .first()
+        )
+        if existing is not None:
+            return existing, False
+        _require_caps(target.organization, target.target_key)
+        secret = HostedHarnessSecret.no_workspace_objects.create(
+            organization=target.organization,
+            name=f"{rl_runs._POLICY_SECRET_PREFIX}{uuid.uuid4()}",
+            encrypted_value=api_key,
+        )
+        evaluation = RlEvaluation.no_workspace_objects.create(
+            organization=target.organization,
+            workspace=target.workspace,
+            mode=mode,
+            checkpoint_id=body["checkpoint_id"],
+            env_name=target.env_name,
+            locked_version=target.lock,
+            environment_release=target.environment_release,
+            suite_release=target.suite_release,
+            target_key=target.target_key,
+            api_key=key,
+            policy_base_url=base_url,
+            policy_model=model,
+            policy_secret=secret.name,
+            agent_prompt=str(body.get("agent_prompt") or ""),
+            trials=trials,
+            test_tasks=len(target.test_keys),
+            total=len(target.test_keys) * trials,
+            idempotency_key=idempotency_key or "",
+            request_digest=digest,
+            release=target.release,
+        )
+        if mode == POLICY_ONLY:
+            _begin_policy_only(evaluation, target)
+    if mode == HOSTED_AGENT:
+        _launch_hosted(request, evaluation, target.lock)
+    return evaluation, True
+
+
+def _begin_policy_only(evaluation: RlEvaluation, target: _Target) -> None:
+    """Replaced in the policy_only step; until then the mode is refused before this point."""
+    raise _refuse(
+        "evaluation_mode_unavailable", "policy_only evaluations are not built yet.", 422
+    )
+
+
+# --- hosted_agent ----------------------------------------------------------------------------
+
+
+def _forget_key(evaluation: RlEvaluation) -> None:
+    if evaluation.policy_secret:
+        rl_runs._forget_policy_key(evaluation.organization_id, evaluation.policy_secret)
+        evaluation.policy_secret = ""
+
+
+def _fail_launch(evaluation: RlEvaluation) -> None:
+    _forget_key(evaluation)
+    evaluation.state = RlEvaluation.State.FAILED
+    evaluation.stop_reason = "launch_failed"
+    evaluation.ended_at = timezone.now()
+    evaluation.save(update_fields=["policy_secret", "state", "stop_reason", "ended_at"])
+
+
+def _launch_hosted(
+    request, evaluation: RlEvaluation, lock: HarnessLockedVersion
+) -> None:
+    """Start one hosted run of the lock's whole test split whose agent calls the checkpoint.
+    Any refusal fails the evaluation, deletes its key and reaches the caller as it came."""
+    from simulate.services.hosted_harness import (
+        VersionPicks,
+        create_selected_harness_run,
+        fail_unscheduled_run,
+    )
+    from simulate.temporal.client import start_hosted_harness_gateway_workflow
+
+    run = None
+    try:
+        run, _ = create_selected_harness_run(
+            lock.environment,
+            # Empty with a split: every scenario of the split the run can play.
+            scenario_keys=[],
+            split=TaskSplit.TEST,
+            trials=evaluation.trials,
+            idempotency_key=f"rl-test-eval:{evaluation.id}",
+            picks=VersionPicks(
+                environment_version_id=lock.environment_version_id,
+                suite_version_id=lock.suite_version_id,
+            ),
+            extra_metadata={
+                "policy_endpoint": {
+                    "base_url": evaluation.policy_base_url,
+                    "secret": evaluation.policy_secret,
+                },
+                "rl_api_key_id": rl_runs._key_id(request),
+                "rl_test_eval": str(evaluation.id),
+            },
+            apply_policy=True,
+        )
+        retry = run.payload["retry"]
+        try:
+            start_hosted_harness_gateway_workflow(
+                str(run.id),
+                (
+                    getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
+                    or request.build_absolute_uri("/")
+                ).rstrip("/"),
+                retry["max_infrastructure_attempts"],
+                retry["initial_backoff_seconds"],
+                retry["max_backoff_seconds"],
+            )
+        except Exception as exc:
+            fail_unscheduled_run(run)
+            raise _refuse(
+                "scheduler_unavailable",
+                "The evaluation could not be scheduled; start it again.",
+                503,
+            ) from exc
+    except Exception:
+        _fail_launch(evaluation)
+        raise
+    evaluation.run = run
+    evaluation.state = RlEvaluation.State.RUNNING
+    evaluation.started_at = timezone.now()
+    evaluation.save(update_fields=["run", "state", "started_at"])
+
+
+@dataclass
+class Counts:
+    graded: int = 0
+    passed: int = 0
+    failed: int = 0
+    ungraded_by: Counter = field(default_factory=Counter)
+
+    def add(self, reward: float | None, code: str | None) -> None:
+        if reward is None:
+            self.ungraded_by[code or "not_graded"] += 1
+            return
+        self.graded += 1
+        if reward >= 1.0:
+            self.passed += 1
+        else:
+            self.failed += 1
+
+
+def _hosted_counts(evaluation: RlEvaluation) -> Counts:
+    """Each trial of the evaluation's run, scored with the train reward rule. A task the run
+    could not play counts as ungraded ``task_unservable``, so the total stays the split's."""
+    from simulate.services.hosted_harness import (
+        PLATFORM_FAILURE_DOMAINS,
+        TERMINAL_JOB_STATES,
+    )
+
+    counts = Counts()
+    run = evaluation.run
+    if run is None:
+        return counts
+    live = run.state not in TERMINAL_JOB_STATES
+    played: set[str] = set()
+    for execution in run.scenario_executions.select_related(
+        "source_scenario", "receipt"
+    ):
+        played.add(execution.source_scenario.scenario_key)
+        receipt = getattr(execution, "receipt", None)
+        if receipt is None:
+            if not live:
+                counts.add(
+                    None,
+                    "canceled"
+                    if run.state == HostedHarnessJob.State.CANCELED
+                    else "not_graded",
+                )
+            continue
+        body = receipt.body or {}
+        call = body.get("call") or {}
+        failure = body.get("failure") or {}
+        if live and failure.get("domain") in PLATFORM_FAILURE_DOMAINS:
+            # The platform lost this attempt and the run will play it again.
+            continue
+        value, code = rl_runs.reward(
+            receipt.status, call.get("policy_calls"), call.get("reward_definition")
+        )
+        counts.add(value, code)
+    if played:
+        left_out = max(0, evaluation.test_tasks - len(played)) * evaluation.trials
+        if left_out:
+            counts.ungraded_by["task_unservable"] += left_out
+    return counts
+
+
+def _finalize(
+    evaluation: RlEvaluation, state: str, counts: Counts, stop_reason: str = ""
+) -> None:
+    """Write the final counts and state once, and delete the checkpoint's stored key."""
+    if evaluation.state in _TERMINAL_STATES:
+        return
+    _forget_key(evaluation)
+    evaluation.state = state
+    evaluation.stop_reason = stop_reason
+    evaluation.graded = counts.graded
+    evaluation.passed = counts.passed
+    evaluation.failed = counts.failed
+    evaluation.ungraded_by = dict(counts.ungraded_by)
+    evaluation.ended_at = timezone.now()
+    evaluation.save(
+        update_fields=[
+            "policy_secret",
+            "state",
+            "stop_reason",
+            "graded",
+            "passed",
+            "failed",
+            "ungraded_by",
+            "ended_at",
+        ]
+    )
+
+
+def _advance_hosted(evaluation: RlEvaluation) -> None:
+    from simulate.services.hosted_harness import TERMINAL_JOB_STATES
+
+    if evaluation.state == RlEvaluation.State.PENDING:
+        if (
+            evaluation.run_id is None
+            and evaluation.created_at < timezone.now() - _LAUNCH_GRACE
+        ):
+            _fail_launch(evaluation)
+        return
+    run = evaluation.run
+    if run is None:
+        _finalize(evaluation, RlEvaluation.State.FAILED, Counts(), "run_failed")
+        return
+    if run.state not in TERMINAL_JOB_STATES:
+        return
+    counts = _hosted_counts(evaluation)
+    if run.state == HostedHarnessJob.State.COMPLETED:
+        _finalize(evaluation, RlEvaluation.State.COMPLETED, counts)
+    elif run.state == HostedHarnessJob.State.CANCELED:
+        _finalize(
+            evaluation,
+            RlEvaluation.State.CANCELED,
+            counts,
+            _RUN_CANCEL_REASONS.get(run.cancel_reason or "", "canceled"),
+        )
+    else:
+        _finalize(evaluation, RlEvaluation.State.FAILED, counts, "run_failed")
+
+
+# --- moving evaluations along ----------------------------------------------------------------
+
+
+def advance_one(evaluation_id) -> None:
+    """Move one evaluation along. Rows another advance holds are skipped; the next tick takes
+    them."""
+    with transaction.atomic():
+        evaluation = (
+            RlEvaluation.no_workspace_objects.select_for_update(skip_locked=True)
+            .filter(
+                id=evaluation_id,
+                state__in=(RlEvaluation.State.PENDING, RlEvaluation.State.RUNNING),
+            )
+            .first()
+        )
+        if evaluation is None:
+            return
+        if evaluation.mode == HOSTED_AGENT:
+            _advance_hosted(evaluation)
+        else:
+            _advance_policy_only(evaluation)
+
+
+def _advance_policy_only(evaluation: RlEvaluation) -> None:
+    """Replaced in the policy_only step."""
+
+
+def advance_all(limit: int = 200) -> dict[str, int]:
+    ids = list(
+        RlEvaluation.no_workspace_objects.filter(
+            state__in=(RlEvaluation.State.PENDING, RlEvaluation.State.RUNNING)
+        )
+        .order_by("created_at")
+        .values_list("id", flat=True)[:limit]
+    )
+    for evaluation_id in ids:
+        try:
+            advance_one(evaluation_id)
+        except Exception:
+            logger.exception(
+                "rl_test_evaluation_advance_failed", evaluation_id=str(evaluation_id)
+            )
+    return {"evaluations": len(ids)}
+
+
+# --- GET /rl/v1/evaluations/<id> -------------------------------------------------------------
+
+
+def evaluation_of(request, evaluation_id: str) -> RlEvaluation:
+    """The caller's evaluation; any other, or a malformed id, is a 404 with no task in it."""
+    try:
+        key = uuid.UUID(str(evaluation_id))
+    except ValueError:
+        key = None
+    evaluation = (
+        rl_sessions.rl_scope(
+            request,
+            RlEvaluation.no_workspace_objects.filter(id=key),
+            "locked_version__environment_id",
+        ).first()
+        if key
+        else None
+    )
+    if evaluation is None:
+        raise _refuse("evaluation_not_found", "unknown evaluation", 404)
+    return evaluation
+
+
+def _counts_of(evaluation: RlEvaluation) -> Counts:
+    if evaluation.state in _TERMINAL_STATES:
+        return Counts(
+            graded=evaluation.graded,
+            passed=evaluation.passed,
+            failed=evaluation.failed,
+            ungraded_by=Counter(evaluation.ungraded_by or {}),
+        )
+    if evaluation.mode == HOSTED_AGENT:
+        return _hosted_counts(evaluation)
+    return _policy_only_counts(evaluation)
+
+
+def _policy_only_counts(evaluation: RlEvaluation) -> Counts:
+    """Replaced in the policy_only step."""
+    return Counts()
+
+
+def exposures_of(evaluation: RlEvaluation) -> int:
+    return _counted(
+        RlEvaluation.no_workspace_objects.filter(
+            organization_id=evaluation.organization_id,
+            target_key=evaluation.target_key,
+            created_at__lte=evaluation.created_at,
+        )
+    ).count()
+
+
+def evaluation_view(evaluation: RlEvaluation) -> dict[str, Any]:
+    """What a trainer reads: counts, a rate and a range. Never a task, transcript, judge reason
+    or per-task outcome."""
+    from simulate.services.run_compare import wilson_interval
+
+    counts = _counts_of(evaluation)
+    total = evaluation.total
+    coverage_too_low = counts.graded * 100 < total * int(
+        settings.RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT
+    )
+    rated = (
+        evaluation.state == RlEvaluation.State.COMPLETED
+        and counts.graded > 0
+        and not coverage_too_low
+    )
+    pass_rate = round(counts.passed / counts.graded, 4) if rated else None
+    interval = (
+        [round(end, 4) for end in wilson_interval(counts.passed, counts.graded)]
+        if rated
+        else None
+    )
+    return {
+        "evaluation_id": str(evaluation.id),
+        "env_name": evaluation.env_name,
+        "checkpoint_id": evaluation.checkpoint_id,
+        "mode": evaluation.mode,
+        "split": TaskSplit.TEST,
+        "state": evaluation.state,
+        "stop_reason": evaluation.stop_reason or None,
+        "trials_per_task": evaluation.trials,
+        "test_tasks": evaluation.test_tasks,
+        "total": total,
+        "graded": counts.graded,
+        "passed": counts.passed,
+        "failed": counts.failed,
+        "ungraded": max(0, total - counts.graded),
+        "ungraded_by": dict(sorted(counts.ungraded_by.items())),
+        "pass_rate": pass_rate,
+        "pass_rate_wilson_95": interval,
+        "coverage_too_low": coverage_too_low,
+        "limited_validation": evaluation.test_tasks < HELD_BACK_VERIFIED_MIN,
+        "test_exposures": exposures_of(evaluation),
+        "reward_definition": REWARD_DEFINITION,
+        "provenance": evaluation.release,
+        "created_at": evaluation.created_at.isoformat()
+        if evaluation.created_at
+        else None,
+        "ended_at": evaluation.ended_at.isoformat() if evaluation.ended_at else None,
+    }
+
+
+__all__ = [
+    "advance_all",
+    "advance_one",
+    "evaluation_of",
+    "evaluation_view",
+    "start_evaluation",
+]
