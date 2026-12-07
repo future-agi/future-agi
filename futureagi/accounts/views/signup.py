@@ -64,6 +64,12 @@ from accounts.serializers.contracts import (
     UserIdsRequestSerializer,
 )
 from accounts.serializers.user import UpdateUserSerializer
+from accounts.services.credentials_since_invite import (
+    INVITE_PASSWORD_SET_AT,
+    PASSWORD_RESET_AT,
+    send_password_changed_notice,
+    stamp_config,
+)
 from accounts.services.token_service import issue_tokens
 from accounts.services.two_factor_challenge import (
     clear_account_limits,
@@ -1016,6 +1022,9 @@ def reset_password_confirm(request, uidb64, token):
 
             # Setting a password never reactivates an account an admin deactivated.
             user.password = make_password(new_password)
+            # A completed reset shows the account's owner reads its mail; after
+            # an invite-link password it unlocks the review of what was made.
+            user.config = stamp_config(user.config, PASSWORD_RESET_AT)
             user.save()
 
             # A new password ends every existing session. Refresh credentials
@@ -1047,6 +1056,9 @@ def reset_password_confirm(request, uidb64, token):
         # A sign-in that passed the old password and still waits for its
         # second factor cannot finish now (marked again, after the commit).
         invalidate_challenges(user)
+        # Lists, by name and time, what the account made since an invite-link
+        # password, if anything. Best effort: never fails the reset.
+        send_password_changed_notice(user)
 
         return _gm.success_response(
             {"message": "Password has been reset with the new password."}
@@ -1207,6 +1219,10 @@ def accept_invitation_mail(request, uidb64, token):
 
             user.password = make_password(new_password)
             user.is_active = True
+            # Whoever opened the link chose this password. What the account
+            # makes from here on is offered for review once the address's
+            # owner completes a password reset.
+            user.config = stamp_config(user.config, INVITE_PASSWORD_SET_AT)
             user.save()  # this consumes the token
 
             # Accept the invite — activates OrganizationMembership and

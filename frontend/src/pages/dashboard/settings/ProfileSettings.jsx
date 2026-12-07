@@ -16,6 +16,7 @@ import { LoadingButton } from "@mui/lab";
 import TotpSection from "src/sections/settings/Security/TotpSection";
 import PasskeySection from "src/sections/settings/Security/PasskeySection";
 import RecoveryCodesSection from "src/sections/settings/Security/RecoveryCodesSection";
+import CredentialsSinceInviteSection from "src/sections/settings/Account/CredentialsSinceInviteSection";
 import ContentSkeleton from "src/components/content-skeleton";
 
 const ProfileSettings = () => {
@@ -409,6 +410,8 @@ const ProfileSettings = () => {
             </Box>
           )}
         </Box>
+
+        <CredentialsSinceInviteSection />
 
         <ProfileInfoModal
           open={openProfileInfoModal}

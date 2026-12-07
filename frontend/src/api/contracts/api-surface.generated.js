@@ -5,7 +5,7 @@
 export const API_SURFACE_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1461,
+  endpointCount: 1464,
   groups: {
     accounts: {
       "/accounts/2fa/recovery-codes/": ["get"],
@@ -25,6 +25,9 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/accounts/aws-marketplace/verify-token/": ["post"],
       "/accounts/clients/": ["get"],
       "/accounts/config/": ["get"],
+      "/accounts/credentials-since-invite/": ["get"],
+      "/accounts/credentials-since-invite/revoke-all/": ["post"],
+      "/accounts/credentials-since-invite/revoke/": ["post"],
       "/accounts/delete-users/": ["delete"],
       "/accounts/first-checks/": ["get"],
       "/accounts/gcp-marketplace/signup/": ["post"],
@@ -1915,6 +1918,9 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/accounts/aws-marketplace/verify-token/": ["post"],
   "/accounts/clients/": ["get"],
   "/accounts/config/": ["get"],
+  "/accounts/credentials-since-invite/": ["get"],
+  "/accounts/credentials-since-invite/revoke-all/": ["post"],
+  "/accounts/credentials-since-invite/revoke/": ["post"],
   "/accounts/delete-users/": ["delete"],
   "/accounts/first-checks/": ["get"],
   "/accounts/gcp-marketplace/signup/": ["post"],
