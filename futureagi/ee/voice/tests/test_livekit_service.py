@@ -145,7 +145,34 @@ class TestInitiateInboundCall:
         stored = stored_call.provider_call_data[PROVIDER_KEY]
         assert stored["room_name"] == "call_exec-room"
         assert stored["workflow_id"] == "call-exec-room"
-        stored_call.asave.assert_awaited_once_with(update_fields=["provider_call_data"])
+        stored_call.asave.assert_awaited_once_with(
+            update_fields=["provider_call_data", "service_provider_call_id"]
+        )
+
+    @pytest.mark.unit
+    def test_a_rerun_clears_the_earlier_runs_egress_and_room(
+        self, livekit_service, mock_lkapi, stored_call
+    ):
+        stored_call.provider_call_data = {
+            PROVIDER_KEY: {"egress_id": "EG_old", "room_name": "sip__old"},
+            "analysis_data": {"score": 1},
+        }
+        stored_call.service_provider_call_id = "sip__old"
+
+        with patch.object(livekit_service, "_create_api", return_value=mock_lkapi):
+            livekit_service.initiate_inbound_call(
+                InboundCallInput(
+                    call_id="exec-rerun",
+                    user_phone_number="+15551234567",
+                    system_prompt="Test.",
+                )
+            )
+
+        stored = stored_call.provider_call_data[PROVIDER_KEY]
+        assert "egress_id" not in stored
+        assert stored["room_name"] == "call_exec-rerun"
+        assert stored_call.service_provider_call_id is None
+        assert stored_call.provider_call_data["analysis_data"] == {"score": 1}
 
     @pytest.mark.unit
     def test_success(self, livekit_service, mock_lkapi):
@@ -336,6 +363,41 @@ class TestInitiateOutboundCall:
 
         stored = mock_call.provider_call_data[PROVIDER_KEY]
         assert stored["workflow_id"] == "call-exec-abc-123"
+
+    @pytest.mark.unit
+    def test_a_rerun_clears_the_earlier_runs_egress_and_sip_room(
+        self, livekit_service, mock_lkapi
+    ):
+        mock_call = MagicMock()
+        mock_call.provider_call_data = {
+            PROVIDER_KEY: {"egress_id": "EG_old", "room_name": "sip__old"},
+        }
+        mock_call.service_provider_call_id = "sip__old"
+        mock_call.asave = AsyncMock(return_value=None)
+
+        with (
+            patch.object(livekit_service, "_create_api", return_value=mock_lkapi),
+            patch(
+                "simulate.models.test_execution.CallExecution.objects"
+            ) as mock_objects,
+        ):
+            mock_objects.aget = AsyncMock(return_value=mock_call)
+            livekit_service.initiate_outbound_call(
+                OutboundCallInput(
+                    call_execution_id="exec-rerun",
+                    system_prompt="Test.",
+                    phone_number="+15551234567",
+                    provider_phone_id="phone-1",
+                )
+            )
+
+        stored = mock_call.provider_call_data[PROVIDER_KEY]
+        assert "egress_id" not in stored
+        assert stored["room_name"] == "call_exec-rerun"
+        assert mock_call.service_provider_call_id is None
+        mock_call.asave.assert_awaited_once_with(
+            update_fields=["provider_call_data", "service_provider_call_id"]
+        )
 
     @pytest.mark.unit
     def test_missing_call_execution_returns_failure(self, livekit_service, mock_lkapi):

@@ -972,13 +972,19 @@ Distributed's `backend` read them too.
     keys = ["VOICE_INTERNAL_LEGACY_SECRET"]
     default = "`true`"
     setups = ["S", "D", "H"]
-    text = "`true`: the LiveKit agent worker's call routes (call config, transcripts, call updates and the call-ended signal) still accept `INTERNAL_API_SECRET`. `false`: they accept only per-call credentials, so set it once every agent worker sends them. Phone number resolution is not affected. Read by the API. Only `true`, `false`, `1`, `0`, `yes`, `no`, `on` and `off` are understood; any other value counts as `true` and prints a warning at start."
+    text = "`true`: the LiveKit agent worker's call routes (call config, transcripts, call updates and the call-ended signal) still accept `INTERNAL_API_SECRET`. `false`: they accept only per-call credentials, so set it once every agent worker sends them. Phone number resolution has its own switch, `VOICE_PHONE_RESOLUTION_LEGACY_SECRET`. Read by the API. Only `true`, `false`, `1`, `0`, `yes`, `no`, `on` and `off` are understood; any other value stops the API from starting."
 
     [[part.section.row]]
     keys = ["VOICE_PHONE_RESOLUTION_SECRET"]
     default = "empty: not accepted"
     setups = ["S", "D", "H"]
-    text = "A bearer the LiveKit agent worker can use for phone number resolution instead of `INTERNAL_API_SECRET`. No other route accepts it. Read by the API."
+    text = "A bearer the LiveKit agent worker can use for phone number resolution instead of `INTERNAL_API_SECRET`. No other route accepts it. It must differ from `INTERNAL_API_SECRET`: the same value stops the API from starting. Read by the API."
+
+    [[part.section.row]]
+    keys = ["VOICE_PHONE_RESOLUTION_LEGACY_SECRET"]
+    default = "`true`"
+    setups = ["S", "D", "H"]
+    text = "`true`: phone number resolution still accepts `INTERNAL_API_SECRET`. `false`: it accepts only `VOICE_PHONE_RESOLUTION_SECRET`, so set that on the API and give it to every agent worker first. Read by the API. Only `true`, `false`, `1`, `0`, `yes`, `no`, `on` and `off` are understood; any other value stops the API from starting."
 
     [[part.section.row]]
     keys = ["LIVEKIT_OUTBOUND_TRUNK_ID"]

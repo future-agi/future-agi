@@ -1016,29 +1016,47 @@ INTERNAL_API_SECRET = os.getenv("INTERNAL_API_SECRET", "")
 VOICE_CALL_TOKEN_KEY = os.getenv("VOICE_CALL_TOKEN_KEY", "")
 # Earlier VOICE_CALL_TOKEN_KEY values (comma-separated) that still verify.
 VOICE_CALL_TOKEN_KEY_FALLBACKS = _split_env("VOICE_CALL_TOKEN_KEY_FALLBACKS")
-# Accepted by the LiveKit phone-resolution route only; empty disables it.
-VOICE_PHONE_RESOLUTION_SECRET = os.getenv("VOICE_PHONE_RESOLUTION_SECRET", "")
 
 
-def _legacy_voice_secret_on(raw: str) -> bool:
-    """Explicit off values turn the setting off. Anything unrecognised keeps it
-    on, so workers keep working, and says so on stderr."""
+def _voice_switch(name: str, raw: str) -> bool:
+    """A voice worker switch, on unless switched off. Anything unreadable
+    refuses to start rather than guessing which way a typo was meant."""
+
+    from django.core.exceptions import ImproperlyConfigured
+
     value = raw.strip().lower()
-    if value in ("0", "false", "no", "off"):
+    if value in {"", "1", "true", "yes", "on"}:
+        return True
+    if value in {"0", "false", "no", "off"}:
         return False
-    if value not in ("1", "true", "yes", "on"):
-        import sys as _sys
+    raise ImproperlyConfigured(f"{name} must be true or false")
 
-        _sys.stderr.write(
-            "[WARNING] VOICE_INTERNAL_LEGACY_SECRET is not one of "
-            "true/false/1/0/yes/no/on/off; treating it as on.\n"
+
+def _phone_resolution_secret(narrow: str, shared: str) -> str:
+    """The phone-resolution secret, which must not be the shared secret."""
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    if narrow and narrow == shared:
+        raise ImproperlyConfigured(
+            "VOICE_PHONE_RESOLUTION_SECRET must differ from INTERNAL_API_SECRET"
         )
-    return True
+    return narrow
 
 
-# Whether the LiveKit worker routes still accept INTERNAL_API_SECRET.
-VOICE_INTERNAL_LEGACY_SECRET = _legacy_voice_secret_on(
-    os.getenv("VOICE_INTERNAL_LEGACY_SECRET", "true")
+# Accepted by the LiveKit phone-resolution route only; empty disables it.
+VOICE_PHONE_RESOLUTION_SECRET = _phone_resolution_secret(
+    os.getenv("VOICE_PHONE_RESOLUTION_SECRET", ""), INTERNAL_API_SECRET
+)
+# Whether the LiveKit worker's call routes still accept INTERNAL_API_SECRET.
+VOICE_INTERNAL_LEGACY_SECRET = _voice_switch(
+    "VOICE_INTERNAL_LEGACY_SECRET",
+    os.getenv("VOICE_INTERNAL_LEGACY_SECRET", "true"),
+)
+# Whether LiveKit phone resolution still accepts INTERNAL_API_SECRET.
+VOICE_PHONE_RESOLUTION_LEGACY_SECRET = _voice_switch(
+    "VOICE_PHONE_RESOLUTION_LEGACY_SECRET",
+    os.getenv("VOICE_PHONE_RESOLUTION_LEGACY_SECRET", "true"),
 )
 # Calculate in shadow mode until replay and managed source flows qualify writes.
 ERROR_FEED_ESCALATION_MODE = (

@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from django.core import signing
+from django.core.exceptions import ImproperlyConfigured
 from django.test import RequestFactory, override_settings
 from structlog.testing import capture_logs
 
@@ -402,6 +403,30 @@ def _without_room():
             _stored(livekit=_without_room()),
             id="dispatch-room-set",
         ),
+        pytest.param(
+            {
+                "duration_seconds": 4 * 3600 + 30 * 60,
+                "started_at": "2026-12-07T10:00:00Z",
+                "ended_at": "2026-12-07T10:05:00Z",
+                "completed_at": "2026-12-07T10:05:01Z",
+            },
+            None,
+            id="lifecycle-fields",
+        ),
+        pytest.param(
+            {
+                "provider_call_data": {
+                    "livekit": {
+                        "usage": {
+                            "llm": {"prompt_tokens": 10},
+                            "simulator_metrics": {"llm_ttft": 410.5},
+                        }
+                    }
+                }
+            },
+            None,
+            id="usage",
+        ),
     ],
 )
 def test_a_token_makes_the_writes_the_worker_makes(body, binding):
@@ -414,10 +439,6 @@ def test_a_token_makes_the_writes_the_worker_makes(body, binding):
 @pytest.mark.parametrize(
     ("body", "binding", "egress_room"),
     [
-        pytest.param({"duration_seconds": 5}, None, ROOM_A, id="other-field"),
-        pytest.param(
-            {"started_at": "2026-01-01T00:00:00Z"}, None, ROOM_A, id="started-at"
-        ),
         pytest.param(
             {"provider_call_data": {"analysis_data": {"score": 2}}},
             None,
@@ -485,10 +506,16 @@ def test_a_token_makes_the_writes_the_worker_makes(body, binding):
             id="stored-key-changed",
         ),
         pytest.param(
-            {"provider_call_data": {"livekit": {"usage": {"llm": {}}}}},
+            {"provider_call_data": {"livekit": {"transcript": [{"text": "x"}]}}},
             None,
             ROOM_A,
             id="new-key",
+        ),
+        pytest.param(
+            {"provider_call_data": {"livekit": {"transcript": None}}},
+            None,
+            ROOM_A,
+            id="new-key-as-none",
         ),
         pytest.param(
             {"provider_call_data": {"livekit": {"egress_id": "EG_b"}}},
@@ -526,6 +553,31 @@ def test_a_token_makes_no_other_write(body, binding, egress_room):
     response, repo = _patch_call(body, binding, egress_room)
 
     assert response.status_code == 403
+    repo.update_lifecycle.assert_not_awaited()
+
+
+def _livekit_write(**keys):
+    return {"provider_call_data": {"livekit": keys}}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param({"duration_seconds": 4 * 3600 + 30 * 60 + 1}, id="too-long"),
+        pytest.param(_livekit_write(recording_offset_ms="-120"), id="offset-as-text"),
+        pytest.param(_livekit_write(recording_offset_ms=True), id="offset-as-bool"),
+        pytest.param(
+            _livekit_write(egress_started_at="2026-12-07T10:00:00Z"),
+            id="started-as-text",
+        ),
+        pytest.param(_livekit_write(simulator_metrics=[1]), id="metrics-as-list"),
+        pytest.param(_livekit_write(usage="all"), id="usage-as-text"),
+    ],
+)
+def test_a_token_write_of_the_wrong_type_is_refused_as_invalid(body):
+    response, repo = _patch_call(body)
+
+    assert response.status_code == 400
     repo.update_lifecycle.assert_not_awaited()
 
 
@@ -571,14 +623,21 @@ def test_the_egress_room_is_read_from_livekit(items, error, room):
 @pytest.mark.parametrize(
     ("room", "numbers", "dialled", "own"),
     [
-        (SIP_ROOM_A, ["+15550001111"], {"+15550001111"}, True),
-        (SIP_ROOM_A, ["+15550001111"], {"+15559999999"}, False),
-        (SIP_ROOM_A, [], {"+15550001111"}, False),
-        ("call_other", ["+15550001111"], {"+15550001111"}, False),
-        (None, ["+15550001111"], {"+15550001111"}, False),
+        (SIP_ROOM_A, ["+15550001111"], ["+15550001111"], True),
+        # Stored numbers are read the same way as dialled ones.
+        (SIP_ROOM_A, ["15550001111"], ["+15550001111"], True),
+        (SIP_ROOM_A, ["+15550001111", "+15550002222"], ["+15550002222"], True),
+        (SIP_ROOM_A, ["+15550001111"], ["+15559999999"], False),
+        # Every SIP caller in the room must have dialled the call's number.
+        (SIP_ROOM_A, ["+15550001111"], ["+15550001111", "+15559999999"], False),
+        (SIP_ROOM_A, ["+15550001111"], ["+15550001111", ""], False),
+        (SIP_ROOM_A, ["+15550001111"], [], False),
+        (SIP_ROOM_A, [], ["+15550001111"], False),
+        ("call_other", ["+15550001111"], ["+15550001111"], False),
+        (None, ["+15550001111"], ["+15550001111"], False),
     ],
 )
-def test_a_sip_room_is_the_calls_own_when_its_caller_dialled_the_calls_number(
+def test_a_sip_room_is_the_calls_own_when_its_callers_dialled_the_calls_number(
     room, numbers, dialled, own
 ):
     from simulate.views.livekit_api import _is_own_sip_room
@@ -595,8 +654,11 @@ def test_a_sip_room_is_the_calls_own_when_its_caller_dialled_the_calls_number(
         assert asyncio.run(_is_own_sip_room(uuid.UUID(CALL_A), room)) is own
 
 
-def _participant(**attributes):
-    return MagicMock(attributes=attributes)
+SIP_KIND = "participant-kind-sip"
+
+
+def _participant(kind=SIP_KIND, **attributes):
+    return MagicMock(kind=kind, attributes=attributes)
 
 
 @pytest.mark.parametrize(
@@ -607,11 +669,13 @@ def _participant(**attributes):
                 _participant(**{"sip.trunkPhoneNumber": "+15550001111"}),
                 _participant(**{"sip.callTo": "sip:15550002222@trunk.example"}),
                 _participant(),
+                # Not a SIP participant: the agent, whatever it carries.
+                _participant("agent", **{"sip.callTo": "+15559999999"}),
             ],
             None,
-            {"+15550001111", "+15550002222"},
+            ["+15550001111", "+15550002222", ""],
         ),
-        ([], RuntimeError("unreachable"), set()),
+        ([], RuntimeError("unreachable"), []),
     ],
 )
 def test_the_numbers_dialled_into_a_room_are_read_from_livekit(
@@ -626,6 +690,7 @@ def test_the_numbers_dialled_into_a_room_are_read_from_livekit(
     lkapi.aclose = AsyncMock()
     module = MagicMock()
     module.LiveKitAPI.return_value = lkapi
+    module.ParticipantInfo.Kind.SIP = SIP_KIND
     with (
         override_settings(
             LIVEKIT_URL="wss://livekit.example",
@@ -1104,6 +1169,40 @@ def test_the_phone_resolution_secret_opens_phone_resolution_alone():
     assert PHONE_SECRET not in str(logs)
 
 
+def test_phone_resolution_refuses_the_shared_secret_when_its_setting_is_off():
+    config = {
+        "call_id": CALL_A,
+        "call_metadata": {},
+        "provider_call_data": {},
+        "status": "ongoing",
+    }
+    path = f"/simulate/api/livekit/phone-resolution/{PHONE}/"
+
+    with (
+        override_settings(
+            VOICE_PHONE_RESOLUTION_SECRET=PHONE_SECRET,
+            VOICE_PHONE_RESOLUTION_LEGACY_SECRET=False,
+        ),
+        patch(PHONES) as phones,
+        patch(REPO, _repo()),
+    ):
+        phones.resolve_to_call_config = AsyncMock(return_value=config)
+        refused = _send(
+            PhoneResolutionView,
+            _request("get", path, SECRET),
+            phone_number=PHONE,
+        )
+        accepted = _send(
+            PhoneResolutionView,
+            _request("get", path, PHONE_SECRET),
+            phone_number=PHONE,
+        )
+
+    assert refused.status_code == 401
+    assert accepted.status_code == 200
+    phones.resolve_to_call_config.assert_awaited_once()
+
+
 @pytest.mark.parametrize("legacy_on", [True, False])
 @pytest.mark.parametrize(
     ("view_class", "method", "path", "body", "url_kwargs"), CALL_ROUTES
@@ -1203,27 +1302,47 @@ def test_the_shared_secret_writes_transcripts_without_these_bounds():
 
 
 # ============================================================================
-# The legacy setting
+# The settings
 # ============================================================================
 
+SWITCHES = ["VOICE_INTERNAL_LEGACY_SECRET", "VOICE_PHONE_RESOLUTION_LEGACY_SECRET"]
 
+
+@pytest.mark.parametrize("name", SWITCHES)
 @pytest.mark.parametrize(
-    ("raw", "on", "warned"),
+    ("raw", "on"),
     [
-        ("true", True, False),
-        (" Yes ", True, False),
-        ("on", True, False),
-        ("1", True, False),
-        ("false", False, False),
-        ("OFF", False, False),
-        ("no", False, False),
-        ("0", False, False),
-        ("enabled", True, True),
-        ("", True, True),
+        ("true", True),
+        (" Yes ", True),
+        ("on", True),
+        ("1", True),
+        ("", True),
+        ("false", False),
+        ("OFF", False),
+        ("no", False),
+        ("0", False),
     ],
 )
-def test_the_legacy_setting_reads_explicit_values_only(raw, on, warned, capsys):
-    from tfc.settings.settings import _legacy_voice_secret_on
+def test_a_legacy_switch_reads_true_or_false(name, raw, on):
+    from tfc.settings.settings import _voice_switch
 
-    assert _legacy_voice_secret_on(raw) is on
-    assert ("VOICE_INTERNAL_LEGACY_SECRET" in capsys.readouterr().err) is warned
+    assert _voice_switch(name, raw) is on
+
+
+@pytest.mark.parametrize("name", SWITCHES)
+@pytest.mark.parametrize("raw", ["enabled", "tru", "2"])
+def test_a_legacy_switch_refuses_to_start_on_anything_else(name, raw):
+    from tfc.settings.settings import _voice_switch
+
+    with pytest.raises(ImproperlyConfigured, match=name):
+        _voice_switch(name, raw)
+
+
+def test_the_phone_resolution_secret_must_not_be_the_shared_secret():
+    from tfc.settings.settings import _phone_resolution_secret
+
+    assert _phone_resolution_secret("narrow", "shared") == "narrow"
+    assert _phone_resolution_secret("", "shared") == ""
+    assert _phone_resolution_secret("", "") == ""
+    with pytest.raises(ImproperlyConfigured, match="must differ"):
+        _phone_resolution_secret("shared", "shared")

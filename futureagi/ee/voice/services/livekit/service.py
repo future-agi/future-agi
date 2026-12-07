@@ -166,6 +166,8 @@ class LivekitService(VoiceServiceBlueprint):
             # find it. The stored room is the call's room from dispatch on.
             # The worker signals only the workflow its dispatch metadata names,
             # this same value, so a call stored without one has none to signal.
+            # A rerun reuses the call: an earlier run's egress and provider
+            # call id are cleared so this run's worker records and binds its own.
             from simulate.models.test_execution import CallExecution
 
             workflow_id = (input.metadata or {}).get("workflow_id", "")
@@ -173,10 +175,14 @@ class LivekitService(VoiceServiceBlueprint):
             pd = ce.provider_call_data or {}
             lk = pd.setdefault(PROVIDER_KEY, {})
             lk["room_name"] = room_name
+            lk.pop("egress_id", None)
             if workflow_id:
                 lk["workflow_id"] = workflow_id
             ce.provider_call_data = pd
-            await ce.asave(update_fields=["provider_call_data"])
+            ce.service_provider_call_id = None
+            await ce.asave(
+                update_fields=["provider_call_data", "service_provider_call_id"]
+            )
 
             # Egress (recording) is started by the agent worker, not here.
             # The agent worker starts egress in its entrypoint so recording
@@ -308,7 +314,9 @@ class LivekitService(VoiceServiceBlueprint):
             )
             room = await create_room(lkapi, room_name, metadata=room_metadata)
 
-            # 3. Store workflow_id and outbound flag in DB
+            # 3. Store workflow_id and outbound flag in DB. A rerun reuses the
+            #    call: an earlier run's egress and provider call id (its SIP
+            #    room) are cleared so this run's worker records and binds its own.
             workflow_id = (input.metadata or {}).get("workflow_id", "")
             call_execution = await CallExecution.objects.aget(
                 id=input.call_execution_id
@@ -318,10 +326,14 @@ class LivekitService(VoiceServiceBlueprint):
             lk_meta["outbound_sip"] = True
             lk_meta["backend_url"] = self.config.backend_callback_url
             lk_meta["room_name"] = room_name
+            lk_meta.pop("egress_id", None)
             if workflow_id:
                 lk_meta["workflow_id"] = workflow_id
             call_execution.provider_call_data = provider_data
-            await call_execution.asave(update_fields=["provider_call_data"])
+            call_execution.service_provider_call_id = None
+            await call_execution.asave(
+                update_fields=["provider_call_data", "service_provider_call_id"]
+            )
 
             # 4. Dispatch agent with full config (same as inbound)
             call_token = await _dispatch_call_token(

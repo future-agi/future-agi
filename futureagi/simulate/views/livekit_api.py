@@ -5,8 +5,8 @@ Two authentication modes:
    dispatch or by phone resolution (``Authorization: Bearer vct1.…``), bound
    to one call and its organization; or the shared ``INTERNAL_API_SECRET``,
    which the call routes accept while ``VOICE_INTERNAL_LEGACY_SECRET`` is on.
-   Phone resolution takes ``VOICE_PHONE_RESOLUTION_SECRET`` or the shared
-   secret.
+   Phone resolution takes ``VOICE_PHONE_RESOLUTION_SECRET``, or the shared
+   secret while ``VOICE_PHONE_RESOLUTION_LEGACY_SECRET`` is on.
 2. **Webhook** (LiveKit server → backend): JWT-signed by LiveKit using
    API key/secret, verified via ``livekit.api.WebhookReceiver``.
 """
@@ -223,10 +223,10 @@ class InternalAPIView(AsyncAPIView):
     Accepts a per-call token on routes that opt in through
     ``call_token_scope``, ``VOICE_PHONE_RESOLUTION_SECRET`` on routes that
     opt in through ``accepts_phone_resolution_secret``, and the shared
-    ``INTERNAL_API_SECRET``: while ``VOICE_INTERNAL_LEGACY_SECRET`` is on, or
-    always on routes whose ``legacy_secret_follows_flag`` is False. Skips
-    DRF's default authentication/permission classes — the agent worker is a
-    service, not a user.
+    ``INTERNAL_API_SECRET`` while the setting named by
+    ``legacy_secret_setting`` is on. Skips DRF's default
+    authentication/permission classes — the agent worker is a service, not a
+    user.
     """
 
     authentication_classes = []
@@ -236,7 +236,8 @@ class InternalAPIView(AsyncAPIView):
     # value, None included, refuses call tokens.
     call_token_scope: str | None = None
     accepts_phone_resolution_secret = False
-    legacy_secret_follows_flag = True
+    # The setting that says whether this route still accepts the shared secret.
+    legacy_secret_setting = "VOICE_INTERNAL_LEGACY_SECRET"
     # Per request (DRF builds a view instance per request): the verified
     # token's (call_id, organization_id), and what is stored on that call.
     voice_call: tuple[str, str] | None = None
@@ -271,8 +272,7 @@ class InternalAPIView(AsyncAPIView):
             )
             return
 
-        legacy_on = getattr(settings, "VOICE_INTERNAL_LEGACY_SECRET", True)
-        if self.legacy_secret_follows_flag and not legacy_on:
+        if not getattr(settings, self.legacy_secret_setting, True):
             raise _forbidden("Invalid token")
 
         secret = settings.INTERNAL_API_SECRET
@@ -447,13 +447,13 @@ class PhoneResolutionView(InternalAPIView):
 
     # The worker calls this before it knows which call it serves, so there is
     # no call token to bind. This route takes VOICE_PHONE_RESOLUTION_SECRET,
-    # which no other route accepts, or the shared secret, whatever
-    # VOICE_INTERNAL_LEGACY_SECRET says: that setting governs the call routes
-    # only. A resolved answer carries a call token for that call, which the
-    # worker uses for the call's own routes.
+    # which no other route accepts, or the shared secret while its own
+    # VOICE_PHONE_RESOLUTION_LEGACY_SECRET is on (VOICE_INTERNAL_LEGACY_SECRET
+    # governs the call routes only). A resolved answer carries a call token
+    # for that call, which the worker uses for the call's own routes.
     call_token_scope = None
     accepts_phone_resolution_secret = True
-    legacy_secret_follows_flag = False
+    legacy_secret_setting = "VOICE_PHONE_RESOLUTION_LEGACY_SECRET"
 
     @swagger_auto_schema(
         responses={
@@ -536,18 +536,52 @@ class CallExecutionUpdateView(InternalAPIView):
 
 # What a call token may write: the fields and LiveKit keys the agent worker
 # writes, and nothing else. Other provider_call_data buckets and other LiveKit
-# keys may only repeat their stored value (the worker echoes back what phone
-# resolution returned).
+# keys may only repeat a value already stored (the worker echoes back what
+# phone resolution returned).
 _CALL_TOKEN_FIELDS = frozenset(
-    {"provider_call_data", "ended_reason", "service_provider_call_id"}
+    {
+        "provider_call_data",
+        "ended_reason",
+        "service_provider_call_id",
+        "duration_seconds",
+        "started_at",
+        "ended_at",
+        "completed_at",
+    }
 )
-_CALL_TOKEN_LIVEKIT_KEYS = frozenset(
-    {"recording_offset_ms", "egress_started_at", "simulator_metrics"}
-)
+# The longest call a token covers: its longest call plus the closing buffer.
+_CALL_TOKEN_MAX_DURATION_SECONDS = 4 * 60 * 60 + 30 * 60
+
+
+def _is_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_number(value: object) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def _is_dict(value: object) -> bool:
+    return isinstance(value, dict)
+
+
+# LiveKit keys the worker reports freely, each with the type it sends.
+_CALL_TOKEN_LIVEKIT_KEYS = {
+    "recording_offset_ms": _is_int,
+    "egress_started_at": _is_number,
+    "simulator_metrics": _is_dict,
+    "usage": _is_dict,
+}
 
 
 def _unset(value: object) -> bool:
     return value is None or value == ""
+
+
+def _invalid(detail: str):
+    from rest_framework.exceptions import ValidationError
+
+    return ValidationError(detail)
 
 
 async def _check_call_token_update(
@@ -555,21 +589,30 @@ async def _check_call_token_update(
 ) -> None:
     """Refuse, under a call token, any write the agent worker does not make.
 
-    workflow_id, backend_url and every other stored LiveKit key keep their
-    value. egress_id and service_provider_call_id may each be set once while
-    unset. room_name, once the dispatch room or unset, may become only the
-    dispatch room or the SIP room a caller entered by dialling this call's
-    number (the room LiveKit's SIP dispatch rule made); after that it stays.
+    The lifecycle fields and the free LiveKit keys must have the worker's
+    types (400 otherwise). workflow_id, backend_url and every other stored
+    LiveKit key keep their value, and no other key or bucket may be added.
+    egress_id and service_provider_call_id may each be set once while unset.
+    room_name, once the dispatch room or unset, may become only the dispatch
+    room or the SIP room a caller entered by dialling this call's number (the
+    room LiveKit's SIP dispatch rule made); after that it stays.
     """
     if binding is None or set(fields) - _CALL_TOKEN_FIELDS:
         raise _denied(_CALL_TOKEN_REFUSED)
+    duration = fields.get("duration_seconds")
+    if duration is not None and duration > _CALL_TOKEN_MAX_DURATION_SECONDS:
+        raise _invalid(
+            f"duration_seconds is at most {_CALL_TOKEN_MAX_DURATION_SECONDS}"
+        )
     stored = binding.provider_call_data
     stored_livekit = stored.get(ProviderChoices.LIVEKIT)
     if not isinstance(stored_livekit, dict):
         stored_livekit = {}
     data = fields.get("provider_call_data") or {}
     for bucket, value in data.items():
-        if bucket != ProviderChoices.LIVEKIT and value != stored.get(bucket):
+        if bucket == ProviderChoices.LIVEKIT:
+            continue
+        if bucket not in stored or value != stored[bucket]:
             raise _denied(_CALL_TOKEN_REFUSED)
     livekit = data.get(ProviderChoices.LIVEKIT, {})
     if not isinstance(livekit, dict):
@@ -578,9 +621,14 @@ async def _check_call_token_update(
     dispatch_room = f"call_{call_id}"
     room_name = stored_livekit.get("room_name")
     for key, value in livekit.items():
-        current = stored_livekit.get(key)
-        if key in _CALL_TOKEN_LIVEKIT_KEYS or value == current:
+        has_type = _CALL_TOKEN_LIVEKIT_KEYS.get(key)
+        if has_type is not None:
+            if not has_type(value):
+                raise _invalid(f"provider_call_data.livekit.{key} has the wrong type")
             continue
+        if key in stored_livekit and value == stored_livekit[key]:
+            continue
+        current = stored_livekit.get(key)
         if key == "room_name":
             if not (_unset(current) or current == dispatch_room):
                 raise _denied(_CALL_TOKEN_REFUSED)
@@ -647,23 +695,27 @@ _SIP_ROOM_PREFIX = "sip_"
 
 
 async def _is_own_sip_room(call_id: object, room: object) -> bool:
-    """Whether a room is a SIP room a caller entered by dialling a number this
-    call holds, as LiveKit reports it."""
+    """Whether a room is a SIP room every SIP caller of which dialled a number
+    this call holds, as LiveKit reports it."""
     if not isinstance(room, str) or not room.startswith(_SIP_ROOM_PREFIX):
         return False
-    numbers = await PhoneNumberRepository.numbers_in_use_by(str(call_id))
+    held = await PhoneNumberRepository.numbers_in_use_by(str(call_id))
+    numbers = {_e164(number) for number in held} - {""}
     if not numbers:
         return False
-    return bool(await _sip_numbers_dialled_in(room) & set(numbers))
+    dialled = await _sip_numbers_dialled_in(room)
+    return bool(dialled) and all(number in numbers for number in dialled)
 
 
-async def _sip_numbers_dialled_in(room: str) -> set[str]:
-    """The numbers the SIP participants in a LiveKit room dialled, in E.164;
-    empty when that cannot be read."""
+async def _sip_numbers_dialled_in(room: str) -> list[str]:
+    """The number each SIP participant in a LiveKit room dialled, in E.164
+    ("" when it gave none); empty when the room cannot be read."""
     from tfc.utils.lazy_extras import load_extra
 
     lk_api = load_extra("livekit.api", "voice")
     try:
+        models = load_extra("livekit.protocol.models", "voice")
+        sip_kind = models.ParticipantInfo.Kind.SIP
         lkapi = _livekit_client(lk_api)
         try:
             response = await lkapi.room.list_participants(
@@ -673,14 +725,14 @@ async def _sip_numbers_dialled_in(room: str) -> set[str]:
             await lkapi.aclose()
     except Exception:
         logger.warning("livekit_api_room_lookup_failed", room=room)
-        return set()
-    numbers: set[str] = set()
+        return []
+    numbers: list[str] = []
     for participant in response.participants:
+        if participant.kind != sip_kind:
+            continue
         attributes = participant.attributes
         dialled = attributes.get("sip.trunkPhoneNumber") or ""
-        number = _e164(str(dialled or attributes.get("sip.callTo", "")))
-        if number:
-            numbers.add(number)
+        numbers.append(_e164(str(dialled or attributes.get("sip.callTo", ""))))
     return numbers
 
 
