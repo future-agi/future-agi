@@ -463,3 +463,86 @@ class TestBackfillUsageLogsCommand:
         )
         assert "skipped (composite, no version): 1" in joined
         assert "WARNING: v1 creation failed for 1 templates" in joined
+
+    def test_dry_run_excludes_versionless_composite_from_pending_stamp_count(
+        self, organization, workspace
+    ):
+        from io import StringIO
+
+        from django.core.management import call_command
+
+        from ee.usage.models.usage import APICallLog, APICallStatusChoices
+        from model_hub.models.choices import OwnerChoices, SourceChoices
+        from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
+
+        versionless = EvalTemplate.no_workspace_objects.create(
+            name=f"cmd-dry-novers-{uuid.uuid4().hex[:6]}",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            template_type="composite",
+            config={},
+            criteria="",
+        )
+        EvalTemplateVersion.objects.filter(eval_template=versionless).delete()
+        APICallLog.objects.create(
+            organization=organization,
+            workspace=workspace,
+            status=APICallStatusChoices.SUCCESS.value,
+            cost=0,
+            source=SourceChoices.EVAL_PLAYGROUND.value,
+            source_id=str(versionless.id),
+            config={"output": {"output": 1.0}},
+        )
+
+        out_versionless = StringIO()
+        call_command(
+            "backfill_eval_usage_version",
+            "--dry-run",
+            "--template-id",
+            str(versionless.id),
+            "--database",
+            "default",
+            stdout=out_versionless,
+        )
+        assert "Rows pending version stamp: 0" in out_versionless.getvalue()
+
+        versioned = EvalTemplate.no_workspace_objects.create(
+            name=f"cmd-dry-withvers-{uuid.uuid4().hex[:6]}",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            template_type="composite",
+            config={},
+            criteria="",
+        )
+        EvalTemplateVersion.objects.create_version(
+            eval_template=versioned,
+            config_snapshot={"children": []},
+            criteria="",
+            model="",
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+        APICallLog.objects.create(
+            organization=organization,
+            workspace=workspace,
+            status=APICallStatusChoices.SUCCESS.value,
+            cost=0,
+            source=SourceChoices.EVAL_PLAYGROUND.value,
+            source_id=str(versioned.id),
+            config={"output": {"output": 1.0}},
+        )
+
+        out_versioned = StringIO()
+        call_command(
+            "backfill_eval_usage_version",
+            "--dry-run",
+            "--template-id",
+            str(versioned.id),
+            "--database",
+            "default",
+            stdout=out_versioned,
+        )
+        assert "Rows pending version stamp: 1" in out_versioned.getvalue()

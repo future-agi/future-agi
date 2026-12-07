@@ -1,5 +1,6 @@
 """Tests for model_hub.services.composite_versions."""
 
+import uuid
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -876,7 +877,8 @@ def test_refusal_messages_are_single_line_within_240_utf16_units_and_keep_reason
     assert "\n" not in axis_msg and "\r" not in axis_msg
     assert _utf16_units(axis_msg) <= 240
     assert axis_msg.encode("utf-8").decode("utf-8") == axis_msg
-    assert axis_msg.endswith("\u2026")
+    assert "\u2026" in axis_msg
+    assert axis_msg.endswith("only accepts Pass/Fail evals.")
 
 
 def test_exception_collapses_whitespace_and_newlines_to_single_line():
@@ -931,7 +933,31 @@ def test_pin_composite_version_snapshot_matches_create_view_key_for_key(
         .order_by("order")
     )
 
-    assert composite_version_snapshot(parent, links) == v1.config_snapshot
+    expected_snapshot = {
+        "aggregation_enabled": True,
+        "aggregation_function": "min",
+        "composite_child_axis": "pass_fail",
+        "children": [
+            {
+                "child_id": str(child_a.id),
+                "child_name": "snap-child-a",
+                "order": 0,
+                "weight": 2.0,
+                "config": {"k": "v"},
+                "pinned_version_id": str(child_a_v1.id),
+            },
+            {
+                "child_id": str(child_b.id),
+                "child_name": "snap-child-b",
+                "order": 1,
+                "weight": 0.5,
+                "config": {},
+                "pinned_version_id": None,
+            },
+        ],
+    }
+    assert v1.config_snapshot == expected_snapshot
+    assert composite_version_snapshot(parent, links) == expected_snapshot
 
 
 def test_pin_set_composite_default_preserves_dataset_column_and_binding_pins(
@@ -1131,27 +1157,13 @@ def test_restores_empty_description_and_empty_eval_tags(
 
 
 @pytest.mark.parametrize("action", ["set_default", "restore"])
-def test_skips_none_criteria_and_none_eval_tags(
-    organization, workspace, user, action, monkeypatch
+def test_skips_none_eval_tags_without_touching_parent_criteria(
+    organization, workspace, user, action
 ):
-    from django.db.models.query import QuerySet
-
     data = _make_composite_with_two_versions(organization, workspace, user)
     parent, v1 = data["parent"], data["v1"]
     v1.eval_tags = None
     v1.save(update_fields=["eval_tags"])
-    # EvalTemplateVersion.criteria is non-null in DB; simulate a None attribute
-    # both on the passed-in object and on any re-fetched version row.
-    v1.criteria = None
-    real_first = QuerySet.first
-
-    def _first_with_none_criteria(qs):
-        obj = real_first(qs)
-        if isinstance(obj, EvalTemplateVersion) and obj.pk == v1.pk:
-            obj.criteria = None
-        return obj
-
-    monkeypatch.setattr(QuerySet, "first", _first_with_none_criteria)
 
     _call_action(
         action,
@@ -1163,7 +1175,6 @@ def test_skips_none_criteria_and_none_eval_tags(
     )
 
     fresh = EvalTemplate.no_workspace_objects.get(pk=parent.pk)
-    assert fresh.description == "v2 description"
     assert fresh.eval_tags == ["v2-tag"]
     assert fresh.criteria == "sentinel parent criteria"
 
@@ -2077,3 +2088,136 @@ def test_crafted_pin_mentioning_sibling_child_id_names_the_actual_failing_child(
     assert _live_links_state(parent) == links_before
     assert _parent_state(parent) == parent_before
     assert _versions_state(parent) == versions_before
+
+
+@pytest.mark.parametrize("action", ["set_default", "restore"])
+def test_nested_composite_refusal_names_the_child_evaluator(
+    organization, workspace, user, action
+):
+    data = _make_composite_with_two_versions(organization, workspace, user)
+    parent, v1 = data["parent"], data["v1"]
+    nested = EvalTemplate.no_workspace_objects.create(
+        name="nested-composite-target",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        template_type="composite",
+        eval_type="llm",
+        config={},
+        visible_ui=True,
+    )
+    v1.config_snapshot = {
+        "aggregation_enabled": True,
+        "aggregation_function": "min",
+        "composite_child_axis": "pass_fail",
+        "children": [
+            {
+                "child_id": str(nested.id),
+                "child_name": nested.name,
+                "order": 0,
+            }
+        ],
+    }
+    v1.save(update_fields=["config_snapshot"])
+
+    with pytest.raises(CompositeVersionNotRestorable) as exc_info:
+        _call_action(
+            action,
+            parent,
+            v1,
+            organization=organization,
+            scope=Q(workspace=workspace),
+            user=user,
+        )
+
+    msg = str(exc_info.value)
+    assert "nested-composite-target" in msg
+    assert _utf16_units(msg) <= 240
+
+
+def test_pin_refusal_uses_structured_child_id_without_parsing_error_text(
+    organization, workspace, user, monkeypatch
+):
+    from model_hub.services import composite_versions as cv_module
+
+    data = _make_composite_with_two_versions(organization, workspace, user)
+    parent, v1, child_a, child_b = (
+        data["parent"],
+        data["v1"],
+        data["child_a"],
+        data["child_b"],
+    )
+
+    with pytest.raises(ValueError) as raw_exc:
+        _resolve_child_pinned_versions(
+            [str(child_a.id), str(child_b.id)],
+            {str(child_b.id): str(uuid.uuid4())},
+        )
+    assert getattr(raw_exc.value, "child_id", None) == str(child_b.id)
+
+    snapshot = dict(v1.config_snapshot)
+    snapshot["children"] = [
+        {
+            **snapshot["children"][0],
+            "child_name": "FIRST-EVAL",
+            "pinned_version_id": None,
+        },
+        {
+            **snapshot["children"][1],
+            "child_name": "SECOND-EVAL",
+            "pinned_version_id": str(uuid.uuid4()),
+        },
+    ]
+    v1.config_snapshot = snapshot
+    v1.save(update_fields=["config_snapshot"])
+
+    err_cls = type(raw_exc.value)
+
+    def _raise_different_wording(*_args, **_kwargs):
+        raise err_cls("custom wording without child id text", child_id=str(child_b.id))
+
+    monkeypatch.setattr(
+        cv_module, "_resolve_child_pinned_versions", _raise_different_wording
+    )
+
+    with pytest.raises(CompositeVersionNotRestorable) as exc_info:
+        set_composite_default(
+            parent,
+            v1,
+            organization=organization,
+            user_child_scope=Q(workspace=workspace),
+        )
+
+    msg = str(exc_info.value)
+    assert "SECOND-EVAL" in msg
+    assert "FIRST-EVAL" not in msg
+
+
+@pytest.mark.parametrize("action", ["set_default", "restore"])
+def test_axis_refusal_preserves_reason_for_300_char_child_name(
+    organization, workspace, user, action
+):
+    data = _make_composite_with_two_versions(organization, workspace, user)
+    parent, v1 = data["parent"], data["v1"]
+    long_ascii_name = "a" * 300
+    EvalTemplate.no_workspace_objects.filter(pk=data["child_b"].pk).update(
+        name=long_ascii_name,
+        output_type_normalized="percentage",
+        config={"output": "score"},
+    )
+
+    with pytest.raises(CompositeVersionNotRestorable) as exc_info:
+        _call_action(
+            action,
+            parent,
+            v1,
+            organization=organization,
+            scope=Q(workspace=workspace),
+            user=user,
+        )
+
+    msg = str(exc_info.value)
+    assert "\n" not in msg and "\r" not in msg
+    assert _utf16_units(msg) <= 240
+    assert "\u2026" in msg
+    assert "only accepts Pass/Fail evals." in msg

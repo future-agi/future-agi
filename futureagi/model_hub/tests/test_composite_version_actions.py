@@ -608,6 +608,185 @@ class TestCompositeVersionActions:
             format="json",
         )
         assert null_ws_resp.status_code == 200, null_ws_resp.data
+        null_ws_parent = EvalTemplate.no_workspace_objects.get(id=composite_id)
+        assert null_ws_parent.workspace_id is None
+
+    def test_patch_child_fields_only_uses_constant_query_count_across_child_counts(
+        self, auth_client, organization, workspace, user
+    ):
+        def _non_savepoint_count(ctx) -> int:
+            return len(
+                [
+                    q["sql"]
+                    for q in ctx.captured_queries
+                    if not q["sql"]
+                    .lstrip()
+                    .upper()
+                    .startswith(("SAVEPOINT", "RELEASE SAVEPOINT"))
+                ]
+            )
+
+        def _measure_child_fields_patch(count: int) -> int:
+            pairs = []
+            for idx in range(count):
+                child = EvalTemplate.no_workspace_objects.create(
+                    name=f"wpatch-{count}-child-{idx}-{uuid.uuid4().hex[:6]}",
+                    organization=organization,
+                    workspace=workspace,
+                    owner=OwnerChoices.USER.value,
+                    config={"output": "Pass/Fail"},
+                    output_type_normalized="pass_fail",
+                    eval_tags=["llm"],
+                    visible_ui=True,
+                )
+                ver = EvalTemplateVersion.objects.create_version(
+                    eval_template=child,
+                    prompt_messages=[],
+                    config_snapshot={"output": "Pass/Fail"},
+                    criteria="",
+                    model="turing_large",
+                    user=user,
+                    organization=organization,
+                    workspace=workspace,
+                    output_type_normalized="pass_fail",
+                    make_default=True,
+                )
+                pairs.append((child, ver))
+            created = auth_client.post(
+                CREATE_URL,
+                {
+                    "name": f"wpatch-comp-{count}-{uuid.uuid4().hex[:6]}",
+                    "child_template_ids": [str(c.id) for c, _ in pairs],
+                },
+                format="json",
+            )
+            assert created.status_code == 200, created.data
+            comp_id = created.data["result"]["id"]
+
+            new_weights = {
+                str(c.id): round(0.5 + 0.25 * idx, 2)
+                for idx, (c, _) in enumerate(pairs)
+            }
+            new_pins = {str(c.id): str(v.id) for c, v in pairs}
+            new_configs = {str(c.id): {"idx": idx} for idx, (c, _) in enumerate(pairs)}
+            with CaptureQueriesContext(connection) as ctx:
+                resp = auth_client.patch(
+                    _composite_url(comp_id),
+                    {
+                        "child_weights": new_weights,
+                        "child_pinned_versions": new_pins,
+                        "child_configs": new_configs,
+                    },
+                    format="json",
+                )
+            assert resp.status_code == 200, resp.data
+            saved_rows = list(
+                CompositeEvalChild.objects.filter(
+                    parent_id=comp_id, deleted=False
+                ).values_list("child_id", "weight", "pinned_version_id", "config")
+            )
+            assert {str(cid): w for cid, w, _, _ in saved_rows} == new_weights
+            assert {str(cid): str(vid) for cid, _, vid, _ in saved_rows} == new_pins
+            assert {str(cid): cfg for cid, _, _, cfg in saved_rows} == new_configs
+            return _non_savepoint_count(ctx)
+
+        queries_2 = _measure_child_fields_patch(2)
+        queries_4 = _measure_child_fields_patch(4)
+        assert queries_2 == queries_4
+
+    def test_create_patch_with_children_and_get_use_constant_query_count_across_child_counts(
+        self, auth_client, organization, workspace, user
+    ):
+        def _non_savepoint_count(ctx) -> int:
+            return len(
+                [
+                    q["sql"]
+                    for q in ctx.captured_queries
+                    if not q["sql"]
+                    .lstrip()
+                    .upper()
+                    .startswith(("SAVEPOINT", "RELEASE SAVEPOINT"))
+                ]
+            )
+
+        def _make_pinned_children(prefix: str, count: int):
+            pairs = []
+            for idx in range(count):
+                child = EvalTemplate.no_workspace_objects.create(
+                    name=f"{prefix}-{count}-child-{idx}-{uuid.uuid4().hex[:6]}",
+                    organization=organization,
+                    workspace=workspace,
+                    owner=OwnerChoices.USER.value,
+                    config={"output": "Pass/Fail"},
+                    output_type_normalized="pass_fail",
+                    eval_tags=["llm"],
+                    visible_ui=True,
+                )
+                ver = EvalTemplateVersion.objects.create_version(
+                    eval_template=child,
+                    prompt_messages=[],
+                    config_snapshot={"output": "Pass/Fail"},
+                    criteria="",
+                    model="turing_large",
+                    user=user,
+                    organization=organization,
+                    workspace=workspace,
+                    output_type_normalized="pass_fail",
+                    make_default=True,
+                )
+                pairs.append((child, ver))
+            return pairs
+
+        def _measure_all(count: int) -> tuple[int, int, int]:
+            pairs = _make_pinned_children("scale-a", count)
+            alt_pairs = _make_pinned_children("scale-b", count)
+
+            with CaptureQueriesContext(connection) as create_ctx:
+                created = auth_client.post(
+                    CREATE_URL,
+                    {
+                        "name": f"scale-comp-{count}-{uuid.uuid4().hex[:6]}",
+                        "child_template_ids": [str(c.id) for c, _ in pairs],
+                        "child_pinned_versions": {
+                            str(c.id): str(v.id) for c, v in pairs
+                        },
+                    },
+                    format="json",
+                )
+            assert created.status_code == 200, created.data
+            comp_id = created.data["result"]["id"]
+
+            with CaptureQueriesContext(connection) as patch_ctx:
+                patched = auth_client.patch(
+                    _composite_url(comp_id),
+                    {
+                        "child_template_ids": [str(c.id) for c, _ in alt_pairs],
+                        "child_pinned_versions": {
+                            str(c.id): str(v.id) for c, v in alt_pairs
+                        },
+                    },
+                    format="json",
+                )
+            assert patched.status_code == 200, patched.data
+
+            with CaptureQueriesContext(connection) as get_ctx:
+                fetched = auth_client.get(_composite_url(comp_id))
+            assert fetched.status_code == 200, fetched.data
+            assert len(fetched.data["result"]["children"]) == count
+
+            return (
+                _non_savepoint_count(create_ctx),
+                _non_savepoint_count(patch_ctx),
+                _non_savepoint_count(get_ctx),
+            )
+
+        # Warm middleware/auth lookup before measuring.
+        _measure_all(2)
+        create_2, patch_2, get_2 = _measure_all(2)
+        create_4, patch_4, get_4 = _measure_all(4)
+        assert create_2 == create_4
+        assert patch_2 == patch_4
+        assert get_2 == get_4
 
     def test_patch_returns_404_when_composite_soft_deleted_between_read_and_lock(
         self, auth_client, child_evals, monkeypatch
