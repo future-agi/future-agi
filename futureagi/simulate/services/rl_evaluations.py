@@ -311,17 +311,12 @@ def start_evaluation(
             release=target.release,
         )
         if mode == POLICY_ONLY:
-            _begin_policy_only(evaluation, target)
+            from simulate.services.rl_test_trials import begin
+
+            begin(evaluation, target.test_keys, target.unserved)
     if mode == HOSTED_AGENT:
         _launch_hosted(request, evaluation, target.lock)
     return evaluation, True
-
-
-def _begin_policy_only(evaluation: RlEvaluation, target: _Target) -> None:
-    """Replaced in the policy_only step; until then the mode is refused before this point."""
-    raise _refuse(
-        "evaluation_mode_unavailable", "policy_only evaluations are not built yet.", 422
-    )
 
 
 # --- hosted_agent ----------------------------------------------------------------------------
@@ -545,11 +540,9 @@ def advance_one(evaluation_id) -> None:
         if evaluation.mode == HOSTED_AGENT:
             _advance_hosted(evaluation)
         else:
-            _advance_policy_only(evaluation)
+            from simulate.services.rl_test_trials import advance
 
-
-def _advance_policy_only(evaluation: RlEvaluation) -> None:
-    """Replaced in the policy_only step."""
+            advance(evaluation)
 
 
 def advance_all(limit: int = 200) -> dict[str, int]:
@@ -603,12 +596,9 @@ def _counts_of(evaluation: RlEvaluation) -> Counts:
         )
     if evaluation.mode == HOSTED_AGENT:
         return _hosted_counts(evaluation)
-    return _policy_only_counts(evaluation)
+    from simulate.services.rl_test_trials import counts
 
-
-def _policy_only_counts(evaluation: RlEvaluation) -> Counts:
-    """Replaced in the policy_only step."""
-    return Counts()
+    return counts(evaluation)
 
 
 def exposures_of(evaluation: RlEvaluation) -> int:

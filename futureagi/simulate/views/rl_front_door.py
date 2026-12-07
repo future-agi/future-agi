@@ -426,7 +426,9 @@ class ReadyRlAccessView(_RlAccessScreenView):
         sessions = rl_sessions.rl_scope(
             request,
             RlSession.no_workspace_objects.filter(
-                suite_release=suite, locked_version__isnull=True
+                suite_release=suite,
+                locked_version__isnull=True,
+                test_evaluation__isnull=True,
             ),
             "locked_version__environment_id",
         ).exclude(task="", state__in=(RlSession.State.CLOSED, RlSession.State.EXPIRED))

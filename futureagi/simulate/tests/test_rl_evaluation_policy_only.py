@@ -1,0 +1,470 @@
+"""RL WS-1, policy_only: each (test task, trial) is played server-side as its own RL session,
+the checkpoint called for each turn. The sandbox and the checkpoint are fakes; the relay, the
+record of each call and the reward are the real ones."""
+
+import json
+from datetime import timedelta
+from types import SimpleNamespace
+
+import pytest
+import requests
+from django.utils import timezone
+
+from simulate.models import (
+    HarnessLockedVersionMember,
+    HostedHarnessSecret,
+    RlEvaluation,
+    RlEvaluationTrial,
+    RlSession,
+)
+from simulate.services import rl_evaluations, rl_test_trials
+from simulate.tests.test_rl_front_door import BASE, ENV, FakeSandbox, _Response
+
+pytestmark = pytest.mark.django_db
+
+KEY = "sk-checkpoint-SENTINEL-po11"
+POLICY = {
+    "base_url": "https://checkpoint.example.com/v1",
+    "api_key": KEY,
+    "model": "my-policy",
+}
+
+
+@pytest.fixture(autouse=True)
+def evaluations_on(settings):
+    settings.HARNESS_VERSIONING_ENABLED = True
+    settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = True
+
+
+@pytest.fixture(autouse=True)
+def no_sleep(monkeypatch):
+    monkeypatch.setattr(rl_test_trials.time, "sleep", lambda seconds: None)
+
+
+SANDBOX = {"graded": True}
+
+
+@pytest.fixture(autouse=True)
+def openai_tools(monkeypatch):
+    """The sandbox's tools in OpenAI's format when asked, with ALK's speech tool ``say``; and
+    whether its terminal answer is graded, set per test through ``SANDBOX``."""
+    SANDBOX["graded"] = True
+    handle = FakeSandbox.handle
+
+    def handle_openai(self, method, url, headers, body):
+        self.graded = SANDBOX["graded"]
+        path, _, query = url.removeprefix(self.URL + "/").partition("?")
+        if self.served and path == f"{self.served['environment']}/task_tools":
+            if query == "format=openai":
+                handle(self, method, url, headers, body)
+                return _Response(
+                    200,
+                    {
+                        "tools": [
+                            {
+                                "type": "function",
+                                "function": {
+                                    "name": name,
+                                    "description": "",
+                                    "parameters": parameters,
+                                },
+                            }
+                            for name, parameters in (
+                                ("lookup_order", {"type": "object", "properties": {}}),
+                                (
+                                    "say",
+                                    {
+                                        "type": "object",
+                                        "properties": {"message": {"type": "string"}},
+                                        "required": ["message"],
+                                    },
+                                ),
+                            )
+                        ],
+                        "terminal_tool": {"name": "end_conversation", "arg": None},
+                    },
+                )
+        return handle(self, method, url, headers, body)
+
+    monkeypatch.setattr(FakeSandbox, "handle", handle_openai)
+
+
+@pytest.fixture
+def kicked(monkeypatch):
+    """Workflows the service started, instead of a scheduler: nothing runs on its own."""
+    calls = []
+    monkeypatch.setattr(rl_test_trials, "_kick", calls.append)
+    monkeypatch.setattr(
+        rl_test_trials,
+        "_dispatch",
+        lambda trial_id, claimed_at: calls.append((trial_id, claimed_at)),
+    )
+    return calls
+
+
+class _Checkpoint:
+    """The trainer's endpoint: answers each turn from ``script`` (a message dict, or an
+    exception class to raise), and keeps what it was sent."""
+
+    def __init__(self, script=None, status=200):
+        self.script = list(script or [])
+        self.status = status
+        self.seen = []
+
+    def post(self, url, json=None, headers=None, **kwargs):
+        self.seen.append({"url": url, "body": json, "headers": headers, **kwargs})
+        step = self.script.pop(0) if self.script else {"content": None}
+        if isinstance(step, type) and issubclass(step, Exception):
+            raise step("checkpoint fault")
+        payload = __import__("json").dumps({"choices": [{"message": step}]}).encode()
+        return SimpleNamespace(
+            status_code=self.status,
+            raw=SimpleNamespace(read=lambda size, decode_content=True: payload[:size]),
+            close=lambda: None,
+        )
+
+
+@pytest.fixture
+def checkpoint(monkeypatch):
+    fake = _Checkpoint()
+    monkeypatch.setattr(
+        "agentcc.services.url_safety.build_ssrf_safe_session",
+        lambda message, **kwargs: fake,
+    )
+    return fake
+
+
+def _test_tasks(lock):
+    return sorted(
+        HarnessLockedVersionMember.no_workspace_objects.filter(
+            locked_version=lock, split="test"
+        ).values_list("scenario__scenario_key", flat=True)
+    )
+
+
+def _start(client, body=None):
+    return client.post(
+        f"{BASE}/evaluations",
+        json.dumps(
+            {
+                "env_name": ENV,
+                "checkpoint_id": "ckpt-1",
+                "mode": "policy_only",
+                "policy": POLICY,
+                **(body or {}),
+            }
+        ),
+        content_type="application/json",
+    )
+
+
+def _evaluation(response):
+    assert response.status_code == 202, response.content
+    return RlEvaluation.no_workspace_objects.get(id=response.json()["evaluation_id"])
+
+
+def _claim(evaluation):
+    """Dispatch as ``advance`` does, and return the claimed trials with their claims."""
+    rl_evaluations.advance_one(evaluation.id)
+    return list(
+        RlEvaluationTrial.no_workspace_objects.filter(
+            evaluation=evaluation, state="running"
+        ).order_by("trial_index", "task")
+    )
+
+
+def _play_all(evaluation):
+    """Play every trial to its end, as the workers would, and return the evaluation."""
+    for _ in range(50):
+        claimed = _claim(evaluation)
+        if not claimed:
+            break
+        for trial in claimed:
+            rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+    evaluation.refresh_from_db()
+    return evaluation
+
+
+# --- start -----------------------------------------------------------------------------------
+
+
+def test_one_pending_trial_per_test_task_and_trial(trainer, lock, kicked):
+    evaluation = _evaluation(_start(trainer, {"trials": 2}))
+
+    tasks = _test_tasks(lock)
+    trials = RlEvaluationTrial.no_workspace_objects.filter(evaluation=evaluation)
+    assert sorted((one.task, one.trial_index) for one in trials) == sorted(
+        (task, index) for task in tasks for index in range(2)
+    )
+    assert {one.state for one in trials} == {"pending"}
+    assert evaluation.state == "running" and evaluation.started_at is not None
+    assert evaluation.total == 2 * len(tasks)
+    assert kicked == [str(evaluation.id)]
+
+
+@pytest.mark.parametrize(
+    "body, code",
+    [
+        (
+            {"policy": {k: v for k, v in POLICY.items() if k != "model"}},
+            "policy_model_required",
+        ),
+        ({"task_specs": ["x"]}, "evaluation_tasks_fixed"),
+    ],
+)
+def test_refusals_create_nothing(trainer, lock, kicked, body, code):
+    response = _start(trainer, body)
+
+    assert (response.status_code, response.json()["error"]) == (400, code)
+    assert not RlEvaluation.no_workspace_objects.exists()
+
+
+def test_an_authored_environment_is_refused_until_switched_on(
+    trainer, lock, kicked, settings
+):
+    settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = False
+
+    response = _start(trainer)
+
+    assert (response.status_code, response.json()["error"]) == (
+        422,
+        "evaluation_mode_unavailable",
+    )
+
+
+def test_dispatch_keeps_to_the_parallelism(trainer, lock, kicked, settings):
+    settings.RL_TEST_EVALUATION_PARALLELISM = 2
+    evaluation = _evaluation(_start(trainer))
+
+    claimed = _claim(evaluation)
+    again = _claim(evaluation)
+
+    assert len(claimed) == 2 and len(again) == 2
+    assert len(kicked) == 1 + 2
+
+
+# --- playing a trial -------------------------------------------------------------------------
+
+
+def test_a_trial_is_one_test_session_graded_by_the_terminal_tool(
+    trainer, lock, provider, checkpoint, kicked, settings
+):
+    settings.RL_TEST_EVALUATION_PARALLELISM = 1
+    checkpoint.script = [
+        {
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "c1",
+                    "type": "function",
+                    "function": {"name": "lookup_order", "arguments": "{}"},
+                }
+            ],
+        },
+        {"content": None},
+    ]
+    evaluation = _evaluation(_start(trainer))
+    trial = _claim(evaluation)[0]
+
+    rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+
+    trial.refresh_from_db()
+    assert (trial.state, trial.reward) == ("graded", 1.0)
+    session = RlSession.no_workspace_objects.get(id=trial.session_id)
+    assert session.test_evaluation_id == evaluation.id
+    assert (session.split, session.task) == ("test", trial.task)
+    assert provider.server.created == {"task_spec": trial.task}
+    names = [call["name"] for call in provider.server.calls]
+    assert names == ["lookup_order", "end_conversation"]
+    # Each call is replay-safe: its own deterministic id.
+    assert len({call["task_id"] for call in provider.server.calls}) == 2
+    # The checkpoint was asked with its key and the trainer's model, at chat/completions.
+    first = checkpoint.seen[0]
+    assert first["url"] == "https://checkpoint.example.com/v1/chat/completions"
+    assert first["headers"]["Authorization"] == f"Bearer {KEY}"
+    assert first["body"]["model"] == "my-policy"
+    assert first["allow_redirects"] is False
+    # The tools were asked for in OpenAI's format and passed on as they came.
+    assert "format=openai" in provider.server.seen_queries
+    assert [tool["function"]["name"] for tool in first["body"]["tools"]] == [
+        "lookup_order",
+        "say",
+    ]
+
+
+def test_the_test_session_is_invisible_to_the_trainer(
+    trainer, lock, provider, checkpoint, kicked
+):
+    evaluation = _evaluation(_start(trainer))
+    trial = _claim(evaluation)[0]
+    rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+    trial.refresh_from_db()
+
+    listed = trainer.get(f"{BASE}/sessions")
+    one = trainer.get(f"{BASE}/sessions/{trial.session_id}")
+
+    assert str(trial.session_id) not in listed.content.decode()
+    assert one.status_code == 404
+    for task in _test_tasks(lock):
+        assert task not in listed.content.decode()
+
+
+def test_a_full_evaluation_completes_with_counts_and_a_rate(
+    trainer, lock, provider, checkpoint, kicked
+):
+    evaluation = _play_all(_evaluation(_start(trainer)))
+
+    assert evaluation.state == "completed"
+    body = trainer.get(f"{BASE}/evaluations/{evaluation.id}").json()
+    assert body["graded"] == body["total"] == len(_test_tasks(lock))
+    assert body["pass_rate"] == 1.0
+    assert not HostedHarnessSecret.no_workspace_objects.exists()
+    assert not RlSession.no_workspace_objects.filter(
+        test_evaluation=evaluation, state__in=("open", "starting", "ready")
+    ).exists()
+
+
+def test_an_unreachable_checkpoint_before_the_customer_spoke_is_not_charged(
+    trainer, lock, provider, checkpoint, kicked
+):
+    checkpoint.script = [requests.ConnectionError, requests.ConnectionError]
+    evaluation = _evaluation(_start(trainer))
+    trial = _claim(evaluation)[0]
+
+    rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+
+    trial.refresh_from_db()
+    assert (trial.state, trial.ungraded_code) == ("ungraded", "checkpoint_unreachable")
+    # No terminal call, so no episode charge.
+    assert provider.server.calls == []
+
+
+def test_a_checkpoint_timeout_after_the_customer_spoke_ends_the_episode(
+    trainer, lock, provider, checkpoint, kicked
+):
+    checkpoint.script = [
+        {
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "s1",
+                    "type": "function",
+                    "function": {"name": "say", "arguments": '{"message": "Hello"}'},
+                }
+            ],
+        },
+        requests.Timeout,
+        requests.Timeout,
+    ]
+    evaluation = _evaluation(_start(trainer))
+    trial = _claim(evaluation)[0]
+
+    rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+
+    trial.refresh_from_db()
+    assert (trial.state, trial.ungraded_code) == ("ungraded", "checkpoint_timeout")
+    # The customer spoke, so the episode was ended (and charged once) with its terminal call,
+    # but its reward is not counted.
+    assert [call["name"] for call in provider.server.calls] == [
+        "say",
+        "end_conversation",
+    ]
+    assert trial.reward is None
+
+
+def test_bad_checkpoint_output_is_ungraded(trainer, lock, provider, checkpoint, kicked):
+    checkpoint.script = ["not a message"]
+    evaluation = _evaluation(_start(trainer))
+    trial = _claim(evaluation)[0]
+
+    rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+
+    trial.refresh_from_db()
+    assert (trial.state, trial.ungraded_code) == ("ungraded", "checkpoint_bad_output")
+
+
+def test_an_ungraded_episode_is_not_graded(trainer, lock, provider, checkpoint, kicked):
+    SANDBOX["graded"] = False
+    evaluation = _evaluation(_start(trainer))
+    trial = _claim(evaluation)[0]
+
+    rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+
+    trial.refresh_from_db()
+    assert (trial.state, trial.ungraded_code) == ("ungraded", "not_graded")
+
+
+def test_a_repeat_of_the_same_dispatch_does_nothing(
+    trainer, lock, provider, checkpoint, kicked
+):
+    evaluation = _evaluation(_start(trainer))
+    trial = _claim(evaluation)[0]
+    rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+    calls = len(provider.server.calls)
+
+    rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+
+    assert len(provider.server.calls) == calls
+
+
+# --- stopping --------------------------------------------------------------------------------
+
+
+def test_revoking_the_key_cancels_the_evaluation(trainer, lock, kicked):
+    evaluation = _evaluation(_start(trainer))
+    evaluation.api_key.enabled = False
+    evaluation.api_key.save(update_fields=["enabled"])
+
+    rl_evaluations.advance_one(evaluation.id)
+
+    evaluation.refresh_from_db()
+    assert (evaluation.state, evaluation.stop_reason) == ("canceled", "key_revoked")
+    assert evaluation.ungraded_by == {"canceled": evaluation.total}
+    assert rl_evaluations.evaluation_view(evaluation)["pass_rate"] is None
+
+
+def test_unlocking_cancels_the_evaluation(trainer, lock, kicked):
+    evaluation = _evaluation(_start(trainer))
+    lock.unlocked_at = timezone.now()
+    lock.save(update_fields=["unlocked_at"])
+
+    rl_evaluations.advance_one(evaluation.id)
+
+    evaluation.refresh_from_db()
+    assert (evaluation.state, evaluation.stop_reason) == ("canceled", "unlocked")
+
+
+def test_the_deadline_fails_what_is_left(trainer, lock, kicked):
+    evaluation = _evaluation(_start(trainer))
+    RlEvaluation.no_workspace_objects.filter(id=evaluation.id).update(
+        deadline_at=timezone.now() - timedelta(seconds=1)
+    )
+
+    rl_evaluations.advance_one(evaluation.id)
+
+    evaluation.refresh_from_db()
+    assert (evaluation.state, evaluation.stop_reason) == (
+        "failed",
+        "evaluation_timeout",
+    )
+    assert evaluation.ungraded_by == {"evaluation_timeout": evaluation.total}
+
+
+def test_a_lost_worker_is_retried_once_then_ungraded(trainer, lock, kicked, settings):
+    settings.RL_TEST_EVALUATION_PARALLELISM = 1
+    evaluation = _evaluation(_start(trainer))
+    trial = _claim(evaluation)[0]
+    old = timezone.now() - rl_test_trials.LOST_AFTER - timedelta(seconds=1)
+
+    for expected in ("pending", "ungraded"):
+        RlEvaluationTrial.no_workspace_objects.filter(id=trial.id).update(
+            state="running", claimed_at=old
+        )
+        rl_test_trials._recover_lost(
+            RlEvaluationTrial.no_workspace_objects.select_related("session").get(
+                id=trial.id
+            )
+        )
+        trial.refresh_from_db()
+        assert trial.state == expected
+    assert (trial.attempts, trial.ungraded_code) == (2, "worker_lost")

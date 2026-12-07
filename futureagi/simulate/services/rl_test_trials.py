@@ -1,0 +1,777 @@
+"""RL WS-1, ``policy_only``: play each (test task, trial) of an evaluation as its own RL session.
+
+A server-driven copy of what a Path A trainer does: open a session, ``/create`` the task, read
+the prompt and the tools in OpenAI's format, and call the checkpoint for each turn, relaying
+its tool calls to the session's sandbox and its replies to the customer through the speech
+tool, until the terminal tool returns the graded reward. Every relayed call is recorded on the
+session as a trainer's is (``rl_sessions.record_call``), so moves, reward and the one episode
+charge land exactly as on train. The loop runs here, never in a sandbox, and the checkpoint's
+key never enters one.
+
+* One session per trial (``RlSession`` holds one episode), opened with the evaluation's starting
+  key, so the sweep's key and unlock checks stop it as they stop a trainer's.
+* At most ``RL_TEST_EVALUATION_PARALLELISM`` trials at once; a full organization is waited out.
+* Charging (Rishav D6, 7 Dec): once if a customer turn or judge call ran, never on an infra
+  fault. The terminal call is what charges, so a checkpoint fault after the customer spoke
+  still ends the episode with it; a platform fault never does.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+import uuid
+from datetime import datetime, timedelta
+from typing import Any
+
+import requests
+import structlog
+from django.conf import settings
+from django.db import transaction
+from django.db.models import Q
+from django.utils import timezone
+
+from simulate.models import (
+    HostedHarnessSecret,
+    RlEvaluation,
+    RlEvaluationTrial,
+    RlSession,
+)
+from simulate.services import rl_sessions
+from simulate.services.hosted_harness import HostedHarnessError
+
+logger = structlog.get_logger(__name__)
+
+Trial = RlEvaluationTrial
+# A platform failure gets one more attempt with a new session.
+MAX_ATTEMPTS = 2
+# A trial whose worker has said nothing for this long is lost: the activity's own limit (2100 s)
+# plus a minute.
+LOST_AFTER = timedelta(seconds=2160)
+ADMISSIONS_RETRY = timedelta(seconds=60)
+CHECKPOINT_RETRY_SECONDS = 5
+MAX_CHECKPOINT_BYTES = 1024 * 1024
+# Reasons a session's sweep cancels it for; the evaluation ends CANCELED with the same reason.
+CANCEL_REASONS = frozenset(
+    {"key_revoked", "unlocked", "environment_deleted", "release_removed"}
+)
+_SPEECH_NAME = re.compile(r"^say_*$")
+DEFAULT_PROMPT = (
+    "You are an agent helping a customer. Use the tools to act. {speech_line}"
+    "When the conversation is over, call {terminal}."
+)
+
+
+class _Wait(Exception):
+    """Not now: the trial goes back to pending until ``after``, no attempt spent."""
+
+    def __init__(self, after: timedelta) -> None:
+        super().__init__("wait")
+        self.after = after
+
+
+class _PlatformFault(Exception):
+    """The sandbox or the platform failed, not the checkpoint: another attempt, never a charge."""
+
+
+class _Ungraded(Exception):
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+class _Stop(Exception):
+    """The evaluation stops: its key was revoked, its lock unlocked, its credits ran out."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+class _CheckpointFault(Exception):
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+def _code_for(reason: str) -> str:
+    """The ungraded code a stopped evaluation's unplayed trials get."""
+    return "canceled" if reason in CANCEL_REASONS else reason
+
+
+def _state_for(reason: str) -> str:
+    if reason in CANCEL_REASONS:
+        return RlEvaluation.State.CANCELED
+    return RlEvaluation.State.FAILED
+
+
+# --- starting --------------------------------------------------------------------------------
+
+
+def begin(evaluation: RlEvaluation, test_keys: list[str], unserved) -> None:
+    """Start a policy_only evaluation, in its creating transaction: one pending trial per (test
+    task, trial); a task a built sandbox said it cannot serve is ungraded at once."""
+    now = timezone.now()
+    evaluation.state = RlEvaluation.State.RUNNING
+    evaluation.started_at = now
+    evaluation.deadline_at = now + timedelta(
+        seconds=int(settings.RL_TEST_EVALUATION_MAX_SECONDS)
+    )
+    evaluation.save(update_fields=["state", "started_at", "deadline_at"])
+    Trial.no_workspace_objects.bulk_create(
+        [
+            Trial(
+                evaluation=evaluation,
+                task=task,
+                trial_index=index,
+                **(
+                    {"state": Trial.State.UNGRADED, "ungraded_code": "task_unservable"}
+                    if task in unserved
+                    else {}
+                ),
+            )
+            for task in test_keys
+            for index in range(evaluation.trials)
+        ]
+    )
+    evaluation_id = str(evaluation.id)
+    transaction.on_commit(lambda: _kick(evaluation_id))
+
+
+def _kick(evaluation_id: str) -> None:
+    from simulate.tasks.rl_evaluations import advance_rl_test_evaluation
+
+    try:
+        advance_rl_test_evaluation.apply_async(
+            args=[evaluation_id], task_id=f"rl-test-eval-advance-{evaluation_id}-start"
+        )
+    except Exception:
+        # The 30-second schedule moves it along anyway.
+        logger.exception("rl_test_evaluation_kick_failed", evaluation_id=evaluation_id)
+
+
+# --- stopping --------------------------------------------------------------------------------
+
+
+def stop_reason_of(evaluation: RlEvaluation) -> str | None:
+    """Why the evaluation must stop now, or None: the sweep's own conditions, checked on the
+    evaluation, so one between trials stops too."""
+    from accounts.models.user import OrgApiKey
+    from simulate.models.harness_versioning import HarnessLockedVersion
+
+    if (
+        evaluation.api_key_id is None
+        or not OrgApiKey.no_workspace_objects.filter(
+            id=evaluation.api_key_id, enabled=True, deleted=False
+        ).exists()
+    ):
+        return "key_revoked"
+    if evaluation.locked_version_id is not None:
+        lock = (
+            HarnessLockedVersion.no_workspace_objects.filter(
+                id=evaluation.locked_version_id
+            )
+            .values("unlocked_at", "environment__deleted")
+            .first()
+        )
+        if lock is None or lock["unlocked_at"] is not None:
+            return "unlocked"
+        if lock["environment__deleted"]:
+            return "environment_deleted"
+    elif evaluation.suite_release_id is None:
+        return "release_removed"
+    return None
+
+
+def _begin_stop(evaluation: RlEvaluation, reason: str) -> None:
+    """Mark the evaluation stopping: its unplayed trials are ungraded, and on a cancel its live
+    sessions end. Trials still running finish on their own; ``advance`` then ends it."""
+    evaluation.stop_reason = reason
+    evaluation.save(update_fields=["stop_reason"])
+    evaluation.trials.filter(state=Trial.State.PENDING).update(
+        state=Trial.State.UNGRADED, ungraded_code=_code_for(reason)
+    )
+    if reason in CANCEL_REASONS:
+        rl_sessions.cancel_sessions(
+            evaluation.test_sessions.all(),
+            reason if reason != "release_removed" else "closed",
+        )
+
+
+# --- moving it along -------------------------------------------------------------------------
+
+
+def counts(evaluation: RlEvaluation):
+    from simulate.services.rl_evaluations import Counts
+
+    result = Counts()
+    for state, reward, code in evaluation.trials.filter(
+        state__in=(Trial.State.GRADED, Trial.State.UNGRADED)
+    ).values_list("state", "reward", "ungraded_code"):
+        result.add(reward if state == Trial.State.GRADED else None, code)
+    return result
+
+
+def _adopt(trial: Trial, session: RlSession) -> None:
+    """A finished session's outcome is its trial's, whoever finished it."""
+    if session.reward is not None:
+        trial.state, trial.reward, trial.ungraded_code = (
+            Trial.State.GRADED,
+            session.reward,
+            "",
+        )
+    else:
+        trial.state, trial.ungraded_code = Trial.State.UNGRADED, "not_graded"
+    trial.save(update_fields=["state", "reward", "ungraded_code"])
+
+
+def _recover_lost(trial: Trial) -> None:
+    session = trial.session
+    if session is not None and session.finished_at is not None:
+        _adopt(trial, session)
+        return
+    if session is not None:
+        rl_sessions.cancel_sessions(
+            RlSession.no_workspace_objects.filter(id=session.id), "closed"
+        )
+    trial.attempts += 1
+    trial.session = None
+    if trial.attempts < MAX_ATTEMPTS:
+        trial.state = Trial.State.PENDING
+    else:
+        trial.state, trial.ungraded_code = Trial.State.UNGRADED, "worker_lost"
+    trial.save(update_fields=["attempts", "session", "state", "ungraded_code"])
+
+
+def advance(evaluation: RlEvaluation) -> None:
+    """One step of a running policy_only evaluation, under its row lock: stop it if it must,
+    recover lost workers, dispatch pending trials up to the parallelism, end it once done."""
+    from simulate.services.rl_evaluations import _finalize
+
+    now = timezone.now()
+    if not evaluation.stop_reason:
+        reason = stop_reason_of(evaluation)
+        if reason is None and evaluation.deadline_at and now >= evaluation.deadline_at:
+            reason = "evaluation_timeout"
+        if reason is not None:
+            _begin_stop(evaluation, reason)
+    trials = evaluation.trials
+    for lost in trials.filter(
+        state=Trial.State.RUNNING, claimed_at__lt=now - LOST_AFTER
+    ).select_related("session"):
+        _recover_lost(lost)
+    if evaluation.stop_reason:
+        # A trial a lost worker handed back is not played again once stopping.
+        trials.filter(state=Trial.State.PENDING).update(
+            state=Trial.State.UNGRADED, ungraded_code=_code_for(evaluation.stop_reason)
+        )
+        if not trials.filter(state=Trial.State.RUNNING).exists():
+            _finalize(
+                evaluation,
+                _state_for(evaluation.stop_reason),
+                counts(evaluation),
+                evaluation.stop_reason,
+            )
+        return
+    if settings.RL_ADMISSIONS_OPEN:
+        free = (
+            int(settings.RL_TEST_EVALUATION_PARALLELISM)
+            - trials.filter(state=Trial.State.RUNNING).count()
+        )
+        if free > 0:
+            ready = trials.filter(
+                Q(not_before__isnull=True) | Q(not_before__lte=now),
+                state=Trial.State.PENDING,
+            ).order_by("trial_index", "task")[:free]
+            for trial in ready:
+                trial.state, trial.claimed_at = Trial.State.RUNNING, now
+                trial.save(update_fields=["state", "claimed_at"])
+                trial_id, claimed = str(trial.id), now
+                transaction.on_commit(
+                    lambda trial_id=trial_id, claimed=claimed: _dispatch(
+                        trial_id, claimed
+                    )
+                )
+    if not trials.filter(state__in=(Trial.State.PENDING, Trial.State.RUNNING)).exists():
+        _finalize(evaluation, RlEvaluation.State.COMPLETED, counts(evaluation))
+
+
+def _dispatch(trial_id: str, claimed_at: datetime) -> None:
+    from temporalio.common import WorkflowIDConflictPolicy
+
+    from simulate.tasks.rl_evaluations import play_rl_test_trial
+
+    try:
+        play_rl_test_trial.apply_async(
+            args=[trial_id, claimed_at.isoformat()],
+            task_id=f"rl-test-trial-{trial_id}-{int(claimed_at.timestamp() * 1000)}",
+            id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+        )
+    except Exception:
+        logger.exception("rl_test_trial_dispatch_failed", trial_id=trial_id)
+        Trial.no_workspace_objects.filter(
+            id=trial_id, state=Trial.State.RUNNING, claimed_at=claimed_at
+        ).update(state=Trial.State.PENDING, claimed_at=None)
+
+
+# --- one trial -------------------------------------------------------------------------------
+
+
+def play_trial(trial_id: str, claimed_at: datetime) -> None:
+    """Play one claimed trial. A repeat of the same dispatch finds it no longer claimed by
+    ``claimed_at`` and does nothing."""
+    trial = (
+        Trial.no_workspace_objects.select_related("evaluation", "session")
+        .filter(id=trial_id, state=Trial.State.RUNNING, claimed_at=claimed_at)
+        .first()
+    )
+    if trial is None:
+        return
+    evaluation = trial.evaluation
+    try:
+        reward, code = _play(trial, evaluation)
+        _settle(trial, reward=reward, code=code)
+    except _Wait as wait:
+        trial.state, trial.claimed_at = Trial.State.PENDING, None
+        trial.not_before = timezone.now() + wait.after
+        trial.save(update_fields=["state", "claimed_at", "not_before", "session"])
+    except _Ungraded as ungraded:
+        _close(trial)
+        _settle(trial, reward=None, code=ungraded.code)
+    except _Stop as stop:
+        _close(trial)
+        _settle(trial, reward=None, code=_code_for(stop.reason))
+        _stop(evaluation.id, stop.reason)
+    except Exception as exc:
+        if not isinstance(exc, _PlatformFault):
+            logger.exception("rl_test_trial_failed", trial_id=str(trial.id))
+        _close(trial)
+        evaluation.refresh_from_db(fields=["stop_reason"])
+        if evaluation.stop_reason:
+            _settle(trial, reward=None, code=_code_for(evaluation.stop_reason))
+        else:
+            trial.attempts += 1
+            if trial.attempts < MAX_ATTEMPTS:
+                trial.state, trial.claimed_at, trial.session = (
+                    Trial.State.PENDING,
+                    None,
+                    None,
+                )
+                trial.save(update_fields=["attempts", "state", "claimed_at", "session"])
+            else:
+                _settle(trial, reward=None, code="sandbox_failed")
+    finally:
+        from simulate.services.rl_evaluations import advance_one
+
+        try:
+            advance_one(evaluation.id)
+        except Exception:
+            logger.exception(
+                "rl_test_evaluation_advance_failed", evaluation_id=str(evaluation.id)
+            )
+
+
+def _settle(trial: Trial, *, reward: float | None, code: str | None) -> None:
+    if reward is not None:
+        trial.state, trial.reward, trial.ungraded_code = Trial.State.GRADED, reward, ""
+    else:
+        trial.state, trial.reward, trial.ungraded_code = (
+            Trial.State.UNGRADED,
+            None,
+            code or "not_graded",
+        )
+    trial.save(update_fields=["state", "reward", "ungraded_code", "session"])
+
+
+def _close(trial: Trial) -> None:
+    if trial.session_id is not None:
+        rl_sessions.close_session(trial.session)
+
+
+def _stop(evaluation_id, reason: str) -> None:
+    with transaction.atomic():
+        evaluation = (
+            RlEvaluation.no_workspace_objects.select_for_update()
+            .filter(id=evaluation_id, state=RlEvaluation.State.RUNNING)
+            .first()
+        )
+        if evaluation is not None and not evaluation.stop_reason:
+            _begin_stop(evaluation, reason)
+
+
+def _playable(evaluation: RlEvaluation) -> rl_sessions.Playable:
+    lock = evaluation.locked_version
+    if lock is not None:
+        return rl_sessions.Playable.of(lock)
+    if evaluation.suite_release is None:
+        raise _Stop("release_removed")
+    return rl_sessions.Playable.of_release(evaluation.suite_release)
+
+
+def _touch(session: RlSession) -> RlSession:
+    """Keep the session alive; a session that ended is a stop when the sweep cancelled it for
+    its key or lock, and a platform fault otherwise."""
+    try:
+        rl_sessions.touch_session(session)
+    except HostedHarnessError as exc:
+        session.refresh_from_db()
+        if session.cancel_reason in CANCEL_REASONS:
+            raise _Stop(session.cancel_reason) from exc
+        raise _PlatformFault(exc.code) from exc
+    session.refresh_from_db()
+    return session
+
+
+def _open(trial: Trial, evaluation: RlEvaluation, playable) -> RlSession:
+    """The trial's session: the one kept from a wait for capacity, else a new one."""
+    session = trial.session
+    if (
+        session is not None
+        and session.state == RlSession.State.OPEN
+        and session.expires_at > timezone.now()
+    ):
+        return session
+    try:
+        session = rl_sessions.open_session_for(
+            playable,
+            organization=evaluation.organization,
+            api_key=evaluation.api_key,
+            test_evaluation=evaluation,
+        )
+    except HostedHarnessError as exc:
+        if exc.code == "rl_admissions_closed":
+            raise _Wait(ADMISSIONS_RETRY) from exc
+        if exc.code == "out_of_credits":
+            raise _Stop("out_of_credits") from exc
+        raise
+    trial.session = session
+    trial.save(update_fields=["session"])
+    return session
+
+
+def _boot(session: RlSession) -> RlSession:
+    try:
+        ready = rl_sessions.ensure_booting(session)
+    except HostedHarnessError as exc:
+        if exc.code == "rl_session_limit":
+            raise _Wait(timedelta(seconds=rl_sessions.CAPACITY_RETRY_SECONDS)) from exc
+        if exc.code == "rl_admissions_closed":
+            raise _Wait(ADMISSIONS_RETRY) from exc
+        if exc.code == "out_of_credits":
+            raise _Stop("out_of_credits") from exc
+        raise _PlatformFault(exc.code) from exc
+    while not ready:
+        time.sleep(rl_sessions.STARTING_RETRY_SECONDS)
+        session = _touch(session)
+        ready = session.state == RlSession.State.READY
+    return session
+
+
+def _relay(session, method: str, path: str, body: bytes = b"", query: str = ""):
+    try:
+        status, content, _ = rl_sessions.relay_buffered(
+            session, method, path, body, query=query
+        )
+    except HostedHarnessError as exc:
+        raise _PlatformFault(exc.code) from exc
+    return status, content
+
+
+def _json_of(status: int, content: bytes) -> Any:
+    if not 200 <= status < 300:
+        raise _PlatformFault(f"sandbox_status_{status}")
+    try:
+        return json.loads(content)
+    except ValueError as exc:
+        raise _PlatformFault("sandbox_bad_answer") from exc
+
+
+def _text_of(answer: dict[str, Any] | None) -> str:
+    if answer is None:
+        return json.dumps({"error": "tool_failed"})
+    if not answer.get("ok"):
+        return json.dumps(
+            {"error": answer.get("error"), "reason": answer.get("reason")}
+        )
+    output = answer.get("output") or {}
+    return "\n".join(
+        str(block.get("text") or "") for block in output.get("blocks") or []
+    )
+
+
+def _finished(answer: dict[str, Any] | None) -> bool:
+    return bool(
+        answer and answer.get("ok") and (answer.get("output") or {}).get("finished")
+    )
+
+
+def _content_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(
+            str(part.get("text") or "") for part in content if isinstance(part, dict)
+        )
+    return ""
+
+
+class _Episode:
+    """One episode's relay: each call numbered, recorded on the session, replay-safe."""
+
+    def __init__(self, trial: Trial, session: RlSession, name: str) -> None:
+        self.trial, self.session, self.name, self.calls = trial, session, name, 0
+
+    def call(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any] | None:
+        self.session = _touch(self.session)
+        body = json.dumps(
+            {
+                "name": tool,
+                "input": arguments,
+                # Replaying the same id replays the stored result rather than acting twice.
+                "task_id": str(
+                    uuid.uuid5(self.trial.id, f"{self.trial.attempts}:{self.calls}")
+                ),
+            }
+        ).encode()
+        self.calls += 1
+        status, content = _relay(self.session, "POST", f"{self.name}/call", body)
+        if status != 200:
+            raise _PlatformFault(f"sandbox_status_{status}")
+        rl_sessions.record_call(self.session.id, body, content)
+        return rl_sessions._answer_of(content)
+
+
+def _ask(
+    evaluation: RlEvaluation, key: str, trial: Trial, messages, tools
+) -> dict[str, Any]:
+    """One checkpoint turn: its assistant message, or the fault that ends the trial."""
+    from agentcc.services.url_safety import build_ssrf_safe_session
+
+    http = build_ssrf_safe_session("the checkpoint endpoint is not a public address")
+    last = "checkpoint_unreachable"
+    for attempt in range(2):
+        if attempt:
+            time.sleep(CHECKPOINT_RETRY_SECONDS)
+        try:
+            response = http.post(
+                f"{evaluation.policy_base_url}/chat/completions",
+                json={
+                    "model": evaluation.policy_model,
+                    "messages": messages,
+                    "tools": tools,
+                    "tool_choice": "auto",
+                },
+                headers={
+                    "Authorization": f"Bearer {key}",
+                    "X-FI-Episode-Id": str(trial.id),
+                },
+                timeout=(
+                    10,
+                    int(settings.RL_TEST_EVALUATION_CHECKPOINT_TIMEOUT_SECONDS),
+                ),
+                allow_redirects=False,
+                stream=True,
+            )
+        except requests.ConnectionError:
+            last = "checkpoint_unreachable"
+            continue
+        except requests.Timeout:
+            last = "checkpoint_timeout"
+            continue
+        try:
+            if response.status_code == 429 or response.status_code >= 500:
+                last = "checkpoint_unreachable"
+                continue
+            if response.status_code >= 300:
+                raise _CheckpointFault("checkpoint_refused")
+            try:
+                raw = response.raw.read(MAX_CHECKPOINT_BYTES + 1, decode_content=True)
+            except requests.Timeout as exc:
+                raise _CheckpointFault("checkpoint_timeout") from exc
+            except Exception as exc:  # noqa: BLE001 - a read that broke off
+                if "timed out" in str(exc).lower():
+                    raise _CheckpointFault("checkpoint_timeout") from exc
+                raise _CheckpointFault("checkpoint_unreachable") from exc
+        finally:
+            response.close()
+        if len(raw) > MAX_CHECKPOINT_BYTES:
+            raise _CheckpointFault("checkpoint_bad_output")
+        try:
+            message = json.loads(raw)["choices"][0]["message"]
+        except (ValueError, KeyError, IndexError, TypeError) as exc:
+            raise _CheckpointFault("checkpoint_bad_output") from exc
+        if not isinstance(message, dict):
+            raise _CheckpointFault("checkpoint_bad_output")
+        return message
+    raise _CheckpointFault(last)
+
+
+def _play(trial: Trial, evaluation: RlEvaluation) -> tuple[float | None, str | None]:
+    """Play the trial to its graded reward; raises for anything that is not one."""
+    evaluation.refresh_from_db(fields=["state", "stop_reason", "deadline_at"])
+    if evaluation.state != RlEvaluation.State.RUNNING or evaluation.stop_reason:
+        raise _Ungraded(_code_for(evaluation.stop_reason or "canceled"))
+    if evaluation.deadline_at and timezone.now() >= evaluation.deadline_at:
+        raise _Ungraded("evaluation_timeout")
+    if (reason := stop_reason_of(evaluation)) is not None:
+        raise _Stop(reason)
+    if not settings.RL_ADMISSIONS_OPEN:
+        raise _Wait(ADMISSIONS_RETRY)
+    playable = _playable(evaluation)
+    try:
+        rl_sessions.require_rl_usage(playable.lock, evaluation.organization_id)
+    except HostedHarnessError as exc:
+        if exc.code == "out_of_credits":
+            raise _Stop("out_of_credits") from exc
+        raise
+    secret = HostedHarnessSecret.no_workspace_objects.filter(
+        organization_id=evaluation.organization_id, name=evaluation.policy_secret
+    ).first()
+    if not evaluation.policy_secret or secret is None:
+        raise _PlatformFault("policy_key_missing")
+    key = secret.get_value()
+
+    session = _open(trial, evaluation, playable)
+    try:
+        vetted = rl_sessions.check_create(
+            {"task_spec": trial.task}, playable, test_task=True
+        )
+    except HostedHarnessError as exc:
+        if exc.code == "task_unservable":
+            raise _Ungraded("task_unservable") from exc
+        raise
+    session = _boot(session)
+    status, content = _relay(session, "POST", "create", json.dumps(vetted).encode())
+    if status == 400:
+        # The sandbox refuses a task it cannot serve as a real episode.
+        raise _Ungraded("task_unservable")
+    _json_of(status, content)
+    rl_sessions.record_start(session, vetted, playable, split="test")
+    name = playable.name
+    prompt = _json_of(*_relay(session, "GET", f"{name}/prompt"))
+    listing = _json_of(
+        *_relay(session, "GET", f"{name}/task_tools", query="format=openai")
+    )
+    tools = list(listing.get("tools") or [])
+    terminal = str((listing.get("terminal_tool") or {}).get("name") or "")
+    if not terminal:
+        raise _PlatformFault("no_terminal_tool")
+    speech = next(
+        (
+            tool["function"]["name"]
+            for tool in tools
+            if _SPEECH_NAME.match(str((tool.get("function") or {}).get("name") or ""))
+            and ((tool.get("function") or {}).get("parameters") or {}).get("required")
+            == ["message"]
+        ),
+        None,
+    )
+    blocks = [
+        str(block.get("text") or "")
+        for block in prompt or []
+        if isinstance(block, dict)
+    ]
+    # The task's prompt, then what the customer said on opening: a customer turn has run.
+    customer_spoke = len(blocks) > 1
+    messages: list[dict[str, Any]] = [
+        {
+            "role": "system",
+            "content": evaluation.agent_prompt
+            or DEFAULT_PROMPT.format(
+                speech_line=(
+                    f"Speak to the customer only by calling {speech}. "
+                    if speech
+                    else ""
+                ),
+                terminal=terminal,
+            ),
+        },
+        {"role": "user", "content": "\n\n".join(blocks)},
+    ]
+    episode = _Episode(trial, session, name)
+    began = time.monotonic()
+    finished = False
+    for _turn in range(int(settings.RL_TEST_EVALUATION_MAX_TURNS)):
+        if time.monotonic() - began > int(
+            settings.RL_TEST_EVALUATION_EPISODE_SECONDS
+        ) or (evaluation.deadline_at and timezone.now() >= evaluation.deadline_at):
+            break
+        episode.session = _touch(episode.session)
+        try:
+            message = _ask(evaluation, key, trial, messages, tools)
+        except _CheckpointFault as fault:
+            if customer_spoke:
+                # A customer turn ran, so the episode is charged once (D6); its reward is not
+                # the checkpoint's, so it is not counted.
+                episode.call(terminal, {})
+            raise _Ungraded(fault.code) from fault
+        content = message.get("content")
+        tool_calls = [
+            call for call in message.get("tool_calls") or [] if isinstance(call, dict)
+        ]
+        messages.append(
+            {
+                "role": "assistant",
+                "content": content,
+                **({"tool_calls": tool_calls} if tool_calls else {}),
+            }
+        )
+        if not tool_calls:
+            text = _content_text(content)
+            if not (text.strip() and speech):
+                break
+            answer = episode.call(speech, {"message": text})
+            customer_spoke = True
+            if _finished(answer):
+                finished = True
+                break
+            messages.append({"role": "user", "content": _text_of(answer)})
+            continue
+        for call in tool_calls:
+            function = call.get("function") or {}
+            tool = str(function.get("name") or "")
+            try:
+                arguments = json.loads(function.get("arguments") or "{}")
+            except ValueError:
+                arguments = None
+            if not isinstance(arguments, dict):
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call.get("id"),
+                        "content": json.dumps({"error": "invalid_arguments"}),
+                    }
+                )
+                continue
+            answer = episode.call(tool, arguments)
+            if tool == speech:
+                customer_spoke = True
+            if _finished(answer):
+                finished = True
+                break
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": call.get("id"),
+                    "content": _text_of(answer),
+                }
+            )
+        if finished:
+            break
+    if not finished:
+        # The rollout ended (the model stopped, or a limit was reached): the world grades what
+        # happened, as for a trainer's rollout that ran out of turns.
+        answer = episode.call(terminal, {})
+        if not _finished(answer):
+            raise _PlatformFault("terminal_not_finished")
+    session = episode.session
+    session.refresh_from_db(fields=["finished_at", "reward"])
+    if session.finished_at is None:
+        raise _PlatformFault("episode_not_recorded")
+    return (
+        (session.reward, None) if session.reward is not None else (None, "not_graded")
+    )
+
+
+__all__ = ["advance", "begin", "counts", "play_trial", "stop_reason_of"]

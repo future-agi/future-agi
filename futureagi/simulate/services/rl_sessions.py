@@ -577,10 +577,17 @@ def require_train_task(roster: Mapping[str, str], task_spec: object) -> None:
         raise _refuse("unknown_task", "Unknown task.", 400)
 
 
-def check_create(body: Mapping[str, object], playable: Playable) -> dict[str, object]:
+def check_create(
+    body: Mapping[str, object], playable: Playable, *, test_task: bool = False
+) -> dict[str, object]:
     """Refuse a `/create` that names another environment or reaches a test task, by
     either form. Fails closed: a handle not in the train roster never reaches the sandbox.
-    Returns the body to relay: the protocol's fields only, as vetted here."""
+    Returns the body to relay: the protocol's fields only, as vetted here.
+
+    ``test_task`` is for a blind test evaluation's own session only (``rl_evaluations``), and
+    no view passes it: the body must name one test handle, by handle, and nothing else."""
+    if test_task:
+        return _check_test_create(body, playable)
     named = body.get("env_name")
     if named not in (None, "") and named != playable.public_name:
         raise _refuse(
@@ -620,6 +627,24 @@ def check_create(body: Mapping[str, object], playable: Playable) -> dict[str, ob
     return vetted
 
 
+def _check_test_create(
+    body: Mapping[str, object], playable: Playable
+) -> dict[str, object]:
+    """A test evaluation's `/create`: one test handle, never a split or an index."""
+    if body.get("split") is not None or body.get("index") is not None:
+        raise _refuse("invalid_split", "Invalid split", 400)
+    task_spec = body.get("task_spec")
+    if task_spec is None or playable.roster.get(str(task_spec)) != TaskSplit.TEST:
+        raise _refuse("unknown_task", "Unknown task.", 400)
+    if (why := playable.unserved.get(str(task_spec))) is not None:
+        raise _refuse(
+            "task_unservable",
+            f"The task {task_spec!r} cannot be served by this environment's sandbox: {why}",
+            409,
+        )
+    return {"task_spec": task_spec}
+
+
 # --- sessions ----------------------------------------------------------------------------
 
 
@@ -637,19 +662,36 @@ def require_admissions_open() -> None:
 def open_session(request, playable: Playable) -> RlSession:
     """A session holds no sandbox until its first episode. An organization out of credits is
     refused here, before anything is made for it."""
+    return open_session_for(
+        playable,
+        organization=request_organization(request),
+        api_key=getattr(request, "org_api_key", None),
+    )
+
+
+def open_session_for(
+    playable: Playable,
+    *,
+    organization,
+    api_key,
+    test_evaluation=None,
+) -> RlSession:
+    """``open_session`` without a request: ``organization`` and ``api_key`` are the caller's.
+    A blind test evaluation opens its trials' sessions with the key that started it, so the
+    sweep's key and unlock checks stop them as they stop a trainer's."""
     require_admissions_open()
     require_chat_environment(playable.lock)
-    require_rl_usage(playable.lock, request_organization(request).id)
+    require_rl_usage(playable.lock, organization.id)
     now = timezone.now()
-    key = getattr(request, "org_api_key", None)
+    key = api_key
     if playable.lock is not None:
         organization = playable.lock.environment.organization
         workspace = playable.lock.environment.workspace
     else:
         # A ready environment belongs to no organization: the session is the caller's.
-        organization = request_organization(request)
         workspace = getattr(key, "workspace", None)
     return RlSession.no_workspace_objects.create(
+        test_evaluation=test_evaluation,
         organization=organization,
         workspace=workspace,
         locked_version=playable.lock,
@@ -684,7 +726,7 @@ def session_of(request, session_id: str | None) -> RlSession:
                 "locked_version__suite_version",
                 "environment_release",
                 "suite_release__environment",
-            ).filter(id=key),
+            ).filter(id=key, test_evaluation__isnull=True),
             "locked_version__environment_id",
         ).first()
         if key
@@ -719,7 +761,12 @@ def cancel_sessions(sessions, reason: str) -> int:
 def live_session(request, session_id: str | None) -> RlSession:
     """The caller's live session with its idle deadline moved forward, or the refusal for
     one that has ended: 410, with the code saying how."""
-    session = session_of(request, session_id)
+    return touch_session(session_of(request, session_id))
+
+
+def touch_session(session: RlSession) -> RlSession:
+    """``live_session`` for a session already in hand: its idle deadline moved forward, or the
+    410 for one that has ended."""
     now = timezone.now()
     refreshed = (
         RlSession.no_workspace_objects.filter(
@@ -1514,10 +1561,13 @@ def relay(
     return response
 
 
-def relay_buffered(session: RlSession, method: str, path: str, body: bytes):
+def relay_buffered(
+    session: RlSession, method: str, path: str, body: bytes, *, query: str = ""
+):
     """A call whose answer names the session: read whole, so the caller can answer with
-    the trainer's session id instead of the sandbox's."""
-    upstream = _upstream(session, method, path, body, stream=False)
+    the trainer's session id instead of the sandbox's. ``query`` is an already-vetted query
+    string (a test evaluation asks for its tools in one format)."""
+    upstream = _upstream(session, method, path, body, stream=False, query=query)
     if len(upstream.content) > MAX_RESPONSE_BYTES:
         raise _too_large()
     return (
@@ -1554,9 +1604,14 @@ def _answer_of(stream: bytes) -> dict[str, Any] | None:
 
 
 def record_start(
-    session: RlSession, vetted: Mapping[str, Any], playable: Playable
+    session: RlSession,
+    vetted: Mapping[str, Any],
+    playable: Playable,
+    *,
+    split: str = "train",
 ) -> None:
-    """The train task an episode plays, kept when the sandbox accepted the episode."""
+    """The task an episode plays, kept when the sandbox accepted the episode: a train task, or
+    for a blind test evaluation's own session (``split="test"``) its test task."""
     task = str(vetted.get("task_spec") or "")
     if not task:
         tasks = playable.train_tasks()
@@ -1564,9 +1619,7 @@ def record_start(
         task = (
             tasks[index] if isinstance(index, int) and 0 <= index < len(tasks) else ""
         )
-    RlSession.no_workspace_objects.filter(id=session.id).update(
-        task=task, split="train"
-    )
+    RlSession.no_workspace_objects.filter(id=session.id).update(task=task, split=split)
 
 
 def record_call(session_id, request_body: bytes, stream: bytes) -> None:
@@ -1828,7 +1881,9 @@ def rl_access(
     # A session that ended without ever starting an episode (opened to list tasks, say) is no
     # attempt, so the screen leaves it out; the trainer's own sessions list keeps it.
     sessions = (
-        RlSession.no_workspace_objects.filter(locked_version__environment=environment)
+        RlSession.no_workspace_objects.filter(
+            locked_version__environment=environment, test_evaluation__isnull=True
+        )
         .exclude(task="", state__in=(RlSession.State.CLOSED, RlSession.State.EXPIRED))
         .order_by("-created_at")[:50]
     )
@@ -1850,7 +1905,9 @@ def sessions_of(
     """The caller's sessions on one environment (or on every environment it may see),
     newest first, without their moves."""
     sessions = rl_scope(
-        request, RlSession.no_workspace_objects.all(), "locked_version__environment_id"
+        request,
+        RlSession.no_workspace_objects.filter(test_evaluation__isnull=True),
+        "locked_version__environment_id",
     )
     if env_name and READY_NAME_SEPARATOR in env_name:
         environment, _, suite = env_name.partition(READY_NAME_SEPARATOR)
