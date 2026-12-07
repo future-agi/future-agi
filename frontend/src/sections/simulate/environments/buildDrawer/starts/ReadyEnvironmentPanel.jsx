@@ -62,9 +62,11 @@ function Row({ label, children }) {
       sx={{
         px: 2,
         py: 1.25,
-        borderTop: "1px solid",
+        // A line under each row but the last: the card's head already draws the
+        // line above the first one.
+        borderBottom: "1px solid",
         borderColor: "divider",
-        "&:first-of-type": { borderTop: "none" },
+        "&:last-child": { borderBottom: "none" },
       }}
     >
       <Typography
@@ -570,7 +572,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
     : "";
 
   return (
-    <StartCard title="Use it with your agent">
+    <StartCard title="Use with my agent">
       <Stack sx={{ p: 2 }} spacing={2}>
         <AgentPicker
           agents={agents}
@@ -954,6 +956,19 @@ export default function ReadyEnvironmentPanel({
     params.has(READY_CONNECT_PARAM) ? "start" : item.initialTab || "world",
   );
   const [busy, setBusy] = useState(false);
+  // A tab stays mounted once opened, so what was typed or picked there is still
+  // there on the way back.
+  const [opened, setOpened] = useState(() => new Set([tab]));
+  const show = (next) => {
+    setTab(next);
+    setOpened((prev) => (prev.has(next) ? prev : new Set(prev).add(next)));
+  };
+  const panel = (id, node) =>
+    opened.has(id) && (
+      <Box role="tabpanel" hidden={tab !== id}>
+        {node}
+      </Box>
+    );
   const busyChanged = useCallback(
     (next) => {
       setBusy(next);
@@ -963,22 +978,21 @@ export default function ReadyEnvironmentPanel({
   );
   return (
     <Stack spacing={2} sx={{ pb: 2.5 }}>
-      <Tabs value={tab} onChange={(_, v) => setTab(v)}>
+      <Tabs value={tab} onChange={(_, v) => show(v)}>
         <Tab value="world" label="World" disabled={busy} />
         <Tab value="start" label="Use with my agent" disabled={busy} />
         <Tab value="customize" label="Customize" disabled={busy} />
       </Tabs>
-      {tab === "world" && (
-        <WorldTab world={world} onUse={() => setTab("start")} />
-      )}
-      {tab === "start" && (
+      {panel("world", <WorldTab world={world} onUse={() => show("start")} />)}
+      {panel(
+        "start",
         <UseTab
           world={world}
           onBusyChange={busyChanged}
           onOtherWorld={onOtherWorld}
-        />
+        />,
       )}
-      {tab === "customize" && <CustomizeTab world={world} />}
+      {panel("customize", <CustomizeTab world={world} />)}
     </Stack>
   );
 }

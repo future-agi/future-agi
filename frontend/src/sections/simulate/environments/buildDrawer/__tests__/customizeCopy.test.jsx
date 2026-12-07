@@ -119,6 +119,14 @@ describe("Customize a private copy", () => {
     expect(build()).toBeEnabled();
   });
 
+  it("keeps the typed change when you leave the tab and come back", () => {
+    render();
+    fireEvent.change(change(), { target: { value: "Add a loyalty tier" } });
+    fireEvent.click(screen.getByRole("tab", { name: "World" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Customize" }));
+    expect(change()).toHaveValue("Add a loyalty tier");
+  });
+
   it("starts the copy with the change and opens its design", async () => {
     render();
     fireEvent.change(change(), {
