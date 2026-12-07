@@ -755,14 +755,20 @@ jobs:
       - name: Prefetch service images in the background
         # Pull-only on purpose: compose has no cross-invocation locking, so a
         # background `up` can race the health gate's `up` on container creation
-        # when pulls are cold and the uv cache is warm. Concurrent pulls of the
-        # same image are safe at the daemon level; the gate stays the only
-        # invocation that creates containers. Rate limits and transient
+        # when pulls are cold and the uv cache is warm. The gate stays the only
+        # invocation that creates containers, and it never pulls: it waits for
+        # this prefetch (environment/setup.sh) and runs `up --pull never`, so
+        # the only pull is the retried one here. Rate limits and transient
         # registry errors are retried (.github/scripts/registry-retry.sh). It
         # starts after the EE checkout, which drops its token, so the
         # candidate's script never runs beside that credential.
         run: |
-          nohup bash "$GITHUB_WORKSPACE/.github/scripts/registry-retry.sh" "Service image prefetch" docker compose -f docker-compose.test.yml -p futureagi-test pull --quiet > /tmp/compose-up.log 2>&1 &
+          rm -f "$RUNNER_TEMP/service-pull.status"
+          : > "$RUNNER_TEMP/service-pull.log"
+          nohup bash -c '
+            bash "$GITHUB_WORKSPACE/.github/scripts/registry-retry.sh" "Service image prefetch" docker compose -f docker-compose.test.yml -p futureagi-test pull --quiet
+            echo "$?" > "$RUNNER_TEMP/service-pull.status"
+          ' >> "$RUNNER_TEMP/service-pull.log" 2>&1 &
 
       - uses: ./.github/actions/backend-test-packages/environment
         with:
@@ -985,7 +991,7 @@ jobs:
       - name: Dump service logs on failure
         if: failure()
         run: |
-          cat /tmp/compose-up.log || true
+          cat "$RUNNER_TEMP/service-pull.log" || true
           docker compose -f docker-compose.test.yml -p futureagi-test ps
           docker compose -f docker-compose.test.yml -p futureagi-test logs --tail 200
 
@@ -1030,7 +1036,7 @@ jobs:
         # Only the pull retries; a failed `up` is a real service failure.
         run: |
           bash "$GITHUB_WORKSPACE/.github/scripts/registry-retry.sh" "Service image pull" docker compose -f docker-compose.test.yml -p futureagi-test pull --quiet
-          docker compose -f docker-compose.test.yml -p futureagi-test up -d --wait --wait-timeout 180
+          docker compose -f docker-compose.test.yml -p futureagi-test up -d --pull never --wait --wait-timeout 180
 
       - name: Create and migrate the test database
         # Collecting the module needs the database; without SAML_MULTIWORKER
@@ -1160,7 +1166,7 @@ jobs:
         # Only the pull retries; a failed `up` is a real service failure.
         run: |
           bash "$GITHUB_WORKSPACE/.github/scripts/registry-retry.sh" "Service image pull" docker compose -f docker-compose.test.yml -p futureagi-test pull --quiet
-          docker compose -f docker-compose.test.yml -p futureagi-test up -d --wait --wait-timeout 180
+          docker compose -f docker-compose.test.yml -p futureagi-test up -d --pull never --wait --wait-timeout 180
       - name: Run evaluator suite from the backend working directory
         id: evaluator-suite
         # The backend cwd is required by existing fixtures' relative paths.
