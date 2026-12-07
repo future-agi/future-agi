@@ -2,7 +2,7 @@
 # Dockerfile's build stage only needs to COPY source and compile. Rebuild and
 # republish this (see .github/workflows/base-image-publish.yml) whenever
 # go.mod/go.sum change.
-FROM golang:1.24-alpine
+FROM golang:1.27-alpine
 
 WORKDIR /src
 
