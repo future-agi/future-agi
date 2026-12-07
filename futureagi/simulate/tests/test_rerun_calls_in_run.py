@@ -267,3 +267,52 @@ def test_unschedulable_rerun_fails_only_the_chosen_call(
         _status(TestExecution, finished_run.test_execution)
         == TestExecution.ExecutionStatus.COMPLETED
     )
+
+
+@pytest.mark.django_db
+def test_running_the_saved_suite_again_returns_the_new_run_to_poll(
+    auth_client, finished_run, workflow
+):
+    from simulate.views.run_test import _latest_repository_harness_execution
+
+    _, start = workflow
+    previous = _latest_repository_harness_execution(finished_run.run_test)
+    executions = TestExecution.no_workspace_objects.filter(
+        run_test_id=finished_run.run_test_id
+    )
+    before_ids = set(executions.values_list("id", flat=True))
+    previous_status = _status(TestExecution, previous)
+    previous_calls = list(
+        CallExecution.no_workspace_objects.filter(test_execution_id=previous.id)
+        .order_by("id")
+        .values_list("id", "status", "call_metadata")
+    )
+
+    with (
+        patch("simulate.views.run_test._voice_sim_gate_response", return_value=None),
+        patch("simulate.views.run_test.check_scenarios_incomplete", return_value=None),
+    ):
+        response = auth_client.post(
+            f"/simulate/run-tests/{finished_run.run_test_id}/execute/",
+            {"scenario_ids": [str(value) for value in previous.scenario_ids]},
+            format="json",
+        )
+
+    assert response.status_code == 200, response.content
+    [queued_id] = set(executions.values_list("id", flat=True)) - before_ids
+    assert response.json()["execution_id"] == str(queued_id)
+    assert response.json()["execution_id"] != str(previous.id)
+    assert (
+        TestExecution.no_workspace_objects.get(id=queued_id).status
+        == TestExecution.ExecutionStatus.PENDING
+    )
+    start.assert_called_once()
+    assert _status(TestExecution, previous) == previous_status
+    assert (
+        list(
+            CallExecution.no_workspace_objects.filter(test_execution_id=previous.id)
+            .order_by("id")
+            .values_list("id", "status", "call_metadata")
+        )
+        == previous_calls
+    )

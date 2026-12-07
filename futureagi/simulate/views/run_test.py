@@ -1119,7 +1119,9 @@ class RunTestExecutionView(APIView):
                         "message": (
                             "Saved harness environment restart and full simulation rerun queued"
                         ),
-                        "execution_id": str(repository_execution.id),
+                        "execution_id": _queued_execution_id(
+                            queued, repository_execution.id
+                        ),
                         "run_test_id": str(run_test.id),
                         "status": queued.get("status", {}).get("stage", "queued"),
                         "total_scenarios": len(final_scenario_ids),
@@ -7164,6 +7166,15 @@ def _dispatch_repository_harness_rerun(
     )
 
 
+def _queued_execution_id(queued, source_execution_id) -> str:
+    """The execution a saved-environment rerun queued, so a caller polls the new run
+    rather than the finished one it was started from. A provider reply that names no
+    execution keeps the source execution's id."""
+    job = queued.get("job") if isinstance(queued, dict) else None
+    new_id = job.get("test_execution_id") if isinstance(job, dict) else None
+    return str(new_id or source_execution_id)
+
+
 def _dispatch_hosted_rerun(test_execution, call_execution_ids=None) -> str:
     """Re-dispatch a hosted execution's rerun via the simulation runner, reusing
     the existing TestExecution id. The reset CallExecution rows (PENDING, cleared
@@ -7485,7 +7496,9 @@ class CallExecutionRerunView(APIView):
                         "message": (
                             "Saved harness environment restart and full simulation rerun queued"
                         ),
-                        "test_execution_id": str(test_execution.id),
+                        "test_execution_id": _queued_execution_id(
+                            queued, test_execution.id
+                        ),
                         "rerun_type": rerun_type,
                         "total_processed": 0,
                         "harness_job_id": repository_job_id,
@@ -8105,7 +8118,9 @@ class TestExecutionRerunView(APIView):
                             "total_test_executions": len(execution_ids),
                             "results": [
                                 {
-                                    "test_execution_id": str(source_execution.id),
+                                    "test_execution_id": _queued_execution_id(
+                                        queued, source_execution.id
+                                    ),
                                     "success_count": len(execution_ids),
                                     "failure_count": 0,
                                     "successful_reruns": execution_ids,

@@ -547,6 +547,62 @@ class TestCallExecutionRerunView:
         assert call_execution.status == CallExecution.CallStatus.COMPLETED
         assert call_execution.call_metadata == original_metadata
 
+    @pytest.mark.requires_ee
+    @override_settings(HARNESS_PROVIDER="sandbox")
+    @patch(
+        "simulate.services.harness_credentials.credentials_for_rerun",
+        return_value=({}, {}),
+    )
+    @patch("simulate.services.harness_sandbox.HarnessSandboxClient.rerun")
+    def test_repository_harness_rerun_names_the_queued_execution(
+        self,
+        rerun_saved_job,
+        _saved_credentials,
+        auth_client,
+        test_execution,
+        call_execution,
+    ):
+        job_id = uuid.uuid4()
+        agent = test_execution.run_test.agent_definition
+        agent.agent_type = AgentDefinition.AgentTypeChoices.TEXT
+        agent.save(update_fields=["agent_type"])
+        HostedHarnessJob.no_workspace_objects.create(
+            id=job_id,
+            organization=test_execution.run_test.organization,
+            workspace=test_execution.run_test.workspace,
+            run_id=uuid.uuid4(),
+            idempotency_key=f"rerun-{job_id}",
+            request_digest=f"sha256:{'0' * 64}",
+            schema_version="1.4",
+            payload={},
+            state=HostedHarnessJob.State.COMPLETED,
+            seed=1,
+            scenario_count=1,
+            artifact_level="standard",
+            max_artifact_bytes=1,
+            deadline_at=timezone.now() + timedelta(hours=1),
+            run_test=test_execution.run_test,
+            test_execution=test_execution,
+        )
+        queued_execution_id = str(uuid.uuid4())
+        rerun_saved_job.return_value = {
+            "job": {
+                "job_id": str(uuid.uuid4()),
+                "test_execution_id": queued_execution_id,
+            },
+            "status": {"stage": "queued"},
+        }
+
+        response = auth_client.post(
+            self.URL_TEMPLATE.format(test_execution.id),
+            {"rerun_type": "call_and_eval", "select_all": True},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_202_ACCEPTED
+        assert response.json()["test_execution_id"] == queued_execution_id
+        assert response.json()["test_execution_id"] != str(test_execution.id)
+
 
 @pytest.mark.integration
 @pytest.mark.api
@@ -673,6 +729,47 @@ class TestRepositoryRunAgainView:
             str(job_id),
             {"environment_values": {}, "secret_refs": {}, "only": []},
         )
+
+    @override_settings(HARNESS_PROVIDER="sandbox")
+    @patch("simulate.views.run_test._voice_sim_gate_response", return_value=None)
+    @patch(
+        "simulate.services.harness_credentials.credentials_for_rerun",
+        return_value=({}, {}),
+    )
+    @patch("simulate.services.harness_sandbox.HarnessSandboxClient.rerun")
+    def test_run_again_returns_the_queued_execution_not_the_finished_one(
+        self,
+        rerun_saved_job,
+        _saved_credentials,
+        _voice_gate,
+        auth_client,
+        run_test,
+        test_execution,
+        scenario,
+    ):
+        run_test.agent_definition.agent_type = AgentDefinition.AgentTypeChoices.TEXT
+        run_test.agent_definition.save(update_fields=["agent_type"])
+        test_execution.execution_metadata = {"harness_job_id": str(uuid.uuid4())}
+        test_execution.scenario_ids = [str(scenario.id)]
+        test_execution.save(update_fields=["execution_metadata", "scenario_ids"])
+        queued_execution_id = str(uuid.uuid4())
+        rerun_saved_job.return_value = {
+            "job": {
+                "job_id": str(uuid.uuid4()),
+                "test_execution_id": queued_execution_id,
+            },
+            "status": {"stage": "queued"},
+        }
+
+        response = auth_client.post(
+            f"/simulate/run-tests/{run_test.id}/execute/",
+            {"scenario_ids": [str(scenario.id)]},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["execution_id"] == queued_execution_id
+        assert response.json()["execution_id"] != str(test_execution.id)
 
     @pytest.mark.requires_ee
     @patch("simulate.views.run_test._hosted_execution_eligible", return_value=False)
@@ -859,6 +956,50 @@ class TestTestExecutionRerunView:
         call_execution.refresh_from_db()
         assert call_execution.status == CallExecution.CallStatus.COMPLETED
         assert call_execution.call_metadata == original_metadata
+
+    @override_settings(HARNESS_PROVIDER="sandbox")
+    @patch("simulate.views.run_test._voice_sim_gate_response", return_value=None)
+    @patch(
+        "simulate.services.harness_credentials.credentials_for_rerun",
+        return_value=({}, {}),
+    )
+    @patch("simulate.services.harness_sandbox.HarnessSandboxClient.rerun")
+    def test_grid_rerun_names_the_queued_execution(
+        self,
+        rerun_saved_job,
+        _saved_credentials,
+        _voice_gate,
+        auth_client,
+        run_test,
+        test_execution,
+        call_execution,
+    ):
+        run_test.agent_definition.agent_type = AgentDefinition.AgentTypeChoices.TEXT
+        run_test.agent_definition.save(update_fields=["agent_type"])
+        test_execution.execution_metadata = {"harness_job_id": str(uuid.uuid4())}
+        test_execution.save(update_fields=["execution_metadata"])
+        queued_execution_id = str(uuid.uuid4())
+        rerun_saved_job.return_value = {
+            "job": {
+                "job_id": str(uuid.uuid4()),
+                "test_execution_id": queued_execution_id,
+            },
+            "status": {"stage": "queued"},
+        }
+
+        response = auth_client.post(
+            self.URL_TEMPLATE.format(run_test.id),
+            {
+                "rerun_type": "call_and_eval",
+                "test_execution_ids": [str(test_execution.id)],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        [result] = response.json()["results"]
+        assert result["test_execution_id"] == queued_execution_id
+        assert result["successful_reruns"] == [str(test_execution.id)]
 
     @patch("simulate.temporal.client.rerun_call_executions")
     def test_rerun_eval_only_select_all(
