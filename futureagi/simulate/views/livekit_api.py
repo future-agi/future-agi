@@ -1015,7 +1015,6 @@ class LiveCallListenerTokenView(APIView):
         AccessToken, VideoGrants = _lk_api.AccessToken, _lk_api.VideoGrants
 
         from simulate.models.test_execution import CallExecution
-        from simulate.views.scoping import run_test_workspace_filter
 
         # Only a call of a run in the request's organization and workspace;
         # any other call answers exactly as a call that does not exist.
