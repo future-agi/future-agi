@@ -50,6 +50,13 @@ func ProvidersUnavailableError(message string) error {
 	return &admissionRefusal{api: models.ErrProvidersUnavailable(message)}
 }
 
+// RefuseAdmission marks a local policy refusal of one candidate made before any
+// lease or upstream call. Like a lock refusal, it lets the caller try a model
+// fallback on another candidate, and api is what the caller sees if none is left.
+func RefuseAdmission(api *models.APIError) error {
+	return &admissionRefusal{api: api}
+}
+
 func IsAdmissionRefusal(err error) bool {
 	var refusal *admissionRefusal
 	return errors.As(err, &refusal)

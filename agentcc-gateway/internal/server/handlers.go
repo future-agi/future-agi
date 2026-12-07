@@ -228,6 +228,15 @@ func (h *Handlers) resolveProviderWithOrgFallback(ctx context.Context, rc *model
 // it reports that failure without trying them again.
 func (h *Handlers) resolveProviderOrgFirst(ctx context.Context, rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string) (providers.Provider, string, error) {
 	if orgID != "" {
+		// Prefer an org provider the key may use when one serves the model.
+		// Without one, selection is unchanged and admission refuses the key.
+		if excluded := h.keyExcludedProviders(rc, orgCfg); len(excluded) > 0 {
+			if p, providerID, upstreamModel, _ := h.orgProviderForExcluding(orgID, orgCfg, model, excluded); p != nil {
+				rc.Provider = providerID
+				rc.Metadata["org_provider_model_match"] = model
+				return p, upstreamModel, nil
+			}
+		}
 		p, providerID, upstreamModel, err := h.orgProviderFor(orgID, orgCfg, model)
 		if p != nil {
 			rc.Provider = providerID
@@ -595,6 +604,18 @@ func (h *Handlers) resolveFallbackProviderExcluding(ctx context.Context, orgID s
 			}
 		}
 		excluded = lockedExcluded
+	}
+	if keyExcluded := h.keyExcludedProviders(rc, orgCfg); len(keyExcluded) > 0 {
+		// Skip providers outside the key's list before selection, as the lock
+		// does above, so a fallback model goes to a provider the key may use.
+		merged := make(map[string]bool, len(excluded)+len(keyExcluded))
+		for id, skip := range excluded {
+			merged[id] = skip
+		}
+		for id := range keyExcluded {
+			merged[id] = true
+		}
+		excluded = merged
 	}
 	if p, id, upstream, _ := h.orgProviderForExcluding(orgID, orgCfg, model, excluded); p != nil && providerAllowedByLock(rc, id) {
 		return p, id, upstream, true
@@ -1316,27 +1337,14 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Internal service keys: skip org provider override and ACL enforcement.
-	// They resolve from global config.yaml providers only.
+	// Internal service keys skip the org provider override: they resolve from
+	// global config.yaml providers only.
 	if shouldApplyOrgProviderOverride(rc) {
 		provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
 	}
-	if rc.Metadata["key_type"] != "internal" {
-		// Enforce provider ACL after routing (auth plugin stores allowed providers).
-		if allowedCSV, ok := rc.Metadata["auth_allowed_providers"]; ok && rc.Provider != "" {
-			allowed := false
-			for _, p := range splitCSV(allowedCSV) {
-				if p == rc.Provider {
-					allowed = true
-					break
-				}
-			}
-			if !allowed {
-				models.WriteError(w, models.ErrForbidden("API key does not have access to provider: "+rc.Provider))
-				return
-			}
-		}
-	}
+	// The key's provider list is known only once the auth plugin has run, so it
+	// is enforced at admission in the provider call (keyProviderACL), for every
+	// provider the request is dispatched to.
 
 	// A model the provider serves only on another route is refused before an
 	// async job is accepted for it.
