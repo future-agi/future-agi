@@ -889,6 +889,67 @@ jobs:
           for _ in $(seq 1 15); do pgrep -f 'granian --interface asgi' >/dev/null || exit 0; sleep 1; done
           pkill -KILL -f 'granian --interface asgi' || true
 
+  mcp-transport-e2e:
+    # The streamable HTTP MCP transport module is marked e2e, which every
+    # shard deselects (PYTEST_MARKERS above). It needs no server process: the
+    # tests drive the ASGI app in process through httpx.ASGITransport against
+    # the test database and services from docker-compose.test.yml.
+    # Non-blocking for now, in pull request and merge queue runs alike: the
+    # job is not in Backend Tests Pass's needs or verdict, and
+    # continue-on-error keeps a failure from failing this whole workflow (the
+    # queue's required check reads the called workflow's result). Make it
+    # blocking once it has proven green.
+    name: MCP transport e2e
+    # plan: this run's verified lock wheels (en-core-web-sm).
+    needs: [changes, plan, queue-pool]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' }}
+    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+    timeout-minutes: 20
+    continue-on-error: true
+    defaults:
+      run:
+        working-directory: futureagi
+    env:
+      CH25_DATABASE: test_tfc
+      CH_DATABASE: test_tfc
+      FI_CH25_SCHEMA_APPLY_STRICT: "1"
+      PYTHONHASHSEED: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: ${{ needs.queue-pool.outputs.pool != 'blacksmith' }}
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: ${{ needs.queue-pool.outputs.pool != 'blacksmith' }}
+          cache-dependency-glob: futureagi/uv.lock
+
+      - uses: ./.github/actions/backend-test-packages
+        with:
+          cache-key-prefix: ${{ needs.queue-pool.outputs.pool == 'blacksmith' && 'mq-bs-' || '' }}
+
+      - name: Install dependencies
+        run: uv sync --frozen --all-extras --no-install-package en-core-web-sm
+
+      - uses: ./.github/actions/backend-test-packages/lock-wheels
+
+      - name: Start test services
+        # Only the pull retries; a failed `up` is a real service failure.
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/registry-retry.sh" "Service image pull" docker compose -f docker-compose.test.yml -p futureagi-test pull --quiet
+          docker compose -f docker-compose.test.yml -p futureagi-test up -d --wait --wait-timeout 180
+
+      - name: Run the MCP transport modules
+        # A command-line -m replaces pytest.ini's addopts -m, so e2e is
+        # selected here. --create-db overrides the ini's --reuse-db.
+        run: >-
+          uv run pytest mcp_server/tests/test_streamable_transport.py
+          mcp_server/tests/test_streamable_oauth_scopes.py -m e2e --create-db -q -ra
+
+      - name: Dump service logs on failure
+        if: failure()
+        run: docker compose -f docker-compose.test.yml -p futureagi-test logs --tail 100
+
   migrated-database:
     # The control for every shard that restored the saved dump: it migrates
     # this checkout from zero and fails the run if the dump differs. It runs
