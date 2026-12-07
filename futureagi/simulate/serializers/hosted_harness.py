@@ -165,6 +165,10 @@ class HarnessCallSerializer(serializers.Serializer):
     target_metrics = HarnessTargetMetricsSerializer(required=False, allow_null=True)
     # Writes the world applied twice after the agent's answer was lost: the agent's failure, whatever the checks say.
     duplicate_commits = serializers.IntegerField(min_value=0, required=False)
+    # RL path B: the agent's model calls the trainer's relay forwarded in this episode.
+    policy_calls = serializers.IntegerField(min_value=0, required=False)
+    # The reward definition ALK scored the episode under, e.g. "futureagi.reward.v1".
+    reward_definition = serializers.CharField(max_length=128, required=False)
 
 
 HARNESS_FAILURE_DOMAINS = (

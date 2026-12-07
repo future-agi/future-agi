@@ -359,6 +359,108 @@ class AcceptancePlanTests(unittest.TestCase):
                 self.assertEqual(summary.get('scenario'),scenario)
                 self.assertEqual('scenario' in summary,scenario is not None)
 
+    def test_the_CLI_resolves_only_an_upgrade_source(self):
+        for argv in (['--mode','a-b-c','--resolve-source','--out','/tmp/not-used'],
+                     ['--mode','upgrade','--scenario','forward','--resolve-source','--out','/tmp/not-used'],
+                     ['--mode','upgrade','--resolve-source','--plan']):
+            with self.subTest(argv=argv), patch.object(acceptance,'native_ci',return_value=True), \
+                 patch.object(acceptance,'NativeAcceptance') as driver, \
+                 patch.object(sys,'stdout',io.StringIO()) as stdout, patch.object(sys,'stderr',io.StringIO()) as stderr:
+                with self.assertRaises(SystemExit) as exited:
+                    acceptance.main(argv)
+                self.assertEqual(exited.exception.code,2)
+                driver.assert_not_called()
+                self.assertEqual(stdout.getvalue(),'')
+                self.assertIn('--resolve-source applies only to --mode upgrade',stderr.getvalue())
+
+    def test_the_CLI_source_resolution_needs_no_daemon_scheduler_or_summary(self):
+        with tempfile.TemporaryDirectory(dir=Path.home()) as temp, \
+             patch.object(acceptance,'native_ci',return_value=True), \
+             patch.object(acceptance,'OCIRegistry') as registry, \
+             patch.object(acceptance,'NativeAcceptance') as driver:
+            driver.return_value.upgrade_source.return_value={'tag_name':'v1.63.0'}
+            out=Path(temp)/'out'
+            old_umask=os.umask(0o077)
+            try:
+                self.assertEqual(acceptance.main(['--mode','upgrade','--resolve-source','--out',str(out)]),0)
+            finally:
+                os.umask(old_umask)
+            self.assertEqual(driver.call_args.args,(out.resolve(),))
+            driver.return_value.upgrade_source.assert_called_once_with()
+            driver.return_value.command.assert_not_called()
+            driver.return_value.cron_environment_probe.assert_not_called()
+            driver.return_value.run_tests.assert_not_called()
+            registry.assert_not_called()
+            self.assertEqual((out/'source-tag').read_bytes(),b'v1.63.0\n')
+            self.assertFalse((out/'summary.json').exists())
+
+    def test_the_distributed_source_is_the_upgrade_legs_source_and_fallback(self):
+        # 6 Dec: v1.64.0 was published at 09:22Z with no images, and the
+        # Distributed trials, which read releases/latest themselves, failed to
+        # pull it while the upgrade legs started from v1.63.0.
+        def release(url):
+            if url.endswith('/latest'):
+                return dict(self.latest_release(20),tag_name='v1.64.0')
+            return {'tag_name':'v1.63.0'}
+        for published,tag in ((True,'v1.64.0'),(False,'v1.63.0')):
+            with tempfile.TemporaryDirectory(dir=Path.home()) as temp, self.subTest(published=published):
+                out=Path(temp)
+                with patch.object(acceptance,'get_json',side_effect=release), \
+                     patch.object(acceptance.NativeAcceptance,'images_published',return_value=published) as images, \
+                     patch.object(acceptance.NativeAcceptance,'command',return_value=b'v1.62.0\nv1.63.0\nv1.64.0\n'), \
+                     patch.dict(os.environ,{acceptance.UPGRADE_SOURCE_ENV:''}), \
+                     redirect_stdout(io.StringIO()) as printed:
+                    self.assertEqual(acceptance.resolve_source(out),0)
+                images.assert_called_once_with('v1.64.0')
+                self.assertEqual((out/'source-tag').read_bytes(),tag.encode('ascii')+b'\n')
+                record=out/'upgrade-source.json'
+                if published:
+                    self.assertFalse(record.exists())
+                    self.assertEqual(printed.getvalue(),'')
+                else:
+                    self.assertEqual(json.loads(record.read_bytes()),{'schema_version':1,'latest':'v1.64.0',
+                        'source':'v1.63.0','reason':'latest_images_not_published'})
+                    self.assertIn('::warning title=Upgrade source::v1.64.0',printed.getvalue())
+                    self.assertIn('upgrades from v1.63.0',printed.getvalue())
+
+    def test_the_upgrade_legs_and_the_distributed_trials_share_one_resolver(self):
+        with tempfile.TemporaryDirectory(dir=Path.home()) as temp:
+            with patch.object(acceptance.NativeAcceptance,'upgrade_source',
+                              return_value={'tag_name':'v1.63.0'}) as source:
+                self.assertEqual(acceptance.resolve_source(Path(temp)),0)
+                source.assert_called_once_with()
+                driver=acceptance.NativeAcceptance(Path(temp))
+                registry=object()
+                with patch.object(driver,'published',side_effect=RuntimeError('stop')) as published, \
+                     patch.dict(os.environ,{'GITHUB_RUN_ID':'123'}):
+                    with self.assertRaisesRegex(RuntimeError,'stop'):
+                        driver.run_tests('upgrade',registry)
+                published.assert_called_once_with('v1.63.0',registry)
+                self.assertEqual(source.call_count,2)
+
+    def test_an_unresolved_distributed_source_fails_without_a_tag(self):
+        # Past the grace a release without images fails here too; never an older or source-built start.
+        stale=dict(self.latest_release(acceptance.SOURCE_IMAGE_GRACE_SECONDS//60+5),tag_name='v1.64.0')
+        for reason in ('latest source has no published images','upgrade source is not a stable vX.Y.Z tag'):
+            with tempfile.TemporaryDirectory(dir=Path.home()) as temp, self.subTest(reason=reason):
+                out=Path(temp)
+                with patch.object(acceptance,'get_json',return_value=stale), \
+                     patch.object(acceptance.NativeAcceptance,'images_published',return_value=False), \
+                     patch.object(acceptance.NativeAcceptance,'command') as command, \
+                     patch.dict(os.environ,{acceptance.UPGRADE_SOURCE_ENV:''}), \
+                     patch.object(acceptance.sys,'stderr',io.StringIO()) as stderr:
+                    if 'stable' in reason:
+                        with patch.object(acceptance.NativeAcceptance,'upgrade_source',
+                                          return_value={'tag_name':'v1.63.0-rc.1'}):
+                            self.assertEqual(acceptance.resolve_source(out),1)
+                    else:
+                        self.assertEqual(acceptance.resolve_source(out),1)
+                command.assert_not_called()
+                self.assertFalse((out/'source-tag').exists())
+                self.assertFalse((out/'upgrade-source.json').exists())
+                self.assertEqual(json.loads((out/'failure.json').read_bytes()),{'status':'failed','reason':reason})
+                self.assertIn('upgrade source not resolved: '+reason,stderr.getvalue())
+
     def latest_release(self, minutes_ago, **fields):
         published=datetime.now(timezone.utc)-timedelta(minutes=minutes_ago)
         return dict({'tag_name':'v1.59.1','published_at':published.strftime('%Y-%m-%dT%H:%M:%SZ')},**fields)
@@ -623,6 +725,7 @@ class AcceptancePlanTests(unittest.TestCase):
                          'scripts/update_rehearsal_trace_reference.py','scripts/update_rehearsal_eval_task_reference.py',
                          'scripts/update_rehearsal_usage_reference.py',
                          'scripts/update_rehearsal_call_snapshot_reference.py',
+                         'scripts/update_rehearsal_test_execution_reference.py',
                          'deploy/standalone/bin/bootstrap.py'):
                 self.assertEqual(inventory[name],hashlib.sha256((ROOT/name).read_bytes()).hexdigest())
             self.assertFalse(any(name.endswith('.pyc') for name in inventory))
