@@ -123,9 +123,7 @@ def test_version_placeholders_do_not_hide_a_baked_version(monkeypatch, placehold
     assert get_version() == "1.8.0"
 
 
-def test_version_keeps_a_placeholder_when_nothing_better_exists(
-    monkeypatch, tmp_path
-):
+def test_version_keeps_a_placeholder_when_nothing_better_exists(monkeypatch, tmp_path):
     monkeypatch.setattr(
         config_module, "_RELEASE_MANIFEST", tmp_path / "missing-manifest.json"
     )
@@ -153,9 +151,7 @@ def _use_manifest(monkeypatch, tmp_path, content):
     return manifest
 
 
-def test_source_install_reports_the_release_manifest_version(
-    monkeypatch, tmp_path
-):
+def test_source_install_reports_the_release_manifest_version(monkeypatch, tmp_path):
     """A source or bare-metal install sets no version variable; the
     checkout's release manifest names the release it contains."""
     _clear_version_env(monkeypatch)
@@ -171,9 +167,7 @@ def test_release_manifest_beats_a_placeholder(monkeypatch, tmp_path, placeholder
     assert get_version() == "v1.63.0"
 
 
-@pytest.mark.parametrize(
-    "name", ["FUTURE_AGI_VERSION", "SERVICE_VERSION", "GIT_SHA"]
-)
+@pytest.mark.parametrize("name", ["FUTURE_AGI_VERSION", "SERVICE_VERSION", "GIT_SHA"])
 def test_a_real_version_variable_beats_the_release_manifest(
     monkeypatch, tmp_path, name
 ):
