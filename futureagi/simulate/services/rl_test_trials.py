@@ -57,6 +57,9 @@ MAX_CHECKPOINT_BYTES = 1024 * 1024
 CANCEL_REASONS = frozenset(
     {"key_revoked", "unlocked", "environment_deleted", "release_removed"}
 )
+# A checkpoint that cannot be reached. The SSRF-safe session raises the builtin ConnectionError for a host
+# that does not resolve or resolves to a private address, which is not a requests.ConnectionError.
+_UNREACHABLE = (requests.ConnectionError, ConnectionError)
 # A read of the answer that stopped: too slow, or the connection broke.
 _READ_TIMEOUTS = (requests.Timeout, urllib3.exceptions.ReadTimeoutError, TimeoutError)
 _READ_BROKEN = (
@@ -669,7 +672,7 @@ def _ask(
                 allow_redirects=False,
                 stream=True,
             )
-        except requests.ConnectionError:
+        except _UNREACHABLE:
             last = "checkpoint_unreachable"
             continue
         except requests.Timeout:
@@ -724,7 +727,7 @@ def _preflight(evaluation: RlEvaluation, key: str) -> str | None:
                 timeout=(10, int(settings.RL_TEST_EVALUATION_CHECKPOINT_TIMEOUT_SECONDS)),
                 allow_redirects=False,
             )
-        except (requests.ConnectionError, requests.Timeout):
+        except (*_UNREACHABLE, requests.Timeout):
             continue
         response.close()
         if response.status_code < 300 or response.status_code in (400, 422):

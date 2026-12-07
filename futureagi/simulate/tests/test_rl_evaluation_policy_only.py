@@ -368,7 +368,8 @@ def test_an_unreachable_checkpoint_with_no_customer_is_not_charged(
 ):
     # No simulated customer: no customer turn has run when the checkpoint first fails.
     SANDBOX["speaks"] = False
-    checkpoint.script = [requests.ConnectionError, requests.ConnectionError]
+    # The builtin error is what the SSRF-safe session raises for a host that stopped resolving.
+    checkpoint.script = [requests.ConnectionError, ConnectionError]
     evaluation = _evaluation(_start(trainer))
     trial = _claim(evaluation)[0]
 
@@ -753,6 +754,8 @@ def test_trials_waiting_for_a_test_place_are_shown_as_waiting(
     "down, code",
     [
         (requests.ConnectionError, "checkpoint_unreachable"),
+        # What the SSRF-safe session raises for a host that does not resolve.
+        (ConnectionError, "checkpoint_unreachable"),
         (requests.Timeout, "checkpoint_unreachable"),
         (503, "checkpoint_unreachable"),
         (401, "checkpoint_refused"),
