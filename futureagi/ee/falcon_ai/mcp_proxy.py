@@ -2,7 +2,7 @@ import asyncio
 import hashlib
 import json
 import time
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import httpx
 import structlog
@@ -51,6 +51,9 @@ class MCPConnectorProxy:
         A connector holding any credential is called at its configured URL
         only: credentials are bound to that exact URL and are never sent to
         another path. The other paths are tried only without credentials.
+        (The legacy SSE exchange, ``_legacy_sse_exchange``, also posts to the
+        message endpoint the configured URL's stream advertises, and only on
+        the same origin.)
         """
         if self._holds_credentials(connector):
             return [connector.server_url]
@@ -310,7 +313,91 @@ class MCPConnectorProxy:
             except Exception as e:
                 logger.debug("mcp_endpoint_attempt_failed", url=url, error=str(e))
                 last_error = e
+        if self._legacy_sse_applies(connector, last_error):
+            data = self._legacy_sse_exchange(connector, payload, headers, timeout)
+            return connector.server_url, data
         raise last_error
+
+    @staticmethod
+    def _legacy_sse_applies(connector, error):
+        """An SSE connector whose configured URL refused POST (HTTP 405), the
+        way a legacy-only HTTP+SSE server does."""
+        return (
+            connector.transport == "sse"
+            and isinstance(error, httpx.HTTPStatusError)
+            and error.response.status_code == 405
+        )
+
+    @staticmethod
+    def _sse_events(lines, deadline):
+        """Yield ``(event, data)`` from event-stream lines, until ``deadline``
+        (a ``time.monotonic()`` value; keepalives cannot extend it)."""
+        name, data = "message", []
+        for line in lines:
+            if time.monotonic() > deadline:
+                raise httpx.ReadTimeout("event stream deadline passed")
+            if not line:
+                if data:
+                    yield name, "\n".join(data)
+                name, data = "message", []
+            elif line.startswith("event:"):
+                name = line[6:].strip()
+            elif line.startswith("data:"):
+                data.append(line[5:].removeprefix(" "))
+
+    def _legacy_sse_exchange(self, connector, payload, headers, timeout=None):
+        """Send ``payload`` over the legacy HTTP+SSE transport and return the
+        reply: open the GET event stream at the configured URL, post the
+        initialize handshake and ``payload`` to the message endpoint the
+        stream advertises (same origin only), and read each reply, matched by
+        request id, from the stream."""
+        timeout = timeout or self.TIMEOUT
+        deadline = time.monotonic() + timeout
+        url = connector.server_url
+        stream_headers = {**headers, "Accept": "text/event-stream"}
+        stream_headers.pop("Content-Type", None)
+        with outbound.client(timeout) as client:
+            with client.stream("GET", url, headers=stream_headers) as stream:
+                stream.raise_for_status()
+                events = self._sse_events(stream.iter_lines(), deadline)
+                endpoint = next((d for n, d in events if n == "endpoint"), None)
+                if not endpoint:
+                    raise ValueError("No message endpoint in the event stream")
+                endpoint = urljoin(url, endpoint.strip())
+                if urlparse(endpoint)[:2] != urlparse(url)[:2]:
+                    raise ValueError("Message endpoint is on another origin")
+
+                def send(message):
+                    response = client.post(endpoint, json=message, headers=headers)
+                    response.raise_for_status()
+
+                def reply(request_id):
+                    for name, data in events:
+                        if name != "message":
+                            continue
+                        try:
+                            message = json.loads(data)
+                        except json.JSONDecodeError:
+                            continue
+                        if (
+                            isinstance(message, dict)
+                            and message.get("id") == request_id
+                            and ("result" in message or "error" in message)
+                        ):
+                            return message
+                    raise ValueError("Event stream ended without a reply")
+
+                initialize = {"jsonrpc": "2.0", "id": 0, "method": "initialize"}
+                initialize["params"] = {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {},
+                    "clientInfo": {"name": "FutureAGI-FalconAI", "version": "1.0.0"},
+                }
+                send(initialize)
+                self._raise_on_rpc_error(reply(0))
+                send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+                send(payload)
+                return reply(payload["id"])
 
     async def _async_post_with_fallback(
         self, connector, payload, headers, timeout=None
@@ -366,6 +453,12 @@ class MCPConnectorProxy:
             except Exception as e:
                 logger.debug("mcp_endpoint_attempt_failed", url=url, error=str(e))
                 last_error = e
+        if self._legacy_sse_applies(connector, last_error):
+            # The legacy exchange is blocking; run it off the event loop.
+            data = await asyncio.to_thread(
+                self._legacy_sse_exchange, connector, payload, headers, timeout
+            )
+            return connector.server_url, data
         raise last_error
 
     async def discover_tools(self, connector):
