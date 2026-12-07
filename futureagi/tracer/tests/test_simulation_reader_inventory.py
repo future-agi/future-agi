@@ -933,6 +933,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             table="usage_apicalllog",
         ),
     },
+    "simulate.services.harness_releases": {
+        "_world_tables": filed(
+            NO_SPAN_TABLE,
+            why="lists the tables of a release's own SQLite world file",
+            table="world.sqlite",
+        ),
+    },
     "simulate.services.preview_pagination": {
         "_read_revision_state": filed(
             NO_SPAN_TABLE,
