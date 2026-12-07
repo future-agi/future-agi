@@ -27,7 +27,7 @@ from simulate.services.eval_result_store import (
     keep_replaced_verdicts,
     replaced_verdict_rows,
 )
-from simulate.services.harness_evals import regrade_mapping
+from simulate.services.harness_evals import regrade_mapping, require_recording_if_mapped
 from simulate.services.harness_run_evals import EVAL_QUEUED_KEY, stamp_eval_queued
 from simulate.services.regrade_snapshot import (
     GRADING_SNAPSHOT_KEY,
@@ -317,6 +317,7 @@ def regrade_run_evals(
     harness_run,
     enable_tool_evaluation=None,
     replaced_by=None,
+    artifact_level=None,
 ):
     """Mark the runs evaluating and queue one grading job for all their calls.
 
@@ -357,12 +358,14 @@ def regrade_run_evals(
     # empty mapping and later harness runs treat it exactly as before.
     if harness_run:
         for eval_config in eval_configs:
-            if regrade_mapping(eval_config) is None:
+            mapping = regrade_mapping(eval_config)
+            name = eval_config.name or "This evaluation"
+            if mapping is None:
                 raise RegradeRefused(
-                    f"{eval_config.name or 'This evaluation'} is scored by "
-                    "the harness during the call. Only rerunning the call "
-                    "refreshes it."
+                    f"{name} is scored by the harness during the call. Only rerunning "
+                    "the call refreshes it."
                 )
+            require_recording_if_mapped(name, mapping, artifact_level)
 
     # Bulk-fetch all matching CallExecution ids in a single query
     # rather than one query per test execution (N+1).
