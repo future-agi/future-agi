@@ -168,6 +168,10 @@ type PipelineResult struct {
 	Blocked     bool
 	Warnings    []string
 	Triggered   []TriggeredGuardrail
+
+	// Misconfigured marks an Unavailable block caused by the check's own
+	// configuration (ErrMisconfigured).
+	Misconfigured bool
 }
 
 // shouldTrigger applies the configured threshold to score-based guardrails.

@@ -329,7 +329,10 @@ implementation produce an unavailable result: Enforce Block returns
 `503 guardrail_unavailable` when fail-closed; fail-open logs the failure, and
 Monitor stays nonblocking. Arbitrary names can legitimately resolve to deployed
 static/custom implementations, so a successful policy save is not proof that an
-implementation exists on every gateway.
+implementation exists on every gateway. A Future AGI evaluation check with no
+evaluation ID fails the same way, with the same status, but its code is
+`503 guardrail_misconfigured`, so a configuration error is not mistaken for an
+outage.
 
 **Monitor stream observation is incomplete.** With request/trace body capture
 disabled, post-stage checks receive no reconstructed output text and may record

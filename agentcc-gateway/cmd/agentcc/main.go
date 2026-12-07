@@ -140,6 +140,9 @@ func main() {
 	// lifecycle routes still need a store, while /v1 auth remains controlled
 	// by cfg.Auth.Enabled.
 	keyStore := auth.NewKeyStore(cfg.Auth)
+	if redisCreditStore != nil {
+		keyStore.SetLegacyConfigBalanceCheck(legacyConfigBalanceCheck(redisCreditStore))
+	}
 	var plugins []pipeline.Plugin
 
 	// Create IP ACL plugin (priority 10: runs before auth). It is always
@@ -311,14 +314,7 @@ func main() {
 		// Build per-key guardrail policy store.
 		policyStore = policy.NewStore()
 		if keyStore != nil {
-			for _, k := range keyStore.List() {
-				// Find the key config to get guardrail policy.
-				for _, keyCfg := range cfg.Auth.Keys {
-					if keyCfg.Name == k.Name && keyCfg.Guardrails != nil {
-						policyStore.Register(k.ID, keyCfg.Guardrails)
-					}
-				}
-			}
+			registerConfigKeyPolicies(policyStore, keyStore, cfg.Auth.Keys)
 		}
 
 		// Dynamic factory creates guardrails from org config for managed mode.
@@ -690,6 +686,29 @@ func main() {
 	// Start returns as soon as the shutdown begins. Wait for the rest of it
 	// (in-flight requests, the last request-log flush) before exiting.
 	<-shutdownDone
+}
+
+// legacyConfigBalanceCheck reports whether the credit store still holds a
+// balance under id. A lookup that fails counts as held, so the key it guards
+// stays refused rather than loading over a balance that may exist.
+func legacyConfigBalanceCheck(store *redisstate.CreditStore) func(id string) bool {
+	return func(id string) bool {
+		exists, ok := store.HasBalance(id)
+		return exists || !ok
+	}
+}
+
+// registerConfigKeyPolicies registers each config key's guardrail policy under
+// the id the keystore gave that key.
+func registerConfigKeyPolicies(store *policy.Store, keyStore *auth.KeyStore, keys []config.AuthKeyConfig) {
+	for _, k := range keyStore.List() {
+		// Find the key config to get guardrail policy.
+		for _, keyCfg := range keys {
+			if keyCfg.Name == k.Name && keyCfg.Guardrails != nil {
+				store.Register(k.ID, keyCfg.Guardrails)
+			}
+		}
+	}
 }
 
 // findRuleConfig extracts the Config map for a named guardrail rule.
