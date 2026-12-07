@@ -3707,6 +3707,8 @@ _NO_FILE = object()  # an older guest image writes no cause file
         (78, "agent_exited_before_ready", "agent_exited_before_ready"),
         (78, "chat_target_timeout", "chat_target_timeout"),
         (78, "dependency_not_ready_in_time", "dependency_not_ready_in_time"),
+        (78, "chat_ingress_unsupported", "chat_ingress_unsupported"),
+        (78, "unsupported_chat_ingress", "unknown"),
         (78, "RuntimeError: a held-back case", "unknown"),
         (78, ["agent_exited_before_ready"], "unknown"),
     ],
@@ -3767,6 +3769,7 @@ def test_reconcile_terminal_and_authoring_exits_never_retry(
     "exit_code,result,cause",
     [
         (0, '{"cause": "agent_not_ready_in_time"}', "agent_not_ready_in_time"),
+        (0, '{"cause": "chat_ingress_unsupported"}', "chat_ingress_unsupported"),
         (0, '{"cause": null}', None),
         (1, "", None),  # an older guest image wrote no file
         (0, "not json", None),
@@ -3801,6 +3804,104 @@ def test_guest_failure_cause_reads_none_when_the_provider_fails():
         )
         is None
     )
+
+
+@pytest.mark.django_db
+def test_reconcile_exit_78_chat_ingress_unsupported_is_non_retryable_and_ee_free(
+    organization, monkeypatch
+):
+    from simulate.pydantic_schemas.agent_fix import FailureOwner
+    from simulate.selectors.agent_fix import check_failure
+    from simulate.selectors.held_back import (
+        coding_agent_failure_message,
+        person_failure_message,
+    )
+    from simulate.services.hosted_harness import record_cleanup
+    from simulate.services.hosted_harness_gateway import (
+        UNKNOWN_FAILURE_CAUSE,
+        FailureCause,
+        closed_failure_cause,
+    )
+    from simulate.tests.test_hosted_harness_runner_billing_guard import block_ee_usage
+
+    payload = _payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="chat-ingress-unsupported"
+    )
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = _Daytona()
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = ""
+    captured = {}
+
+    def _fake_delete(attempt, *, retry_pending=False):
+        captured["retry_pending"] = retry_pending
+        return record_cleanup(
+            attempt.id,
+            provider_ref=str(attempt.provider_ref),
+            verified_absent=True,
+            retry_pending=retry_pending,
+            details={"provider": "test"},
+        )
+
+    monkeypatch.setattr(gateway, "_delete_and_record", _fake_delete)
+    with patch(
+        "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
+        return_value=(b"archive", ""),
+    ):
+        attempt = gateway.launch(job, endpoint_base_url="https://platform.example.com")
+
+    detail = "unsupported_chat_ingress: interactive console REPL uses input()"
+    monkeypatch.setattr(
+        gateway,
+        "inspect",
+        lambda _: {
+            "exit_code": 78,
+            "logs": f"RuntimeValidationError: {detail}\n",
+            "failure_cause": FailureCause.CHAT_INGRESS_UNSUPPORTED,
+        },
+    )
+
+    monkeypatch.setattr("simulate.services.harness_usage.is_oss", lambda: True)
+    with (
+        block_ee_usage(),
+        patch(
+            "simulate.services.harness_versioning.assembly.mark_failed"
+        ) as mark_failed,
+    ):
+        reconciled_job = gateway.reconcile_completed(attempt)
+        assert (
+            closed_failure_cause(FailureCause.CHAT_INGRESS_UNSUPPORTED)
+            == FailureCause.CHAT_INGRESS_UNSUPPORTED
+        )
+        assert closed_failure_cause("unsupported_chat_ingress") == UNKNOWN_FAILURE_CAUSE
+
+        attempt.refresh_from_db()
+        terminal_failure = attempt.terminal_failure
+        coding_message = coding_agent_failure_message(terminal_failure)
+        person_message = person_failure_message(terminal_failure)
+        attributed_failure = check_failure(terminal_failure)
+
+    mark_failed.assert_called_once()
+
+    assert reconciled_job.state == HostedHarnessJob.State.FAILED
+    assert captured["retry_pending"] is False
+    assert terminal_failure["domain"] == "environment"
+    assert terminal_failure["stage"] == "validating_environment"
+    assert terminal_failure["code"] == "authoring_runtime_validation_failed"
+    assert terminal_failure["cause"] == FailureCause.CHAT_INGRESS_UNSUPPORTED
+    assert detail in terminal_failure["message"]
+    assert attributed_failure is not None
+    assert attributed_failure.owner == FailureOwner.USER
+    assert f"(cause: {FailureCause.CHAT_INGRESS_UNSUPPORTED})" in coding_message
+    assert "input()" not in coding_message
+    assert f"(cause: {FailureCause.CHAT_INGRESS_UNSUPPORTED})" in person_message
+    assert detail in person_message
 
 
 def _refusal(**overrides):

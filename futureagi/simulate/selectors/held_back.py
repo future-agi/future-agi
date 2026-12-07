@@ -31,6 +31,7 @@ from simulate.services.hosted_harness_gateway import (
     AUTHORING_FAILED,
     RUNTIME_VALIDATION_FAILED,
     UNKNOWN_FAILURE_CAUSE,
+    FailureCause,
     closed_failure_cause,
 )
 from simulate.services.hosted_harness_ingestion import graded_call_receipt
@@ -214,32 +215,37 @@ _FAILURE_LABELS = {
 }
 # What each cause means and what to do next, in plain words; the stable code stays beside it.
 CAUSE_WORDS = {
-    "agent_exited_before_ready": (
+    FailureCause.AGENT_EXITED_BEFORE_READY: (
         "Didn't start — the agent exited before it was ready. "
         "Fix the crash on startup, then push a new agent version."
     ),
-    "agent_not_ready_in_time": (
+    FailureCause.AGENT_NOT_READY_IN_TIME: (
         "Didn't start in time — the agent wasn't ready within the limit. "
         "Run it again; if it repeats, make it start or listen sooner."
     ),
-    "dependency_not_ready_in_time": (
+    FailureCause.DEPENDENCY_NOT_READY_IN_TIME: (
         "Didn't start in time — a service this run needs wasn't ready within the limit. "
         "Run it again."
     ),
-    "chat_target_timeout": (
+    FailureCause.CHAT_TARGET_TIMEOUT: (
         "Stopped — the agent didn't reply to a message in time. "
         "Run it again. If it repeats, make the agent reply faster."
     ),
-    "chat_target_refused": (
+    FailureCause.CHAT_TARGET_REFUSED: (
         "Stopped — the agent refused the connection. "
         "Check that it listens on the port it was given, then push a new agent version."
     ),
-    "chat_target_failed": (
+    FailureCause.CHAT_TARGET_FAILED: (
         "Stopped: your agent started but returned no reply to the test message. "
         "Verify your entrypoint reads input and outputs a response locally, then retry."
     ),
+    FailureCause.CHAT_INGRESS_UNSUPPORTED: (
+        "Unsupported chat interface — the agent runs as an interactive console or has no "
+        "noninteractive chat entrypoint. Expose an HTTP endpoint, callable, or noninteractive "
+        "CLI command, then push a new agent version."
+    ),
     # No guest text reaches the reader, so the next step is the reader's own.
-    "unknown": (
+    UNKNOWN_FAILURE_CAUSE: (
         "We couldn't run this agent version in its environment, and the run recorded no cause. "
         "Run it again; if it repeats, start the agent on your own machine and check that it "
         "comes up."

@@ -25,6 +25,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from enum import StrEnum
 from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote, unquote, urlparse
@@ -1396,18 +1397,20 @@ _GUEST_INNER_EXCEPTION = re.compile(
 RUNTIME_VALIDATION_FAILED = "We couldn't run this agent version in its environment"
 AUTHORING_FAILED = "Environment authoring failed before a runnable world was saved"
 
+
+class FailureCause(StrEnum):
+    AGENT_EXITED_BEFORE_READY = "agent_exited_before_ready"
+    AGENT_NOT_READY_IN_TIME = "agent_not_ready_in_time"
+    DEPENDENCY_NOT_READY_IN_TIME = "dependency_not_ready_in_time"
+    CHAT_TARGET_TIMEOUT = "chat_target_timeout"
+    CHAT_TARGET_REFUSED = "chat_target_refused"
+    CHAT_TARGET_FAILED = "chat_target_failed"
+    CHAT_INGRESS_UNSUPPORTED = "chat_ingress_unsupported"
+
+
 # Why a candidate failed real-runtime validation, as the harness names it. The only failure
 # fact a coding agent's key reads beyond the label: guest text can quote a held-back case.
-FAILURE_CAUSES = frozenset(
-    {
-        "agent_exited_before_ready",
-        "agent_not_ready_in_time",
-        "dependency_not_ready_in_time",
-        "chat_target_timeout",
-        "chat_target_refused",
-        "chat_target_failed",
-    }
-)
+FAILURE_CAUSES = frozenset(FailureCause)
 UNKNOWN_FAILURE_CAUSE = "unknown"
 
 
