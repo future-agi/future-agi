@@ -4,7 +4,7 @@ import structlog
 from django.core.cache import cache
 from django.core.exceptions import ObjectDoesNotExist
 from django.utils import timezone
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
@@ -481,6 +481,14 @@ class OrgTwoFactorPolicyView(APIView):
 
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        if self.request.method not in SAFE_METHODS:
+            # The organization's sign-in policy is changed from a person's own
+            # sign-in.
+            permissions.append(RequiresPersonalSignIn())
+        return permissions
 
     @validated_request(
         responses={

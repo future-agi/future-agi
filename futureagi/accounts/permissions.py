@@ -16,11 +16,12 @@ class RequiresIndependentAuth(BasePermission):
 
 
 class RequiresPersonalSignIn(BasePermission):
-    """Manage a person's sign-in methods only from that person's own sign-in.
+    """Manage sign-in methods and sign-in settings only from a person's own sign-in.
 
     An organization API key acts for a person without being that person's own
-    sign-in, so it may not list, add, rename or remove a passkey, or set up,
-    confirm or turn off an authenticator app, or regenerate recovery codes.
+    sign-in, so it may not list, add, rename or remove a passkey, set up,
+    confirm or turn off an authenticator app, regenerate recovery codes, or
+    change the organization's identity provider or two-factor policy.
     """
 
     message = "Sign in with your password or OAuth to manage your sign-in methods"
