@@ -958,21 +958,21 @@ Distributed's `backend` read them too.
 
     [[part.section.row]]
     keys = ["VOICE_CALL_TOKEN_KEY"]
-    default = "empty: a key derived from `SECRET_KEY`"
+    default = "empty: per-call credentials are off"
     setups = ["S", "D", "H"]
-    text = "Signs the per-call credential the LiveKit agent worker gets with each call. The Temporal worker that dispatches LiveKit calls (Distributed's `worker`, or `worker-tasks-l` with the per-queue workers) mints it, and the API (`backend`) checks it. Set the same value on both, or every call's credential is refused. Left empty, the key is derived from `SECRET_KEY`, which must then match on both. Standalone's `app` runs both. It must differ from `INTERNAL_API_SECRET`, and so must every key in `VOICE_CALL_TOKEN_KEY_FALLBACKS`: the same value stops the API from starting."
+    text = "Signs the per-call credential the LiveKit agent worker gets with each call. The Temporal worker that dispatches LiveKit calls (Distributed's `worker`, or `worker-tasks-l` with the per-queue workers) mints it, and the API (`backend`) checks it. Set the same value on both, or every call's credential is refused. Left empty, per-call credentials are off: none is handed out and the API refuses any it is sent, so the worker keeps using `INTERNAL_API_SECRET`. Standalone's `app` runs both. It must differ from `INTERNAL_API_SECRET`, and so must every key in `VOICE_CALL_TOKEN_KEY_FALLBACKS`: the same value stops the API from starting."
 
     [[part.section.row]]
     keys = ["VOICE_CALL_TOKEN_KEY_FALLBACKS"]
     default = "empty"
     setups = ["S", "D", "H"]
-    text = "Comma-separated earlier `VOICE_CALL_TOKEN_KEY` values that still verify, so calls in flight survive a key change. Read only while `VOICE_CALL_TOKEN_KEY` is set. Set the same list everywhere that key is set. When you move from the key derived from `SECRET_KEY` to a dedicated `VOICE_CALL_TOKEN_KEY`, list the `SECRET_KEY` value, and any `SECRET_KEY_FALLBACKS` values still in use, here for at least one token lifetime (up to 4.5 hours: the longest call plus a 30-minute buffer) so calls in flight keep working."
+    text = "Comma-separated earlier `VOICE_CALL_TOKEN_KEY` values that still verify, so calls in flight survive a key change. Only earlier values of that key belong here. Read only while `VOICE_CALL_TOKEN_KEY` is set. Set the same list everywhere that key is set. When you change the key, list the previous one here for at least one token lifetime (up to 4.5 hours: the longest call plus a 30-minute buffer) so calls in flight keep working."
 
     [[part.section.row]]
     keys = ["VOICE_INTERNAL_LEGACY_SECRET"]
     default = "`true`"
     setups = ["S", "D", "H"]
-    text = "`true`: the LiveKit agent worker's call routes (call config, transcripts, call updates and the call-ended signal) still accept `INTERNAL_API_SECRET`. `false`: they accept only per-call credentials, so set it once every agent worker sends them. Phone number resolution has its own switch, `VOICE_PHONE_RESOLUTION_LEGACY_SECRET`. This switch and that one retire `INTERNAL_API_SECRET` on the LiveKit agent worker routes only; other routes that accept it are not affected. Read by the API. Only `true`, `false`, `1`, `0`, `yes`, `no`, `on` and `off` are understood; any other value stops the API from starting."
+    text = "`true`: the LiveKit agent worker's call routes (call config, transcripts, call updates and the call-ended signal) still accept `INTERNAL_API_SECRET`. `false`: they accept only per-call credentials, so set it once every agent worker sends them. `false` needs `VOICE_CALL_TOKEN_KEY` set: without it no per-call credential exists, and the API refuses to start. Phone number resolution has its own switch, `VOICE_PHONE_RESOLUTION_LEGACY_SECRET`. This switch and that one retire `INTERNAL_API_SECRET` on the LiveKit agent worker routes only; other routes that accept it are not affected. Read by the API. Only `true`, `false`, `1`, `0`, `yes`, `no`, `on` and `off` are understood; any other value stops the API from starting."
 
     [[part.section.row]]
     keys = ["VOICE_PHONE_RESOLUTION_SECRET"]

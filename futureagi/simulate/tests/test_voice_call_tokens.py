@@ -10,6 +10,7 @@ shared secret works while the legacy setting is on.
 import asyncio
 import json
 import uuid
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -26,6 +27,7 @@ from simulate.services.voice_call_tokens import (
     MAX_CALL_TOKEN_LENGTH,
     CallTokenError,
     call_token_ttl,
+    call_tokens_enabled,
     mint_call_token,
     verify_call_token,
 )
@@ -611,12 +613,6 @@ def test_a_token_makes_the_writes_the_worker_makes(body, binding, egress_room):
             ROOM_A,
             id="unverified-bridge-room",
         ),
-        pytest.param(
-            {"service_provider_call_id": "sip__second"},
-            _stored(livekit={**STORED_LIVEKIT, "room_name": SIP_ROOM_A}),
-            ROOM_A,
-            id="bridge-room-while-the-room-is-a-sip-room",
-        ),
     ],
 )
 def test_a_token_makes_no_other_write(body, binding, egress_room):
@@ -624,6 +620,39 @@ def test_a_token_makes_no_other_write(body, binding, egress_room):
 
     assert response.status_code == 403
     repo.update_lifecycle.assert_not_awaited()
+
+
+# A second SIP room that also passes the own-room check, so only the rules
+# on the stored room can refuse it.
+SECOND_SIP_ROOM_A = "sip__+15550001111_c3d4"
+
+
+def _both_sip_rooms_own(call_id, room):
+    return room in (SIP_ROOM_A, SECOND_SIP_ROOM_A)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(
+            {"provider_call_data": {"livekit": {"room_name": SECOND_SIP_ROOM_A}}},
+            id="room-name",
+        ),
+        pytest.param(
+            {"service_provider_call_id": SECOND_SIP_ROOM_A},
+            id="bridge-room",
+        ),
+    ],
+)
+def test_a_call_bound_to_a_sip_room_binds_no_other(body):
+    binding = _stored(livekit={**STORED_LIVEKIT, "room_name": SIP_ROOM_A})
+
+    response, repo = _patch_call(body, binding, own_sip_room=_both_sip_rooms_own)
+
+    assert response.status_code == 403
+    repo.update_lifecycle.assert_not_awaited()
+    # Refused for the stored room, not because the new room failed its check.
+    repo.room_bound_to_another_call.assert_not_awaited()
 
 
 SIP_WRITE_BACK = {
@@ -681,6 +710,24 @@ def _livekit_write(**keys):
     return {"provider_call_data": {"livekit": keys}}
 
 
+def _nested(levels):
+    """A usage value of ``levels`` nested containers, a dict outermost."""
+    value: object = 1
+    for level in range(levels - 1):
+        value = {"x": value} if level % 2 else [value]
+    return {"x": value}
+
+
+@pytest.mark.parametrize(
+    ("levels", "bounded"),
+    [(1, True), (32, True), (33, False), (10_000, False)],
+)
+def test_usage_nesting_is_bounded_without_recursion(levels, bounded):
+    from simulate.views.livekit_api import _numbers_bounded
+
+    assert _numbers_bounded(_nested(levels)) is bounded
+
+
 @pytest.mark.parametrize(
     "body",
     [
@@ -704,6 +751,10 @@ def _livekit_write(**keys):
         pytest.param(
             _livekit_write(usage={"stt": {"seconds": -2_000_000_000}}),
             id="usage-number-too-small",
+        ),
+        pytest.param(
+            _livekit_write(usage=_nested(33)),
+            id="usage-nested-too-deep",
         ),
     ],
 )
@@ -1191,8 +1242,15 @@ def test_a_call_token_works_when_the_legacy_setting_is_off():
 # ============================================================================
 
 
-def _livekit_service():
+def _skip_without_voice():
+    """Skip, before anything imports from ee, where ee or its LiveKit extra is
+    not installed."""
+    pytest.importorskip("ee.voice.services.livekit.service")
     pytest.importorskip("livekit.api")
+
+
+def _livekit_service():
+    _skip_without_voice()
     from ee.voice.services.livekit.config import LiveKitConfig
     from ee.voice.services.livekit.service import LivekitService
 
@@ -1268,6 +1326,7 @@ def _assert_the_earlier_run_is_cleared(call):
 
 
 def test_the_dispatch_carries_the_call_token_and_the_room_does_not():
+    _skip_without_voice()
     from ee.voice.services.types.voice import InboundCallInput
 
     service = _livekit_service()
@@ -1314,6 +1373,7 @@ def test_the_dispatch_carries_the_call_token_and_the_room_does_not():
 
 
 def test_the_outbound_dispatch_carries_the_call_token_and_the_room_does_not():
+    _skip_without_voice()
     from ee.voice.services.types.voice import OutboundCallInput
 
     service = _livekit_service()
@@ -1396,23 +1456,128 @@ def test_a_token_signed_with_a_listed_earlier_key_still_verifies():
         verify_call_token(token)
 
 
-def test_a_token_from_the_derived_key_verifies_after_moving_to_a_dedicated_key():
-    with override_settings(VOICE_CALL_TOKEN_KEY=""):
-        token = _token()
+# ============================================================================
+# Without VOICE_CALL_TOKEN_KEY, per-call tokens are off
+# ============================================================================
 
-    with override_settings(
-        VOICE_CALL_TOKEN_KEY="dedicated-key",
-        VOICE_CALL_TOKEN_KEY_FALLBACKS=[settings.SECRET_KEY],
-    ):
-        assert verify_call_token(token)[:2] == (CALL_A, ORG)
+
+def test_an_unset_key_leaves_call_tokens_off():
+    token = _token()
+    unset = SimpleNamespace(SECRET_KEY="a-secret-key")
+
+    with patch.object(voice_call_tokens, "settings", unset):
+        assert call_tokens_enabled() is False
+        with pytest.raises(CallTokenError):
+            _token()
+        with pytest.raises(CallTokenError):
+            verify_call_token(token)
+
+
+def test_without_a_key_no_token_is_minted_and_none_verifies():
+    token = _token()
+
+    with override_settings(VOICE_CALL_TOKEN_KEY=""):
+        assert call_tokens_enabled() is False
+        with pytest.raises(CallTokenError):
+            _token()
+        with pytest.raises(CallTokenError):
+            verify_call_token(token)
+        # Not even one signed with SECRET_KEY.
+        payload = {"c": CALL_A, "o": ORG, "w": WORKFLOW, "exp": 4_000_000_000}
+        signed = signing.dumps(payload, key=settings.SECRET_KEY, salt=SALT)
+        with pytest.raises(CallTokenError):
+            verify_call_token(CALL_TOKEN_PREFIX + signed)
+
+
+@pytest.mark.parametrize(
+    ("view_class", "method", "path", "body", "url_kwargs"), CALL_ROUTES
+)
+def test_without_a_key_every_call_route_refuses_a_call_token(
+    view_class, method, path, body, url_kwargs
+):
+    token = _token()
+
     with (
-        override_settings(
-            VOICE_CALL_TOKEN_KEY="dedicated-key",
-            VOICE_CALL_TOKEN_KEY_FALLBACKS=[],
-        ),
-        pytest.raises(CallTokenError),
+        override_settings(VOICE_CALL_TOKEN_KEY=""),
+        patch(REPO, _repo()) as repo,
+        patch(TRANSCRIPTS) as transcripts,
+        patch(GET_CLIENT, new_callable=AsyncMock) as get_client,
     ):
-        verify_call_token(token)
+        response = _send(
+            view_class,
+            _request(method, path, token, body),
+            **url_kwargs,
+        )
+
+    assert response.status_code == 401
+    assert "Invalid token" in str(response.data)
+    repo.get_call_binding.assert_not_awaited()
+    repo.get_call_config.assert_not_awaited()
+    repo.update_lifecycle.assert_not_awaited()
+    assert not transcripts.method_calls
+    get_client.assert_not_awaited()
+
+
+def test_without_a_key_phone_resolution_answers_without_a_token():
+    config = {
+        "call_id": CALL_A,
+        "call_metadata": {},
+        "provider_call_data": {},
+        "status": "ongoing",
+    }
+
+    with override_settings(VOICE_CALL_TOKEN_KEY=""):
+        response = _resolve(dict(config))
+
+    assert response.status_code == 200
+    assert response.data == config
+
+
+@pytest.mark.parametrize("direction", ["inbound", "outbound"])
+def test_without_a_key_dispatch_carries_no_token(direction):
+    _skip_without_voice()
+    from ee.voice.services.types.voice import InboundCallInput, OutboundCallInput
+
+    service = _livekit_service()
+    lkapi = _lkapi()
+    call = _call_from_an_earlier_run()
+    # A token in the workflow's metadata is never passed on.
+    metadata = {"workflow_id": WORKFLOW, "call_token": f"{CALL_TOKEN_PREFIX}x"}
+
+    with (
+        override_settings(VOICE_CALL_TOKEN_KEY=""),
+        patch.object(service, "_create_api", return_value=lkapi),
+        patch(ORG_LOOKUP, new_callable=AsyncMock, return_value=ORG) as org_lookup,
+        patch("simulate.models.test_execution.CallExecution.objects") as objects,
+    ):
+        objects.aget = AsyncMock(return_value=call)
+        if direction == "inbound":
+            service.initiate_inbound_call(
+                InboundCallInput(
+                    call_id=CALL_A,
+                    user_phone_number=PHONE,
+                    system_prompt="Test.",
+                    metadata=metadata,
+                )
+            )
+        else:
+            service.initiate_outbound_call(
+                OutboundCallInput(
+                    call_execution_id=CALL_A,
+                    system_prompt="Test.",
+                    phone_number=PHONE,
+                    provider_phone_id="phone-1",
+                    metadata=metadata,
+                )
+            )
+
+    # Dispatch goes ahead; the worker uses the shared secret for this call.
+    lkapi.agent_dispatch.create_dispatch.assert_awaited_once()
+    dispatch, room = _sent_metadata(lkapi)
+    assert "call_token" not in dispatch
+    assert dispatch["workflow_id"] == WORKFLOW
+    assert "call_token" not in json.loads(room)
+    org_lookup.assert_not_awaited()
 
 
 class _UnknownScopeView(CallConfigView):
@@ -1684,8 +1849,36 @@ def test_a_voice_secret_or_key_must_not_be_the_shared_secret(name):
     assert _not_the_shared_secret(name, "narrow", "shared") == "narrow"
     assert _not_the_shared_secret(name, "", "shared") == ""
     assert _not_the_shared_secret(name, "", "") == ""
-    with pytest.raises(ImproperlyConfigured, match=f"{name} must differ"):
-        _not_the_shared_secret(name, "shared", "shared")
+    assert _not_the_shared_secret(name, " ", " ") == " "
+    for value, shared in [
+        ("shared", "shared"),
+        (" shared", "shared"),
+        ("shared\n", " shared "),
+    ]:
+        with pytest.raises(ImproperlyConfigured, match=f"{name} must differ"):
+            _not_the_shared_secret(name, value, shared)
+
+
+@pytest.mark.parametrize(
+    ("legacy_on", "token_key", "starts"),
+    [
+        (True, "", True),
+        (True, "a-key", True),
+        (False, "a-key", True),
+        (False, "", False),
+        (False, "   ", False),
+    ],
+)
+def test_the_legacy_switch_is_off_only_while_call_tokens_are_on(
+    legacy_on, token_key, starts
+):
+    from tfc.settings.settings import _voice_worker_credential
+
+    if starts:
+        assert _voice_worker_credential(legacy_on, token_key) is legacy_on
+    else:
+        with pytest.raises(ImproperlyConfigured, match="VOICE_CALL_TOKEN_KEY"):
+            _voice_worker_credential(legacy_on, token_key)
 
 
 class _MisnamedSwitchView(CallConfigView):

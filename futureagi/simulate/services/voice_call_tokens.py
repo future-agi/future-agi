@@ -1,9 +1,10 @@
 """Per-call credentials for the voice agent worker.
 
 A token names one call execution, its organization and the workflow the call
-was dispatched for, and carries its own expiry. It is signed with ``VOICE_CALL_TOKEN_KEY`` when that is set (keys in
-``VOICE_CALL_TOKEN_KEY_FALLBACKS`` still verify), and otherwise with a key
-derived from ``SECRET_KEY`` under a fixed salt.
+was dispatched for, and carries its own expiry. Tokens exist only while
+``VOICE_CALL_TOKEN_KEY`` is set: it signs them, and keys in
+``VOICE_CALL_TOKEN_KEY_FALLBACKS`` still verify. With no key, none is minted
+and none verifies.
 """
 
 from __future__ import annotations
@@ -39,18 +40,19 @@ class CallToken(NamedTuple):
     workflow_id: str = ""
 
 
-def _dedicated_key() -> str:
+def _key() -> str:
     key = getattr(settings, "VOICE_CALL_TOKEN_KEY", "")
     return key if isinstance(key, str) else ""
 
 
-def _dedicated_fallback_keys() -> list[str]:
+def _fallback_keys() -> list[str]:
     keys = getattr(settings, "VOICE_CALL_TOKEN_KEY_FALLBACKS", ())
     return [key for key in keys if isinstance(key, str) and key]
 
 
-def _key() -> str:
-    return _dedicated_key() or str(settings.SECRET_KEY)
+def call_tokens_enabled() -> bool:
+    """Whether per-call tokens are on: only while VOICE_CALL_TOKEN_KEY is set."""
+    return bool(_key())
 
 
 def _now() -> int:
@@ -72,7 +74,13 @@ def call_token_ttl(voice_settings: dict[str, Any] | None) -> int:
 def mint_call_token(
     call_execution_id, organization_id, ttl_seconds: int, workflow_id: str = ""
 ) -> str:
-    """Return a token for one dispatch of a call, valid for ``ttl_seconds``."""
+    """Return a token for one dispatch of a call, valid for ``ttl_seconds``.
+
+    Raises ``CallTokenError`` while tokens are off (see ``call_tokens_enabled``).
+    """
+    key = _key()
+    if not key:
+        raise CallTokenError("call tokens are off")
     ttl = int(ttl_seconds)
     if ttl <= 0:
         raise ValueError("ttl_seconds must be positive")
@@ -84,29 +92,30 @@ def mint_call_token(
         "w": str(workflow_id or ""),
         "exp": _now() + ttl,
     }
-    return CALL_TOKEN_PREFIX + signing.dumps(payload, key=_key(), salt=_SALT)
+    return CALL_TOKEN_PREFIX + signing.dumps(payload, key=key, salt=_SALT)
 
 
 def verify_call_token(token: object) -> CallToken:
     """Return what a valid token names.
 
-    Raises ``CallTokenError`` for anything else. The signature check is the
-    constant-time comparison in ``django.core.signing``.
+    Raises ``CallTokenError`` for anything else, and for every token while
+    tokens are off. The signature check is the constant-time comparison in
+    ``django.core.signing``.
     """
+    key = _key()
+    if not key:
+        raise CallTokenError("call tokens are off")
     if not isinstance(token, str) or not token.startswith(CALL_TOKEN_PREFIX):
         raise CallTokenError("malformed")
     if len(token) > MAX_CALL_TOKEN_LENGTH:
         raise CallTokenError("malformed")
-    dedicated = _dedicated_key()
     try:
         payload = signing.loads(
             token[len(CALL_TOKEN_PREFIX) :],
-            key=dedicated or str(settings.SECRET_KEY),
+            key=key,
             salt=_SALT,
-            # A dedicated key verifies with VOICE_CALL_TOKEN_KEY_FALLBACKS; a
-            # key derived from SECRET_KEY with SECRET_KEY_FALLBACKS. Either way
-            # a rotation spares calls in flight.
-            fallback_keys=[*_dedicated_fallback_keys()] if dedicated else None,
+            # Earlier keys still verify, so a rotation spares calls in flight.
+            fallback_keys=[*_fallback_keys()],
         )
     except (signing.BadSignature, ValueError, TypeError) as exc:
         raise CallTokenError("bad signature") from exc

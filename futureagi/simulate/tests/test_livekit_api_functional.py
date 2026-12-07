@@ -7,10 +7,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from asgiref.sync import async_to_sync
 from django.test import override_settings
-from model_hub.models.choices import StatusType
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
+from model_hub.models.choices import StatusType
 from simulate.models import AgentDefinition, RunTest, Scenarios
 from simulate.models.simulation_phone_number import SimulationPhoneNumber
 from simulate.models.test_execution import (
@@ -405,6 +405,7 @@ class TestPhoneResolutionAgainstTheDatabase:
     off: it governs the call routes only."""
 
     NUMBER = "+15550001111"
+    OTHER_NUMBER = "+15550003333"
     PATH = "/simulate/api/livekit/phone-resolution/{}/"
 
     @pytest.fixture(autouse=True)
@@ -413,35 +414,57 @@ class TestPhoneResolutionAgainstTheDatabase:
         settings.VOICE_CALL_TOKEN_KEY = "test-voice-call-token-key"
         settings.VOICE_INTERNAL_LEGACY_SECRET = False
 
-    def _number(self, status, call=None):
+    def _number(self, status, call=None, number=NUMBER):
         return SimulationPhoneNumber.objects.create(
-            phone_number=self.NUMBER,
-            provider_phone_id="phone-resolution-test",
+            phone_number=number,
+            provider_phone_id=f"phone-resolution-{number}",
             status=status,
             current_call_execution=call,
         )
 
-    def _resolve(self, client):
+    def _resolve(self, client, number=NUMBER):
         return client.get(
-            self.PATH.format(self.NUMBER),
+            self.PATH.format(number),
             HTTP_AUTHORIZATION=f"Bearer {RESOLUTION_SECRET}",
         )
 
-    def test_an_in_use_number_answers_with_its_calls_token(
-        self, client, ongoing_call, organization
+    @pytest.fixture
+    def other_call(self, test_execution, scenario):
+        return CallExecution.objects.create(
+            test_execution=test_execution,
+            scenario=scenario,
+            phone_number=self.OTHER_NUMBER,
+            status=CallExecution.CallStatus.ONGOING,
+            provider_call_data={
+                ProviderChoices.LIVEKIT: {"workflow_id": "wf-other-call"},
+            },
+        )
+
+    @pytest.mark.parametrize("requested", ["seeded", "other"])
+    def test_each_in_use_number_answers_with_its_own_calls_token(
+        self, client, ongoing_call, other_call, organization, requested
     ):
         self._number(SimulationPhoneNumber.PhoneStatus.IN_USE, ongoing_call)
+        self._number(
+            SimulationPhoneNumber.PhoneStatus.IN_USE,
+            other_call,
+            number=self.OTHER_NUMBER,
+        )
+        number, call, workflow = {
+            # The seeded call stores no workflow, so its token names none.
+            "seeded": (self.NUMBER, ongoing_call, ""),
+            "other": (self.OTHER_NUMBER, other_call, "wf-other-call"),
+        }[requested]
 
-        response = self._resolve(client)
+        response = self._resolve(client, number)
 
         assert response.status_code == 200
         body = response.json()
-        assert body["call_id"] == str(ongoing_call.id)
-        # The seeded call stores no workflow, so the token names none.
+        assert body["call_id"] == str(call.id)
         assert verify_call_token(body["call_token"]) == (
-            str(ongoing_call.id),
+            str(call.id),
             str(organization.id),
-            "",
+            workflow,
         )
 
     def test_a_number_not_in_use_answers_404_without_a_token(

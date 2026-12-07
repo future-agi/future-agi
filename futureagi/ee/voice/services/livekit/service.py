@@ -75,14 +75,27 @@ async def _call_organization_id(call_id: str) -> str:
 
 async def _dispatch_call_token(
     call_id: str, voice_settings: dict[str, Any] | None, workflow_id: str
-) -> str:
-    """Mint the agent worker's credential for this dispatch of the call."""
-    from simulate.services.voice_call_tokens import call_token_ttl, mint_call_token
+) -> dict[str, str]:
+    """The agent worker's credential for this dispatch of the call, as the
+    dispatch metadata entry; empty while per-call tokens are off."""
+    from simulate.services.voice_call_tokens import (
+        call_token_ttl,
+        call_tokens_enabled,
+        mint_call_token,
+    )
 
+    if not call_tokens_enabled():
+        return {}
     org_id = await _call_organization_id(call_id)
-    return mint_call_token(
+    token = mint_call_token(
         call_id, org_id, call_token_ttl(voice_settings), workflow_id=workflow_id
     )
+    return {"call_token": token}
+
+
+def _without_call_token(metadata: dict[str, Any] | None) -> dict[str, Any]:
+    """Workflow metadata for dispatch; only dispatch itself sets a call token."""
+    return {k: v for k, v in (metadata or {}).items() if k != "call_token"}
 
 
 def _run_async(coro):
@@ -194,8 +207,9 @@ class LivekitService(VoiceServiceBlueprint):
             # The agent worker starts egress in its entrypoint so recording
             # begins when the agent is ready, keeping timestamp alignment simple.
 
-            # 2. Dispatch agent with persona metadata. The call token goes in
-            #    the dispatch metadata, which only the dispatched agent gets.
+            # 2. Dispatch agent with persona metadata. The call token, while
+            #    tokens are on, goes in the dispatch metadata, which only the
+            #    dispatched agent gets.
             call_token = await _dispatch_call_token(
                 input.call_id, input.voice_settings, workflow_id
             )
@@ -205,8 +219,8 @@ class LivekitService(VoiceServiceBlueprint):
                     "voice_settings": input.voice_settings or {},
                     "call_id": input.call_id,
                     "backend_url": self.config.backend_callback_url,
-                    **(input.metadata or {}),
-                    "call_token": call_token,
+                    **_without_call_token(input.metadata),
+                    **call_token,
                 }
             )
             dispatch = await lkapi.agent_dispatch.create_dispatch(
@@ -358,8 +372,8 @@ class LivekitService(VoiceServiceBlueprint):
                     "call_id": input.call_execution_id,
                     "backend_url": self.config.backend_callback_url,
                     "outbound_sip": True,
-                    **(input.metadata or {}),
-                    "call_token": call_token,
+                    **_without_call_token(input.metadata),
+                    **call_token,
                 }
             )
             dispatch = await lkapi.agent_dispatch.create_dispatch(

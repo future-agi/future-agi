@@ -50,6 +50,7 @@ from simulate.services.voice_call_tokens import (
     CallToken,
     CallTokenError,
     call_token_ttl,
+    call_tokens_enabled,
     mint_call_token,
     verify_call_token,
 )
@@ -258,6 +259,8 @@ class InternalAPIView(AsyncAPIView):
 
         token = auth_header[7:]
         if token.startswith(CALL_TOKEN_PREFIX):
+            if not call_tokens_enabled():
+                raise _forbidden("Invalid token")
             if self.call_token_scope not in _CALL_TOKEN_SCOPES:
                 raise _denied(_CALL_TOKEN_NOT_ACCEPTED)
             try:
@@ -483,9 +486,10 @@ class PhoneResolutionView(InternalAPIView):
 async def _resolved_call_token(config: dict[str, Any]) -> str | None:
     """A token for the one call a phone number resolved to, minted as at
     dispatch: the call's organization, its stored workflow, and a lifetime
-    from its voice settings. None when the call cannot be found."""
+    from its voice settings. None when tokens are off or the call cannot be
+    found."""
     call_id = config.get("call_id")
-    if not call_id:
+    if not call_id or not call_tokens_enabled():
         return None
     binding = await CallExecutionRepository.get_call_binding(call_id)
     if binding is None:
@@ -583,15 +587,25 @@ def _is_dict(value: object) -> bool:
 _USAGE_MAX_NUMBER = 1_000_000_000
 
 
+# Usage is a few levels deep; anything nested deeper is refused.
+_USAGE_MAX_DEPTH = 32
+
+
 def _numbers_bounded(value: object) -> bool:
-    """Every number at any depth is finite and at most 1e9 in size."""
-    if isinstance(value, dict):
-        return all(_numbers_bounded(item) for item in value.values())
-    if isinstance(value, list):
-        return all(_numbers_bounded(item) for item in value)
-    if isinstance(value, int | float) and not isinstance(value, bool):
-        # NaN and infinities fail this comparison too.
-        return abs(value) <= _USAGE_MAX_NUMBER
+    """Nesting is at most 32 levels deep, and every number in it is finite and
+    at most 1e9 in size. Walked without recursion."""
+    pending: list[tuple[object, int]] = [(value, 0)]
+    while pending:
+        item, depth = pending.pop()
+        if isinstance(item, dict | list):
+            if depth >= _USAGE_MAX_DEPTH:
+                return False
+            children = item.values() if isinstance(item, dict) else item
+            pending.extend((child, depth + 1) for child in children)
+        elif isinstance(item, int | float) and not isinstance(item, bool):
+            # NaN and infinities fail this comparison too.
+            if not abs(item) <= _USAGE_MAX_NUMBER:
+                return False
     return True
 
 
@@ -871,8 +885,10 @@ class TemporalSignalView(InternalAPIView):
         signal_status = data.get("status", "completed")
         duration_seconds = data.get("duration_seconds", 0)
         end_reason = data.get("end_reason", "agent_session_closed")
-        # The reported duration becomes the call's billed length, so it is
-        # bounded on every credential. The worker caps its calls at an hour.
+        # The signalled duration becomes the call's billed length, so it is
+        # at most 16200 seconds under either credential (a call token or the
+        # shared secret). PATCH duration_seconds has the same bound under a
+        # call token.
         if duration_seconds > _MAX_CALL_DURATION_SECONDS:
             return _gm.bad_request(_DURATION_TOO_LONG)
 
@@ -980,9 +996,14 @@ class LiveCallListenerTokenView(APIView):
         },
     )
     def get(self, request: Request, call_id: str) -> Response:
+        from accounts.utils import get_request_organization
         from tfc.ee_gates import voice_sim_gate_response
 
-        denial = voice_sim_gate_response(request.user.organization)
+        # The request's organization: gated here, and the scope of the lookup.
+        user_organization = get_request_organization(request)
+        if not user_organization:
+            return self.gm.not_found("Call not found")
+        denial = voice_sim_gate_response(user_organization)
         if denial is not None:
             return denial
 
@@ -991,21 +1012,17 @@ class LiveCallListenerTokenView(APIView):
         _lk_api = load_extra("livekit.api", "voice")
         AccessToken, VideoGrants = _lk_api.AccessToken, _lk_api.VideoGrants
 
-        from accounts.utils import get_request_organization
         from simulate.models.test_execution import CallExecution
         from simulate.views.scoping import run_test_workspace_filter
 
         # Only a call of a run in the request's organization and workspace;
         # any other call answers exactly as a call that does not exist.
-        user_organization = get_request_organization(request)
-        call: CallExecution | None = None
-        if user_organization:
-            call = CallExecution.objects.filter(
-                run_test_workspace_filter(request, "test_execution__run_test"),
-                id=call_id,
-                test_execution__run_test__organization=user_organization,
-                test_execution__run_test__deleted=False,
-            ).first()
+        call: CallExecution | None = CallExecution.objects.filter(
+            run_test_workspace_filter(request, "test_execution__run_test"),
+            id=call_id,
+            test_execution__run_test__organization=user_organization,
+            test_execution__run_test__deleted=False,
+        ).first()
         if call is None:
             return self.gm.not_found("Call not found")
 

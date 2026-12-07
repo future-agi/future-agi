@@ -1029,16 +1029,17 @@ def _voice_switch(name: str, raw: str) -> bool:
 
 
 def _not_the_shared_secret(name: str, value: str, shared: str) -> str:
-    """A voice worker secret or key, which must not be the shared secret."""
+    """A voice worker secret or key, which must not be the shared secret, also
+    when the two differ only in surrounding whitespace."""
 
     from django.core.exceptions import ImproperlyConfigured
 
-    if value and value == shared:
+    if value.strip() and value.strip() == shared.strip():
         raise ImproperlyConfigured(f"{name} must differ from INTERNAL_API_SECRET")
     return value
 
 
-# Signing key for per-call voice worker tokens; empty derives one from SECRET_KEY.
+# Signing key for per-call voice worker tokens; empty turns the tokens off.
 VOICE_CALL_TOKEN_KEY = _not_the_shared_secret(
     "VOICE_CALL_TOKEN_KEY",
     os.getenv("VOICE_CALL_TOKEN_KEY", ""),
@@ -1055,10 +1056,29 @@ VOICE_PHONE_RESOLUTION_SECRET = _not_the_shared_secret(
     os.getenv("VOICE_PHONE_RESOLUTION_SECRET", ""),
     INTERNAL_API_SECRET,
 )
+
+
+def _voice_worker_credential(legacy_on: bool, token_key: str) -> bool:
+    """The legacy switch, which may be off only while per-call tokens are on:
+    otherwise the worker's call routes would accept no credential at all."""
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    if not legacy_on and not token_key.strip():
+        raise ImproperlyConfigured(
+            "VOICE_INTERNAL_LEGACY_SECRET can be false only while "
+            "VOICE_CALL_TOKEN_KEY is set"
+        )
+    return legacy_on
+
+
 # Whether the LiveKit worker's call routes still accept INTERNAL_API_SECRET.
-VOICE_INTERNAL_LEGACY_SECRET = _voice_switch(
-    "VOICE_INTERNAL_LEGACY_SECRET",
-    os.getenv("VOICE_INTERNAL_LEGACY_SECRET", "true"),
+VOICE_INTERNAL_LEGACY_SECRET = _voice_worker_credential(
+    _voice_switch(
+        "VOICE_INTERNAL_LEGACY_SECRET",
+        os.getenv("VOICE_INTERNAL_LEGACY_SECRET", "true"),
+    ),
+    VOICE_CALL_TOKEN_KEY,
 )
 # Whether LiveKit phone resolution still accepts INTERNAL_API_SECRET.
 VOICE_PHONE_RESOLUTION_LEGACY_SECRET = _voice_switch(
