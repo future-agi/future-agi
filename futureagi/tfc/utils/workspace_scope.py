@@ -51,6 +51,6 @@ def closed_without_workspace(workspace=None):
     return workspace is None and get_workspace_reads_closed()
 
 
-def no_rows_q():
+def no_rows_q() -> Q:
     """A filter that matches no row."""
     return Q(pk__in=[])

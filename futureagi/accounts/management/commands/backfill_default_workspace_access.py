@@ -168,7 +168,7 @@ def _legacy_only_accounts():
 
 def _plan():
     """Return the pairs to write and the counts of everything checked."""
-    counts = Counter()
+    counts: Counter[str] = Counter()
     pairs = []
     defaults = _default_workspace_ids()
     in_a_workspace = _pairs_in_a_workspace()
@@ -314,9 +314,7 @@ def _write_backup(path, started_at, pairs):
     try:
         descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
-        raise CommandError(
-            "The backup file already exists; give a new path."
-        ) from None
+        raise CommandError("The backup file already exists; give a new path.") from None
     except OSError as exc:
         raise CommandError(
             f"The backup file could not be created ({type(exc).__name__})."
@@ -475,9 +473,9 @@ class Command(BaseCommand):
             self.stdout.write(f"{label}: {value}")
 
     def _apply(self, pairs, batch_size):
-        totals = Counter()
+        totals: Counter[str] = Counter()
         for number, start in enumerate(range(0, len(pairs), batch_size), start=1):
-            batch_counts = Counter()
+            batch_counts: Counter[str] = Counter()
             try:
                 with transaction.atomic():
                     # Accounts are locked in id order, as other multi-account
@@ -485,9 +483,9 @@ class Command(BaseCommand):
                     batch = pairs[start : start + batch_size]
                     for pair in sorted(batch, key=lambda item: item.user_id):
                         batch_counts[_write_one(pair)] += 1
-            except Exception as exc:
-                # A database error's text can carry row values, so only its
-                # class is reported.
+            except Exception as exc:  # noqa: BLE001 - only the class is reported
+                # Any error's text can carry row values, so only its class is
+                # reported, whatever failed.
                 self._write_lines((label, totals[label]) for label in APPLY_LABELS)
                 raise CommandError(
                     f"Batch {number} failed ({type(exc).__name__}) and was rolled "
@@ -532,7 +530,7 @@ class Command(BaseCommand):
                         # removed that its commit would drop.
                         if transaction.get_rollback() or as_written.exists():
                             raise RuntimeError("rollback batch not confirmed")
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - only the class is reported
                 self._write_rollback_lines(apply, len(rows), matched, deleted)
                 raise CommandError(
                     f"Rollback batch {number} failed ({type(exc).__name__}) and "
