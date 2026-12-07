@@ -1,6 +1,5 @@
 import PropTypes from "prop-types";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { v4 as uuidv4 } from "uuid";
+import { useMemo, useState } from "react";
 import {
   Alert,
   Box,
@@ -28,13 +27,13 @@ import {
   MAX_ASK_CATEGORIES,
   MAX_ASK_QUESTIONS,
   askBody,
-  checkAsk,
-  launchAsk,
 } from "src/api/simulate-environments/runAsks";
 
-import { READS, SCOPES, creditsLabel, readsOfKinds } from "./askModel";
+import AskFooter, { AskFailure, AskRefusal } from "./AskFooter";
+import { READS, SCOPES, readsOfKinds } from "./askModel";
 import { DOCS_HREF } from "./resultStatus";
 import ScopePicker, { FieldLabel, ScopeReview } from "./ScopePicker";
+import useAskCheck from "./useAskCheck";
 
 /*
   Ask about this run's saved trials: Observe's Instant eval question editor,
@@ -43,8 +42,6 @@ import ScopePicker, { FieldLabel, ScopeReview } from "./ScopePicker";
   launches exactly what that check showed.
 */
 
-// A check waits this long after the last edit, so typing doesn't send one a key.
-const CHECK_DELAY_MS = 500;
 // Refusals that mean what the person saw is out of date: check again.
 const STALE = new Set(["selection_changed", "cost_changed"]);
 // Conversation-level questions, as Observe offers for sessions.
@@ -96,21 +93,12 @@ export default function AskTrialsComposer({
   disabledReason = null,
   onCancel,
   onLaunched,
+  onMaybeLaunched,
 }) {
   const [start] = useState(() => draftOf(initial));
   const [questions, setQuestions] = useState(start.questions);
   const [reads, setReads] = useState(start.reads);
   const [scope, setScope] = useState(start.scope);
-  const [check, setCheck] = useState(null);
-  const [checking, setChecking] = useState(false);
-  const [error, setError] = useState(null);
-  // A launch refusal stays on screen above the new check it caused.
-  const [notice, setNotice] = useState(null);
-  const [recheck, setRecheck] = useState(0);
-  const [launching, setLaunching] = useState(false);
-  // Only the latest check may land; a launch is never sent twice.
-  const requestRef = useRef(0);
-  const launchingRef = useRef(false);
 
   const scopeIds = { failed: calls.failedIds, passed: calls.passedIds };
   const options = SCOPES.map((one) => ({
@@ -169,43 +157,37 @@ export default function AskTrialsComposer({
     ready.length <= questionCap &&
     !disabledReason;
 
-  // Any change throws the last check away, and the new one is sent once the
-  // person stops typing.
-  useEffect(() => {
-    requestRef.current += 1;
-    const request = requestRef.current;
-    setCheck(null);
-    setError(null);
-    if (!canCheck) {
-      setChecking(false);
-      return undefined;
-    }
-    setChecking(true);
-    const timer = setTimeout(async () => {
-      try {
-        const result = await checkAsk(executionId, body);
-        // One key per check: the same launch sent again (a retry after a
-        // lost response) returns the ask it started instead of another.
-        if (request === requestRef.current)
-          setCheck({ ...result, launchKey: uuidv4() });
-      } catch (failure) {
-        if (request === requestRef.current)
-          setError(failure?.message || "Couldn't check these trials");
-      } finally {
-        if (request === requestRef.current) setChecking(false);
-      }
-    }, CHECK_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [body, canCheck, executionId, recheck]);
+  const {
+    check,
+    checking,
+    error,
+    retryable,
+    recheck,
+    notice,
+    clearNotice,
+    unanswered,
+    launching,
+    launch,
+    canLaunch,
+  } = useAskCheck({
+    executionId,
+    body,
+    canCheck,
+    stale: STALE,
+    checkFailed: "Couldn't check these trials",
+    launchFailed: "Couldn't start the ask",
+    onLaunched,
+    onMaybeLaunched,
+  });
 
   const edit = (index, next) => {
-    setNotice(null);
+    clearNotice();
     setQuestions((current) =>
       current.map((one, at) => (at === index ? { ...one, ...next } : one)),
     );
   };
   const pickExample = (example) => {
-    setNotice(null);
+    clearNotice();
     const next = blank(example);
     setQuestions((current) => {
       const empty = current.findIndex((one) => !typed(one));
@@ -215,39 +197,9 @@ export default function AskTrialsComposer({
     });
   };
 
-  const launch = async () => {
-    if (launchingRef.current || !check) return;
-    launchingRef.current = true;
-    setLaunching(true);
-    setNotice(null);
-    try {
-      const launched = await launchAsk(executionId, body, check);
-      onLaunched(launched.id);
-    } catch (failure) {
-      setNotice(failure?.message || "Couldn't start the ask");
-      if (STALE.has(failure?.code)) setRecheck((n) => n + 1);
-    } finally {
-      launchingRef.current = false;
-      setLaunching(false);
-    }
-  };
-
   // Every question reads the same parts, so the first one's counts hold.
   const checked = check?.questions?.[0] ?? null;
   const shownN = checked ? checked.ready : requested;
-  const canLaunch =
-    !!check &&
-    !check.refusal &&
-    check.answers > 0 &&
-    !checking &&
-    !launching &&
-    !disabledReason;
-  const price = check
-    ? creditsLabel(check.credits_estimate) ||
-      (check.priced_by_use?.length
-        ? "priced on what it uses"
-        : "no credits charged")
-    : "the cost shows once a question is typed";
 
   return (
     <Box
@@ -275,7 +227,7 @@ export default function AskTrialsComposer({
           scope={scope}
           options={options}
           onScope={(value) => {
-            setNotice(null);
+            clearNotice();
             setScope(value);
           }}
           runLabel={runLabel}
@@ -390,77 +342,39 @@ export default function AskTrialsComposer({
             {`One ask reads up to ${MAX_ASK_CALLS} trials; this choice has ${requested}.`}
           </Alert>
         )}
-        {check?.refusal && (
-          <Alert severity="warning" data-testid="ask-refusal">
-            {check.refusal.message}
-          </Alert>
-        )}
+        <AskRefusal
+          testId="ask-refusal"
+          refusal={check?.refusal}
+          onRetry={recheck}
+        />
         {ready.length > questionCap && (
           <Alert severity="warning" data-testid="ask-over-answers">
             {`One ask gives up to ${MAX_ASK_ANSWERS.toLocaleString("en-US")} answers: ${requested} trials take up to ${questionCap} ${questionCap === 1 ? "question" : "questions"}. Remove one or pick fewer trials.`}
           </Alert>
         )}
-        {(notice || error) && (
-          <Alert
-            severity="error"
-            data-testid="ask-error"
-            action={
-              error && !notice ? (
-                <Button
-                  color="inherit"
-                  size="small"
-                  onClick={() => setRecheck((n) => n + 1)}
-                >
-                  Check again
-                </Button>
-              ) : undefined
-            }
-          >
-            {notice || error}
-          </Alert>
-        )}
+        <AskFailure
+          testId="ask-error"
+          notice={notice}
+          error={error}
+          retryable={retryable}
+          unanswered={unanswered}
+          onRetry={recheck}
+        />
       </Stack>
 
-      {/* Pinned to the bottom while the form is short, and sticky once it
-          scrolls, so adding a question or an example never moves it. */}
-      <Stack
-        spacing={0.75}
-        sx={{
-          mt: "auto",
-          position: "sticky",
-          bottom: 0,
-          zIndex: 1,
-          bgcolor: "background.paper",
-          borderTop: 1,
-          borderColor: "divider",
-          py: 1.5,
-        }}
-      >
-        <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-          Extra to the run&apos;s task checks · {price}.
-        </Typography>
-        <Stack direction="row" alignItems="center" spacing={1.5}>
-          <Button
-            variant="contained"
-            color="primary"
-            disabled={!canLaunch}
-            onClick={launch}
-          >
-            {launching
-              ? "Starting…"
-              : `Evaluate ${shownN} ${shownN === 1 ? "trial" : "trials"}`}
-          </Button>
-          {onCancel && (
-            <Button onClick={onCancel} sx={{ color: "text.secondary" }}>
-              Cancel
-            </Button>
-          )}
-          <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-            {disabledReason ||
-              `${Math.max(1, ready.length)} ${ready.length > 1 ? "questions" : "question"}`}
-          </Typography>
-        </Stack>
-      </Stack>
+      <AskFooter
+        check={check}
+        waiting="the cost shows once a question is typed"
+        shownN={shownN}
+        canLaunch={canLaunch}
+        launching={launching}
+        onLaunch={launch}
+        onCancel={onCancel}
+        aside={
+          disabledReason ||
+          `${Math.max(1, ready.length)} ${ready.length > 1 ? "questions" : "question"}`
+        }
+      />
     </Box>
   );
 }
@@ -480,4 +394,6 @@ AskTrialsComposer.propTypes = {
   disabledReason: PropTypes.string,
   onCancel: PropTypes.func,
   onLaunched: PropTypes.func.isRequired,
+  // A launch got no answer and may have started an ask: read the results again.
+  onMaybeLaunched: PropTypes.func,
 };
