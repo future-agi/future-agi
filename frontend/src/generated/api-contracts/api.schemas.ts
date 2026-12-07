@@ -16455,6 +16455,10 @@ export type RuntimeComparisonResultApiChangedSkillsItem = {
 
 export type RuntimeComparisonResultApiLinks = { [key: string]: string | null };
 
+export type RuntimeComparisonResultApiConsequence = {
+  [key: string]: string | null;
+} | null;
+
 export interface RuntimeComparisonResultApi {
   event_id: string | null;
   /** @minLength 1 */
@@ -16487,6 +16491,7 @@ export interface RuntimeComparisonResultApi {
   truncated: boolean;
   /** @minLength 1 */
   totals_note: string;
+  consequence?: RuntimeComparisonResultApiConsequence;
 }
 
 export interface SkillsRuntimeComparisonResultResponseApi {
@@ -22990,6 +22995,26 @@ export type SkillsHubLabelEventApiActor = {
   kind: "user" | "api_key";
 } | null;
 
+export type SkillsHubLabelEventApiConsequence = {
+  outcome: "regressed" | "held" | "insufficient_evidence";
+  /** @minLength 1 */
+  verdict: string;
+  window_hours: number;
+  window_complete: boolean;
+  trigger: {
+    /** @minLength 1 */
+    metric: string;
+    agents: number;
+  } | null;
+  evidence: {
+    before_traces: number;
+    after_traces: number;
+    agents: number;
+    truncated: boolean;
+  };
+  evaluated_at: string;
+} | null;
+
 export interface SkillsHubLabelEventApi {
   readonly event_id?: string;
   release_revision: number | null;
@@ -23000,6 +23025,7 @@ export interface SkillsHubLabelEventApi {
   readonly actor?: SkillsHubLabelEventApiActor;
   note: string;
   created_at: string;
+  readonly consequence?: SkillsHubLabelEventApiConsequence;
 }
 
 export interface SkillsHubHistoryPageApi {
@@ -23043,6 +23069,147 @@ export interface SkillsHubRemoveLabelRequestApi {
   expected_release_revision?: number;
   /** @minimum 1 */
   expected_version?: number | null;
+}
+
+export type SkillsHubLabelRollbackPreviewApiPath =
+  (typeof SkillsHubLabelRollbackPreviewApiPath)[keyof typeof SkillsHubLabelRollbackPreviewApiPath];
+
+export const SkillsHubLabelRollbackPreviewApiPath = {
+  label_move: "label_move",
+  release_request: "release_request",
+} as const;
+
+export type SkillsHubLabelRollbackPreviewApiConsequence = {
+  outcome: "regressed" | "held" | "insufficient_evidence";
+  /** @minLength 1 */
+  verdict: string;
+  window_hours: number;
+  window_complete: boolean;
+  trigger: {
+    /** @minLength 1 */
+    metric: string;
+    agents: number;
+  } | null;
+  evidence: {
+    before_traces: number;
+    after_traces: number;
+    agents: number;
+    truncated: boolean;
+  };
+  evaluated_at: string;
+} | null;
+
+export type SkillsHubLabelRollbackPreviewApiRelease = {
+  packet: SkillsContextReleasePacketApi;
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[a-f0-9]{64}$
+   */
+  fingerprint: string;
+} | null;
+
+export type SkillsHubLabelRollbackPreviewApiFrom = {
+  version: number;
+  version_id: string;
+  /** @minLength 1 */
+  digest: string;
+};
+
+export type SkillsHubLabelRollbackPreviewApiTo = {
+  version: number;
+  version_id: string;
+  /** @minLength 1 */
+  digest: string;
+};
+
+export interface SkillsHubLabelRollbackPreviewApi {
+  event_id: string;
+  /** @minLength 1 */
+  label: string;
+  is_protected: boolean;
+  path: SkillsHubLabelRollbackPreviewApiPath;
+  expected_version: number;
+  release_revision: number;
+  consequence: SkillsHubLabelRollbackPreviewApiConsequence;
+  can_rollback: boolean;
+  /** @minLength 1 */
+  reason: string | null;
+  release: SkillsHubLabelRollbackPreviewApiRelease;
+  from: SkillsHubLabelRollbackPreviewApiFrom;
+  to: SkillsHubLabelRollbackPreviewApiTo;
+}
+
+export interface SkillsLabelRollbackPreviewResponseApi {
+  status: boolean;
+  result: SkillsHubLabelRollbackPreviewApi;
+}
+
+export interface SkillsHubLabelRollbackRequestApi {
+  event_id: string;
+  /** @minimum 1 */
+  expected_version: number;
+  /** @minimum 0 */
+  expected_release_revision: number;
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[0-9a-f]{64}$
+   */
+  expected_digest: string;
+  /** @maxLength 500 */
+  note?: string;
+  packet?: SkillsContextReleasePacketApi;
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[a-f0-9]{64}$
+   */
+  expected_fingerprint?: string;
+  /**
+   * @minItems 1
+   * @maxItems 20
+   */
+  recipient_ids?: string[];
+}
+
+export type SkillsHubLabelRollbackResultApiPath =
+  (typeof SkillsHubLabelRollbackResultApiPath)[keyof typeof SkillsHubLabelRollbackResultApiPath];
+
+export const SkillsHubLabelRollbackResultApiPath = {
+  label_move: "label_move",
+  release_request: "release_request",
+} as const;
+
+export interface SkillsHubLabelRollbackResultApi {
+  path: SkillsHubLabelRollbackResultApiPath;
+  label?: SkillsHubLabelOutApi;
+  event_id?: string;
+  request?: SkillsContextRequestReceiptApi;
+}
+
+export interface SkillsLabelRollbackResultResponseApi {
+  status: boolean;
+  result: SkillsHubLabelRollbackResultApi;
+}
+
+export type SkillsHubLabelRollbackReceiptApiPath =
+  (typeof SkillsHubLabelRollbackReceiptApiPath)[keyof typeof SkillsHubLabelRollbackReceiptApiPath];
+
+export const SkillsHubLabelRollbackReceiptApiPath = {
+  label_move: "label_move",
+  release_request: "release_request",
+} as const;
+
+export interface SkillsHubLabelRollbackReceiptApi {
+  path: SkillsHubLabelRollbackReceiptApiPath;
+  operation_key: string;
+  rolled_back_event_id: string;
+  event_id?: string;
+  request?: SkillsContextRequestReceiptApi;
+  recipient_ids?: string[];
+}
+
+export interface SkillsLabelRollbackReceiptResponseApi {
+  status: boolean;
+  result: SkillsHubLabelRollbackReceiptApi;
 }
 
 export type SkillsHubV11GitHubSourceOutApiProvider =
@@ -64672,6 +64839,10 @@ export type ModelHubSkillsLabelsHistoryListParams = {
    * @minLength 1
    */
   label?: string;
+};
+
+export type ModelHubSkillsLabelsRollbackListParams = {
+  event_id: string;
 };
 
 export type ModelHubSkillsTestEvidenceListParams = {
