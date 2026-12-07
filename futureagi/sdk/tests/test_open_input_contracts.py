@@ -28,8 +28,10 @@ def _schema(serializer):
 @pytest.fixture
 def eval_template(monkeypatch):
     template = SimpleNamespace(owner="custom", config={})
+    queryset = Mock()
+    queryset.order_by.return_value.first.return_value = template
     monkeypatch.setattr(
-        EvalTemplate.no_workspace_objects, "get", Mock(return_value=template)
+        EvalTemplate.no_workspace_objects, "filter", Mock(return_value=queryset)
     )
     return template
 

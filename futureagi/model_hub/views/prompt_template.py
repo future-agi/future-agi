@@ -122,6 +122,10 @@ from model_hub.services.prompt_service import (
     delete_prompt_template,
     set_default_prompt_version,
 )
+from model_hub.utils.eval_template_visibility import (
+    visible_eval_template_ids,
+    visible_eval_template_q,
+)
 from model_hub.utils.function_eval_params import (
     normalize_eval_runtime_config,
     params_with_defaults_for_response,
@@ -136,6 +140,7 @@ from model_hub.utils.websocket_manager import (
     get_websocket_manager,
 )
 from model_hub.utils.workspace_scope import (
+    request_workspace,
     request_workspace_filter,
     scoped_column_queryset,
     scoped_dataset_queryset,
@@ -500,6 +505,15 @@ def _coerce_organization_id(organization_or_id):
 def _request_organization_id(request):
     return _coerce_organization_id(
         getattr(request, "organization", None) or request.user.organization
+    )
+
+
+def _readable_eval_template_ids(request, eval_configs):
+    """Ids of the bound eval templates the caller may read in full."""
+    return visible_eval_template_ids(
+        [config.eval_template_id for config in eval_configs],
+        _request_organization_id(request),
+        request_workspace(request),
     )
 
 
@@ -1381,31 +1395,43 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     prompt_template=parent_template, deleted=False
                 ).select_related("eval_template", "eval_group")
             )
+            # Template settings, and the defaults copied from them, are shown
+            # only for templates the caller may read in full.
+            readable_ids = _readable_eval_template_ids(request, evals_used)
 
-            evaluation_configs = [
-                {
-                    "id": configuration.id,
-                    "name": configuration.name,
-                    "mapping": configuration.mapping,
-                    "config": configuration.eval_template.config,
-                    "params": params_with_defaults_for_response(
-                        configuration.eval_template.config, configuration.config
-                    )[1],
-                    "reverse_output": configuration.eval_template.config.get(
-                        "reverse_output", False
-                    ),
-                    "updated_at": configuration.updated_at,
-                    "eval_required_keys": configuration.eval_template.config.get(
-                        "required_keys", []
-                    ),
-                    "eval_group": (
-                        configuration.eval_group.name
-                        if configuration.eval_group
-                        else None
-                    ),
-                }
-                for configuration in evals_used
-            ]
+            evaluation_configs = []
+            for configuration in evals_used:
+                readable = str(configuration.eval_template_id) in readable_ids
+                template_config = (
+                    configuration.eval_template.config if readable else None
+                )
+                evaluation_configs.append(
+                    {
+                        "id": configuration.id,
+                        "name": configuration.name,
+                        "mapping": configuration.mapping,
+                        "config": template_config,
+                        "params": (
+                            params_with_defaults_for_response(
+                                template_config, configuration.config
+                            )[1]
+                            if readable
+                            else {}
+                        ),
+                        "reverse_output": (template_config or {}).get(
+                            "reverse_output", False
+                        ),
+                        "updated_at": configuration.updated_at,
+                        "eval_required_keys": (template_config or {}).get(
+                            "required_keys", []
+                        ),
+                        "eval_group": (
+                            configuration.eval_group.name
+                            if configuration.eval_group
+                            else None
+                        ),
+                    }
+                )
 
             for execution in executions:
                 eval_output = {}
@@ -2167,19 +2193,29 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             template = self.get_object()
 
             # Get the evaluation configs
-            evaluation_configs = PromptEvalConfig.objects.filter(
-                prompt_template=template, deleted=False
-            ).select_related("eval_template", "eval_group")
+            evaluation_configs = list(
+                PromptEvalConfig.objects.filter(
+                    prompt_template=template, deleted=False
+                ).select_related("eval_template", "eval_group")
+            )
+            # Template settings, and the defaults copied from them, are shown
+            # only for templates the caller may read in full.
+            readable_ids = _readable_eval_template_ids(request, evaluation_configs)
 
             response = []
             for config in evaluation_configs:
-                function_params_schema, params = params_with_defaults_for_response(
-                    config.eval_template.config,
-                    config.config,
-                )
-                from model_hub.utils.eval_list import build_run_config_view
+                template_config = None
+                function_params_schema, params = ({}, {})
+                run_config = None
+                if str(config.eval_template_id) in readable_ids:
+                    template_config = config.eval_template.config
+                    function_params_schema, params = params_with_defaults_for_response(
+                        template_config,
+                        config.config,
+                    )
+                    from model_hub.utils.eval_list import build_run_config_view
 
-                run_config = build_run_config_view(config)
+                    run_config = build_run_config_view(config)
                 response.append(
                     {
                         "id": str(config.id),
@@ -2188,11 +2224,11 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         "eval_type": config.eval_template.eval_type,
                         "name": config.name,
                         "mapping": config.mapping,
-                        "config": config.eval_template.config,
+                        "config": template_config,
                         "run_config": run_config,
                         "params": params,
                         "function_params_schema": function_params_schema,
-                        "eval_required_keys": config.eval_template.config.get(
+                        "eval_required_keys": (template_config or {}).get(
                             "required_keys", []
                         ),
                         "updated_at": config.updated_at.isoformat(),
@@ -2247,10 +2283,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             try:
                 eval_template = EvalTemplate.no_workspace_objects.get(
-                    Q(owner=OwnerChoices.SYSTEM.value)
-                    | Q(
-                        owner=OwnerChoices.USER.value,
-                        organization=template.organization,
+                    visible_eval_template_q(
+                        _request_organization_id(request), request_workspace(request)
                     ),
                     id=eval_id,
                 )

@@ -235,20 +235,20 @@ def test_inactive_or_revoked_workspace_returns_missing(
 
 
 @pytest.mark.django_db
-def test_nondefault_workspace_does_not_see_org_level_rows(user, scoped_templates):
+def test_nondefault_workspace_sees_org_level_rows(user, scoped_templates):
     sibling = scoped_templates["sibling"].workspace
     request = SimpleNamespace(
         user=user, organization=user.organization, workspace=sibling
     )
     assert not sibling.is_default
-    assert (
-        GetEvalStructureEvalIdView()
-        .get(request, scoped_templates["sibling"].eval_id)
-        .status_code
-        == 200
-    )
+    for name in ("sibling", "legacy"):
+        response = GetEvalStructureEvalIdView().get(
+            request, scoped_templates[name].eval_id
+        )
+        assert response.status_code == 200
+    # Organization-level rows of another organization stay hidden.
     denied = GetEvalStructureEvalIdView().get(
-        request, scoped_templates["legacy"].eval_id
+        request, scoped_templates["other_org_legacy"].eval_id
     )
     missing = GetEvalStructureEvalIdView().get(request, 9876999)
     assert denied.status_code == missing.status_code == 400

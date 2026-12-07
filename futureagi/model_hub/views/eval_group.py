@@ -23,6 +23,7 @@ from model_hub.services.eval_group import (
     edit_eval_list_manager,
     filter_eval_templates_for_group_scope,
 )
+from model_hub.utils.eval_template_visibility import visible_eval_template_q
 from model_hub.utils.function_eval_params import get_function_params_schema
 from model_hub.views.utils.utils import fetch_required_keys_for_eval_template
 from tfc.routers import uses_db
@@ -31,6 +32,15 @@ from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
+
+
+def _visible_template_q(request):
+    """Members are listed only if the caller may read them in full; a sample
+    group is shared with every organization."""
+    organization = getattr(request, "organization", None) or request.user.organization
+    return visible_eval_template_q(
+        getattr(organization, "id", None), getattr(request, "workspace", None)
+    )
 
 
 class EvalGroupView(BaseModelViewSetMixin, ModelViewSet):
@@ -149,7 +159,7 @@ class EvalGroupView(BaseModelViewSetMixin, ModelViewSet):
                 ).filter(id__in=list(all_template_ids)),
                 getattr(request, "organization", None) or request.user.organization,
                 request.workspace,
-            )
+            ).filter(_visible_template_q(request))
             template_id_to_template = {
                 str(template.id): template for template in all_eval_templates
             }
@@ -219,7 +229,7 @@ class EvalGroupView(BaseModelViewSetMixin, ModelViewSet):
                 EvalTemplate.no_workspace_objects.filter(id__in=template_ids),
                 getattr(request, "organization", None) or request.user.organization,
                 request.workspace,
-            )
+            ).filter(_visible_template_q(request))
 
             if name:
                 from model_hub.utils.eval_list import normalize_search_for_name

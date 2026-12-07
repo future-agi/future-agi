@@ -1,8 +1,9 @@
-from django.db.models import Q
+from django.db.models import F
 from rest_framework import serializers
 
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
+from model_hub.utils.eval_template_visibility import visible_eval_template_q
 from model_hub.utils.function_eval_params import normalize_eval_runtime_config
 
 
@@ -23,19 +24,24 @@ class ConfigureEvaluationsSerializer(serializers.Serializer):
         request = self.context.get("request")
         user = request.user if request else None
         workspace = getattr(request, "workspace", None)
+        organization = getattr(request, "organization", None) or user.organization
 
-        try:
-            eval_template = EvalTemplate.no_workspace_objects.get(
-                Q(name=eval_templates)
-                & (
-                    Q(organization=user.organization, workspace=workspace)
-                    | Q(organization__isnull=True)
-                )
+        eval_template = (
+            EvalTemplate.no_workspace_objects.filter(
+                visible_eval_template_q(getattr(organization, "id", None), workspace),
+                name=eval_templates,
             )
-        except EvalTemplate.DoesNotExist:
-            raise serializers.ValidationError(  # noqa: B904
+            .order_by(
+                F("workspace_id").asc(nulls_last=True),
+                F("organization_id").asc(nulls_last=True),
+            )
+            .first()
+        )
+        if eval_template is None:
+            raise serializers.ValidationError(
                 f"Evaluation template with name :{eval_templates} not found."
             )
+        self.eval_template = eval_template
 
         if eval_template.owner == OwnerChoices.SYSTEM.value:
             if "models" in eval_template.config:

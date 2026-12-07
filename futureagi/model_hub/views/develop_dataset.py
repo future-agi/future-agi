@@ -290,7 +290,11 @@ from model_hub.utils.eval_reasons import (
     get_explanation_summary,
 )
 from model_hub.utils.eval_result_columns import infer_eval_result_column_data_type
-from model_hub.utils.eval_template_visibility import visible_eval_template_ids
+from model_hub.utils.eval_template_visibility import (
+    request_visible_eval_template_q,
+    visible_eval_template_ids,
+    visible_eval_template_q,
+)
 from model_hub.utils.evals import (
     FUNCTION_CONFIG_EVALS,
     NOT_UI_EVALS,
@@ -538,18 +542,22 @@ def _experiment_for_dataset(experiment_dataset):
 
 
 def _request_eval_template_queryset(request, include_system=True):
-    organization_filter = Q(organization=_request_organization(request)) & (
-        _request_workspace_filter(request)
-    )
+    """Templates the request may use (see ``visible_eval_template_q``).
+
+    ``include_system=False`` is the delete path. It keeps its own, narrower
+    filter: templates of the organization in the request's workspace.
+    """
     if not include_system:
+        organization_filter = Q(organization=_request_organization(request)) & (
+            _request_workspace_filter(request)
+        )
         return EvalTemplate.no_workspace_objects.filter(
             organization_filter,
             deleted=False,
         )
 
     return EvalTemplate.no_workspace_objects.filter(
-        Q(owner=OwnerChoices.SYSTEM.value, organization__isnull=True)
-        | organization_filter,
+        request_visible_eval_template_q(request),
         deleted=False,
     )
 
@@ -573,15 +581,14 @@ def _request_lacks_compare_scope(request: Any) -> bool:
 
 
 def _scoped_eval_template(request: Any, template_id: object) -> EvalTemplate | None:
-    """The template when the request organization owns it, or when it is a
-    system template with no organization."""
+    """The template when the request may use it (see
+    ``visible_eval_template_q``)."""
     organization = _request_organization(request)
     template_uuid = _uuid_or_none(template_id)
     if organization is None or template_uuid is None:
         return None
     return EvalTemplate.no_workspace_objects.filter(
-        Q(organization=organization)
-        | Q(owner=OwnerChoices.SYSTEM.value, organization__isnull=True),
+        request_visible_eval_template_q(request),
         id=template_uuid,
         deleted=False,
     ).first()
@@ -8014,7 +8021,10 @@ class GetEvalsListView(APIView):
             )
 
         return build_user_eval_list_items(
-            user_evals, is_experiment_scope=is_experiment_scope
+            user_evals,
+            organization_id=getattr(organization, "id", None),
+            workspace=getattr(request, "workspace", None) or get_current_workspace(),
+            is_experiment_scope=is_experiment_scope,
         )
 
     def _custom_build_evals(self, validated_data, organization, search_text):
@@ -8174,7 +8184,11 @@ class GetEvalConfigView(APIView):
                 getattr(request, "organization", None) or request.user.organization
             )
 
-            template = self._get_accessible_template(eval_id, organization)
+            template = self._get_accessible_template(
+                eval_id,
+                organization,
+                getattr(request, "workspace", None) or get_current_workspace(),
+            )
             if template is None:
                 return self._gm.bad_request(get_error_message("MISSING_EVAL_TEMPLATE"))
             if template.owner == "user":
@@ -8192,12 +8206,12 @@ class GetEvalConfigView(APIView):
                 get_error_message("FAILED_TO_GET_EVAL_STRUCTURE")
             )
 
-    def _get_accessible_template(self, template_id, organization):
+    def _get_accessible_template(self, template_id, organization, workspace):
+        # Built-in templates, or templates of the caller's workspace.
         return (
             EvalTemplate.no_workspace_objects.filter(id=template_id, deleted=False)
             .filter(
-                Q(owner=OwnerChoices.SYSTEM.value)
-                | Q(owner=OwnerChoices.USER.value, organization=organization)
+                visible_eval_template_q(getattr(organization, "id", None), workspace)
             )
             .first()
         )
@@ -8431,6 +8445,26 @@ class GetEvalStructureView(APIView):
         )
         if not eval:
             return self._gm.not_found("Eval not found")
+
+        organization = _request_organization(request)
+        workspace = getattr(request, "workspace", None) or get_current_workspace()
+        if str(eval.template_id) not in visible_eval_template_ids(
+            [eval.template_id], getattr(organization, "id", None), workspace
+        ):
+            # The template is not readable here: return the metric's own
+            # fields only, without the template's settings or the defaults
+            # the metric copied from it.
+            return self._gm.success_response(
+                {
+                    "eval": {
+                        "id": str(eval.id),
+                        "template_id": str(eval.template_id),
+                        "name": eval.name,
+                        "error_localizer": eval.error_localizer,
+                        "kb_id": eval.kb_id,
+                    }
+                }
+            )
 
         template = EvalTemplate.no_workspace_objects.get(id=eval.template_id)
         corresponding_column_id = Column.objects.filter(
@@ -8893,6 +8927,9 @@ class EditAndRunUserEvalView(APIView):
                 )
                 if not eval_metric:
                     return self._gm.not_found("Eval not found")
+                template = _scoped_eval_template(request, eval_metric.template_id)
+                if template is None:
+                    return self._gm.not_found("Eval template not found")
                 if eval_metric.column_deleted:
                     return self._gm.bad_request(
                         f"{get_error_message('COLUMN_DELETED')} {eval_metric.name}"
@@ -8924,8 +8961,6 @@ class EditAndRunUserEvalView(APIView):
                     raise ValueError("Knowledge base not found")
 
                 if save_as_template:
-                    template = eval_metric.template
-
                     # Validate name format
                     from model_hub.utils.eval_validators import validate_eval_name
 
@@ -9375,7 +9410,8 @@ class AddUserEvalView(CreateAPIView):
                         get_error_message("FAILED_TO_CREATE_TEMPLATE")
                     )
 
-            template = (
+            template = new_template if save_as_template else None
+            template = template or (
                 _request_eval_template_queryset(request).filter(id=template_id).first()
             )
             if not template:
