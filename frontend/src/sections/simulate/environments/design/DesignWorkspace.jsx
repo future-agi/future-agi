@@ -221,11 +221,13 @@ function ProposedPlan({
         : SCRATCH_COPY.kind[section].toLowerCase();
     if (item.removed)
       return (
-        <UndoButton
-          label={name}
-          busy={edits.pending}
-          onClick={() => edits.undo(item.removed.editId)}
-        />
+        <Box sx={{ ml: 1, flexShrink: 0 }}>
+          <UndoButton
+            label={name}
+            busy={edits.pending}
+            onClick={() => edits.undo(item.removed.editId)}
+          />
+        </Box>
       );
     return (
       <LineActions
