@@ -13,7 +13,8 @@ import WIDGET_REGISTRY from "./widgets";
  */
 export default function WidgetRenderer({ widget, traceData, onRunAnalysis }) {
   const needsAnalysis = widget._needsAnalysis;
-  const hasDynamicAnalysis = !!widget.dynamicAnalysis;
+  // Without a run handler (an unsaved view) there is no Rerun.
+  const hasDynamicAnalysis = !!widget.dynamicAnalysis && !!onRunAnalysis;
   const Component = WIDGET_REGISTRY[widget.type];
   const autoRunRef = useRef(false);
 
@@ -178,6 +179,10 @@ export default function WidgetRenderer({ widget, traceData, onRunAnalysis }) {
               Analyzing this trace...
             </Typography>
           </Box>
+        ) : widget._analysisNeedsSave ? (
+          <Typography sx={{ p: 1.5, fontSize: 12, color: "text.secondary" }}>
+            Save this view to run this analysis on the trace.
+          </Typography>
         ) : (
           <Component config={widget.config || {}} traceData={traceData} />
         )}
@@ -193,6 +198,7 @@ WidgetRenderer.propTypes = {
     title: PropTypes.string,
     config: PropTypes.object,
     _needsAnalysis: PropTypes.bool,
+    _analysisNeedsSave: PropTypes.bool,
     dynamicAnalysis: PropTypes.object,
   }).isRequired,
   traceData: PropTypes.object,

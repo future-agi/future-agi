@@ -433,8 +433,20 @@ function resolveScreenshotBinding(binding, ctx) {
  * @param {Array} widgets
  * @param {Object} traceData
  * @param {Function} [getAnalysisCache] - (widgetId) => cachedContent or null
+ * @param {Object} [options]
+ * @param {boolean} [options.canRunAnalysis=true] - false for an unsaved view,
+ *   where fresh analysis cannot run because it needs a saved view.
+ * @param {string} [options.traceId] - the trace being shown.
+ * @param {Object} [options.contentTraces] - unsaved views only:
+ *   { widgetId: { traceId, content } }, the trace each supplied content was
+ *   first shown on.
  */
-export function resolveBindings(widgets, traceData, getAnalysisCache) {
+export function resolveBindings(
+  widgets,
+  traceData,
+  getAnalysisCache,
+  { canRunAnalysis = true, traceId, contentTraces } = {},
+) {
   if (!widgets?.length) return widgets;
 
   const ctx = buildContext(traceData);
@@ -454,6 +466,23 @@ export function resolveBindings(widgets, traceData, getAnalysisCache) {
           resolved.config = { content: cached };
           return resolved;
         }
+      }
+      // Unsaved view: analysis cannot run yet, so keep the content Falcon
+      // supplied for this trace. When there is none, or it was first shown on
+      // another trace, ask the user to save the view.
+      if (!canRunAnalysis) {
+        const written = contentTraces?.[widget.id];
+        if (
+          resolved.config.content &&
+          written?.traceId &&
+          traceId &&
+          written.content === resolved.config.content &&
+          written.traceId !== traceId
+        ) {
+          resolved.config = {};
+        }
+        if (!resolved.config.content) resolved._analysisNeedsSave = true;
+        return resolved;
       }
       // No cache for this trace — needs analysis run
       resolved._needsAnalysis = true;

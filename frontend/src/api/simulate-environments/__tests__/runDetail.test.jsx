@@ -1723,6 +1723,93 @@ describe("useRunDetail fed by the calls table", () => {
     );
   });
 
+  it("keeps the run's scoring state when a filter hides the pending calls", async () => {
+    const { queryClient, wrapper } = setup();
+    let runPending = 3;
+    // The header's own read and the unfiltered table count the whole run; a
+    // filtered page counts only its calls, none of them pending.
+    axios.get.mockImplementation((url, { params }) => {
+      const whole = params.page_size === 1 || params.filters === "{}";
+      return Promise.resolve({
+        data: {
+          ...tablePage(wholeRun()),
+          summary: { total: 12, scoring: { pending: whole ? runPending : 0 } },
+        },
+      });
+    });
+    const seen = [];
+    const { result, rerender } = renderHook(
+      ({ filters }) => {
+        const filtered = Object.keys(filters).length > 0;
+        const header = useRunDetail("rt1", "ex-new", { callsShown: !filtered });
+        if (header.identity) seen.push(header.identity.scoringPending);
+        return { header, table: useRunCalls("ex-new", listQuery(filters)) };
+      },
+      { wrapper, initialProps: { filters: {} } },
+    );
+    await waitFor(() =>
+      expect(result.current.header.identity?.scoringPending).toBe(true),
+    );
+
+    rerender({ filters: { status: ["failed"] } });
+    await waitFor(() =>
+      expect(result.current.table.summary?.scoring?.pending).toBe(0),
+    );
+    await act(() => tick(20));
+    expect(result.current.header.identity.scoringPending).toBe(true);
+    expect(
+      queryClient.getQueryData(runSummaryKey("ex-new")).summary.scoring.pending,
+    ).toBe(3);
+
+    // Grading of the whole run settles; the header's own read sees it.
+    runPending = 0;
+    await act(async () => {
+      await queryClient.invalidateQueries({
+        queryKey: runSummaryKey("ex-new"),
+      });
+    });
+    await waitFor(() =>
+      expect(result.current.header.identity.scoringPending).toBe(false),
+    );
+    expect(callsRequests().some(([, c]) => c.params.page_size === 1)).toBe(
+      true,
+    );
+    const settled = seen.filter((value, i) => i > 0 && seen[i - 1] && !value);
+    expect(settled).toHaveLength(1);
+  });
+
+  it("doesn't feed the header a filtered page kept over while clearing the filter", async () => {
+    const { queryClient, wrapper } = setup();
+    queryClient.setQueryData(runSummaryKey("ex-new"), {
+      execution: wholeRun(),
+      summary: { total: 12, scoring: { pending: 3 } },
+      requestedAt: Date.now() - 10_000,
+    });
+    axios.get.mockImplementation((url, { params }) =>
+      params.filters === "{}"
+        ? new Promise(() => {})
+        : Promise.resolve({
+            data: {
+              ...tablePage(wholeRun(), 3),
+              summary: { total: 3, scoring: { pending: 0 } },
+            },
+          }),
+    );
+    const { result, rerender } = renderHook(
+      ({ filters }) =>
+        useRunCalls("ex-new", { ...listQuery(filters), keepPrevious: true }),
+      { wrapper, initialProps: { filters: { status: ["failed"] } } },
+    );
+    await waitFor(() => expect(result.current.summary?.total).toBe(3));
+
+    rerender({ filters: {} });
+    await act(() => tick(20));
+    expect(result.current.summary.total).toBe(3);
+    expect(
+      queryClient.getQueryData(runSummaryKey("ex-new")).summary.scoring.pending,
+    ).toBe(3);
+  });
+
   it("updates from the table's polls while the run is active", async () => {
     axios.get
       .mockResolvedValueOnce({ data: tablePage(wholeRun("running", 4)) })
