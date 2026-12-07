@@ -21,7 +21,7 @@ from enum import Enum
 from typing import TYPE_CHECKING, Any, Literal
 
 from django.db import IntegrityError, transaction
-from django.db.models import JSONField, Max, Q
+from django.db.models import Exists, JSONField, Max, OuterRef, Q
 from django.db.models.expressions import RawSQL
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -48,7 +48,7 @@ from simulate.services.harness_credentials import (  # noqa: F401 - re-exported
     is_names_only_ref,
 )
 from simulate.services.harness_versioning import diffs, hashing
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import HostedHarnessError, current_agent_versions
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import (
     MARKER,
@@ -2461,8 +2461,8 @@ def _agent_refusal_reason(
     for an agent environments share), else a check that has not passed, else a
     legacy or pre-versioning version outside the default's lineage."""
     from simulate.services.harness_versioning.read import (
-        _agent_definition_id,
         agent_in_lineage,
+        environment_agent_definition_id,
     )
     from simulate.services.hosted_harness import (
         PICK_HELD_BY_OTHER_ENV,
@@ -2474,7 +2474,7 @@ def _agent_refusal_reason(
         definition_id = runtime.agent_definition_id if runtime is not None else None
         if (
             definition_id is not None
-            and str(definition_id) == str(_agent_definition_id(environment))
+            and str(definition_id) == str(environment_agent_definition_id(environment))
             and _outside_own_lineage(environment, version_id, definition_id)
         ):
             return PICK_HELD_BY_OTHER_ENV
@@ -3306,8 +3306,22 @@ def discard_agent_version(version: AgentVersion, *, by_environment: Any = None) 
                 status_code=422,
                 details={"piece": "agent"},
             )
+        held = Q(agent_version_id=version.id) | Q(
+            agent_version__isnull=True, run_test__agent_version_id=version.id
+        )
+        followed = current_agent_versions([version.agent_definition_id]).get(
+            version.agent_definition_id
+        )
+        if followed is not None and followed.id == version.id:
+            held |= Q(
+                agent_version__isnull=True,
+                run_test__agent_version__isnull=True,
+                run_test__agent_definition_id=version.agent_definition_id,
+            )
         if HostedHarnessJob.no_workspace_objects.filter(
-            environment__isnull=True, agent_version_id=version.id
+            held,
+            Q(run_test__isnull=True) | Q(run_test__deleted=False),
+            environment__isnull=True,
         ).exists():
             raise HostedHarnessError(
                 "agent_version_in_use",
@@ -4206,8 +4220,8 @@ def provider_agent(
     lock: bool = True,
 ) -> AgentDefinition | None:
     """The agent of this assistant or LiveKit agent in the workspace, connected on the
-    Agents page or made by an environment, oldest first; with ``lock``, under a lock
-    no other making of it passes until this transaction commits."""
+    Agents page or made by an environment, connected first, then oldest; with ``lock``,
+    under a lock no other making of it passes until this transaction commits."""
     from django.db.models import Q
 
     from accounts.models import Workspace
@@ -4237,6 +4251,10 @@ def provider_agent(
         if provider == "livekit"
         else Q(assistant_id=target)
     )
+    connected = HarnessAgentVersionRuntime._base_manager.filter(
+        agent_definition_id=OuterRef("pk"),
+        agent_payload__definition_owner=CONNECTED_OWNER,
+    )
     return (
         AgentDefinition.no_workspace_objects.filter(
             number,
@@ -4248,7 +4266,8 @@ def provider_agent(
             deleted=False,
             id__in=owned,
         )
-        .order_by("created_at")
+        .alias(_connected=Exists(connected))
+        .order_by("-_connected", "created_at")
         .first()
     )
 
