@@ -530,6 +530,10 @@ class FalconLLMClient:
 
                 # Track tool use blocks being built
                 current_tool_use = None
+                # Map Anthropic content_block index → contiguous OpenAI
+                # tool_calls index so parallel tool calls stay separate.
+                block_index_to_tool_index: dict[int, int] = {}
+                next_tool_index = 0
 
                 async for line in response.aiter_lines():
                     if not line.startswith("data: "):
@@ -549,10 +553,14 @@ class FalconLLMClient:
                     if event_type == "content_block_start":
                         block = event.get("content_block", {})
                         if block.get("type") == "tool_use":
+                            tool_idx = next_tool_index
+                            next_tool_index += 1
+                            block_index_to_tool_index[event.get("index", 0)] = tool_idx
                             current_tool_use = {
                                 "id": block.get("id", ""),
                                 "name": block.get("name", ""),
                                 "arguments": "",
+                                "tool_index": tool_idx,
                             }
                             # Emit tool call start in OpenAI format
                             yield {
@@ -561,7 +569,7 @@ class FalconLLMClient:
                                         "delta": {
                                             "tool_calls": [
                                                 {
-                                                    "index": 0,
+                                                    "index": tool_idx,
                                                     "id": current_tool_use["id"],
                                                     "function": {
                                                         "name": current_tool_use[
@@ -595,13 +603,17 @@ class FalconLLMClient:
                             if current_tool_use:
                                 partial = delta.get("partial_json", "")
                                 current_tool_use["arguments"] += partial
+                                tool_idx = block_index_to_tool_index.get(
+                                    event.get("index", 0),
+                                    current_tool_use["tool_index"],
+                                )
                                 yield {
                                     "choices": [
                                         {
                                             "delta": {
                                                 "tool_calls": [
                                                     {
-                                                        "index": 0,
+                                                        "index": tool_idx,
                                                         "function": {
                                                             "arguments": partial
                                                         },

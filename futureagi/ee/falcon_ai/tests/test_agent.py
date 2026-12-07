@@ -12,10 +12,14 @@ import json
 import uuid
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from asgiref.sync import sync_to_async
+from pydantic import BaseModel
 
+from ai_tools.base import ToolResult
 from ee.falcon_ai.agent import AgentLoop
+from ee.falcon_ai.llm_client import FalconLLMClient
 from ee.falcon_ai.modes import CORE_TOOLS
 
 
@@ -401,3 +405,158 @@ class TestDashboardRequestFromFalcon:
         assert "create_dashboard" in offered[0]
         [call] = result["tool_calls"]
         assert (call["tool_name"], call["status"]) == ("create_dashboard", "completed")
+
+
+class _LookupInput(BaseModel):
+    field: str
+    row: int
+
+
+class _LookupFieldTool:
+    name = "lookup_field"
+    description = "Look up one field of a row."
+    input_model = _LookupInput
+    input_schema = _LookupInput.model_json_schema()
+
+    def __init__(self):
+        self.calls = []
+
+    async def async_execute(self, params, context):
+        self.calls.append(params.model_dump())
+        return ToolResult(content=f"{params.field}={params.row}")
+
+
+def _anthropic_sse(events):
+    return "".join(
+        f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events
+    ).encode()
+
+
+def _text_block(index, text):
+    return [
+        {
+            "type": "content_block_start",
+            "index": index,
+            "content_block": {"type": "text", "text": ""},
+        },
+        {
+            "type": "content_block_delta",
+            "index": index,
+            "delta": {"type": "text_delta", "text": text},
+        },
+        {"type": "content_block_stop", "index": index},
+    ]
+
+
+def _tool_use_block(index, tool_id, fragments):
+    return [
+        {
+            "type": "content_block_start",
+            "index": index,
+            "content_block": {
+                "type": "tool_use",
+                "id": tool_id,
+                "name": "lookup_field",
+                "input": {},
+            },
+        },
+        *[
+            {
+                "type": "content_block_delta",
+                "index": index,
+                "delta": {"type": "input_json_delta", "partial_json": part},
+            }
+            for part in fragments
+        ],
+        {"type": "content_block_stop", "index": index},
+    ]
+
+
+def _anthropic_message(blocks, stop_reason):
+    return _anthropic_sse(
+        [
+            {
+                "type": "message_start",
+                "message": {
+                    "model": "claude-sonnet-4-6",
+                    "usage": {"input_tokens": 10, "output_tokens": 1},
+                },
+            },
+            *blocks,
+            {
+                "type": "message_delta",
+                "delta": {"stop_reason": stop_reason},
+                "usage": {"output_tokens": 5},
+            },
+            {"type": "message_stop"},
+        ]
+    )
+
+
+@pytest.mark.django_db
+class TestDirectAnthropicParallelToolCalls:
+    @pytest.mark.asyncio
+    async def test_parallel_tool_use_blocks_run_as_separate_calls(
+        self, falcon_context, conversation, monkeypatch
+    ):
+        # Native SSE: a text block, then two tool_use blocks at content
+        # indexes 1 and 2, each with its arguments split across fragments.
+        blocks = (
+            _text_block(0, "Checking both fields.")
+            + _tool_use_block(1, "toolu_a", ['{"field": "inp', 'ut", "row": 1}'])
+            + _tool_use_block(2, "toolu_b", ['{"field": "out', 'put", "row": 1}'])
+        )
+        parallel_turn = _anthropic_message(blocks, "tool_use")
+        final_turn = _anthropic_message(_text_block(0, "Both match."), "end_turn")
+        requests = []
+
+        def handler(request):
+            requests.append(json.loads(request.content))
+            body = parallel_turn if len(requests) == 1 else final_turn
+            return httpx.Response(
+                200, content=body, headers={"content-type": "text/event-stream"}
+            )
+
+        real_async_client = httpx.AsyncClient
+
+        def mock_async_client(**kwargs):
+            return real_async_client(transport=httpx.MockTransport(handler), **kwargs)
+
+        monkeypatch.setattr(httpx, "AsyncClient", mock_async_client)
+
+        agent = AgentLoop(falcon_context, conversation)
+        agent.llm_client = FalconLLMClient(
+            provider="anthropic", model="claude-sonnet-4-6"
+        )
+        agent.llm_client.api_url = "https://anthropic.test"
+        agent.llm_client.api_key = "test-key"
+        tool = _LookupFieldTool()
+
+        result = await agent.run(
+            "Compare the input and output fields of row 1",
+            [],
+            AsyncMock(),
+            system_prompt_override="Compare the fields.",
+            tools_override=[tool],
+            raise_on_stream_error=True,
+        )
+
+        assert sorted(tool.calls, key=lambda c: c["field"]) == [
+            {"field": "input", "row": 1},
+            {"field": "output", "row": 1},
+        ]
+        assert [tc["status"] for tc in result["tool_calls"]] == ["completed"] * 2
+
+        assert len(requests) >= 2
+        follow_up = requests[1]["messages"]
+        tool_uses = [b for b in follow_up[-2]["content"] if b["type"] == "tool_use"]
+        assert [(b["id"], b["input"]) for b in tool_uses] == [
+            ("toolu_a", {"field": "input", "row": 1}),
+            ("toolu_b", {"field": "output", "row": 1}),
+        ]
+        tool_results = follow_up[-1]["content"]
+        assert {r["tool_use_id"]: r["content"] for r in tool_results} == {
+            "toolu_a": "input=1",
+            "toolu_b": "output=1",
+        }
+        assert result["content"].endswith("Both match.")
