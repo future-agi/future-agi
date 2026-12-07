@@ -47974,7 +47974,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
             404: {
               $ref: "#/definitions/ApiTextErrorResponse",
             },
+            409: {
+              $ref: "#/definitions/ApiTextErrorResponse",
+            },
             500: {
+              $ref: "#/definitions/ApiTextErrorResponse",
+            },
+            503: {
               $ref: "#/definitions/ApiTextErrorResponse",
             },
             default: {
@@ -156858,6 +156864,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           "x-nullable": true,
         },
+        eval_explanation_summary_requested: {
+          title: "Eval explanation summary requested",
+          type: "boolean",
+        },
       },
     },
     SDKSimulationMetricsResult: {
@@ -157045,6 +157055,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Eval explanation summary status",
           type: "string",
           "x-nullable": true,
+        },
+        eval_explanation_summary_requested: {
+          title: "Eval explanation summary requested",
+          type: "boolean",
         },
         total_pages: {
           title: "Total pages",
