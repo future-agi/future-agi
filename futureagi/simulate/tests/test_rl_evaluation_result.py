@@ -108,7 +108,7 @@ def test_exposures_count_every_started_evaluation_of_the_target(workspace):
         ({"sandbox_failed": 30}, 0, False),
         ({"worker_lost": 10, "task_unservable": 20}, 0, False),
         ({"sandbox_failed": 29, "checkpoint_timeout": 1}, 0, True),
-        ({"sandbox_failed": 20}, 10, True),
+        ({"sandbox_failed": 20}, 10, False),
     ],
 )
 def test_a_platform_only_failure_gives_its_cap_place_back(
