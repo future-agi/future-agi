@@ -135,7 +135,12 @@ export const stoppingStep = ({ events, outputs, designApproved } = {}) =>
     },
   );
 
-export const buildStartTime = (status, { events, approvedAt } = {}) =>
+export const buildStartTime = (
+  status,
+  { events, approvedAt, createdAt } = {},
+) =>
+  // A retry restarts the attempt's clock; the build's time runs from the first.
+  (status?.attempt > 1 && (approvedAt || createdAt)) ||
   (status?.stage !== "queued" && status?.attempt_started_at) ||
   approvedAt ||
   events?.[0]?.emitted_at;

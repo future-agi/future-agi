@@ -28,6 +28,7 @@ export default function BuildStrip({
   step,
   stopping = false,
   startedAt,
+  attempt = 1,
   readsAgent,
   onOpenLogs,
 }) {
@@ -38,6 +39,7 @@ export default function BuildStrip({
   }, []);
   const phase = phaseOfStep(step);
   const started = startedAt ? Date.parse(startedAt) : NaN;
+  const retry = attempt > 1;
   return (
     <Box sx={{ px: 2, pt: 1.5, flexShrink: 0 }}>
       <Box
@@ -87,9 +89,13 @@ export default function BuildStrip({
           >
             {stopping
               ? BUILD_COPY.stoppingAfter
-              : Number.isFinite(started)
-                ? BUILD_COPY.after(elapsedWords(now - started))
-                : BUILD_COPY.afterNoClock}
+              : !Number.isFinite(started)
+                ? retry
+                  ? BUILD_COPY.retrying(attempt)
+                  : BUILD_COPY.afterNoClock
+                : retry
+                  ? BUILD_COPY.retryAfter(attempt, elapsedWords(now - started))
+                  : BUILD_COPY.after(elapsedWords(now - started))}
           </Typography>
           {onOpenLogs && (
             <Button
@@ -118,6 +124,8 @@ BuildStrip.propTypes = {
   }),
   stopping: PropTypes.bool,
   startedAt: PropTypes.string,
+  // The job's attempt; an automatic retry runs as attempt 2 and up.
+  attempt: PropTypes.number,
   readsAgent: PropTypes.bool,
   onOpenLogs: PropTypes.func,
 };

@@ -197,6 +197,9 @@ export const BUILD_COPY = {
   count: (no, total) => ` · ${no} of ${total}`,
   after: (elapsed) => `Runs start once it's ready · ${elapsed} so far`,
   afterNoClock: "Runs start once it's ready",
+  retrying: (attempt) => `Retrying, attempt ${attempt}`,
+  retryAfter: (attempt, elapsed) =>
+    `Retrying, attempt ${attempt} · ${elapsed} in all`,
 };
 
 export const elapsedWords = (ms) => {

@@ -576,6 +576,7 @@ export default function EnvironmentWorkspace() {
     approvedAt: env?.designApproved
       ? jobQuery.data?.job?.metadata?.design_review?.approved_at
       : null,
+    createdAt: evalDetailQuery.data?.overview?.created_at,
   });
   useEffect(() => {
     if (building && buildStage)
@@ -1198,6 +1199,7 @@ export default function EnvironmentWorkspace() {
           step={liveStep}
           stopping={stopping}
           startedAt={buildStartedAt}
+          attempt={jobStatus?.attempt}
           readsAgent={readsAgent}
           onOpenLogs={backed ? () => openBuildLogs(null) : undefined}
         />
