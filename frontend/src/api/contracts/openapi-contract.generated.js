@@ -177356,6 +177356,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           "x-nullable": true,
         },
+        weight: {
+          title: "Weight",
+          description:
+            "Present only when the provider stores a weight. Returned as stored: a number, or text the gateway reads as one.",
+          type: "number",
+        },
       },
     },
     GatewayStatus: {

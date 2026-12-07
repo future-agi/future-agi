@@ -5253,6 +5253,12 @@ export const AgentccGatewaysConfigResponse = zod.object({
         default_timeout: zod.number(),
         max_concurrent: zod.number(),
         conn_pool_size: zod.number(),
+        weight: zod
+          .number()
+          .optional()
+          .describe(
+            "Present only when the provider stores a weight. Returned as stored: a number, or text the gateway reads as one.",
+          ),
       }),
     ),
     gateway: zod.object({
