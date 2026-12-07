@@ -3325,13 +3325,26 @@ class Adoption(unittest.TestCase):
                     self.assertTrue(out["adopt"][1]["done"].startswith("dequeue not confirmed"))
 
     def test_an_adoptee_that_left_the_queue_while_building_closes_the_rollup(self):
-        # The queue is read again after the build: #120 left it (or moved)
-        # meanwhile, so nothing is dequeued and the rollup closes.
+        # The queue is read again after the build. One adoptee left it (or
+        # moved) meanwhile, first or last: nothing is dequeued, so the other
+        # keeps its place, and the rollup closes.
+        gone = "not taken: it left the queue or moved while the rollup was built"
+        for still, done in (([119], [gone, "left in the queue"]), ([120], ["left in the queue", gone])):
+            with self.subTest(still=still):
+                app = FakeGitHub({})
+                out = train.plan(self.payload(), REQUIRED, self.config())
+                train.execute(out, self.spy()("o/r", app, Reads([120, 119], still), self.config()), {})
+                self.assertEqual(self.names(app), [])
+                self.assertIn(("PATCH", "repos/o/r/pulls/80", {"state": "closed"}), app.calls)
+                self.assertEqual([a["done"] for a in out["adopt"]], done)
+
+    def test_a_network_error_reading_the_queue_still_opens_the_batch(self):
+        opened = []
         app = FakeGitHub({})
         out = train.plan(self.payload(), REQUIRED, self.config())
-        train.execute(out, self.spy()("o/r", app, Reads([120, 119], [119]), self.config()), {})
+        train.execute(out, self.spy(opened=opened)("o/r", app, Reads(OSError("reset")), self.config()), {})
+        self.assertEqual(opened, [[1, 2, 3]])
         self.assertEqual(self.names(app), [])
-        self.assertIn(("PATCH", "repos/o/r/pulls/80", {"state": "closed"}), app.calls)
         self.assertEqual([a["done"] for a in out["adopt"]], ["left in the queue"] * 2)
 
     def test_give_back_survives_a_network_error(self):

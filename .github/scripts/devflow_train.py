@@ -2314,15 +2314,16 @@ class Live:
         except WRITE_ERRORS as err:
             print(f"::warning title=train adoption::queue not read again: {err}", flush=True)
             fresh = set()
-        taken, stuck, tried = [], None, False
-        for e in inside:
-            if e["pr"] not in fresh or self.adoption_paused():
-                stuck = e
-                break
-            if not self.dequeue(e):
-                stuck, tried = e, True
-                break
-            taken.append(e)
+        # One that left the queue or moved while the rollup was built: take
+        # none, so no other loses its place in the queue.
+        stuck = next((e for e in inside if e["pr"] not in fresh), None)
+        taken, tried = [], False
+        if stuck is None:
+            for e in inside:
+                if not self.dequeue(e):
+                    stuck, tried = e, True
+                    break
+                taken.append(e)
         if stuck is not None:
             out_now: bool | None = False
             if tried:  # a timeout may have dequeued it after all
@@ -2344,7 +2345,11 @@ class Live:
                     e["done"] = f"given back: {why}"
                     self.give_back(e, why)
                 for e in inside[len(back):]:
-                    e["done"] = "left in the queue"
+                    e["done"] = (
+                        "left in the queue"
+                        if e["pr"] in fresh
+                        else "not taken: it left the queue or moved while the rollup was built"
+                    )
                 try:
                     self.close(
                         {"number": number, "id": out.get("id"), "in_queue": False, "branch": out.get("branch")},
