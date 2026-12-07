@@ -88,18 +88,34 @@ class MCPConnectorProxy:
                 unique.append(u)
         return unique
 
-    def _parse_response(self, response):
-        """Parse an MCP response — handles both JSON and SSE-wrapped JSON-RPC."""
+    def _parse_response(self, response, request_id=None):
+        """Parse an MCP response — handles both JSON and SSE-wrapped JSON-RPC.
+
+        In an event stream, the answer is the response (``result`` or
+        ``error``) carrying ``request_id``, or an ``error`` with a null id;
+        notifications, server requests and other ids are skipped. A stream
+        that ends without it raises ``ValueError``. ``request_id=None``
+        takes the first response.
+        """
         content_type = response.headers.get("content-type", "")
         if "text/event-stream" in content_type:
-            # SSE response — extract JSON-RPC from event data
-            for line in response.text.splitlines():
-                if line.startswith("data: "):
-                    try:
-                        return json.loads(line[6:])
-                    except json.JSONDecodeError:
-                        continue
-            raise ValueError("No valid JSON-RPC found in SSE response")
+            lines = [*response.text.splitlines(), ""]  # flush the last event
+            for _name, data in self._sse_events(lines, float("inf")):
+                try:
+                    message = json.loads(data)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(message, dict) or not (
+                    "result" in message or "error" in message
+                ):
+                    continue
+                if (
+                    request_id is None
+                    or message.get("id") == request_id
+                    or ("error" in message and message.get("id") is None)
+                ):
+                    return message
+            raise ValueError("No matching JSON-RPC response in SSE response")
         return response.json()
 
     def _post_jsonrpc(self, url, payload, headers, timeout=None):
@@ -111,7 +127,7 @@ class MCPConnectorProxy:
         with outbound.client(timeout) as client:
             response = client.post(url, json=payload, headers=headers)
             response.raise_for_status()
-            return self._parse_response(response)
+            return self._parse_response(response, payload.get("id"))
 
     async def _async_post_jsonrpc(self, url, payload, headers, timeout=None):
         """Async version of _post_jsonrpc."""
@@ -119,7 +135,7 @@ class MCPConnectorProxy:
         async with outbound.async_client(timeout) as client:
             response = await client.post(url, json=payload, headers=headers)
             response.raise_for_status()
-            return self._parse_response(response)
+            return self._parse_response(response, payload.get("id"))
 
     def _initialize_session(self, url, headers, timeout=None):
         """Perform MCP initialize handshake and return the Mcp-Session-Id.
