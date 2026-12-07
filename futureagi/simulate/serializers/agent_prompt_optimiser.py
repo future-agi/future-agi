@@ -193,6 +193,9 @@ class AgentPromptOptimiserRunListSerializer(serializers.ModelSerializer):
         ]
 
     def get_no_of_trials(self, obj):
+        trial_count = getattr(obj, "trial_count", None)
+        if trial_count is not None:
+            return trial_count
         return obj.trials.count()
 
 
