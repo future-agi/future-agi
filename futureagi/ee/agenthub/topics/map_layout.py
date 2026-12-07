@@ -33,13 +33,19 @@ MIN_ALIGN_POINTS = 4
 NEIGHBOURS = 8
 # Half-widths of the map box: x, y in -10..10 and z in -3..3.
 BOUNDS = (10.0, 10.0, 3.0)
+# A rerun keeps its widest reach at least this share of the box, or the
+# previous layout's reach when that is smaller, so fitting the box cannot
+# make the map a little smaller on every run.
+MIN_REACH = 0.9
 # t-SNE starts from a tiny spread so early exaggeration can work.
 INIT_SPREAD = 1e-4
 LAYOUT_SCHEME = "pca50-tsne3-procrustes-v1"
 _PLACE_BATCH = 1024
-_MIN_DISTANCE = 1e-12
-# PCA spread below this times the largest input value (at least 1) is none.
+# PCA spread below this times the widest feature range (at least 1) is none.
 _FLAT_TOLERANCE = 1e-9
+# A t-SNE start thinner than this share of its widest direction is filled out
+# with the same share of the data's own PCA axes.
+_RANK_FILL = 1e-2
 
 
 @dataclass(frozen=True)
@@ -73,7 +79,7 @@ def stratified_sample(
     Every topic keeps ``min_per_topic`` points (all of them when it has
     fewer); the rest of the cap is shared in proportion to topic size. When
     the topics cannot all have the minimum inside the cap, the cap wins and
-    each topic gets an equal share of it.
+    the minimum drops to the largest that fits.
     """
     n = len(topic_ids)
     if len(embeddings) != n:
@@ -90,9 +96,9 @@ def stratified_sample(
     members = {key: rng.permutation(groups[key]) for key in keys}
     sizes = np.array([len(groups[key]) for key in keys])
 
-    floor = min_per_topic
-    if len(keys) * min_per_topic > cap:
-        floor = max(1, cap // len(keys))
+    floor = max(0, min(min_per_topic, int(sizes.max())))
+    while floor > 1 and int(np.minimum(sizes, floor).sum()) > cap:
+        floor -= 1
     quota = np.minimum(sizes, floor)
     if quota.sum() > cap:
         # More topics than the cap: one point each from the largest topics.
@@ -139,19 +145,25 @@ def _weighted_neighbours(
     queries: np.ndarray, points: np.ndarray, values: np.ndarray, k: int
 ) -> np.ndarray:
     """Inverse-distance weighted mean of ``values`` over each query's ``k``
-    nearest ``points``. Weights are positive and sum to one, so every result
-    lies inside its neighbours' convex hull."""
+    nearest ``points``. Weights are non-negative and sum to one, so every
+    result lies inside its neighbours' convex hull. Exact duplicates, when
+    there are any, share all the weight."""
+    from scipy.spatial.distance import cdist
+
     k = min(k, len(points))
-    point_norms = (points**2).sum(axis=1)
     out = np.empty((len(queries), values.shape[1]))
     for start in range(0, len(queries), _PLACE_BATCH):
         batch = queries[start : start + _PLACE_BATCH]
-        squared = (batch**2).sum(axis=1)[:, None] + point_norms[None, :]
-        squared -= 2 * batch @ points.T
+        # Summed squared differences: near twins keep distinct distances.
+        squared = cdist(batch, points, "sqeuclidean")
         nearest = np.argpartition(squared, k - 1, axis=1)[:, :k]
-        # Exact distances for the chosen neighbours, so a duplicate scores 0.
-        distances = np.linalg.norm(points[nearest] - batch[:, None, :], axis=2)
-        weights = 1.0 / np.maximum(distances, _MIN_DISTANCE)
+        distances = np.sqrt(np.take_along_axis(squared, nearest, axis=1))
+        closest = distances.min(axis=1, keepdims=True)
+        exact = distances == 0
+        # Relative to the closest, so weights stay in 0..1 and never overflow.
+        weights = np.where(
+            closest > 0, closest / np.where(exact, 1.0, distances), exact
+        )
         weights /= weights.sum(axis=1, keepdims=True)
         out[start : start + len(batch)] = np.einsum(
             "qk,qkc->qc", weights, values[nearest]
@@ -173,7 +185,16 @@ def _initial(
     spread = float(init.std(axis=0).max())
     if spread <= 0:
         return None
-    return init * (INIT_SPREAD / spread)
+    init /= spread
+    # t-SNE never leaves a line or a plane it starts on, so give a thin start
+    # a small share of the current data's own PCA axes.
+    singular = np.linalg.svd(init, compute_uv=False)
+    if singular[-1] < _RANK_FILL * singular[0]:
+        axes = reduced[:, :3] - reduced[:, :3].mean(axis=0)
+        reach = float(axes.std(axis=0).max())
+        if reach > 0:
+            init += axes * (_RANK_FILL / reach)
+    return init * INIT_SPREAD
 
 
 def _align(
@@ -192,8 +213,10 @@ def _align(
     norm = float((a**2).sum())
     if norm <= 0:
         return None
-    rotation, singular_sum = orthogonal_procrustes(a, b)
-    scale = float(singular_sum) / norm
+    rotation, _ = orthogonal_procrustes(a, b)
+    # Match the previous spread. The least-squares scale is smaller on any
+    # inexact fit, so it would shrink the map a little on every run.
+    scale = float(np.sqrt((b**2).sum() / norm))
     if not np.isfinite(scale) or scale <= 0:
         return None
     return (raw - source_mean) @ rotation * scale + target_mean
@@ -207,13 +230,17 @@ def _stretch(coords: np.ndarray) -> np.ndarray:
     return centred / (half if half > 0 else 1.0)
 
 
-def _fit(coords: np.ndarray) -> np.ndarray:
-    """Scale an aligned layout about the origin by one factor so its widest
-    reach is 1. No shift and no per-axis stretch, so it keeps its place and
-    shape; on unchanged data the factor is close to 1, and repeated runs can
-    neither shrink nor grow the map."""
+def _fit(coords: np.ndarray, floor: float) -> np.ndarray:
+    """Keep an aligned layout as it is when its widest reach lies between
+    ``floor`` and the edge of the unit box, so sessions that stay keep their
+    place. Otherwise scale it about the origin by one factor to the nearer
+    limit: shrinking alone would make the map smaller run after run."""
     half = float(np.abs(coords).max()) if coords.size else 0.0
-    return coords / (half if half > 0 else 1.0)
+    if half > 1:
+        return coords / half
+    if 0 < half < floor:
+        return coords * (floor / half)
+    return coords
 
 
 def layout(embeddings, prev_coords=None, seed: int = SEED) -> np.ndarray:
@@ -223,18 +250,27 @@ def layout(embeddings, prev_coords=None, seed: int = SEED) -> np.ndarray:
     ``embeddings``, shape (n, 3), with NaN rows for points that had no
     previous position. With enough known rows, t-SNE starts from it and the
     result is aligned onto it; otherwise the run starts fresh and ``seed``
-    sets the start. Bit-identical reruns need a single thread (for example
-    ``threadpoolctl.threadpool_limits(1)``): parallel sums can differ in the
-    last bits.
+    sets the start. The numeric libraries run on one thread for the whole
+    call, so the same input and seed give bit-identical coordinates.
     """
+    # A thread limit only reaches runtimes already loaded, so load t-SNE's
+    # OpenMP runtime first.
+    import sklearn.manifold  # noqa: F401
+    from threadpoolctl import threadpool_limits
+
+    with threadpool_limits(limits=1):
+        return _layout(embeddings, prev_coords, seed)
+
+
+def _layout(embeddings, prev_coords, seed: int) -> np.ndarray:
     matrix = _matrix(embeddings)
     n = len(matrix)
     if n == 0:
         return np.zeros((0, 3))
     reduced = _reduce(matrix)
     # Identical rows leave nothing to lay out: put them all at the centre.
-    scale = max(1.0, float(np.abs(matrix).max(initial=0.0)))
-    flat = float(np.ptp(reduced)) <= _FLAT_TOLERANCE * scale
+    scale = max(1.0, float(np.ptp(matrix, axis=0).max(initial=0.0)))
+    flat = float(np.ptp(reduced, axis=0).max(initial=0.0)) <= _FLAT_TOLERANCE * scale
     unit_prev: np.ndarray | None = None
     known = np.zeros(n, dtype=bool)
     if prev_coords is not None:
@@ -268,7 +304,8 @@ def layout(embeddings, prev_coords=None, seed: int = SEED) -> np.ndarray:
     if unit_prev is not None:
         aligned = _align(raw, unit_prev, known)
         if aligned is not None:
-            return _fit(aligned) * _bounds()
+            floor = min(MIN_REACH, float(np.abs(unit_prev[known]).max()))
+            return _fit(aligned, floor) * _bounds()
     return _stretch(raw) * _bounds()
 
 

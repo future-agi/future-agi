@@ -7,12 +7,12 @@ import time
 
 import numpy as np
 import pytest
-import sklearn.manifold  # noqa: F401
 from scipy.spatial import Delaunay
-from threadpoolctl import threadpool_limits
+from sklearn.manifold import TSNE
+from threadpoolctl import threadpool_info
 
+from ee.agenthub.topics import map_layout
 from ee.agenthub.topics.map_layout import (
-    BOUNDS,
     group_centroids,
     layout,
     layout_version,
@@ -20,6 +20,10 @@ from ee.agenthub.topics.map_layout import (
     stratified_sample,
 )
 
+# Half-widths of the map box: x, y in -10..10 and z in -3..3.
+MAP_BOX = np.array([10.0, 10.0, 3.0])
+# A rerun keeps its widest reach at least this share of the box.
+MIN_REACH = 0.9
 # Map units; the box is 20 x 20 x 6.
 CONTINUITY_MEAN_SHIFT = 2.5
 CONTINUITY_CENTROID_SHIFT = 1.5
@@ -35,7 +39,18 @@ def blobs(n_blobs=6, per_blob=50, dims=32, seed=0, spread=0.5):
 
 
 def within_bounds(coords):
-    return bool((np.abs(coords) <= np.asarray(BOUNDS) + 1e-9).all())
+    return bool((np.abs(coords) <= MAP_BOX + 1e-9).all())
+
+
+def reach(coords):
+    # Widest reach as a share of the box: 1 touches its edge.
+    return float(np.abs(coords / MAP_BOX).max())
+
+
+def rms_spread(coords):
+    # Root-mean-square distance from the centre, as a share of the box.
+    unit = coords / MAP_BOX
+    return float(np.sqrt(((unit - unit.mean(axis=0)) ** 2).sum(axis=1).mean()))
 
 
 def mean_shift(a, b):
@@ -67,7 +82,7 @@ class TestLayout:
         assert np.isfinite(coords).all()
         assert within_bounds(coords)
         # The widest axis reaches the edge of the box.
-        assert np.isclose(np.abs(coords / np.asarray(BOUNDS)).max(), 1.0)
+        assert np.isclose(reach(coords), 1.0)
 
     @pytest.mark.parametrize("n", [0, 1, 2, 5])
     def test_small_inputs_stay_in_bounds(self, n):
@@ -86,14 +101,32 @@ class TestLayout:
             layout(np.zeros((20, 4)), prev_coords=np.zeros((19, 3)))
 
     def test_same_seed_gives_identical_coordinates(self):
-        # One thread, so parallel sums cannot change order between runs. The
-        # sklearn.manifold import above loads the OpenMP runtime this limits.
         points, _ = blobs()
-        with threadpool_limits(limits=1):
-            first = layout(points, seed=5)
-            second = layout(points, seed=5)
+        first = layout(points, seed=5)
+        second = layout(points, seed=5)
         assert np.array_equal(first, second)
         assert layout_version(first, seed=5) == layout_version(second, seed=5)
+
+    def test_numeric_libraries_run_on_one_thread(self, monkeypatch):
+        # Parallel sums can change order between runs, so layout itself keeps
+        # PCA and t-SNE on one thread.
+        seen = []
+
+        def recording(original):
+            def wrapper(*args, **kwargs):
+                seen.append(threadpool_info())
+                return original(*args, **kwargs)
+
+            return wrapper
+
+        monkeypatch.setattr(map_layout, "_reduce", recording(map_layout._reduce))
+        monkeypatch.setattr(TSNE, "fit_transform", recording(TSNE.fit_transform))
+        points, _ = blobs()
+        layout(points, seed=5)
+        assert len(seen) == 2
+        for pools in seen:
+            assert any(pool["user_api"] == "openmp" for pool in pools)
+            assert all(pool["num_threads"] == 1 for pool in pools)
 
     def test_rerun_from_previous_layout_stays_put(self):
         points, labels = blobs()
@@ -113,13 +146,81 @@ class TestLayout:
         assert within_bounds(again)
         assert_stays_near(again, prev, labels)
 
+    def test_rerun_follows_a_moved_row_and_a_new_row(self):
+        points, labels = blobs()
+        prev = turned(layout(points, seed=1))
+        moved, new = 0, 60  # rows of clusters 0 and 1
+        current = points.copy()
+        current[moved] = points[labels == 3][0] + 0.01
+        prev[new] = np.nan
+        again = layout(current, prev_coords=prev, seed=1)
+        anchors = np.ones(len(points), dtype=bool)
+        anchors[[moved, new]] = False
+        assert_stays_near(again[anchors], prev[anchors], labels[anchors])
+        centres = np.array(
+            [again[anchors & (labels == topic)].mean(axis=0) for topic in range(6)]
+        )
+        # Each lands in the cluster its embedding is in now, not where the
+        # previous layout had it.
+        for row, cluster in ((moved, 3), (new, 1)):
+            distances = np.linalg.norm(centres - again[row], axis=1)
+            assert int(np.argmin(distances)) == cluster
+
+    def test_dropping_the_edge_points_leaves_the_rest_in_place(self):
+        # Three real dimensions, so PCA of any subset is a rigid copy and the
+        # alignment is exact; under ten points t-SNE is skipped.
+        points = np.random.default_rng(5).normal(size=(9, 3))
+        prev = turned(layout(points, seed=1))
+        keep = ~np.isclose(np.abs(prev / MAP_BOX).max(axis=1), 1.0)
+        assert keep.sum() >= 4
+        assert reach(prev[keep]) < 1.0
+        again = layout(points[keep], prev_coords=prev[keep], seed=1)
+        np.testing.assert_allclose(again, prev[keep], atol=1e-6)
+
     def test_repeated_reruns_keep_the_map_size(self):
-        points, _ = blobs()
+        points, _ = blobs(per_blob=25)
         coords = layout(points, seed=1)
-        for seed in (2, 3, 4):
+        first = rms_spread(coords)
+        for seed in range(2, 17):
             coords = layout(points, prev_coords=coords, seed=seed)
             assert within_bounds(coords)
-            assert np.isclose(np.abs(coords / np.asarray(BOUNDS)).max(), 1.0)
+            assert reach(coords) >= MIN_REACH - 1e-9
+            assert 2 / 3 < rms_spread(coords) / first < 1.5
+
+    def test_a_rerun_grows_a_shrunk_map_back(self):
+        # One row on the edge and the rest squeezed into the middle is what
+        # shrinking to fit an outlier leaves behind. The data has no such
+        # outlier, so the rerun grows the map back instead of keeping it small.
+        points = np.random.default_rng(5).normal(size=(9, 3))
+        first = layout(points, seed=1)
+        edge = int(np.argmax(np.abs(first / MAP_BOX).max(axis=1)))
+        prev = first * 0.1
+        prev[edge] = first[edge]
+        again = layout(points, prev_coords=prev, seed=1)
+        assert within_bounds(again)
+        assert reach(again) >= MIN_REACH - 1e-9
+
+    def test_alignment_keeps_the_previous_spread(self):
+        rng = np.random.default_rng(6)
+        raw = rng.normal(size=(40, 3))
+        target = raw[:, ::-1] * 0.3 + rng.normal(scale=0.1, size=raw.shape)
+        known = np.ones(len(raw), dtype=bool)
+        aligned = map_layout._align(raw, target, known)
+        spread = np.linalg.norm(aligned - aligned.mean(axis=0))
+        assert np.isclose(spread, np.linalg.norm(target - target.mean(axis=0)))
+
+    def test_a_previous_layout_on_a_line_does_not_hold_the_map_there(self):
+        points, _ = blobs()
+        prev = np.zeros((len(points), 3))
+        prev[:, 0] = np.linspace(-10.0, 10.0, len(points))
+        known = np.ones(len(points), dtype=bool)
+        reduced = map_layout._reduce(points)
+        start = map_layout._initial(reduced, prev / MAP_BOX, known)
+        assert np.linalg.matrix_rank(start, tol=1e-3 * np.abs(start).max()) == 3
+        again = layout(points, prev_coords=prev, seed=1)
+        assert within_bounds(again)
+        spread = np.linalg.svd(again - again.mean(axis=0), compute_uv=False)
+        assert spread[2] > 1e-3 * spread[0]
 
     def test_points_without_a_previous_position_are_laid_out_too(self):
         points, labels = blobs()
@@ -153,13 +254,19 @@ class TestLayout:
             assert np.isfinite(coords).all()
             assert within_bounds(coords)
 
+    def test_a_shared_constant_feature_does_not_flatten_the_map(self):
+        points, _ = blobs(n_blobs=1, per_blob=6, dims=8)
+        rows = np.hstack([points, np.full((len(points), 1), 1e13)])
+        coords = layout(rows, seed=1)
+        assert np.isclose(reach(coords), 1.0)
+        assert len(np.unique(coords.round(6), axis=0)) == len(rows)
+
     def test_too_few_known_rows_start_fresh(self):
         points, _ = blobs()
         prev = np.full((len(points), 3), np.nan)
         prev[:2] = 1.0
-        with threadpool_limits(limits=1):
-            fresh = layout(points, seed=3)
-            seeded = layout(points, prev_coords=prev, seed=3)
+        fresh = layout(points, seed=3)
+        seeded = layout(points, prev_coords=prev, seed=3)
         assert np.array_equal(fresh, seeded)
 
 
@@ -205,6 +312,13 @@ class TestStratifiedSample:
         _, counts = np.unique(labels[picked], return_counts=True)
         assert counts.tolist() == [5] * 200
 
+    def test_minimums_that_fit_are_kept_when_ten_per_topic_would_not(self):
+        # 3 x 10 is over the cap, but 10 + 10 + 1 fits.
+        labels = np.asarray(["a"] * 100 + ["b"] * 10 + ["c"])
+        picked = stratified_sample(np.zeros((len(labels), 1)), labels, cap=25)
+        _, counts = np.unique(labels[picked], return_counts=True)
+        assert counts.tolist() == [14, 10, 1]
+
     def test_more_topics_than_the_cap(self):
         labels = np.asarray([f"t{i}" for i in range(30) for _ in range(2)])
         picked = stratified_sample(np.zeros((len(labels), 1)), labels, cap=10)
@@ -220,7 +334,7 @@ class TestPlaceNew:
     def setup_method(self):
         self.points, _ = blobs(dims=16, seed=2)
         rng = np.random.default_rng(7)
-        self.coords = rng.uniform(-1, 1, size=(len(self.points), 3)) * BOUNDS
+        self.coords = rng.uniform(-1, 1, size=(len(self.points), 3)) * MAP_BOX
 
     def test_lands_inside_its_neighbours_hull_and_is_flagged_placed(self):
         rng = np.random.default_rng(8)
@@ -238,6 +352,26 @@ class TestPlaceNew:
     def test_a_duplicate_takes_its_twin_position(self):
         result = place_new(self.points[[7]], self.points, self.coords)
         np.testing.assert_allclose(result.coords[0], self.coords[7], atol=1e-6)
+
+    def test_weights_fall_with_distance(self):
+        # Distances 1 and 2 weigh 2/3 and 1/3, so x = 3; the nearest alone
+        # would give 0 and a plain mean 4.5.
+        coords = np.array([[0.0, 0.0, 0.0], [9.0, 0.0, 0.0]])
+        result = place_new([[1.0]], [[0.0], [3.0]], coords, k=2)
+        np.testing.assert_allclose(result.coords[0], [3.0, 0.0, 0.0])
+
+    def test_exact_twins_outweigh_a_near_match(self):
+        coords = np.array([[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [9.0, 0.0, 0.0]])
+        result = place_new([[0.0]], [[0.0], [0.0], [1e-13]], coords, k=3)
+        np.testing.assert_allclose(result.coords[0], [1.0, 0.0, 0.0])
+
+    def test_near_twins_each_take_their_own_position(self):
+        # 2**26 squared is 2**52, where adding 0.25 rounds away, so expanding
+        # the squared distance into norms and a dot product ties both samples.
+        samples = np.array([[2.0**26, 0.0], [2.0**26, 0.5]])
+        coords = np.array([[5.0, 0.0, 0.0], [-5.0, 0.0, 0.0]])
+        result = place_new(samples, samples, coords, k=1)
+        np.testing.assert_allclose(result.coords, coords)
 
     def test_fewer_sampled_points_than_k(self):
         result = place_new(self.points[:1], self.points[:3], self.coords[:3], k=8)
