@@ -82,6 +82,7 @@ from agentcc.serializers.provider_credential import (
     saved_credentials,
     sends_new_aws_key_id,
     stated_api_path_prefix,
+    stated_weight,
     unencodable_text_error,
     validated_service_account_json,
 )
@@ -617,6 +618,11 @@ class AgentccGatewayViewSet(ViewSet):
                     "max_concurrent": p["max_concurrent"],
                     "conn_pool_size": p["conn_pool_size"],
                 }
+                # Given only when one is stored, so the dialog can send it
+                # back on save; it shows no weight field of its own.
+                weight = stated_weight(p.get("extra_config"))
+                if weight is not None:
+                    providers_map[p["provider_name"]]["weight"] = weight
 
             gateway_status = "unreachable"
             try:

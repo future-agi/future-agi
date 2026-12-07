@@ -721,6 +721,22 @@ def stated_api_path_prefix(extra_config):
     return None
 
 
+def stated_weight(extra_config):
+    """The provider weight ``extra_config`` gives the gateway, or ``None``.
+
+    Only a value a save would take back, as stored (text such as "2.5"
+    stays text). A weight an older save left that a save now refuses ("NaN",
+    a value of the wrong type, or an integer too large for the gateway) is
+    not given, so a save that sends a read back is not refused for it.
+    """
+    if not isinstance(extra_config, Mapping):
+        return None
+    value = extra_config.get("weight")
+    if value is None or extra_config_value_error({"weight": value}):
+        return None
+    return value
+
+
 def normalized_api_path_prefix(prefix):
     """``prefix`` as the gateway applies it (EffectiveAPIPathPrefix).
 

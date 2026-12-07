@@ -245,6 +245,53 @@ describe("AddProviderDialog validation", () => {
     expect(updateMutate.mock.calls[0][0].config.max_concurrent).toBe(-5);
   });
 
+  // update-provider replaces the saved config whole, so a weight set through
+  // the API is kept only if Save sends it back.
+  it.each([2.5, 0, "2.5"])(
+    "sends the stored weight %s back unchanged on an edit",
+    async (weight) => {
+      renderEditDialog({ default_timeout: 30, models: ["gpt-4o"], weight });
+
+      // Kept, not edited here.
+      expect(screen.queryByLabelText(/weight/i)).toBeNull();
+      await userEvent.click(
+        screen.getByRole("button", { name: "Save Changes" }),
+      );
+
+      expect(updateMutate).toHaveBeenCalledTimes(1);
+      expect(updateMutate.mock.calls[0][0].config.weight).toBe(weight);
+    },
+  );
+
+  it("sends no weight on an edit of a provider that stores none", async () => {
+    renderEditDialog({ default_timeout: 30, models: ["gpt-4o"] });
+
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config).not.toHaveProperty("weight");
+  });
+
+  it("sends no weight for a new provider", async () => {
+    renderCreateDialog();
+
+    expect(screen.queryByLabelText(/weight/i)).toBeNull();
+    await userEvent.type(screen.getByLabelText(/API Key/i), "sk-new");
+    await userEvent.type(
+      await screen.findByPlaceholderText(/Select models/i),
+      "gpt-4o{enter}",
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Add Provider" }).disabled,
+      ).toBe(false),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Add Provider" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config).not.toHaveProperty("weight");
+  });
+
   const saveEditedProvider = async () => {
     renderEditDialog({ default_timeout: 30, models: ["gpt-4o"] });
     await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));

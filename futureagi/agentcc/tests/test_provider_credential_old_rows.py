@@ -322,6 +322,9 @@ def _dialog_save(name, shown):
         config["default_timeout"] = timeout
     if shown["max_concurrent"] is not None:
         config["max_concurrent"] = max(shown["max_concurrent"], 0)
+    # The read gives a weight only when one is stored; Save sends it back.
+    if shown.get("weight") is not None:
+        config["weight"] = shown["weight"]
     return {"name": name, "config": config}
 
 
@@ -393,6 +396,42 @@ def test_gateway_config_read_shows_the_saved_destination_and_no_secret(
     body = response.content.decode()
     for secret in seed["secrets"]:
         assert secret not in body
+
+
+@pytest.mark.parametrize("weight", [2, 0.5, 0, "2.5"])
+def test_gateway_config_read_gives_a_stored_weight(auth_client, organization, weight):
+    # As stored, so the dialog can send it back unchanged.
+    _seed(
+        organization,
+        "stored_prefix",
+        extra_config={"api_path_prefix": "/openai/v1", "weight": weight},
+    )
+
+    _, entry = _config_entry(auth_client, ROWS["stored_prefix"]["provider_name"])
+
+    assert entry["weight"] == weight
+    assert type(entry["weight"]) is type(weight)
+
+
+@pytest.mark.parametrize(
+    "extra_config",
+    [
+        {},
+        {"weight": None},
+        # Weights an older save left that a save now refuses.
+        {"weight": "NaN"},
+        {"weight": "heavy"},
+        {"weight": 10**400},
+    ],
+)
+def test_gateway_config_read_gives_no_weight_when_none_is_stored(
+    auth_client, organization, extra_config
+):
+    _seed(organization, "no_stored_prefix", extra_config=extra_config)
+
+    _, entry = _config_entry(auth_client, ROWS["no_stored_prefix"]["provider_name"])
+
+    assert "weight" not in entry
 
 
 # ----------------------------------------------------------------------------
@@ -868,29 +907,74 @@ def test_a_dialog_save_keeps_a_secret_the_push_does_not_send_in_extra_config(
     assert _pushed(gateway, organization, name) == push_before
 
 
-def test_a_dialog_save_resets_an_extra_config_setting_it_does_not_send(
-    auth_client, organization, gateway
+@pytest.mark.parametrize("weight", [2, 0.5, 0, "2.5"])
+def test_a_dialog_save_keeps_a_stored_weight(
+    auth_client, organization, gateway, weight
 ):
-    # update-provider replaces extra_config whole with what the body sends,
-    # as it did before the destination-key check. The dialog does not send a
-    # setting such as weight, so its Save resets one.
+    # update-provider replaces extra_config whole with what the body sends.
+    # The config read gives the stored weight and Save sends it back, so the
+    # row and its push keep it.
     name = ROWS["stored_prefix"]["provider_name"]
     cred, saved_bytes, before, push_before, response = _save_through_the_dialog(
         auth_client,
         organization,
         "stored_prefix",
-        extra_config={"api_path_prefix": "/openai/v1", "weight": 2},
+        extra_config={"api_path_prefix": "/openai/v1", "weight": weight},
     )
 
     assert response.status_code == 200, response.json()
-    assert push_before["weight"] == 2
+    assert push_before["weight"] == float(weight)
+    assert _saved(cred) == before
+    assert before["extra_config"]["weight"] == weight
+    assert bytes(cred.encrypted_credentials) == saved_bytes
+    assert _pushed(gateway, organization, name) == push_before
+
+
+def test_a_dialog_save_drops_a_stored_weight_the_push_does_not_send(
+    auth_client, organization, gateway
+):
+    # A weight an older save left as "NaN" is left out of every push. The
+    # read does not give it, so Save does not send it back to be refused:
+    # it is dropped, and the push is as before.
+    name = ROWS["stored_prefix"]["provider_name"]
+    cred, saved_bytes, before, push_before, response = _save_through_the_dialog(
+        auth_client,
+        organization,
+        "stored_prefix",
+        extra_config={"api_path_prefix": "/openai/v1", "weight": "NaN"},
+    )
+
+    assert response.status_code == 200, response.json()
+    assert "weight" not in push_before
     assert _saved(cred) == {
         **before,
         "extra_config": {"api_path_prefix": "/openai/v1"},
     }
     assert bytes(cred.encrypted_credentials) == saved_bytes
-    pushed = _pushed(gateway, organization, name)
-    assert pushed == {k: v for k, v in push_before.items() if k != "weight"}
+    assert _pushed(gateway, organization, name) == push_before
+
+
+def test_a_dialog_save_resets_a_setting_the_config_read_does_not_give(
+    auth_client, organization, gateway
+):
+    # The config read gives no extra_config, so the dialog cannot send back
+    # an entry the gateway contract has no field for. Its Save drops one, as
+    # update-provider always did; the push never sent it.
+    name = ROWS["stored_prefix"]["provider_name"]
+    cred, saved_bytes, before, push_before, response = _save_through_the_dialog(
+        auth_client,
+        organization,
+        "stored_prefix",
+        extra_config={"api_path_prefix": "/openai/v1", "team": "a"},
+    )
+
+    assert response.status_code == 200, response.json()
+    assert _saved(cred) == {
+        **before,
+        "extra_config": {"api_path_prefix": "/openai/v1"},
+    }
+    assert bytes(cred.encrypted_credentials) == saved_bytes
+    assert _pushed(gateway, organization, name) == push_before
 
 
 @pytest.mark.parametrize("row", ["system_one_prefix", "anthropic_prefix"])

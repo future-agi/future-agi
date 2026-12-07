@@ -1068,6 +1068,11 @@ const AddProviderDialog = ({
     if (models.length > 0) config.models = models;
     if (timeoutSeconds !== null) config.default_timeout = timeoutSeconds;
     if (maxConcurrent) config.max_concurrent = Number(maxConcurrent);
+    // update-provider replaces the saved config whole, and this dialog has no
+    // weight field: an edit sends the stored weight back as the config read
+    // gave it. A new provider is sent none, so the gateway's default applies.
+    const storedWeight = isEditMode ? provider?.config?.weight : undefined;
+    if (storedWeight != null) config.weight = storedWeight;
 
     const providerName =
       !isEditMode && name === "custom" ? customName.trim() : name;

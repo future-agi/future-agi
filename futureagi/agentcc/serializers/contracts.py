@@ -145,6 +145,14 @@ class GatewayConfigProviderSerializer(serializers.Serializer):
     default_timeout = serializers.IntegerField(allow_null=True)
     max_concurrent = serializers.IntegerField(allow_null=True)
     conn_pool_size = serializers.IntegerField(allow_null=True)
+    # Present only when the provider stores one (extra_config's weight).
+    weight = serializers.FloatField(
+        required=False,
+        help_text=(
+            "Present only when the provider stores a weight. Returned as "
+            "stored: a number, or text the gateway reads as one."
+        ),
+    )
 
 
 class GatewayStatusSerializer(serializers.Serializer):
