@@ -1,4 +1,4 @@
-"""The backend's address classes match the LLM gateway's.
+"""The backend classifies every address in the shared list as the LLM gateway does.
 
 agentcc-gateway/internal/netguard/testdata/address_classes.json is read by
 both this test and the gateway's netguard tests, so an address added there is
