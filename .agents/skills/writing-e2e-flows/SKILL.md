@@ -190,8 +190,8 @@ flows/<area>/<name>.spec.ts`. Attach mode is for iteration, not for verdicts.
 
 ### 5. Hand off
 
-The spec is the whole flow change; `FLOWS.md` is not committed. No `test.only` — CI runs `forbidOnly`. No retries: a flow
-that passes on the second attempt is telling you something true. Never pass `--grep-invert` on the
+The spec is the whole flow change; `FLOWS.md` is not committed. No `test.only` — CI runs `forbidOnly`. No retries of your own: a flow
+that passes on the second attempt is telling you something true, and CI's one retry reports it. Never pass `--grep-invert` on the
 command line; it replaces the config's own value and un-quarantines the whole suite. Quarantine only
 with an owner, a ticket and an expiry within 45 days. The PR body carries the evidence from step 4.
 

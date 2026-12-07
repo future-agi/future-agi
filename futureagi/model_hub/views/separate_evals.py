@@ -7403,6 +7403,7 @@ class EvalPlayGroundAPIView(APIView):
                 _merged.update(mapping or {})
                 mapping = _merged
 
+            _hosted_ce = None
             if call_context is None and _call_id:
                 try:
                     from simulate.models.test_execution import (
@@ -7486,6 +7487,10 @@ class EvalPlayGroundAPIView(APIView):
                         return self._gm.bad_request(
                             "The selected simulation call is unavailable."
                         )
+                    from simulate.services.harness_call_context import is_harness_call
+
+                    if is_harness_call(_ce):
+                        _hosted_ce = _ce
                 except Exception as _e:
                     logger.warning(f"Failed to fetch call {_call_id}: {_e}")
                     return self._gm.bad_request(
@@ -7516,6 +7521,16 @@ class EvalPlayGroundAPIView(APIView):
                 )
             except ValueError as ve:
                 return self._gm.bad_request(str(ve))
+
+            # A hosted harness call with call context on gets the context its evals get at run time; unticked, or any
+            # other call, keeps the context above.
+            if _hosted_ce is not None:
+                from simulate.services.harness_call_context import call_context_for
+
+                call_context = (
+                    call_context_for(_hosted_ce, runtime_config, eval_template, model)
+                    or call_context
+                )
 
             try:
                 # Run the evaluation with the provided config
