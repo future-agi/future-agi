@@ -693,10 +693,12 @@ def _speech_of(listing: dict[str, Any], tools: list[dict[str, Any]]) -> str | No
         named = named.get("name")
     if isinstance(named, str) and named:
         return named
+    # The sandbox lists the speech tool after the world's tools, so a world tool that happens to
+    # match the name comes first: take the last match.
     return next(
         (
             tool["function"]["name"]
-            for tool in tools
+            for tool in reversed(tools)
             if _SPEECH_NAME.match(str((tool.get("function") or {}).get("name") or ""))
             and ((tool.get("function") or {}).get("parameters") or {}).get("required")
             == ["message"]

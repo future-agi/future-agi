@@ -660,3 +660,17 @@ def test_the_organization_runs_a_bounded_number_of_test_trials(
     assert RlEvaluationTrial.no_workspace_objects.filter(
         evaluation=second, state="pending"
     ).exists()
+
+
+def test_the_speech_tool_is_the_last_match_after_the_world_tools():
+    say = {
+        "type": "object",
+        "properties": {"message": {"type": "string"}},
+        "required": ["message"],
+    }
+    tools = [
+        {"type": "function", "function": {"name": "say", "parameters": say}},
+        {"type": "function", "function": {"name": "say_", "parameters": say}},
+    ]
+
+    assert rl_test_trials._speech_of({}, tools) == "say_"
