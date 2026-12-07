@@ -71,6 +71,18 @@ export function formatProviderName(rawProvider) {
   return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
 }
 
+export function formatTrialAttemptLabel(trialIndex, attemptNumber) {
+  if (trialIndex == null) return null;
+  if (
+    typeof attemptNumber === "number" &&
+    Number.isFinite(attemptNumber) &&
+    attemptNumber > 1
+  ) {
+    return `Trial ${trialIndex} · attempt ${Math.floor(attemptNumber)}`;
+  }
+  return `Trial ${trialIndex}`;
+}
+
 export function formatAgentSummary(agent) {
   if (!agent) return null;
   const source = agent.provider || agent.connector;

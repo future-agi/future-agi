@@ -8,7 +8,10 @@ import { LIVE_RUN_STATUS } from "src/api/simulate-environments/liveRun.constants
 import StatusChip from "../../StatusChip";
 import StopRunControl from "../../StopRunControl";
 import LiveEpochBar from "./LiveEpochBar";
-import { LiveStopStatusChip } from "./LiveStopBanner";
+import {
+  formatRunStatusTooltip,
+  resolveLiveStopChipStatus,
+} from "./liveStop.constants";
 import {
   LIVE_RUN_COPY,
   STOPPABLE_LIVE_RUN_STATUSES,
@@ -278,6 +281,41 @@ export default function LiveRunHeader({
         ? "status.success.solid"
         : "text.disabled";
 
+  const statusTooltip = formatRunStatusTooltip(run);
+  const resolvedChipStatus = run?.status
+    ? isHeaderPaused
+      ? "paused"
+      : resolveLiveStopChipStatus(run.status, run.stop)
+    : null;
+  const resolvedChipLabel = isHeaderPaused
+    ? LIVE_RUN_COPY.header.pausedChipLabel
+    : isFinishing
+      ? LIVE_RUN_COPY.header.finishingChipLabel
+      : run?.status === LIVE_RUN_STATUS.INTERRUPTED
+        ? LIVE_RUN_COPY.header.interruptedChipLabel
+        : undefined;
+  const statusChipBase = resolvedChipStatus ? (
+    <Box
+      component="span"
+      data-testid="live-run-status-chip"
+      sx={{ display: "inline-flex", flexShrink: 0 }}
+    >
+      <StatusChip status={resolvedChipStatus} label={resolvedChipLabel} />
+    </Box>
+  ) : null;
+  const statusChipNode =
+    statusChipBase && statusTooltip ? (
+      <Tooltip
+        arrow
+        title={statusTooltip}
+        slotProps={{ tooltip: { sx: { whiteSpace: "pre-line" } } }}
+      >
+        {statusChipBase}
+      </Tooltip>
+    ) : (
+      statusChipBase
+    );
+
   const tooltipSummary = [
     LIVE_RUN_COPY.header.doneSummary(counts.done, counts.total),
     `${counts.passed} ${LIVE_RUN_COPY.header.passedLabel}`,
@@ -324,25 +362,7 @@ export default function LiveRunHeader({
               <Typography noWrap sx={{ typography: "m1", fontWeight: 600 }}>
                 {LIVE_RUN_COPY.header.runTitle(run?.ordinal)}
               </Typography>
-              {run?.status &&
-                (isHeaderPaused ? (
-                  <StatusChip
-                    status="paused"
-                    label={LIVE_RUN_COPY.header.pausedChipLabel}
-                  />
-                ) : (
-                  <LiveStopStatusChip
-                    runStatus={run.status}
-                    stop={run.stop}
-                    label={
-                      isFinishing
-                        ? LIVE_RUN_COPY.header.finishingChipLabel
-                        : run.status === LIVE_RUN_STATUS.INTERRUPTED
-                          ? LIVE_RUN_COPY.header.interruptedChipLabel
-                          : undefined
-                    }
-                  />
-                ))}
+              {statusChipNode}
               {runIdentifier && (
                 <Tooltip title={LIVE_RUN_COPY.header.copyRunIdTooltip} arrow>
                   <IconButton
@@ -474,6 +494,10 @@ LiveRunHeader.propTypes = {
       failed: PropTypes.number,
     }),
     stop: PropTypes.object,
+    stops: PropTypes.arrayOf(PropTypes.object),
+    resume: PropTypes.shape({
+      retried_count: PropTypes.number,
+    }),
     epoch: PropTypes.object,
   }),
   envName: PropTypes.string,

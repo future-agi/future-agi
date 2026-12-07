@@ -6,6 +6,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createTheme, ThemeProvider } from "@mui/material/styles";
@@ -270,7 +271,8 @@ describe("RunDetail + RunTraceTable + RunStopHistoryLine + RunCostDrawer integra
     });
   });
 
-  it("T20: filters interrupted and not-started rows out of the real RunTraceTable, groups, StatusFilterChips, and pagination, and mounts RunStopHistoryLine", () => {
+  it("T20: filters interrupted and not-started rows out of the real RunTraceTable, groups, StatusFilterChips, and pagination, and puts stop history in the status chip tooltip", async () => {
+    const user = userEvent.setup();
     const passRow = makeTask(
       "c-pass",
       "Rebooking",
@@ -436,17 +438,21 @@ describe("RunDetail + RunTraceTable + RunStopHistoryLine + RunCostDrawer integra
       }),
     );
 
-    // Header + mounted RunStopHistoryLine
-    expect(screen.getByTestId("run-results-status-chip")).toHaveTextContent(
-      "Stopped",
-    );
+    // 2-line Results Header with stop history folded into the status chip tooltip
+    const statusChip = screen.getByTestId("run-results-status-chip");
+    expect(statusChip).toHaveTextContent("Stopped");
     expect(screen.getByTestId("run-results-pass-rate")).toHaveTextContent(
       "50% passed",
     );
     expect(
       screen.getByTestId("run-results-evaluated-requested"),
     ).toHaveTextContent("3 evaluated of 5 requested");
-    expect(screen.getByTestId("run-stop-history-line")).toBeInTheDocument();
+    expect(screen.queryByTestId("run-stop-history-line")).toBeNull();
+    expect(screen.queryByTestId("run-results-stop-history-slot")).toBeNull();
+    await user.hover(statusChip);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /^Stopped at .+ \(sandbox verified gone at .+\)$/,
+    );
     expect(
       screen.getByRole("tab", { name: "Results (3)" }),
     ).toBeInTheDocument();
@@ -875,4 +881,102 @@ describe("RunDetail + RunTraceTable + RunStopHistoryLine + RunCostDrawer integra
       ),
     ).toBe(false);
   });
+
+  it.each([
+    [
+      "Stop not confirmed",
+      {
+        status: LIVE_RUN_STATUS.STOP_UNCONFIRMED,
+        stop: {
+          status: "unconfirmed",
+          kind: "provider",
+          provider: "Vapi",
+          requested_at: "2026-12-04T10:16:00.000Z",
+          confirmed_at: null,
+          confirmed_by: "provider_call_open",
+          check_window_minutes: 5,
+          cleanup_grace_minutes: 10,
+        },
+      },
+      /Vapi didn't confirm/,
+    ],
+    [
+      "Cleanup failed",
+      {
+        status: LIVE_RUN_STATUS.CLEANUP_FAILED,
+        stop: {
+          status: "cleanup_failed",
+          kind: "sandbox",
+          provider: null,
+          requested_at: "2026-12-04T10:16:00.000Z",
+          confirmed_at: null,
+          confirmed_by: "cleanup_failed",
+          check_window_minutes: 5,
+          cleanup_grace_minutes: 10,
+        },
+      },
+      /cleanup failed/i,
+    ],
+  ])(
+    "keeps %s visible as a warning banner under RunResultsHeader instead of hiding it in a tooltip",
+    (_label, runOverrides, expectedBannerPattern) => {
+      const warningRun = {
+        ...STOPPED_RUN,
+        ...runOverrides,
+        stops: [runOverrides.stop],
+      };
+      useLiveRun.mockReturnValue({
+        snapshot: { run: warningRun, trials: STOPPED_TRIALS },
+        run: warningRun,
+        trials: STOPPED_TRIALS,
+        isTerminal: true,
+        isLoading: false,
+      });
+      useRunCost.mockReturnValue({
+        cost: null,
+        isLoading: false,
+        isError: false,
+        refetch: vi.fn(),
+      });
+      useRunCalls.mockReturnValue({
+        tasks: [],
+        columns: [],
+        count: 0,
+        groups: [],
+        facets: {},
+        levelLabels: {},
+        statusCounts: {},
+        totalPages: 1,
+        agentType: "voice",
+        runActive: false,
+        isLoading: false,
+        isFirstLoad: false,
+        error: null,
+      });
+
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+
+      render(
+        <ThemeProvider theme={theme}>
+          <QueryClientProvider client={queryClient}>
+            <MemoryRouter
+              initialEntries={[
+                "/dashboard/simulate/environments/env-1/runs/rt-1/ex-stop-1",
+              ]}
+            >
+              <RunDetail env={ENV} backed testId="rt-1" executionId="ex-stop-1" />
+            </MemoryRouter>
+          </QueryClientProvider>
+        </ThemeProvider>,
+      );
+
+      expect(screen.queryByTestId("run-stop-history-line")).toBeNull();
+      const notice = screen.getByTestId("run-stop-notice");
+      expect(within(notice).getByTestId("live-stop-banner")).toHaveTextContent(
+        expectedBannerPattern,
+      );
+    },
+  );
 });

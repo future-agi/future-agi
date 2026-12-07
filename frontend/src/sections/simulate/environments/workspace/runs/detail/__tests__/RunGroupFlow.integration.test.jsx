@@ -18,6 +18,7 @@ import {
 } from "src/api/simulate-environments/runGroups";
 
 const capabilityState = vi.hoisted(() => ({ liveViewAllowed: true }));
+const liveRunOverrideState = vi.hoisted(() => ({ resolver: null }));
 const axiosGetMock = vi.hoisted(() => vi.fn());
 const axiosPostMock = vi.hoisted(() => vi.fn());
 
@@ -50,6 +51,9 @@ vi.mock("src/api/simulate-environments/liveRun", async (importOriginal) => {
   return {
     ...actual,
     useLiveRun: (executionId, { enabled } = {}) => {
+      if (liveRunOverrideState.resolver) {
+        return liveRunOverrideState.resolver(executionId, { enabled });
+      }
       if (!enabled || !executionId) {
         return {
           snapshot: null,
@@ -483,6 +487,7 @@ describe("Run group routed integration flow (F26 + F27 + T19)", () => {
   });
 
   afterEach(() => {
+    liveRunOverrideState.resolver = null;
     resetAllPendingRunGroupSubmissions();
   });
 
@@ -556,5 +561,181 @@ describe("Run group routed integration flow (F26 + F27 + T19)", () => {
     );
     expect(screen.queryByTestId("live-run-group-bar")).toBeNull();
     expect(axiosGetMock).not.toHaveBeenCalled();
+  });
+
+  it("isolates Run Group member switching so Member A header counts and scenarios never render while Member B loads", async () => {
+    const user = userEvent.setup();
+    const memberARun = {
+      ...LIVE_VIEW_FIXTURES.snapshotRunning.run,
+      test_execution_id: EXEC_1,
+      ordinal: 11,
+      status: LIVE_RUN_STATUS.RUNNING,
+      counts: {
+        total: 4,
+        queued: 2,
+        running: 1,
+        grading: 0,
+        done: 1,
+        passed: 1,
+        failed: 0,
+        not_scored: 0,
+        interrupted: 0,
+        not_started: 0,
+      },
+      group: {
+        id: LIVE_VIEW_IDS.groupId,
+        member_count: 3,
+        position: 1,
+      },
+    };
+    const memberATrials = [
+      {
+        ...LIVE_VIEW_FIXTURES.snapshotRunning.trials[0],
+        call_execution_id: "member-a-trial-1",
+        scenario_key: "member-a-scenario__t1",
+        scenario_name: "Member A unique scenario",
+      },
+    ];
+    const memberBRun = {
+      ...LIVE_VIEW_FIXTURES.snapshotRunning.run,
+      test_execution_id: EXEC_3,
+      ordinal: 22,
+      status: LIVE_RUN_STATUS.COMPLETED,
+      ended_at: "2026-12-04T10:18:00.000Z",
+      counts: {
+        total: 10,
+        queued: 0,
+        running: 0,
+        grading: 0,
+        done: 10,
+        passed: 9,
+        failed: 1,
+        not_scored: 0,
+        interrupted: 0,
+        not_started: 0,
+      },
+      group: {
+        id: LIVE_VIEW_IDS.groupId,
+        member_count: 3,
+        position: 2,
+      },
+    };
+    let memberBPhase = "stale-member-a";
+
+    liveRunOverrideState.resolver = (executionId, { enabled } = {}) => {
+      if (!enabled || !executionId) {
+        return {
+          snapshot: null,
+          run: null,
+          trials: [],
+          serverNow: null,
+          isTerminal: false,
+          isLoading: false,
+          isFetching: false,
+          error: null,
+        };
+      }
+      if (executionId === EXEC_1) {
+        return {
+          snapshot: {
+            ...LIVE_VIEW_FIXTURES.snapshotRunning,
+            run: memberARun,
+            trials: memberATrials,
+          },
+          run: memberARun,
+          trials: memberATrials,
+          serverNow: LIVE_VIEW_FIXTURES.snapshotRunning.server_now,
+          isTerminal: false,
+          isLoading: false,
+          isFetching: false,
+          error: null,
+        };
+      }
+      if (memberBPhase === "stale-member-a") {
+        // Simulate stale Member A snapshot lingering for a frame after executionId switches to EXEC_3.
+        return {
+          snapshot: {
+            ...LIVE_VIEW_FIXTURES.snapshotRunning,
+            run: memberARun,
+            trials: memberATrials,
+          },
+          run: memberARun,
+          trials: memberATrials,
+          serverNow: LIVE_VIEW_FIXTURES.snapshotRunning.server_now,
+          isTerminal: false,
+          isLoading: true,
+          isFetching: true,
+          error: null,
+        };
+      }
+      return {
+        snapshot: {
+          ...LIVE_VIEW_FIXTURES.snapshotRunning,
+          run: memberBRun,
+          trials: [],
+        },
+        run: memberBRun,
+        trials: [],
+        serverNow: LIVE_VIEW_FIXTURES.snapshotRunning.server_now,
+        isTerminal: true,
+        isLoading: false,
+        isFetching: false,
+        error: null,
+      };
+    };
+
+    const { rerender } = renderApp(
+      paths.dashboard.simulate.environments.execution(
+        ENV_1,
+        RUN_TEST_1,
+        EXEC_1,
+      ),
+    );
+
+    expect(
+      await screen.findByTestId("live-run-view", {}, { timeout: 10000 }),
+    ).toBeVisible();
+    expect(screen.getByText("Run 11")).toBeInTheDocument();
+    expect(screen.getByTestId("live-header-summary")).toHaveTextContent(
+      "1/4 done",
+    );
+    expect(
+      within(screen.getByTestId("live-scenario-list")).getByText(
+        "Member A unique scenario",
+      ),
+    ).toBeInTheDocument();
+
+    const bar = await screen.findByTestId("live-run-group-bar");
+    const siblingLink = within(bar).getByTestId(`run-group-member-${ENV_3}`);
+    await user.click(siblingLink);
+
+    // While Member B is still loading (even with a stale Member A snapshot), Member A counts & scenarios NEVER appear.
+    expect(screen.queryByText("Run 11")).toBeNull();
+    expect(screen.queryByText("Member A unique scenario")).toBeNull();
+    expect(screen.queryByTestId("run-results-header")).toBeNull();
+    expect(screen.getByTestId("live-run-loading")).toBeInTheDocument();
+
+    // Now Member B's snapshot resolves cleanly on the same mounted RunDetail route.
+    memberBPhase = "loaded";
+    rerender(
+      <Routes>
+        <Route
+          path="/dashboard/simulate/environments/:envId"
+          element={<WorkspaceRoute />}
+        />
+        <Route
+          path="/dashboard/simulate/environments/:envId/runs/:testId/:executionId"
+          element={<RunDetailRoute />}
+        />
+      </Routes>,
+    );
+
+    expect(await screen.findByTestId("run-results-header")).toBeInTheDocument();
+    expect(screen.getByText("Run 22")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("run-results-evaluated-requested"),
+    ).toHaveTextContent("10 evaluated of 10 requested");
+    expect(screen.queryByText("Run 11")).toBeNull();
+    expect(screen.queryByText("Member A unique scenario")).toBeNull();
   });
 });

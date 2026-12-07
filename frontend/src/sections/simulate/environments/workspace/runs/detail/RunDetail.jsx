@@ -117,9 +117,11 @@ import {
 } from "./live/liveStop.constants";
 import RunResultsHeader from "./live/RunResultsHeader";
 import { RunShareButton } from "./live/RunShareDialog";
-import RunStopHistoryLine from "./live/RunStopHistoryLine";
 import { LIVE_RUN_VIEW_MODE } from "./live/runCost.constants";
+import { LIVE_STAGE_TYPE } from "./live/stageRegistry.constants";
 import { useLiveToResultsHandoff } from "./live/useLiveToResultsHandoff";
+
+const EMPTY_LIVE_TRIALS = Object.freeze([]);
 
 function LiveRunViewFallback() {
   return (
@@ -223,8 +225,29 @@ export default function RunDetail({
   const liveRun = useLiveRun(executionId, {
     enabled: liveViewAllowed && Boolean(executionId),
   });
+  const liveRunMatchesCurrent =
+    Boolean(liveRun?.run) &&
+    (!liveRun.run.test_execution_id ||
+      liveRun.run.test_execution_id === executionId);
+  const matchedLiveRun = liveRunMatchesCurrent ? liveRun.run : null;
+  const matchedLiveTrials = liveRunMatchesCurrent
+    ? liveRun.trials
+    : EMPTY_LIVE_TRIALS;
+  const matchedLiveSnapshot = liveRunMatchesCurrent ? liveRun.snapshot : null;
+  const isStaleLiveRun = Boolean(liveRun?.run) && !liveRunMatchesCurrent;
+  const matchedLiveRunState = liveRunMatchesCurrent
+    ? liveRun
+    : {
+        ...liveRun,
+        snapshot: null,
+        run: null,
+        trials: EMPTY_LIVE_TRIALS,
+        serverNow: null,
+        isTerminal: false,
+        isLoading: Boolean(liveRun?.isLoading || isStaleLiveRun),
+      };
   const liveGroup =
-    liveRun?.run?.group ??
+    matchedLiveRun?.group ??
     (location.state?.groupId
       ? {
           id: location.state.groupId,
@@ -232,10 +255,6 @@ export default function RunDetail({
           position: null,
         }
       : null);
-  const liveRunMatchesCurrent =
-    Boolean(liveRun?.run) &&
-    (!liveRun.run.test_execution_id ||
-      liveRun.run.test_execution_id === executionId);
   const liveGroupBar =
     liveViewAllowed && liveGroup?.id ? (
       <LiveRunGroupBar
@@ -243,24 +262,25 @@ export default function RunDetail({
         currentExecutionId={executionId}
         currentEnvironmentId={env?.id}
         currentRunCounts={
-          liveRunMatchesCurrent ? liveRun.run.counts ?? null : null
+          liveRunMatchesCurrent ? matchedLiveRun.counts ?? null : null
         }
         currentRunStatus={
-          liveRunMatchesCurrent ? liveRun.run.status ?? null : null
+          liveRunMatchesCurrent ? matchedLiveRun.status ?? null : null
         }
       />
     ) : null;
   const isLiveRunTerminal = Boolean(
-    liveRun.isTerminal || isTerminalLiveRunStatus(liveRun.run?.status),
+    liveRunMatchesCurrent &&
+      (liveRun.isTerminal || isTerminalLiveRunStatus(matchedLiveRun?.status)),
   );
   const liveSnapshotActive = Boolean(
-    liveViewAllowed && liveRun.run?.status && !isLiveRunTerminal,
+    liveViewAllowed && matchedLiveRun?.status && !isLiveRunTerminal,
   );
   const liveSnapshotPending = Boolean(
     liveViewAllowed &&
       Boolean(executionId) &&
-      liveRun.isLoading &&
-      !liveRun.snapshot &&
+      (liveRun.isLoading || isStaleLiveRun) &&
+      !matchedLiveSnapshot &&
       !liveRun.error,
   );
   const {
@@ -344,7 +364,7 @@ export default function RunDetail({
     if (
       previousLive.executionId === executionId &&
       previousLive.wasLiveActive &&
-      liveRun.isTerminal
+      isLiveRunTerminal
     ) {
       queryClient.invalidateQueries({ queryKey: runSummaryKey(executionId) });
       queryClient.invalidateQueries({ queryKey: runAnalyticsKey(executionId) });
@@ -354,7 +374,7 @@ export default function RunDetail({
       queryClient.invalidateQueries({ queryKey: compareRunsKeyPrefix });
       queryClient.invalidateQueries({ queryKey: callDetailKeyPrefix });
     }
-  }, [executionId, liveSnapshotActive, liveRun.isTerminal, queryClient]);
+  }, [executionId, liveSnapshotActive, isLiveRunTerminal, queryClient]);
 
   const openOptimization = (row) =>
     navigate(
@@ -371,15 +391,15 @@ export default function RunDetail({
   const fixRun = identity?.fixRun ?? null;
   const liveHandoff = useLiveToResultsHandoff({
     executionId,
-    run: liveRun.run,
-    trials: liveRun.trials,
+    run: matchedLiveRun,
+    trials: matchedLiveTrials,
   });
   const isRegrading = executionStatus === "evaluating";
   const showLiveResultsHeader = Boolean(
     liveViewAllowed &&
       backed &&
       !fixRun &&
-      liveRun.run &&
+      matchedLiveRun &&
       liveHandoff.viewMode === LIVE_RUN_VIEW_MODE.RESULTS &&
       !isRegrading,
   );
@@ -388,14 +408,20 @@ export default function RunDetail({
   const live =
     identity?.status === "running" || identity?.status === "cancelling";
   const showLiveView =
-    liveSnapshotActive || (liveSnapshotPending && (!identity || live));
+    liveSnapshotActive ||
+    (liveSnapshotPending && (!identity || live || isStaleLiveRun));
   const stopBannerVariant = live
     ? LIVE_STOP_BANNER_VARIANT.LIVE
     : LIVE_STOP_BANNER_VARIANT.RESULTS;
+  const effectiveStop = matchedLiveRun?.stop ?? identity?.stop ?? null;
+  const effectiveVoice = Boolean(
+    identity?.voice ||
+      matchedLiveRun?.agent?.type_stage === LIVE_STAGE_TYPE.CALL,
+  );
   const hasStopNotice = Boolean(
-    identity?.stop &&
-      resolveStopBannerModel(identity.stop, {
-        voice: Boolean(identity?.voice),
+    effectiveStop &&
+      resolveStopBannerModel(effectiveStop, {
+        voice: effectiveVoice,
         variant: stopBannerVariant,
       }),
   );
@@ -531,9 +557,10 @@ export default function RunDetail({
     return (
       <Suspense fallback={<LiveRunViewFallback />}>
         <LiveRunView
+          key={executionId}
           env={env}
           executionId={executionId}
-          liveRun={liveRun}
+          liveRun={matchedLiveRunState}
           onBack={back}
           creditBanner={creditBanner}
           groupBarSlot={liveGroupBar}
@@ -545,10 +572,12 @@ export default function RunDetail({
 
   const headerActions = (
     <>
-      <ReliabilityHeadline
-        executionId={executionId}
-        enabled={!!identity && !live}
-      />
+      {!showLiveResultsHeader && (
+        <ReliabilityHeadline
+          executionId={executionId}
+          enabled={!!identity && !live}
+        />
+      )}
 
       {/* A backed run opens its evals, to grade again or add to; a
             client-only env keeps its store picker. */}
@@ -742,24 +771,27 @@ export default function RunDetail({
       {showLiveResultsHeader ? (
         <>
           <RunResultsHeader
+            key={executionId}
             executionId={executionId}
-            run={liveRun.run}
-            trials={liveRun.trials}
+            run={matchedLiveRun}
+            trials={matchedLiveTrials}
             envName={env?.name}
             onBack={back}
-            stopHistorySlot={
-              liveRun.run?.stops?.length ? (
-                <RunStopHistoryLine stops={liveRun.run.stops} />
-              ) : null
+            reliabilitySlot={
+              <ReliabilityHeadline
+                executionId={executionId}
+                enabled={!!identity && !live}
+                compact
+              />
             }
             shareSlot={
               <RunShareButton
                 executionId={executionId}
-                runStatus={liveRun.run?.status}
+                runStatus={matchedLiveRun?.status}
                 runLabel={
                   [
-                    Number.isFinite(liveRun.run?.ordinal)
-                      ? `Run ${liveRun.run.ordinal}`
+                    Number.isFinite(matchedLiveRun?.ordinal)
+                      ? `Run ${matchedLiveRun.ordinal}`
                       : null,
                     env?.name || null,
                   ]
@@ -985,8 +1017,8 @@ export default function RunDetail({
           sx={{ mx: 2, mt: 1.5, flexShrink: 0 }}
         >
           <LiveStopBanner
-            stop={identity.stop}
-            voice={Boolean(identity?.voice)}
+            stop={effectiveStop}
+            voice={effectiveVoice}
             variant={stopBannerVariant}
           />
         </Box>
@@ -1067,7 +1099,7 @@ export default function RunDetail({
                 finishedOnly={
                   showLiveResultsHeader && liveHandoff.summary.unfinished > 0
                 }
-                liveTrials={showLiveResultsHeader ? liveRun.trials : null}
+                liveTrials={showLiveResultsHeader ? matchedLiveTrials : null}
                 finishedCount={
                   showLiveResultsHeader ? liveHandoff.summary.evaluated : null
                 }

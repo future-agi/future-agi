@@ -7,9 +7,8 @@ import axios from "src/utils/axios";
 
 vi.mock("notistack", () => ({
   enqueueSnackbar: vi.fn((_message, opts) => opts?.key ?? "toast-key"),
-  closeSnackbar: vi.fn(),
 }));
-const { enqueueSnackbar, closeSnackbar } = await import("notistack");
+const { enqueueSnackbar } = await import("notistack");
 
 // The shared cancel hook (POST test-executions/{id}/cancel/) — mocked so tests
 // can drive synchronous success/error or pending in-flight states.
@@ -60,7 +59,6 @@ beforeEach(() => {
   cancelMutate.mockClear();
   useCancelExecution.mockClear();
   enqueueSnackbar.mockClear();
-  closeSnackbar.mockClear();
   vi.mocked(useSimulationAccess).mockReturnValue({
     canEdit: true,
     canRun: true,
@@ -95,6 +93,11 @@ describe("StopRunControl", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Stop simulation" }));
     expect(screen.getByText("Stop this run?")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "No new calls start. Calls in progress end; finished ones are kept. You can retry the unfinished ones after.",
+      ),
+    ).toBeInTheDocument();
     expect(cancelMutate).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
@@ -107,10 +110,7 @@ describe("StopRunControl", () => {
       queryKey: ["simulation-live-run", "ex-1"],
     });
     expect(onStopRequested).toHaveBeenCalledTimes(1);
-    expect(enqueueSnackbar).toHaveBeenCalledWith("Cancelling the run", {
-      variant: "success",
-      key: "simulate-cancelling-run:ex-1",
-    });
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
   });
 
   it("disables immediately once stop is confirmed and stays disabled after success", async () => {
@@ -293,21 +293,24 @@ describe("StopRunControl", () => {
     expect(onRowClick).not.toHaveBeenCalled();
   });
 
-  it("dismisses the cancelling toast when stop_requested arrives, when run transitions to terminal, and on unmount", () => {
-    const { rerender, unmount } = renderControl({
+  it("switches immediately to Stop requested with no success toast and unmounts cleanly once terminal", async () => {
+    const { rerender, container } = renderControl({
       executionId: "ex-dismiss",
       stoppable: true,
       runStatus: LIVE_RUN_STATUS.RUNNING,
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Stop simulation" }));
+    const stopButton = screen.getByRole("button", { name: "Stop simulation" });
+    fireEvent.click(stopButton);
     fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
-    expect(enqueueSnackbar).toHaveBeenCalledWith("Cancelling the run", {
-      variant: "success",
-      key: "simulate-cancelling-run:ex-dismiss",
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+    expect(stopButton).toHaveTextContent("Stop requested");
+    expect(stopButton).toBeDisabled();
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });
 
-    closeSnackbar.mockClear();
     rerender(
       <QueryClientProvider client={client}>
         <StopRunControl
@@ -317,11 +320,10 @@ describe("StopRunControl", () => {
         />
       </QueryClientProvider>,
     );
-    expect(closeSnackbar).toHaveBeenCalledWith(
-      "simulate-cancelling-run:ex-dismiss",
-    );
+    expect(
+      screen.getByRole("button", { name: "Stop simulation" }),
+    ).toBeDisabled();
 
-    closeSnackbar.mockClear();
     rerender(
       <QueryClientProvider client={client}>
         <StopRunControl
@@ -331,11 +333,8 @@ describe("StopRunControl", () => {
         />
       </QueryClientProvider>,
     );
-    expect(closeSnackbar).toHaveBeenCalledWith(
-      "simulate-cancelling-run:ex-dismiss",
-    );
-
-    unmount();
+    expect(container).toBeEmptyDOMElement();
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
   });
 
   it("ignores stale success and error UI callbacks when executionId switches while cancel is in flight, while keeping Run A cache invalidation", async () => {
@@ -531,10 +530,7 @@ describe("StopRunControl", () => {
         });
       });
       expect(onStopRequestedB).toHaveBeenCalledTimes(1);
-      expect(enqueueSnackbar).toHaveBeenCalledWith("Cancelling the run", {
-        variant: "success",
-        key: "simulate-cancelling-run:ex-real-b",
-      });
+      expect(enqueueSnackbar).not.toHaveBeenCalled();
     } finally {
       axiosPostSpy.mockRestore();
       useCancelExecution.mockImplementation((hookOptions) => {
