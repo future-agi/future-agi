@@ -127994,9 +127994,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     AgentccRequestLogMetadataValues: {
-      required: ["application", "service", "tags"],
+      required: ["provider", "model", "application", "service", "tags"],
       type: "object",
       properties: {
+        provider: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        model: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
         application: {
           type: "array",
           items: {

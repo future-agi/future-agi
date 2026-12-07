@@ -325,7 +325,7 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
         pagination_class=None,
     )
     def metadata_values(self, request):
-        """Application, service and custom tag values seen in recent requests."""
+        """Provider, model, application, service and custom tags seen in recent requests."""
         try:
             tag_keys = (
                 AgentccCustomPropertySchema.no_workspace_objects.filter(
