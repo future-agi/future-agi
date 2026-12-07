@@ -12,7 +12,13 @@ import pytest
 from django.core.management import call_command
 from django.test import override_settings
 
-from tracer.services.trajectory_seen_contract import EPOCH_KEY
+from tracer.services.trajectory_seen_contract import (
+    BUDGET_LEDGER_KEY,
+    BUDGET_WITNESS_KEY,
+    EMPTY_BUDGET_LEDGER,
+    EMPTY_BUDGET_WITNESS,
+    EPOCH_KEY,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 # Written by collectors that enforce the reuse bound; not a seen set.
@@ -67,6 +73,55 @@ def test_trajectory_seen_reset_changes_epoch_and_removes_only_traj_seen_keys(
     assert f"removed {len(seen)} seen-set keys" in out.getvalue()
     # Counts only: no key name or epoch token is printed.
     assert "traj:" not in out.getvalue() and epoch not in out.getvalue()
+
+
+def _run_reset(url):
+    out = io.StringIO()
+    with override_settings(REDIS_URL=url, FI_TRAJECTORY_SEEN_REDIS_DB=14):
+        call_command("trajectory_seen_reset", stdout=out)
+    return out.getvalue()
+
+
+def test_reset_on_empty_redis_creates_the_epoch_with_an_empty_ledger(
+    reset_redis_url,
+):
+    """Without the ledger a collector refuses every shared seen write."""
+    url, client = reset_redis_url
+    _run_reset(url)
+    assert client.get(EPOCH_KEY)
+    assert client.get(BUDGET_LEDGER_KEY) == EMPTY_BUDGET_LEDGER
+    assert client.get(BUDGET_WITNESS_KEY) == EMPTY_BUDGET_WITNESS
+    # The collector rejects a ledger record that carries a TTL.
+    assert client.ttl(BUDGET_LEDGER_KEY) == -1
+    assert client.ttl(BUDGET_WITNESS_KEY) == -1
+
+
+def test_reset_keeps_an_existing_ledger(reset_redis_url):
+    """Reservations of writes in flight survive the epoch change."""
+    url, client = reset_redis_url
+    client.set(EPOCH_KEY, "old-epoch")
+    client.set(BUDGET_LEDGER_KEY, "1;30000:704")
+    client.set(BUDGET_WITNESS_KEY, "704")
+    _run_reset(url)
+    epoch = client.get(EPOCH_KEY)
+    assert epoch and epoch != "old-epoch"
+    assert client.get(BUDGET_LEDGER_KEY) == "1;30000:704"
+    assert client.get(BUDGET_WITNESS_KEY) == "704"
+
+
+def test_reset_never_creates_a_ledger_beside_an_existing_epoch(reset_redis_url):
+    """A ledger missing beside a live epoch is not re-created by the reset.
+
+    Writers may hold reservations the lost ledger recorded, so an empty ledger
+    would grant headroom they already use. Collectors keep refusing shared
+    writes until the whole namespace is cleared (fi-collector/config/
+    seen-budget.md).
+    """
+    url, client = reset_redis_url
+    client.set(EPOCH_KEY, "old-epoch")
+    _run_reset(url)
+    assert client.get(EPOCH_KEY) != "old-epoch"
+    assert not client.exists(BUDGET_LEDGER_KEY, BUDGET_WITNESS_KEY)
 
 
 def test_standalone_restore_needs_no_seen_reset():

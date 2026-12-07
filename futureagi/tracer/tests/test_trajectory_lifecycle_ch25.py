@@ -35,6 +35,10 @@ from conftest import (
 from tracer.services.clickhouse.v2 import apply_schema
 from tracer.services.clickhouse.v2 import trajectory_lifecycle as lifecycle
 from tracer.services.trajectory_seen_contract import (
+    BUDGET_LEDGER_KEY,
+    BUDGET_WITNESS_KEY,
+    EMPTY_BUDGET_LEDGER,
+    EMPTY_BUDGET_WITNESS,
     EPOCH_KEY,
     GC_MARGIN,
     IN_FLIGHT_MARGIN,
@@ -736,3 +740,16 @@ def test_reuse_cap_matches_collector_constant():
             ("seenLegacyPrefix", SEEN_KEY_PREFIX),
         ):
             assert re.search(rf'\b{name}\s*=\s*"{re.escape(prefix)}"', source), name
+    if re.search(r"\bseenBudgetKey\s*=", source):
+        # The reset bootstraps the same ledger records, with the same empty
+        # values, as the collector's MSETNX.
+        for name, key in (
+            ("seenBudgetKey", BUDGET_LEDGER_KEY),
+            ("seenBudgetWitness", BUDGET_WITNESS_KEY),
+        ):
+            assert re.search(rf'\b{name}\s*=\s*"{re.escape(key)}"', source), name
+        bootstrap = (
+            "MSetNX(rctx, SeenEpochKey, candidate, seenBudgetKey, "
+            f'"{EMPTY_BUDGET_LEDGER}", seenBudgetWitness, "{EMPTY_BUDGET_WITNESS}")'
+        )
+        assert bootstrap in source

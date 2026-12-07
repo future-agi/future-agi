@@ -143,6 +143,19 @@ const (
 	// for shared seen data. Unrelated keys do not consume the store budget.
 	SeenDefaultRedisMaxFraction = 0.7
 
+	// SeenDefaultRedisStopFraction is the share of Redis maxmemory above which
+	// the store refuses its own writes whatever its reservations show. The
+	// store shares a noeviction instance with the usage stream and metering,
+	// and dedup must never be what pushes their writes into OOM. Above it,
+	// new items are not recorded in the shared store, so other pods write and
+	// bill them as new; entries shared earlier are still read and reused,
+	// except that an entry due for a refresh (newest shared generation two or
+	// three back) cannot be refreshed, so it is re-written (credited, not
+	// billed) on every request on every pod until it ages out. It
+	// never blocks or fails a usage or metering write. It has no effect while
+	// Redis reports maxmemory 0. Matches DefaultSeenRedisStopPercent.
+	SeenDefaultRedisStopFraction = 0.9
+
 	seenKeyPrefix      = "traj:seen:v2:"
 	seenLegacyPrefix   = "traj:seen:"
 	seenFlagRefresh    = "r"
@@ -314,9 +327,15 @@ type SeenOptions struct {
 	// RedisMaxFraction also caps reservations at this share of Redis maxmemory
 	// (0 -> default; negative disables the fractional cap).
 	RedisMaxFraction float64
+	// RedisStopFraction refuses the store's own writes while Redis used_memory
+	// (the whole instance) is above this share of maxmemory (outside (0, 1) ->
+	// SeenDefaultRedisStopFraction). It has no effect while maxmemory is 0.
+	// It is independent of RedisMaxFraction and of the reservations.
+	RedisStopFraction float64
 	// MemoryProbe supplies validated INFO samples (including eviction policy).
 	// The default probe validates policy and both numeric fields. used_memory
-	// is required for a complete sample, not used as seen-store occupancy.
+	// is never seen-store occupancy; it decides only the instance stop
+	// (RedisStopFraction), from the same cached sample.
 	MemoryProbe func(ctx context.Context) (used, maxBytes int64, err error)
 	// Logger receives rate-limited trajectory_seen_* events (nil -> slog.Default()).
 	Logger *slog.Logger
@@ -326,10 +345,14 @@ type SeenOptions struct {
 	WriterID string
 }
 
-// SeenStats are cumulative counters for health reporting.
+// SeenStats are cumulative counters for health reporting. BudgetSkips counts
+// every refused shared write, whatever the reason. InstanceMemStops counts the
+// subset refused because Redis used_memory was above the instance stop
+// (SeenOptions.RedisStopFraction): while it grows, dedup is in pass-through.
 type SeenStats struct {
 	RedisErrors       uint64
 	BudgetSkips       uint64
+	InstanceMemStops  uint64
 	MemProbeErrors    uint64
 	EpochUnavailable  uint64
 	InvalidCommitters uint64
@@ -344,6 +367,9 @@ type lruEntry struct {
 	// confirmed is false when the shared Redis admission was denied. Such an
 	// entry remains a local, unconfirmed hint, but Redis must win if it has state.
 	confirmed bool
+	// unconf is this entry's element in SeenStore.unconf while it is
+	// unconfirmed, nil while it is confirmed. setConfirmedLocked maintains it.
+	unconf *list.Element
 }
 
 // SeenStore provides 2-tier (pod-local LRU + optional shared Redis) seen
@@ -361,6 +387,7 @@ type SeenStore struct {
 	memProbe func(ctx context.Context) (used, maxBytes int64, err error)
 	maxBytes int64
 	maxFrac  float64
+	stopFrac float64
 
 	mu        sync.Mutex
 	cap       int
@@ -372,6 +399,17 @@ type SeenStore struct {
 	// forgotten (InvalidateProject, EraseProject, Forget). A Redis read or
 	// shared write that started before the change must not refill the LRU.
 	projFence map[string]uint64
+
+	// unconf links the unconfirmed entries only, in the same recency order
+	// they have in ll (front = most recent). Its values are the entries' ll
+	// elements, so eviction finds the least recently used unconfirmed entry
+	// in O(1) instead of walking ll.
+	unconf *list.List
+	// evictVisits counts every list node examined while choosing an eviction
+	// victim; it is bumped at each examination inside the selection, so any
+	// walk added there must count each node it reads. Tests read it to check
+	// that each eviction costs O(1).
+	evictVisits uint64
 
 	epochGate   chan struct{}
 	epoch       string
@@ -391,6 +429,7 @@ type SeenStore struct {
 
 	redisErr    atomic.Uint64
 	budgetSkips atomic.Uint64
+	memStops    atomic.Uint64
 	probeErrs   atomic.Uint64
 	epochUnav   atomic.Uint64
 	badCommit   atomic.Uint64
@@ -433,6 +472,12 @@ func NewSeenStoreWithOptions(rdb *redis.Client, opts SeenOptions) *SeenStore {
 	if maxFrac == 0 {
 		maxFrac = SeenDefaultRedisMaxFraction
 	}
+	stopFrac := opts.RedisStopFraction
+	if !(stopFrac > 0 && stopFrac < 1) {
+		// Zero, negative, NaN and >= 1 all mean the default: there is no
+		// setting that turns the instance stop off.
+		stopFrac = SeenDefaultRedisStopFraction
+	}
 	logger := opts.Logger
 	if logger == nil {
 		logger = slog.Default()
@@ -457,12 +502,14 @@ func NewSeenStoreWithOptions(rdb *redis.Client, opts SeenOptions) *SeenStore {
 		epochGate: make(chan struct{}, 1),
 		maxBytes:  maxBytes,
 		maxFrac:   maxFrac,
+		stopFrac:  stopFrac,
 		cap:       lruCap,
 		ll:        list.New(),
 		entries:   make(map[ItemKey]*list.Element, min(lruCap, 4096)),
 		projEpoch: make(map[string]uint32),
 		projCount: make(map[string]int),
 		projFence: make(map[string]uint64),
+		unconf:    list.New(),
 		lastLog:   make(map[string]time.Time),
 	}
 	if s.memProbe == nil && rdb != nil {
@@ -757,11 +804,11 @@ func (s *SeenStore) Check(ctx context.Context, items []Item, committer string) S
 			}
 			switch {
 			case ent.gen >= g-1:
-				s.ll.MoveToFront(elem)
+				s.touchLocked(elem)
 				d.Class, d.Write = classifySeen(caller, []string{ent.value}, nil)
 				continue
 			case ent.gen >= g-3 && lruAuthoritative:
-				s.ll.MoveToFront(elem)
+				s.touchLocked(elem)
 				d.Class, d.Write = classifySeen(caller, nil, []string{ent.value})
 				continue
 			}
@@ -871,7 +918,7 @@ func (s *SeenStore) Check(ctx context.Context, items []Item, committer string) S
 				// Redis had no state: a denied local entry may classify the
 				// item, but it is never promoted without fresh admission.
 				if elem, ent := s.liveEntryLocked(items[i].Key(), epoch); ent != nil && !ent.confirmed && ent.gen >= gens[gi]-3 {
-					s.ll.MoveToFront(elem)
+					s.touchLocked(elem)
 					if ent.gen >= gens[gi]-1 {
 						d.Class, d.Write = classifySeen(caller, []string{ent.value}, nil)
 					} else {
@@ -1022,45 +1069,80 @@ func (s *SeenStore) mergeLocked(k ItemKey, gen int64, value, storeEpoch string, 
 			if ent.projEpoch != pe {
 				s.projCount[k.ProjectID]++
 			}
-			ent.gen, ent.value, ent.storeEpoch, ent.projEpoch, ent.confirmed = gen, value, storeEpoch, pe, s.rdb == nil || authoritative
-			s.ll.MoveToFront(elem)
+			ent.gen, ent.value, ent.storeEpoch, ent.projEpoch = gen, value, storeEpoch, pe
+			s.setConfirmedLocked(elem, s.rdb == nil || authoritative)
+			s.touchLocked(elem)
 			return
 		}
 		switch {
 		case gen > ent.gen:
 			// A newer local-only commit is a fresh decision: it is confirmed
 			// only if this commit was admitted (or the store is local-only).
-			ent.gen, ent.value, ent.confirmed = gen, value, s.rdb == nil || authoritative
+			ent.gen, ent.value = gen, value
+			s.setConfirmedLocked(elem, s.rdb == nil || authoritative)
 		case gen == ent.gen && authoritative:
-			ent.value, ent.confirmed = value, true
+			ent.value = value
+			s.setConfirmedLocked(elem, true)
 		}
-		s.ll.MoveToFront(elem)
+		s.touchLocked(elem)
 		return
 	}
 	if s.ll.Len() >= s.cap {
 		// Unconfirmed local fallbacks are evicted before confirmed entries, so
 		// denied admissions cannot displace durable shared state indefinitely.
+		// unconf holds exactly the unconfirmed entries in ll order, so its
+		// back is the least recently used unconfirmed entry; without one the
+		// victim is the back of ll. Either way one node is examined.
 		var victim *list.Element
-		for elem := s.ll.Back(); elem != nil; elem = elem.Prev() {
-			if !elem.Value.(*lruEntry).confirmed {
-				victim = elem
-				break
-			}
-		}
-		if victim == nil {
-			victim = s.ll.Back()
+		if u := s.unconf.Back(); u != nil {
+			s.evictVisits++
+			victim = u.Value.(*list.Element)
+		} else if b := s.ll.Back(); b != nil {
+			s.evictVisits++
+			victim = b
 		}
 		if victim != nil {
 			s.removeLocked(victim)
 		}
 	}
-	s.entries[k] = s.ll.PushFront(&lruEntry{key: k, gen: gen, value: value, storeEpoch: storeEpoch, projEpoch: pe, confirmed: s.rdb == nil || authoritative})
+	elem := s.ll.PushFront(&lruEntry{key: k, gen: gen, value: value, storeEpoch: storeEpoch, projEpoch: pe})
+	s.entries[k] = elem
+	s.setConfirmedLocked(elem, s.rdb == nil || authoritative)
 	s.projCount[k.ProjectID]++
+}
+
+// setConfirmedLocked sets the confirmed flag of elem's entry and keeps
+// s.unconf in step. An entry that becomes unconfirmed is linked at the front
+// of s.unconf; every caller also moves it to the front of s.ll (touchLocked or
+// PushFront), so both lists keep the same order.
+func (s *SeenStore) setConfirmedLocked(elem *list.Element, confirmed bool) {
+	ent := elem.Value.(*lruEntry)
+	ent.confirmed = confirmed
+	switch {
+	case confirmed && ent.unconf != nil:
+		s.unconf.Remove(ent.unconf)
+		ent.unconf = nil
+	case !confirmed && ent.unconf == nil:
+		ent.unconf = s.unconf.PushFront(elem)
+	}
+}
+
+// touchLocked marks elem as the most recently used entry, in s.ll and, for an
+// unconfirmed entry, in s.unconf.
+func (s *SeenStore) touchLocked(elem *list.Element) {
+	s.ll.MoveToFront(elem)
+	if u := elem.Value.(*lruEntry).unconf; u != nil {
+		s.unconf.MoveToFront(u)
+	}
 }
 
 func (s *SeenStore) removeLocked(elem *list.Element) {
 	ent := elem.Value.(*lruEntry)
 	s.ll.Remove(elem)
+	if ent.unconf != nil {
+		s.unconf.Remove(ent.unconf)
+		ent.unconf = nil
+	}
 	delete(s.entries, ent.key)
 	if ent.projEpoch == s.projEpoch[ent.key.ProjectID] {
 		if n := s.projCount[ent.key.ProjectID] - 1; n > 0 {
@@ -1119,6 +1201,7 @@ func (s *SeenStore) Stats() SeenStats {
 	return SeenStats{
 		RedisErrors:       s.redisErr.Load(),
 		BudgetSkips:       s.budgetSkips.Load(),
+		InstanceMemStops:  s.memStops.Load(),
 		MemProbeErrors:    s.probeErrs.Load(),
 		EpochUnavailable:  s.epochUnav.Load(),
 		InvalidCommitters: s.badCommit.Load(),
@@ -1443,6 +1526,7 @@ func (s *SeenStore) run(ctx context.Context, interval time.Duration) {
 			st := s.Stats()
 			s.log.Info("trajectory seen store stats", "event", "trajectory_seen_stats",
 				"redis_errors", st.RedisErrors, "budget_skips", st.BudgetSkips,
+				"instance_mem_stops", st.InstanceMemStops,
 				"mem_probe_errors", st.MemProbeErrors, "epoch_unavailable", st.EpochUnavailable,
 				"invalid_committers", st.InvalidCommitters)
 		}
