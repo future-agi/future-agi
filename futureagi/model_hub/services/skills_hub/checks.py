@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import posixpath
 import re
@@ -9,6 +10,7 @@ import unicodedata
 from bisect import bisect_left
 from collections import Counter
 from collections.abc import Iterator
+from heapq import merge
 from typing import cast
 from urllib.parse import unquote, urlsplit
 
@@ -75,11 +77,8 @@ _SECRET_PATTERNS = (
 # header before it, which a plain finditer would skip.
 _PRIVATE_KEY_BEGIN = re.compile(r"(?=(-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----))")
 _PRIVATE_KEY_END = re.compile(r"(?=(-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----))")
-_GENERIC_SECRET = re.compile(
-    r"\b(?:api[_-]?key|secret|password|token)\s*[:=]\s*['\"]?"
-    r"(?P<value>[A-Za-z0-9/+_\-]{16,})",
-    re.I,
-)
+_ASSIGNMENT = re.compile(r"\b(?:api[_-]?key|secret|password|token)\s*[:=]\s*['\"]?", re.I)
+_GENERIC_SECRET = re.compile(_ASSIGNMENT.pattern + r"(?P<value>[A-Za-z0-9/+_\-]{16,})", re.I)
 _MARKDOWN_LINK = re.compile(r"!?\[[^\[\]\n]*\]\(\s*(?:<([^>\n]+)>|([^\s)]+))")
 _REFERENCE_LINK = re.compile(r"^\s{0,3}\[[^\]\n]+\]:\s*(?:<([^>\n]+)>|(\S+))", re.M)
 _CODE_PATH = re.compile(r"(?<!`)`((?:scripts|references|assets)/[^`\n]+)`(?!`)")
@@ -107,7 +106,41 @@ def _private_key_matches(text: str) -> list[tuple[int, int, str]]:
     return matches
 
 
-def _secret_matches(text: str) -> list[tuple[int, int, str]]:
+class _UnknownCredentialBoundary(ValueError):
+    pass
+
+
+# Search needs the value itself (including punctuation), not the high-entropy
+# run that triggered detection. Accept simple, unambiguous scalar spellings.
+_PLAIN_ASSIGNMENT = re.compile(r"(?P<scalar>[\w./+!%:@=~-]+)[ \t]*(?=\r?\n|\Z)")
+_QUOTED_ASSIGNMENT = {
+    "'": re.compile(r"(?P<scalar>[^'\\\r\n]*)'(?=[\s,}\]]|\Z)"),
+    '"': re.compile(r'(?P<scalar>[^"\\\r\n]*)"(?=[\s,}\]]|\Z)'),
+}
+_FOLLOWING_LINE = re.compile(r"(?:\r?\n[ \t]*)+")
+
+
+def _assignment_end(text: str, match: re.Match) -> int:
+    start = match.end()  # The assignment delimiter includes an optional opening quote.
+    quoted = _QUOTED_ASSIGNMENT.get(text[start - 1])
+    scalar = (quoted or _PLAIN_ASSIGNMENT).match(text, start)
+    if scalar is None:
+        raise _UnknownCredentialBoundary
+    if not quoted:
+        # Only accept a standalone plain assignment. Embedded expressions and
+        # indented continuations don't give us a reliable scalar boundary.
+        prefix = text[text.rfind("\n", 0, match.start()) + 1 : match.start()]
+        if prefix.strip():
+            raise _UnknownCredentialBoundary
+        following = _FOLLOWING_LINE.match(text, scalar.end())
+        if following and following.end() < len(text):
+            next_indent = following.end() - (text.rfind("\n", 0, following.end()) + 1)
+            if next_indent > len(prefix):
+                raise _UnknownCredentialBoundary
+    return scalar.end("scalar")
+
+
+def _secret_matches(text: str, *, for_search: bool = False) -> list[tuple[int, int, str]]:
     matches = [
         (match.start(), match.end(), kind)
         for kind, pattern in _SECRET_PATTERNS
@@ -122,7 +155,15 @@ def _secret_matches(text: str) -> list[tuple[int, int, str]]:
             for count in counts.values()
         )
         if entropy >= 3.5:
-            matches.append((match.start("value"), match.end("value"), "credential"))
+            matches.append((*match.span("value"), "credential"))
+    if for_search and matches:
+        # Detection may identify just a prefix, either by entropy or provider
+        # format. Keep that prefix AND the full assignment for independent copies.
+        detected = {start for start, _, _ in matches}
+        for assignment in _ASSIGNMENT.finditer(text):
+            if assignment.end() in detected:
+                matches.append((assignment.end(), _assignment_end(text, assignment), "credential"))
+        return matches
     # A provider key assigned to api_key is one finding, not two.
     merged: list[tuple[int, int, str]] = []
     for start, end, kind in sorted(matches, key=lambda item: (item[0], -item[1])):
@@ -430,7 +471,7 @@ def _link_checks(path: str, content: str, paths: set[str]) -> list[dict]:
 
 
 def _frontmatter_secrets(
-    value: object, *, key: str | None = None
+    value: object, *, key: str | None = None, for_search: bool = False
 ) -> Iterator[tuple[str, str]]:
     """Rescan decoded scalars with their mapping key, not YAML source syntax.
 
@@ -439,16 +480,190 @@ def _frontmatter_secrets(
     values globally so copies elsewhere in the diagnostic DTO are redacted too.
     """
     if isinstance(value, str):
-        text = f"{key}: {value}" if key is not None else value
-        for start, end, kind in _secret_matches(text):
+        if for_search and key and _credential_key(key):
+            # Decoding supplied an exact scalar boundary, even for folded YAML.
+            if value:
+                yield value, "credential"
+            text = value
+        else:
+            text = f"{key}: {value}" if key is not None else value
+        for start, end, kind in _secret_matches(text, for_search=for_search):
             yield text[start:end], kind
     elif isinstance(value, list):
         for item in value:
-            yield from _frontmatter_secrets(item, key=key)
+            yield from _frontmatter_secrets(item, key=key, for_search=for_search)
     elif isinstance(value, dict):
         for name, item in value.items():
-            yield from _frontmatter_secrets(name)
-            yield from _frontmatter_secrets(item, key=str(name))
+            yield from _frontmatter_secrets(name, for_search=for_search)
+            yield from _frontmatter_secrets(item, key=str(name), for_search=for_search)
+
+
+_CREDENTIAL_FIELD = r"(?:api[_-]?key|secret|password|token)"
+_CAMEL_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
+_JSON_CREDENTIAL_KEY = re.compile(r"(?:^| )(?:api ?key|secret|password|token)$")
+
+
+def _credential_key(key: str) -> bool:
+    words = _CAMEL_BOUNDARY.sub(" ", key).casefold()
+    return bool(_JSON_CREDENTIAL_KEY.search(re.sub(r"[\W_]+", " ", words).strip()))
+
+
+_QUOTED_CREDENTIAL_KEY = re.compile(rf"['\"](?:[\w.-]+[_-])?{_CREDENTIAL_FIELD}['\"]\s*[:=]", re.I)
+_JSON_STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
+
+
+def _json_search_secrets(text: str) -> set[str] | None:
+    """Collect complete decoded field values, including duplicate properties."""
+    secrets: set[str] = set()
+
+    def collect(pairs):
+        for key, value in pairs:
+            if _credential_key(key):
+                if not isinstance(value, str):
+                    raise ValueError("Unknown credential boundaries")
+                if value:
+                    secrets.add(value)
+        # No need to materialize an object tree. A nested object in a credential
+        # field remains a non-string and is rejected just like a list or number.
+        return None
+
+    try:
+        json.loads(text, object_pairs_hook=collect)
+    except (ValueError, RecursionError):
+        return None
+    return secrets
+
+
+WITHHELD_CREDENTIAL = "credential"
+WITHHELD_UNREADABLE = "unreadable"
+
+
+def safe_search_text(
+    files: list[FileInput], on_withheld=None
+) -> Iterator[tuple[str, str, bool]]:
+    """Yield safe path, contiguous searchable span and whether it is a whole file.
+
+    Discover copies across the entire immutable release before emitting anything.
+    Suppress a sensitive YAML header rather than guessing raw offsets from decoded
+    values. An unparseable header or unclosed key block has no safe boundary.
+    When the whole release is left out, on_withheld (if given) is called once
+    with WITHHELD_CREDENTIAL or WITHHELD_UNREADABLE before nothing is yielded.
+    """
+
+    def withhold(reason):
+        if on_withheld is not None:
+            on_withheld(reason)
+
+    secrets: set[str] = set()
+    escaped_json = []
+    bodies = []
+    for file in files:
+        path, text = file["path"], file["content"]
+        for source in (path, text):
+            try:
+                matches = _secret_matches(source, for_search=True)
+            except _UnknownCredentialBoundary:
+                withhold(WITHHELD_CREDENTIAL)
+                return  # Other files or paths might repeat this scalar.
+            for start, end, kind in matches:
+                secret = source[start:end]
+                secrets.add(secret)
+                if kind == "private key":
+                    secrets.update(secret.splitlines())
+            if _PRIVATE_KEY_BEGIN.search(source) and not _PRIVATE_KEY_END.search(
+                source, source.rfind("-----BEGIN ")
+            ):
+                withhold(WITHHELD_CREDENTIAL)
+                return
+        if path == "SKILL.md":
+            parsed, body, _ = parse_frontmatter(text)
+            if parsed is None:
+                withhold(WITHHELD_UNREADABLE)
+                return
+            decoded = set()
+            try:
+                for value, kind in _frontmatter_secrets(parsed, for_search=True):
+                    decoded.add(value)
+                    if kind == "private key":
+                        decoded.update(value.splitlines())
+            except _UnknownCredentialBoundary:
+                withhold(WITHHELD_CREDENTIAL)
+                return
+            secrets.update(decoded)
+            if decoded:
+                text = body
+        document = text.removeprefix(chr(0xFEFF)).strip()  # Optional BOM.
+        if (
+            path.lower().endswith(".json")
+            # Objects and arrays can carry credential fields at any depth. No
+            # JSON key or escaped string is possible without a double quote.
+            or (document.startswith(("{", "[")) and '"' in document)
+            or ("\\" in document and _JSON_STRING.fullmatch(document))
+            or _QUOTED_CREDENTIAL_KEY.search(text)
+        ):
+            fields = _json_search_secrets(document)
+            if fields is None:
+                # Unknown boundaries also make repeated paths/text unsafe.
+                withhold(
+                    WITHHELD_CREDENTIAL
+                    if _QUOTED_CREDENTIAL_KEY.search(text)
+                    else WITHHELD_UNREADABLE
+                )
+                return
+            secrets.update(fields)
+            if "\\" in text:
+                escaped_json.append(text)
+        bodies.append((path, text, text == file["content"]))
+
+    def over_budget():
+        # Too many distinct values to redact safely: leave this release out
+        # rather than failing the whole search.
+        if len(secrets) > 128:
+            withhold(WITHHELD_CREDENTIAL)
+            return True
+        return False
+
+    secrets.discard("")
+    if over_budget():
+        return
+    # A copy in another JSON string can use a different escape spelling. We
+    # know the text parses; suppress the complete raw token content rather
+    # than guessing offsets in its decoded text. Do this before emitting hits.
+    decoded_secrets = tuple(secrets)
+    if decoded_secrets:
+        for document in escaped_json:
+            for token in _JSON_STRING.finditer(document):
+                raw = token[0][1:-1]
+                if "\\" not in raw:
+                    continue
+                value = json.loads(token[0])
+                if any(secret in value for secret in decoded_secrets):
+                    secrets.add(raw)
+                    if over_budget():
+                        return
+
+    def ranges(text, secret):
+        start = text.find(secret)
+        size = len(secret)
+        while start >= 0:
+            last = start
+            while True:
+                overlap = text.rfind(secret, last + 1, last + 2 * size - 1)
+                if overlap < 0:
+                    break
+                last = overlap
+            yield start, last + size
+            start = text.find(secret, last + size)
+
+    for path, text, whole in bodies:
+        safe_path = "[redacted path]" if any(s in path for s in secrets) else path
+        end = 0
+        for start, stop in merge(*(ranges(text, s) for s in secrets)):
+            if start > end:
+                yield safe_path, text[end:start], False
+            end = max(end, stop)
+        if end < len(text):
+            yield safe_path, text[end:], whole and end == 0
 
 
 def _redacted_frontmatter(value: object, secrets: set[str]) -> object:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass, field
 from datetime import timedelta
 from uuid import UUID
 
@@ -13,6 +14,7 @@ from django.db.models import (
     Prefetch,
     Q,
     QuerySet,
+    Subquery,
     Sum,
     TextField,
     Value,
@@ -32,6 +34,8 @@ from model_hub.models.skills_hub import (
 )
 from model_hub.services.skills_hub import limits
 from model_hub.services.skills_hub.errors import SkillsHubError
+from model_hub.services.skills_hub.v11.principals import require_scope_access
+from model_hub.services.skills_hub.v11.types import SkillPrincipal, SkillScope
 
 # Bounded search token: frontmatter.<key>:<value>, separated by whitespace.
 _FRONTMATTER_TERM = re.compile(
@@ -107,7 +111,7 @@ def _frontmatter_q(key: str, op: str, value: str) -> Q:
     latest = HubSkillVersion.objects.filter(
         skill_id=OuterRef("pk"), number=OuterRef("latest_version_number")
     )
-    if op.removeprefix("not_") in {"equals", "contains"}:
+    if op in {"equals", "not_equals", "contains", "not_contains", "starts_with", "ends_with"}:
         # ->> / #>> yield SQL NULL for a JSON null; a present key compares by
         # its JSON text "null" instead, while an absent key never matches.
         present = latest.alias(fm_json=KeyTransform(last, parent)).filter(
@@ -122,6 +126,10 @@ def _frontmatter_q(key: str, op: str, value: str) -> Q:
         )
         if op.removeprefix("not_") == "equals":
             matched = Exists(present.filter(fm=value))
+        elif op == "starts_with":
+            matched = Exists(present.filter(fm__istartswith=value))
+        elif op == "ends_with":
+            matched = Exists(present.filter(fm__iendswith=value))
         else:
             matched = Exists(present.filter(fm__icontains=value))
     elif op in {"is_set", "is_not_set"}:
@@ -161,6 +169,18 @@ def _split_frontmatter_terms(search: str) -> tuple[str, list[tuple[str, str]]]:
     return " ".join(remaining.split()), terms
 
 
+@dataclass
+class LibraryEvidence:
+    principal: SkillPrincipal
+    hits: dict = field(default_factory=dict)
+    # Skills left out of content search because their file text holds
+    # credential-like content.
+    content_withheld: int = 0
+    # Skills left out of content search for any reason, including a header or
+    # a .json file that does not parse. The API reports this total.
+    content_skipped: int = 0
+
+
 def list_skills(
     organization: Organization | None,
     workspace: Workspace | None,
@@ -173,6 +193,12 @@ def list_skills(
     frontmatter_key: str = "",
     frontmatter_op: str = "equals",
     frontmatter_value: str = "",
+    content_search: str = "",
+    latest_test_failed: bool = False,
+    no_runtime_load_days: int | None = None,
+    regressed_after_last_label_move: bool = False,
+    used_by_agent_id: UUID | None = None,
+    evidence: LibraryEvidence | None = None,
 ) -> QuerySet[HubSkill]:
     """Filter the library; pagination stays at the API boundary."""
     queryset = skills_for_request_scope(organization, workspace)
@@ -195,6 +221,68 @@ def list_skills(
         queryset = queryset.filter(latest_version_number__gt=0)
     elif label:
         queryset = queryset.filter(labels__name=label)
+    runtime = no_runtime_load_days is not None or regressed_after_last_label_move
+    if content_search or latest_test_failed or used_by_agent_id or runtime:
+        if (
+            evidence is None
+            or evidence.principal is None
+            or organization is None
+            or workspace is None
+            or workspace.organization_id != organization.pk
+            or evidence.principal.scope != SkillScope(organization.pk, workspace.pk)
+        ):
+            raise SkillsHubError("access_revoked", "A matching workspace is required.", status=403)
+        principal = evidence.principal
+        if latest_test_failed:
+            from model_hub.models.skills_hub_v11 import HubSkillJob
+            from model_hub.selectors.skills_hub_v11 import visible_test_runs_queryset
+
+            latest_run = (
+                visible_test_runs_queryset(principal)
+                .filter(job__skill_id=OuterRef("pk"))
+                .order_by("-job__created_at", "-job_id")
+            )
+            queryset = queryset.alias(
+                latest_status=Subquery(latest_run.values("job__status")[:1])
+            ).filter(latest_status=HubSkillJob.Status.FAILED)
+        elif content_search or used_by_agent_id:
+            require_scope_access(principal=principal, write=False)
+        if used_by_agent_id:
+            from simulate.services.agent_skills import skill_ids_for_current_agent
+
+            queryset = queryset.filter(
+                pk__in=skill_ids_for_current_agent(
+                    organization_id=organization.pk,
+                    workspace_id=workspace.pk,
+                    agent_id=used_by_agent_id,
+                )
+            )
+        if content_search:
+            from model_hub.selectors.skills_library_content import find_latest_content_hits
+
+            try:
+                phrase = limits.clean_content_query(content_search)
+            except ValueError as exc:
+                raise SkillsHubError("invalid_selector", str(exc), status=400) from exc
+            queryset, withheld, skipped = find_latest_content_hits(
+                queryset, principal.scope, phrase, evidence.hits
+            )
+            evidence.content_withheld = withheld
+            evidence.content_skipped = skipped
+        if runtime:
+            from model_hub.services.skills_hub.runtime_api import library_evidence_ids
+
+            candidates = queryset.filter(latest_version_number__gt=0).order_by()
+            ids = library_evidence_ids(
+                principal=principal,
+                workspace=workspace,
+                as_of=timezone.now(),
+                candidate_ids=candidates.values_list("pk", flat=True),
+                no_runtime_load_days=no_runtime_load_days,
+                regressed=regressed_after_last_label_move,
+                label=label,
+            )
+            queryset = queryset.filter(pk__in=ids)
     fields = {"updated": "updated_at", "name": "name", "created": "created_at"}
     if sort not in fields or order not in {"asc", "desc"}:
         raise SkillsHubError(

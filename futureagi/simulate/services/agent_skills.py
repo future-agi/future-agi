@@ -379,19 +379,19 @@ def resolve_version_skills(
     return by_version
 
 
-def _current_version_ids_for_scope(
-    *, organization_id: UUID, workspace_id: UUID
-) -> dict[UUID, UUID]:
-    """Return {agent_definition_id: current_version_id} for live agents in scope.
+def _current_versions_for_scope(
+    *, organization_id: UUID, workspace_id: UUID, agent_id: UUID | None = None
+):
+    """Select the current version of each live definition in scope.
 
     An agent's current version is its highest-numbered ACTIVE version, or its
     highest-numbered live version when no version is active yet.
     """
-    workspace = Workspace.objects.filter(
+    workspace = Workspace.no_workspace_objects.filter(
         pk=workspace_id, organization_id=organization_id
     ).first()
     if workspace is None:
-        return {}
+        return AgentVersion.no_workspace_objects.none()
     live_agents = (
         AgentDefinition.no_workspace_objects.filter(
             organization_id=organization_id,
@@ -400,11 +400,15 @@ def _current_version_ids_for_scope(
         .filter(workspace_scope_q(workspace, organization_id))
         .values_list("id", flat=True)
     )
-    rows = (
+    if agent_id is not None:
+        live_agents = live_agents.filter(pk=agent_id)
+    return (
         AgentVersion.no_workspace_objects.filter(
             agent_definition_id__in=Subquery(live_agents),
+            organization_id=organization_id,
             deleted=False,
         )
+        .filter(workspace_scope_q(workspace, organization_id))
         .annotate(
             _active_rank=Case(
                 When(status=AgentVersion.StatusChoices.ACTIVE, then=Value(0)),
@@ -414,9 +418,27 @@ def _current_version_ids_for_scope(
         )
         .order_by("agent_definition_id", "_active_rank", "-version_number")
         .distinct("agent_definition_id")
-        .values_list("agent_definition_id", "id")
     )
-    return dict(rows)
+
+
+def _current_version_ids_for_scope(
+    *, organization_id: UUID, workspace_id: UUID
+) -> dict[UUID, UUID]:
+    versions = _current_versions_for_scope(
+        organization_id=organization_id, workspace_id=workspace_id
+    )
+    return dict(versions.values_list("agent_definition_id", "id"))
+
+
+def skill_ids_for_current_agent(*, organization_id: UUID, workspace_id: UUID, agent_id: UUID):
+    versions = _current_versions_for_scope(
+        organization_id=organization_id, workspace_id=workspace_id, agent_id=agent_id
+    )
+    return AgentVersionSkill.objects.filter(
+        agent_version_id__in=Subquery(versions.values("id")),
+        skill__organization_id=organization_id,
+        skill__workspace_id=workspace_id,
+    ).values("skill_id")
 
 
 def skills_used_by_counts(

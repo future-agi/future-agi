@@ -32,6 +32,70 @@ def _attributes(span):
     return dict(call.args for call in span.set_attribute.call_args_list)
 
 
+def test_library_preflight_export_omits_search_query(settings):
+    from django.test import Client
+    from opentelemetry.instrumentation.django import DjangoInstrumentor
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+    from opentelemetry.trace import SpanKind
+
+    from tfc.settings.settings import MIDDLEWARE
+    from tfc.telemetry.naming import django_request_hook, django_response_hook
+
+    settings.MIDDLEWARE = list(MIDDLEWARE)
+    settings.CORS_ALLOW_ALL_ORIGINS = True
+    settings.SECURE_SSL_REDIRECT = False
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    instrumentor = DjangoInstrumentor()
+    assert not instrumentor.is_instrumented_by_opentelemetry
+    instrumentor.instrument(
+        tracer_provider=provider, request_hook=django_request_hook, response_hook=django_response_hook
+    )
+    try:
+        path = "/model-hub/skills/"
+        marker = "synthetic-preflight-marker"
+        origin = "https://client.example.test"
+        response = Client().options(
+            f"{path}?content_search={marker}",
+            HTTP_ORIGIN=origin,
+            HTTP_ACCESS_CONTROL_REQUEST_METHOD="GET",
+        )
+        assert response.status_code == 200
+        assert response["Access-Control-Allow-Origin"] in (origin, "*")
+        assert "X-Request-ID" not in response  # CORS returned before context enrichment.
+        (span,) = [s for s in exporter.get_finished_spans() if s.kind == SpanKind.SERVER]
+        for attribute in ("http.target", "http.url", "url.full"):
+            assert span.attributes[attribute] == path
+        assert span.attributes["url.query"] == "[REDACTED]"
+        assert marker not in span.to_json()
+    finally:
+        instrumentor.uninstrument()
+        provider.shutdown()
+
+
+@pytest.mark.parametrize("status", [200, 400])
+def test_file_search_never_records_query_or_response(settings, monkeypatch, status):
+    settings.OTEL_CAPTURE_RESPONSE_BODY = True
+    settings.OTEL_CAPTURE_RESPONSE_BODY_ON_ERROR = True
+    marker = "synthetic-file-search-marker"
+    request = RequestFactory().get("/model-hub/skills/", {"content_search": marker})
+    response = JsonResponse({"snippet": marker}, status=status)
+    span = MagicMock()
+    span.is_recording.return_value = True
+    monkeypatch.setattr("opentelemetry.trace.get_current_span", lambda: span)
+
+    assert OTelContextMiddleware(lambda req: response)(request) is response
+    attributes = _attributes(span)
+    assert attributes["http.status_code"] == status
+    assert attributes["url.query"] == "[REDACTED]"
+    assert "http.query_params" not in attributes
+    assert "http.response.body" not in attributes
+    assert marker not in str(span.set_attribute.call_args_list)
+
+
 @pytest.mark.parametrize("path", EXCLUDED_PATHS)
 @pytest.mark.parametrize(
     "capture_all,capture_errors", [(False, True), (True, False), (True, True)]

@@ -26,6 +26,17 @@ if TYPE_CHECKING:
 # =============================================================================
 
 
+def _scrub_library_url(span: "Span", request: "HttpRequest") -> None:
+    from .middleware import is_skill_library_path
+
+    # Match the collection before parsing the query or validating the Host.
+    # CORS and readiness can finish the request before context enrichment.
+    if is_skill_library_path(request.path_info) and request.META.get("QUERY_STRING"):
+        for attribute in ("http.target", "http.url", "url.full"):
+            span.set_attribute(attribute, request.path)
+        span.set_attribute("url.query", "[REDACTED]")
+
+
 def django_request_hook(span: "Span", request: "HttpRequest") -> None:
     """
     Hook called at the start of each Django request.
@@ -39,6 +50,8 @@ def django_request_hook(span: "Span", request: "HttpRequest") -> None:
     try:
         # Add request path as attribute (useful for filtering)
         span.set_attribute("http.target", request.path)
+
+        _scrub_library_url(span, request)
 
         # Add query string if present (masked)
         if request.GET:
@@ -67,6 +80,8 @@ def django_response_hook(
         return
 
     try:
+        # Also protect the final span if instrumentation reapplies HTTP attributes.
+        _scrub_library_url(span, request)
         # Get the resolved view name
         view_name = _get_view_name(request)
 

@@ -33,7 +33,10 @@ build_local_images() { # standalone|distributed, [what], [tag]
       ${backend_variant[@]+"${backend_variant[@]}"} futureagi
   fi
   if [[ "$what" == all || "$what" == frontend ]]; then
-    build_local_image "futureagi/frontend:$tag" --build-arg "VITE_SKILL_TRACES=${VITE_SKILL_TRACES:-off}" --build-arg "VITE_INSIGHTS_HUB=${VITE_INSIGHTS_HUB:-off}" frontend
+    build_local_image "futureagi/frontend:$tag" \
+      --build-arg "VITE_SKILL_TRACES=${VITE_SKILL_TRACES:-off}" \
+      --build-arg "VITE_SKILL_CONTENT_SEARCH=${VITE_SKILL_CONTENT_SEARCH:-off}" \
+      --build-arg "VITE_INSIGHTS_HUB=${VITE_INSIGHTS_HUB:-off}" frontend
   fi
   if [[ "$what" == all || "$what" == collector ]]; then
     build_local_image "futureagi/fi-collector:$tag" fi-collector

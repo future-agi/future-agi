@@ -83,7 +83,14 @@ def _array_batches(values):
 
 
 def iter_runtime_load_replays(
-    compiler, read_keys, *, skill_window, failed=False, max_keys=SKILL_REPLAY_BATCH_SIZE
+    compiler,
+    read_keys,
+    *,
+    skill_window,
+    failed=False,
+    max_keys=SKILL_REPLAY_BATCH_SIZE,
+    params=None,
+    verified_identities_param=None,
 ):
     """Bound both the number of discovered keys and their native SQL bytes."""
     for source, binds in compiler.iter_skill_load_replays(
@@ -91,6 +98,8 @@ def iter_runtime_load_replays(
         skill_window=skill_window,
         failed=failed,
         batch_size=min(max_keys, SKILL_REPLAY_BATCH_SIZE),
+        params=params,
+        verified_identities_param=verified_identities_param,
     ):
         for keys in _array_batches(binds["skill_replay_keys"]):
             yield source, {**binds, "skill_replay_keys": keys}
@@ -226,6 +235,7 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
         agent=None,
         failed=False,
         mismatch=False,
+        identity_windows=None,
     ):
         """Bounded facts for exact overlapping cohorts; never return a prefix."""
         params = {
@@ -236,7 +246,24 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
         # Use the same request scope on the physical witness and on the elected
         # load, never on the intervening revisions. Bind the catalogue only
         # once per native statement (including the unpaged compatibility SQL).
-        if failed:
+        if identity_windows is not None:
+            if failed or mismatch:
+                raise ValueError("Windows require verified successful loads")
+            verified = set(params["identities"])
+            params["usage_catalogue"] = [
+                (*identity, str(start_us), str(end_us))
+                for identity, start_us, end_us in identity_windows if identity in verified
+            ]
+            catalogue = "WITH CAST(%(usage_catalogue)s AS Array(Tuple(String, String, String, Int64, Int64))) AS usage_windows "
+
+            def within(identity):
+                return (f"arrayExists(w -> (w.1, w.2, w.3) = {identity} "
+                        "AND start_time >= fromUnixTimestamp64Micro(w.4) "
+                        "AND start_time < fromUnixTimestamp64Micro(w.5), usage_windows)")
+
+            candidate = [within("(attrs_string['fi.skill.id'], attrs_string['fi.skill.version_id'], attrs_string['fi.skill.digest'])")]
+            winner = [within("(skill_id, skill_version_id, skill_digest)")]
+        elif failed:
             params["usage_catalogue"] = list(params["skill_names"])
             catalogue = "WITH usage_names AS (SELECT arrayJoin(CAST(%(usage_catalogue)s AS Array(String))) AS reported_name) "
             membership = " IN (SELECT reported_name FROM usage_names)"
@@ -288,13 +315,18 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
             if not params["usage_catalogue"]:
                 return
 
-            def nominate(sql, binds):
-                return read_keys(catalogue + sql, {**params, **binds})
+            batches = (_array_batches(params["usage_catalogue"]) if identity_windows is not None
+                       else (params["usage_catalogue"],))
+            for batch in batches:
+                batch_params = {**params, "usage_catalogue": batch}
 
-            for source, binds in iter_runtime_load_replays(
-                self.compiler, nominate, skill_window=window, failed=failed
-            ):
-                yield _append_v2_settings(facts(source)), {**params, **binds}
+                def nominate(sql, binds, scope=batch_params):
+                    return read_keys(catalogue + sql, {**scope, **binds})
+
+                for source, binds in iter_runtime_load_replays(
+                    self.compiler, nominate, skill_window=window, failed=failed
+                ):
+                    yield _append_v2_settings(facts(source)), {**batch_params, **binds}
 
         return facts(self._live_source(failed=failed, skill_window=window)), _FactPages(
             params, statements
@@ -411,25 +443,67 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
         )
 
     def build_library_counts(self, *, verified_identities):
-        """One CH read for the page. Identities are (skill, version, digest).
-
-        Counts are trace-grain across projects (the project is part of identity).
-        The caller's window is always the last seven days for this projection.
-        """
-        params = {**self.params, "verified_identities": tuple(verified_identities)}
-        predicate = (
-            "(skill_id, skill_version_id, skill_digest) IN %(verified_identities)s"
-            if verified_identities
-            else "0 = 1"
-        )
+        """Count verified traces in the requested window, scoped before key replay."""
+        params = {**self.params, "verified_identities": list(verified_identities)}
+        source = self._live_source(verified_identities_param="verified_identities")
         return (
             f"""
             SELECT skill_id, uniqExact(tuple(project_id, trace_id)) AS traces
-            FROM ({self._live_source()})
-            WHERE status != 'ERROR' AND {predicate}
+            FROM ({source})
             GROUP BY skill_id ORDER BY skill_id
         """,
             params,
+        )
+
+    def build_library_loaded(self, *, verified_identities):
+        """Skills with a verified live load in the window, each at most once.
+
+        An existence read over paged key discovery. Once a skill has a winner,
+        later key pages stop nominating its identities, so a busy skill never
+        spends the key budget. The unpaged SQL is for direct callers only; the
+        paged statements end with one read of the skills already found.
+        """
+        params = {**self.params, "verified_identities": list(verified_identities)}
+        source = self._live_source(verified_identities_param="verified_identities")
+
+        def statements(_sql, read_keys):
+            remaining: dict[str, list] = {}
+            for identity in params["verified_identities"]:
+                remaining.setdefault(str(identity[0]), []).append(identity)
+            loaded: list[str] = []
+
+            def unresolved(binds):
+                catalogue = [item for group in remaining.values() for item in group]
+                return {**binds, "verified_identities": catalogue}
+
+            def nominate(sql, binds):
+                return read_keys(sql, unresolved(binds))
+
+            for replay, binds in iter_runtime_load_replays(
+                self.compiler,
+                nominate,
+                skill_window=self.skill_window,
+                params=params,
+                verified_identities_param="verified_identities",
+            ):
+                winners = _append_v2_settings(
+                    f"SELECT DISTINCT skill_id FROM ({replay})"
+                )
+                for row in read_keys(winners, unresolved(binds)):
+                    skill_id = str(row["skill_id"])
+                    if remaining.pop(skill_id, None) is not None:
+                        loaded.append(skill_id)
+                if not remaining:
+                    break  # Do not read another key page.
+            if loaded:
+                yield (
+                    "SELECT arrayJoin(CAST(%(library_loaded)s AS Array(String))) "
+                    "AS skill_id",
+                    {"library_loaded": loaded},
+                )
+
+        return f"SELECT DISTINCT skill_id FROM ({source})", _FactPages(
+            params, statements
         )
 
     def build_mismatch_counts(self, *, skill_id, verified_identities):

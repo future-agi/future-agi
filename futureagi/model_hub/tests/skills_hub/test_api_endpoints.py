@@ -674,6 +674,8 @@ def test_library_frontmatter_filter_params(
     for params, count in (
         ({**query, "frontmatter_op": "contains", "frontmatter_value": "ALI"}, 1),
         ({**query, "frontmatter_op": "not_equals"}, 0),
+        ({**query, "frontmatter_op": "starts_with", "frontmatter_value": "AL"}, 1),
+        ({**query, "frontmatter_op": "ends_with", "frontmatter_value": "CE"}, 1),
         ({"frontmatter_key": "metadata.owner", "frontmatter_op": "is_set"}, 1),
         ({"frontmatter_key": "metadata.team", "frontmatter_op": "is_not_set"}, 1),
         # Blank values count as absent.
@@ -698,6 +700,17 @@ def test_library_frontmatter_filter_params(
             "frontmatter_value": "x",
         },
         {"frontmatter_key": "metadata.owner", "frontmatter_op": "starts_with"},
+        {**query, "frontmatter_op": "not_starts_with"},
+        {**query, "frontmatter_op": "not_ends_with"},
+        {"name": "unknown-selector"},
+        {"used_by_agent_id": "unknown"},
+        {"no_runtime_load_days": 0},
+        {"no_runtime_load_days": 31},
+        {"content_search": ""},
+        {"content_search": " ab "},
+        {"content_search": "x" * 129},
+        {"content_search": "two\nlines"},
+        {"latest_test_failed": "sometimes"},
         {"search": " ".join(["frontmatter.metadata.owner:a"] * 6)},
     ):
         response = client.get(BASE, invalid)
@@ -709,7 +722,215 @@ def test_library_frontmatter_filter_params(
         "frontmatter_key",
         "frontmatter_op",
         "frontmatter_value",
+        "content_search",
+        "latest_test_failed",
+        "no_runtime_load_days",
+        "regressed_after_last_label_move",
+        "used_by_agent_id",
     }
+
+
+def test_library_content_is_list_only(client, hub_skill, make_skill_files, publish_skill):
+    files = make_skill_files(extra=[{"path": "references/card.md", "content": "Handoff"}])
+    publish_skill(hub_skill, files=files)
+    plain = result(client.get(BASE))
+    assert "content_matches" not in plain["results"][0]
+    assert "content_matches" not in result(client.get(BASE + str(hub_skill.pk) + "/"))
+    found = result(client.get(BASE, {"content_search": "  handoff  "}))
+    assert found["count"] == 1 and found["stats"] == plain["stats"]
+    assert found["content_search_incomplete"] is False
+    assert found["content_search_withheld"] == 0
+    assert "content_search_incomplete" not in plain
+    assert "content_search_withheld" not in plain
+    assert found["results"][0]["content_matches"] == [
+        {"path": "references/card.md", "version": 1, "snippet": "Match in file"}
+    ]
+    assert result(client.get(BASE, {"used_by_agent_id": str(uuid.uuid4())}))["count"] == 0
+
+
+def test_content_row_stays_on_matched_version_after_page_selection(
+    client, hub_skill, publish_skill, make_skill_files, monkeypatch
+):
+    card = {"path": "references/card.md", "content": "Handoff"}
+    publish_skill(hub_skill, files=make_skill_files(extra=[card]))
+    materialize = views.page
+
+    def publish_after_page(queryset, query):
+        selected = materialize(queryset, query)
+        publish_skill(hub_skill, files=make_skill_files(body="Replacement"))
+        return selected
+
+    monkeypatch.setattr(views, "page", publish_after_page)
+    (row,) = result(client.get(BASE, {"content_search": "handoff"}))["results"]
+    assert row["latest_version"] == 1 and row["file_count"] == 2
+    assert row["content_matches"] == [
+        {"path": card["path"], "version": 1, "snippet": "Match in file"}
+    ]
+
+
+def test_library_facets_intersect_before_paging_and_leave_stats_alone(
+    client, organization, workspace, hub_actor, hub_skill, publish_skill, make_skill_files
+):
+    other = create_skill(organization=organization, workspace=workspace, actor=hub_actor,
+                         name="a-guide", description=hub_skill.description, tags=["support"])
+    publish_skill(other)
+    publish_skill(hub_skill, files=make_skill_files(body="Unique handoff"))
+    query = {"page": 1, "page_size": 1, "sort": "name", "order": "asc"}
+    plain = result(client.get(BASE, query))
+    assert plain["results"][0]["id"] == str(other.pk) and plain["count"] == 2
+    with patch("model_hub.services.skills_hub.runtime_api.library_evidence_ids") as runtime:
+        def eligible(**kwargs):
+            ids = list(kwargs["candidate_ids"])
+            assert ids == [hub_skill.pk]
+            assert kwargs["no_runtime_load_days"] == 7 and kwargs["regressed"]
+            return ids
+
+        runtime.side_effect = eligible
+        filtered = result(client.get(BASE, {
+            **query, "tag": "support", "content_search": "handoff", "no_runtime_load_days": 7,
+            "regressed_after_last_label_move": "true", "frontmatter_key": "name",
+            "frontmatter_op": "starts_with", "frontmatter_value": "help",
+        }))
+    runtime.assert_called_once()
+    assert filtered["count"] == filtered["total_pages"] == 1
+    assert filtered["results"][0]["id"] == str(hub_skill.pk)
+    assert filtered["stats"] == plain["stats"]
+
+
+def test_library_search_does_not_match_sensitive_values(
+    client, hub_skill, make_skill_files, publish_skill
+):
+    # A provider key that only YAML decoding reveals, repeated in another file.
+    value = "ghp_" + "syntheticexample0123456789"
+    reference = {
+        "path": f"references/{value}.md",
+        "content": "handoff " + "é" * 68 + value + "b" * 180,
+    }
+    files = make_skill_files(extra=[reference])
+    files[0]["content"] = files[0]["content"].replace(
+        "---\n\n#", f'metadata: {{reference: "\\x67{value[1:]}"}}\n---\n\n#'
+    )
+    publish_skill(hub_skill, files=files)
+    assert result(client.get(BASE, {"content_search": value[6:14]}))["count"] == 0
+    found = result(client.get(BASE, {"content_search": "handoff"}))
+    assert found["content_search_withheld"] == 0
+    matched = found["results"][0]["content_matches"]
+    assert matched[0]["path"] == "[redacted path]"
+    assert value[1:8] not in json.dumps(matched)
+
+
+def test_library_search_redacts_a_header_credential_without_withholding(
+    client, hub_skill, make_skill_files, publish_skill
+):
+    value = "AbCd" + "0123EfGh4567IjKl89Mn"
+    files = make_skill_files(
+        extra=[{"path": "references/notes.md", "content": f"handoff {value}"}]
+    )
+    files[0]["content"] = files[0]["content"].replace(
+        "---\n\n#", f'metadata: {{api_key: "\\x41{value[1:]}"}}\n---\n\n#'
+    )
+    publish_skill(hub_skill, files=files)
+    found = result(client.get(BASE, {"content_search": "handoff"}))
+    assert found["count"] == 1
+    assert found["content_search_withheld"] == 0
+    assert found["content_search_incomplete"] is False
+    matched = found["results"][0]["content_matches"]
+    assert value[1:8] not in json.dumps(matched)
+
+
+def test_library_search_counts_a_release_with_unreadable_files_as_withheld(
+    client, hub_skill, make_skill_files, publish_skill
+):
+    broken = {"path": "references/broken.json", "content": '{"note": "handoff"'}
+    publish_skill(hub_skill, files=make_skill_files(extra=[broken]))
+    found = result(client.get(BASE, {"content_search": "handoff"}))
+    assert found["count"] == 0
+    assert found["content_search_incomplete"] is True
+    assert found["content_search_withheld"] == 1
+
+
+def test_library_search_counts_a_release_with_credential_like_text_as_withheld(
+    client,
+    organization,
+    workspace,
+    hub_actor,
+    hub_skill,
+    publish_skill,
+    make_skill_files,
+):
+    config = {
+        "path": "references/settings.yaml",
+        "content": '"password": true horse battery staple\n',
+    }
+    publish_skill(hub_skill, files=make_skill_files(extra=[config]))
+    other = create_skill(
+        organization=organization,
+        workspace=workspace,
+        actor=hub_actor,
+        name="a-guide",
+        description=hub_skill.description,
+        tags=[],
+    )
+    publish_skill(other, files=make_skill_files(other.name, body="Unique handoff"))
+    found = result(client.get(BASE, {"content_search": "unique handoff"}))
+    assert [row["id"] for row in found["results"]] == [str(other.pk)]
+    assert found["content_search_withheld"] == 1
+    assert found["content_search_incomplete"] is True
+
+
+@pytest.mark.parametrize(("field", "extension"), [
+    ("password", "json"), ("api_key", "json"),
+    ("accessToken", "txt"), ("clientSecret", "md"),
+])
+def test_reference_json_masks_complete_value_before_matching(
+    client, hub_skill, make_skill_files, publish_skill, field, extension
+):
+    value = "café-only.long-tail!42"
+    content = json.dumps(
+        {"padding": "x" * 180, "entry": {field: value, "note": "handoff " + value}},
+        ensure_ascii=False,
+    )
+    # An escaped JSON string in the credential field and literal Unicode in the copy.
+    content = content.replace(value, json.dumps(value)[1:-1], 1)
+    if extension != "json":
+        # No filename hint and no raw token/secret suffix to match.
+        content = content.replace(field, field[:-1] + r"\u00" + format(ord(field[-1]), "02x"))
+    publish_skill(hub_skill, files=make_skill_files(extra=[
+        {"path": f"references/{value}.{extension}", "content": content}
+    ]))
+    for phrase in ("long-tail", json.dumps("café")[1:-1]):
+        assert result(client.get(BASE, {"content_search": phrase}))["count"] == 0
+    (row,) = result(client.get(BASE, {"content_search": "handoff"}))["results"]
+    (hit,) = row["content_matches"]
+    assert hit["path"] == "[redacted path]" and "handoff" in hit["snippet"]
+    assert "caf" not in hit["snippet"] and "long-tail" not in hit["snippet"]
+
+
+@pytest.mark.parametrize("quote", ["", "'", '"'])
+def test_reference_assignment_masks_punctuated_scalar_and_copies(
+    client, hub_skill, make_skill_files, publish_skill, quote
+):
+    prefix = "AbCd" + "0123EfGh4567IjKl89Mn"
+    value = prefix + ".private-tail!42"
+    files = make_skill_files(extra=[
+        {"path": "references/settings.yaml", "content": f"password: {quote}{value}{quote}\n"},
+        {"path": f"references/{value}.txt", "content": f"handoff {value}"},
+    ])
+    publish_skill(hub_skill, files=files)
+    assert result(client.get(BASE, {"content_search": "private-tail"}))["count"] == 0
+    found = result(client.get(BASE, {"content_search": "handoff"}))
+    assert found["content_search_withheld"] == 0
+    (row,) = found["results"]
+    (hit,) = row["content_matches"]
+    assert hit["path"] == "[redacted path]" and "handoff" in hit["snippet"]
+    assert prefix not in hit["snippet"] and "private-tail" not in hit["snippet"]
+
+
+def test_library_content_query_is_not_logged():
+    from tfc.logging.middleware import CallbackRequestMiddleware
+
+    request = APIRequestFactory().get(BASE, {"content_search": "synthetic-marker", "page": 1})
+    assert CallbackRequestMiddleware.format_request(request) == "GET " + BASE
 
 
 def test_stale_discard_keeps_newer_draft(client, hub_skill, make_skill_files):

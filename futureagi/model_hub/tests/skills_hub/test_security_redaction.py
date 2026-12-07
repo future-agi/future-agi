@@ -70,6 +70,73 @@ def test_block_scalars_aliases_and_nested_values_do_not_bypass_diagnostics(heade
     assert TAIL not in json.dumps(result)
 
 
+def test_search_suppresses_encoded_header_and_repeated_path_and_values():
+    source = files(f'metadata: {{api_key: "\\x41{TAIL}"}}')
+    source.append({"path": f"references/{VALUE}.md", "content": f"{VALUE} handoff {VALUE}"})
+    safe = list(checks.safe_search_text(source))
+    assert ("[redacted path]", " handoff ", False) in safe
+    assert TAIL not in repr(safe) and "api_key" not in repr(safe)
+
+
+@pytest.mark.parametrize("text", ['{"password": "unterminated', '{"api_key": {"part": "sample"}}'])
+def test_search_suppresses_bundle_with_ambiguous_json_credentials(text):
+    source = files("") + [{"path": "references/example.json", "content": text}]
+    assert not list(checks.safe_search_text(source))
+
+
+@pytest.mark.parametrize("scalar", [f"'{VALUE}.unclosed", f"{VALUE}\n  continued"])
+def test_search_suppresses_bundle_when_assignment_boundary_is_unknown(scalar):
+    source = files("") + [
+        {"path": "references/copy.txt", "content": "benign neighbor"},
+        {"path": "references/settings.yaml", "content": f"password: {scalar}\n"},
+    ]
+    assert not list(checks.safe_search_text(source))
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        [
+            {
+                "path": "references/settings.yaml",
+                "content": '"password": true horse battery staple\n',
+            },
+            {
+                "path": "references/notes.md",
+                "content": "Sign in with horse battery staple.",
+            },
+        ],
+        [
+            {
+                "path": "references/settings.yaml",
+                "content": "sep: '{'\n\"password\": null,Xy9secret\n",
+            },
+        ],
+        [
+            {"path": "references/a.yaml", "content": '"token": abc def ghi\n'},
+            {"path": "references/b.md", "content": "Use abc def ghi here."},
+        ],
+    ],
+    ids=["plain-literal-prefix", "unbalanced-brace", "sibling-copy"],
+)
+def test_search_withholds_release_with_quoted_credential_key_outside_json(extra):
+    source = files("") + extra
+    calls = []
+    assert list(checks.safe_search_text(source, on_withheld=calls.append)) == []
+    assert calls == [checks.WITHHELD_CREDENTIAL]
+
+
+def test_search_withholds_json_with_non_text_credential_fields():
+    # Neither field has a text value with a known boundary to redact.
+    limits = {
+        "path": "references/limits.json",
+        "content": '{"token": null, "max_token": 1024}',
+    }
+    calls = []
+    assert list(checks.safe_search_text([limits], on_withheld=calls.append)) == []
+    assert calls == [checks.WITHHELD_CREDENTIAL]
+
+
 def test_decoded_provider_tokens_emit_warnings_not_only_redaction():
     provider = "ghp_" + "syntheticexample0123456789"
     source = files('metadata: {reference: "\\x67' + provider[1:] + '"}')

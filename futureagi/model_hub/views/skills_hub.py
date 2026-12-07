@@ -6,7 +6,7 @@ import math
 from inspect import signature
 
 from django.core.files.uploadedfile import UploadedFile
-from django.db.models import F
+from django.db.models import OuterRef, Subquery
 from django.http import HttpResponse
 from django.utils.http import parse_etags
 from drf_yasg import openapi
@@ -250,23 +250,34 @@ def zip_response(request, bundles, *, skipped=None):
     return response
 
 
+def invalid_library_query(errors):
+    return GeneralMethods().custom_error_response(400, errors, code="invalid_selector")
+
+
 class SkillListView(SkillsView):
-    @contract(s.SkillPage, query=s.SkillLibraryQuery)
+    @contract(
+        s.SkillPage,
+        query=s.SkillLibraryQuery,
+        responses={503: s.SkillsError},
+        validation_error_response=invalid_library_query,
+    )
     def get(self, request):
         query = request.validated_query_data
         filters = {k: v for k, v in query.items() if k not in {"page", "page_size"}}
-        result = page(
-            selectors.list_skills(request.organization, request.workspace, **filters),
-            query,
+        evidence = selectors.LibraryEvidence(request.skill_principal)
+        # Read the head's identity and metadata in the same statement that
+        # rechecks content eligibility. A later publish cannot retarget the row.
+        head = HubSkillVersion.objects.filter(
+            skill_id=OuterRef("pk"), number=OuterRef("latest_version_number")
         )
+        skills = selectors.list_skills(
+            request.organization, request.workspace, evidence=evidence, **filters
+        ).annotate(
+            library_version_id=Subquery(head.values("id")[:1]),
+            library_file_count=Subquery(head.values("file_count")[:1]),
+        )
+        result = page(skills, query)
         ids = [skill.pk for skill in result["results"]]
-        latest = (
-            HubSkillVersion.objects.filter(
-                skill_id__in=ids, number=F("skill__latest_version_number")
-            )
-            .select_related("created_by")
-            .prefetch_related("labels")
-        )
         result["stats"] = selectors.workspace_stats(
             request.organization,
             request.workspace,
@@ -274,12 +285,16 @@ class SkillListView(SkillsView):
         )
         from simulate.services.agent_skills import skills_used_by_counts
 
+        if filters.get("content_search"):
+            result["content_search_incomplete"] = evidence.content_skipped > 0
+            result["content_search_withheld"] = evidence.content_skipped
+            for row in result["results"]:
+                row.content_matches = [evidence.hits[row.pk, row.library_version_id]]
         return self.output(
             request,
             s.SkillPage,
             result,
             fetch_counts=usage.fetches_7d_map(ids),
-            latest_versions={v.skill_id: v for v in latest},
             used_by_counts=skills_used_by_counts(
                 ids,
                 organization_id=request.organization.pk,

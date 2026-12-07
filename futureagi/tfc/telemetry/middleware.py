@@ -98,6 +98,14 @@ def is_sensitive_body_path(path: str) -> bool:
     return any(pattern.match(path) for pattern in SENSITIVE_BODY_PATHS)
 
 
+def is_skill_library_path(path: str) -> bool:
+    return path.rstrip("/") == "/model-hub/skills"
+
+
+def is_skill_content_search(request: HttpRequest) -> bool:
+    return is_skill_library_path(request.path_info) and "content_search" in request.GET
+
+
 def _safe_json(value: Any, max_size: int = DEFAULT_MAX_BODY_SIZE) -> str:
     """Safely serialize value to JSON string, truncating if needed."""
     try:
@@ -277,10 +285,17 @@ class OTelContextMiddleware:
             span.set_attribute("http.route", request.path)
             # Without the query: it can hold a signed link token (unsubscribe
             # links). The masked parameters are recorded just below.
-            span.set_attribute("http.url", request.build_absolute_uri(request.path))
+            url = request.build_absolute_uri(request.path)
+            span.set_attribute("http.url", url)
 
-            # Query parameters (masked)
-            if request.GET:
+            # A file-search phrase and the excerpts it finds are private text.
+            # Also overwrite URL attributes populated by HTTP instrumentation.
+            file_search = is_skill_content_search(request)
+            if file_search:
+                span.set_attribute("http.target", request.path)
+                span.set_attribute("url.full", url)
+                span.set_attribute("url.query", "[REDACTED]")
+            elif request.GET:
                 params = _mask_sensitive(dict(request.GET.items()))
                 span.set_attribute("http.query_params", _safe_json(params))
 
@@ -292,6 +307,7 @@ class OTelContextMiddleware:
             # Request body
             if (
                 self.capture_request_body
+                and not file_search
                 and not is_sensitive_body_path(request.path)
                 and request.body
             ):
@@ -356,9 +372,10 @@ class OTelContextMiddleware:
             # Response body; a sensitive path's error can echo its request.
             is_error = response.status_code >= 400
             should_capture = (
-                self.capture_response_body
-                or (is_error and self.capture_response_on_error)
-            ) and not is_sensitive_body_path(request.path)
+                (self.capture_response_body or (is_error and self.capture_response_on_error))
+                and not is_sensitive_body_path(request.path)
+                and not is_skill_content_search(request)
+            )
 
             if should_capture and hasattr(response, "content"):
                 self._capture_response_body(span, response, is_error)

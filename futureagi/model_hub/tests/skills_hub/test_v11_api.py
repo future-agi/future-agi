@@ -215,6 +215,34 @@ def make_run(make_job, hub_skill, make_skill_files):
     return make
 
 
+def test_library_latest_visible_job(organization, workspace, user, hub_skill, hub_other_user, make_run):
+    from model_hub.selectors.skills_hub import LibraryEvidence, list_skills
+    from model_hub.services.skills_hub.v11.types import SkillPrincipal, SkillScope
+
+    evidence = LibraryEvidence(SkillPrincipal(SkillScope(organization.pk, workspace.pk), user.pk, None, "human"))
+
+    def failed():
+        return list_skills(organization, workspace, evidence=evidence, latest_test_failed=True).exists()
+
+    assert not failed()
+    make_run(status="failed")
+    assert failed()
+    complete = make_run(status="completed")
+    HubSkillTestRun.objects.filter(pk=complete.pk).update(summary={"decision": {"state": "regressed"}})
+    assert not failed()
+    make_run(status="failed", visibility="workspace", owner=hub_other_user)
+    assert failed()
+    make_run(status="queued", owner=hub_other_user)
+    assert failed()
+    mine = make_run(status="queued")
+    assert not failed()
+    other = make_run(status="failed")
+    HubSkillJob.objects.filter(pk__in=[mine.pk, other.pk]).update(created_at=timezone.now())
+    assert failed() == (other.pk > mine.pk)
+    make_run(status="cancelled")
+    assert not failed()
+
+
 def test_suite_read_save_conflict_and_unknown_fields(client, hub_skill, user):
     url = f"{BASE}{hub_skill.pk}/tests/"
     assert result(client.get(url)) == {

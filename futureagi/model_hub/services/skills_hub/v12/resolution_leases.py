@@ -6,6 +6,8 @@ from datetime import timedelta
 from uuid import UUID
 
 from django.db import transaction
+from django.db.models import Exists, F, OuterRef, Subquery
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from model_hub.models.skills_hub import HubSkillVersion
@@ -25,40 +27,42 @@ from model_hub.services.skills_hub.v12.types import (
 )
 
 
-def check_quarantine_closure(*, scope: SkillScope, version: HubSkillVersion) -> None:
+def distribution_status(scope: SkillScope):
     """Retirement is not quarantine. Inspect all retained children, including retired."""
-    if (
-        version.skill.organization_id != scope.organization_id
-        or version.skill.workspace_id != scope.workspace_id
-    ):
+    def quarantined(ref):
+        latest = HubSkillContextQuarantine.objects.filter(version_id=OuterRef(ref))
+        return Coalesce(Subquery(latest.order_by("-revision").values("active")[:1]), False)
+
+    dependencies = HubSkillContextDependency.objects.filter(parent_version=OuterRef("pk"))
+    unavailable = dependencies.exclude(
+        organization_id=scope.organization_id,
+        workspace_id=scope.workspace_id,
+        child_version__skill__organization_id=scope.organization_id,
+        child_version__skill__workspace_id=scope.workspace_id,
+        child_version__skill__kind="skill",
+        child_skill_id=F("child_version__skill_id"),
+    )
+    return HubSkillVersion.objects.filter(
+        skill__organization_id=scope.organization_id, skill__workspace_id=scope.workspace_id
+    ).annotate(
+        unavailable=Exists(unavailable),
+        quarantined=quarantined("pk"),
+        child_quarantined=Exists(dependencies.filter(quarantined("child_version_id"))),
+    )
+
+
+def check_quarantine_closure(*, scope: SkillScope, version: HubSkillVersion) -> None:
+    status = distribution_status(scope).filter(pk=version.pk).values_list(
+        "unavailable", "quarantined", "child_quarantined"
+    ).first()
+    if status is None:
         raise SkillsHubError("resource_not_found", "Resource not found.", status=404)
-    dependencies = list(
-        HubSkillContextDependency.objects.filter(parent_version=version).select_related(
-            "child_version__skill"
+    unavailable, quarantined, child_quarantined = status
+    if unavailable:
+        raise SkillsHubError(
+            "dependency_unavailable", "A retained dependency is unavailable.", status=404
         )
-    )
-    for dependency in dependencies:
-        child = dependency.child_version.skill
-        if (
-            dependency.organization_id != scope.organization_id
-            or dependency.workspace_id != scope.workspace_id
-            or child.organization_id != scope.organization_id
-            or child.workspace_id != scope.workspace_id
-            or child.kind != "skill"
-            or dependency.child_skill_id != child.pk
-        ):
-            raise SkillsHubError(
-                "dependency_unavailable",
-                "A retained dependency is unavailable.",
-                status=404,
-            )
-    ids = [version.pk, *(dependency.child_version_id for dependency in dependencies)]
-    events = (
-        HubSkillContextQuarantine.objects.filter(version_id__in=ids)
-        .order_by("version_id", "-revision")
-        .distinct("version_id")
-    )
-    if any(event.active for event in events):
+    if quarantined or child_quarantined:
         raise SkillsHubError(
             "context_quarantined",
             "This release or a retained dependency is quarantined.",

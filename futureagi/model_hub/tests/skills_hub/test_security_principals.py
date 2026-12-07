@@ -165,6 +165,9 @@ def test_system_keys_keep_public_consumption_and_push_without_private_identity(
     skill = private_draft.skill
     url = BASE + str(skill.pk) + "/"
     library = result(client.get(BASE))
+    denied = client.get(BASE, {"latest_test_failed": "true"})
+    assert denied.status_code == 403 and denied.data["code"] == "principal_not_supported"
+    assert result(client.get(BASE, {"content_search": PRIVATE_TEXT[:32]}))["count"] == 0
     assert library["stats"]["my_drafts"] == 0
     assert not library["results"][0]["has_draft"]
     detail = result(client.get(url))

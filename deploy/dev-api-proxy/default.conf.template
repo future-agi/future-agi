@@ -14,8 +14,17 @@ upstream dev_fi_collector {
     server fi-collector:4318 resolve;
 }
 
+# The collection accepts private file-search text. Match the normalized path,
+# not the spelling or presence of a query parameter in the raw request line.
+map $uri $dev_api_access_log {
+    default 1;
+    /model-hub/skills 0;
+    /model-hub/skills/ 0;
+}
+
 server {
     listen 8000;
+    access_log /var/log/nginx/access.log combined if=$dev_api_access_log;
     server_name _;
 
     # The public DEV API accepts only the two exact OTLP/HTTP trace paths.

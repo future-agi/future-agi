@@ -67,6 +67,18 @@ def assert_contract(response):
     return response.json().get("result")
 
 
+def test_library_content_and_overflow_match_schema(client, hub_skill, publish_skill, monkeypatch):
+    from model_hub.services.skills_hub import limits
+
+    publish_skill(hub_skill)
+    matched = assert_contract(client.get(BASE, {"content_search": "request"}))
+    assert len(matched["results"][0]["content_matches"]) == 1
+    monkeypatch.setattr(limits, "MAX_CONTENT_FILES", 0)
+    overflow = client.get(BASE, {"content_search": "request"})
+    assert overflow.status_code == 503 and overflow.data["code"] == "content_search_too_large"
+    assert_contract(overflow)
+
+
 def test_actual_success_and_error_payloads_match_schema(client, make_skill_files):
     created = assert_contract(
         client.post(
