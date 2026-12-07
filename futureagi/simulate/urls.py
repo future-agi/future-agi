@@ -189,6 +189,7 @@ from .views.persona import PersonaDuplicateView, PersonaViewSet
 from .views.run_asks import (
     RunAskCheckView,
     RunAskDetailView,
+    RunAskEvaluationsView,
     RunAskStopView,
     RunAsksView,
 )
@@ -366,6 +367,11 @@ urlpatterns = [
         "v3/test-executions/<uuid:test_execution_id>/asks/check/",
         RunAskCheckView.as_view(),
         name="v3-test-execution-ask-check",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/asks/evaluations/",
+        RunAskEvaluationsView.as_view(),
+        name="v3-test-execution-ask-evaluations",
     ),
     path(
         "v3/test-executions/<uuid:test_execution_id>/asks/<uuid:ask_id>/",
