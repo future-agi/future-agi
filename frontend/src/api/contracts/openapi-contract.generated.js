@@ -84130,7 +84130,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         user_eval_metrics: {
           type: "array",
           items: {
-            $ref: "#/definitions/EvalMetricEntry",
+            $ref: "#/definitions/EvalMetricUpdateEntry",
           },
         },
       },
@@ -137588,6 +137588,56 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             format: "uuid",
           },
+        },
+      },
+    },
+    EvalMetricUpdateEntry: {
+      required: ["template_id", "name", "config"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        template_id: {
+          title: "Template id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 2000,
+          minLength: 1,
+        },
+        config: {
+          title: "Config",
+          type: "object",
+          "x-nullable": true,
+        },
+        model: {
+          title: "Model",
+          type: "string",
+          default: "",
+          maxLength: 255,
+        },
+        error_localizer: {
+          title: "Error localizer",
+          type: "boolean",
+          default: false,
+        },
+        kb_id: {
+          title: "Kb id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        composite_weight_overrides: {
+          title: "Composite weight overrides",
+          type: "object",
+          "x-nullable": true,
         },
       },
     },
