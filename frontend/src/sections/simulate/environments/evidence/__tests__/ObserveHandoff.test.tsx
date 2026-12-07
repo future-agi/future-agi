@@ -144,6 +144,45 @@ describe("ObserveHandoff", () => {
     });
   });
 
+  it("shows agent name, version ref@sha, and cross-agent note when linked environments span multiple agents", async () => {
+    handOff([
+      {
+        id: "env-a",
+        name: "Refunds",
+        agent: { id: "agent-a", name: "Support agent" },
+        agent_version: {
+          id: "ver-1",
+          version_number: 4,
+          ref: "main",
+          commit_sha: "abc1234deadbeef",
+        },
+      } as never,
+      {
+        id: "env-b",
+        name: "Billing",
+        agent: { id: "agent-b", name: "Billing agent" },
+        agent_version: {
+          id: "ver-2",
+          version_number: 2,
+          ref: "release/v2",
+          commit_sha: "9876543210",
+        },
+      } as never,
+    ]);
+
+    expect(
+      await screen.findByTestId("observe-handoff-multi-agent"),
+    ).toHaveTextContent(
+      "Linked to multiple agents — check which agent you pick.",
+    );
+    expect(
+      screen.getByText("Tests Support agent · v4 · main @ abc1234"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Tests Billing agent · v2 · release/v2 @ 9876543"),
+    ).toBeInTheDocument();
+  });
+
   it("links the project to an agent in a modal when none is linked, then goes to its environment", async () => {
     const { get, put } = handOff(
       [],

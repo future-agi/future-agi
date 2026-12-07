@@ -120,13 +120,7 @@ describe("EvidenceReviewDrawer", () => {
     expect(within(list).getAllByText("Session 7a21be04")).toHaveLength(5);
     expect(await screen.findByTestId("draft-detail-c1")).toBeInTheDocument();
     expect(footer()).toHaveTextContent("5 of 5 drafted scenarios selected");
-    expect(snackbar.enqueue).toHaveBeenCalledWith(
-      "5 drafted scenarios waiting for your review — they join the suite once you add them.",
-      {
-        variant: "info",
-        anchorOrigin: { vertical: "top", horizontal: "center" },
-      },
-    );
+    expect(snackbar.enqueue).not.toHaveBeenCalled();
   });
 
   it("adds only the ticked drafts", async () => {
@@ -163,17 +157,106 @@ describe("EvidenceReviewDrawer", () => {
     );
   });
 
-  it("asks for one ticked draft before either add", async () => {
-    open(routesFor(review([five[0]])));
+  it("asks for one ticked draft before either add, and hides Run Epoch below 3 failing cases", async () => {
+    open(routesFor(review(five.slice(0, 3))));
     const list = await screen.findByTestId("draft-list");
-    fireEvent.click(within(list).getByRole("checkbox"));
+    const boxes = within(list).getAllByRole("checkbox");
+    // Unticking one leaves 2 failing cases (< 3): Run Epoch hides with a hint.
+    fireEvent.click(boxes[0]);
+    expect(screen.queryByRole("button", { name: /run Epoch/i })).toBeNull();
+    expect(screen.getByTestId("epoch-min-hint")).toHaveTextContent(
+      "An Epoch needs at least 3 failing cases. Add 1 more to run one.",
+    );
 
+    // Unticking the rest reaches 0: both buttons disabled with "Tick at least one draft."
+    fireEvent.click(boxes[1]);
+    fireEvent.click(boxes[2]);
     const add = screen.getByRole("button", { name: "Add 0 to the suite" });
     expect(add).toBeDisabled();
     expect(await tooltipOf(add)).toBe("Tick at least one draft.");
     expect(
       screen.getByRole("button", { name: "Add 0 and run Epoch" }),
     ).toBeDisabled();
+  });
+
+  it("restores a rejected draft via Undo remove and shows Update environment on blocked cases", async () => {
+    const rejectedCase = reviewCase({
+      id: "r1",
+      status: "rejected",
+      reason: "Duplicate of existing scenario",
+      scenario_name: "Rejected refund",
+    });
+    const blockedCase = reviewCase({
+      id: "b2",
+      status: "blocked",
+      reason_code: "not_drafted",
+      scenario_name: "Blocked case",
+    });
+    const { post } = open(
+      routesFor(review([rejectedCase, blockedCase]), {
+        [`POST ${importUrl("unreject/")}`]: review([
+          { ...rejectedCase, status: "drafted", reason: "" },
+          blockedCase,
+        ]),
+      }),
+    );
+    const detail = await screen.findByTestId("draft-detail-r1");
+    fireEvent.click(
+      within(detail).getByRole("button", { name: "Undo remove" }),
+    );
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(importUrl("unreject/"), {
+        case_ids: ["r1"],
+      }),
+    );
+
+    const list = screen.getByTestId("draft-list");
+    fireEvent.click(within(list).getByText("Blocked case"));
+    const blockedDetail = await screen.findByTestId("draft-detail-b2");
+    expect(
+      within(blockedDetail).getByRole("link", { name: "Update environment" }),
+    ).toHaveAttribute("target", "_blank");
+  });
+
+  it("shows reproducing progress banner and per-case reproduction badge", async () => {
+    const cases = [
+      reviewCase({
+        id: "rep1",
+        scenario_name: "Double charge refund",
+        reproduction: {
+          status: "reproduced",
+          trials: 3,
+          passed: 1,
+          failed: 2,
+          errored: 0,
+        },
+      }),
+    ];
+    open(
+      routesFor(
+        review(cases, {
+          source_kind: "error_feed",
+          reproducing: true,
+          reproduce_trials: 3,
+          reproduce_progress: {
+            total: 2,
+            done: 1,
+            reproduced: 1,
+            not_reproduced: 0,
+            inconclusive: 0,
+            failed: 0,
+          },
+        }),
+      ),
+    );
+    expect(
+      await screen.findByTestId("evidence-reproducing-banner"),
+    ).toHaveTextContent(
+      "Checking 1 of 2 drafted scenarios on today's agent (3 trials each)…",
+    );
+    expect(
+      within(screen.getByTestId("draft-row-rep1")).getByText("Reproduced 2/3"),
+    ).toBeInTheDocument();
   });
 
   it("shows a blocked case with a fixed sentence, never its code, and counts it", async () => {
@@ -440,10 +523,12 @@ describe("EvidenceReviewDrawer", () => {
     expect(await tooltipOf(run)).toBe("Your plan doesn't include Epoch.");
   });
 
-  it("names a draft's actor by its id and a redaction by its replacement", async () => {
+  it("names a draft's actor clearly and a redaction by its replacement", async () => {
     open();
     const detail = await screen.findByTestId("draft-detail-c1");
-    expect(await within(detail).findByText("→ caller")).toBeInTheDocument();
+    expect(
+      await within(detail).findByText("Caller · simulated person"),
+    ).toBeInTheDocument();
     expect(
       within(detail).getByText("Fake value · e.g. Person B"),
     ).toBeInTheDocument();
@@ -540,7 +625,7 @@ describe("EvidenceReviewDrawer", () => {
     );
     fireEvent.click(await screen.findByRole("button", { name: "Run Epoch" }));
 
-    await waitFor(() => expect(snackbar.enqueue).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(snackbar.enqueue).toHaveBeenCalledTimes(1));
     const [, options] = snackbar.enqueue.mock.calls.at(-1) as [
       string,
       { action?: ReactElement },
@@ -641,6 +726,23 @@ describe("EvidenceReviewDrawer", () => {
     const run = screen.getByRole("button", { name: "Add 0 and run Epoch" });
     expect(run).toBeDisabled();
     expect(await tooltipOf(run)).toBe("BACKEND-NOTHING-TO-RUN");
+  });
+
+  it("shows a human-readable simulation-run notice for failing_case imports, never raw enum text", async () => {
+    open(
+      routesFor(
+        review(five.slice(0, 3), {
+          source_kind: "failing_case",
+          simulated: true,
+          production: false,
+        }),
+      ),
+    );
+    const provenance = await screen.findByTestId("evidence-provenance");
+    expect(provenance).toHaveTextContent(
+      "These variations come from a simulation run, so they make tests, never regression tests: no customer did this.",
+    );
+    expect(provenance).not.toHaveTextContent("failing_case");
   });
 
   it("says a failed read and retries it", async () => {

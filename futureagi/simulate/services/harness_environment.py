@@ -571,6 +571,7 @@ def environment_row(
     registered_scenarios: int | None = None,
     runs_count: int | None = None,
     sources_reading: bool | None = None,
+    agent_source: dict[str, Any] | None = None,
     agent_versions: Mapping[Any, Any] | None = None,
     superseded_ids: set[uuid.UUID] | None = None,
 ) -> dict[str, Any]:
@@ -612,7 +613,10 @@ def environment_row(
         "sub_goals_count": listed.sub_goals_count,
         "tools_count": listed.tools_count,
         "runs_count": runs_count,
-        "agent_version": version_ref(agent_versions[job.id]),
+        "agent_version": version_ref(
+            agent_versions[job.id],
+            source=agent_source or (job.payload or {}).get("source"),
+        ),
         "environment_version": version_ref(job.environment_version),
         "agent_policy": environment_policy(job),
         "benchmark_release": benchmark_release_metadata(job),
@@ -628,6 +632,7 @@ def environment_rows(
     jobs: Sequence[WithAnnotations[HostedHarnessJob, EpochPickable]],
 ) -> list[dict[str, Any]]:
     """The list's rows, from jobs ``with_epoch_pickable`` annotated."""
+    from simulate.models import HarnessAgentVersionRuntime
     from simulate.services.hosted_harness import environment_agent_versions
 
     executions = TestExecution.no_workspace_objects.filter(
@@ -644,6 +649,18 @@ def environment_rows(
         ),
     )
     agent_versions = environment_agent_versions(jobs)
+    agent_version_ids = [
+        version.id for version in agent_versions.values() if version is not None
+    ]
+    runtime_sources = (
+        dict(
+            HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                agent_version_id__in=agent_version_ids
+            ).values_list("agent_version_id", "source")
+        )
+        if agent_version_ids
+        else {}
+    )
     # Count each relation on its own, after pagination: joining both would
     # visit every pairing of a scenario and a run for each environment.
     ids = [job.id for job in jobs if not hasattr(job, "registered_scenarios")]
@@ -688,6 +705,11 @@ def environment_rows(
                     job, "simulation_run_count", run_counts.get(job.id, 0)
                 ),
                 sources_reading=getattr(job, "sources_reading", job.id in reading),
+                agent_source=(
+                    runtime_sources.get(resolved_version.id)
+                    if (resolved_version := agent_versions.get(job.id)) is not None
+                    else None
+                ),
                 agent_versions=agent_versions,
                 superseded_ids=superseded_ids,
             ),
@@ -754,10 +776,23 @@ def _agents_by_version(
 
 def version_ref(
     version: AgentVersion | HarnessEnvironmentVersion | None,
+    *,
+    source: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     if version is None:
         return None
-    return {"id": str(version.id), "version_number": version.version_number}
+    ref: dict[str, Any] = {
+        "id": str(version.id),
+        "version_number": version.version_number,
+    }
+    if isinstance(source, dict):
+        git_ref = str(source.get("ref") or "").strip() or None
+        commit_sha = str(source.get("commit_sha") or "").strip() or None
+        if git_ref:
+            ref["ref"] = git_ref
+        if commit_sha:
+            ref["commit_sha"] = commit_sha
+    return ref
 
 
 def _scenario_history(
@@ -2273,4 +2308,8 @@ def _settings(job: HostedHarnessJob) -> dict[str, Any]:
     settings["enable_tool_evaluation"] = bool(
         job.run_test.enable_tool_evaluation if job.run_test_id else False
     )
+    settings["allow_production_scenarios"] = bool(
+        job.workspace.allow_production_scenarios if job.workspace is not None else True
+    )
+    settings["workspace_id"] = str(job.workspace_id) if job.workspace_id else None
     return settings

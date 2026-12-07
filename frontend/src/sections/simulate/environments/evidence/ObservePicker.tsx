@@ -11,6 +11,7 @@ import {
   Table,
   TableBody,
   TableCell,
+  TableHead,
   TableRow,
   ToggleButton,
   ToggleButtonGroup,
@@ -43,6 +44,7 @@ import {
   useObserveRows,
   type ObserveRow,
 } from "src/api/simulate-environments/evidenceReview";
+import { useImportedEvidenceSources } from "src/api/simulate-environments/evidenceSources";
 import { observeHref } from "./evidence.constants";
 import PanelFooter from "./PanelFooter";
 import type {
@@ -180,7 +182,7 @@ function Peek({
           href={href}
           target="_blank"
           rel="noopener noreferrer"
-          underline="hover"
+          underline="always"
           sx={{ typography: "s3", alignSelf: "flex-start" }}
         >
           {OBSERVE_COPY.openInObserve}
@@ -201,12 +203,13 @@ export default function ObservePicker({
   onContinue,
   footer,
 }: ObservePickerProps) {
-  const kinds: ObserveKind[] = voice ? ["call"] : ["session", "trace"];
+  const kinds: ObserveKind[] = voice ? ["call", "trace"] : ["session", "trace"];
   const startKind =
     preselected?.kind && kinds.includes(preselected.kind)
       ? preselected.kind
       : kinds[0];
   const [kind, setKind] = useState<ObserveKind>(startKind);
+  const autoSwitchedToTrace = useRef(false);
   // A select-all from Observe brings its filter: the list shows what it picks.
   const [scope, setScope] = useState(() =>
     preselected?.selection
@@ -243,6 +246,41 @@ export default function ObservePicker({
     () => list.data?.pages.flatMap((page) => page.rows) ?? [],
     [list.data],
   );
+  const visibleRowIds = useMemo(() => rows.map((row) => row.id), [rows]);
+  const imported = useImportedEvidenceSources(
+    env.id,
+    project.id,
+    visibleRowIds,
+  );
+  const importedStatuses = imported.data?.statuses ?? {};
+
+  // For non-voice projects that log standalone SDK traces without sessions,
+  // switch once from empty unfiltered Sessions to Traces so the user sees traffic right away.
+  useEffect(() => {
+    if (
+      autoSwitchedToTrace.current ||
+      voice ||
+      preselected?.kind ||
+      kind !== "session" ||
+      term ||
+      (scope.filters?.length ?? 0) > 0 ||
+      !list.isSuccess ||
+      rows.length > 0
+    )
+      return;
+    autoSwitchedToTrace.current = true;
+    setKind("trace");
+    setSelection(NONE);
+    setScope((current) => makeScope({ ...current, unit: unitOf("trace") }));
+  }, [
+    voice,
+    preselected?.kind,
+    kind,
+    term,
+    scope.filters,
+    list.isSuccess,
+    rows.length,
+  ]);
   const first = list.data?.pages[0];
   const total = first?.total ?? null;
   const lowerBound = Boolean(first?.totalIsLowerBound);
@@ -334,8 +372,18 @@ export default function ObservePicker({
 
   const selectAll = async () => {
     const all = await countAll();
-    if (all != null)
-      setSelection({ mode: "all", count: all, excluded: new Set() });
+    if (all != null) {
+      const blockedIds = new Set(
+        rows
+          .filter(
+            (row) =>
+              importedStatuses[row.id] === "added" ||
+              importedStatuses[row.id] === "drafted",
+          )
+          .map((row) => row.id),
+      );
+      setSelection({ mode: "all", count: all, excluded: blockedIds });
+    }
   };
 
   const changeKind = (next: ObserveKind | null) => {
@@ -401,16 +449,31 @@ export default function ObservePicker({
   } else {
     body = (
       <Table size="small" data-testid="observe-rows">
+        <TableHead>
+          <TableRow>
+            <TableCell padding="checkbox" />
+            <TableCell>ID</TableCell>
+            <TableCell>Name</TableCell>
+            <TableCell>When</TableCell>
+            <TableCell>Duration</TableCell>
+            <TableCell>{kind === "session" ? "Traces" : "Result"}</TableCell>
+            <TableCell padding="checkbox" />
+          </TableRow>
+        </TableHead>
         <TableBody>
           {rows.map((row) => {
             const opened = open === row.id;
+            const importedState = importedStatuses[row.id];
+            const blocked =
+              importedState === "added" || importedState === "drafted";
             return (
               <Fragment key={row.id}>
                 <TableRow hover>
                   <TableCell padding="checkbox">
                     <Checkbox
                       size="small"
-                      checked={isPicked(selection, row.id)}
+                      checked={blocked ? false : isPicked(selection, row.id)}
+                      disabled={blocked}
                       onChange={() => toggle(row.id)}
                       inputProps={{
                         "aria-label": `Pick ${noun} ${row.id.slice(0, 8)}`,
@@ -421,7 +484,13 @@ export default function ObservePicker({
                     {row.id.slice(0, 8)}
                   </TableCell>
                   <TableCell sx={{ maxWidth: 320 }}>
-                    <Typography noWrap sx={{ typography: "s1" }}>
+                    <Typography
+                      noWrap
+                      sx={{
+                        typography: "s1",
+                        color: blocked ? "text.disabled" : "text.primary",
+                      }}
+                    >
                       {row.title}
                     </Typography>
                   </TableCell>
@@ -433,23 +502,48 @@ export default function ObservePicker({
                   <TableCell
                     sx={{ whiteSpace: "nowrap", color: "text.tertiary" }}
                   >
-                    {duration(row.durationMs)}
+                    {kind === "session" && row.durationMs === 0
+                      ? "< 1 s"
+                      : duration(row.durationMs)}
                   </TableCell>
                   <TableCell sx={{ whiteSpace: "nowrap" }}>
-                    {kind === "session" && row.traces != null ? (
-                      <Typography
-                        sx={{ typography: "s3", color: "text.tertiary" }}
-                      >
-                        {OBSERVE_COPY.traces(row.traces)}
-                      </Typography>
-                    ) : null}
-                    {row.failed ? (
-                      <StatusBadge
-                        role="danger"
-                        label={OBSERVE_COPY.failed}
-                        size="sm"
-                      />
-                    ) : null}
+                    <Stack direction="row" spacing={0.75} alignItems="center">
+                      {kind === "session" && row.traces != null ? (
+                        <Typography
+                          sx={{ typography: "s3", color: "text.tertiary" }}
+                        >
+                          {OBSERVE_COPY.traces(row.traces)}
+                        </Typography>
+                      ) : null}
+                      {kind !== "session" ? (
+                        row.failed ? (
+                          <StatusBadge
+                            role="danger"
+                            label={OBSERVE_COPY.failed}
+                            size="sm"
+                          />
+                        ) : (
+                          <Typography
+                            sx={{ typography: "s3", color: "text.tertiary" }}
+                          >
+                            Passed
+                          </Typography>
+                        )
+                      ) : null}
+                      {importedState === "added" ? (
+                        <StatusBadge
+                          role="success"
+                          label={OBSERVE_COPY.alreadyAdded}
+                          size="sm"
+                        />
+                      ) : importedState === "drafted" ? (
+                        <StatusBadge
+                          role="info"
+                          label={OBSERVE_COPY.alreadyDrafted}
+                          size="sm"
+                        />
+                      ) : null}
+                    </Stack>
                   </TableCell>
                   <TableCell padding="checkbox" align="right">
                     <IconButton
@@ -498,7 +592,7 @@ export default function ObservePicker({
           {OBSERVE_COPY.title}
         </Typography>
         <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-          {OBSERVE_COPY.subtitle(project.name)}
+          {OBSERVE_COPY.subtitle(project.name, kind)}
         </Typography>
         <ListToolbar sx={{ flexWrap: "wrap", rowGap: 1 }}>
           {kinds.length > 1 ? (

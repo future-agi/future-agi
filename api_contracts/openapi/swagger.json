@@ -78899,6 +78899,286 @@
                 }
             ]
         },
+        "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/unreject/": {
+            "post": {
+                "operationId": "simulate_api_harness-environments_unreject_evidence_cases",
+                "description": "Restore rejected cases back to drafted (or blocked) so Remove is reversible.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EvidenceCaseIds"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EvidenceImportReview"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "import_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/evidence-sources/error-feed/": {
+            "get": {
+                "operationId": "simulate_api_harness-environments_error_feed_evidence_sources",
+                "description": "Open Error Feed issues on the environment's agent's linked Observe project.",
+                "parameters": [
+                    {
+                        "name": "search",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "",
+                        "maxLength": 200
+                    },
+                    {
+                        "name": "severity",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "urgent",
+                            "high",
+                            "medium",
+                            "low"
+                        ],
+                        "default": ""
+                    },
+                    {
+                        "name": "status",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "open",
+                            "resolved",
+                            "ignored",
+                            "all"
+                        ],
+                        "default": "open"
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 25,
+                        "maximum": 100,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "offset",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 0,
+                        "minimum": 0
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorFeedIssuesResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/evidence-sources/error-feed/situations/": {
+            "get": {
+                "operationId": "simulate_api_harness-environments_error_feed_issue_situations",
+                "description": "Expand one Error Feed issue into distinct failing situations (0 LLM calls).",
+                "parameters": [
+                    {
+                        "name": "cluster_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "maxLength": 128,
+                        "minLength": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorFeedSituationsResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/evidence-sources/failing-cases/": {
+            "get": {
+                "operationId": "simulate_api_harness-environments_failing_case_evidence_sources",
+                "description": "Completed runs and failing/flaky cases of this environment for variation generation.",
+                "parameters": [
+                    {
+                        "name": "run_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid",
+                        "x-nullable": true
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 20,
+                        "maximum": 50,
+                        "minimum": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/FailingCasesResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/evidence-sources/imported/": {
+            "get": {
+                "operationId": "simulate_api_harness-environments_imported_evidence_sources",
+                "description": "Which Observe source IDs are already added or drafted in this environment.",
+                "parameters": [
+                    {
+                        "name": "project_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "ids",
+                        "in": "query",
+                        "description": "Comma-separated Observe session, call, or trace IDs (max 100).",
+                        "required": false,
+                        "type": "string",
+                        "default": ""
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ImportedSourcesResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/api/harness-environments/{id}/evidence-sources/peek/": {
             "get": {
                 "operationId": "simulate_api_harness-environments_peek_evidence_source",
@@ -91189,8 +91469,27 @@
         "/simulate/v3/test-executions/{test_execution_id}/reliability/": {
             "get": {
                 "operationId": "simulate_v3_test_execution_reliability",
-                "description": "The reliability block alone, for the run header.",
-                "parameters": [],
+                "description": "The reliability block alone, for the run header and failing-case picker.",
+                "parameters": [
+                    {
+                        "name": "failing_only",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
+                    },
+                    {
+                        "name": "include",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "",
+                            "failure_context"
+                        ],
+                        "default": ""
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -91207,7 +91506,9 @@
                 },
                 "tags": [
                     "simulate"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -118468,6 +118769,10 @@
                 "is_default": {
                     "title": "Is default",
                     "type": "boolean"
+                },
+                "allow_production_scenarios": {
+                    "title": "Allow production scenarios",
+                    "type": "boolean"
                 }
             }
         },
@@ -120703,6 +121008,7 @@
                 "display_name",
                 "description",
                 "is_default",
+                "allow_production_scenarios",
                 "member_count",
                 "created_at",
                 "created_by"
@@ -120729,6 +121035,10 @@
                 },
                 "is_default": {
                     "title": "Is default",
+                    "type": "boolean"
+                },
+                "allow_production_scenarios": {
+                    "title": "Allow production scenarios",
                     "type": "boolean"
                 },
                 "member_count": {
@@ -120931,6 +121241,10 @@
                 "description": {
                     "title": "Description",
                     "type": "string"
+                },
+                "allow_production_scenarios": {
+                    "title": "Allow production scenarios",
+                    "type": "boolean"
                 }
             }
         },
@@ -187572,6 +187886,18 @@
                 "version_number": {
                     "title": "Version number",
                     "type": "integer"
+                },
+                "ref": {
+                    "title": "Ref",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "commit_sha": {
+                    "title": "Commit sha",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 }
             },
             "x-nullable": true
@@ -193537,7 +193863,9 @@
                         "call",
                         "trace",
                         "transcript",
-                        "dataset"
+                        "dataset",
+                        "error_feed",
+                        "failing_case"
                     ]
                 },
                 "created_at": {
@@ -204839,6 +205167,17 @@
                 "enable_tool_evaluation": {
                     "title": "Enable tool evaluation",
                     "type": "boolean"
+                },
+                "allow_production_scenarios": {
+                    "title": "Allow production scenarios",
+                    "type": "boolean",
+                    "default": true
+                },
+                "workspace_id": {
+                    "title": "Workspace id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 }
             }
         },
@@ -215287,7 +215626,9 @@
                         "call",
                         "trace",
                         "transcript",
-                        "dataset"
+                        "dataset",
+                        "error_feed",
+                        "failing_case"
                     ]
                 },
                 "source_name": {
@@ -215564,6 +215905,37 @@
                 }
             }
         },
+        "EvidenceErrorFeedPick": {
+            "required": [
+                "cluster_id",
+                "source_id"
+            ],
+            "type": "object",
+            "properties": {
+                "cluster_id": {
+                    "title": "Cluster id",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                },
+                "source_id": {
+                    "title": "Source id",
+                    "type": "string",
+                    "maxLength": 320,
+                    "minLength": 1
+                },
+                "unit": {
+                    "title": "Unit",
+                    "type": "string",
+                    "enum": [
+                        "session",
+                        "call",
+                        "trace"
+                    ],
+                    "default": "trace"
+                }
+            }
+        },
         "EvidenceImportCreate": {
             "required": [
                 "source_kind"
@@ -215578,7 +215950,9 @@
                         "call",
                         "trace",
                         "transcript",
-                        "dataset"
+                        "dataset",
+                        "error_feed",
+                        "failing_case"
                     ]
                 },
                 "project_id": {
@@ -215627,6 +216001,39 @@
                     "title": "Production",
                     "description": "Transcript and dataset imports: the person says they come from production. Unsaid, they are not called production evidence.",
                     "type": "boolean"
+                },
+                "picks": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EvidenceErrorFeedPick"
+                    }
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "scenario_keys": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    "maxItems": 2000,
+                    "minItems": 1
+                },
+                "variations_per_case": {
+                    "title": "Variations per case",
+                    "type": "integer",
+                    "default": 3,
+                    "maximum": 5,
+                    "minimum": 1
+                },
+                "reproduce": {
+                    "title": "Reproduce",
+                    "type": "boolean",
+                    "default": true
                 },
                 "goal": {
                     "title": "Goal",
@@ -215749,6 +216156,88 @@
                     "$ref": "#/definitions/EvidenceImport"
                 }
             }
+        },
+        "EvidenceSourceIssue": {
+            "required": [
+                "cluster_id",
+                "project_id",
+                "title"
+            ],
+            "type": "object",
+            "properties": {
+                "cluster_id": {
+                    "title": "Cluster id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string"
+                }
+            },
+            "x-nullable": true
+        },
+        "CaseReproduction": {
+            "required": [
+                "status",
+                "trials",
+                "passed",
+                "failed",
+                "errored"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "pending",
+                        "running",
+                        "reproduced",
+                        "not_reproduced",
+                        "inconclusive",
+                        "failed"
+                    ]
+                },
+                "trials": {
+                    "title": "Trials",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "passed": {
+                    "title": "Passed",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "failed": {
+                    "title": "Failed",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "errored": {
+                    "title": "Errored",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "completed_at": {
+                    "title": "Completed at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
         },
         "EvidenceDraftCheck": {
             "required": [
@@ -216115,6 +216604,26 @@
                     "title": "Source ref",
                     "type": "string"
                 },
+                "source_unit": {
+                    "title": "Source unit",
+                    "type": "string"
+                },
+                "source_issue": {
+                    "$ref": "#/definitions/EvidenceSourceIssue"
+                },
+                "source_run_id": {
+                    "title": "Source run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "source_scenario_key": {
+                    "title": "Source scenario key",
+                    "type": "string"
+                },
+                "reproduction": {
+                    "$ref": "#/definitions/CaseReproduction"
+                },
                 "reason_code": {
                     "title": "Reason code",
                     "type": "string",
@@ -216201,6 +216710,49 @@
                         ]
                     },
                     "default": {}
+                }
+            }
+        },
+        "EvidenceReproduceProgress": {
+            "required": [
+                "total",
+                "done",
+                "reproduced",
+                "not_reproduced",
+                "inconclusive",
+                "failed"
+            ],
+            "type": "object",
+            "properties": {
+                "total": {
+                    "title": "Total",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "done": {
+                    "title": "Done",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "reproduced": {
+                    "title": "Reproduced",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "not_reproduced": {
+                    "title": "Not reproduced",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "inconclusive": {
+                    "title": "Inconclusive",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "failed": {
+                    "title": "Failed",
+                    "type": "integer",
+                    "minimum": 0
                 }
             }
         },
@@ -216362,7 +216914,6 @@
             "x-nullable": true
         },
         "EvidenceSourceRef": {
-            "description": "Its own source, then the sources merged into it.",
             "required": [
                 "case_id",
                 "source_id",
@@ -216419,6 +216970,26 @@
                     "description": "What a person knows the source by: a transcript's own id or its name. Blank for Observe and dataset sources, whose source_id is their real id.",
                     "type": "string"
                 },
+                "source_unit": {
+                    "title": "Source unit",
+                    "type": "string"
+                },
+                "source_issue": {
+                    "$ref": "#/definitions/EvidenceSourceIssue"
+                },
+                "source_run_id": {
+                    "title": "Source run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "source_scenario_key": {
+                    "title": "Source scenario key",
+                    "type": "string"
+                },
+                "reproduction": {
+                    "$ref": "#/definitions/CaseReproduction"
+                },
                 "name": {
                     "title": "Name",
                     "description": "A transcript's name, or a dataset row's dataset; blank for an Observe source.",
@@ -216457,7 +217028,6 @@
                 },
                 "reason": {
                     "title": "Reason",
-                    "description": "A rejected case's reason, as the person gave it.",
                     "type": "string"
                 },
                 "scenario_name": {
@@ -216476,7 +217046,6 @@
                 },
                 "variant": {
                     "title": "Variant",
-                    "description": "0 for the source; 1 and 2 for generated variants.",
                     "type": "integer",
                     "minimum": 0
                 },
@@ -216493,7 +217062,6 @@
                     "x-nullable": true
                 },
                 "sources": {
-                    "description": "Its own source, then the sources merged into it.",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/EvidenceSourceRef"
@@ -216537,7 +217105,9 @@
                         "call",
                         "trace",
                         "transcript",
-                        "dataset"
+                        "dataset",
+                        "error_feed",
+                        "failing_case"
                     ]
                 },
                 "source_name": {
@@ -216576,6 +217146,20 @@
                     "title": "Drafting",
                     "description": "True while a batch drafts or more wait for theirs.",
                     "type": "boolean"
+                },
+                "reproducing": {
+                    "title": "Reproducing",
+                    "type": "boolean",
+                    "default": false
+                },
+                "reproduce_trials": {
+                    "title": "Reproduce trials",
+                    "type": "integer",
+                    "default": 0,
+                    "minimum": 0
+                },
+                "reproduce_progress": {
+                    "$ref": "#/definitions/EvidenceReproduceProgress"
                 },
                 "goal": {
                     "title": "Goal",
@@ -216763,6 +217347,601 @@
                     "type": "string",
                     "maxLength": 4000,
                     "x-nullable": true
+                }
+            }
+        },
+        "EvidenceCaseIds": {
+            "required": [
+                "case_ids"
+            ],
+            "type": "object",
+            "properties": {
+                "case_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 6000,
+                    "minItems": 1
+                }
+            }
+        },
+        "ErrorFeedProjectRef": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
+        "ErrorFeedIssueItem": {
+            "required": [
+                "id",
+                "cluster_id",
+                "project_id",
+                "title",
+                "description",
+                "severity",
+                "status",
+                "error_count",
+                "unique_traces",
+                "sessions",
+                "first_seen",
+                "last_seen",
+                "modality",
+                "situations_count",
+                "added_count",
+                "drafted_count",
+                "reproduced_count"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string"
+                },
+                "cluster_id": {
+                    "title": "Cluster id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string"
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "severity": {
+                    "title": "Severity",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "error_count": {
+                    "title": "Error count",
+                    "type": "integer"
+                },
+                "unique_traces": {
+                    "title": "Unique traces",
+                    "type": "integer"
+                },
+                "sessions": {
+                    "title": "Sessions",
+                    "type": "integer"
+                },
+                "first_seen": {
+                    "title": "First seen",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "last_seen": {
+                    "title": "Last seen",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "modality": {
+                    "title": "Modality",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "situations_count": {
+                    "title": "Situations count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "added_count": {
+                    "title": "Added count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "drafted_count": {
+                    "title": "Drafted count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "reproduced_count": {
+                    "title": "Reproduced count",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
+        "ErrorFeedIssuesResponse": {
+            "required": [
+                "linked",
+                "project",
+                "total",
+                "limit",
+                "offset",
+                "items"
+            ],
+            "type": "object",
+            "properties": {
+                "linked": {
+                    "title": "Linked",
+                    "type": "boolean"
+                },
+                "project": {
+                    "$ref": "#/definitions/ErrorFeedProjectRef"
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "limit": {
+                    "title": "Limit",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "offset": {
+                    "title": "Offset",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ErrorFeedIssueItem"
+                    }
+                }
+            }
+        },
+        "ErrorFeedSituation": {
+            "required": [
+                "id",
+                "source_id",
+                "unit",
+                "trace_id",
+                "summary",
+                "reason",
+                "started_at",
+                "already_added",
+                "already_drafted"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "source_id": {
+                    "title": "Source id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "unit": {
+                    "title": "Unit",
+                    "type": "string",
+                    "enum": [
+                        "session",
+                        "call",
+                        "trace"
+                    ]
+                },
+                "trace_id": {
+                    "title": "Trace id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "summary": {
+                    "title": "Summary",
+                    "type": "string"
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "started_at": {
+                    "title": "Started at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "already_added": {
+                    "title": "Already added",
+                    "type": "boolean"
+                },
+                "already_drafted": {
+                    "title": "Already drafted",
+                    "type": "boolean"
+                }
+            }
+        },
+        "ErrorFeedSituationsResponse": {
+            "required": [
+                "issue_id",
+                "cluster_id",
+                "title",
+                "description",
+                "severity",
+                "error_count",
+                "unique_traces",
+                "situations"
+            ],
+            "type": "object",
+            "properties": {
+                "issue_id": {
+                    "title": "Issue id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "cluster_id": {
+                    "title": "Cluster id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string"
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "severity": {
+                    "title": "Severity",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "error_count": {
+                    "title": "Error count",
+                    "type": "integer"
+                },
+                "unique_traces": {
+                    "title": "Unique traces",
+                    "type": "integer"
+                },
+                "situations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ErrorFeedSituation"
+                    }
+                }
+            }
+        },
+        "FailingCaseRunAgentVersion": {
+            "required": [
+                "id",
+                "version_number"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "version_number": {
+                    "title": "Version number",
+                    "type": "integer"
+                }
+            },
+            "x-nullable": true
+        },
+        "FailingCaseRun": {
+            "required": [
+                "test_execution_id",
+                "run_test_id",
+                "run_number",
+                "status",
+                "agent_version",
+                "trials",
+                "total_scenarios",
+                "outcome_passed",
+                "outcome_failed",
+                "pass_rate",
+                "started_at",
+                "completed_at"
+            ],
+            "type": "object",
+            "properties": {
+                "test_execution_id": {
+                    "title": "Test execution id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "run_test_id": {
+                    "title": "Run test id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "run_number": {
+                    "title": "Run number",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "agent_version": {
+                    "$ref": "#/definitions/FailingCaseRunAgentVersion"
+                },
+                "trials": {
+                    "title": "Trials",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "total_scenarios": {
+                    "title": "Total scenarios",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "outcome_passed": {
+                    "title": "Outcome passed",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "outcome_failed": {
+                    "title": "Outcome failed",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "pass_rate": {
+                    "title": "Pass rate",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "started_at": {
+                    "title": "Started at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "completed_at": {
+                    "title": "Completed at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            }
+        },
+        "FailingCaseCheck": {
+            "required": [
+                "name",
+                "kind",
+                "reason"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "sub_goal",
+                        "evaluation"
+                    ]
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string"
+                }
+            }
+        },
+        "FailingCaseContext": {
+            "required": [
+                "failed_checks",
+                "primary_failure_name",
+                "primary_failure_reason",
+                "quote",
+                "quote_role",
+                "quote_turn",
+                "sample_call_id"
+            ],
+            "type": "object",
+            "properties": {
+                "failed_checks": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/FailingCaseCheck"
+                    }
+                },
+                "primary_failure_name": {
+                    "title": "Primary failure name",
+                    "type": "string"
+                },
+                "primary_failure_reason": {
+                    "title": "Primary failure reason",
+                    "type": "string"
+                },
+                "quote": {
+                    "title": "Quote",
+                    "type": "string"
+                },
+                "quote_role": {
+                    "title": "Quote role",
+                    "type": "string"
+                },
+                "quote_turn": {
+                    "title": "Quote turn",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "sample_call_id": {
+                    "title": "Sample call id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                }
+            }
+        },
+        "FailingCaseRow": {
+            "required": [
+                "scenario",
+                "scenario_key",
+                "runs",
+                "evaluated",
+                "passed",
+                "failed",
+                "pass_rate",
+                "verdict",
+                "call_ids",
+                "failure_context",
+                "already_added",
+                "already_drafted"
+            ],
+            "type": "object",
+            "properties": {
+                "scenario": {
+                    "title": "Scenario",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "scenario_key": {
+                    "title": "Scenario key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "runs": {
+                    "title": "Runs",
+                    "type": "integer"
+                },
+                "evaluated": {
+                    "title": "Evaluated",
+                    "type": "integer"
+                },
+                "passed": {
+                    "title": "Passed",
+                    "type": "integer"
+                },
+                "failed": {
+                    "title": "Failed",
+                    "type": "integer"
+                },
+                "pass_rate": {
+                    "title": "Pass rate",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "verdict": {
+                    "title": "Verdict",
+                    "type": "string",
+                    "enum": [
+                        "passed",
+                        "failed",
+                        "flaky",
+                        "not_evaluated"
+                    ]
+                },
+                "call_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "failure_context": {
+                    "$ref": "#/definitions/FailingCaseContext"
+                },
+                "already_added": {
+                    "title": "Already added",
+                    "type": "boolean"
+                },
+                "already_drafted": {
+                    "title": "Already drafted",
+                    "type": "boolean"
+                }
+            }
+        },
+        "FailingCasesResponse": {
+            "required": [
+                "runs",
+                "selected_run_id",
+                "cases"
+            ],
+            "type": "object",
+            "properties": {
+                "runs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/FailingCaseRun"
+                    }
+                },
+                "selected_run_id": {
+                    "title": "Selected run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "cases": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/FailingCaseRow"
+                    }
+                }
+            }
+        },
+        "ImportedSourcesResponse": {
+            "required": [
+                "statuses"
+            ],
+            "type": "object",
+            "properties": {
+                "statuses": {
+                    "title": "Statuses",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "enum": [
+                            "added",
+                            "drafted"
+                        ]
+                    }
                 }
             }
         },
@@ -220518,6 +221697,69 @@
             },
             "additionalProperties": false
         },
+        "HarnessScenarioEvidenceOrigin": {
+            "required": [
+                "source_kind",
+                "import_id",
+                "source_ids"
+            ],
+            "type": "object",
+            "properties": {
+                "source_kind": {
+                    "title": "Source kind",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "import_id": {
+                    "title": "Import id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "issue_cluster_id": {
+                    "title": "Issue cluster id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "issue_project_id": {
+                    "title": "Issue project id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "issue_title": {
+                    "title": "Issue title",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "run_number": {
+                    "title": "Run number",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "parent_scenario_key": {
+                    "title": "Parent scenario key",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "source_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            },
+            "x-nullable": true
+        },
         "HarnessSuiteMember": {
             "required": [
                 "scenario_key",
@@ -220557,6 +221799,9 @@
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
+                },
+                "evidence_origin": {
+                    "$ref": "#/definitions/HarnessScenarioEvidenceOrigin"
                 }
             }
         },
@@ -222427,6 +223672,9 @@
                     "items": {
                         "$ref": "#/definitions/HarnessScenarioSourceCitation"
                     }
+                },
+                "evidence_origin": {
+                    "$ref": "#/definitions/HarnessScenarioEvidenceOrigin"
                 },
                 "id": {
                     "title": "Id",
@@ -238371,6 +239619,80 @@
                 }
             }
         },
+        "ReliabilityFailureCheck": {
+            "required": [
+                "name",
+                "kind",
+                "reason"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "sub_goal",
+                        "evaluation"
+                    ]
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string"
+                }
+            }
+        },
+        "ReliabilityFailureContext": {
+            "required": [
+                "failed_checks",
+                "primary_failure_name",
+                "primary_failure_reason",
+                "quote",
+                "quote_role",
+                "quote_turn",
+                "sample_call_id"
+            ],
+            "type": "object",
+            "properties": {
+                "failed_checks": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ReliabilityFailureCheck"
+                    }
+                },
+                "primary_failure_name": {
+                    "title": "Primary failure name",
+                    "type": "string"
+                },
+                "primary_failure_reason": {
+                    "title": "Primary failure reason",
+                    "type": "string"
+                },
+                "quote": {
+                    "title": "Quote",
+                    "type": "string"
+                },
+                "quote_role": {
+                    "title": "Quote role",
+                    "type": "string"
+                },
+                "quote_turn": {
+                    "title": "Quote turn",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "sample_call_id": {
+                    "title": "Sample call id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                }
+            }
+        },
         "ReliabilityRow": {
             "required": [
                 "queued",
@@ -238464,6 +239786,17 @@
                     "items": {
                         "$ref": "#/definitions/SimulateRunV3Trial"
                     }
+                },
+                "failure_context": {
+                    "$ref": "#/definitions/ReliabilityFailureContext"
+                },
+                "already_added": {
+                    "title": "Already added",
+                    "type": "boolean"
+                },
+                "already_drafted": {
+                    "title": "Already drafted",
+                    "type": "boolean"
                 }
             }
         },

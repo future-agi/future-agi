@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { Box, Stack, Tooltip, Typography } from "@mui/material";
+import { Box, Link, Stack, Tooltip, Typography } from "@mui/material";
 
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import Iconify from "src/components/iconify";
@@ -142,8 +142,50 @@ UnsavedMark.propTypes = {
   row: PropTypes.shape({ id: PropTypes.string, draftChange: PropTypes.string }),
 };
 
-export function SourceChip({ label }) {
+export function SourceChip({ label, href = null, evidence = false }) {
   if (!label) return null;
+  if (evidence) {
+    const chipSx = {
+      display: "inline-flex",
+      alignItems: "center",
+      gap: 0.375,
+      px: 0.75,
+      py: 0.125,
+      borderRadius: "4px",
+      border: "1px solid",
+      borderColor: "divider",
+      bgcolor: "action.hover",
+      typography: "s3",
+      color: "text.secondary",
+      flexShrink: 0,
+      whiteSpace: "nowrap",
+    };
+    if (href) {
+      return (
+        <Link
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          underline="none"
+          onClick={(event) => event.stopPropagation()}
+          sx={{
+            ...chipSx,
+            "&:hover": {
+              borderColor: "text.secondary",
+              color: "text.primary",
+            },
+          }}
+        >
+          {`${label} ↗`}
+        </Link>
+      );
+    }
+    return (
+      <Typography component="span" noWrap sx={chipSx}>
+        {label}
+      </Typography>
+    );
+  }
   return (
     <Typography
       component="span"
@@ -154,7 +196,11 @@ export function SourceChip({ label }) {
     </Typography>
   );
 }
-SourceChip.propTypes = { label: PropTypes.string };
+SourceChip.propTypes = {
+  label: PropTypes.string,
+  href: PropTypes.string,
+  evidence: PropTypes.bool,
+};
 
 // Attach a tooltip to a truncated line so hovering reveals the full value. Kept
 // thin — the tooltip lives at the row level, not per-Typography, so the same
@@ -166,7 +212,14 @@ export function TruncTooltip({ title, children }) {
       arrow
       enterDelay={300}
       title={
-        <Box sx={{ typography: "s3", whiteSpace: "pre-wrap", wordBreak: "break-word", maxWidth: 460 }}>
+        <Box
+          sx={{
+            typography: "s3",
+            whiteSpace: "pre-wrap",
+            wordBreak: "break-word",
+            maxWidth: 460,
+          }}
+        >
           {title}
         </Box>
       }
