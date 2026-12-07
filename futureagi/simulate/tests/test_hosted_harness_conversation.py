@@ -1807,7 +1807,11 @@ def test_recovery_fails_a_build_that_stopped_reaching_the_platform(
     # Restarts keep giving it fresh STARTING leases; the guest's own contact is what counts.
     HostedHarnessConversationLease.no_workspace_objects.filter(
         id=capability.lease.id
-    ).update(state="starting", heartbeat_at=now - timedelta(minutes=20), expires_at=now + lease_left)
+    ).update(
+        state="starting",
+        heartbeat_at=now - timedelta(minutes=20),
+        expires_at=now + lease_left,
+    )
     HostedHarnessConversation.no_workspace_objects.filter(id=conversation.id).update(
         last_activity_at=now - quiet, updated_at=now - timedelta(minutes=5)
     )

@@ -1464,7 +1464,10 @@ _LIVEKIT_GOOGLE_AGENT = (
     ("llm", "adc"),
     [
         ('model="gemini-2.0-flash", api_key=GEMINI_API_KEY', []),
-        ('model="gemini-2.0-flash", vertexai=True', ["GOOGLE_APPLICATION_CREDENTIALS_JSON"]),
+        (
+            'model="gemini-2.0-flash", vertexai=True',
+            ["GOOGLE_APPLICATION_CREDENTIALS_JSON"],
+        ),
     ],
 )
 def test_livekit_preflight_reads_vertex_from_code_not_comments(llm, adc):

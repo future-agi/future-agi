@@ -3186,7 +3186,9 @@ CONVERSATION_LEASE_LOST = "conversation_lease_lost"
 _BUILD_LOST_CODES = frozenset({PLATFORM_UNREACHABLE, CONVERSATION_LEASE_LOST})
 
 
-def fail_lost_build(attempt: HostedHarnessAttempt, *, lease_expired: bool, quiet_seconds: int) -> None:
+def fail_lost_build(
+    attempt: HostedHarnessAttempt, *, lease_expired: bool, quiet_seconds: int
+) -> None:
     """Fail a build whose harness has not reached the platform for ``quiet_seconds``. Its lease
     ran out (nothing renewed it), or the sandbox could no longer call back while the lease held."""
     minutes = max(1, quiet_seconds // 60)

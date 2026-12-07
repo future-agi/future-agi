@@ -473,7 +473,9 @@ def _fail_out_of_touch_build(conversation, lease, now) -> bool:
             quiet_seconds=int((now - contact).total_seconds()),
         )
     logger.warning(
-        "build lost the platform conversation=%s attempt=%s", conversation.id, attempt.id
+        "build lost the platform conversation=%s attempt=%s",
+        conversation.id,
+        attempt.id,
     )
     return True
 
