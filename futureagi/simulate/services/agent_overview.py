@@ -27,6 +27,7 @@ from simulate.models import (
     AgentVersion,
     AgentVersionSetup,
     HarnessAgentVersionRuntime,
+    HarnessSuiteMember,
     HostedHarnessJob,
 )
 from simulate.selectors.agent_environments import (
@@ -202,6 +203,48 @@ def environment_refs(
     return refs
 
 
+def agent_must_pass_summary(
+    agent: AgentDefinition, *, workspace: Any
+) -> dict[str, Any]:
+    """Total must-pass scenarios across ``agent``'s visible environments."""
+    environments = list(
+        listed_environment_jobs()
+        .filter(in_scope(workspace))
+        .filter(owned_by(agent.id))
+        .only("id", "name", "payload", "suite_version_id")
+        .order_by("created_at", "id")
+    )
+    if not environments:
+        return {"total": 0, "environments": []}
+    suite_ids = [
+        env.suite_version_id for env in environments if env.suite_version_id is not None
+    ]
+    counts_by_suite: dict[Any, int] = {}
+    if suite_ids:
+        counts_by_suite = dict(
+            HarnessSuiteMember.no_workspace_objects.filter(
+                suite_version_id__in=suite_ids,
+                content__must_pass=True,
+            )
+            .order_by()
+            .values("suite_version_id")
+            .annotate(total=Count("id"))
+            .values_list("suite_version_id", "total")
+        )
+    env_rows = [
+        {
+            "id": str(env.id),
+            "name": environment_name(env),
+            "count": int(counts_by_suite.get(env.suite_version_id, 0)),
+        }
+        for env in environments
+    ]
+    return {
+        "total": sum(row["count"] for row in env_rows),
+        "environments": env_rows,
+    }
+
+
 def observability_on(agent: AgentDefinition) -> bool:
     row = agent.observability_provider
     return bool(row and row.enabled and not row.deleted and not row.project.deleted)
@@ -257,9 +300,10 @@ def testing_environment_counts(agent_ids: list[UUID]) -> dict[UUID, int]:
 
 
 def version_list_context(versions: list[AgentVersion]) -> dict[str, Any]:
-    """What the versions list needs beside each row: its side row and how many
-    environments have it as their default."""
+    """What the versions list needs beside each row: its side row, how many
+    environments have it as their default, and its attached library skills."""
     from simulate.models import HarnessAgentVersionRuntime
+    from simulate.services.agent_skills import resolve_version_skills
 
     ids = [version.id for version in versions]
     runtimes = {
@@ -281,6 +325,7 @@ def version_list_context(versions: list[AgentVersion]) -> dict[str, Any]:
     return {
         "runtimes": runtimes,
         "environments_count": {row["agent_version_id"]: row["total"] for row in counts},
+        "library_skills": resolve_version_skills(versions),
     }
 
 

@@ -69,6 +69,7 @@ import {
   getPickerOptionValue,
   getPickerValueIdentity,
   normalizePickerValues,
+  readsRemoteFilterValues,
   usesFreeTextValue,
 } from "./filterValuePickerUtils";
 import { ID_ONLY_FIELDS } from "./idFields";
@@ -3383,6 +3384,7 @@ function ValuePicker({
           : undefined
         : undefined,
     enabled:
+      readsRemoteFilterValues(source) &&
       !hasStaticChoices &&
       !isSkillField &&
       !isSessionFreeTextField &&
@@ -5236,7 +5238,8 @@ const TraceFilterPanel = ({
     source: queryValueSource,
   });
   const shouldFetchQueryValues = Boolean(
-    open &&
+    readsRemoteFilterValues(source) &&
+      open &&
       activeTab === "query" &&
       activeQueryField &&
       !isQuerySessionFreeTextField &&
