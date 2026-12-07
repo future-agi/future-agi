@@ -1999,3 +1999,37 @@ def test_refuses_out_of_range_integer_order_before_writes(
     assert _live_links_state(parent) == links_before
     assert _parent_state(parent) == parent_before
     assert _versions_state(parent) == versions_before
+
+
+@pytest.mark.parametrize("action", ["set_default", "restore"])
+@pytest.mark.parametrize("bad_weight", [10**400, -(10**400)])
+def test_refuses_overflowing_integer_weight_before_writes(
+    organization, workspace, user, action, bad_weight
+):
+    data = _make_composite_with_two_versions(organization, workspace, user)
+    parent, v1 = data["parent"], data["v1"]
+    snapshot = dict(v1.config_snapshot)
+    snapshot["children"] = [
+        {**snapshot["children"][0], "weight": bad_weight},
+        dict(snapshot["children"][1]),
+    ]
+    v1.config_snapshot = snapshot
+    v1.save(update_fields=["config_snapshot"])
+
+    links_before = _live_links_state(parent)
+    parent_before = _parent_state(parent)
+    versions_before = _versions_state(parent)
+
+    with pytest.raises(CompositeVersionNotRestorable):
+        _call_action(
+            action,
+            parent,
+            v1,
+            organization=organization,
+            scope=Q(workspace=workspace),
+            user=user,
+        )
+
+    assert _live_links_state(parent) == links_before
+    assert _parent_state(parent) == parent_before
+    assert _versions_state(parent) == versions_before
