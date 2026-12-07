@@ -141,8 +141,11 @@ func TestSeenInstanceStopFallbackAndOption(t *testing.T) {
 // seen_redis_stop_percent: 0 uses the default 90%, 1..99 is accepted from
 // YAML or env and reaches the store as a fraction, anything else is rejected.
 func TestConfigSeenRedisStopPercent(t *testing.T) {
-	if got := NewSeenStoreFor(Config{}, nil).stopFrac; got != SeenDefaultRedisStopFraction || got != float64(DefaultSeenRedisStopPercent)/100 {
-		t.Fatalf("default stop fraction %v", got)
+	if got := NewSeenStoreFor(Config{}, nil).stopFrac; got != SeenDefaultRedisStopFraction {
+		t.Fatalf("default stop fraction %v, want %v", got, SeenDefaultRedisStopFraction)
+	}
+	if want := float64(DefaultSeenRedisStopPercent) / 100; SeenDefaultRedisStopFraction != want {
+		t.Fatalf("SeenDefaultRedisStopFraction %v, want DefaultSeenRedisStopPercent/100 = %v", SeenDefaultRedisStopFraction, want)
 	}
 	for _, ok := range []int{0, 1, 50, MaxSeenRedisStopPercent} {
 		if err := (Config{SeenRedisStopPercent: ok}).Validate(); err != nil {
