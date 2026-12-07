@@ -182,6 +182,10 @@ POLICY_FILE = ".github/pr-autopilot.yml"
 # A path with a code owner needs that owner's review, which the bot's
 # approval never gives: the pull request goes alone.
 CODEOWNERS_FILE = ".github/CODEOWNERS"
+# Files only release-please writes: pr-title-lint.yml's guard fails any pull
+# request that edits one (test_devflow_train.py pins the two lists equal).
+# The guard is not required, so the train holds such a pull request itself.
+RELEASE_PLEASE_FILES = ("CHANGELOG.md",)
 # Failures a retry can fix, shared with registry-retry.sh. Every failed job
 # of a red rollup must match one, or the rollup splits. Without the file on
 # dev, nothing counts as infra.
@@ -796,6 +800,12 @@ def exclusion(
         return CHECKS_NOT_GREEN + ", ".join(f"{k}={v}" for k, v in sorted(bad.items()))
     if m["solo_sha"] == m["head_sha"]:
         return "sent to the queue alone on this head; a person takes it from here"
+    owned_by_release = next((f for f in m["files"] if f in RELEASE_PLEASE_FILES), None)
+    if owned_by_release:
+        return (
+            f"edits {owned_by_release}, which release-please owns: drop the edit"
+            f" (git checkout origin/dev -- {owned_by_release})"
+        )
     if m["fork"]:
         return Alone("fork: goes alone")
     if m["title"].startswith('Revert "'):

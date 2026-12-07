@@ -910,6 +910,38 @@ class ChecksOverGraphQL(unittest.TestCase):
             self.assertGreater(query.count(f"${name}"), 1, f"${name} is unused")
 
 
+class ReleasePleaseFiles(unittest.TestCase):
+    REASON = "edits CHANGELOG.md, which release-please owns: drop the edit (git checkout origin/dev -- CHANGELOG.md)"
+
+    def test_the_train_holds_what_the_title_lint_guard_fails(self):
+        guard = (SCRIPTS.parent / "workflows" / "pr-title-lint.yml").read_text()
+        step = guard.split("- name: CHANGELOG.md changes only through release-please", 1)[1].split("- uses:", 1)[0]
+        self.assertEqual(set(re.findall(r'filename == "([^"]+)"', step)), set(train.RELEASE_PLEASE_FILES))
+
+    def test_a_changelog_edit_is_held_never_batched_or_sent_alone(self):
+        for files, renamed in ((("futureagi/x.py", "CHANGELOG.md"), ()), (("docs/CHANGES.md",), ("CHANGELOG.md",))):
+            with self.subTest(files=files):
+                edits = pr_node(1, files=files, _previous_paths=list(renamed))
+                # A code-owned or high-risk path would send it alone: still held.
+                alone = pr_node(2, files=("CHANGELOG.md", ".github/workflows/x.yml"))
+                out = train.plan(data([edits, alone, pr_node(3), pr_node(4)]), REQUIRED, cfg())
+                self.assertEqual(out["excluded"][1], self.REASON)
+                self.assertEqual(out["excluded"][2], self.REASON)
+                self.assertNotIsInstance(out["excluded"][1], train.Alone)
+                self.assertEqual(sorted(pr for b in out["batches"] for pr in b), [3, 4])
+                self.assertEqual(out["solo"], [])
+
+    def test_a_nested_changelog_is_not_release_pleases(self):
+        out = train.plan(data([pr_node(1, files=("frontend/CHANGELOG.md",))]), REQUIRED, cfg())
+        self.assertEqual(out["batches"], [[1]])
+
+    def test_a_member_that_adds_the_edit_leaves_its_rollup(self):
+        member = pr_node(1, files=("CHANGELOG.md",))
+        out = train.plan(data([member], [rollup_node(70, [(1, sha(1))])]), REQUIRED, cfg())
+        self.assertEqual(out["rollup_actions"][0]["action"], "rebuild")
+        self.assertEqual(out["rollup_actions"][0]["drop"], [1])
+
+
 class Intake(unittest.TestCase):
     """Item 13: no label; an approval that counts, on the head, admits."""
 
