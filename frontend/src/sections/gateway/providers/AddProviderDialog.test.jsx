@@ -245,10 +245,11 @@ describe("AddProviderDialog validation", () => {
     expect(updateMutate.mock.calls[0][0].config.max_concurrent).toBe(-5);
   });
 
-  // update-provider replaces the saved config whole, so a weight set through
-  // the API is kept only if Save sends it back.
+  // update-provider replaces the saved config whole. An edit asks the server
+  // to keep the weight the provider stores when the save lands: a weight in
+  // the config the dialog opened with may be stale.
   it.each([2.5, 0, "2.5"])(
-    "sends the stored weight %s back unchanged on an edit",
+    "asks to keep the stored weight on an edit, never sending %s",
     async (weight) => {
       renderEditDialog({ default_timeout: 30, models: ["gpt-4o"], weight });
 
@@ -259,17 +260,21 @@ describe("AddProviderDialog validation", () => {
       );
 
       expect(updateMutate).toHaveBeenCalledTimes(1);
-      expect(updateMutate.mock.calls[0][0].config.weight).toBe(weight);
+      const { config } = updateMutate.mock.calls[0][0];
+      expect(config.keep_weight).toBe(true);
+      expect(config).not.toHaveProperty("weight");
     },
   );
 
-  it("sends no weight on an edit of a provider that stores none", async () => {
+  it("asks to keep the weight on an edit of a provider read without one", async () => {
     renderEditDialog({ default_timeout: 30, models: ["gpt-4o"] });
 
     await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
 
     expect(updateMutate).toHaveBeenCalledTimes(1);
-    expect(updateMutate.mock.calls[0][0].config).not.toHaveProperty("weight");
+    const { config } = updateMutate.mock.calls[0][0];
+    expect(config.keep_weight).toBe(true);
+    expect(config).not.toHaveProperty("weight");
   });
 
   it("sends no weight for a new provider", async () => {
@@ -290,6 +295,9 @@ describe("AddProviderDialog validation", () => {
 
     expect(updateMutate).toHaveBeenCalledTimes(1);
     expect(updateMutate.mock.calls[0][0].config).not.toHaveProperty("weight");
+    expect(updateMutate.mock.calls[0][0].config).not.toHaveProperty(
+      "keep_weight",
+    );
   });
 
   const saveEditedProvider = async () => {
@@ -1689,6 +1697,7 @@ describe("AddProviderDialog System One presets", () => {
       base_url: "https://api.typesafe.ai",
       api_format: "systemone",
       models: ["jev-1.13.0", "jev-latest"],
+      keep_weight: true,
     });
   });
 
@@ -1751,6 +1760,7 @@ describe("AddProviderDialog System One presets", () => {
       api_format: "systemone",
       api_path_prefix: "/api",
       models: ["strands-decider"],
+      keep_weight: true,
     });
   });
 

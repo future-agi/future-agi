@@ -82,7 +82,6 @@ from agentcc.serializers.provider_credential import (
     saved_credentials,
     sends_new_aws_key_id,
     stated_api_path_prefix,
-    stated_weight,
     unencodable_text_error,
     validated_service_account_json,
 )
@@ -618,11 +617,6 @@ class AgentccGatewayViewSet(ViewSet):
                     "max_concurrent": p["max_concurrent"],
                     "conn_pool_size": p["conn_pool_size"],
                 }
-                # Given only when one is stored, so the dialog can send it
-                # back on save; it shows no weight field of its own.
-                weight = stated_weight(p.get("extra_config"))
-                if weight is not None:
-                    providers_map[p["provider_name"]]["weight"] = weight
 
             gateway_status = "unreachable"
             try:
@@ -906,6 +900,15 @@ class AgentccGatewayViewSet(ViewSet):
             if len(set(activation)) > 1:
                 return self._gm.bad_request("is_active and enabled must agree.")
             sent_active = activation[0] if activation else None
+            # The edit dialog shows no weight. It sends keep_weight instead,
+            # and the weight is taken from the provider row as it stands when
+            # the save is made (below), not from a read that may be stale. A
+            # save without keep_weight sets the weight it sends, or none.
+            keep_weight = provider_config.pop("keep_weight", False)
+            if not isinstance(keep_weight, bool):
+                return self._gm.bad_request("keep_weight must be true or false.")
+            if keep_weight and "weight" in provider_config:
+                return self._gm.bad_request("Send a weight or keep_weight, not both.")
 
             defaults = {
                 "base_url": provider_config.get("base_url", ""),
@@ -976,6 +979,15 @@ class AgentccGatewayViewSet(ViewSet):
                         )
                     except ValueError as e:
                         return self._gm.bad_request(str(e))
+                # keep_weight: the weight this locked row stores, as stored,
+                # so one set or removed since the dialog opened stays as that
+                # writer left it. One the push cannot read is kept too: the
+                # row check below then refuses the save, so an unrelated edit
+                # cannot put a provider the push leaves out back into routing.
+                if keep_weight and cred is not None:
+                    stored = cred.extra_config
+                    if isinstance(stored, dict) and "weight" in stored:
+                        defaults["extra_config"]["weight"] = stored["weight"]
 
                 # A saved key only goes where it was saved for. Moving the
                 # provider to another base URL, API path prefix or API format
