@@ -106,6 +106,7 @@ from simulate.services.provider_profile import (
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import CURRENT
 from simulate.services.voice_binding_writer import edit_binding, lock_request_agent
+from simulate.utils.safe_errors import AgentOperation, unexpected_error_response
 from tfc.ee_stub import _ee_stub
 
 try:
@@ -450,9 +451,7 @@ class AgentDefinitionView(APIView):
         except NotFound:
             raise
         except Exception as e:
-            return self._gm.internal_server_error_response(
-                f"Failed to retrieve agent definitions: {str(e)}"
-            )
+            return unexpected_error_response(AgentOperation.LIST_AGENTS, e)
 
     @viewer_denied("delete agents")
     @validated_request(
@@ -886,9 +885,7 @@ class AgentDefinitionDetailView(APIView):
         except AgentDefinition.DoesNotExist:
             return self._gm.not_found("Agent definition not found")
         except Exception as e:
-            return self._gm.internal_server_error_response(
-                f"Failed to retrieve agent definition: {str(e)}"
-            )
+            return unexpected_error_response(AgentOperation.GET_AGENT, e)
 
 
 class AgentRunsView(APIView):

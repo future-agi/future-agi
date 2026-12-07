@@ -29,9 +29,9 @@ class AgentVersionCreateRequestSerializer(serializers.Serializer):
     agent_type = serializers.ChoiceField(
         choices=AgentTypeChoices.choices, required=False
     )
-    description = serializers.CharField(
-        required=False, allow_blank=True, allow_null=True
-    )
+    # The agent's description column is required, so null is refused here; send
+    # an empty string or omit the field instead.
+    description = serializers.CharField(required=False, allow_blank=True)
     provider = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     api_key = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     assistant_id = serializers.CharField(
