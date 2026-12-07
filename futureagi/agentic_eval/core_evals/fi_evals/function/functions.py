@@ -3728,9 +3728,53 @@ def calculate_log_loss(output, expected, **kwargs):
     return {"result": score, "reason": f"Log Loss={loss:.4f}, score={score:.4f}"}
 
 
-def calculate_mean_average_precision(reference, hypothesis, **kwargs):
+def _ap_at_k(ground_truth, retrieved, k):
+    """AP@k crediting each relevant item once, over min(k, distinct relevant)."""
+    gt_set = {str(x) for x in ground_truth}
+    top = list(retrieved)[:k]
+    hits = 0
+    sum_prec = 0.0
+    seen = set()
+    for rank, item in enumerate(top, 1):
+        key = str(item)
+        if key in gt_set and key not in seen:
+            seen.add(key)
+            hits += 1
+            sum_prec += hits / rank
+    ap = sum_prec / min(k, len(gt_set)) if gt_set else 0.0
+    return ap, hits, len(top)
+
+
+def _map_at_k(ground_truth, retrieved, k):
+    """MAP@k for one ranked list, or per query for equal-length lists of lists."""
+
+    def nested(items):
+        return len(items) > 0 and all(isinstance(i, list | tuple | set) for i in items)
+
+    if nested(ground_truth) and nested(retrieved):
+        if len(ground_truth) != len(retrieved):
+            raise ValueError("MAP requires equal number of queries")
+        pairs = zip(ground_truth, retrieved, strict=True)
+        aps = [_ap_at_k(gt, ret, k)[0] for gt, ret in pairs]
+        score = sum(aps) / len(aps)
+        reason = f"MAP@{k}: {score:.4f} across {len(aps)} queries"
+        return {"result": score, "reason": reason}
+    if not ground_truth:
+        return {"result": 0.0, "reason": "Empty ground truth"}
+    ap, hits, top_n = _ap_at_k(ground_truth, retrieved, k)
+    reason = (
+        f"MAP@{k}: {ap:.4f} ({hits} relevant in top {top_n} of "
+        f"{len(retrieved)} retrieved)"
+    )
+    return {"result": ap, "reason": reason}
+
+
+def calculate_mean_average_precision(reference, hypothesis, k=None, **kwargs):
     """Compute Mean Average Precision for retrieval."""
     reference, hypothesis = _parse_reference_and_hypothesis(reference, hypothesis)
+    cutoff = _parse_k(k, None)
+    if cutoff is not None:
+        return _map_at_k(reference, hypothesis, cutoff)
     ground_truth, retrieved = reference, hypothesis
     is_nested_ref = len(ground_truth) > 0 and all(isinstance(i, (list, tuple, set)) for i in ground_truth)
     is_nested_hyp = len(retrieved) > 0 and all(isinstance(i, (list, tuple, set)) for i in retrieved)
@@ -3836,6 +3880,39 @@ def calculate_word_info_preserved(reference, hypothesis, **kwargs):
     return {"result": wip, "reason": f"WIP: {wip:.4f}"}
 
 
+def _context_noise(retrieved, kwargs):
+    """Opt-in 1 - lexical noise sensitivity; None when noise_score is unset/False."""
+    from collections import Counter
+
+    flag = kwargs.get("noise_score")
+    if flag is not None and not isinstance(flag, bool):
+        raise ValueError("noise_score must be a boolean")
+    if not flag:
+        return None
+    for name in ("response", "reference_answer"):
+        if kwargs.get(name) is None:
+            raise ValueError(f"noise_score=True needs the '{name}' input")
+
+    def tokens(value):
+        items = value if isinstance(value, list) else [value]
+        text = "\n".join(str(x) for x in items).lower()
+        return Counter(re.findall(r"\b\w+\b", text))
+
+    out = tokens(kwargs["response"])
+    ctx = tokens(retrieved)
+    exp = tokens(kwargs["reference_answer"])
+    noise = sum(min(n, ctx[t]) for t, n in out.items() if t in ctx and t not in exp)
+    total = sum(out.values())
+    sensitivity = noise / total if total else 0.0
+    score = 1.0 - sensitivity
+    reason = (
+        f"Noise score: {score:.4f} (sensitivity={sensitivity:.4f}; "
+        f"{noise}/{total} response tokens appear in retrieved contexts but not "
+        "in reference_answer; lexical, not causal)"
+    )
+    return {"result": score, "reason": reason}
+
+
 def non_llm_context_precision(output, expected, **kwargs):
     """Non-LLM context precision: what fraction of retrieved contexts match reference contexts."""
     def _parse(val):
@@ -3849,6 +3926,9 @@ def non_llm_context_precision(output, expected, **kwargs):
         return [str(val)]
     retrieved = _parse(output)
     reference = _parse(expected)
+    noise = _context_noise(retrieved, kwargs)
+    if noise is not None:
+        return noise
     if not retrieved:
         return {"result": 0.0, "reason": "No retrieved contexts"}
     ref_set = set(str(r).lower().strip() for r in reference)

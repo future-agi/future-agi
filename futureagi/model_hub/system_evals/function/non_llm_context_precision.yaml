@@ -9,11 +9,17 @@ permissions: {allow_edit: false, allow_copy: true}
 output_type_normalized: percentage
 pass_threshold: 0.5
 config:
-  required_keys: [output, expected]
+  required_keys: [output, expected, response, reference_answer]
+  optional_keys: [response, reference_answer]
   output: score
   eval_type_id: CustomCodeEval
   config: {}
-  config_params_desc: {output: "Retrieved contexts (JSON array)", expected: "Reference contexts (JSON array)"}
+  function_params_schema:
+    noise_score:
+      type: boolean
+      default: null
+      nullable: true
+  config_params_desc: {output: "Retrieved contexts (JSON array)", expected: "Reference contexts (JSON array)", response: "Generated answer. Used only when noise_score is on.", reference_answer: "Expected answer. Used only when noise_score is on.", noise_score: "When on, scores 1 - sensitivity instead of context precision. Sensitivity is the share of response tokens that appear in the retrieved contexts but not in reference_answer (lexical overlap, not causal influence). Needs response and reference_answer."}
   code: |
     def evaluate(input, output, expected, context, **kwargs):
         import json
@@ -27,6 +33,26 @@ config:
             return [str(v)]
         ret = parse_items(kwargs.get("output", output))
         ref = parse_items(kwargs.get("expected", expected))
+        flag = kwargs.get("noise_score")
+        if flag is not None and not isinstance(flag, bool): raise ValueError("noise_score must be a boolean")
+        if flag:
+            import re
+            from collections import Counter
+            for name in ("response", "reference_answer"):
+                if kwargs.get(name) is None:
+                    raise ValueError(f"noise_score=True needs the '{name}' input")
+            def tokens(value):
+                items = value if isinstance(value, list) else [value]
+                text = "\n".join(str(x) for x in items).lower()
+                return Counter(re.findall(r"\b\w+\b", text))
+            out = tokens(kwargs["response"])
+            ctx = tokens(ret)
+            exp = tokens(kwargs["reference_answer"])
+            noise = sum(min(n, ctx[t]) for t, n in out.items() if t in ctx and t not in exp)
+            total = sum(out.values())
+            sensitivity = noise / total if total else 0.0
+            score = 1.0 - sensitivity
+            return {"score": float(score), "reason": f"Noise score: {score:.4f} (sensitivity={sensitivity:.4f}; {noise}/{total} response tokens appear in retrieved contexts but not in reference_answer; lexical, not causal)"}
         if not ret: return {"score": 0.0, "reason": "No retrieved contexts"}
         ref_set = set(str(r).lower().strip() for r in ref)
         hits = sum(1 for c in ret if str(c).lower().strip() in ref_set)
