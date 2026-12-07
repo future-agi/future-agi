@@ -1125,6 +1125,7 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
         organization_subscription = OrganizationSubscription.objects.filter(
             organization=organization
         ).first()
+        plan = organization_subscription.plan if organization_subscription else None
 
         # RateLimit.*_limit is PositiveIntegerField, so unlimited can't be
         # stored — bypass for plans billing.yaml grants -1.
@@ -1151,7 +1152,7 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
         # to the next call. Paid plans use the paid eval limits; every other
         # plan keeps the limits of its legacy subscription tier.
         if (
-            organization_subscription.plan in PAID_PLANS_WITH_PAID_EVAL_LIMITS
+            plan in PAID_PLANS_WITH_PAID_EVAL_LIMITS
             and api_call_type in (*eval_calls, *EVALUATOR_CALLS)
         ):
             paid_tier = SubscriptionTier.objects.filter(
@@ -1163,7 +1164,7 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
                 # helper; the error log is the signal.
                 logger.error(
                     "paid_eval_limit_tier_missing",
-                    plan=organization_subscription.plan,
+                    plan=plan,
                     organization_id=str(organization.id),
                 )
                 return False, {}
@@ -1199,7 +1200,7 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
                 "no_rate_limit_found",
                 api_call_type=limited_type,
                 subscription_tier=subscription_tier.name,
-                plan=organization_subscription.plan,
+                plan=plan,
                 organization_id=str(organization.id),
             )
             return False, {}

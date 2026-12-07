@@ -68,9 +68,7 @@ def limits(organization):
 
 def _set_plan(organization, plan):
     # What a plan change writes: the plan only, the legacy tier is unchanged.
-    OrganizationSubscription.objects.filter(organization=organization).update(
-        plan=plan
-    )
+    OrganizationSubscription.objects.filter(organization=organization).update(plan=plan)
 
 
 def _log_calls(organization, name, count):
