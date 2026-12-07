@@ -160,11 +160,10 @@ describe("UseEvaluationComposer", () => {
     await waitFor(() => expect(onLaunched).toHaveBeenCalledWith("ask-new"));
     // The body it checked, and the check it showed, with its launch key.
     expect(launchAsk).toHaveBeenCalledTimes(1);
-    expect(launchAsk).toHaveBeenCalledWith(
-      "ex1",
-      checkAsk.mock.calls[0][1],
-      { ...CHECK, launchKey: expect.any(String) },
-    );
+    expect(launchAsk).toHaveBeenCalledWith("ex1", checkAsk.mock.calls[0][1], {
+      ...CHECK,
+      launchKey: expect.any(String),
+    });
   });
 
   it("checks again when the launch is refused because the number of answers changed", async () => {
@@ -327,7 +326,10 @@ describe("UseEvaluationComposer", () => {
     launchAsk.mockRejectedValueOnce({ message: "Network Error" });
     const user = userEvent.setup();
     const onMaybeLaunched = vi.fn();
-    const first = renderComposer({ executionId: "eval-key-1", onMaybeLaunched });
+    const first = renderComposer({
+      executionId: "eval-key-1",
+      onMaybeLaunched,
+    });
 
     await waitFor(() => expect(evaluateButton()).toBeEnabled(), SLOW);
     await user.click(evaluateButton());
@@ -423,11 +425,7 @@ describe("UseEvaluationComposer", () => {
     const user = userEvent.setup();
     renderComposer();
     await user.click(
-      await screen.findByRole(
-        "button",
-        { name: "Show missing inputs" },
-        SLOW,
-      ),
+      await screen.findByRole("button", { name: "Show missing inputs" }, SLOW),
     );
     expect(screen.getAllByText("Caller's goal").length).toBeGreaterThan(1);
     expect(screen.queryByText("Scenario")).not.toBeInTheDocument();
