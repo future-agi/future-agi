@@ -98,13 +98,22 @@ class _TrainerView(APIView):
         if isinstance(exc, (NotAuthenticated, AuthenticationFailed)):
             # Same body as every other refusal here; status and WWW-Authenticate stay DRF's.
             missing = isinstance(exc, NotAuthenticated)
-            response.data = HostedHarnessError(
-                "not_authenticated" if missing else "authentication_failed",
+            expired = (
+                not missing
+                and getattr(exc, "get_codes", lambda: None)() == "api_key_expired"
+            )
+            body = HostedHarnessError(
+                "not_authenticated"
+                if missing
+                else ("api_key_expired" if expired else "authentication_failed"),
                 "Send your trainer key in the X-Api-Key and X-Secret-Key headers."
                 if missing
                 else str(exc.detail),
                 status_code=response.status_code,
             ).as_dict()
+            if expired:
+                body["code"] = "api_key_expired"
+            response.data = body
         return response
 
 

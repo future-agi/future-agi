@@ -322,7 +322,7 @@ describe("RunTraceTable — selecting calls to re-run", () => {
       screen.getByText("6 calls selected · 2 scenarios"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("All 6 calls on this page are selected."),
+      screen.getByText("All 6 scenarios on this page are selected."),
     ).toBeInTheDocument();
   });
 
@@ -334,17 +334,17 @@ describe("RunTraceTable — selecting calls to re-run", () => {
     await user.click(pageBox());
 
     await user.click(
-      screen.getByRole("button", { name: "Select all 120 matching calls" }),
+      screen.getByRole("button", { name: "Select all 120 matching scenarios" }),
     );
     expect(
-      screen.getByText("All 120 matching calls are selected."),
+      screen.getByText("All 120 matching scenarios are selected."),
     ).toBeInTheDocument();
 
     await user.click(rowBox("refund · Trial 2"));
     expect(rowBox("refund · Trial 2")).not.toBeChecked();
     expect(
       screen.getByText(
-        "All 120 matching calls are selected except 1 you unticked.",
+        "All 120 matching scenarios are selected except 1 you unticked.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("119 calls selected")).toBeInTheDocument();
@@ -362,7 +362,7 @@ describe("RunTraceTable — selecting calls to re-run", () => {
     expect(
       screen.getByText("6 calls selected · 2 scenarios"),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/matching calls/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/matching scenarios/)).not.toBeInTheDocument();
   });
 
   it("clears the selection when the status filter changes", async () => {
@@ -448,7 +448,7 @@ describe("RunTraceTable — ticking a whole group", () => {
     await openRows(user);
     await user.click(pageBox());
     await user.click(
-      screen.getByRole("button", { name: "Select all 120 matching calls" }),
+      screen.getByRole("button", { name: "Select all 120 matching scenarios" }),
     );
     expect(groupBox("Refunds")).toBeChecked();
 
@@ -456,7 +456,7 @@ describe("RunTraceTable — ticking a whole group", () => {
 
     expect(
       screen.getByText(
-        "All 120 matching calls are selected except 6 you unticked.",
+        "All 120 matching scenarios are selected except 6 you unticked.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("114 calls selected")).toBeInTheDocument();
@@ -569,7 +569,7 @@ describe("RunTraceTable — re-running as a new simulation", () => {
     await openRows(user);
     await user.click(pageBox());
     await user.click(
-      screen.getByRole("button", { name: "Select all 120 matching calls" }),
+      screen.getByRole("button", { name: "Select all 120 matching scenarios" }),
     );
 
     await openMenu(user);
@@ -593,7 +593,7 @@ describe("RunTraceTable — re-running as a new simulation", () => {
     await openRows(user);
     await user.click(pageBox());
     await user.click(
-      screen.getByRole("button", { name: "Select all 120 matching calls" }),
+      screen.getByRole("button", { name: "Select all 120 matching scenarios" }),
     );
 
     await openMenu(user);
@@ -672,7 +672,7 @@ describe("RunTraceTable — re-running as a new simulation", () => {
       await openRows(user);
       await user.click(pageBox());
       await user.click(
-        screen.getByRole("button", { name: /Select all .* matching calls/ }),
+        screen.getByRole("button", { name: /Select all .* matching scenarios/ }),
       );
       await openMenu(user);
       await screen.findByText(`Re-run ${count.toLocaleString()} scenarios`);
@@ -729,7 +729,7 @@ describe("RunTraceTable — re-running as a new simulation", () => {
     expect(onRerunScenarios).not.toHaveBeenCalled();
   });
 
-  it("reads every matching scenario when all matching calls are selected", async () => {
+  it("reads every matching scenario when all matching scenarios are selected", async () => {
     const user = userEvent.setup();
     total = 120;
     listMatchingCalls.mockResolvedValue(
@@ -739,7 +739,7 @@ describe("RunTraceTable — re-running as a new simulation", () => {
     await openRows(user);
     await user.click(pageBox());
     await user.click(
-      screen.getByRole("button", { name: "Select all 120 matching calls" }),
+      screen.getByRole("button", { name: "Select all 120 matching scenarios" }),
     );
     await user.click(rowBox("refund · Trial 2"));
 

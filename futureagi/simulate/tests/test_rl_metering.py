@@ -193,13 +193,35 @@ def test_a_second_terminal_answer_keeps_the_first_reward_and_charges_once(
     assert len(charges) == 1
 
 
-def test_no_record_or_nothing_used_is_not_charged(
+def test_ungraded_no_record_or_nothing_used_is_not_charged(
     lock, charges, django_capture_on_commit_callbacks
 ):
     with django_capture_on_commit_callbacks(execute=True):
-        _finished(_session(lock), None)
-        _finished(_session(lock), _record(0))
+        _finished(_session(lock), None, graded=False)
+        _finished(_session(lock), _record(0), graded=False)
     assert charges == []
+
+
+def test_judge_only_or_zero_simulator_tokens_charges_once_when_graded(
+    lock, charges, django_capture_on_commit_callbacks
+):
+    """Once a judge call ran, a judge-only episode or 0 simulator tokens still charges,
+    unless it ended in a platform/E2B failure."""
+    from simulate.services.hosted_harness import PLATFORM_FAILURE_DOMAINS
+
+    domain = sorted(PLATFORM_FAILURE_DOMAINS)[0]
+    with django_capture_on_commit_callbacks(execute=True):
+        _finished(_session(lock), None, graded=True)
+        _finished(_session(lock), _record(0), graded=True)
+        _finished(
+            _session(lock),
+            _record(0, outcome="failed", failure_domain=domain),
+            graded=True,
+        )
+    assert [(e.event_type, e.amount) for e in charges] == [
+        ("text_call", 1),
+        ("text_call", 1),
+    ]
 
 
 def test_a_platform_failure_is_not_charged(

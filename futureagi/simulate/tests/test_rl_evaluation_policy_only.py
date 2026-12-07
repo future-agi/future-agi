@@ -5,6 +5,7 @@ record of each call and the reward are the real ones."""
 import json
 from datetime import timedelta
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 import requests
@@ -19,7 +20,7 @@ from simulate.models import (
     RlEvaluationTrial,
     RlSession,
 )
-from simulate.services import rl_evaluations, rl_test_trials
+from simulate.services import rl_evaluations, rl_sessions, rl_test_trials
 from simulate.tests.test_rl_front_door import BASE, ENV, FakeSandbox, _Response
 from simulate.tests.test_rl_front_door import provider as _provider_fixture
 
@@ -798,6 +799,88 @@ def test_a_down_checkpoint_fails_the_evaluation_before_any_sandbox_boots(
     # nothing charged.
     assert checkpoint.preflights == (1 if code == "checkpoint_refused" else 2)
     assert checkpoint.seen == []
+
+
+def test_mid_episode_stop_after_customer_turn_charges_once(
+    trainer,
+    lock,
+    provider,
+    checkpoint,
+    monkeypatch,
+    kicked,
+    django_capture_on_commit_callbacks,
+):
+    """A mid-episode _Stop after at least one customer turn still bills once."""
+    emitted: list[Any] = []
+    monkeypatch.setattr(rl_sessions, "is_oss", lambda: False, raising=False)
+    monkeypatch.setattr("tfc.ee_gating.is_oss", lambda: False)
+    monkeypatch.setattr("ee.usage.services.emitter.emit", emitted.append)
+
+    evaluation = _evaluation(_start(trainer))
+    trial = _claim(evaluation)[0]
+    monkeypatch.setattr(
+        rl_test_trials,
+        "_ask",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            rl_test_trials._Stop("key_revoked")
+        ),
+    )
+
+    with django_capture_on_commit_callbacks(execute=True):
+        rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+
+    assert [(e.event_type, e.amount) for e in emitted] == [("text_call", 1)]
+
+
+def test_lost_worker_after_customer_turn_charges_once_and_infra_fault_does_not(
+    trainer, lock, provider, monkeypatch, kicked, django_capture_on_commit_callbacks
+):
+    """LOST_AFTER recovery charges once if a customer turn ran; Platform/E2B faults never charge."""
+    emitted: list[Any] = []
+    monkeypatch.setattr(rl_sessions, "is_oss", lambda: False, raising=False)
+    monkeypatch.setattr("tfc.ee_gating.is_oss", lambda: False)
+    monkeypatch.setattr("ee.usage.services.emitter.emit", emitted.append)
+
+    evaluation = _evaluation(_start(trainer))
+    trial = _claim(evaluation)[0]
+    session = RlSession.no_workspace_objects.create(
+        organization=lock.environment.organization,
+        workspace=lock.environment.workspace,
+        locked_version=lock,
+        sandbox_token="t",
+        last_seen_at=timezone.now(),
+        expires_at=timezone.now(),
+        task="refund-within-window",
+        test_evaluation=evaluation,
+    )
+    rl_sessions.mark_customer_turn(session)
+    old = timezone.now() - rl_test_trials.LOST_AFTER - timedelta(seconds=1)
+    RlEvaluationTrial.no_workspace_objects.filter(id=trial.id).update(
+        state="running", claimed_at=old, session=session
+    )
+
+    with django_capture_on_commit_callbacks(execute=True):
+        rl_test_trials._recover_lost(
+            RlEvaluationTrial.no_workspace_objects.select_related("session").get(
+                id=trial.id
+            )
+        )
+
+    assert [(e.event_type, e.amount) for e in emitted] == [("text_call", 1)]
+
+    # Platform/E2B infra fault never charges even if a customer turn had run.
+    emitted.clear()
+    trial2 = _claim(evaluation)[0]
+    monkeypatch.setattr(
+        rl_test_trials,
+        "_ask",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            rl_test_trials._PlatformFault("sandbox_failed")
+        ),
+    )
+    with django_capture_on_commit_callbacks(execute=True):
+        rl_test_trials.play_trial(str(trial2.id), trial2.claimed_at)
+    assert emitted == []
     assert provider.server is None
     assert (
         not RlSession.no_workspace_objects.filter(test_evaluation=evaluation)

@@ -23,7 +23,7 @@ from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
-from typing import Any
+from typing import Any, cast
 
 import structlog
 from django.conf import settings
@@ -351,6 +351,12 @@ def start_evaluation(
 
             begin(evaluation, target.test_keys, target.unserved)
     if mode == HOSTED_AGENT:
+        if target.lock is None:
+            raise _refuse(
+                "environment_not_found",
+                "A locked environment is required.",
+                404,
+            )
         _launch_hosted(request, evaluation, target.lock)
     return evaluation, True
 
@@ -619,7 +625,7 @@ def evaluation_of(request, evaluation_id: str) -> RlEvaluation:
     )
     if evaluation is None:
         raise _refuse("evaluation_not_found", "unknown evaluation", 404)
-    return evaluation
+    return cast(RlEvaluation, evaluation)
 
 
 def _counts_of(evaluation: RlEvaluation) -> Counts:
@@ -634,17 +640,19 @@ def _counts_of(evaluation: RlEvaluation) -> Counts:
         return _hosted_counts(evaluation)
     from simulate.services.rl_test_trials import counts
 
-    return counts(evaluation)
+    return cast(Counts, counts(evaluation))
 
 
 def exposures_of(evaluation: RlEvaluation) -> int:
-    return _exposed(
-        RlEvaluation.no_workspace_objects.filter(
-            organization_id=evaluation.organization_id,
-            target_key=evaluation.target_key,
-            created_at__lte=evaluation.created_at,
-        )
-    ).count()
+    return int(
+        _exposed(
+            RlEvaluation.no_workspace_objects.filter(
+                organization_id=evaluation.organization_id,
+                target_key=evaluation.target_key,
+                created_at__lte=evaluation.created_at,
+            )
+        ).count()
+    )
 
 
 def _in_flight_of(evaluation: RlEvaluation) -> tuple[int, int]:
