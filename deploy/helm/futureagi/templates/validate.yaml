@@ -300,7 +300,7 @@ show in full, so it never renders with readers switched off. */ -}}
 {{- $errors = append $errors "fiCollector.trajectory.dedupMode=canary needs fiCollector.trajectory.canaryProjects: the project UUIDs to deduplicate" -}}
 {{- end -}}
 {{- if and (eq $trajMode "off") (eq (dig "billDedupedBytes" "" $traj | toString | lower) "true") -}}
-{{- $errors = append $errors "fiCollector.trajectory.billDedupedBytes=true does nothing with dedupMode=off, and this collector refuses it at startup: leave it empty (false, the billing kill switch, is accepted)" -}}
+{{- $errors = append $errors "fiCollector.trajectory.billDedupedBytes=true does nothing with dedupMode=off: leave it empty (false, the billing kill switch, is accepted)" -}}
 {{- end -}}
 {{- /* The collector has no Redis with redis.external.tls today, so it
 neither enforces quotas nor meters usage. Dedup gives it that Redis (for the

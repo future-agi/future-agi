@@ -425,10 +425,14 @@ The chart refuses to render dedup on with `readMode: false`, `canary` without
 projects, and `billDedupedBytes: true` with dedup off. Keep every
 `FI_TRAJECTORY_*` and `FI_BILL_DEDUPED_BYTES` key out of automatic deploys.
 
-Until the release that removes the collector's dormant guard
-(`trajectory.Config.RequireDormant`), a collector with
-`FI_TRAJECTORY_DEDUP_MODE` other than `off` refuses to start: steps S5 and
-later need that release.
+Release N (S1) ships the store dormant: its collector refuses to start with
+`FI_TRAJECTORY_DEDUP_MODE` other than `off`, with
+`FI_TRAJECTORY_DEDUP_PROJECTS`, or with `FI_BILL_DEDUPED_BYTES=true`. Release
+N+1 (S4) removes that refusal: its collector starts with `canary` or `on`,
+and every invalid value is still refused. Every default stays `off`, and a
+collector with dedup on writes rows exactly as with dedup off until the gate
+key is set (`trajectory_store_gate --open`, S5 step 2). Steps S5 and later
+need N+1 or later.
 
 **S0. Dormant store merged.** The 040 file and its update-safety rows are
 reviewed; nothing is active. Rollback: a normal rollback.
@@ -548,9 +552,14 @@ over-age reuse; it sends SELECT statements only. Rollback: nothing to undo.
 
 OSS releases: the release that adds the named 040 upgrade keeps
 `FI_TRAJECTORY_DEDUP_MODE` at `off` in both compose files (Standalone also runs
-its one collector with `FI_TRAJECTORY_SEEN_REDIS=off`). Going back to the
-dormant release is safe only while no `items_v1` row exists; the compose
-default turns on no earlier than one release after the upgrade qualifies.
+its one collector with `FI_TRAJECTORY_SEEN_REDIS=off`), and its collector
+refuses any other value at startup. The release that lifts that refusal (N+1)
+keeps the same compose defaults. Its collector and the native bootstrap
+(`oss_cdc_install --phase native`) accept `canary` and `on`, and a project is
+deduplicated only while the gate key is set (`trajectory_store_gate --open`,
+run as a one-shot operator process). Going back to the dormant release is safe
+only while no `items_v1` row exists; the compose default turns on no earlier
+than one release after the upgrade qualifies.
 
 ---
 

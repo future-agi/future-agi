@@ -517,24 +517,31 @@ def test_dedup_mode_off_or_unset_is_the_default(value):
 
 @pytest.mark.parametrize("value", ["canary", "on", " On "])
 @pytest.mark.parametrize("apply", [False, True])
-def test_native_phase_refuses_trajectory_dedup_in_this_release(value, apply):
-    """A downgrade to the previous release is safe only while no span
-    references trajectory items, so this release keeps dedup off on OSS."""
+def test_native_phase_accepts_trajectory_dedup(harness, monkeypatch, value, apply):
+    """With dedup canary or on in the shared env, the native phase inspects
+    and applies exactly as with dedup off."""
     config = cli.Config.from_env({"FI_TRAJECTORY_DEDUP_MODE": value})
     assert config.trajectory_dedup_mode == value.strip().lower()
-    pg_connect, ch_connect, request = Mock(), Mock(), Mock()
-    with pytest.raises(cli.InstallError, match="FI_TRAJECTORY_DEDUP_MODE must be off"):
-        cli.run(
-            config,
-            apply=apply,
-            phase="native",
-            pg_connect=pg_connect,
-            ch_connect=ch_connect,
-            request=request,
-        )
-    pg_connect.assert_not_called()
-    ch_connect.assert_not_called()
-    request.assert_not_called()
+    inspect = Mock(return_value=("spans",))
+    bootstrap = Mock(return_value=("spans",))
+    monkeypatch.setattr(cli.native, "inspect_native", inspect)
+    monkeypatch.setattr(cli.native, "bootstrap_native", bootstrap)
+    result = cli.run(
+        replace(config, include_usage_schema=True),
+        apply=apply,
+        phase="native",
+        pg_connect=harness.pg_connect,
+        ch_connect=harness.ch_connect,
+        request=harness.request,
+    )
+    assert result["ready"] is apply
+    assert result["applied"] is apply
+    inspect.assert_called_once()
+    assert bootstrap.call_count == int(apply)
+    harness.ch_connect.assert_called_once()
+    harness.request.assert_not_called()
+    harness.inspect.assert_not_called()
+    harness.apply.assert_not_called()
 
 
 @pytest.mark.parametrize("value", ["onn", "true", "1"])

@@ -79,7 +79,7 @@ value_sets=(
   "tls-https-only|examples/bundled.yaml ci/tls.yaml ci/tls-https-only.yaml"
   # No rendered fsGroup: the TLS keys keep the Secret default mode.
   "tls-openshift|examples/bundled.yaml ci/tls.yaml ci/openshift.yaml"
-  # Template only: this release's collector refuses to start with dedup on.
+  # Template only: the trajectory canary values are never installed in CI.
   "trajectory|examples/external.yaml ci/trajectory.yaml"
 )
 

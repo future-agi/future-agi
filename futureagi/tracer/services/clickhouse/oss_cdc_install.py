@@ -9,13 +9,12 @@ Its default check is also read-only; --apply creates missing native objects only
 plus the one named retained-layout upgrade (native:040_trajectory_store, see
 oss_native_bootstrap), reported separately as pending/applied upgrades.
 
-This release keeps trajectory dedup off on OSS. A downgrade to the previous
-release is safe only while no span references trajectory items. The guarantee
-is the collector's startup refusal (fi-collector Config.RequireDormant), which
-covers every deployment. The native phase also refuses FI_TRAJECTORY_DEDUP_MODE
-other than off, but only where it shares the collector's env (Standalone); the
-Distributed bootstrap service does not see the collector's settings. Remove
-both refusals together, in the release that enables dedup.
+Trajectory dedup is off by default on OSS. FI_TRAJECTORY_DEDUP_MODE is read as
+the collector reads it: off, canary and on are accepted in every phase, and any
+other value is refused before a connection is opened. Dedup itself is enabled
+only on the collector, and a project is deduplicated only while the operator
+gate key is set. Once a span references trajectory items, a downgrade to a
+release that cannot read them is unsupported.
 
 Uses the existing PG_*, CH_*, SRC_PG_*, DST_CH_* connection settings. No Django
 startup hooks, source-table migration replay, mirror creation/resync, or operator
@@ -106,7 +105,8 @@ class Config:
     peerdb_url: str
     hosted: bool = False
     # The collector's FI_TRAJECTORY_DEDUP_MODE, normalized as the collector
-    # does (trimmed, lower case, empty means off).
+    # does (trimmed, lower case, empty means off). It is only validated here:
+    # no phase changes what it does for canary or on.
     trajectory_dedup_mode: str = "off"
     # Match INSTALLED_APPS: usage is presence-gated even without an EE license.
     include_usage_schema: bool = field(
@@ -364,21 +364,6 @@ def run(
     if apply and config.hosted:
         raise InstallError(
             "hosted/replicated apply requires the separately qualified deployment path"
-        )
-    if (
-        phase == "native"
-        and not config.hosted
-        and config.trajectory_dedup_mode != "off"
-    ):
-        # Early check of the downgrade contract, before any connection: this
-        # release never lets a span reference trajectory items, so the previous
-        # release (which reads every span inline) stays a safe downgrade target.
-        # It only sees the collector's setting where both share an env
-        # (Standalone). The collector's Config.RequireDormant is the guard on
-        # every deployment; lift the two together.
-        raise InstallError(
-            "FI_TRAJECTORY_DEDUP_MODE must be off in this release: trajectory "
-            "dedup is not available on OSS yet. Set it to off or remove it."
         )
     # Empty libpq parameters do NOT override environment defaults. Refuse hidden
     # routing before either client connects; TLS settings remain configurable.

@@ -807,7 +807,7 @@ func TestSeenStoreConfiguredSharedRedisBudget(t *testing.T) {
 			if err := yaml.Unmarshal([]byte(tc.config), &cfg); err != nil {
 				t.Fatal(err)
 			}
-			if err := cfg.RequireDormant(); err != nil {
+			if err := cfg.Validate(); err != nil {
 				t.Fatal(err)
 			}
 			env := newSeenV2Env(t)
