@@ -1,7 +1,8 @@
 """GET /health/auth/: an uptime check for sign-in and sign-up.
 
 It goes through the deployed middleware and the default authentication
-classes with no credentials, probes the cache, the database and token
+classes with no credentials, probes the cache (a fixed key written and read
+back), the database (answering, not in recovery, not read-only) and token
 encryption with fixed values, and answers 200 with a fixed marker, or 503
 when one of them is down. It never calls reCAPTCHA, never reads a user and
 never writes to the database.
@@ -11,15 +12,30 @@ import socket
 from unittest.mock import MagicMock, patch
 
 import pytest
-from django.db import OperationalError
+from django.core.cache import cache
+from django.db import OperationalError, connection
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
+from redis.exceptions import ResponseError
 from rest_framework.exceptions import AuthenticationFailed
+from rest_framework.settings import api_settings
 from rest_framework.test import APIClient
 
 from tfc.settings.settings import MIDDLEWARE as DEPLOYED_MIDDLEWARE
 
 URL = "/health/auth/"
 OK_BODY = {"status": True, "result": "auth-stack-ok"}
+UNAVAILABLE_BODY = {
+    "status": False,
+    "type": "service_unavailable",
+    "code": "service_unavailable",
+    "detail": "auth-stack-unavailable",
+    "message": "auth-stack-unavailable",
+    "error": "auth-stack-unavailable",
+    "result": "auth-stack-unavailable",
+}
+PROBE_SQL = "SELECT pg_is_in_recovery(), current_setting('transaction_read_only')"
+BLOCKED_ADDRESS = "203.0.113.41"
 
 
 def _closed_port():
@@ -39,6 +55,30 @@ def deployed_middleware():
     """The middleware a deployment runs (the test settings trim it)."""
     with override_settings(MIDDLEWARE=DEPLOYED_MIDDLEWARE):
         yield
+
+
+@pytest.fixture
+def authenticator_spy():
+    """A pass-through spy on the project's default authenticator, so a test
+    can tell it ran for the request rather than being skipped."""
+    authenticator = api_settings.DEFAULT_AUTHENTICATION_CLASSES[0]
+    with patch.object(
+        authenticator,
+        "authenticate",
+        autospec=True,
+        side_effect=authenticator.authenticate,
+    ) as spy:
+        yield spy
+
+
+@pytest.fixture
+def blocked_address():
+    """A hosted deployment whose sign-in IP limit has blocked one address."""
+    key = f"blocked_ip_{BLOCKED_ADDRESS}"
+    cache.set(key, True, 60)
+    with patch("accounts.authentication.is_oss", return_value=False):
+        yield BLOCKED_ADDRESS
+    cache.delete(key)
 
 
 @pytest.fixture
@@ -64,25 +104,47 @@ def cache_down_port():
 
 
 def _assert_unavailable(response):
+    """The fixed 503 body, key for key: nothing about the failed probe."""
     assert response.status_code == 503
-    body = response.json()
-    assert body["status"] is False
-    assert body["result"] == "auth-stack-unavailable"
+    assert response.json() == UNAVAILABLE_BODY
+
+
+def _assert_authenticator_ran(spy):
+    spy.assert_called_once()
+    assert spy.call_args.args[1].path == URL
 
 
 @pytest.mark.django_db
-def test_auth_health_returns_marker_without_credentials(anon_client):
+def test_auth_health_returns_marker_without_credentials(anon_client, authenticator_spy):
     response = anon_client.get(URL)
 
     assert response.status_code == 200
     assert response.json() == OK_BODY
+    _assert_authenticator_ran(authenticator_spy)
 
 
 @pytest.mark.django_db
 def test_auth_health_returns_marker_through_deployed_middleware(
-    anon_client, deployed_middleware
+    anon_client, deployed_middleware, authenticator_spy
 ):
     response = anon_client.get(URL)
+
+    assert response.status_code == 200
+    assert response.json() == OK_BODY
+    _assert_authenticator_ran(authenticator_spy)
+
+
+@pytest.mark.django_db
+def test_auth_health_answers_an_address_the_sign_in_limit_blocks(
+    anon_client, deployed_middleware, blocked_address
+):
+    """The block is active (sign-up refuses the address), and this endpoint
+    still answers it: the sign-in IP limits never count or block it."""
+    refused = anon_client.get("/accounts/signup/", REMOTE_ADDR=blocked_address)
+    assert refused.status_code == 403
+    assert refused.json()["result"]["error_code"] == "LOGIN_IP_BLOCKED"
+
+    response = anon_client.get(URL, REMOTE_ADDR=blocked_address)
 
     assert response.status_code == 200
     assert response.json() == OK_BODY
@@ -105,7 +167,23 @@ def test_auth_health_runs_one_query_and_reads_no_user(
 
     assert response.status_code == 200
     sql = [query["sql"] for query in captured.captured_queries]
-    assert sql == ["SELECT 1"]
+    assert sql == [PROBE_SQL]
+
+
+@pytest.mark.django_db
+def test_auth_health_reads_no_user_and_writes_nothing_through_deployed_middleware(
+    anon_client, deployed_middleware
+):
+    """With the deployed middleware too, every query is a read, the database
+    probe among them, and none touches a user table."""
+    with CaptureQueriesContext(connection) as captured:
+        response = anon_client.get(URL)
+
+    assert response.status_code == 200
+    sql = [query["sql"] for query in captured.captured_queries]
+    assert PROBE_SQL in sql
+    assert all(statement.lstrip().upper().startswith("SELECT") for statement in sql)
+    assert not any("user" in statement.lower() for statement in sql)
 
 
 @pytest.mark.django_db
@@ -121,12 +199,14 @@ def test_auth_health_never_calls_recaptcha(anon_client, deployed_middleware):
     with (
         patch("accounts.views.signup.verify_recaptcha") as signup_recaptcha,
         patch("accounts.views.user.verify_recaptcha") as login_recaptcha,
+        patch("tfc.views.health.verify_recaptcha", create=True) as health_recaptcha,
     ):
         response = anon_client.get(URL)
 
     assert response.status_code == 200
     signup_recaptcha.assert_not_called()
     login_recaptcha.assert_not_called()
+    health_recaptcha.assert_not_called()
 
 
 @pytest.mark.django_db
@@ -142,6 +222,32 @@ def test_auth_health_is_unavailable_when_the_cache_is_down(
 
 
 @pytest.mark.django_db
+def test_auth_health_is_unavailable_when_the_cache_refuses_writes(anon_client):
+    """A full Redis or a read-only replica still answers reads but refuses
+    the writes every sign-in makes."""
+    read_only_cache = MagicMock()
+    read_only_cache.get.return_value = None
+    read_only_cache.set.side_effect = ResponseError(
+        "OOM command not allowed when used memory > 'maxmemory'."
+    )
+    with patch("tfc.views.health.cache", read_only_cache):
+        response = anon_client.get(URL)
+
+    _assert_unavailable(response)
+    assert "maxmemory" not in response.content.decode()
+
+
+@pytest.mark.django_db
+def test_auth_health_is_unavailable_when_a_cache_write_is_not_read_back(anon_client):
+    dropping_cache = MagicMock()
+    dropping_cache.get.return_value = None
+    with patch("tfc.views.health.cache", dropping_cache):
+        response = anon_client.get(URL)
+
+    _assert_unavailable(response)
+
+
+@pytest.mark.django_db
 def test_auth_health_is_unavailable_when_the_database_is_down(anon_client):
     connections = MagicMock()
     connections.__getitem__.return_value.cursor.side_effect = OperationalError(
@@ -152,6 +258,22 @@ def test_auth_health_is_unavailable_when_the_database_is_down(anon_client):
 
     _assert_unavailable(response)
     assert "db.internal" not in response.content.decode()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(("in_recovery", "read_only"), [(True, "off"), (False, "on")])
+def test_auth_health_is_unavailable_when_the_database_refuses_writes(
+    anon_client, in_recovery, read_only
+):
+    """A standby in recovery or a read-only database answers the query but
+    refuses the token rows sign-in writes."""
+    connections = MagicMock()
+    opened = connections.__getitem__.return_value.cursor.return_value
+    opened.__enter__.return_value.fetchone.return_value = (in_recovery, read_only)
+    with patch("tfc.views.health.connections", connections):
+        response = anon_client.get(URL)
+
+    _assert_unavailable(response)
 
 
 @pytest.mark.django_db

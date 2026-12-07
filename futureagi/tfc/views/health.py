@@ -29,22 +29,30 @@ AUTH_STACK_UNAVAILABLE_MESSAGE = "auth-stack-unavailable"
 
 # Fixed probe values: never a user, an email or anything taken from the request.
 _AUTH_PROBE_CACHE_KEY = "auth_stack_health_probe"
+_AUTH_PROBE_CACHE_VALUE = "auth-stack-health"
+_AUTH_PROBE_CACHE_TTL = 30
 _AUTH_PROBE_PAYLOAD = {"probe": "auth-stack-health"}
 
 
 def _auth_cache_up() -> bool:
-    """One read of a fixed key on the cache sign-in uses for its attempt
-    counters, IP blocks and issued tokens. Read-only: it writes nothing."""
-    cache.get(_AUTH_PROBE_CACHE_KEY)
-    return True
+    """Write a fixed key that expires in seconds and read it back, on the
+    cache sign-in uses for its attempt counters, IP blocks and issued tokens.
+    Every sign-in writes there, so a cache that still answers reads but
+    refuses writes (full, or a read-only replica) counts as down."""
+    cache.set(_AUTH_PROBE_CACHE_KEY, _AUTH_PROBE_CACHE_VALUE, _AUTH_PROBE_CACHE_TTL)
+    return cache.get(_AUTH_PROBE_CACHE_KEY) == _AUTH_PROBE_CACHE_VALUE
 
 
 def _auth_database_up() -> bool:
-    """``SELECT 1`` on the database sign-in reads accounts from. No table is
-    read, so no user row is looked up."""
+    """One query on the database sign-in reads accounts from and writes
+    tokens to: it must answer, and be neither a standby in recovery nor
+    read-only. No table is read, so no user row is looked up."""
     with connections["default"].cursor() as cursor:
-        cursor.execute("SELECT 1")
-    return True
+        cursor.execute(
+            "SELECT pg_is_in_recovery(), current_setting('transaction_read_only')"
+        )
+        in_recovery, read_only = cursor.fetchone()
+    return not in_recovery and read_only == "off"
 
 
 def _auth_token_crypto_up() -> bool:
@@ -89,9 +97,11 @@ class AuthStackHealthView(APIView):
 
     The request passes through the same middleware and the same default
     authentication classes as the sign-up POST. It then probes, with fixed
-    values only, what sign-in depends on: the cache, the database and token
-    encryption. No credentials, no reCAPTCHA, no user lookup, no database
-    writes, and the view itself writes nothing to the cache.
+    values only, what sign-in depends on: the cache, which must take a write
+    of a fixed key that expires in seconds and read it back; the database,
+    which must answer and be neither a standby in recovery nor read-only;
+    and token encryption. No credentials, no reCAPTCHA, no user lookup and
+    no database writes.
 
     Returns 200 with the ``auth-stack-ok`` marker when every probe passes,
     and 503 with a fixed body when any fails. Which probe failed is logged,
