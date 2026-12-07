@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import re
+from typing import NoReturn
 
 from django.db import IntegrityError, transaction
+from django.db.models import QuerySet
 from django.utils import timezone
 
 from accounts.models.organization import Organization
@@ -26,6 +28,7 @@ from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.labels import _set_label_locked, _validate_name
 from model_hub.services.skills_hub.limits import (
     MAX_DESCRIPTION,
+    MAX_LABELS,
     MAX_NAME,
     MAX_NOTE,
     MAX_TAGS,
@@ -48,6 +51,7 @@ from model_hub.services.skills_hub.v11.principals import (
     require_private_principal,
     require_scope_access,
 )
+from model_hub.services.skills_hub.v11.types import SkillPrincipal
 
 
 def _validate_tags(tags: list[str]) -> None:
@@ -115,6 +119,275 @@ def _checked(
     frontmatter, _, _ = parse_frontmatter(root)
     assert frontmatter is not None  # Successful checks guarantee a valid root mapping.
     return checks, frontmatter
+
+
+def _push_inputs(
+    *,
+    files: list[FileInput],
+    note: str,
+    tags: object,
+    acknowledge_warnings: bool,
+) -> tuple[list[str] | None, dict, dict]:
+    """Validate a push body in the order shared by publish and its dry run.
+
+    The files are used exactly as sent; a push never drops or rewrites paths.
+    """
+    _validate_note(note)
+    supplied_tags: list[str] | None = None
+    if tags is not MISSING:
+        if not isinstance(tags, list):
+            raise SkillsHubError(
+                "invalid_tags",
+                "Use up to 20 lowercase tags of at most 40 characters.",
+                status=400,
+            )
+        _validate_tags(tags)
+        supplied_tags = list(dict.fromkeys(tags))
+    checks, frontmatter = _checked(
+        files, name=None, acknowledge_warnings=acknowledge_warnings
+    )
+    return supplied_tags, checks, frontmatter
+
+
+def _current_head(skill: HubSkill) -> HubSkillVersion | None:
+    # An identity without versions (including an unsaved dry-run row) has no head.
+    if not skill.latest_version_number:
+        return None
+    return skill.versions.filter(number=skill.latest_version_number).first()
+
+
+def _head_checked(expected_head_version: object, expected_head_digest: object) -> bool:
+    return expected_head_version is not MISSING or expected_head_digest is not MISSING
+
+
+def _head_detail(
+    *,
+    skill: HubSkill,
+    head: HubSkillVersion | None,
+    candidate_digest: str,
+    expected_head_version: object,
+    expected_head_digest: object,
+) -> dict:
+    """The locked head as reported by a head-checked push conflict.
+
+    Equal latest_digest and candidate_digest only mean that the requested bytes
+    are already at head. They are not a receipt for this request: another
+    writer can publish the same files without its labels, tags or evidence.
+    """
+    return {
+        "base_version": (
+            None if expected_head_version is MISSING else expected_head_version
+        ),
+        "expected_head_digest": (
+            None if expected_head_digest is MISSING else expected_head_digest
+        ),
+        "latest_version": head.number if head is not None else None,
+        "latest_digest": head.digest if head is not None else None,
+        "candidate_digest": candidate_digest,
+        "release_revision": skill.release_revision,
+    }
+
+
+def _require_expected_head(
+    *,
+    skill: HubSkill,
+    head: HubSkillVersion | None,
+    candidate_digest: str,
+    expected_head_version: object = MISSING,
+    expected_head_digest: object = MISSING,
+) -> None:
+    """Compare-and-swap on the published head; the caller holds the row lock.
+
+    MISSING skips a field, None requires that no version is published, and a
+    value must equal the current head. Both supplied fields must match. Version
+    numbers restart when a name is archived and reused, so a guarded push
+    should send the digest too; the version alone does not identify the skill.
+    """
+    if not _head_checked(expected_head_version, expected_head_digest):
+        return
+    latest_version = head.number if head is not None else None
+    latest_digest = head.digest if head is not None else None
+    version_moved = (
+        expected_head_version is not MISSING
+        and expected_head_version != latest_version
+    )
+    digest_moved = (
+        expected_head_digest is not MISSING and expected_head_digest != latest_digest
+    )
+    if version_moved or digest_moved:
+        raise SkillsHubError(
+            "stale_base",
+            "The skill changed since your last pull. Compare it before pushing.",
+            status=409,
+            detail=_head_detail(
+                skill=skill,
+                head=head,
+                candidate_digest=candidate_digest,
+                expected_head_version=expected_head_version,
+                expected_head_digest=expected_head_digest,
+            ),
+        )
+
+
+def _expects_a_published_head(
+    expected_head_version: object, expected_head_digest: object
+) -> bool:
+    """True when a supplied head field is non-null, so no head cannot match."""
+    return any(
+        value is not MISSING and value is not None
+        for value in (expected_head_version, expected_head_digest)
+    )
+
+
+_LOCK_ATTEMPTS = 3
+
+
+def _lock_live_skill_by_name(
+    scope: QuerySet[HubSkill], name: str, *, re_resolve: bool
+) -> HubSkill | None:
+    """Find and lock the live skill holding name in scope; None if none does.
+
+    The name is read without a lock and the row is then locked by key. A row
+    archived while this waits for its lock is no longer live. With re_resolve,
+    the name is read again instead of failing with skill_not_found: a
+    replacement that committed meanwhile is locked, and a name that is now
+    free returns None. Without it, the earlier skill_not_found is kept.
+    """
+    attempts = _LOCK_ATTEMPTS if re_resolve else 1
+    for attempt in range(1, attempts + 1):
+        candidate = scope.filter(name=name).first()
+        if candidate is None:
+            return None
+        try:
+            return scoped_skill(candidate, lock=True)
+        except SkillsHubError as exc:
+            if exc.code != "skill_not_found" or attempt == attempts:
+                raise
+    return None  # Unreachable: the last attempt returns or raises.
+
+
+def _refuse_absent_head(
+    *,
+    organization: Organization,
+    workspace: Workspace,
+    actor: Actor,
+    name: str,
+    description: str,
+    tags: list[str],
+    files: list[FileInput],
+    labels: list[str],
+    expected_release_revision: object,
+    expected_head_version: object,
+    expected_head_digest: object,
+) -> NoReturn:
+    """Refuse a push that expects a published head on a name no skill holds.
+
+    No row is inserted: the head cannot match. Errors keep the order of a
+    create followed by a publish (identity, a name held by another kind,
+    new-identity release policy, label names), and the request then fails
+    with stale_base reporting no head.
+    """
+    _validate_identity(name, description, tags)
+    if workspace.organization_id != organization.pk:
+        raise SkillsHubError(
+            "workspace_required", "Choose a workspace in this organization.", status=403
+        )
+    if (
+        HubSkill.no_workspace_objects.filter(
+            organization_id=organization.pk,
+            workspace_id=workspace.pk,
+            workspace__organization_id=organization.pk,
+            name=name,
+        )
+        .exclude(kind=HubSkill.Kind.SKILL)
+        .exists()
+    ):
+        # Another kind (an agent context) holds the name, as a create finds. A
+        # skill that committed after the name read is a point-in-time absence:
+        # the push still fails with stale_base, reporting no head.
+        raise SkillsHubError(
+            "name_taken", "A skill with this name already exists.", status=409
+        )
+    # Never saved: it only carries the scope and new-identity release policy.
+    skill = HubSkill(
+        organization=organization,
+        workspace=workspace,
+        name=name,
+        description=description,
+        tags=tags,
+        kind=HubSkill.Kind.SKILL,
+    )
+    candidate_digest = manifest_digest(files)
+    _authorize_push_release(
+        principal=principal_for_actor(skill=skill, actor=actor),
+        skill=skill,
+        labels=labels,
+        expected_release_revision=expected_release_revision,
+        head_detail=_head_detail(
+            skill=skill,
+            head=None,
+            candidate_digest=candidate_digest,
+            expected_head_version=expected_head_version,
+            expected_head_digest=expected_head_digest,
+        ),
+    )
+    for label in labels:
+        _validate_name(label)
+    _require_expected_head(
+        skill=skill,
+        head=None,
+        candidate_digest=candidate_digest,
+        expected_head_version=expected_head_version,
+        expected_head_digest=expected_head_digest,
+    )
+    raise RuntimeError("A non-null expected head cannot match an absent skill.")
+
+
+def _authorize_push_release(
+    *,
+    principal: SkillPrincipal,
+    skill: HubSkill,
+    labels: list[str],
+    expected_release_revision: object,
+    head_detail: dict | None,
+) -> None:
+    """Authorize a whole push; a stale release revision also reports the head.
+
+    Permission checks decide first. Only a release_conflict raised after them
+    gains the head fields, and only when the caller sent a head precondition,
+    so callers that send only expected_release_revision see the same detail.
+    """
+    try:
+        authorize_release_locked(
+            principal=principal,
+            skill=skill,
+            label_names=labels,
+            expected_release_revision=expected_release_revision,
+        )
+    except SkillsHubError as exc:
+        if exc.code != "release_conflict" or head_detail is None:
+            raise
+        raise SkillsHubError(
+            exc.code,
+            exc.message,
+            status=exc.status,
+            detail={**head_detail, **exc.detail},
+        ) from exc
+
+
+def _change_summary(before: dict[str, str], after: dict[str, str]) -> dict:
+    """Count path/hash changes without reading stored file text."""
+    summary = {"added": 0, "removed": 0, "modified": 0, "unchanged": 0}
+    for path in before.keys() | after.keys():
+        if path not in before:
+            summary["added"] += 1
+        elif path not in after:
+            summary["removed"] += 1
+        elif before[path] == after[path]:
+            summary["unchanged"] += 1
+        else:
+            summary["modified"] += 1
+    return summary
 
 
 def _create_identity(
@@ -199,6 +472,37 @@ def create_skill(
     return skill
 
 
+def _validate_persistable(
+    *,
+    skill: HubSkill,
+    files: list[FileInput],
+    note: str,
+    description: str,
+    frontmatter: dict,
+    checks: dict,
+) -> None:
+    """Storage pre-checks shared by persistence and the write-free push preview."""
+    from model_hub.services.skills_hub.drafts import _validate_payload
+
+    _validate_payload(files, note)
+    if (
+        not description
+        or len(description) > MAX_DESCRIPTION
+        or checks["summary"]["errors"]
+    ):
+        raise SkillsHubError(
+            "checks_failed",
+            "Validate the complete candidate before publication.",
+            status=422,
+        )
+    if skill.kind == HubSkill.Kind.AGENT_CONTEXT and frontmatter:
+        raise SkillsHubError(
+            "invalid_context_definition",
+            "Context versions have no frontmatter.",
+            status=400,
+        )
+
+
 def persist_immutable_version_locked(
     *,
     skill: HubSkill,
@@ -220,27 +524,16 @@ def persist_immutable_version_locked(
     authorize ALL effects before calling, including deduplication. No labels move.
     Context callers write the descriptor projection in the same transaction.
     """
-    from model_hub.services.skills_hub.drafts import _validate_payload
-
     if not transaction.get_connection().in_atomic_block:
         raise RuntimeError("Immutable persistence requires an atomic caller.")
-    _validate_payload(files, note)
-    if (
-        not description
-        or len(description) > MAX_DESCRIPTION
-        or checks["summary"]["errors"]
-    ):
-        raise SkillsHubError(
-            "checks_failed",
-            "Validate the complete candidate before publication.",
-            status=422,
-        )
-    if skill.kind == HubSkill.Kind.AGENT_CONTEXT and frontmatter:
-        raise SkillsHubError(
-            "invalid_context_definition",
-            "Context versions have no frontmatter.",
-            status=400,
-        )
+    _validate_persistable(
+        skill=skill,
+        files=files,
+        note=note,
+        description=description,
+        frontmatter=frontmatter,
+        checks=checks,
+    )
     hashed = [
         {
             "path": file["path"],
@@ -334,18 +627,46 @@ def _publish_checked(
     expected_digest: str | None = None,
     expected_release_revision: object = MISSING,
     evidence_run_id=None,
+    expected_head_version: object = MISSING,
+    expected_head_digest: object = MISSING,
+    tags: list[str] | None = None,
 ) -> PublishResult:
-    """Caller owns an atomic transaction; the lock serializes all publishers."""
+    """Caller owns an atomic transaction; the lock serializes all publishers.
+
+    Supplied tags replace the skill's tags only after authorization, the head
+    check and evidence validation pass, so a refused push writes nothing first.
+    """
     skill = scoped_skill(skill, lock=True)
     principal = principal_for_actor(skill=skill, actor=actor)
-    authorize_release_locked(
+    head: HubSkillVersion | None = None
+    head_detail: dict | None = None
+    if _head_checked(expected_head_version, expected_head_digest):
+        head = _current_head(skill)
+        head_detail = _head_detail(
+            skill=skill,
+            head=head,
+            candidate_digest=manifest_digest(files),
+            expected_head_version=expected_head_version,
+            expected_head_digest=expected_head_digest,
+        )
+    # Authorization decides first, so a caller without authority learns no head.
+    _authorize_push_release(
         principal=principal,
         skill=skill,
-        label_names=labels,
+        labels=labels,
         expected_release_revision=expected_release_revision,
+        head_detail=head_detail,
     )
     for label in labels:
         _validate_name(label)
+    if head_detail is not None:
+        _require_expected_head(
+            skill=skill,
+            head=head,
+            candidate_digest=head_detail["candidate_digest"],
+            expected_head_version=expected_head_version,
+            expected_head_digest=expected_head_digest,
+        )
     latest_number = skill.latest_version_number or None
     if not force and base_version != latest_number:
         raise SkillsHubError(
@@ -362,6 +683,11 @@ def _publish_checked(
             candidate_digest=manifest_digest(files),
             run_id=evidence_run_id,
         )
+    if tags is not None and skill.tags != tags:
+        # Before persistence, which returns early for an unchanged push.
+        skill.tags = tags
+        skill.updated_by = actor.user
+        skill.save(update_fields=["tags", "updated_by", "updated_at"])
     version, unchanged = persist_immutable_version_locked(
         skill=skill,
         actor=actor,
@@ -462,35 +788,50 @@ def publish_by_name(
     expected_digest: str | None = None,
     expected_release_revision: object = MISSING,
     evidence_run_id=None,
+    expected_head_version: object = MISSING,
+    expected_head_digest: object = MISSING,
 ) -> PublishResult:
     """Push by name, preserving provenance; identical pushes are no-ops.
 
     Omitted tags keep an existing skill's tags; a supplied list replaces them.
+    Supplied expected_head_* values make the push a compare-and-swap on the
+    published head. A mismatch is decided before any write: no identity is
+    inserted and no tags or versions are saved.
     """
     source = {"type": "api"} if source is None else source
-    _validate_note(note)
-    supplied_tags: list[str] | None = None
-    if tags is not MISSING:
-        if not isinstance(tags, list):
-            raise SkillsHubError(
-                "invalid_tags",
-                "Use up to 20 lowercase tags of at most 40 characters.",
-                status=400,
-            )
-        _validate_tags(tags)
-        supplied_tags = list(dict.fromkeys(tags))
-    checks, frontmatter = _checked(
-        files, name=None, acknowledge_warnings=acknowledge_warnings
+    supplied_tags, checks, frontmatter = _push_inputs(
+        files=files, note=note, tags=tags, acknowledge_warnings=acknowledge_warnings
     )
+    name = frontmatter["name"]
+    # A guarded push compares against whoever owns the name once it holds the
+    # lock, so an archive during lock acquisition re-reads the name instead of
+    # failing with skill_not_found. Unguarded pushes keep the earlier behaviour.
+    guarded = _head_checked(expected_head_version, expected_head_digest)
     scope = skills_for_request_scope(organization, workspace)
-    skill = scope.filter(name=frontmatter["name"]).first()
+    skill = _lock_live_skill_by_name(scope, name, re_resolve=guarded)
+    if skill is None and _expects_a_published_head(
+        expected_head_version, expected_head_digest
+    ):
+        _refuse_absent_head(
+            organization=organization,
+            workspace=workspace,
+            actor=actor,
+            name=name,
+            description=frontmatter["description"],
+            tags=[] if supplied_tags is None else supplied_tags,
+            files=files,
+            labels=labels,
+            expected_release_revision=expected_release_revision,
+            expected_head_version=expected_head_version,
+            expected_head_digest=expected_head_digest,
+        )
     if skill is None:
         try:
-            skill = _create_identity(
+            created = _create_identity(
                 organization=organization,
                 workspace=workspace,
                 actor=actor,
-                name=frontmatter["name"],
+                name=name,
                 description=frontmatter["description"],
                 tags=[] if supplied_tags is None else supplied_tags,
                 source=source,
@@ -498,14 +839,12 @@ def publish_by_name(
         except SkillsHubError as exc:
             if exc.code != "name_taken":
                 raise
-            skill = scope.filter(name=frontmatter["name"]).first()
+            # A concurrent create won the name; publish over it under its lock.
+            skill = _lock_live_skill_by_name(scope, name, re_resolve=guarded)
             if skill is None:
                 raise
-    skill = scoped_skill(skill, lock=True)
-    if supplied_tags is not None and skill.tags != supplied_tags:
-        skill.tags = supplied_tags
-        skill.updated_by = actor.user
-        skill.save(update_fields=["tags", "updated_by", "updated_at"])
+        else:
+            skill = scoped_skill(created, lock=True)
     return _publish_checked(
         skill=skill,
         actor=actor,
@@ -520,7 +859,193 @@ def publish_by_name(
         expected_digest=expected_digest,
         expected_release_revision=expected_release_revision,
         evidence_run_id=evidence_run_id,
+        expected_head_version=expected_head_version,
+        expected_head_digest=expected_head_digest,
+        tags=supplied_tags,
     )
+
+
+@transaction.atomic
+def preview_publish_by_name(
+    *,
+    organization: Organization,
+    workspace: Workspace,
+    actor: Actor,
+    files: list[FileInput],
+    note: str = "",
+    labels: list[str],
+    tags: object = MISSING,
+    acknowledge_warnings: bool,
+    expected_digest: str | None = None,
+    expected_release_revision: object = MISSING,
+    evidence_run_id=None,
+    expected_head_version: object = MISSING,
+    expected_head_digest: object = MISSING,
+) -> dict:
+    """Report what publish_by_name would do, raising the same errors; never writes.
+
+    This is the dry_run of POST publish/. Checks run in publish_by_name's order.
+    Only row locks are taken, so the answer is current for this transaction and
+    may differ on a later push.
+    """
+    from model_hub.services.skills_hub.v12.resolution_leases import (
+        require_distribution_eligibility,
+    )
+
+    supplied_tags, checks, frontmatter = _push_inputs(
+        files=files, note=note, tags=tags, acknowledge_warnings=acknowledge_warnings
+    )
+    name = frontmatter["name"]
+    description = frontmatter["description"]
+    skills_for_request_scope(organization, workspace)  # Requires a resolved scope.
+    # One locked lookup across kinds: the live name index spans every kind, so a
+    # same-name skill and its kind are read together, as the real create finds.
+    occupant = (
+        HubSkill.no_workspace_objects.filter(
+            organization_id=organization.pk,
+            workspace_id=workspace.pk,
+            workspace__organization_id=organization.pk,
+            name=name,
+        )
+        .select_for_update(of=("self",))
+        .first()
+    )
+    skill: HubSkill
+    exists = False
+    if occupant is not None and occupant.kind == HubSkill.Kind.SKILL:
+        skill, exists = occupant, True
+        tags_after = skill.tags if supplied_tags is None else supplied_tags
+    else:
+        tags_after = [] if supplied_tags is None else supplied_tags
+        _validate_identity(name, description, tags_after)
+        if workspace.organization_id != organization.pk:
+            raise SkillsHubError(
+                "workspace_required",
+                "Choose a workspace in this organization.",
+                status=403,
+            )
+        if occupant is not None:
+            # Only another kind (an agent context) holds the name here.
+            raise SkillsHubError(
+                "name_taken", "A skill with this name already exists.", status=409
+            )
+        # Never saved: it only carries the scope and new-identity release policy.
+        skill = HubSkill(
+            organization=organization,
+            workspace=workspace,
+            name=name,
+            description=description,
+            tags=tags_after,
+            kind=HubSkill.Kind.SKILL,
+        )
+    principal = principal_for_actor(skill=skill, actor=actor)
+    head = _current_head(skill) if exists else None
+    candidate_digest = manifest_digest(files)
+    _authorize_push_release(
+        principal=principal,
+        skill=skill,
+        labels=labels,
+        expected_release_revision=expected_release_revision,
+        head_detail=(
+            _head_detail(
+                skill=skill,
+                head=head,
+                candidate_digest=candidate_digest,
+                expected_head_version=expected_head_version,
+                expected_head_digest=expected_head_digest,
+            )
+            if _head_checked(expected_head_version, expected_head_digest)
+            else None
+        ),
+    )
+    for label in labels:
+        _validate_name(label)
+    _require_expected_head(
+        skill=skill,
+        head=head,
+        candidate_digest=candidate_digest,
+        expected_head_version=expected_head_version,
+        expected_head_digest=expected_head_digest,
+    )
+    if evidence_run_id is not None:
+        if exists:
+            validate_test_evidence_locked(
+                principal=principal,
+                skill=skill,
+                candidate_digest=candidate_digest,
+                run_id=evidence_run_id,
+            )
+        else:
+            # A new identity has no test runs, as a real push would find.
+            require_private_principal(principal=principal)
+            require_scope_access(principal=principal, write=True)
+            raise SkillsHubError(
+                "evidence_mismatch",
+                "Evidence does not match this release.",
+                status=409,
+            )
+    _validate_persistable(
+        skill=skill,
+        files=files,
+        note=note,
+        description=description,
+        frontmatter=frontmatter,
+        checks=checks,
+    )
+    if expected_digest is not None and expected_digest != candidate_digest:
+        raise SkillsHubError(
+            "candidate_changed", "The reviewed content changed.", status=409
+        )
+    candidate = {file["path"]: file_sha256(file["content"]) for file in files}
+    changes: dict | None
+    if head is None:
+        action = "publish" if exists else "create"
+        changes = _change_summary({}, candidate)
+    else:
+        identical = head.digest == candidate_digest
+        action = "unchanged" if identical else "publish"
+        # Eligibility decides before anything stored under the head is compared.
+        try:
+            require_distribution_eligibility(head)
+        except SkillsHubError:
+            if identical:
+                # The real push refuses an identical ineligible head the same way.
+                raise
+            # A replacement may still be published over an ineligible head, but
+            # the dry run reports nothing derived from that head's files.
+            changes = None
+        else:
+            # Stored path/hash pairs only; no file text is read.
+            changes = _change_summary(
+                dict(head.files.values_list("path", "sha256")), candidate
+            )
+    # The label writes after persistence apply this cap; mirror it here.
+    held: set[str] = (
+        set(skill.labels.values_list("name", flat=True)) if exists else set()
+    )
+    if len(held | set(labels)) > MAX_LABELS:
+        raise SkillsHubError(
+            "invalid_label", "A skill can have up to 20 labels.", status=400
+        )
+    return {
+        "dry_run": True,
+        "action": action,
+        "name": name,
+        "skill_id": skill.pk if exists else None,
+        "head_version": head.number if head is not None else None,
+        "head_digest": head.digest if head is not None else None,
+        "release_revision": skill.release_revision,
+        "candidate_digest": candidate_digest,
+        "next_version": (
+            None if action == "unchanged" else skill.latest_version_number + 1
+        ),
+        "labels": list(dict.fromkeys(labels)),
+        "tags": list(tags_after),
+        "file_count": len(files),
+        "total_bytes": sum(len(file["content"].encode("utf-8")) for file in files),
+        "changes": changes,
+        "checks": checks,
+    }
 
 
 @transaction.atomic

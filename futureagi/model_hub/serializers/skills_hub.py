@@ -92,6 +92,15 @@ class PublishOptions(ReleaseRequest):
     force = s.BooleanField(default=False)
 
 
+class StrictBoolean(s.BooleanField):
+    """Accept only a JSON true or false; never coerce 0, 1 or strings."""
+
+    def to_internal_value(self, data):
+        if type(data) is not bool:
+            self.fail("invalid", input=data)
+        return data
+
+
 class PushRequest(ReleaseRequest):
     files = FileInput(many=True)
     note = s.CharField(max_length=limits.MAX_NOTE, allow_blank=True, default="")
@@ -103,6 +112,18 @@ class PushRequest(ReleaseRequest):
         child=s.RegexField(limits.TAG_RE), max_length=limits.MAX_TAGS, required=False
     )
     acknowledge_warnings = s.BooleanField(default=False)
+    # Optional compare-and-swap on the published head, unlike expected_digest
+    # (the candidate). Omitted skips the check; null requires no published version.
+    # Version numbers restart when a name is archived and reused: send the digest
+    # with the version so the check also binds the content that was pulled.
+    expected_head_version = s.IntegerField(min_value=1, allow_null=True, required=False)
+    expected_head_digest = s.RegexField(
+        r"^sha256:[0-9a-f]{64}$", allow_null=True, required=False
+    )
+    # True runs every pre-write check and returns a PushPreview; nothing is written.
+    # Only a JSON boolean is accepted: a coerced false-like value such as 0 or
+    # "off" would otherwise turn a requested dry run into a real publish.
+    dry_run = StrictBoolean(default=False)
 
 
 class PublishVersionRequest(PublishOptions):
@@ -903,6 +924,69 @@ class CompareResult(HubSerializer):
         }
 
 
+class PushChanges(CompareSummary):
+    class Meta:
+        # Inline, so the documented schema keeps its nullability.
+        ref_name = None
+
+
+class PushPreview(HubSerializer):
+    """What a push by name would publish; a dry_run push never writes.
+
+    changes is null when the current head is not eligible for distribution
+    (for example quarantined): nothing derived from its files is reported.
+    """
+
+    dry_run = s.BooleanField()
+    action = s.ChoiceField(choices=["create", "publish", "unchanged"])
+    name = s.CharField()
+    skill_id = s.UUIDField(allow_null=True)
+    head_version = s.IntegerField(allow_null=True)
+    head_digest = s.CharField(allow_null=True)
+    release_revision = s.IntegerField()
+    candidate_digest = s.CharField()
+    next_version = s.IntegerField(allow_null=True)
+    labels = s.ListField(child=s.CharField())
+    tags = s.ListField(child=s.CharField())
+    file_count = s.IntegerField()
+    total_bytes = s.IntegerField()
+    changes = PushChanges(allow_null=True)
+    checks = ChecksResult()
+
+
+class PushOutcome(HubSerializer):
+    """The 200 result of publish/: an unchanged PushResult or a dry-run PushPreview.
+
+    Swagger 2 has no oneOf. The two optional fields exist only so both
+    definitions are registered; the Meta override replaces these placeholder
+    properties with the documented alternatives. Never used to render output.
+
+    Runtime response validation checks the actual result, not the placeholders:
+    a result whose dry_run is true must be a complete PushPreview, and any other
+    result a complete PushResult.
+    """
+
+    class Meta:
+        ref_name = "SkillsHubPushOutcome"
+        swagger_schema_fields = {
+            "properties": {},
+            "x-anyOf": [
+                {"$ref": "#/definitions/SkillsHubPushResult"},
+                {"$ref": "#/definitions/SkillsHubPushPreview"},
+            ],
+        }
+
+    unchanged_push = PushResult(required=False)
+    dry_run_preview = PushPreview(required=False)
+
+    def to_internal_value(self, data):
+        is_preview = isinstance(data, dict) and data.get("dry_run") is True
+        chosen = (PushPreview if is_preview else PushResult)(data=data)
+        if not chosen.is_valid():
+            raise s.ValidationError(chosen.errors)
+        return chosen.validated_data
+
+
 class UsageDay(HubSerializer):
     day = s.DateField()
     version = s.IntegerField()
@@ -1051,6 +1135,13 @@ class ConflictDetail(HubSerializer):
     release_revision = s.IntegerField(required=False)
     retry_at = s.DateTimeField(required=False, allow_null=True)
     reason = s.CharField(required=False)
+    # Push-by-name head compare-and-swap: stale_base on publish (including its
+    # dry run), and release_conflict when a head precondition was also sent.
+    # Equal latest_digest and candidate_digest mean the requested bytes are
+    # already at head, not that this request's labels or evidence committed.
+    latest_digest = s.CharField(required=False, allow_null=True)
+    candidate_digest = s.CharField(required=False)
+    expected_head_digest = s.CharField(required=False, allow_null=True)
 
 
 class SkillsErrorDetail(s.JSONField):
@@ -1088,6 +1179,37 @@ class SkillsConflictError(SkillsError):
 
 class SkillsChecksError(SkillsError):
     detail = ChecksResult()  # type: ignore[assignment]
+
+
+class UnprocessableDetail(s.JSONField):
+    """Check diagnostics, or an empty object for a refusal without diagnostics.
+
+    A push can be refused with checks_failed/warnings_unacknowledged (a full
+    ChecksResult) or with context_quarantined (an empty detail object).
+    """
+
+    class Meta:
+        swagger_schema_fields = {
+            "type": "object",
+            "x-anyOf": [
+                {"$ref": "#/definitions/SkillsHubChecksResult"},
+                {"type": "object", "additionalProperties": False, "maxProperties": 0},
+            ],
+        }
+
+    def to_internal_value(self, data):
+        if not isinstance(data, dict):
+            raise s.ValidationError("Expected a check result or an empty object.")
+        if data:
+            detail = ChecksResult(data=data)
+            if set(data) - set(detail.fields):
+                raise s.ValidationError("Unknown check result fields.")
+            detail.is_valid(raise_exception=True)
+        return data
+
+
+class SkillsUnprocessableError(SkillsError):
+    detail = UnprocessableDetail()  # type: ignore[assignment]
 
 
 @cache

@@ -891,6 +891,86 @@ def test_openapi_exposes_all_new_routes_and_preflight_without_paid_header():
     )
 
 
+def _definition_refs(value):
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key == "$ref" and isinstance(item, str):
+                yield item
+            else:
+                yield from _definition_refs(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _definition_refs(item)
+
+
+def test_push_contract_documents_head_conflict_and_dry_run():
+    import json
+
+    from drf_yasg import openapi
+    from drf_yasg.generators import OpenAPISchemaGenerator
+
+    from model_hub.views import skills_hub as push_views
+
+    schema = OpenAPISchemaGenerator(
+        info=openapi.Info(title="Skills push", default_version="v1"),
+        patterns=[
+            path("model-hub/skills/publish/", push_views.SkillPushView.as_view())
+        ],
+    ).get_schema(request=None, public=True)
+    document = json.loads(json.dumps(schema))
+    # Dry run is a body flag on the one publish route, not a second route. The
+    # generator moves the common route prefix into basePath.
+    (route,) = document["paths"]
+    assert route.endswith("/publish/")
+    # Every referenced definition is registered, including the union branches.
+    for ref in set(_definition_refs(document)):
+        assert ref.removeprefix("#/definitions/") in document["definitions"], ref
+    conflict = schema.definitions["SkillsHubConflictDetail"]["properties"]
+    assert {
+        "base_version",
+        "latest_version",
+        "release_revision",
+        "latest_digest",
+        "candidate_digest",
+        "expected_head_digest",
+    } <= conflict.keys()
+    request = document["definitions"]["SkillsHubPushRequest"]["properties"]
+    assert {"expected_head_version", "expected_head_digest", "dry_run"} <= set(request)
+    assert request["dry_run"]["type"] == "boolean"
+    assert "ignored_paths" not in document["definitions"]["SkillsHubPushResult"][
+        "properties"
+    ]
+    operation = document["paths"][route]["post"]
+    assert (
+        operation["responses"]["201"]["schema"]["$ref"]
+        == "#/definitions/SkillsPushResultResponse"
+    )
+    assert (
+        operation["responses"]["200"]["schema"]["$ref"]
+        == "#/definitions/SkillsPushOutcomeResponse"
+    )
+    outcome = document["definitions"]["SkillsHubPushOutcome"]
+    assert outcome["x-anyOf"] == [
+        {"$ref": "#/definitions/SkillsHubPushResult"},
+        {"$ref": "#/definitions/SkillsHubPushPreview"},
+    ]
+    # The placeholder fields that register both branches are not on the wire.
+    assert not outcome.get("properties")
+    preview = document["definitions"]["SkillsHubPushPreview"]["properties"]
+    assert {"dry_run", "action", "candidate_digest", "next_version"} <= set(preview)
+    assert "ignored_paths" not in preview
+    assert preview["changes"].get("x-nullable") is True
+    assert operation["responses"]["409"]
+    unprocessable = operation["responses"]["422"]["schema"]["$ref"].removeprefix(
+        "#/definitions/"
+    )
+    detail = document["definitions"][unprocessable]["properties"]["detail"]
+    assert detail["x-anyOf"] == [
+        {"$ref": "#/definitions/SkillsHubChecksResult"},
+        {"type": "object", "additionalProperties": False, "maxProperties": 0},
+    ]
+
+
 def test_domain_error_contract_accepts_structured_conflict_detail():
     serializer = views.SkillTestSuiteView.put._swagger_auto_schema["responses"][409]
     payload = views.invalid_request({"cases": ["Invalid."]}).data
