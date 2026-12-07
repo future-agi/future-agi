@@ -43,6 +43,9 @@ name: Standalone install CI
 
 on:
   pull_request:
+    # The default activity types plus ready_for_review: a draft's runs skip
+    # the installs and the upgrade, and marking it ready starts the full run.
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [dev, main]
   push:
     branches: [dev, main]
@@ -184,6 +187,13 @@ jobs:
           else
             echo 'arches=["amd64"]' >> "$GITHUB_OUTPUT"
           fi
+      # Draft pull requests: the installs and the upgrade carry the draft
+      # condition and skip; the bootstrap unit tests still run. Marking the
+      # pull request ready for review starts a full run.
+      - name: Draft pull request, heavy suites wait for ready for review
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft
+        run: |
+          echo "::notice title=Draft pull request::The standalone and Distributed installs and the upgrade are skipped while this pull request is a draft. Mark it ready for review to start the full run."
 
   # The Standalone first boot (deploy/standalone/bin/bootstrap.py and its
   # starting page), the production overlay's checks and the install smoke
@@ -218,7 +228,7 @@ jobs:
   standalone-install:
     name: standalone install (${{ matrix.arch }})
     needs: changes
-    if: needs.changes.outputs.install == 'true'
+    if: needs.changes.outputs.install == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     strategy:
       fail-fast: false
       matrix:
@@ -619,7 +629,7 @@ jobs:
   distributed-install:
     name: fresh Distributed install (PeerDB CDC)
     needs: changes
-    if: needs.changes.outputs.distributed_cdc == 'true'
+    if: needs.changes.outputs.distributed_cdc == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     permissions:
@@ -668,8 +678,9 @@ jobs:
     # The label is read from the event: a re-run keeps the labels of the run
     # it repeats.
     if: >-
-      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-      || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'upgrade-check'))
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'upgrade-check')))
+      && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:

@@ -14,6 +14,7 @@ import pytest
 from django.db import OperationalError
 from django.test import override_settings
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework import status
 
 from accounts.models.workspace import Workspace
@@ -1803,7 +1804,7 @@ class TestTestExecutionRuntimeContracts:
         "simulate.views.run_test.run_eval_summary_task.apply_async",
         side_effect=TimeoutError("temporal dispatch timed out"),
     )
-    def test_eval_summary_refresh_tolerates_dispatch_failure(
+    def test_eval_summary_refresh_that_cannot_queue_says_so(
         self, mock_apply_async, auth_client, test_execution
     ):
         url = (
@@ -1813,10 +1814,12 @@ class TestTestExecutionRuntimeContracts:
 
         response = auth_client.post(url, {}, format="json")
 
-        assert response.status_code == status.HTTP_200_OK
-        assert response.data["status"] is True
-        assert "marked pending" in response.data["result"]["message"]
-        mock_apply_async.assert_called_once_with(args=(str(test_execution.id),))
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        mock_apply_async.assert_called_once()
+        # The run, and the press's stamp the job claims by.
+        handed_id, handed_stamp = mock_apply_async.call_args.kwargs["args"]
+        assert handed_id == str(test_execution.id)
+        assert parse_datetime(handed_stamp) is not None
         test_execution.refresh_from_db()
         assert (
             test_execution.eval_explanation_summary_status
@@ -3119,11 +3122,11 @@ class TestEvalExplanationSummaryRefreshView:
         "simulate.views.run_test.run_eval_summary_task.apply_async",
         side_effect=TimeoutError("temporal dispatch timed out"),
     )
-    def test_eval_explanation_refresh_marks_failed_when_dispatch_fails(
+    def test_eval_explanation_refresh_that_cannot_queue_keeps_the_summary_it_had(
         self, mock_apply_async, auth_client, test_execution
     ):
-        # Seed a terminal state so we can prove the view moved it off COMPLETED
-        # and did not leave it stuck mid-refresh when dispatch blew up.
+        # A current summary stays current when the refresh could not be
+        # queued; it is never left running with no job behind it.
         test_execution.eval_explanation_summary_status = (
             EvalExplanationSummaryStatus.COMPLETED
         )
@@ -3132,22 +3135,18 @@ class TestEvalExplanationSummaryRefreshView:
         url = self.URL_TEMPLATE.format(test_execution.id)
         response = auth_client.post(url, {}, format="json")
 
-        assert response.status_code == status.HTTP_200_OK
-        assert response.data["status"] is True
-        assert "marked pending" in response.data["result"]["message"]
-        mock_apply_async.assert_called_once_with(args=(str(test_execution.id),))
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        mock_apply_async.assert_called_once()
+        # The run, and the press's stamp the job claims by.
+        handed_id, handed_stamp = mock_apply_async.call_args.kwargs["args"]
+        assert handed_id == str(test_execution.id)
+        assert parse_datetime(handed_stamp) is not None
 
         test_execution.refresh_from_db()
-        # Should be PENDING or FAILED; must not be stuck in a live state like
-        # RUNNING or lie about COMPLETED.
-        assert test_execution.eval_explanation_summary_status in {
-            EvalExplanationSummaryStatus.PENDING,
-            EvalExplanationSummaryStatus.FAILED,
-        }
-        assert test_execution.eval_explanation_summary_status not in {
-            EvalExplanationSummaryStatus.RUNNING,
-            EvalExplanationSummaryStatus.COMPLETED,
-        }
+        assert (
+            test_execution.eval_explanation_summary_status
+            == EvalExplanationSummaryStatus.COMPLETED
+        )
 
 
 @pytest.mark.integration
