@@ -1798,7 +1798,7 @@ def emit_interrupted_usage(session: RlSession) -> None:
     if session.finished_at is not None:
         return
     grading = session.grading or {}
-    if not grading.get("customer_spoke") and not session.moves:
+    if not grading.get("customer_spoke"):
         return
     valid = _valid_usage_record(session, _judge_usage_record(session))
     if valid is None:

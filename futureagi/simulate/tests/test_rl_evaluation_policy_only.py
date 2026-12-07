@@ -1056,7 +1056,10 @@ def test_trial_cut_off_by_deadline_is_ungraded_evaluation_timeout(
                 {
                     "id": "c1",
                     "type": "function",
-                    "function": {"name": "lookup_order", "arguments": '{"order_id": "1"}'},
+                    "function": {
+                        "name": "lookup_order",
+                        "arguments": '{"order_id": "1"}',
+                    },
                 },
             ],
         }
@@ -1127,7 +1130,13 @@ def test_expired_api_key_stops_evaluation_as_key_revoked(
 
 
 def test_lost_worker_retry_graded_charges_once_total(
-    trainer, lock, provider, checkpoint, kicked, monkeypatch, django_capture_on_commit_callbacks
+    trainer,
+    lock,
+    provider,
+    checkpoint,
+    kicked,
+    monkeypatch,
+    django_capture_on_commit_callbacks,
 ):
     emitted: list[Any] = []
     monkeypatch.setattr(rl_sessions, "is_oss", lambda: False, raising=False)
@@ -1198,7 +1207,10 @@ def test_customer_spoke_terminal_with_empty_usage_bills_once_and_double_emit_sam
             "output": {
                 "finished": True,
                 "reward": None,
-                "metadata": {"futureagi_grading": {"graded": False}, "futureagi_usage": None},
+                "metadata": {
+                    "futureagi_grading": {"graded": False},
+                    "futureagi_usage": None,
+                },
             },
         }
     )
@@ -1289,10 +1301,13 @@ def test_dedupe_is_workspace_scoped_for_ready_environment(
         },
         unserved=frozenset(),
     )
-    with __import__("unittest.mock").mock.patch.object(
-        rl_sessions, "resolve_playable", return_value=playable
-    ), __import__("unittest.mock").mock.patch.object(
-        rl_sessions, "require_rl_usage", return_value=None
+    with (
+        __import__("unittest.mock").mock.patch.object(
+            rl_sessions, "resolve_playable", return_value=playable
+        ),
+        __import__("unittest.mock").mock.patch.object(
+            rl_sessions, "require_rl_usage", return_value=None
+        ),
     ):
         from django.test import RequestFactory
 
@@ -1309,10 +1324,213 @@ def test_dedupe_is_workspace_scoped_for_ready_environment(
                 "env_name": "ready-env-scope",
                 "checkpoint_id": "ckpt-ws",
                 "mode": "policy_only",
-                "policy": {"base_url": "https://checkpoint.example.com/v1", "api_key": "k", "model": "m"},
+                "policy": {
+                    "base_url": "https://checkpoint.example.com/v1",
+                    "api_key": "k",
+                    "model": "m",
+                },
                 "trials": 1,
             },
             idempotency_key=None,
         )
     assert created is True
     assert eval_b.id != eval_a.id
+
+
+@pytest.mark.parametrize("phase", ["ask", "preflight"])
+def test_slow_drip_headers_abort_at_total_deadline_and_close_socket(
+    trainer, lock, monkeypatch, settings, phase
+):
+    import socket
+    import threading
+    import time
+
+    settings.RL_TEST_EVALUATION_CHECKPOINT_TIMEOUT_SECONDS = 0.25
+    monkeypatch.setattr(rl_test_trials, "CHECKPOINT_RETRY_SECONDS", 0)
+    monkeypatch.setattr(
+        "agentcc.services.url_safety.build_ssrf_safe_session",
+        lambda message, **kwargs: requests.Session(),
+    )
+
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.bind(("127.0.0.1", 0))
+    server.listen(4)
+    port = server.getsockname()[1]
+
+    closed_by_client = threading.Event()
+    stop_server = threading.Event()
+
+    def _serve():
+        conns = []
+        try:
+            for _ in range(2):
+                if stop_server.is_set():
+                    break
+                server.settimeout(2.0)
+                try:
+                    conn, _ = server.accept()
+                except OSError:
+                    break
+                conns.append(conn)
+                try:
+                    conn.settimeout(1.0)
+                    buf = b""
+                    while b"\r\n\r\n" not in buf:
+                        chunk = conn.recv(4096)
+                        if not chunk:
+                            break
+                        buf += chunk
+                    header_bytes = (
+                        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                        b"X-Drip: " + b"a" * 80 + b"\r\n\r\n"
+                    )
+                    for i in range(len(header_bytes)):
+                        if stop_server.is_set():
+                            break
+                        conn.sendall(header_bytes[i : i + 1])
+                        stop_server.wait(0.05)
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    closed_by_client.set()
+        finally:
+            for c in conns:
+                try:
+                    c.close()
+                except OSError:
+                    pass
+            try:
+                server.close()
+            except OSError:
+                pass
+
+    thread = threading.Thread(target=_serve, daemon=True)
+    thread.start()
+
+    evaluation = RlEvaluation(
+        policy_base_url=f"http://127.0.0.1:{port}",
+        policy_model="m",
+    )
+    trial = RlEvaluationTrial(evaluation=evaluation, task="t", trial_index=0)
+    started_at = time.monotonic()
+    try:
+        if phase == "ask":
+            with pytest.raises(rl_test_trials._CheckpointFault) as exc:
+                rl_test_trials._ask(evaluation, "k", trial, [], [])
+            assert exc.value.code == "checkpoint_timeout"
+        else:
+            code = rl_test_trials._preflight(evaluation, "k")
+            assert code == "checkpoint_unreachable"
+    finally:
+        stop_server.set()
+    elapsed = time.monotonic() - started_at
+
+    assert elapsed < 1.2
+    thread.join(timeout=2.0)
+    assert closed_by_client.is_set()
+
+
+def test_partly_graded_with_platform_failures_finalizes_failed_refunds_cap_and_allows_retry(
+    trainer, lock, provider, checkpoint, kicked, settings
+):
+    from simulate.services.rl_evaluations import _counted
+
+    settings.RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT = 90
+    first_res = _start(trainer, {"trials": 2, "checkpoint_id": "ckpt-partly-pf"})
+    assert first_res.status_code == 202
+    evaluation = _evaluation(first_res)
+
+    rows = list(evaluation.trial_rows.order_by("trial_index", "task"))
+    assert len(rows) >= 2
+    rows[0].state = "graded"
+    rows[0].reward = 1.0
+    rows[0].save(update_fields=["state", "reward"])
+    evaluation.trial_rows.exclude(id=rows[0].id).update(
+        state="ungraded", ungraded_code="sandbox_failed"
+    )
+
+    rl_evaluations.advance_one(evaluation.id)
+    evaluation.refresh_from_db()
+
+    assert evaluation.state == "failed"
+    assert evaluation.stop_reason == "sandbox_failed"
+    assert evaluation.graded == 1
+    assert _counted(RlEvaluation.no_workspace_objects.all()).count() == 0
+
+    retry_res = _start(trainer, {"trials": 2, "checkpoint_id": "ckpt-partly-pf"})
+    assert retry_res.status_code == 202
+    assert retry_res.json()["evaluation_id"] != str(evaluation.id)
+
+
+def test_all_checkpoint_faults_finalize_failed_with_checkpoint_stop_reason_and_keep_cap(
+    trainer, lock, provider, checkpoint, kicked
+):
+    from simulate.services.rl_evaluations import _counted
+
+    res = _start(trainer, {"checkpoint_id": "ckpt-all-timeout"})
+    assert res.status_code == 202
+    evaluation = _evaluation(res)
+    evaluation.trial_rows.update(
+        state="ungraded",
+        ungraded_code="checkpoint_timeout",
+        claimed_at=timezone.now(),
+    )
+
+    rl_evaluations.advance_one(evaluation.id)
+    evaluation.refresh_from_db()
+
+    assert evaluation.state == "failed"
+    assert evaluation.stop_reason == "checkpoint_timeout"
+    assert _counted(RlEvaluation.no_workspace_objects.all()).count() == 1
+
+
+def test_interrupted_usage_skips_moves_without_customer_turn_and_release_removed_stop(
+    trainer, lock, provider, checkpoint, kicked, monkeypatch
+):
+    from django.db import transaction
+
+    from simulate.models import RlSession
+
+    emitted = []
+    monkeypatch.setattr(
+        rl_sessions, "_emit_usage_event", lambda **kw: emitted.append(kw)
+    )
+
+    evaluation = _evaluation(_start(trainer, {"checkpoint_id": "ckpt-s3"}))
+    session_moves = RlSession.no_workspace_objects.create(
+        organization=evaluation.organization,
+        workspace=evaluation.workspace,
+        locked_version=lock,
+        sandbox_token="t-moves",
+        last_seen_at=timezone.now(),
+        expires_at=timezone.now(),
+        task="t1",
+        test_evaluation=evaluation,
+        moves=[{"tool": "lookup", "args": {}}],
+        grading={},
+    )
+    with transaction.atomic():
+        rl_sessions.emit_interrupted_usage(session_moves)
+    assert emitted == []
+
+    trial = _claim(evaluation)[0]
+    session_rel = RlSession.no_workspace_objects.create(
+        organization=evaluation.organization,
+        workspace=evaluation.workspace,
+        locked_version=lock,
+        sandbox_token="t-rel",
+        last_seen_at=timezone.now(),
+        expires_at=timezone.now(),
+        task=trial.task,
+        test_evaluation=evaluation,
+        grading={"customer_spoke": True},
+    )
+    trial.session = session_rel
+    trial.save(update_fields=["session"])
+
+    def _stop_release_removed(*args, **kwargs):
+        raise rl_test_trials._Stop("release_removed")
+
+    monkeypatch.setattr(rl_test_trials, "_play", _stop_release_removed)
+    monkeypatch.setattr(rl_test_trials, "_safe_close", lambda *a, **k: None)
+
+    rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+    assert emitted == []

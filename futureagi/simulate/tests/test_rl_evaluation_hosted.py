@@ -3,6 +3,7 @@ split. One hosted test run plays it; each trial is scored with the train reward 
 trainer reads back counts only."""
 
 import json
+import uuid
 
 import pytest
 
@@ -416,8 +417,6 @@ def test_idempotency_key_with_different_x_deployment_returns_409(
 ):
     from simulate.models import HarnessLockedVersion
 
-    import uuid
-
     lock_orig = chat_agent
     env2 = HostedHarnessJob.objects.get(pk=lock_orig.environment_id)
     env2.pk = None
@@ -502,3 +501,74 @@ def test_policy_url_rejects_userinfo_query_and_excess_length(
         {"policy": {"base_url": bad_url, "api_key": KEY}},
     )
     assert response.status_code == 400
+
+
+@pytest.mark.parametrize("graded_count", [0, 1])
+def test_hosted_platform_failed_receipts_finalize_failed_refund_cap_and_allow_retry(
+    trainer, chat_agent, started, graded_count
+):
+    from simulate.services.hosted_harness import PLATFORM_FAILURE_DOMAINS
+    from simulate.services.rl_evaluations import _counted
+
+    res = _start(trainer, {"checkpoint_id": f"ckpt-hosted-pf-{graded_count}"})
+    assert res.status_code == 202
+    evaluation, run = _run_of(res)
+
+    attempt = register_attempt(run.id, endpoint_base_url="https://p.example").attempt
+    executions = list(run.scenario_executions.order_by("source_scenario__scenario_key"))
+    assert len(executions) >= 2
+    platform_domain = next(iter(PLATFORM_FAILURE_DOMAINS))
+    for idx, execution in enumerate(executions):
+        if idx < graded_count:
+            _receipt(
+                run,
+                attempt,
+                execution,
+                "passed",
+                policy_calls=2,
+            )
+        else:
+            _receipt(
+                run,
+                attempt,
+                execution,
+                "failed",
+                policy_calls=0,
+                failure={"domain": platform_domain, "message": "sandbox died"},
+            )
+    _finish(run)
+
+    rl_evaluations.advance_one(evaluation.id)
+    evaluation.refresh_from_db()
+
+    assert evaluation.state == RlEvaluation.State.FAILED
+    assert evaluation.stop_reason == "sandbox_failed"
+    assert evaluation.graded == graded_count
+    assert evaluation.ungraded_by == {"sandbox_failed": len(executions) - graded_count}
+    assert _counted(RlEvaluation.no_workspace_objects.all()).count() == 0
+
+    retry = _start(trainer, {"checkpoint_id": f"ckpt-hosted-pf-{graded_count}"})
+    assert retry.status_code == 202
+    assert retry.json()["evaluation_id"] != str(evaluation.id)
+
+
+def test_forget_ended_policy_keys_sweeps_terminal_evaluations(
+    trainer, chat_agent, started
+):
+    res = _start(trainer, {"checkpoint_id": "ckpt-sweep"})
+    assert res.status_code == 202
+    evaluation, _ = _run_of(res)
+    secret_name = evaluation.policy_secret
+    assert HostedHarnessSecret.no_workspace_objects.filter(name=secret_name).exists()
+
+    RlEvaluation.no_workspace_objects.filter(id=evaluation.id).update(
+        state=RlEvaluation.State.COMPLETED
+    )
+    deleted = rl_runs.forget_ended_policy_keys()
+
+    assert deleted == 1
+    assert not HostedHarnessSecret.no_workspace_objects.filter(
+        name=secret_name
+    ).exists()
+    evaluation.refresh_from_db()
+    assert evaluation.policy_secret == ""

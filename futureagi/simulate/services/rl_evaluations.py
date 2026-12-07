@@ -28,7 +28,7 @@ from typing import Any, cast
 import structlog
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Count, Exists, OuterRef, Q
+from django.db.models import Count, Exists, F, OuterRef, Q
 from django.utils import timezone
 
 from simulate.models import HostedHarnessJob, HostedHarnessSecret, RlEvaluation
@@ -151,7 +151,9 @@ def _policy_target(request, env_name: str | None) -> _Target:
 # --- POST /rl/v1/evaluations -----------------------------------------------------------------
 
 
-def _digest(body: Mapping[str, Any], target_key: str = "", workspace_id: Any = None) -> str:
+def _digest(
+    body: Mapping[str, Any], target_key: str = "", workspace_id: Any = None
+) -> str:
     """The request as a fingerprint: the same body gives the same digest, and the key is in it
     only as its own hash."""
     policy = dict(body.get("policy") or {})
@@ -193,12 +195,19 @@ _TRAINER_SIDE_CODES = [
 
 def _counted(queryset):
     """The evaluations that use up a place under the caps: every one exposed, except one that
-    failed on the platform's side alone (no trial graded, and no code that names the trainer's
-    side). That one gives its place back; it still counts in ``test_exposures``."""
+    failed on the platform's side alone (no trial graded or coverage shortfall from platform
+    failures, and no code that names the trainer's side). That one gives its place back; it
+    still counts in ``test_exposures``."""
+    min_coverage = int(settings.RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT)
+    insufficient_coverage = Q(graded=0) | (
+        ~Q(stop_reason="evaluation_timeout")
+        & Q(graded__lt=F("total") * (min_coverage / 100.0))
+    )
     platform_failed = (
-        Q(state=RlEvaluation.State.FAILED, graded=0)
+        Q(state=RlEvaluation.State.FAILED)
+        & insufficient_coverage
         & ~Q(ungraded_by__has_any_keys=_TRAINER_SIDE_CODES)
-        & ~Q(stop_reason="out_of_credits")
+        & ~Q(stop_reason__in=[*_TRAINER_SIDE_CODES, "out_of_credits"])
     )
     # A policy_only evaluation that timed out before any trial started (the org's test places were
     # full, or admissions were closed): its checkpoint saw nothing, so the place comes back.
@@ -321,6 +330,8 @@ def start_evaluation(
                         409,
                     )
                 return repeat, False
+        # Natural dedupe intentionally spans modes: one live or completed evaluation per
+        # (target_key, checkpoint_id) prevents double-exposing the test split across modes.
         existing = (
             rl_sessions.rl_scope(
                 request,
@@ -502,8 +513,10 @@ def _hosted_counts(evaluation: RlEvaluation) -> Counts:
         body = receipt.body or {}
         call = body.get("call") or {}
         failure = body.get("failure") or {}
-        if live and failure.get("domain") in PLATFORM_FAILURE_DOMAINS:
-            # The platform lost this attempt and the run will play it again.
+        if failure.get("domain") in PLATFORM_FAILURE_DOMAINS:
+            if not live:
+                counts.add(None, "sandbox_failed")
+            # While live, the platform lost this attempt and the run will play it again.
             continue
         value, code = rl_runs.reward(
             receipt.status, call.get("policy_calls"), call.get("reward_definition")
@@ -544,6 +557,37 @@ def _finalize(
     )
 
 
+def finalize_finished(evaluation: RlEvaluation, counts: Counts) -> None:
+    """Finalize a finished evaluation as FAILED when 0 graded or when a coverage shortfall
+    comes from platform codes (avoiding COMPLETED lockout and refunding caps for
+    platform-only failures), otherwise COMPLETED."""
+    if counts.graded == 0:
+        stop_reason = (
+            max(counts.ungraded_by, key=counts.ungraded_by.__getitem__)
+            if counts.ungraded_by
+            else "sandbox_failed"
+        )
+        _finalize(evaluation, RlEvaluation.State.FAILED, counts, stop_reason)
+        return
+    min_coverage = int(settings.RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT)
+    coverage_too_low = counts.graded * 100 < evaluation.total * min_coverage
+    platform_codes = {
+        code: n
+        for code, n in counts.ungraded_by.items()
+        if code not in _TRAINER_SIDE_CODES
+    }
+    platform_ungraded = sum(platform_codes.values())
+    if (
+        coverage_too_low
+        and platform_codes
+        and (counts.graded + platform_ungraded) * 100 >= evaluation.total * min_coverage
+    ):
+        stop_reason = max(platform_codes, key=platform_codes.__getitem__)
+        _finalize(evaluation, RlEvaluation.State.FAILED, counts, stop_reason)
+        return
+    _finalize(evaluation, RlEvaluation.State.COMPLETED, counts)
+
+
 def _advance_hosted(evaluation: RlEvaluation) -> None:
     from simulate.services.hosted_harness import TERMINAL_JOB_STATES
 
@@ -562,7 +606,7 @@ def _advance_hosted(evaluation: RlEvaluation) -> None:
         return
     counts = _hosted_counts(evaluation)
     if run.state == HostedHarnessJob.State.COMPLETED:
-        _finalize(evaluation, RlEvaluation.State.COMPLETED, counts)
+        finalize_finished(evaluation, counts)
     elif run.state == HostedHarnessJob.State.CANCELED:
         _finalize(
             evaluation,

@@ -18,8 +18,11 @@ key never enters one.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
+import socket
+import threading
 import time
 import uuid
 from datetime import datetime, timedelta
@@ -338,16 +341,9 @@ def advance(evaluation: RlEvaluation) -> None:
 
                 transaction.on_commit(_schedule)
     if not trials.filter(state__in=(Trial.State.PENDING, Trial.State.RUNNING)).exists():
-        eval_counts = counts(evaluation)
-        if eval_counts.graded == 0:
-            _finalize(
-                evaluation,
-                RlEvaluation.State.FAILED,
-                eval_counts,
-                "sandbox_failed",
-            )
-        else:
-            _finalize(evaluation, RlEvaluation.State.COMPLETED, eval_counts)
+        from simulate.services.rl_evaluations import finalize_finished
+
+        finalize_finished(evaluation, counts(evaluation))
 
 
 def _org_room(organization_id) -> int:
@@ -421,7 +417,7 @@ def play_trial(trial_id: str, claimed_at: datetime) -> None:
         _safe_close(trial)
     except _Stop as stop:
         trial.refresh_from_db(fields=["session"])
-        if trial.session is not None:
+        if trial.session is not None and stop.reason != "release_removed":
             rl_sessions.emit_interrupted_usage(trial.session)
         _settle(trial, claimed_at, reward=None, code=_code_for(stop.reason))
         _safe_close(trial)
@@ -676,24 +672,104 @@ def _set_raw_socket_timeout(response, remaining: float) -> None:
         sock.settimeout(max(0.001, remaining))
 
 
-def _post_bounded(http, url: str, *, deadline: float, **kwargs):
+@contextlib.contextmanager
+def _deadline_guard(http, deadline: float):
+    """Enforce one monotonic total deadline across connect, TLS, headers, and body by
+    shutting down and closing any in-flight connection socket the moment ``deadline`` expires."""
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise requests.Timeout("checkpoint deadline exceeded")
-    response = http.post(
-        url,
-        timeout=(min(10.0, remaining), remaining),
-        allow_redirects=False,
-        stream=True,
-        **kwargs,
-    )
-    if time.monotonic() >= deadline:
+    aborted = threading.Event()
+    lock = threading.Lock()
+    conns: list[Any] = []
+    restores: list[tuple[Any, str, Any]] = []
+
+    def _abort() -> None:
+        aborted.set()
+        with lock:
+            snapshot = list(conns)
+        for conn in snapshot:
+            sock = getattr(conn, "sock", None)
+            if sock is not None:
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+
+    if isinstance(http, requests.Session):
+        wrapped_pools: set[int] = set()
+
+        def _wrap_pool(pool):
+            if id(pool) in wrapped_pools:
+                return pool
+            wrapped_pools.add(id(pool))
+            orig_get_conn = pool._get_conn
+
+            def _tracked_get_conn(timeout=None):
+                if aborted.is_set():
+                    raise requests.Timeout("checkpoint deadline exceeded")
+                conn = orig_get_conn(timeout=timeout)
+                with lock:
+                    conns.append(conn)
+                if aborted.is_set():
+                    _abort()
+                    raise requests.Timeout("checkpoint deadline exceeded")
+                return conn
+
+            pool._get_conn = _tracked_get_conn
+            restores.append((pool, "_get_conn", orig_get_conn))
+            return pool
+
+        for adapter in http.adapters.values():
+            if hasattr(adapter, "get_connection_with_tls_context"):
+                orig_get_pool = adapter.get_connection_with_tls_context
+
+                def _tracked_get_pool(*args, _orig=orig_get_pool, **kwargs):
+                    return _wrap_pool(_orig(*args, **kwargs))
+
+                adapter.get_connection_with_tls_context = _tracked_get_pool
+                restores.append(
+                    (adapter, "get_connection_with_tls_context", orig_get_pool)
+                )
+
+    timer = threading.Timer(remaining, _abort)
+    timer.daemon = True
+    timer.start()
+    try:
+        yield aborted
+    finally:
+        timer.cancel()
+        for obj, attr, orig in reversed(restores):
+            setattr(obj, attr, orig)
+
+
+def _post_bounded(http, url: str, *, deadline: float, aborted=None, **kwargs):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0 or (aborted is not None and aborted.is_set()):
+        raise requests.Timeout("checkpoint deadline exceeded")
+    try:
+        response = http.post(
+            url,
+            timeout=(min(10.0, remaining), remaining),
+            allow_redirects=False,
+            stream=True,
+            **kwargs,
+        )
+    except requests.RequestException as exc:
+        if (aborted is not None and aborted.is_set()) or time.monotonic() >= deadline:
+            raise requests.Timeout("checkpoint deadline exceeded") from exc
+        raise
+    if (aborted is not None and aborted.is_set()) or time.monotonic() >= deadline:
         response.close()
         raise requests.Timeout("checkpoint deadline exceeded")
     return response
 
 
-def _read_bounded(response, deadline: float, max_bytes: int) -> bytes:
+def _read_bounded(response, deadline: float, max_bytes: int, *, aborted=None) -> bytes:
     chunks: list[bytes] = []
     total = 0
     raw = getattr(response, "raw", None)
@@ -701,7 +777,7 @@ def _read_bounded(response, deadline: float, max_bytes: int) -> bytes:
     is_read1 = hasattr(raw, "read1")
     while total <= max_bytes:
         remaining = deadline - time.monotonic()
-        if remaining <= 0:
+        if remaining <= 0 or (aborted is not None and aborted.is_set()):
             raise requests.Timeout("checkpoint response deadline exceeded")
         if is_read1:
             _set_raw_socket_timeout(response, remaining)
@@ -710,10 +786,20 @@ def _read_bounded(response, deadline: float, max_bytes: int) -> bytes:
             chunk = reader(read_size, decode_content=True)
         except requests.ConnectionError as exc:
             cause = exc.__cause__ or (exc.args[0] if exc.args else None)
-            if isinstance(cause, _READ_TIMEOUTS) or time.monotonic() >= deadline:
+            if (
+                isinstance(cause, _READ_TIMEOUTS)
+                or (aborted is not None and aborted.is_set())
+                or time.monotonic() >= deadline
+            ):
                 raise requests.Timeout("checkpoint response deadline exceeded") from exc
             raise
-        if time.monotonic() >= deadline:
+        except (*_READ_BROKEN, OSError) as exc:
+            if (
+                aborted is not None and aborted.is_set()
+            ) or time.monotonic() >= deadline:
+                raise requests.Timeout("checkpoint response deadline exceeded") from exc
+            raise
+        if (aborted is not None and aborted.is_set()) or time.monotonic() >= deadline:
             raise requests.Timeout("checkpoint response deadline exceeded")
         if not chunk:
             break
@@ -741,46 +827,58 @@ def _ask(
                 time.sleep(CHECKPOINT_RETRY_SECONDS)
             deadline = time.monotonic() + turn_timeout
             try:
-                response = _post_bounded(
-                    http,
-                    f"{evaluation.policy_base_url}/chat/completions",
-                    deadline=deadline,
-                    json={
-                        "model": evaluation.policy_model,
-                        "messages": messages,
-                        "tools": tools,
-                        "tool_choice": "auto",
-                    },
-                    headers={"Authorization": f"Bearer {key}"},
-                )
-            except _UNREACHABLE:
-                busy = None
-                last = "checkpoint_unreachable"
-                continue
+                with _deadline_guard(http, deadline) as aborted:
+                    try:
+                        response = _post_bounded(
+                            http,
+                            f"{evaluation.policy_base_url}/chat/completions",
+                            deadline=deadline,
+                            aborted=aborted,
+                            json={
+                                "model": evaluation.policy_model,
+                                "messages": messages,
+                                "tools": tools,
+                                "tool_choice": "auto",
+                            },
+                            headers={"Authorization": f"Bearer {key}"},
+                        )
+                    except _UNREACHABLE:
+                        busy = None
+                        last = "checkpoint_unreachable"
+                        continue
+                    except requests.Timeout:
+                        busy = None
+                        last = "checkpoint_timeout"
+                        continue
+                    try:
+                        if response.status_code == 429:
+                            busy = _retry_after(response)
+                            continue
+                        if response.status_code >= 500:
+                            busy = None
+                            last = "checkpoint_unreachable"
+                            continue
+                        if response.status_code >= 300:
+                            raise _CheckpointFault("checkpoint_refused")
+                        try:
+                            raw = _read_bounded(
+                                response,
+                                deadline,
+                                MAX_CHECKPOINT_BYTES,
+                                aborted=aborted,
+                            )
+                        except _READ_TIMEOUTS as exc:
+                            raise _CheckpointFault("checkpoint_timeout") from exc
+                        except _READ_BROKEN as exc:
+                            if aborted.is_set() or time.monotonic() >= deadline:
+                                raise _CheckpointFault("checkpoint_timeout") from exc
+                            raise _CheckpointFault("checkpoint_unreachable") from exc
+                    finally:
+                        response.close()
             except requests.Timeout:
                 busy = None
                 last = "checkpoint_timeout"
                 continue
-            try:
-                if response.status_code == 429:
-                    busy = _retry_after(response)
-                    continue
-                if response.status_code >= 500:
-                    busy = None
-                    last = "checkpoint_unreachable"
-                    continue
-                if response.status_code >= 300:
-                    raise _CheckpointFault("checkpoint_refused")
-                try:
-                    raw = _read_bounded(response, deadline, MAX_CHECKPOINT_BYTES)
-                except _READ_TIMEOUTS as exc:
-                    raise _CheckpointFault("checkpoint_timeout") from exc
-                except _READ_BROKEN as exc:
-                    if time.monotonic() >= deadline:
-                        raise _CheckpointFault("checkpoint_timeout") from exc
-                    raise _CheckpointFault("checkpoint_unreachable") from exc
-            finally:
-                response.close()
             if len(raw) > MAX_CHECKPOINT_BYTES:
                 raise _CheckpointFault("checkpoint_bad_output")
             try:
@@ -813,23 +911,25 @@ def _preflight(evaluation: RlEvaluation, key: str) -> str | None:
                 time.sleep(CHECKPOINT_RETRY_SECONDS)
             deadline = time.monotonic() + turn_timeout
             try:
-                response = _post_bounded(
-                    http,
-                    f"{evaluation.policy_base_url}/chat/completions",
-                    deadline=deadline,
-                    json={
-                        "model": evaluation.policy_model,
-                        "messages": [{"role": "user", "content": "ping"}],
-                        "max_tokens": 1,
-                    },
-                    headers={"Authorization": f"Bearer {key}"},
-                )
+                with _deadline_guard(http, deadline) as aborted:
+                    response = _post_bounded(
+                        http,
+                        f"{evaluation.policy_base_url}/chat/completions",
+                        deadline=deadline,
+                        aborted=aborted,
+                        json={
+                            "model": evaluation.policy_model,
+                            "messages": [{"role": "user", "content": "ping"}],
+                            "max_tokens": 1,
+                        },
+                        headers={"Authorization": f"Bearer {key}"},
+                    )
+                    status = response.status_code
+                    busy = _retry_after(response) if status == 429 else None
+                    response.close()
             except (*_UNREACHABLE, requests.Timeout):
                 busy = None
                 continue
-            status = response.status_code
-            busy = _retry_after(response) if status == 429 else None
-            response.close()
             if status < 300 or status in (400, 422):
                 return None
             if status == 429 or status >= 500:
