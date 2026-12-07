@@ -414,6 +414,43 @@ class TestGetKpiEvalMetricsQuery:
         # avg_value: (100 + 0) / 2 = 50.0
         assert float(pf[3]) == 50.0
 
+    @pytest.mark.parametrize(
+        ("outputs", "expected"),
+        [
+            (
+                ((" pass_fail ", "Passed"), ("\tPASS/FAIL\n", "Failed")),
+                ("Pass/Fail", 50, None, 0),
+            ),
+            (((" PERCENTAGE ", 0.25), ("SCORE", 0.75)), ("score", 50, None, 0)),
+            (
+                ((" deterministic ", "yes"), ("CHOICES", "yes")),
+                ("choices", None, "yes", 2),
+            ),
+        ],
+    )
+    def test_output_type_aliases_aggregate_together(
+        self, test_execution, scenario, outputs, expected
+    ):
+        metric_id = str(uuid.uuid4())
+        for output_type, output in outputs:
+            CallExecution.objects.create(
+                test_execution=test_execution,
+                scenario=scenario,
+                status="completed",
+                eval_outputs={
+                    metric_id: {
+                        "name": "Quality",
+                        "output_type": output_type,
+                        "output": output,
+                    }
+                },
+            )
+
+        query, params = get_kpi_eval_metrics_query(test_execution.id)
+        with connection.cursor() as cursor:
+            cursor.execute(query, params)
+            assert cursor.fetchall() == [(metric_id, "Quality", *expected)]
+
     def test_score_aggregation(self, eval_call_executions, test_execution):
         """Test score metric averages (value * 100)."""
         calls, metric_id_1, metric_id_2 = eval_call_executions
@@ -726,6 +763,25 @@ class TestGetKpiEvalMetricsQuery:
         assert [j.outcome for j in judgements] == ["failed", "failed"]
         for judgement in judgements:
             assert avg_value == pytest.approx(judgement.score * 100)
+
+    def test_kpi_clamps_scalar_and_wrapped_scores_before_reversing(
+        self, reversed_eval_config, test_execution, scenario
+    ):
+        values = [1e307, {"score": -5}, {"score": 25}, "NaN", {"score": "Infinity"}]
+        _seed_reversed_outputs(
+            test_execution,
+            scenario,
+            reversed_eval_config,
+            [(value, "score") for value in values],
+        )
+
+        query, params = get_kpi_eval_metrics_query(test_execution.id)
+        with connection.cursor() as cursor:
+            cursor.execute(query, params)
+            (row,) = cursor.fetchall()
+
+        # The measured scores reverse to 0, 100 and 75 percent.
+        assert float(row[3]) == 58.3
 
     def test_reversed_score_eval_summary_matches_kpi(self, reversed_eval_config):
         """The eval summary reverses a stored score by the same rule, so its

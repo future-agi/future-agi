@@ -13,6 +13,7 @@ from django.conf import settings
 
 from evaluations.engine.instance import resolve_pass_threshold
 from simulate.models import SimulateEvalConfig
+from simulate.utils.numeric_scores import normalized_numeric_score
 
 logger = logging.getLogger(__name__)
 
@@ -184,16 +185,6 @@ def live_eval_specs_by_run_test(run_test_ids: Iterable[Any]) -> dict[Any, LiveEv
     return specs
 
 
-def _number(value: Any) -> float | None:
-    if isinstance(value, bool):
-        return float(value)
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return None
-    return number if math.isfinite(number) else None
-
-
 def _choice_score(value: Any, scores: dict[str, float]) -> float | None:
     if isinstance(value, dict):
         value = value.get("choices", value.get("choice"))
@@ -229,14 +220,7 @@ def _raw_score(value: Any, spec: EvalScoringSpec) -> float | None:
             return 0.0
     if isinstance(value, str) and value.strip().lower() in {"true", "false"}:
         return 1.0 if value.strip().lower() == "true" else 0.0
-    number = _number(value)
-    if number is None:
-        return None
-    if spec.output_type == "pass_fail":
-        return 1.0 if number > 0 else 0.0
-    if number > 1:
-        number /= 100.0
-    return max(0.0, min(1.0, number))
+    return normalized_numeric_score(value, pass_fail=spec.output_type == "pass_fail")
 
 
 def judge_stored_eval(eval_data: Any, spec: EvalScoringSpec) -> EvalJudgement:
