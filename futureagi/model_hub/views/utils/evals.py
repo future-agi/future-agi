@@ -88,7 +88,10 @@ def run_eval_func(
         raise ValueError("Cannot specify resolved_version when use_working_copy=True.")
 
     from evaluations.engine import instance as eval_instance_module
-    from evaluations.engine.version_switch import build_from_version_enabled
+    from evaluations.engine.version_switch import (
+        build_from_version_enabled,
+        resolve_version_for_tracking,
+    )
     from model_hub.services.eval_template_as_of import (
         is_template_version_copy,
         template_as_of_version,
@@ -99,15 +102,21 @@ def run_eval_func(
     tracked_version = None
     if not use_working_copy:
         passed_version = kwargs.get("resolved_version")
-        if passed_version is not None and not getattr(passed_version, "deleted", False):
+        if passed_version is not None and (
+            not build_from_version or not getattr(passed_version, "deleted", False)
+        ):
             if build_from_version:
                 validate_pinned_version_template(
                     passed_version, getattr(template, "pk", None)
                 )
             tracked_version = passed_version
         elif not is_template_version_copy(template):
-            tracked_version = eval_instance_module.resolve_version(
-                template, organization=org
+            tracked_version = resolve_version_for_tracking(
+                lambda: eval_instance_module.resolve_version(
+                    template, organization=org
+                ),
+                path="views.utils.evals.run_eval_func",
+                template_id=str(getattr(template, "id", "")),
             )
         if build_from_version and not is_template_version_copy(template):
             template = template_as_of_version(template, tracked_version)

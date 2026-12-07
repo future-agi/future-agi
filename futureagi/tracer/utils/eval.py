@@ -76,11 +76,18 @@ _UNSET = object()
 def _prepare_tracer_eval_template(eval_template, organization=None):
     """Resolve the active template version once and materialize a copy when enabled."""
     from evaluations.engine import instance as eval_instance_module
-    from evaluations.engine.version_switch import build_from_version_enabled
+    from evaluations.engine.version_switch import (
+        build_from_version_enabled,
+        resolve_version_for_tracking,
+    )
     from model_hub.services.eval_template_as_of import template_as_of_version
 
-    resolved_version = eval_instance_module.resolve_version(
-        eval_template, organization=organization
+    resolved_version = resolve_version_for_tracking(
+        lambda: eval_instance_module.resolve_version(
+            eval_template, organization=organization
+        ),
+        path="tracer.utils.eval._prepare_tracer_eval_template",
+        template_id=str(getattr(eval_template, "id", "")),
     )
     if build_from_version_enabled():
         eval_template = template_as_of_version(eval_template, resolved_version)
@@ -91,13 +98,17 @@ def _stamp_eval_version(source_config, eval_template, resolved_version=_UNSET):
     """Record which template version produced this usage log.
 
     Reuses the caller's resolved version when supplied so stamping and execution
-    read the same version; database errors propagate rather than silently
-    dropping attribution.
+    read the same version.
     """
     if resolved_version is _UNSET:
         from evaluations.engine import instance as eval_instance_module
+        from evaluations.engine.version_switch import resolve_version_for_tracking
 
-        resolved_version = eval_instance_module.resolve_version(eval_template)
+        resolved_version = resolve_version_for_tracking(
+            lambda: eval_instance_module.resolve_version(eval_template),
+            path="tracer.utils.eval._stamp_eval_version",
+            template_id=str(getattr(eval_template, "id", "")),
+        )
     if resolved_version is not None:
         source_config["version_id"] = str(resolved_version.id)
         source_config["version_number"] = resolved_version.version_number

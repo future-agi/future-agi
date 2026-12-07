@@ -223,7 +223,12 @@ def test_run_eval_func_runner_effective_config_respects_switch_state(
 
 
 @pytest.mark.django_db
-def test_tracer_stamp_eval_version_propagates_database_error():
+@pytest.mark.parametrize("enabled", [0, 1])
+def test_tracer_version_lookup_error_logged_when_off_and_raised_when_on(
+    monkeypatch, enabled
+):
+    from structlog.testing import capture_logs
+
     org, workspace, user = _make_org_ws_user("tracer-stamp-err")
     template = EvalTemplate.no_workspace_objects.create(
         name=f"tracer-stamp-err-{uuid.uuid4().hex[:8]}",
@@ -231,13 +236,20 @@ def test_tracer_stamp_eval_version_propagates_database_error():
         workspace=workspace,
         owner=OwnerChoices.USER.value,
         eval_type="llm",
-        config={"eval_type_id": "CustomPromptEvaluator", "output": "Pass/Fail"},
+        config={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["input"],
+            "rule_prompt": "ROW {{input}}",
+            "model": "turing_large",
+        },
+        criteria="ROW {{input}}",
         model="turing_large",
     )
     EvalTemplateVersion.objects.create_version(
         eval_template=template,
         config_snapshot=template.config,
-        criteria="",
+        criteria="V1 {{input}}",
         model="turing_large",
         user=user,
         organization=org,
@@ -245,8 +257,253 @@ def test_tracer_stamp_eval_version_propagates_database_error():
         make_default=True,
     )
 
-    with _fail_version_reads(), pytest.raises(OperationalError):
-        tracer_eval_module._stamp_eval_version({}, template)
+    if enabled:
+        with (
+            override_settings(**{SETTING_NAME: 1}),
+            _fail_version_reads(),
+            pytest.raises(OperationalError),
+        ):
+            tracer_eval_module._stamp_eval_version({}, template)
+        with (
+            override_settings(**{SETTING_NAME: 1}),
+            _fail_version_reads(),
+            pytest.raises(OperationalError),
+        ):
+            tracer_eval_module._prepare_tracer_eval_template(template, organization=org)
+    else:
+        source_config = {}
+        with (
+            override_settings(**{SETTING_NAME: 0}),
+            _fail_version_reads(),
+            capture_logs() as stamp_records,
+        ):
+            tracer_eval_module._stamp_eval_version(source_config, template)
+        assert "version_id" not in source_config
+        assert "version_number" not in source_config
+        assert any(
+            r.get("event") == "version_tracking_failed" and r.get("path")
+            for r in stamp_records
+        )
+
+        # Full tracer run path (_execute_evaluation -> _prepare_tracer_eval_template -> billing).
+        billing_configs = []
+
+        def fake_log_and_deduct(organization, api_call_type, config=None, **_kw):
+            billing_configs.append(dict(config or {}))
+            return SimpleNamespace(
+                log_id="log-tracer-err-off",
+                config=json.dumps(config or {}, default=str),
+                status=APICallStatusChoices.PROCESSING.value,
+                input_token_count=0,
+                save=MagicMock(),
+            )
+
+        project = SimpleNamespace(
+            id=uuid.uuid4(),
+            organization=org,
+            workspace=workspace,
+            config=[],
+            save=MagicMock(),
+        )
+        project_version = SimpleNamespace(id=uuid.uuid4(), config=[], save=MagicMock())
+        trace = SimpleNamespace(
+            id=uuid.uuid4(), project=project, project_id=project.id, session=None
+        )
+        span = SimpleNamespace(
+            id=str(uuid.uuid4()),
+            trace=trace,
+            trace_id=trace.id,
+            project=project,
+            project_id=project.id,
+            project_version=project_version,
+        )
+        custom_cfg = SimpleNamespace(
+            id=uuid.uuid4(),
+            name="tracer-err-cfg",
+            eval_template=template,
+            model=None,
+            kb_id=None,
+            project_id=project.id,
+            config={},
+            error_localizer=False,
+        )
+        seen_templates = []
+
+        def fake_run_eval(req):
+            seen_templates.append(req.eval_template)
+            return SimpleNamespace(
+                failure=False,
+                output=True,
+                reason="ok",
+                runtime=0.01,
+                cost={"total_cost": 0},
+                token_usage={},
+                evaluator=SimpleNamespace(model="turing_large"),
+            )
+
+        monkeypatch.setattr(
+            tracer_eval_module,
+            "log_and_deduct_cost_for_api_request",
+            fake_log_and_deduct,
+        )
+        monkeypatch.setattr(
+            tracer_eval_module, "_inject_ground_truth", lambda rp, *_, **__: rp
+        )
+        monkeypatch.setattr(
+            tracer_eval_module, "_collect_run_warnings", lambda *_, **__: []
+        )
+        monkeypatch.setattr(
+            tracer_eval_module, "_emit_eval_billing", lambda *_, **__: None
+        )
+        monkeypatch.setattr(
+            tracer_eval_module,
+            "_persist_eval_logger",
+            lambda _kw: SimpleNamespace(id=uuid.uuid4()),
+        )
+        monkeypatch.setattr("evaluations.engine.run_eval", fake_run_eval)
+        monkeypatch.setattr(
+            tracer_eval_module, "run_eval", fake_run_eval, raising=False
+        )
+        monkeypatch.setattr(
+            "tracer.services.eval_tasks.entries.in_engine_write_mode", lambda: True
+        )
+        monkeypatch.setattr(
+            tracer_eval_module.CustomEvalConfig.objects,
+            "using",
+            lambda *_: SimpleNamespace(get=lambda **_: custom_cfg),
+        )
+
+        with (
+            override_settings(**{SETTING_NAME: 0}),
+            _fail_version_reads(),
+            capture_logs() as run_records,
+        ):
+            tracer_eval_module._execute_evaluation(
+                span.id,
+                custom_cfg.id,
+                None,
+                "observe",
+                run_params={"input": "hello"},
+                observation_span=span,
+            )
+
+        assert seen_templates == [template]
+        assert len(billing_configs) == 1
+        assert "version_id" not in billing_configs[0]
+        assert "version_number" not in billing_configs[0]
+        assert any(
+            r.get("event") == "version_tracking_failed" and r.get("path")
+            for r in run_records
+        )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("enabled", [0, 1])
+def test_dataset_single_task_version_lookup_error_logged_when_off_and_raised_when_on(
+    monkeypatch, enabled
+):
+    """process_single_evaluation logs and continues without a stamp when off, and raises when on."""
+    from structlog.testing import capture_logs
+
+    from model_hub.models.develop_dataset import Dataset
+    from model_hub.models.evals_metric import UserEvalMetric
+    from model_hub.tasks import user_evaluation as user_eval_task_module
+
+    org, workspace, user = _make_org_ws_user("task-db-err")
+    dataset = Dataset.objects.create(
+        name="task-db-err-ds", organization=org, workspace=workspace
+    )
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"task-db-err-tpl-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="ROW",
+        model="turing_large",
+    )
+    metric = UserEvalMetric.objects.create(
+        name="task-db-err-metric",
+        dataset=dataset,
+        organization=org,
+        workspace=workspace,
+        template=template,
+        config={"mapping": {}},
+    )
+
+    captured_source_configs = []
+
+    class _StubRunner:
+        def __init__(self, **kwargs):
+            captured_source_configs.append(dict(kwargs.get("source_configs") or {}))
+            self._check_cancel_callback = None
+
+        def _get_all_column_ids_being_used(self):
+            return []
+
+        def run_prompt(self):
+            return None
+
+    monkeypatch.setattr(user_eval_task_module, "EvaluationRunner", _StubRunner)
+    monkeypatch.setattr(
+        "ee.usage.services.metering.check_usage",
+        lambda *_a, **_k: SimpleNamespace(allowed=True),
+        raising=False,
+    )
+    monkeypatch.setattr(
+        user_eval_task_module, "get_mixpanel_properties", lambda **_k: {}
+    )
+    monkeypatch.setattr(
+        user_eval_task_module, "track_mixpanel_event", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(
+        user_eval_task_module.evaluation_tracker,
+        "is_running",
+        lambda *_a, **_k: False,
+    )
+    monkeypatch.setattr(
+        user_eval_task_module.evaluation_tracker,
+        "mark_running",
+        lambda *_a, **_k: None,
+    )
+    monkeypatch.setattr(
+        user_eval_task_module.evaluation_tracker,
+        "mark_completed",
+        lambda *_a, **_k: None,
+    )
+    monkeypatch.setattr(
+        user_eval_task_module.evaluation_tracker,
+        "clear_cancel_flag",
+        lambda *_a, **_k: None,
+    )
+    monkeypatch.setattr(
+        user_eval_task_module.evaluation_tracker,
+        "should_cancel",
+        lambda *_a, **_k: False,
+    )
+
+    if enabled:
+        with (
+            override_settings(**{SETTING_NAME: 1}),
+            _fail_version_reads(),
+            pytest.raises(OperationalError),
+        ):
+            user_eval_task_module.process_single_evaluation(metric)
+    else:
+        with (
+            override_settings(**{SETTING_NAME: 0}),
+            _fail_version_reads(),
+            capture_logs() as records,
+        ):
+            user_eval_task_module.process_single_evaluation(metric)
+        assert len(captured_source_configs) == 1
+        assert "version_id" not in captured_source_configs[0]
+        assert "version_number" not in captured_source_configs[0]
+        assert any(
+            r.get("event") == "version_tracking_failed" and r.get("path")
+            for r in records
+        )
 
 
 @pytest.mark.django_db

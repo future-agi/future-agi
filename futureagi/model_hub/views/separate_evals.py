@@ -5345,6 +5345,7 @@ class CompositeEvalExecuteView(APIView):
         from model_hub.types import CompositeExecuteRequest, CompositeExecuteResponse
         from model_hub.utils.composite_execution import (
             execute_composite_children_sync,
+            prepare_composite_child,
         )
 
         try:
@@ -5372,14 +5373,20 @@ class CompositeEvalExecuteView(APIView):
             if not child_links:
                 return self._gm.bad_request("Composite eval has no children.")
 
+            prepared_children = {
+                str(link.child_id): prepare_composite_child(link, org=org)
+                for link in child_links
+            }
+
             # Defence in depth — if a child has been edited since it was added
             # to the composite, reject the run with a clear message rather than
             # silently aggregating mismatched score shapes.
             if parent.composite_child_axis:
                 for link in child_links:
+                    effective_child, _ = prepared_children[str(link.child_id)]
                     try:
                         _validate_child_matches_axis(
-                            link.child, parent.composite_child_axis
+                            effective_child, parent.composite_child_axis
                         )
                     except ValueError as ve:
                         return self._gm.bad_request(
@@ -5405,6 +5412,7 @@ class CompositeEvalExecuteView(APIView):
                 call_context=req.call_context,
                 error_localizer=req.error_localizer,
                 source="composite_eval",
+                prepared_children=prepared_children,
             )
 
             # Persist Evaluation records: 1 parent + N children
@@ -5483,6 +5491,7 @@ class CompositeEvalAdhocExecuteView(APIView):
         )
         from model_hub.utils.composite_execution import (
             execute_composite_children_sync,
+            prepare_composite_child,
         )
 
         try:
@@ -5528,13 +5537,6 @@ class CompositeEvalAdhocExecuteView(APIView):
                     "One or more child template IDs are invalid or not accessible."
                 )
 
-            if req.composite_child_axis:
-                for child in children_by_id.values():
-                    try:
-                        _validate_child_matches_axis(child, req.composite_child_axis)
-                    except ValueError as ve:
-                        return self._gm.bad_request(str(ve))
-
             # Build an unsaved parent template carrying the aggregation config
             # the runner reads. Never .save() this — it must stay in-memory.
             parent = EvalTemplate(
@@ -5565,6 +5567,24 @@ class CompositeEvalAdhocExecuteView(APIView):
                 )
                 child_links.append(link)
 
+            prepared_children = {}
+            for link in child_links:
+                child_key = str(link.child_id)
+                if child_key not in prepared_children:
+                    prepared_children[child_key] = prepare_composite_child(
+                        link, org=org
+                    )
+
+            if req.composite_child_axis:
+                for link in child_links:
+                    effective_child, _ = prepared_children[str(link.child_id)]
+                    try:
+                        _validate_child_matches_axis(
+                            effective_child, req.composite_child_axis
+                        )
+                    except ValueError as ve:
+                        return self._gm.bad_request(str(ve))
+
             outcome = execute_composite_children_sync(
                 parent=parent,
                 child_links=child_links,
@@ -5581,6 +5601,7 @@ class CompositeEvalAdhocExecuteView(APIView):
                 call_context=req.call_context,
                 error_localizer=req.error_localizer,
                 source="composite_eval_adhoc",
+                prepared_children=prepared_children,
             )
 
             completed = sum(

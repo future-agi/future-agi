@@ -13021,11 +13021,19 @@ def run_evaluation_task(evaluation_data):
                     runner_source_configs.setdefault("source", "dataset")
                     # Stamp which eval version will run — pinned wins, else
                     # the template default (resolve_for_metric).
-                    version = EvalTemplateVersion.objects.resolve_for_metric(metric)
+                    from functools import partial
+
+                    from evaluations.engine.version_switch import (
+                        build_from_version_enabled,
+                        resolve_version_for_tracking,
+                    )
+
+                    version = resolve_version_for_tracking(
+                        partial(EvalTemplateVersion.objects.resolve_for_metric, metric),
+                        path="views.develop_dataset.run_evaluation_task",
+                        metric_id=str(metric_id),
+                    )
                     if version:
-                        from evaluations.engine.version_switch import (
-                            build_from_version_enabled,
-                        )
                         from model_hub.services.eval_template_as_of import (
                             validate_pinned_version_template,
                         )

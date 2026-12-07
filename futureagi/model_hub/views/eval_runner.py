@@ -1091,10 +1091,16 @@ class EvaluationRunner:
             )
 
         if not self.use_working_copy and self.version_number is None:
+            from evaluations.engine.version_switch import resolve_version_for_tracking
+
             # Resolve the version that will actually run (pinned wins, else
             # template default) so run records and usage logs agree.
-            self._resolved_version = EvalTemplateVersion.objects.resolve_for_metric(
-                self.user_eval_metric
+            self._resolved_version = resolve_version_for_tracking(
+                lambda: EvalTemplateVersion.objects.resolve_for_metric(
+                    self.user_eval_metric
+                ),
+                path="views.eval_runner.EvaluationRunner._initialize_eval_metric",
+                metric_id=str(self.user_eval_metric_id),
             )
             if self._resolved_version:
                 self.version_number = self._resolved_version.version_number
