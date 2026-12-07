@@ -8,6 +8,7 @@ Usage in views:
 """
 
 import uuid
+from collections.abc import Mapping
 
 from rest_framework.permissions import BasePermission
 from rest_framework.serializers import UUIDField
@@ -85,11 +86,12 @@ class IsOrganizationAdminOrWorkspaceAdmin(BasePermission):
     message = "Organization admin or workspace admin access required."
 
     def has_permission(self, request, view):
-        for named in (
-            request.data.get("workspace_id"),
-            request.headers.get("X-Workspace-Id"),
-        ):
-            if bound_key_names_other_workspace(request, named):
+        if _is_workspace_bound_key(request):
+            data = getattr(request, "data", None)
+            named = [request.headers.get("X-Workspace-Id")]
+            if isinstance(data, Mapping):
+                named.append(data.get("workspace_id"))
+            if any(bound_key_names_other_workspace(request, ws) for ws in named):
                 self.message = BOUND_KEY_OTHER_WORKSPACE
                 return False
 
@@ -169,20 +171,26 @@ def _get_request_workspace_id(request):
 BOUND_KEY_OTHER_WORKSPACE = "This API key can act only in its own workspace."
 
 
+def _is_workspace_bound_key(request) -> bool:
+    """Whether the request authenticated with a workspace-bound API key.
+
+    The organization's system key acts for the whole organization and is not
+    treated as bound.
+    """
+    org_api_key = getattr(request, "org_api_key", None)
+    return (
+        org_api_key is not None
+        and org_api_key.workspace_id is not None
+        and org_api_key.type != "system"
+    )
+
+
 def bound_key_names_other_workspace(request, workspace_id) -> bool:
     """Whether a workspace-bound API key names a workspace other than its own.
 
-    Such a key acts only in the workspace authentication resolved for it. The
-    organization's system key acts for the whole organization and is not
-    limited this way.
+    Such a key acts only in the workspace authentication resolved for it.
     """
-    org_api_key = getattr(request, "org_api_key", None)
-    if (
-        org_api_key is None
-        or org_api_key.workspace_id is None
-        or org_api_key.type == "system"
-        or not workspace_id
-    ):
+    if not _is_workspace_bound_key(request) or not workspace_id:
         return False
     try:
         named = uuid.UUID(str(workspace_id))

@@ -3,13 +3,17 @@
 from unittest.mock import MagicMock
 
 import pytest
+from rest_framework import status
+from rest_framework.test import APIClient
 
 from accounts.authentication import APIKeyAuthentication
+from accounts.models.organization_invite import OrganizationInvite
 from accounts.models.user import OrgApiKey
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.services.workspace_membership import create_workspace_membership
 from accounts.tests._api_key_tenant import add_user, make_key, make_organization
 from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import clear_workspace_context
 from tfc.permissions.rbac import (
     BOUND_KEY_OTHER_WORKSPACE,
@@ -47,7 +51,7 @@ def _authenticated(key, *, header=None, body=None):
     request.GET = {}
     request.META = {}
     request.data = body or {}
-    APIKeyAuthentication().authenticate(request)
+    request.user, request.auth = APIKeyAuthentication().authenticate(request)
     return request
 
 
@@ -141,3 +145,84 @@ def test_a_request_without_a_key_is_not_limited():
     request = MagicMock(spec=[])
 
     assert bound_key_names_other_workspace(request, "any-workspace") is False
+
+
+def _owner_setup():
+    """An Owner's key bound to a workspace, a second workspace of the same
+    organization and a Member of it."""
+    organization = make_organization()
+    owner = add_user(organization, level=Level.OWNER)
+    member = add_user(organization, level=Level.MEMBER)
+    key = make_key(organization, owner, key_type="user", user=owner)
+    other = Workspace.no_workspace_objects.create(
+        name="Second workspace",
+        organization=organization,
+        created_by=owner,
+        is_active=True,
+        is_default=False,
+    )
+    _grant(member, other, Level.WORKSPACE_MEMBER)
+    client = APIClient()
+    client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+    return organization, key, member, other, client
+
+
+def _refused(response):
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.data
+    assert BOUND_KEY_OTHER_WORKSPACE in str(response.data)
+
+
+@pytest.mark.parametrize("own_too", [False, True], ids=["other", "own-and-other"])
+def test_invite_naming_another_workspace_is_refused(own_too):
+    organization, key, _, other, client = _owner_setup()
+    access = [{"workspace_id": str(other.id), "level": Level.WORKSPACE_MEMBER}]
+    if own_too:
+        own = {"workspace_id": str(key.workspace_id), "level": Level.WORKSPACE_MEMBER}
+        access.insert(0, own)
+
+    response = client.post(
+        "/accounts/organization/invite/",
+        {
+            "emails": ["invitee@example.invalid"],
+            "org_level": Level.MEMBER,
+            "workspace_access": access,
+        },
+        format="json",
+    )
+
+    _refused(response)
+    assert not OrganizationInvite.objects.filter(organization=organization).exists()
+
+
+def test_role_update_naming_another_workspace_is_refused():
+    _, key, member, other, client = _owner_setup()
+
+    response = client.post(
+        f"/accounts/user/role/update/?workspace_id={other.id}",
+        {
+            "user_id": str(member.id),
+            "new_role": OrganizationRoles.WORKSPACE_ADMIN,
+            "workspace_id": str(key.workspace_id),
+        },
+        format="json",
+    )
+
+    _refused(response)
+    assert not WorkspaceMembership.no_workspace_objects.filter(
+        user=member, workspace=other, level=Level.WORKSPACE_ADMIN
+    ).exists()
+
+
+def test_team_read_and_removal_naming_another_workspace_are_refused():
+    _, _, member, other, client = _owner_setup()
+
+    listed = client.get(f"/accounts/team/users/?workspace_id={other.id}")
+    removed = client.delete(
+        f"/accounts/team/users/{member.id}/?workspace_id={other.id}"
+    )
+
+    _refused(listed)
+    _refused(removed)
+    assert WorkspaceMembership.no_workspace_objects.filter(
+        user=member, workspace=other, is_active=True
+    ).exists()
