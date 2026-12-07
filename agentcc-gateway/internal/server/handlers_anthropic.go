@@ -397,7 +397,7 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 // because that is what the cost plugin prices from; it carries usage only, not
 // a translation of the response.
 func applyAnthropicUsage(rc *models.RequestContext, respBody []byte) {
-	inputTokens, outputTokens := anthropicfmt.ExtractUsage(respBody)
+	inputTokens, outputTokens, cachedTokens := anthropicfmt.ExtractUsage(respBody)
 	if inputTokens > 0 {
 		rc.Metadata["input_tokens"] = strconv.Itoa(inputTokens)
 	}
@@ -417,9 +417,10 @@ func applyAnthropicUsage(rc *models.RequestContext, respBody []byte) {
 	rc.Response = &models.ChatCompletionResponse{
 		Model: model,
 		Usage: &models.Usage{
-			PromptTokens:     inputTokens,
-			CompletionTokens: outputTokens,
-			TotalTokens:      inputTokens + outputTokens,
+			PromptTokens:        inputTokens,
+			CompletionTokens:    outputTokens,
+			TotalTokens:         inputTokens + outputTokens,
+			PromptTokensDetails: models.CachedTokensDetails(cachedTokens),
 		},
 	}
 }
@@ -583,7 +584,7 @@ func applyAnthropicStreamUsage(rc *models.RequestContext, usage *anthropicfmt.St
 	if model := usage.Model(); model != "" {
 		rc.ResolvedModel = model
 	}
-	inputTokens, outputTokens, ok := usage.Usage()
+	inputTokens, outputTokens, cachedTokens, ok := usage.Usage()
 	if streamed > 0 && !usage.Finished() {
 		outputTokens = estimatedStreamUsage(rc, inputTokens, streamed).CompletionTokens
 		ok = true
@@ -606,9 +607,10 @@ func applyAnthropicStreamUsage(rc *models.RequestContext, usage *anthropicfmt.St
 	rc.Response = &models.ChatCompletionResponse{
 		Model: model,
 		Usage: &models.Usage{
-			PromptTokens:     inputTokens,
-			CompletionTokens: outputTokens,
-			TotalTokens:      inputTokens + outputTokens,
+			PromptTokens:        inputTokens,
+			CompletionTokens:    outputTokens,
+			TotalTokens:         inputTokens + outputTokens,
+			PromptTokensDetails: models.CachedTokensDetails(cachedTokens),
 		},
 	}
 }

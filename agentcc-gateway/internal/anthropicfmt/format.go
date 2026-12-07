@@ -65,18 +65,23 @@ func ExtractTextFromResponse(respBody []byte) string {
 	return joinParts(parts)
 }
 
-// ExtractUsage extracts input and output token counts from an Anthropic response.
-func ExtractUsage(respBody []byte) (inputTokens int, outputTokens int) {
+// ExtractUsage extracts token counts from an Anthropic response. input_tokens
+// leaves out prompt-cache writes and reads, so inputTokens adds them back;
+// cachedTokens is the cache reads.
+func ExtractUsage(respBody []byte) (inputTokens, outputTokens, cachedTokens int) {
 	var m struct {
 		Usage struct {
-			InputTokens  int `json:"input_tokens"`
-			OutputTokens int `json:"output_tokens"`
+			InputTokens              int `json:"input_tokens"`
+			OutputTokens             int `json:"output_tokens"`
+			CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
+			CacheReadInputTokens     int `json:"cache_read_input_tokens"`
 		} `json:"usage"`
 	}
 	if err := json.Unmarshal(respBody, &m); err != nil {
-		return 0, 0
+		return 0, 0, 0
 	}
-	return m.Usage.InputTokens, m.Usage.OutputTokens
+	u := m.Usage
+	return u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens, u.OutputTokens, u.CacheReadInputTokens
 }
 
 // ExtractModel extracts the model name from an Anthropic response body.

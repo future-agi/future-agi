@@ -24,7 +24,7 @@ func TestStreamUsageScanner(t *testing.T) {
 	var s StreamUsageScanner
 	s.Write([]byte(anthropicStream))
 
-	in, out, ok := s.Usage()
+	in, out, _, ok := s.Usage()
 	if !ok {
 		t.Fatal("no usage found in a stream that reports it")
 	}
@@ -50,7 +50,7 @@ func TestStreamUsageScannerAcrossChunkBoundaries(t *testing.T) {
 		s.Write([]byte(anthropicStream[i:end]))
 	}
 
-	in, out, ok := s.Usage()
+	in, out, _, ok := s.Usage()
 	if !ok || in != 41 || out != 87 {
 		t.Errorf("in=%d out=%d ok=%v, want 41/87/true when fed in 7-byte pieces", in, out, ok)
 	}
@@ -68,7 +68,7 @@ func TestStreamUsageScannerKeepsOutputOnLongStream(t *testing.T) {
 	}
 	s.Write([]byte("event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":512}}\n\n"))
 
-	_, out, ok := s.Usage()
+	_, out, _, ok := s.Usage()
 	if !ok || out != 512 {
 		t.Errorf("output = %d ok=%v, want 512 after the head aged out", out, ok)
 	}
@@ -78,7 +78,7 @@ func TestStreamUsageScannerNoUsage(t *testing.T) {
 	var s StreamUsageScanner
 	s.Write([]byte("event: ping\ndata: {\"type\":\"ping\"}\n\n"))
 
-	if _, _, ok := s.Usage(); ok {
+	if _, _, _, ok := s.Usage(); ok {
 		t.Error("reported usage for a stream that carried none — cost must skip, not bill zero")
 	}
 }
@@ -87,7 +87,24 @@ func TestStreamUsageScannerIgnoresGarbage(t *testing.T) {
 	var s StreamUsageScanner
 	s.Write([]byte("data: not-json\ndata: {broken\n\n"))
 
-	if _, _, ok := s.Usage(); ok {
+	if _, _, _, ok := s.Usage(); ok {
 		t.Error("parsed usage out of unparseable data")
+	}
+}
+
+// input_tokens leaves out the prompt-cache writes and reads stated beside it.
+func TestStreamUsageScannerCountsPromptCache(t *testing.T) {
+	var s StreamUsageScanner
+	s.Write([]byte(`event: message_start
+data: {"type":"message_start","message":{"id":"msg_1","model":"claude-3-5-sonnet","usage":{"input_tokens":10,"cache_creation_input_tokens":100,"cache_read_input_tokens":900,"cache_creation":{"ephemeral_5m_input_tokens":100},"output_tokens":1}}}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":5}}
+
+`))
+
+	in, out, cached, ok := s.Usage()
+	if !ok || in != 1010 || out != 5 || cached != 900 {
+		t.Errorf("in=%d out=%d cached=%d ok=%v, want 1010/5/900/true", in, out, cached, ok)
 	}
 }

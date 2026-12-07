@@ -271,10 +271,16 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		}
 		usage := rc.Response.Usage
 		billed = float64(usage.PromptTokens + usage.CompletionTokens)
-		cost, ok = db.CalculateCost(model, usage.PromptTokens, usage.CompletionTokens, opts)
+		priced := model
+		cost, ok = db.CalculateCost(priced, usage.PromptTokens, usage.CompletionTokens, opts)
 		if !ok && rc.ResolvedModel != "" && rc.Model != "" {
 			consultRequested = true
-			cost, ok = db.CalculateCost(db.PriceKey(rc.Model, rc.Provider, table), usage.PromptTokens, usage.CompletionTokens, opts)
+			priced = db.PriceKey(rc.Model, rc.Provider, table)
+			cost, ok = db.CalculateCost(priced, usage.PromptTokens, usage.CompletionTokens, opts)
+		}
+		// A whole-request cache hit is already priced at the cached rate.
+		if ok && !opts.Cached {
+			cost -= promptCacheDiscount(db, priced, usage)
 		}
 		// A trusted vendor's own statement of the cost wins over the
 		// catalogue, operator overrides included; org custom pricing has
@@ -444,6 +450,21 @@ func imageCost(db *modeldb.ModelDB, model string, rc *models.RequestContext) (co
 	return cost, ok, float64(n)
 }
 
+// promptCacheDiscount is how much less the prompt tokens read from the
+// provider's cache cost than the full input rate they were priced at. It is 0
+// when the model has no cached input price.
+func promptCacheDiscount(db *modeldb.ModelDB, model string, usage *models.Usage) float64 {
+	cached := min(usage.CachedTokens(), usage.PromptTokens)
+	if cached <= 0 {
+		return 0
+	}
+	pricing, ok := db.GetPricing(model)
+	if !ok || pricing.CachedInputPerToken <= 0 || pricing.CachedInputPerToken >= pricing.InputPerToken {
+		return 0
+	}
+	return float64(cached) * (pricing.InputPerToken - pricing.CachedInputPerToken)
+}
+
 // searchUnits is how many search units a rerank call is billed for: the
 // count the upstream reports, or one call when it reports none.
 func searchUnits(resp *models.RerankResponse) int {
@@ -522,6 +543,16 @@ func (p *Plugin) tryOrgPricing(rc *models.RequestContext, model string, ct *tena
 
 	cost := float64(promptTokens)*pricing.InputPerMTok/1_000_000 +
 		float64(completionTokens)*pricing.OutputPerMTok/1_000_000
+	// Prompt-cache reads: the org input rate scaled by the catalogue's
+	// cached/input ratio. Models with no cached rate are not re-priced.
+	if rc.EndpointType != "embedding" && rc.Metadata["cache_status"] != "hit" && p.modelDB != nil {
+		if db := p.modelDB(); db != nil {
+			if cat, ok := db.GetPricing(db.PriceKey(model, rc.Provider, p.tableName(rc))); ok && cat.InputPerToken > 0 && cat.CachedInputPerToken > 0 && cat.CachedInputPerToken < cat.InputPerToken {
+				cached := min(rc.Response.Usage.CachedTokens(), promptTokens)
+				cost -= float64(max(cached, 0)) * pricing.InputPerMTok / 1_000_000 * (1 - cat.CachedInputPerToken/cat.InputPerToken)
+			}
+		}
+	}
 	return cost, true
 }
 

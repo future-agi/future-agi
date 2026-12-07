@@ -1961,6 +1961,29 @@ func TestTranslateResponse_NoServerToolUsageWhenAbsent(t *testing.T) {
 	}
 }
 
+// input_tokens leaves out prompt-cache writes and reads; prompt_tokens must not.
+func TestTranslateResponse_CountsPromptCache(t *testing.T) {
+	var resp anthropicResponse
+	body := `{"id":"msg_c","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"hi"}],"stop_reason":"end_turn",` +
+		`"usage":{"input_tokens":10,"cache_creation_input_tokens":100,"cache_read_input_tokens":900,"output_tokens":5}}`
+	if err := json.Unmarshal([]byte(body), &resp); err != nil {
+		t.Fatal(err)
+	}
+
+	out := translateResponse(&resp)
+	if out.Usage.PromptTokens != 1010 || out.Usage.TotalTokens != 1015 {
+		t.Errorf("prompt_tokens=%d total_tokens=%d, want 1010/1015", out.Usage.PromptTokens, out.Usage.TotalTokens)
+	}
+	if out.Usage.PromptTokensDetails == nil || string(*out.Usage.PromptTokensDetails) != `{"cached_tokens":900}` {
+		t.Errorf("prompt_tokens_details = %v, want the 900 cache reads", out.Usage.PromptTokensDetails)
+	}
+
+	plain := translateResponse(&anthropicResponse{Usage: anthropicUsage{InputTokens: 10, OutputTokens: 5}})
+	if plain.Usage.PromptTokens != 10 || plain.Usage.PromptTokensDetails != nil {
+		t.Errorf("uncached: prompt_tokens=%d details=%v, want 10 and none", plain.Usage.PromptTokens, plain.Usage.PromptTokensDetails)
+	}
+}
+
 // pause_turn means Anthropic stopped a long search mid-turn and expects the
 // message handed back. Reporting "stop" tells the caller the answer is complete
 // when it is not.

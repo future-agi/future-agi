@@ -88,6 +88,15 @@ type anthropicUsage struct {
 	InputTokens   int                  `json:"input_tokens"`
 	OutputTokens  int                  `json:"output_tokens"`
 	ServerToolUse *anthropicServerTool `json:"server_tool_use,omitempty"`
+
+	// Prompt-cache writes and reads, which InputTokens leaves out.
+	CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitempty"`
+	CacheReadInputTokens     int `json:"cache_read_input_tokens,omitempty"`
+}
+
+// promptTokens is the whole prompt, cache writes and reads included.
+func (u anthropicUsage) promptTokens() int {
+	return u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens
 }
 
 type anthropicServerTool struct {
@@ -627,10 +636,11 @@ func translateResponse(resp *anthropicResponse) *models.ChatCompletionResponse {
 			},
 		},
 		Usage: &models.Usage{
-			PromptTokens:     resp.Usage.InputTokens,
-			CompletionTokens: resp.Usage.OutputTokens,
-			TotalTokens:      resp.Usage.InputTokens + resp.Usage.OutputTokens,
-			ServerToolUse:    serverToolUsage(resp.Usage.ServerToolUse),
+			PromptTokens:        resp.Usage.promptTokens(),
+			CompletionTokens:    resp.Usage.OutputTokens,
+			TotalTokens:         resp.Usage.promptTokens() + resp.Usage.OutputTokens,
+			PromptTokensDetails: models.CachedTokensDetails(resp.Usage.CacheReadInputTokens),
+			ServerToolUse:       serverToolUsage(resp.Usage.ServerToolUse),
 		},
 	}
 }

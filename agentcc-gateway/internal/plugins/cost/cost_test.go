@@ -56,6 +56,18 @@ func testDB() *modeldb.ModelDB {
 				CachedInputPerToken: 0.075 / 1_000_000,
 			},
 		},
+		// An input price below the cached input price, as an operator
+		// override of input_per_token alone can leave it.
+		"cache-above-input": {
+			ID:       "cache-above-input",
+			Provider: "openai",
+			Mode:     modeldb.ModeChat,
+			Pricing: modeldb.PricingInfo{
+				InputPerToken:       0.05 / 1_000_000,
+				OutputPerToken:      0.60 / 1_000_000,
+				CachedInputPerToken: 0.075 / 1_000_000,
+			},
+		},
 		"text-embedding-3-small": {
 			ID:       "text-embedding-3-small",
 			Provider: "openai",
@@ -281,6 +293,38 @@ func TestProcessResponse_CachedCost(t *testing.T) {
 	}
 }
 
+// prompt_tokens counts the prompt-cache reads in prompt_tokens_details, which
+// are billed at the cached input rate.
+func TestProcessResponse_PromptCacheReads(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, model, cacheStatus string
+		cached                   int
+		want                     string
+	}{
+		// 200 * 0.15/1e6 + 800 * 0.075/1e6 + 500 * 0.60/1e6; 0.000450 undiscounted.
+		{"reads discounted", "gpt-4o-mini", "", 800, "0.000390"},
+		{"whole-request cache hit unchanged", "gpt-4o-mini", "hit", 800, "0.000375"},
+		{"no cached rate unchanged", "gpt-4o", "", 800, "0.007500"},
+		{"no reads unchanged", "gpt-4o-mini", "", 0, "0.000450"},
+		// 1000 * 0.05/1e6 + 500 * 0.60/1e6: a cached rate above input is not applied.
+		{"cached rate above input unchanged", "cache-above-input", "", 800, "0.000350"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			rc := newRC(tt.model, 1000, 500)
+			rc.Response.Usage.PromptTokensDetails = models.CachedTokensDetails(tt.cached)
+			if tt.cacheStatus != "" {
+				rc.Metadata["cache_status"] = tt.cacheStatus
+			}
+			testPlugin().ProcessResponse(context.Background(), rc)
+			if got := rc.Metadata["cost"]; got != tt.want {
+				t.Fatalf("Metadata[cost] = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestProcessResponse_NilModelDB(t *testing.T) {
 	t.Parallel()
 	p := New(true, func() *modeldb.ModelDB { return nil }, nil, nil)
@@ -454,6 +498,27 @@ func TestCostPlugin_DecisionOrgCustomPricing(t *testing.T) {
 				t.Fatalf("cost = %q source = %q", rc.Metadata["cost"], rc.Metadata["cost_source"])
 			}
 		})
+	}
+}
+
+// Org custom pricing bills prompt-cache reads at the org input rate scaled by
+// the catalogue's cached/input ratio.
+func TestCostPlugin_OrgCustomPricingPromptCacheReads(t *testing.T) {
+	t.Parallel()
+	store := tenant.NewStore()
+	store.Set("org-1", &tenant.OrgConfig{CostTracking: &tenant.CostTrackingConfig{
+		Enabled:       true,
+		CustomPricing: map[string]*tenant.CustomPricing{"gpt-4o-mini": {InputPerMTok: 1.0, OutputPerMTok: 2.0}},
+	}})
+	db := testDB()
+	p := New(true, func() *modeldb.ModelDB { return db }, store, nil)
+	rc := newRC("gpt-4o-mini", 1000, 500)
+	rc.Response.Usage.PromptTokensDetails = models.CachedTokensDetails(800)
+	rc.Metadata[tenant.MetadataKeyOrgID] = "org-1"
+	p.ProcessResponse(context.Background(), rc)
+	// 1000 * 1.0/1e6 + 500 * 2.0/1e6 - 800 * 1.0/1e6 * (1 - 0.075/0.15).
+	if rc.Metadata["cost"] != "0.001600" || rc.Metadata["cost_source"] != "org_custom" {
+		t.Fatalf("cost = %q source = %q, want 0.001600 org_custom", rc.Metadata["cost"], rc.Metadata["cost_source"])
 	}
 }
 

@@ -16,6 +16,10 @@ type streamState struct {
 	inputTokens int
 	created     int64
 
+	// Prompt-cache writes and reads, which inputTokens leaves out.
+	cacheCreationTokens int
+	cacheReadTokens     int
+
 	// toolCallIndex tracks the current tool call index for streaming tool calls.
 	// Each content_block_start of type "tool_use" increments this.
 	toolCallIndex int
@@ -117,6 +121,8 @@ func (s *streamState) handleMessageStart(event streamEvent) (*models.StreamChunk
 	s.messageID = msg.ID
 	s.model = msg.Model
 	s.inputTokens = msg.Usage.InputTokens
+	s.cacheCreationTokens = msg.Usage.CacheCreationInputTokens
+	s.cacheReadTokens = msg.Usage.CacheReadInputTokens
 
 	role := "assistant"
 	chunk := &models.StreamChunk{
@@ -289,10 +295,18 @@ func (s *streamState) handleMessageDelta(event streamEvent) (*models.StreamChunk
 		if event.Usage.InputTokens > 0 {
 			s.inputTokens = event.Usage.InputTokens
 		}
+		if event.Usage.CacheCreationInputTokens > 0 {
+			s.cacheCreationTokens = event.Usage.CacheCreationInputTokens
+		}
+		if event.Usage.CacheReadInputTokens > 0 {
+			s.cacheReadTokens = event.Usage.CacheReadInputTokens
+		}
+		prompt := s.inputTokens + s.cacheCreationTokens + s.cacheReadTokens
 		chunk.Usage = &models.Usage{
-			PromptTokens:     s.inputTokens,
-			CompletionTokens: event.Usage.OutputTokens,
-			TotalTokens:      s.inputTokens + event.Usage.OutputTokens,
+			PromptTokens:        prompt,
+			CompletionTokens:    event.Usage.OutputTokens,
+			TotalTokens:         prompt + event.Usage.OutputTokens,
+			PromptTokensDetails: models.CachedTokensDetails(s.cacheReadTokens),
 		}
 	}
 

@@ -43,15 +43,18 @@ func (s *StreamUsageScanner) Write(chunk []byte) {
 
 // Usage returns the counts seen. input_tokens comes from the first usage object
 // and output_tokens from the last: Anthropic states input once, then revises
-// output as the message grows.
-func (s *StreamUsageScanner) Usage() (inputTokens, outputTokens int, ok bool) {
+// output as the message grows. input_tokens leaves out prompt-cache writes and
+// reads, so inputTokens adds them back; cachedTokens is the cache reads.
+func (s *StreamUsageScanner) Usage() (inputTokens, outputTokens, cachedTokens int, ok bool) {
 	if in, found := firstUsageField(s.head, "input_tokens"); found {
 		inputTokens, ok = in, true
 	}
 	if out, found := lastUsageField(s.tail, "output_tokens"); found {
 		outputTokens, ok = out, true
 	}
-	return inputTokens, outputTokens, ok
+	created, _ := firstUsageField(s.head, "cache_creation_input_tokens")
+	cachedTokens, _ = firstUsageField(s.head, "cache_read_input_tokens")
+	return inputTokens + created + cachedTokens, outputTokens, cachedTokens, ok
 }
 
 // Finished reports whether the stream reached message_delta, which carries the
@@ -85,16 +88,31 @@ func (s *StreamUsageScanner) Model() string {
 
 // usage is nested one level deeper on message_start than on message_delta.
 type usageEvent struct {
-	Usage struct {
-		InputTokens  *int `json:"input_tokens"`
-		OutputTokens *int `json:"output_tokens"`
-	} `json:"usage"`
+	Usage   usageCounts `json:"usage"`
 	Message struct {
-		Usage struct {
-			InputTokens  *int `json:"input_tokens"`
-			OutputTokens *int `json:"output_tokens"`
-		} `json:"usage"`
+		Usage usageCounts `json:"usage"`
 	} `json:"message"`
+}
+
+type usageCounts struct {
+	InputTokens              *int `json:"input_tokens"`
+	OutputTokens             *int `json:"output_tokens"`
+	CacheCreationInputTokens *int `json:"cache_creation_input_tokens"`
+	CacheReadInputTokens     *int `json:"cache_read_input_tokens"`
+}
+
+func (u usageCounts) field(name string) *int {
+	switch name {
+	case "input_tokens":
+		return u.InputTokens
+	case "output_tokens":
+		return u.OutputTokens
+	case "cache_creation_input_tokens":
+		return u.CacheCreationInputTokens
+	case "cache_read_input_tokens":
+		return u.CacheReadInputTokens
+	}
+	return nil
 }
 
 func firstUsageField(buf []byte, field string) (int, bool) {
@@ -121,15 +139,8 @@ func usageField(data []byte, field string) (int, bool) {
 	if err := json.Unmarshal(data, &ev); err != nil {
 		return 0, false
 	}
-	for _, candidate := range [][2]*int{
-		{ev.Usage.InputTokens, ev.Usage.OutputTokens},
-		{ev.Message.Usage.InputTokens, ev.Message.Usage.OutputTokens},
-	} {
-		v := candidate[0]
-		if field == "output_tokens" {
-			v = candidate[1]
-		}
-		if v != nil {
+	for _, u := range []usageCounts{ev.Usage, ev.Message.Usage} {
+		if v := u.field(field); v != nil {
 			return *v, true
 		}
 	}

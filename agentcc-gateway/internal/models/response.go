@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"reflect"
+	"strconv"
 	"time"
 )
 
@@ -138,6 +139,31 @@ func (u Usage) MarshalJSON() ([]byte, error) {
 		return nil, err
 	}
 	return mergeExtra(data, u.Extra)
+}
+
+// CachedTokens is prompt_tokens_details.cached_tokens: the part of
+// PromptTokens read from the provider's prompt cache, or 0 if not reported.
+func (u *Usage) CachedTokens() int {
+	if u == nil || u.PromptTokensDetails == nil {
+		return 0
+	}
+	var details struct {
+		CachedTokens int `json:"cached_tokens"`
+	}
+	if json.Unmarshal(*u.PromptTokensDetails, &details) != nil {
+		return 0
+	}
+	return details.CachedTokens
+}
+
+// CachedTokensDetails is a prompt_tokens_details block stating cached tokens,
+// or nil when there are none.
+func CachedTokensDetails(cachedTokens int) *json.RawMessage {
+	if cachedTokens <= 0 {
+		return nil
+	}
+	raw := json.RawMessage(`{"cached_tokens":` + strconv.Itoa(cachedTokens) + `}`)
+	return &raw
 }
 
 // ServerToolUsage mirrors Anthropic's usage.server_tool_use block.
