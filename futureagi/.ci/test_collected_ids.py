@@ -185,6 +185,26 @@ class TerminalTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 checker.check_terminals(expected, rows)
 
+    def test_a_retry_replaces_only_a_failed_row_once(self):
+        expected = [["a", "test_a", "pass"], ["b", "test_b", "pass"]]
+        passed = [["setup", "passed"], ["call", "passed"], ["teardown", "passed"]]
+        failed = [["setup", "passed"], ["call", "failed"], ["teardown", "passed"]]
+        rows = [["a", "test_a", failed], ["b", "test_b", passed]]
+        retry = ["a", "test_a", passed]
+        checker.check_terminals(expected, checker.apply_retries(rows, [retry]))
+        # Without its retry, or failing again, the failed row stays and fails.
+        for retries in ([], [["a", "test_a", failed]]):
+            with self.assertRaises(ValueError):
+                checker.check_terminals(expected, checker.apply_retries(rows, retries))
+        # A retry of a test that passed, of an unknown test, or a second retry.
+        for retries in (
+            [["b", "test_b", passed]],
+            [["c", "test_c", passed]],
+            [retry, retry],
+        ):
+            with self.assertRaises(ValueError):
+                checker.apply_retries(rows, retries)
+
     def test_runtime_skip_reporting_never_waives_parity(self):
         expected = [["a", "test_a", "pass"]]
         row = [
@@ -2261,6 +2281,49 @@ class PluginProtocolTest(unittest.TestCase):
                 ]
                 self.assertEqual(nodes, [f"agentic_eval/test_probe.py::{selected}"])
 
+    def test_failed_ids_are_full_and_written_only_when_the_session_ends(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            long = "x" * (plugin.SHOWN_ID_LENGTH + 50)
+            (root / "test_mixed.py").write_text(
+                "import pytest\n\n"
+                f"@pytest.mark.parametrize('v', ['ok', 'a b', {long!r}])\n"
+                "def test_value(v):\n    assert v == 'ok'\n\n"
+                "@pytest.fixture\ndef broken():\n    yield\n    raise RuntimeError\n\n"
+                "def test_teardown(broken): pass\n"
+            )
+            failed = root / "failed.txt"
+            result = self.pytest_run(
+                root, f"--ci-failed-ids={failed}", "test_mixed.py", check=False
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertEqual(
+                failed.read_text().splitlines(),
+                [
+                    "test_mixed.py::test_value[a b]",
+                    f"test_mixed.py::test_value[{long}]",
+                    "test_mixed.py::test_teardown",
+                ],
+            )
+            # The retry reads the same file as its arguments (pytest's @file).
+            retry = self.pytest_run(root, f"@{failed}", check=False)
+            # Exactly those three: the teardown error counts its passed call too.
+            self.assertIn("2 failed, 1 passed, 1 error", retry.stdout)
+            (root / "test_hang.py").write_text(
+                "import time\n\ndef test_hang():\n    time.sleep(30)\n"
+            )
+            failed.unlink()
+            result = self.pytest_run(
+                root,
+                "--ci-test-timeout=1",
+                f"--ci-failed-ids={failed}",
+                "test_hang.py",
+                check=False,
+                timeout=25,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(failed.exists())
+
     def test_a_test_that_hangs_is_ended_with_a_stack_dump(self):
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp)
@@ -2594,6 +2657,14 @@ class WorkflowTest(unittest.TestCase):
         )
         self.assertIn(
             "          name: collected-ids-${{ matrix.suite }}-${{ matrix.group }}\n",
+            shard,
+        )
+        # Failed tests are re-run once, with a receipt of their own.
+        self.assertIn('--ci-failed-ids="$retry/failed-ids.txt"', shard)
+        self.assertIn('"@$retry/failed-ids.txt"', shard)
+        self.assertIn("retried=$RUNNER_TEMP/shard-receipt/terminal-retry.jsonl", shard)
+        self.assertIn(
+            "            futureagi/flaky-tests-${{ matrix.suite }}-${{ matrix.group }}.json\n",
             shard,
         )
 

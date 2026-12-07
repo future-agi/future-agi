@@ -140,6 +140,11 @@ export function collectSpecs(report) {
         throw new Error(`no project test at ${spec.file}:${spec.line}`);
       for (const test of spec.tests) {
         const results = test.results ?? [];
+        // CI retries a failed test once (playwright.config.ts), and a serial
+        // group retries all of its tests, passed or skipped. A result with
+        // retry > 0 continues the run before it; the last result of a run is
+        // its outcome.
+        const continues = (index) => results[index]?.retry > 0;
         const annotations = (test.annotations ?? []).map((entry) => entry.type);
         specs.push({
           // The catalogue id (OBS-E2E-031) from the flow annotation, if any.
@@ -152,7 +157,9 @@ export function collectSpecs(report) {
             test.projectId ?? test.projectName ?? "",
           ]),
           file: spec.file,
-          results: results.length,
+          results: results.filter((_, index) => !continues(index)).length,
+          // Failed, then passed on retry (Playwright's own test status).
+          flaky: test.status === "flaky",
           // Only the independent listing declares an intentional skip/xfail.
           // A worker changing its own expectedStatus after a runtime skip is
           // not evidence that the test was ineligible.
@@ -163,7 +170,9 @@ export function collectSpecs(report) {
             : annotations.includes("fail")
               ? "failed"
               : test.expectedStatus ?? "passed",
-          statuses: results.map((result) => result.status),
+          statuses: results
+            .filter((_, index) => !continues(index + 1))
+            .map((result) => result.status),
           seconds:
             results.reduce((sum, result) => sum + (result.duration ?? 0), 0) /
             1000,
@@ -245,7 +254,7 @@ export function checkParity(
       .filter(([, entries]) => entries.every((spec) => spec.results === 0))
       .map(([key]) => key)
       .sort(),
-    // Ran in more than one shard. Retries are off, so one test has one result.
+    // Ran in more than one shard, or twice in one (a retry is not a run).
     duplicated: [...seen]
       .filter(
         ([, entries]) =>
@@ -275,6 +284,11 @@ export function checkParity(
     // Listed for this stack, and the test ran its body and passed.
     staleAllowances: allowedRuntimeSkips
       .filter((id) => !usedAllowances.has(id) && passedAllowances.has(id))
+      .sort(),
+    // Failed, then passed on retry: not a problem, but reported.
+    flaky: actual
+      .filter((spec) => spec.flaky)
+      .map((spec) => spec.key)
       .sort(),
     listed: expected.length,
     reported: actual.length,
@@ -806,6 +820,10 @@ function main([command, ...args]) {
       console.log(
         `::warning title=E2E run-time skip list is out of date::${annotation(`${id} ran and passed on ${stack}; remove its entry from e2e/.runtime-skips.json`)}`,
       );
+    for (const key of result.flaky)
+      console.log(
+        `::warning title=E2E test passed on retry (flaky)::${annotation(key)}`,
+      );
     if (args.includes("--out"))
       writeFileSync(
         option(args, "--out"),
@@ -821,6 +839,10 @@ function main([command, ...args]) {
           `Listed to pass but skipped at runtime: **${skipped.length + result.allowedRuntimeSkips.length}** (${result.allowedRuntimeSkips.length} allowed by e2e/.runtime-skips.json, ${skipped.length} unexpected; ${mode}).`,
           "",
           ...skipped.map((key) => `    ${key}`),
+          "",
+          `Passed on retry (flaky): **${result.flaky.length}** (the \`flaky\` list in shard-parity.json).`,
+          "",
+          ...result.flaky.map((key) => `    ${key}`),
           "",
         ].join("\n"),
       );

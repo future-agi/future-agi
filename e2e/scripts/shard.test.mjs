@@ -1344,6 +1344,56 @@ test("parity names a test that no shard ran, ran twice, never started or was not
   assert.equal(checkParity(report(), report(), FILES).ok, false);
 });
 
+test("a test that passed on its CI retry passes parity and is listed as flaky", () => {
+  const one = spec("flows/a.spec.ts", 3, "one", [1]);
+  const two = spec("flows/a.spec.ts", 9, "two", [1]);
+  const attempts = (status, ...results) => ({
+    ...spec("flows/b.spec.ts", 3, "one", []),
+    tests: [
+      {
+        status,
+        results: results.map(([result, retry]) => ({
+          status: result,
+          retry,
+          duration: 1,
+        })),
+      },
+    ],
+  });
+  const flaky = checkParity(
+    listed,
+    report(one, two, attempts("flaky", ["failed", 0], ["passed", 1])),
+    FILES,
+  );
+  assert.equal(flaky.ok, true, JSON.stringify(flaky.problems));
+  assert.deepEqual(flaky.flaky, [
+    JSON.stringify(["flows/b.spec.ts", 3, 1, "one", ""]),
+  ]);
+  // Failing the retry too is a wrong outcome.
+  const failedTwice = checkParity(
+    listed,
+    report(one, two, attempts("unexpected", ["timedOut", 0], ["failed", 1])),
+    FILES,
+  );
+  assert.equal(failedTwice.ok, false);
+  assert.equal(failedTwice.problems.wrongOutcome.length, 1);
+  assert.deepEqual(failedTwice.flaky, []);
+  // A serial group retries its passed and skipped tests with the failed one.
+  for (const first of ["passed", "skipped"]) {
+    const serial = checkParity(
+      listed,
+      report(one, two, attempts("expected", [first, 0], ["passed", 1])),
+      FILES,
+    );
+    assert.equal(
+      serial.ok,
+      true,
+      `${first}: ${JSON.stringify(serial.problems)}`,
+    );
+    assert.deepEqual(serial.flaky, []);
+  }
+});
+
 // --- workflow wiring ---------------------------------------------------------
 
 const workflowText = () =>

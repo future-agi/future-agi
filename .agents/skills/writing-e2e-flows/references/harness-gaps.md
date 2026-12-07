@@ -51,8 +51,9 @@ actors: it is a documented single-actor exception because it drives the login UI
 
 These look like gaps and are not — they are the harness working as intended:
 
-- **No retries.** Deliberate. A flow that passes on the second attempt is reporting a real product
-  behaviour; quarantine it with owner, ticket and expiry instead.
+- **One retry, in CI only, and reported.** A flow that passes on the second attempt is reporting a
+  real product behaviour: the report job lists it as flaky. Quarantine a repeat offender with owner,
+  ticket and expiry; never add retries in a spec or a command.
 - **No global cleanup.** Isolation comes from a fresh per-worker org plus minted names.
 - **`harness/**` runs alongside flows.\*\* Run it first after a boot to tell "the stack is wrong" from
   "my flow is wrong".

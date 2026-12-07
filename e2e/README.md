@@ -628,9 +628,14 @@ yarn coverage --base origin/<base> --title "<branch or PR title>" --body <file>
 
 ## Quarantine and the flake policy
 
-**`retries: 0`.** A flow that passes only on the second attempt is telling you something true about
-the product, and a retry throws that signal away. A spec that flakes twice is quarantined with a
-ticket and an owner — never retried.
+**One retry in CI, and it is reported.** CI re-runs a failed test once (`retries: 1` when `CI` is
+set; local runs and `E2E_LIVE_LLM=1` runs keep `retries: 0`). A flow that passes only on the second
+attempt is telling you something true about the product, so the retry does not hide it: each
+stack's report job lists every test that passed on retry in its step summary, as a warning, and in
+the `flaky` list of `shard-parity.json` (artifact `e2e-merged-results-<stack>`). A spec that keeps
+showing up there is quarantined with a ticket and an owner. Suites whose receipts require one pass
+on the first attempt, or that call paid models (Error Feed, the Skills cohorts and journeys, the
+native Skills run, host-update fallibility), pass `--retries=0`.
 
 Quarantine lives in `e2e/.quarantine.json`, a flat array whose entry shape matches the backend's
 `futureagi/.test_quarantine.json`:

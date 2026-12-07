@@ -183,6 +183,27 @@ def check_terminals(expected, rows):
         raise ValueError(f"{len(missing)} tests never finished; first: {missing[0]!r}")
 
 
+def apply_retries(rows, retries):
+    """The shard re-ran its failed tests once (backend-ci.yml, Run shard).
+
+    Each retry row replaces the failed row of the same test, and
+    check_terminals then judges the retry. Only a test whose first row has a
+    failed phase may have a retry row, and only one.
+    """
+    failed = {
+        key
+        for key, _, phases in rows
+        if any(status == "failed" for _, status, *_ in phases)
+    }
+    retried = {}
+    for row in retries:
+        key, label, _ = row
+        if key not in failed or key in retried:
+            raise ValueError(f"unexpected or repeated retry: {label!r}")
+        retried[key] = row
+    return [retried.get(row[0], row) for row in rows]
+
+
 RUNS = ("oss", "internal")
 # The same limit as the e2e list (e2e/scripts/shard-report.mjs MAX_RUNTIME_SKIP_DAYS).
 MAX_RUNTIME_SKIP_DAYS = 45
@@ -727,7 +748,7 @@ JOBS_PAGE_SIZE = 30
 # a pass. The jobs listing stays filter=all: producer_attempt finds the
 # producing attempt from the copies a later attempt lists, and filter=latest
 # would list only the copy, whose attempt is not the receipt's. On attempt 1
-# both listings fit (3 jobs pages, 1 artifacts page); a later attempt lists
+# both listings fit in 3 jobs pages and 1 artifacts page; a later attempt lists
 # every attempt's jobs and is refused, red, once it needs more pages.
 RERUN_PAGE_CAP = 4
 
@@ -860,6 +881,14 @@ def verify_artifact(artifact, repo):
         records = [
             json.loads(line) for line in archive.read("terminal.jsonl").splitlines()
         ]
+        if "terminal-retry.jsonl" in archive.namelist():
+            records = apply_retries(
+                records,
+                [
+                    json.loads(line)
+                    for line in archive.read("terminal-retry.jsonl").splitlines()
+                ],
+            )
         collection = hashlib.sha256(archive.read("collected-ids.txt")).hexdigest()
         inventory = None
         if receipt["group"] == 1:
