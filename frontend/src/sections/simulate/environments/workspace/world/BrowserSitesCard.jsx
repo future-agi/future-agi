@@ -67,6 +67,17 @@ export default function BrowserSitesCard({
     typeof surface.procedural_coverage.total_variants === "number"
       ? surface.procedural_coverage
       : null;
+  const isLiveSiteBlocked =
+    surface.live_sites === true || surface.rl_blocked_reason === "live_site";
+  const isCertFailedBlocked =
+    !isLiveSiteBlocked &&
+    (surface.cua_certification?.certified === false ||
+      surface.rl_blocked_reason === "cua_certification_failed");
+  const rlBlockedMessage = isLiveSiteBlocked
+    ? "Evals only. RL serving is blocked because this environment uses a live site. Live site — results are not reproducible."
+    : isCertFailedBlocked
+      ? "Evals only. RL serving is blocked because certification failed."
+      : null;
 
   const commitSites = async (nextSites, fallbackError) => {
     if (inFlightRef.current) return;
@@ -189,6 +200,17 @@ export default function BrowserSitesCard({
           )}
         </Stack>
       </Stack>
+
+      {/* RL-blocked warning banner (D2 live site / D3 certification failure) */}
+      {rlBlockedMessage && (
+        <Alert
+          severity="warning"
+          data-testid="cua-rl-blocked-banner"
+          sx={{ mb: 1.5 }}
+        >
+          {rlBlockedMessage}
+        </Alert>
+      )}
 
       {/* Simulated websites */}
       <Stack
@@ -518,6 +540,8 @@ BrowserSitesCard.propTypes = {
     }),
     allowed_sites: PropTypes.arrayOf(PropTypes.string),
     simulated_sites: PropTypes.arrayOf(PropTypes.object),
+    live_sites: PropTypes.bool,
+    rl_blocked_reason: PropTypes.string,
     read_only_writes: PropTypes.bool,
     max_parallel_browsers: PropTypes.number,
     cua_certification: PropTypes.shape({

@@ -143786,6 +143786,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "auto",
             "hosted_agent",
             "mcp_client",
+            "cua_endpoint",
           ],
         },
         mode: {
@@ -144438,6 +144439,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Status",
           type: "string",
           minLength: 1,
+          "x-nullable": true,
+        },
+        surface_kind: {
+          title: "Surface kind",
+          type: "string",
+          readOnly: true,
+        },
+        surface_task: {
+          title: "Surface task",
+          type: "object",
+          readOnly: true,
           "x-nullable": true,
         },
       },
@@ -146768,6 +146780,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           "x-nullable": true,
         },
+        surface_kind: {
+          title: "Surface kind",
+          type: "string",
+          readOnly: true,
+        },
+        surface_task: {
+          title: "Surface task",
+          type: "object",
+          readOnly: true,
+          "x-nullable": true,
+        },
         status: {
           title: "Status",
           description:
@@ -147334,6 +147357,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
       ],
       type: "object",
       properties: {
+        kind: {
+          title: "Kind",
+          description:
+            "row: a seeded database row. file: a workspace/downloads input file written by setup_code.",
+          type: "string",
+          enum: ["row", "file"],
+          default: "row",
+        },
         path: {
           description:
             "Where the fact sits in the scenario's fixture, one segment per level (a list position as digits).",
@@ -147352,18 +147383,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
         table: {
           title: "Table",
           type: "string",
-          minLength: 1,
         },
         key_field: {
           title: "Key field",
           type: "string",
-          minLength: 1,
         },
         key: {
           title: "Key",
           description: "The fact's value, as text.",
           type: "string",
-          minLength: 1,
         },
         status: {
           title: "Status",
@@ -147377,7 +147405,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           description:
             "The row in one line: its key, then up to 2 of its other values; null when missing.",
           type: "string",
-          minLength: 1,
           "x-nullable": true,
         },
         fields: {
@@ -147386,6 +147413,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
           },
           "x-nullable": true,
         },
@@ -147393,7 +147421,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Note",
           description: "Why the record is missing, in words to show.",
           type: "string",
-          minLength: 1,
           "x-nullable": true,
         },
         choices: {

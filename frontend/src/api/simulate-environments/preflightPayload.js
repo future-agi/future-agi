@@ -39,6 +39,7 @@ export const PREFLIGHT_CONNECTOR = {
   RETELL_CHAT: "retell_chat",
   LIVEKIT: "livekit",
   PHONE: "phone",
+  CUA_ENDPOINT: "cua_endpoint",
 };
 
 // The roster providers that exist in the HarnessAgent.connector enum. `retell`
@@ -108,6 +109,13 @@ export function environmentNameFor(draft) {
   // some file inside it (which produced names like "requirements.txt").
   if (draft.kind === "upload") {
     return draft.folderName || draft.entry || draft.files?.[0]?.name || "agent";
+  }
+  if (draft.kind === "cua_endpoint") {
+    try {
+      return new URL(String(draft.endpoint || "").trim()).hostname || "cua-endpoint";
+    } catch {
+      return "cua-endpoint";
+    }
   }
   return "agent";
 }
@@ -341,6 +349,52 @@ export function codeSelectionError({ entry, scannedEntry, standalone }) {
     : "Code builds need a single agent. Isolate its code and run Find agents again.";
 }
 
+function cuaEndpointPayload(draft, name) {
+  const endpoint = String(draft.endpoint || "").trim();
+  if (!endpoint) {
+    return { skipped: "Remote CUA endpoint needs an https:// URL" };
+  }
+  let parsed;
+  try {
+    parsed = new URL(endpoint);
+  } catch {
+    return { skipped: "Remote CUA endpoint must be a valid https:// URL" };
+  }
+  if (parsed.protocol !== "https:" || !parsed.hostname) {
+    return { skipped: "Remote CUA endpoint must use https://" };
+  }
+  const surface = draft.surface === "desktop" ? "desktop" : "browser";
+  const worksBy = surface === "desktop" ? "screen" : "page";
+  const base = envelope(
+    {
+      ...draft,
+      browserSurface: {
+        viewport: { width: 1280, height: 800 },
+        localWorld: true,
+        readOnlyWrites: true,
+        ...(draft.browserSurface || {}),
+        enabled: true,
+        worksBy,
+      },
+    },
+    name,
+  );
+  return {
+    payload: {
+      ...base,
+      source: {
+        kind: "remote",
+        endpoint,
+      },
+      agent: {
+        connector: PREFLIGHT_CONNECTOR.CUA_ENDPOINT,
+        config: {},
+        secret_refs: draft.secret_refs || {},
+      },
+    },
+  };
+}
+
 export function draftToPreflightPayload(draft) {
   if (!draft) return { skipped: "No source to preflight" };
   if (draft.kind === "repo" || draft.kind === "upload") {
@@ -351,5 +405,6 @@ export function draftToPreflightPayload(draft) {
   if (draft.kind === "repo") return repoPayload(draft, name);
   if (draft.kind === "platform") return platformPayload(draft, name);
   if (draft.kind === "upload") return uploadPayload(draft, name);
+  if (draft.kind === "cua_endpoint") return cuaEndpointPayload(draft, name);
   return { skipped: `\`${draft.kind}\` is not a preflightable source` };
 }

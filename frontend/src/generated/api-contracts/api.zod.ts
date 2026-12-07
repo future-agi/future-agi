@@ -65728,6 +65728,7 @@ export const SimulateApiHarnessAdaptationsCreateBody = zod.object({
         "auto",
         "hosted_agent",
         "mcp_client",
+        "cua_endpoint",
       ]),
       mode: zod
         .enum(["connect_only", "environment_backed", "provider_import"])
@@ -87928,6 +87929,8 @@ export const SimulateApiHarnessEnvironmentsStartingRecordsParams = zod.object({
   scenario_key: zod.string(),
 });
 
+export const simulateApiHarnessEnvironmentsStartingRecordsResponseRecordsItemKindDefault = `row`;
+
 export const SimulateApiHarnessEnvironmentsStartingRecordsResponse = zod.object(
   {
     scenario_key: zod.string().min(1),
@@ -87939,15 +87942,23 @@ export const SimulateApiHarnessEnvironmentsStartingRecordsResponse = zod.object(
       ),
     records: zod.array(
       zod.object({
+        kind: zod
+          .enum(["row", "file"])
+          .default(
+            simulateApiHarnessEnvironmentsStartingRecordsResponseRecordsItemKindDefault,
+          )
+          .describe(
+            "row: a seeded database row. file: a workspace/downloads input file written by setup_code.",
+          ),
         path: zod
           .array(zod.string().min(1))
           .describe(
             "Where the fact sits in the scenario's fixture, one segment per level (a list position as digits).",
           ),
         label: zod.string().min(1).describe("The path as one name."),
-        table: zod.string().min(1),
-        key_field: zod.string().min(1),
-        key: zod.string().min(1).describe("The fact's value, as text."),
+        table: zod.string(),
+        key_field: zod.string(),
+        key: zod.string().describe("The fact's value, as text."),
         status: zod
           .enum(["seeded", "missing"])
           .describe(
@@ -87955,7 +87966,6 @@ export const SimulateApiHarnessEnvironmentsStartingRecordsResponse = zod.object(
           ),
         summary: zod
           .string()
-          .min(1)
           .describe(
             "The row in one line: its key, then up to 2 of its other values; null when missing.",
           ),
@@ -87964,7 +87974,6 @@ export const SimulateApiHarnessEnvironmentsStartingRecordsResponse = zod.object(
           .describe("The row as the world is seeded with it."),
         note: zod
           .string()
-          .min(1)
           .describe("Why the record is missing, in words to show."),
         choices: zod
           .array(
@@ -91084,6 +91093,8 @@ export const SimulateApiHarnessJobsListResponseItem = zod.object({
       use_case: zod.string().optional(),
       call_execution_id: zod.string().uuid().optional(),
       status: zod.string().min(1).optional(),
+      surface_kind: zod.string().optional(),
+      surface_task: zod.object({}).passthrough().optional(),
     }),
   ),
   receipts: zod.array(zod.object({}).passthrough()),
@@ -91575,6 +91586,7 @@ export const SimulateApiHarnessJobsCreateBody = zod.object({
         "auto",
         "hosted_agent",
         "mcp_client",
+        "cua_endpoint",
       ]),
       mode: zod
         .enum(["connect_only", "environment_backed", "provider_import"])
@@ -92023,6 +92035,7 @@ export const SimulateApiHarnessJobsPreflightBody = zod.object({
         "auto",
         "hosted_agent",
         "mcp_client",
+        "cua_endpoint",
       ]),
       mode: zod
         .enum(["connect_only", "environment_backed", "provider_import"])
@@ -92496,6 +92509,8 @@ export const SimulateApiHarnessJobsReadResponse = zod.object({
       use_case: zod.string().optional(),
       call_execution_id: zod.string().uuid().optional(),
       status: zod.string().min(1).optional(),
+      surface_kind: zod.string().optional(),
+      surface_task: zod.object({}).passthrough().optional(),
     }),
   ),
   receipts: zod.array(zod.object({}).passthrough()),
@@ -92914,6 +92929,8 @@ export const SimulateApiHarnessJobsCancelResponse = zod.object({
       use_case: zod.string().optional(),
       call_execution_id: zod.string().uuid().optional(),
       status: zod.string().min(1).optional(),
+      surface_kind: zod.string().optional(),
+      surface_task: zod.object({}).passthrough().optional(),
     }),
   ),
   receipts: zod.array(zod.object({}).passthrough()),
@@ -94078,6 +94095,8 @@ export const SimulateApiHarnessJobsScenariosResponse = zod.object({
       keywords: zod.array(zod.string().min(1)),
       background_noise: zod.string(),
       max_turns: zod.number(),
+      surface_kind: zod.string().optional(),
+      surface_task: zod.object({}).passthrough().optional(),
       status: zod
         .string()
         .min(1)

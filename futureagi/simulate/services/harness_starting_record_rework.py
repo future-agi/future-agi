@@ -250,6 +250,8 @@ def _same(value: object, seeded: object) -> bool:
 def _at_asked_path(record: StartingRecord, wanted: Mapping[str, object]) -> bool:
     """Whether the record is the fact the rework asked about: at the path it named, not the same row named by
     another fact. A request filed without a path is matched by its table and key alone."""
+    if record.get("kind") == "file":
+        return False
     asked = wanted.get("path")
     return not isinstance(asked, list) or list(record["path"]) == [
         str(one) for one in asked

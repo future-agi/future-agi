@@ -1536,11 +1536,14 @@ def refuse_unpaired_pins(
         browser_sites_at_pin,
         refuse_unpaired_browser_agent,
     )
+    from simulate.services.browser_surface import detect_surface_kind
 
     effective_payload = _resolved_surface_payload(environment, pins, rerun_of=rerun_of)
     refuse_unpaired_browser_agent(
         getattr(pins.agent_version, "id", None),
         browser_sites_at_pin(effective_payload),
+        desktop_enabled=detect_surface_kind(effective_payload, is_payload=True)
+        == "desktop",
     )
 
 
@@ -4301,15 +4304,20 @@ def _target_agent_prompt(job: HostedHarnessJob, payload: dict[str, Any]) -> str:
     return str(authored_contract_data(job).get("system_prompt_excerpt") or "").strip()
 
 
-def authored_contract_data(job: HostedHarnessJob) -> dict[str, Any]:
-    """The authored contract body, or empty before the contract stage has landed."""
-    for output in job.stage_outputs or []:
-        if not isinstance(output, dict) or output.get("kind") != "contract":
+def stage_output_data(job: HostedHarnessJob, kind: str) -> dict[str, Any] | None:
+    """Return the ``data`` dict for the stage output of ``kind``, or ``None`` if absent."""
+    for output in getattr(job, "stage_outputs", None) or []:
+        if not isinstance(output, dict) or output.get("kind") != kind:
             continue
         data = output.get("data")
         if isinstance(data, dict):
             return data
-    return {}
+    return None
+
+
+def authored_contract_data(job: HostedHarnessJob) -> dict[str, Any]:
+    """The authored contract body, or empty before the contract stage has landed."""
+    return stage_output_data(job, "contract") or {}
 
 
 def _record_target_agent_facts(

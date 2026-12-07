@@ -219,22 +219,39 @@ BROWSER_ENVIRONMENT_REQUIRED = (
     "Build a browser environment for it and list the sites its browser may open."
 )
 
+DESKTOP_ENVIRONMENT_REQUIRED = (
+    "This agent drives a desktop environment, so it runs only in a desktop environment. "
+    "Enable a desktop environment for it."
+)
+
 
 def refuse_unpaired_browser_agent(
-    agent_version_id: UUID | None, sites: Sequence[str]
+    agent_version_id: UUID | None,
+    sites: Sequence[str],
+    *,
+    desktop_enabled: bool | None = None,
 ) -> None:
-    """Refuse pairing an agent version that needs a browser with an environment that names no sites.
+    """Refuse pairing an agent version that needs a browser/desktop with an environment missing it.
 
     Only the need its reading stored refuses: a version not read yet, one whose contract can't be
     read, or one stored before the need existed is left to the build, which refuses it there too.
     The other way round, sites with an agent read as chat, is not refused.
     """
-    if agent_version_id is None or sites:
+    if agent_version_id is None:
+        return
+    if sites and desktop_enabled is not False:
         return
     from simulate.services.agent_contracts import stored_version_contract
     from simulate.services.hosted_harness import HostedHarnessError
 
-    if needs_browser(stored_version_contract(agent_version_id)):
+    contract = stored_version_contract(agent_version_id)
+    if not desktop_enabled and needs_computer(contract):
+        raise HostedHarnessError(
+            "browser_environment_required",
+            DESKTOP_ENVIRONMENT_REQUIRED,
+            status_code=422,
+        )
+    if not sites and needs_browser(contract):
         raise HostedHarnessError(
             "browser_environment_required",
             BROWSER_ENVIRONMENT_REQUIRED,

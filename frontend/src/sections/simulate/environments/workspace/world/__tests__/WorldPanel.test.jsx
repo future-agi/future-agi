@@ -573,5 +573,49 @@ describe("WorldPanel", () => {
         "Add a new simulated website to this environment.",
       );
     });
+
+    it("renders the evals-only RL-blocked banner when certification failed or when live_sites is true", () => {
+      const { rerender } = render(
+        <WorldPanel
+          env={{
+            ...surfaceEnv,
+            worldSurface: {
+              ...surfaceEnv.worldSurface,
+              cua_certification: {
+                certified: false,
+                passed_count: 3,
+                total_checks: 4,
+                checks: [
+                  { name: "reset_idempotency", status: "passed", passed: true },
+                  { name: "zero_action_baseline", status: "failed", passed: false },
+                ],
+              },
+              rl_blocked_reason: "cua_certification_failed",
+            },
+          }}
+          backed
+        />,
+      );
+      expect(screen.getByTestId("cua-rl-blocked-banner")).toHaveTextContent(
+        "Evals only. RL serving is blocked because certification failed.",
+      );
+
+      rerender(
+        <WorldPanel
+          env={{
+            ...surfaceEnv,
+            worldSurface: {
+              ...surfaceEnv.worldSurface,
+              live_sites: true,
+              rl_blocked_reason: "live_site",
+            },
+          }}
+          backed
+        />,
+      );
+      expect(screen.getByTestId("cua-rl-blocked-banner")).toHaveTextContent(
+        "Evals only. RL serving is blocked because this environment uses a live site. Live site — results are not reproducible.",
+      );
+    });
   });
 });

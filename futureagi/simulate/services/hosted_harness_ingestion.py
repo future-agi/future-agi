@@ -135,7 +135,6 @@ _ARTIFACT_KINDS = {
     "screenshot",
     "cua_guards",
     "rlds_trajectory",
-    "cua_certification",
     "transcript",
     "tool_trace",
     # The world's records at a trial's end with its action log, kept so a fixed check can grade it again.
@@ -189,7 +188,6 @@ _PRIVATE_MEDIA_ARTIFACT_KINDS = frozenset(
         "visual_timeline",
         "cua_guards",
         "rlds_trajectory",
-        "cua_certification",
     }
 )
 
@@ -230,7 +228,7 @@ def _normalized_artifact_content_type(
             "screenshot artifacts must be PNG, WebP, or JPEG raster images",
             status_code=422,
         )
-    if kind in ("visual_timeline", "cua_guards", "cua_certification"):
+    if kind in ("visual_timeline", "cua_guards"):
         return "application/json"
     if kind == "rlds_trajectory":
         if header.startswith(b"PAR1") or "parquet" in supplied.lower():

@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from typing import Any, get_args
+from urllib.parse import urlsplit
 
 from django.conf import settings
 from drf_yasg import openapi
@@ -231,7 +232,15 @@ class HarnessSourceSerializer(serializers.Serializer):
 VOICE_CONNECTORS = ("livekit", "vapi", "retell", "phone")
 
 # Connectors that reach an already-running agent, so the run carries no source tree.
-PROVIDER_TARGET_CONNECTORS = {"vapi", "retell", "retell_chat", "phone", "livekit"}
+CUA_ENDPOINT = "cua_endpoint"
+PROVIDER_TARGET_CONNECTORS = {
+    "vapi",
+    "retell",
+    "retell_chat",
+    "phone",
+    "livekit",
+    CUA_ENDPOINT,
+}
 
 # Our own agent (contract §6.4): runs in the harness from a spec, so it has no source either.
 HOSTED_AGENT = "hosted_agent"
@@ -312,6 +321,7 @@ class HarnessAgentSerializer(serializers.Serializer):
             "auto",
             HOSTED_AGENT,
             MCP_CLIENT,
+            CUA_ENDPOINT,
         )
     )
     mode = serializers.ChoiceField(
@@ -404,6 +414,15 @@ class HarnessAgentSerializer(serializers.Serializer):
         connector = attrs["connector"]
         mode = attrs.get("mode")
         config = attrs.get("config") or {}
+        if config.get("surface_access") in {"raw_cdp", "raw_vnc"}:
+            raise serializers.ValidationError(
+                {
+                    "config": (
+                        "remote_raw_surface_unsupported: use the alk.cua-turn.v1 "
+                        "protocol or run the agent in the sandbox"
+                    )
+                }
+            )
         if connector == HOSTED_AGENT:
             return self._validate_hosted_agent(attrs)
         if connector == MCP_CLIENT:
@@ -881,9 +900,66 @@ class HarnessJobCreateSerializer(serializers.Serializer):
                 {"runtime": "voice parallelism must not exceed cpu_units"}
             )
         if attrs["source"]["kind"] == "remote" and agent["secret_refs"]:
-            raise serializers.ValidationError(
-                {"agent": "remote sources must own their target credentials"}
-            )
+            if connector == CUA_ENDPOINT:
+                refs = agent["secret_refs"]
+                if len(refs) > 1 or set(refs) != {"CUA_ENDPOINT_TOKEN"}:
+                    raise serializers.ValidationError(
+                        {
+                            "agent": {
+                                "secret_refs": (
+                                    "cua_endpoint accepts at most one secret ref named "
+                                    "CUA_ENDPOINT_TOKEN"
+                                )
+                            }
+                        }
+                    )
+            else:
+                raise serializers.ValidationError(
+                    {"agent": "remote sources must own their target credentials"}
+                )
+        from simulate.services.browser_surface import (
+            _is_internal_or_single_label,
+            _is_ip_literal,
+            detect_surface_kind,
+            has_live_sites,
+        )
+
+        surface_kind = detect_surface_kind(attrs, is_payload=True)
+        if connector == CUA_ENDPOINT:
+            if attrs["source"]["kind"] != "remote":
+                raise serializers.ValidationError(
+                    {"source": {"endpoint": "cua_endpoint_requires_https"}}
+                )
+            endpoint_raw = str(attrs["source"].get("endpoint") or "").strip()
+            parsed_endpoint = urlsplit(endpoint_raw)
+            endpoint_host = (parsed_endpoint.hostname or "").strip().lower().rstrip(".")
+            if (
+                parsed_endpoint.scheme.lower() != "https"
+                or not endpoint_host
+                or _is_ip_literal(endpoint_host)
+                or _is_internal_or_single_label(endpoint_host)
+            ):
+                raise serializers.ValidationError(
+                    {"source": {"endpoint": "cua_endpoint_requires_https"}}
+                )
+            if surface_kind not in {"browser", "desktop"}:
+                raise serializers.ValidationError(
+                    {"agent": {"connector": "cua_endpoint_requires_surface"}}
+                )
+        if surface_kind in {"browser", "desktop"}:
+            artifacts = attrs.get("artifacts")
+            if isinstance(artifacts, Mapping) and artifacts.get("level") not in {
+                "traces-and-recordings",
+                "full",
+            }:
+                raise serializers.ValidationError(
+                    {"artifacts": {"level": "cua_recordings_required"}}
+                )
+        if has_live_sites(attrs, is_payload=True):
+            attrs["metadata"] = {
+                **(attrs.get("metadata") or {}),
+                "rl_blocked_reason": "live_site",
+            }
         if self.reject_missing_credentials and attrs["source"]["kind"] != "remote":
             connector = agent["connector"]
             missing = missing_provider_credentials(agent)
@@ -1680,6 +1756,12 @@ class HarnessScenarioSerializer(serializers.Serializer):
     use_case = serializers.CharField(allow_null=True, allow_blank=True, required=False)
     call_execution_id = serializers.UUIDField(allow_null=True, required=False)
     status = serializers.CharField(allow_null=True, required=False)
+    surface_kind = serializers.CharField(
+        allow_blank=True, required=False, read_only=True
+    )
+    surface_task = serializers.JSONField(
+        allow_null=True, required=False, read_only=True
+    )
 
 
 class HarnessPlatformSerializer(serializers.Serializer):

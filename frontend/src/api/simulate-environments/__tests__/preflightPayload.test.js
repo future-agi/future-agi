@@ -30,6 +30,7 @@ describe("PREFLIGHT_CONNECTOR / PROVIDER_TO_CONNECTOR", () => {
       RETELL_CHAT: "retell_chat",
       LIVEKIT: "livekit",
       PHONE: "phone",
+      CUA_ENDPOINT: "cua_endpoint",
     });
   });
 
@@ -548,5 +549,68 @@ describe("draftToPreflightPayload — observability choice", () => {
       expect(result.error).toBeUndefined();
       expect(result.ok).toBe(true);
     });
+  });
+});
+
+describe("draftToPreflightPayload — cua_endpoint", () => {
+  it("maps remote CUA endpoint drafts for browser and desktop surfaces and enforces https", () => {
+    expect(
+      draftToPreflightPayload({
+        kind: "cua_endpoint",
+        endpoint: "http://agent.example.com/turn",
+        surface: "browser",
+      }),
+    ).toEqual({ skipped: "Remote CUA endpoint must use https://" });
+
+    const cuaSecretRef = {
+      manager: "platform-vault",
+      key: "harness-cua_endpoint_token-abc",
+      version: "1",
+      purpose: "target_provider",
+    };
+    const browser = draftToPreflightPayload({
+      kind: "cua_endpoint",
+      endpoint: "https://agent.customer.example.com/turn",
+      surface: "browser",
+      secret_refs: { CUA_ENDPOINT_TOKEN: cuaSecretRef },
+    }).payload;
+    expect(browser.source).toEqual({
+      kind: "remote",
+      endpoint: "https://agent.customer.example.com/turn",
+    });
+    expect(browser.agent).toEqual({
+      connector: "cua_endpoint",
+      config: {},
+      secret_refs: { CUA_ENDPOINT_TOKEN: cuaSecretRef },
+    });
+    expect(browser.metadata.surface_works_by).toBe("page");
+    expect(browser.metadata.desktop_environment).toBeUndefined();
+    expect(browser.metadata.name).toBe("agent.customer.example.com");
+
+    const desktop = draftToPreflightPayload({
+      kind: "cua_endpoint",
+      displayName: "Ops Desktop Agent",
+      endpoint: "https://cua.partner-ai.io:8443/v1/turn",
+      surface: "desktop",
+    }).payload;
+    expect(desktop.metadata.name).toBe("Ops Desktop Agent");
+    expect(desktop.metadata.surface_works_by).toBe("screen");
+    expect(desktop.metadata.desktop_environment).toEqual({ width: 1280, height: 800 });
+
+    for (const template of [
+      "/simulate/api/harness-jobs/",
+      "/simulate/api/harness-jobs/preflight/",
+    ]) {
+      for (const candidate of [browser, desktop]) {
+        const result = validateContractedRequestConfig({
+          url: apiPath(template),
+          method: "post",
+          data: candidate,
+        });
+        expect(result.skipped).toBeUndefined();
+        expect(result.error).toBeUndefined();
+        expect(result.ok).toBe(true);
+      }
+    }
   });
 });

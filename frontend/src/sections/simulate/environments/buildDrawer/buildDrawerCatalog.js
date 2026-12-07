@@ -341,6 +341,16 @@ const ALL_CATALOG_ITEMS = [
     channels: ["voice"],
     setup: { panel: "phone", flush: true },
   },
+  {
+    id: "cua_endpoint",
+    tab: "other",
+    name: "Remote CUA endpoint",
+    next: "Connect an HTTPS computer-use agent over alk.cua-turn.v1",
+    icon: "solar:monitor-linear",
+    keywords: "cua browser desktop remote endpoint https computer use",
+    channels: ["chat"],
+    setup: { panel: "cuaEndpoint", title: "Remote CUA endpoint" },
+  },
   closed(
     "sierra",
     "Sierra",
@@ -385,6 +395,7 @@ const LIVE_IN_PROD = new Set([
   "retell",
   "livekit",
   "phone",
+  "cua_endpoint",
 ]);
 
 export const CATALOG_ITEMS = ALL_CATALOG_ITEMS.filter((it) =>

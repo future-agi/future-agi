@@ -38,6 +38,7 @@ _NOT_A_FACT = frozenset({"origin"})
 
 
 class StartingRecord(TypedDict):
+    kind: Literal["row", "file"]
     # Where the fact sits in the fixture, one segment per level (a list position as its digits).
     path: list[str]
     label: str
@@ -420,6 +421,7 @@ def _record_of(
         return None
     _, table, key_field, row = max(candidates, key=lambda one: one[0])
     return StartingRecord(
+        kind="row",
         path=list(fact.path),
         label=".".join(fact.path),
         table=table.name,
@@ -553,6 +555,51 @@ def _with_notes(
     return records
 
 
+def _file_records(document: Mapping[str, JsonValue]) -> list[StartingRecord]:
+    """Starting file records declared on ``surface_task.input_files``."""
+    surface_task = document.get("surface_task")
+    if not isinstance(surface_task, Mapping):
+        return []
+    raw_files = surface_task.get("input_files")
+    if not isinstance(raw_files, list):
+        return []
+    out: list[StartingRecord] = []
+    for item in raw_files:
+        if not isinstance(item, Mapping):
+            continue
+        name = str(item.get("name") or "").strip()
+        if not name:
+            continue
+        target = str(item.get("target") or "desktop").strip()
+        sha256_raw = item.get("sha256")
+        sha256 = str(sha256_raw).strip() if isinstance(sha256_raw, str) and sha256_raw.strip() else None
+        raw_bytes = item.get("bytes")
+        size_bytes = (
+            raw_bytes
+            if isinstance(raw_bytes, int) and not isinstance(raw_bytes, bool)
+            else None
+        )
+        summary_raw = item.get("content_description")
+        summary = str(summary_raw).strip() if isinstance(summary_raw, str) else ""
+        path_segments = [target, name] if target else [name]
+        out.append(
+            StartingRecord(
+                kind="file",
+                path=path_segments,
+                label=name,
+                table="",
+                key_field="",
+                key="",
+                status="seeded" if sha256 else "missing",
+                summary=summary,
+                fields={"bytes": size_bytes, "sha256": sha256},
+                note="",
+                choices=[],
+            )
+        )
+    return out
+
+
 def scenario_records(
     files: ScenarioFiles,
 ) -> tuple[list[StartingRecord], RowsUnavailable | None]:
@@ -563,7 +610,11 @@ def scenario_records(
         files.environment,
         lambda tables: _with_notes(_records(fixture, tables), _taken(files, tables)),
     )
-    return records or [], unavailable
+    file_records = _file_records(files.document)
+    combined = [*(records or []), *file_records]
+    if file_records and unavailable == _NO_ROWS:
+        unavailable = None
+    return combined, unavailable
 
 
 def seeded_row(

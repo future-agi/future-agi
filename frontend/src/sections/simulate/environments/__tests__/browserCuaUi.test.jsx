@@ -1,17 +1,26 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import BrowserSurfaceFields, {
   isValidPublicSitePattern,
   validateFirstPageUrl,
 } from "../buildDrawer/forms/BrowserSurfaceFields";
+import CuaEndpointForm from "../buildDrawer/forms/CuaEndpointForm";
+import {
+  CUA_ENDPOINT_SECRET_REF,
+  validateCuaEndpointUrl,
+} from "../buildDrawer/forms/cuaEndpointUtils";
 import BrowserSitesCard from "../workspace/world/BrowserSitesCard";
 import VisualReplayPane, {
   isSafeMediaUrl,
 } from "../workspace/runs/detail/VisualReplayPane";
 import { draftToPreflightPayload } from "src/api/simulate-environments/preflightPayload";
 import { toScenarioRow } from "src/api/simulate-environments/harnessDetail";
+import { prepareSourceForBuild } from "../hooks/prepareSourceForBuild";
 import SurfaceTaskChips from "../workspace/scenarios/SurfaceTaskChips";
+import * as harnessApi from "src/api/harness/harness";
 
 const theme = createTheme();
 const wrap = (ui) => render(<ThemeProvider theme={theme}>{ui}</ThemeProvider>);
@@ -477,5 +486,139 @@ describe("Browser & Computer-Use Platform UI", () => {
     const rldsChip = screen.getByTestId("replay-rlds-chip");
     expect(rldsChip).toHaveTextContent("RLDS · 5 steps · 4 frames");
     expect(rldsChip.getAttribute("href")).toBe("https://cdn.futureagi.com/rlds.jsonl");
+  });
+
+  it("BrowserSitesCard renders the evals-only RL-blocked banner for certification failure and live sites", () => {
+    const baseSurface = {
+      kind: "browser",
+      works_by: "page",
+      viewport: { width: 1280, height: 800 },
+      allowed_sites: [],
+      simulated_sites: [{ name: "CloudProcure", host: "app.cloudprocure.test", pages: 5 }],
+      readiness_checks: [],
+    };
+    const { rerender } = wrap(
+      <BrowserSitesCard
+        surface={{
+          ...baseSurface,
+          live_sites: false,
+          cua_certification: {
+            certified: true,
+            passed_count: 4,
+            total_checks: 4,
+            checks: [{ name: "reset_idempotency", status: "passed", passed: true }],
+          },
+        }}
+      />,
+    );
+    expect(screen.queryByTestId("cua-rl-blocked-banner")).not.toBeInTheDocument();
+
+    rerender(
+      <ThemeProvider theme={theme}>
+        <BrowserSitesCard
+          surface={{
+            ...baseSurface,
+            cua_certification: {
+              certified: false,
+              passed_count: 2,
+              total_checks: 4,
+              checks: [{ name: "zero_action_baseline", status: "failed", passed: false }],
+            },
+          }}
+        />
+      </ThemeProvider>,
+    );
+    expect(screen.getByTestId("cua-rl-blocked-banner")).toHaveTextContent(
+      "Evals only. RL serving is blocked because certification failed.",
+    );
+
+    rerender(
+      <ThemeProvider theme={theme}>
+        <BrowserSitesCard
+          surface={{
+            ...baseSurface,
+            live_sites: true,
+            rl_blocked_reason: "live_site",
+          }}
+        />
+      </ThemeProvider>,
+    );
+    expect(screen.getByTestId("cua-rl-blocked-banner")).toHaveTextContent(
+      "Evals only. RL serving is blocked because this environment uses a live site. Live site — results are not reproducible.",
+    );
+  });
+
+  it("CuaEndpointForm validates https:// endpoint URLs, selects Browser/Desktop, and maps token to CUA_ENDPOINT_TOKEN", async () => {
+    expect(validateCuaEndpointUrl("http://agent.example.com/turn")).toMatch(/https:\/\//i);
+    expect(validateCuaEndpointUrl("https://127.0.0.1/turn")).not.toBe("");
+    expect(validateCuaEndpointUrl("https://localhost/turn")).not.toBe("");
+    expect(validateCuaEndpointUrl("https://agent.internal/turn")).not.toBe("");
+    expect(validateCuaEndpointUrl("https://singlelabel/turn")).not.toBe("");
+    expect(validateCuaEndpointUrl("https://agent.customer.example.com/turn")).toBe("");
+    expect(validateCuaEndpointUrl("https://cua.partner-ai.io:8443/v1/turn")).toBe("");
+
+    const prepared = await prepareSourceForBuild({
+      kind: "cua_endpoint",
+      provider: "cua_endpoint",
+      endpoint: "https://agent.customer.example.com/turn",
+      bearerToken: "secret-cua-token",
+      surface: "desktop",
+    });
+    expect(prepared.credentialValues).toEqual({
+      [CUA_ENDPOINT_SECRET_REF]: "secret-cua-token",
+    });
+    expect(prepared.draft.bearerToken).toBeUndefined();
+
+    const preflightSpy = vi
+      .spyOn(harnessApi, "preflightHarnessJob")
+      .mockResolvedValueOnce({ ready_to_submit: false });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <ThemeProvider theme={theme}>
+            <CuaEndpointForm />
+          </ThemeProvider>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+
+    const urlInput = screen.getByTestId("cua-endpoint-url-input");
+    fireEvent.change(urlInput, { target: { value: "http://agent.customer.example.com/turn" } });
+    expect(screen.getByRole("alert")).toHaveTextContent(/must start with https:\/\//i);
+    expect(screen.getByRole("button", { name: "Run preflight" })).toBeDisabled();
+
+    fireEvent.change(urlInput, { target: { value: "https://agent.customer.example.com/turn" } });
+    fireEvent.change(screen.getByLabelText("Bearer token (optional)"), {
+      target: { value: "tok-cua-123" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Desktop" }));
+
+    const runBtn = screen.getByRole("button", { name: "Run preflight" });
+    expect(runBtn).toBeEnabled();
+    fireEvent.click(runBtn);
+
+    await waitFor(() => expect(preflightSpy).toHaveBeenCalledTimes(1));
+    expect(preflightSpy.mock.calls[0][0]).toMatchObject({
+      source: {
+        kind: "remote",
+        endpoint: "https://agent.customer.example.com/turn",
+      },
+      agent: {
+        connector: "cua_endpoint",
+        config: {},
+        secret_refs: {},
+      },
+      metadata: {
+        surface_works_by: "screen",
+        desktop_environment: { width: 1280, height: 800 },
+      },
+      credential_values: {
+        CUA_ENDPOINT_TOKEN: "tok-cua-123",
+      },
+    });
+    preflightSpy.mockRestore();
   });
 });

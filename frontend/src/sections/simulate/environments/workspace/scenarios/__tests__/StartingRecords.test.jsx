@@ -318,4 +318,62 @@ describe("StartingRecords", () => {
       screen.getByText("users has no seeded row with rider_id rdr_x."),
     ).toBeInTheDocument();
   });
+
+  it("renders file starting records with a file icon, joined path and formatted byte size", () => {
+    const fileRecord = {
+      kind: "file",
+      path: ["desktop", "invoice.pdf"],
+      label: "invoice.pdf",
+      table: "",
+      key_field: "",
+      key: "",
+      status: "seeded",
+      summary: "Monthly billing invoice PDF",
+      fields: { bytes: 1536, sha256: "abc123" },
+      note: "",
+      choices: [],
+    };
+    const stringPathFile = {
+      kind: "file",
+      path: "downloads/report.csv",
+      label: "report.csv",
+      table: "",
+      key_field: "",
+      key: "",
+      status: "seeded",
+      summary: "",
+      fields: { bytes: 512, sha256: "def456" },
+      note: "",
+      choices: [],
+    };
+    reads({
+      ...RECORDS,
+      records: [RIDER, fileRecord, stringPathFile],
+    });
+    open();
+
+    // Existing DB row still renders cleanly alongside file records.
+    expect(
+      within(screen.getByTestId("starting-record-identity.rider_id")).getByText(
+        "identity.rider_id · users",
+      ),
+    ).toBeInTheDocument();
+
+    const invoice = within(screen.getByTestId("starting-record-invoice.pdf"));
+    expect(
+      invoice.getByTestId("starting-record-file-icon-invoice.pdf"),
+    ).toBeInTheDocument();
+    expect(invoice.getByText("desktop/invoice.pdf")).toBeInTheDocument();
+    expect(invoice.getByText("1.5 KB")).toBeInTheDocument();
+    expect(
+      invoice.getByText("Monthly billing invoice PDF"),
+    ).toBeInTheDocument();
+    expect(
+      invoice.queryByText("The world seeds no other row of this table."),
+    ).toBeNull();
+
+    const report = within(screen.getByTestId("starting-record-report.csv"));
+    expect(report.getByText("downloads/report.csv")).toBeInTheDocument();
+    expect(report.getByText("512 B")).toBeInTheDocument();
+  });
 });

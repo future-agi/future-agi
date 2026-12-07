@@ -385,11 +385,14 @@ def _refuse_unpaired_browser_build(runtime: Any, payload: dict[str, Any]) -> Non
         browser_sites_at_pin,
         refuse_unpaired_browser_agent,
     )
+    from simulate.services.browser_surface import detect_surface_kind
 
     if runtime is None:
         return
     refuse_unpaired_browser_agent(
-        runtime.agent_version_id, browser_sites_at_pin(payload)
+        runtime.agent_version_id,
+        browser_sites_at_pin(payload),
+        desktop_enabled=detect_surface_kind(payload, is_payload=True) == "desktop",
     )
 
 
@@ -694,6 +697,14 @@ def _metadata_for_read(job: HostedHarnessJob) -> dict[str, Any]:
             "name": renamed,
             **({"agent_name": renamed} if metadata.get("agent_name") else {}),
         }
+    if isinstance(metadata, dict):
+        from simulate.services.browser_surface import has_live_sites
+        from simulate.services.hosted_harness import authored_contract_data
+
+        if has_live_sites(
+            job.payload, authored_contract_data(job), is_payload=True
+        ):
+            metadata = {**metadata, "rl_blocked_reason": "live_site"}
     if not isinstance(metadata, dict) or "observability_refusal" not in metadata:
         return metadata
     if not job.run_test_id:
@@ -1722,6 +1733,8 @@ def _scenario_row(reg: HostedHarnessScenario) -> dict[str, Any]:
         if reg.call_execution_id
         else None,
         "status": _scenario_status(reg),
+        "surface_kind": reg.surface_kind,
+        "surface_task": reg.surface_task,
     }
 
 

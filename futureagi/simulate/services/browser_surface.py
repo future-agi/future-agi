@@ -12,8 +12,36 @@ from __future__ import annotations
 import ipaddress
 import re
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, TypedDict
 from urllib.parse import urlsplit
+
+
+class CuaCertificationCheckOutput(TypedDict):
+    name: str
+    status: str
+    passed: bool
+    duration_ms: int
+    detail: str
+
+
+class CuaCertificationOutput(TypedDict):
+    schema_version: str
+    certified: bool
+    passed_count: int
+    total_checks: int
+    checks: list[CuaCertificationCheckOutput]
+
+
+class ProceduralCoverageOutput(TypedDict):
+    schema_version: str
+    total_variants: int
+    kept_count: int
+    dropped_impossible_count: int
+    dropped_too_hard_count: int
+    dropped_trivial_count: int
+    dropped_ungraded_count: int
+    k: int
+    splits: dict[str, Any]
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _INTERNAL_SUFFIXES = (
@@ -559,9 +587,77 @@ def environment_needs_for_job(
     return [kind] if kind else []
 
 
+def has_live_sites(
+    metadata_or_payload: Mapping[str, Any] | None,
+    contract: Mapping[str, Any] | None = None,
+    *,
+    is_payload: bool = False,
+) -> bool:
+    """Return True when the environment targets any live (non-simulated) site.
+
+    True if ``browser_allowed_sites`` contains any host not covered by ``simulated_sites``
+    (or ``browser_host_overrides`` / contract simulated sites), or if the authored contract
+    declares any surface site with ``mode == "live"``.
+    """
+    if is_payload:
+        meta = effective_surface_metadata(metadata_or_payload)
+    else:
+        meta = (
+            dict(metadata_or_payload)
+            if isinstance(metadata_or_payload, Mapping)
+            else {}
+        )
+
+    simulated_hosts: set[str] = set()
+    raw_explicit_sim = meta.get("simulated_sites")
+    if isinstance(raw_explicit_sim, list):
+        for item in raw_explicit_sim:
+            if isinstance(item, Mapping) and item.get("host"):
+                simulated_hosts.add(str(item["host"]).strip().lower().rstrip("."))
+    raw_overrides = meta.get("browser_host_overrides")
+    if isinstance(raw_overrides, Mapping):
+        for host in raw_overrides:
+            h = str(host).strip().lower().rstrip(".")
+            if h:
+                simulated_hosts.add(h)
+
+    raw_contract = meta.get("contract")
+    contract_map: Mapping[str, Any] = (
+        contract
+        if isinstance(contract, Mapping)
+        else (raw_contract if isinstance(raw_contract, Mapping) else {})
+    )
+    surface_block = contract_map.get("surface")
+    if isinstance(surface_block, Mapping):
+        sites = surface_block.get("sites")
+        if isinstance(sites, list):
+            for site in sites:
+                if not isinstance(site, Mapping):
+                    continue
+                mode = str(site.get("mode") or "simulated").strip().lower()
+                host = str(site.get("host") or "").strip().lower().rstrip(".")
+                if mode == "live":
+                    return True
+                if host:
+                    simulated_hosts.add(host)
+
+    raw_allowed = meta.get("browser_allowed_sites")
+    allowed_sites = (
+        [str(s).strip().lower().rstrip(".") for s in raw_allowed if str(s).strip()]
+        if isinstance(raw_allowed, list)
+        else []
+    )
+    if not allowed_sites:
+        return False
+    return any(site not in simulated_hosts for site in allowed_sites)
+
+
 def surface_summary_from_metadata(
     metadata: Mapping[str, Any] | None,
     contract: Mapping[str, Any] | None = None,
+    *,
+    certification: Mapping[str, Any] | None = None,
+    coverage: Mapping[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Project a UI-ready ``world.surface`` summary from job metadata + ALK contract."""
     meta = dict(metadata) if isinstance(metadata, Mapping) else {}
@@ -685,10 +781,10 @@ def surface_summary_from_metadata(
     if max_parallel_browsers == 0:
         max_parallel_browsers = None
 
-    raw_cert = meta.get("cua_certification")
-    cua_certification: dict[str, Any] | None = None
+    raw_cert = certification
+    cua_certification: CuaCertificationOutput | None = None
     if isinstance(raw_cert, Mapping) and isinstance(raw_cert.get("checks"), list):
-        clean_checks = []
+        clean_checks: list[CuaCertificationCheckOutput] = []
         for chk in raw_cert["checks"]:
             if not isinstance(chk, Mapping) or not chk.get("name"):
                 continue
@@ -723,10 +819,11 @@ def surface_summary_from_metadata(
                 "checks": clean_checks,
             }
 
-    raw_proc = meta.get("procedural_coverage")
-    procedural_coverage: dict[str, Any] | None = None
+    raw_proc = coverage
+    procedural_coverage: ProceduralCoverageOutput | None = None
     if isinstance(raw_proc, Mapping) and (
         raw_proc.get("total_variants") is not None
+        or raw_proc.get("total_evaluated") is not None
         or raw_proc.get("kept_count") is not None
     ):
         procedural_coverage = {
@@ -734,7 +831,9 @@ def surface_summary_from_metadata(
                 raw_proc.get("schema_version") or "alk.pass-at-k-filter.v1"
             ),
             "total_variants": _safe_int(
-                raw_proc.get("total_variants") or raw_proc.get("total_evaluated"),
+                raw_proc.get("total_variants")
+                if raw_proc.get("total_variants") is not None
+                else raw_proc.get("total_evaluated"),
                 0,
                 min_value=0,
             ),
@@ -759,6 +858,13 @@ def surface_summary_from_metadata(
             ),
         }
 
+    live_sites = has_live_sites(meta, contract=contract, is_payload=False)
+    rl_blocked_reason: str | None = None
+    if live_sites:
+        rl_blocked_reason = "live_site"
+    elif cua_certification is not None and not cua_certification["certified"]:
+        rl_blocked_reason = "cua_certification_failed"
+
     return {
         "kind": kind,
         "works_by": works_by,
@@ -768,6 +874,8 @@ def surface_summary_from_metadata(
         "read_only_writes": bool(meta.get("browser_read_only_writes", False)),
         "allowed_sites": allowed_sites,
         "simulated_sites": simulated_sites,
+        "live_sites": live_sites,
+        "rl_blocked_reason": rl_blocked_reason,
         "action_limit": _safe_int(
             meta.get("action_limit"), 30, min_value=1, max_value=MAX_ACTION_LIMIT
         ),

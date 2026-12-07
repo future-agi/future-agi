@@ -197528,7 +197528,8 @@
                         "phone",
                         "auto",
                         "hosted_agent",
-                        "mcp_client"
+                        "mcp_client",
+                        "cua_endpoint"
                     ]
                 },
                 "mode": {
@@ -197986,6 +197987,17 @@
                     "title": "Status",
                     "type": "string",
                     "minLength": 1,
+                    "x-nullable": true
+                },
+                "surface_kind": {
+                    "title": "Surface kind",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "surface_task": {
+                    "title": "Surface task",
+                    "type": "object",
+                    "readOnly": true,
                     "x-nullable": true
                 }
             }
@@ -218099,6 +218111,16 @@
             ],
             "type": "object",
             "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "description": "row: a seeded database row. file: a workspace/downloads input file written by setup_code.",
+                    "type": "string",
+                    "enum": [
+                        "row",
+                        "file"
+                    ],
+                    "default": "row"
+                },
                 "path": {
                     "description": "Where the fact sits in the scenario's fixture, one segment per level (a list position as digits).",
                     "type": "array",
@@ -218115,19 +218137,16 @@
                 },
                 "table": {
                     "title": "Table",
-                    "type": "string",
-                    "minLength": 1
+                    "type": "string"
                 },
                 "key_field": {
                     "title": "Key field",
-                    "type": "string",
-                    "minLength": 1
+                    "type": "string"
                 },
                 "key": {
                     "title": "Key",
                     "description": "The fact's value, as text.",
-                    "type": "string",
-                    "minLength": 1
+                    "type": "string"
                 },
                 "status": {
                     "title": "Status",
@@ -218142,7 +218161,6 @@
                     "title": "Summary",
                     "description": "The row in one line: its key, then up to 2 of its other values; null when missing.",
                     "type": "string",
-                    "minLength": 1,
                     "x-nullable": true
                 },
                 "fields": {
@@ -218150,7 +218168,8 @@
                     "description": "The row as the world is seeded with it.",
                     "type": "object",
                     "additionalProperties": {
-                        "type": "object"
+                        "type": "object",
+                        "x-nullable": true
                     },
                     "x-nullable": true
                 },
@@ -218158,7 +218177,6 @@
                     "title": "Note",
                     "description": "Why the record is missing, in words to show.",
                     "type": "string",
-                    "minLength": 1,
                     "x-nullable": true
                 },
                 "choices": {
@@ -220944,6 +220962,17 @@
                 "max_turns": {
                     "title": "Max turns",
                     "type": "integer",
+                    "x-nullable": true
+                },
+                "surface_kind": {
+                    "title": "Surface kind",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "surface_task": {
+                    "title": "Surface task",
+                    "type": "object",
+                    "readOnly": true,
                     "x-nullable": true
                 },
                 "status": {

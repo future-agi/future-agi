@@ -87,6 +87,8 @@ MEMBER_FIELDS = (
     "negative_controls",
     # A must-pass case gates its run's verdict.
     "must_pass",
+    # Browser/desktop surface task specification (display + replay).
+    "surface_task",
 )
 
 
@@ -745,6 +747,7 @@ OPTIONAL_MEMBER_FIELDS = (
     "sources",
     "negative_controls",
     "must_pass",
+    "surface_task",
 )
 
 

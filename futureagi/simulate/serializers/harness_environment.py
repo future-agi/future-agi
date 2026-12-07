@@ -1649,6 +1649,12 @@ class HarnessScenarioRowSerializer(serializers.Serializer):
     keywords = serializers.ListField(child=serializers.CharField())
     background_noise = serializers.CharField(allow_blank=True, allow_null=True)
     max_turns = serializers.IntegerField(allow_null=True)
+    surface_kind = serializers.CharField(
+        allow_blank=True, required=False, read_only=True
+    )
+    surface_task = serializers.JSONField(
+        allow_null=True, required=False, read_only=True
+    )
     status = serializers.CharField(
         help_text="Where it got to: `authored` before any call ran, else its call's status."
     )
