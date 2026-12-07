@@ -66,5 +66,5 @@ export function useSkillsAccess() {
   const access = useSkillV11Scope();
   const organization = useOrganization();
   const workspace = useWorkspace();
-  return skillsAccess({ scope: access.scope, organization, workspace });
+  return { ...skillsAccess({ scope: access.scope, organization, workspace }), scopeKey: access.identity };
 }

@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { saveAs } from "file-saver";
-import axios from "src/utils/axios";
+import axios, { endpoints as apiEndpoints } from "src/utils/axios";
+import { buildConnectedAgentsParams, mapConnectedAgent } from "src/api/agents/connectedAgents";
 import { apiPath, isContractedApiPath } from "src/api/contracts/api-surface";
 import { endpoints } from "./endpoints";
 import { skillsKeys } from "./keys";
@@ -12,6 +13,7 @@ import {
 } from "./testing";
 import {
   mapSkill,
+  mapSkillLibraryPage,
   mapPage,
   mapTemplate,
   mapSkillLimits,
@@ -94,9 +96,19 @@ const listParams = ({
   frontmatterKey,
   frontmatterOp,
   frontmatterValue,
+  contentSearch,
+  latestTestFailed,
+  noRuntimeLoadDays,
+  regressedAfterLastLabelMove,
+  usedByAgentId,
   ...params
 } = {}) => ({
   ...pageParams(params),
+  ...(contentSearch ? { content_search: contentSearch } : {}),
+  ...(latestTestFailed ? { latest_test_failed: true } : {}),
+  ...(noRuntimeLoadDays ? { no_runtime_load_days: noRuntimeLoadDays } : {}),
+  ...(regressedAfterLastLabelMove ? { regressed_after_last_label_move: true } : {}),
+  ...(usedByAgentId ? { used_by_agent_id: usedByAgentId } : {}),
   ...(frontmatterKey
     ? {
         frontmatter_key: frontmatterKey,
@@ -110,9 +122,19 @@ export function useSkillsList(params = {}) {
   return useSkillsQuery(
     skillsKeys.list(params),
     endpoints.list,
-    (data) => mapPage(data, mapSkill),
+    mapSkillLibraryPage,
     listParams(params),
   );
+}
+export function useLibraryAgents(search, enabled) {
+  const params = buildConnectedAgentsParams({ page: 0, pageSize: 25, search });
+  return useSkillV11Query({
+    parts: ["library-agents", params], params, enabled,
+    load: async (config) => {
+      const { data } = await axios.get(apiEndpoints.agentDefinitions.list, config);
+      return (data.results || []).map(mapConnectedAgent);
+    },
+  });
 }
 export function useSkill(id) {
   return useSkillsQuery(

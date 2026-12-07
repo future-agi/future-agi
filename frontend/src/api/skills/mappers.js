@@ -132,6 +132,10 @@ export const mapSkill = (value) =>
           : {}),
       }
     : null;
+export const mapSkillLibraryRow = (value) => ({
+  ...mapSkill(value),
+  ...(value.content_matches ? { contentMatches: value.content_matches.slice(0, 1).map(({ path, version, snippet }) => ({ path, version, snippet })) } : {}),
+});
 export const mapPage = (value, mapper) => ({
   results: (value.results || []).map(mapper),
   count: value.count,
@@ -147,6 +151,13 @@ export const mapPage = (value, mapper) => ({
           myDrafts: value.stats.my_drafts,
         },
       }
+    : {}),
+});
+// With content_search the server counts skills it could not search by file text.
+export const mapSkillLibraryPage = (value) => ({
+  ...mapPage(value, mapSkillLibraryRow),
+  ...(Number.isInteger(value.content_search_withheld)
+    ? { contentSearchWithheld: value.content_search_withheld }
     : {}),
 });
 export const mapDraft = (value) =>

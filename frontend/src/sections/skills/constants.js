@@ -6,6 +6,8 @@ export const FRONTMATTER_KEY_PATTERN = /^(?!-?[0-9]+(?:_[0-9]+)*(?:\.|$))[A-Za-z
 export const FRONTMATTER_OPS = [
   { value: 'equals', label: 'equals' },
   { value: 'contains', label: 'contains' },
+  { value: 'starts_with', label: 'starts with' },
+  { value: 'ends_with', label: 'ends with' },
   { value: 'is_set', label: 'is set' },
   { value: 'not_equals', label: 'does not equal' },
   { value: 'not_contains', label: 'does not contain' },

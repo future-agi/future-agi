@@ -45,6 +45,7 @@ import {
 import NewSkillDialog from "./NewSkillDialog";
 import ImportSkillsDialog from "./ImportSkillsDialog";
 import LibraryEmptyState from "./LibraryEmptyState";
+import LibraryEvidenceFilters, { evidenceParams } from "./LibraryEvidenceFilters";
 import SkillRowMenu from "./SkillRowMenu";
 import { LibraryLoadsCell } from "../runtime/LinkedLoadsCell";
 import { LOADED_7_DAYS } from "../runtime/runtimeCopy";
@@ -62,6 +63,20 @@ const countFrontmatterTerms = (search) =>
   [...search.matchAll(FRONTMATTER_TERM)].filter(([, key]) =>
     FRONTMATTER_KEY_PATTERN.test(key),
   ).length;
+
+function ContentHit({ skill }) {
+  const hit = skill.contentMatches?.[0];
+  return hit ? <Typography className="ph-no-capture" variant="s3" sx={{ gridColumn: 1, overflowWrap: 'anywhere' }}>
+    {hit.path} (v{hit.version}): {hit.snippet}
+  </Typography> : null;
+}
+ContentHit.propTypes = { skill: PropTypes.object.isRequired };
+
+// File-text search can leave out a whole skill; the notice gives the count only.
+const contentWithheldNotice = (count) =>
+  count === 1
+    ? "1 skill could not be searched by file content."
+    : `${count} skills could not be searched by file content.`;
 
 // Below sm each skill is a stacked card: name and menu, description, then one quiet facts line.
 function SkillCard({ skill, onOpen, traces = false }) {
@@ -116,6 +131,7 @@ function SkillCard({ skill, onOpen, traces = false }) {
       >
         {skill.description}
       </Typography>
+      <ContentHit skill={skill} />
       <Typography
         variant="s3"
         color="text.secondary"
@@ -162,9 +178,13 @@ SkillCard.propTypes = {
 };
 
 export default function SkillsLibraryView() {
+  const { canWrite, scopeKey } = useSkillsAccess();
+  return <ScopedLibrary key={scopeKey} canWrite={canWrite} />;
+}
+
+function ScopedLibrary({ canWrite }) {
   const navigate = useNavigate();
   const phone = useMediaQuery((theme) => theme.breakpoints.down("sm"));
-  const { canWrite } = useSkillsAccess();
   const traces = useSkillTracesEnabled();
   const [params, setParams] = useSearchParams();
   const [newTemplate, setNewTemplate] = useState(null);
@@ -229,7 +249,12 @@ export default function SkillsLibraryView() {
   const pageSize = [10, 25, 50, 100].includes(requestedPageSize)
     ? requestedPageSize
     : LIMITS.DEFAULT_PAGE_SIZE;
+  const [content, setContent] = useState("");
+  const evidence = evidenceParams(params, traces, content);
+  const [showEvidence, setShowEvidence] = useState(() => Object.keys(evidence).length > 0);
+  const rowHeight = evidence.contentSearch ? ROW_HEIGHT.twoLine * 2 : ROW_HEIGHT.twoLine;
   const query = useSkillsList({
+    ...evidence,
     search,
     tag,
     label,
@@ -291,9 +316,12 @@ export default function SkillsLibraryView() {
     ? 0
     : query.data?.count || 0;
   const stats = previewState === "empty" ? { total: 0 } : query.data?.stats;
+  const contentWithheld = previewState
+    ? 0
+    : query.data?.contentSearchWithheld || 0;
   const filtered =
     previewState === "filtered-empty" ||
-    Boolean(search || tag || label || frontmatterKey);
+    Boolean(search || tag || label || frontmatterKey || Object.keys(evidence).length);
   const firstRun = !loading && !failed && stats?.total === 0 && !filtered;
   // This page supplies suggestions, not an exhaustive workspace tag inventory.
   const tagSuggestions = [
@@ -313,6 +341,16 @@ export default function SkillsLibraryView() {
       },
       { replace: true },
     );
+  };
+  const clearFilters = () => {
+    setContent("");
+    setShowEvidence(false);
+    changeParams({
+      search: null, tag: null, label: null, state: null,
+      frontmatter_key: null, frontmatter_op: null, frontmatter_value: null,
+      latest_test_failed: null, no_runtime_load_days: null,
+      regressed_after_last_label_move: null, used_by_agent_id: null,
+    });
   };
   // The name travels with the link so the detail page can keep its breadcrumb if it can't load.
   const openSkill = (skill) =>
@@ -344,6 +382,7 @@ export default function SkillsLibraryView() {
           <Typography variant="s3" color="text.secondary" noWrap>
             {skill.description}
           </Typography>
+          <ContentHit skill={skill} />
         </Stack>
       ),
     },
@@ -647,7 +686,23 @@ export default function SkillsLibraryView() {
             <MenuItem value="created:desc">Newest first</MenuItem>
             <MenuItem value="created:asc">Oldest first</MenuItem>
           </TextField>
+          <Button aria-expanded={showEvidence} onClick={() => setShowEvidence(!showEvidence)}>
+            Evidence{Object.keys(evidence).length ? ` (${Object.keys(evidence).length})` : ""}
+          </Button>
+          {filtered && (rows.length > 0 || failed) && (
+            <Button onClick={clearFilters}>Clear filters</Button>
+          )}
         </ListToolbar>
+      )}
+      {!firstRun && showEvidence && (
+        <LibraryEvidenceFilters params={params} traces={traces} change={changeParams}
+          content={content} apply={(text) => { setContent(text); changeParams({}); }} />
+      )}
+      {/* Above the results, so it explains an empty search too. */}
+      {!loading && !failed && contentWithheld > 0 && (
+        <Typography variant="s3" color="text.secondary" role="status">
+          {contentWithheldNotice(contentWithheld)}
+        </Typography>
       )}
       {loading ? (
         <ContentSkeleton variant="rows" rows={6} label="Loading skills" />
@@ -668,7 +723,9 @@ export default function SkillsLibraryView() {
       ) : failed ? (
         <ErrorState
           title="Couldn't load skills."
-          detail="Your library is still saved. Try loading it again."
+          detail={['content_search_too_large', 'runtime_read_too_large', 'runtime_read_budget_exceeded'].includes(errorData?.code)
+            ? 'Narrow the search with a name, tag, or agent, then try again.'
+            : 'Your library is still saved. Try loading it again.'}
           onRetry={() => {
             changeParams({ state: null }, false);
             query.refetch();
@@ -699,17 +756,7 @@ export default function SkillsLibraryView() {
           variant="no-results"
           title="No skills match these filters."
           description="Try a different search or clear the filters."
-          onClearFilters={() =>
-            changeParams({
-              search: null,
-              tag: null,
-              label: null,
-              frontmatter_key: null,
-              frontmatter_op: null,
-              frontmatter_value: null,
-              state: null,
-            })
-          }
+          onClearFilters={clearFilters}
         />
       ) : (
         <Box sx={{ minWidth: 0 }}>
@@ -732,7 +779,7 @@ export default function SkillsLibraryView() {
             <Box
               sx={{
                 height:
-                  rows.length * ROW_HEIGHT.twoLine +
+                  rows.length * rowHeight +
                   TABLE_HEADER_HEIGHT.default,
                 "& .MuiDataGrid-row:last-child .MuiDataGrid-cell": {
                   borderBottom: 0,
@@ -743,7 +790,7 @@ export default function SkillsLibraryView() {
                 columns={columns}
                 data={rows}
                 rowCount={count}
-                rowHeight={ROW_HEIGHT.twoLine}
+                rowHeight={rowHeight}
                 onRowClick={openSkill}
               />
             </Box>
@@ -788,3 +835,4 @@ export default function SkillsLibraryView() {
     </Stack>
   );
 }
+ScopedLibrary.propTypes = { canWrite: PropTypes.bool };

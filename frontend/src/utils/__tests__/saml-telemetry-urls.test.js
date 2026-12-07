@@ -226,6 +226,47 @@ describe("known Sentry protocol URL fields", () => {
     expect(scrubSamlTelemetryEvent(event)).toEqual(event);
   });
 
+  it("removes file searches from network breadcrumbs and standalone HTTP spans", () => {
+    const marker = "synthetic-private-phrase";
+    const query = `content_search=${marker}&page=2`;
+    const path = "https://api.example.invalid/model-hub/skills/";
+    const url = `${path}?${query}`;
+    const crumb = {
+      category: "xhr",
+      type: "http",
+      data: { method: "GET", url, status_code: 200 },
+    };
+    const safeUrl = `${path}?page=2`;
+    expect(scrubSamlBreadcrumb(crumb)).toEqual({
+      ...crumb,
+      data: { ...crumb.data, url: safeUrl },
+    });
+    const span = {
+      op: "http.client",
+      description: `GET ${url}`,
+      data: {
+        "url.full": url,
+        "http.query": query,
+        "url.query": `?${query}`,
+        "http.request.method": "GET",
+      },
+    };
+    expect(scrubSamlSpan(span)).toEqual({
+      op: "http.client",
+      description: `GET ${safeUrl}`,
+      data: { "url.full": safeUrl, "http.request.method": "GET" },
+    });
+    // Standalone query attributes can survive even if the URL has no query.
+    expect(scrubSamlSpan({ data: { "url.query": query } }).data).toEqual({});
+    const safe = scrubSamlTelemetryEvent({
+      breadcrumbs: [crumb],
+      spans: [span],
+      request: { url: path, query_string: [["content_search", marker]] },
+    });
+    expect(JSON.stringify(safe)).not.toContain(marker);
+    expect(crumb.data.url).toBe(url);
+  });
+
   it("covers actual event/transaction/performance fields without mutating input", () => {
     const event = {
       type: "transaction",

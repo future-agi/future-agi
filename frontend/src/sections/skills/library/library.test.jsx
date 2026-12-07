@@ -18,6 +18,7 @@ vi.mock("src/api/skills", () => ({
   // The generated contract decides whether the archive confirm promises a way back.
   archivedSkillsReady: () => api.restoreReady,
   useSkillsList: api.list,
+  useLibraryAgents: () => ({ data: [{ id: '00000000-1111-2222-3333-444444444444', name: 'Reader' }] }),
   useSkill: () => ({ data: { ...skill, labels: skill.labels.map((label) => ({ ...label, canMove: api.canMove })), protectedLabelNames: ["production"], permissions: { canArchive: api.canArchive, canManageLabelProtection: api.canMove }, releaseRevision: 3 } }),
   useSkillTemplates: api.templates,
   useCreateSkill: () => ({ mutateAsync: api.create, isPending: false }),
@@ -363,6 +364,92 @@ describe("Skills library", () => {
     expect(screen.getByRole("textbox", { name: "Frontmatter key" })).not.toHaveAttribute("aria-invalid", "true");
     fireEvent.change(screen.getByRole("textbox", { name: "Value" }), { target: { value: "alice" } });
     expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ frontmatterKey: "metadata.owner", frontmatterOp: "equals", frontmatterValue: "alice" }));
+  });
+
+  it.each([['starts with', 'starts_with'], ['ends with', 'ends_with']])('requires a value for %s', (label, op) => {
+    renderLibrary('?frontmatter_key=metadata.owner');
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Match' }));
+    fireEvent.click(screen.getByRole('option', { name: label }));
+    expect(api.list.mock.lastCall[0]).not.toHaveProperty('frontmatterOp');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Value' }), { target: { value: 'Ops' } });
+    expect(api.list.mock.lastCall[0]).toMatchObject({ frontmatterOp: op, frontmatterValue: 'Ops' });
+  });
+
+  it('applies evidence before paging without putting file text in the location', () => {
+    vi.stubEnv('VITE_SKILL_CONTENT_SEARCH', 'on');
+    setSkillTracesOverride(true);
+    try {
+      api.list.mockReturnValue(listResult({ results: [], count: 0 }));
+      renderLibrary('?page=3&sort=name&page_size=50');
+      fireEvent.click(screen.getByRole('button', { name: 'Evidence' }));
+      const field = screen.getByLabelText('Search file text');
+      fireEvent.change(field, { target: { value: 'ab' } });
+      expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
+      fireEvent.change(field, { target: { value: 'handoff' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+      fireEvent.click(screen.getByLabelText('Latest test run failed'));
+      fireEvent.click(screen.getByLabelText('Regressed after last label move'));
+      const days = screen.getByRole('spinbutton');
+      fireEvent.change(days, { target: { value: '31' } });
+      expect(api.list.mock.lastCall[0]).not.toHaveProperty('noRuntimeLoadDays');
+      fireEvent.change(days, { target: { value: '7' } });
+      fireEvent.keyDown(screen.getByRole('combobox', { name: 'Used by agent' }), { key: 'ArrowDown' });
+      fireEvent.click(screen.getByRole('option', { name: 'Reader' }));
+      expect(api.list.mock.lastCall[0]).toMatchObject({ contentSearch: 'handoff', latestTestFailed: true,
+        regressedAfterLastLabelMove: true, noRuntimeLoadDays: 7, usedByAgentId: '00000000-1111-2222-3333-444444444444', page: 1 });
+      expect(window.location.search).not.toMatch(/handoff|content_search/);
+      fireEvent.click(screen.getByRole('button', { name: /Clear filters/i }));
+      expect(window.location.search).toBe('?sort=name&page_size=50');
+      expect(api.list.mock.lastCall[0]).not.toHaveProperty('contentSearch');
+    } finally { vi.unstubAllEnvs(); setSkillTracesOverride(null); }
+  });
+
+  it('ignores runtime deep links when tracing controls are off', () => {
+    renderLibrary('?no_runtime_load_days=7&regressed_after_last_label_move=true');
+    expect(api.list.mock.lastCall[0]).not.toHaveProperty('regressedAfterLastLabelMove');
+    expect(api.list.mock.lastCall[0]).not.toHaveProperty('noRuntimeLoadDays');
+  });
+
+  it.each([false, true])('renders a content match as text (mobile=%s)', (mobile) => {
+    if (mobile) vi.stubGlobal('matchMedia', (media) => ({ matches: /max-width/.test(media), media, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
+    try {
+      api.list.mockReturnValue(listResult({ results: [{ ...skill, contentMatches: [{ path: 'guide.md', version: 2, snippet: '<b>handoff</b>' }] }] }));
+      renderLibrary();
+      expect(screen.getByText('guide.md (v2): <b>handoff</b>')).toBeInTheDocument();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("says when skills were left out of file-text search", () => {
+    api.list.mockReturnValue(
+      listResult({ results: [], count: 0, contentSearchWithheld: 2 }),
+    );
+    renderLibrary();
+    const notice = "2 skills could not be searched by file content.";
+    expect(screen.getByText(notice)).toBeInTheDocument();
+  });
+
+  it("says when one skill was left out of file-text search", () => {
+    api.list.mockReturnValue(
+      listResult({ results: [skill], count: 1, contentSearchWithheld: 1 }),
+    );
+    renderLibrary();
+    const notice = "1 skill could not be searched by file content.";
+    expect(screen.getByText(notice)).toBeInTheDocument();
+  });
+
+  it.each([0, undefined])("shows no withheld notice for %s", (withheld) => {
+    api.list.mockReturnValue(listResult({ contentSearchWithheld: withheld }));
+    renderLibrary();
+    expect(
+      screen.queryByText(/could not be searched by file content/),
+    ).not.toBeInTheDocument();
+  });
+
+  it('shows narrowing advice instead of an empty library on overflow', () => {
+    api.list.mockReturnValue({ ...listResult(), isError: true, error: { code: 'content_search_too_large', statusCode: 503 } });
+    renderLibrary();
+    expect(screen.getByText(/Narrow the search/)).toBeInTheDocument();
+    expect(screen.queryByText('No skills match these filters.')).not.toBeInTheDocument();
   });
 
   it("disables the value for is set and sends no value", () => {

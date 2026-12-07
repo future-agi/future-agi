@@ -24,6 +24,7 @@ const makeSkill = (name, index) => ({
 });
 const skills = ['support-policy', 'code-review', 'research-brief'].map((name, index) => makeSkill(name, index + 1));
 const taggedSkills = Array.from({length: 26}, (_, index) => ({...makeSkill('tagged-skill-' + index, index + 1), tags: [index === 25 ? 'finance' : 'support']}));
+export const useLibraryAgents = () => ({data: []});
 export const useSkillsList = ({tag, search, label, page, pageSize}) => {
   const workspaceSkills = new URLSearchParams(location.search).get('fixture') === 'tags' ? taggedSkills : skills;
   const matches = workspaceSkills.filter(skill => (!tag || skill.tags.includes(tag)) && (!search || skill.name.includes(search)) && (!label || skill.labels.some(item => item.name === label)));

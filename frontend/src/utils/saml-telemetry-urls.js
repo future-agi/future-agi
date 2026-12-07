@@ -1,8 +1,9 @@
-// Normalizes sign-in callback URLs in the Sentry URL fields listed below. It
+// Removes sign-in parameters and private file searches from Sentry URL fields. It
 // does not rewrite other strings or DOM content; normal diagnostics and the
 // Replay text/media masking are unchanged.
 const FILTERED = "[Filtered protocol URL]";
-const CAPABILITY_KEYS = new Set([
+const PRIVATE_URL_KEYS = new Set([
+  "content_search",
   "saml_code",
   "oauth_code",
   "sso_token",
@@ -34,7 +35,7 @@ const URL_FIELDS = [
   "code.filepath",
 ];
 const MARKER =
-  /[?#&](?:saml_code|oauth_code|sso_token|access_token|refresh_token|samlresponse|samlrequest|relaystate)=/i;
+  /[?#&](?:content_search|saml_code|oauth_code|sso_token|access_token|refresh_token|samlresponse|samlrequest|relaystate)=/i;
 // Capability parameter names are recognized on any path. Error text can carry
 // them percent-encoded (`?%73aml_code=`), so also scan one decoding level, the
 // same level URLSearchParams applies to structured URL fields. Ordinary
@@ -114,7 +115,7 @@ export function scrubProtocolUrl(value) {
   }
   const callback = isCallbackPath(pathname);
   const secretKey = (key) =>
-    CAPABILITY_KEYS.has(key.toLowerCase()) ||
+    PRIVATE_URL_KEYS.has(key.toLowerCase()) ||
     (callback && CALLBACK_KEYS.has(key.toLowerCase()));
   let changed = false;
   for (const key of Array.from(parsed.searchParams.keys())) {
@@ -139,18 +140,46 @@ export function scrubProtocolUrl(value) {
   return prefix + result;
 }
 
+const hasFileSearch = (value) => /[?#&]content_search=/i.test(decodeOnce(value));
+
+function isFileSearchQuery(query) {
+  if (typeof query === "string") return hasFileSearch(`?${query}`);
+  const keys = Array.isArray(query)
+    ? query.map((pair) => pair?.[0])
+    : Object.keys(query ?? {});
+  return keys.some((key) => typeof key === "string" && key.toLowerCase() === "content_search");
+}
+
 function urlsIn(data) {
   if (!data || typeof data !== "object" || Array.isArray(data)) return data;
   const result = { ...data };
+  let privateUrl = false;
   for (const key of URL_FIELDS) {
-    if (key in result) result[key] = scrubProtocolUrl(result[key]);
+    if (key in result) {
+      result[key] = scrubProtocolUrl(data[key]);
+      privateUrl ||= result[key] !== data[key];
+    }
   }
+  // HTTP spans can split the query from url.full; Sentry request events may
+  // represent it as a string, key/value pairs or a dictionary instead.
+  for (const key of ["url.query", "http.query", "query_string", "http.query_params"]) {
+    if (key in result && (privateUrl || isFileSearchQuery(result[key]))) {
+      delete result[key];
+    }
+  }
+  delete result.content_search;
   return result;
 }
 
 export function scrubSamlBreadcrumb(breadcrumb) {
   if (!breadcrumb || typeof breadcrumb !== "object") return breadcrumb;
-  return { ...breadcrumb, data: urlsIn(breadcrumb.data) };
+  return {
+    ...breadcrumb,
+    ...(typeof breadcrumb.message === "string"
+      ? { message: scrubProtocolUrl(breadcrumb.message) }
+      : {}),
+    data: urlsIn(breadcrumb.data),
+  };
 }
 
 export function scrubSamlSpan(span) {
