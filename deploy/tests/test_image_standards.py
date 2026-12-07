@@ -77,7 +77,7 @@ IMAGES = {
         "user": "nonroot:nonroot",
         "stopsignal": "SIGTERM",
         "healthcheck": True,
-        "floating": {"GO_IMAGE"},
+        "floating": set(),
     },
     "agentcc-gateway/Dockerfile": {
         "licenses": APACHE,
