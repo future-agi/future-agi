@@ -258,6 +258,8 @@ export const SOURCES_COPY = {
   restored: (name) => `Restored ${name}.`,
   readFailed: "Couldn't read these files. Try again in a moment.",
   usePolicy: "Use as policy",
+  pdfPolicyOnly:
+    "Only a PDF can be used as a policy. Other files are read as reference.",
   policyHint:
     "Policy mode proposes supported instructions as rules. Other passages stay as reference.",
   readFiles: "Read files",
