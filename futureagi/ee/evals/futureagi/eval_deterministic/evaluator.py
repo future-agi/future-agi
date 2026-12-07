@@ -94,6 +94,7 @@ class DeterministicEvaluator(LLM):
                 self.config_obj = requested_config
 
         super().__init__(
+            is_judge=True,
             model_name=self.config_obj.model_name,
             provider=self.config_obj.provider,
             api_key=api_key,
@@ -345,6 +346,7 @@ class DeterministicEvaluator(LLM):
 
         metric = self._resolve_protect_metric(eval_name, call_type)
         self.llm = LLM(
+            is_judge=True,
             model_name=metric,
             temperature=self.temperature,
             max_tokens=self.max_tokens,

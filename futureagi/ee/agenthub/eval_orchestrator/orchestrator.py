@@ -1307,6 +1307,7 @@ Respond with ONLY the JSON object, no markdown fences."""
         else:
             eval_turing_client = None
             eval_llm = LLM(
+                is_judge=True,
                 provider=model_config.provider,
                 model_name=model_config.model_name,
                 temperature=0.1,
