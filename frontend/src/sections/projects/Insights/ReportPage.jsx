@@ -635,6 +635,8 @@ export default function ReportPage({
       })
     : [];
   const showExplorer = Boolean(categoryId) && completed;
+  // In the hub a pick lands on a table row: a run with no categories has none.
+  const canPick = completed && (!inHub || model.categories.length > 0);
 
   const remove = () =>
     deleting.run(async () => {
@@ -782,7 +784,7 @@ export default function ReportPage({
                   currentSegments={currentSegments}
                   sharedTaxonomy={sharedTaxonomy}
                   onSelectRun={onSelectRun}
-                  onCategory={completed ? pickCategory : undefined}
+                  onCategory={canPick ? pickCategory : undefined}
                   onRunNow={
                     latestActive || !canRun
                       ? undefined
