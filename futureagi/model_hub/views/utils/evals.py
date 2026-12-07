@@ -129,6 +129,10 @@ def run_eval_func(
         trace_context = kwargs.get("trace_context")
         session_context = kwargs.get("session_context")
         call_context = kwargs.get("call_context")
+        # Agent evaluator Data Injection handling; eval tasks pass False while
+        # AGENT_EVAL_CONTEXT_DIGEST_TASKS is off (see
+        # EvalRequest.agent_context_evidence). Other evaluators ignore it.
+        agent_context_evidence = kwargs.get("agent_context_evidence", True)
         protect = False
         is_only_eval = True
         if call_type:
@@ -402,6 +406,9 @@ def run_eval_func(
         partial_input_warning, _run_kwargs = validate_eval_inputs(template, _run_kwargs)
         validate_eval_configuration(eval_id, eval_instance)
 
+        if not agent_context_evidence and hasattr(eval_instance, "context_evidence"):
+            # Set on this new instance only, as run_eval does.
+            eval_instance.context_evidence = False
         eval_result = eval_instance.run(**_run_kwargs)
         end_time = time.time()
 

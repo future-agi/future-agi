@@ -121,6 +121,10 @@ def test_preview_injects_project_scoped_trace_context(preview, projects, source)
 
     _, context = preview(trace.id)
     assert context is not None
+    # The span input/output digest is additive; only the caller's span is in it.
+    span_io = context.pop("span_io")
+    assert [e["span_id"] for e in span_io["entries"]] == [span_id]
+    assert span_io["spans_omitted"] == 0
     # Both stores must retain the PG payload contract, including decoded JSON.
     assert (
         datetime.fromisoformat(context["created_at"]).replace(tzinfo=UTC)
@@ -164,6 +168,68 @@ def test_preview_injects_project_scoped_trace_context(preview, projects, source)
             }
         ],
     }
+
+
+@pytest.fixture
+def other_workspace_project(organization, user):
+    """A project of the caller's organization in a workspace the caller's
+    request is not bound to."""
+    from accounts.models.workspace import Workspace
+
+    other_workspace = Workspace.objects.create(
+        name=f"Other workspace {uuid4()}",
+        organization=organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    return Project.objects.create(
+        name=f"playground-other-ws-{uuid4()}",
+        organization=organization,
+        workspace=other_workspace,
+        model_type="GenerativeLLM",
+        trace_type="observe",
+    )
+
+
+@pytest.mark.parametrize("source", ["clickhouse", "postgres"])
+def test_trace_of_another_workspace_sends_no_context_to_the_judge(
+    preview, other_workspace_project, source
+):
+    """A request bound to one workspace names a trace held by another
+    workspace of the same organization: no trace context is built and none
+    of its span input/output reaches the judge, as for an unknown trace.
+    ``Trace`` has no workspace of its own, so the Postgres row is the case
+    the lookup must scope by the workspace's projects."""
+    tool_output = f"other-workspace-tool-output-{uuid4()}"
+    start = datetime.now(UTC).replace(microsecond=0)
+    trace = Trace(project=other_workspace_project, name="Other workspace trace")
+    if source == "postgres":
+        trace.save()
+    else:
+        seed_ch_trace(trace)
+    seed_ch_span(
+        {
+            "id": str(uuid4()),
+            "project_id": str(other_workspace_project.id),
+            "trace_id": str(trace.id),
+            "name": "lookup_order",
+            "status": "OK",
+            "observation_type": "tool",
+            "start_time": start,
+            "end_time": start + timedelta(seconds=1),
+            "latency_ms": 1000,
+            "input": '{"order": "o-1"}',
+            "output": tool_output,
+        }
+    )
+
+    missing_response, missing_context = preview(uuid4())
+    response, context = preview(trace.id)
+
+    assert context is missing_context is None
+    assert response == missing_response
+    assert tool_output not in repr(playground.run_eval_func.call_args)
 
 
 def test_preview_foreign_trace_is_indistinguishable_from_missing(preview, projects):

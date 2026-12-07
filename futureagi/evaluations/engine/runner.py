@@ -55,6 +55,13 @@ class EvalRequest:
     # runtime verdicts from evaluation grades.
     protect_runtime: bool = False
 
+    # Internal caller context for the agent evaluator's Data Injection
+    # handling. Eval tasks pass False while AGENT_EVAL_CONTEXT_DIGEST_TASKS is
+    # off, so the evaluator keeps its earlier context handling: toggled
+    # contexts load only when the prompt references none, and a requested but
+    # absent context is skipped without a note. Other evaluators ignore it.
+    agent_context_evidence: bool = True
+
 
 @dataclass
 class EvalResult:
@@ -172,6 +179,12 @@ def run_eval(request: EvalRequest) -> EvalResult:
 
     # 4. Execute. Caller context chooses an explicit entry point; it never
     # becomes a mapped input or an override on a reusable evaluator instance.
+    # The instance is new for this request, so the setting cannot leak into
+    # another run.
+    if not request.agent_context_evidence and hasattr(
+        eval_instance, "context_evidence"
+    ):
+        eval_instance.context_evidence = False
     start_time = time.time()
     if eval_type_id == "AgentEvaluator" and request.protect_runtime:
         raw_result = eval_instance.run_protect_runtime(run_params)
