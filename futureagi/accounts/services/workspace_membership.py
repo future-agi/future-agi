@@ -22,9 +22,10 @@ logger = structlog.get_logger(__name__)
 def _removed_workspace_memberships():
     """Every workspace membership that was turned off or soft-deleted.
 
-    Includes soft-deleted rows, and rows in workspaces in any state: turning a
-    member off in a workspace and deleting the workspace write the same fields,
-    so a row either of them turned off counts.
+    Includes soft-deleted rows and turned-off rows in workspaces in any state:
+    turning a member off in a workspace and deleting the workspace both turn the
+    row off, so a row either of them turned off counts. A row that is still
+    active is not counted, even when its workspace is turned off.
     """
     return WorkspaceMembership._base_manager.filter(
         Q(deleted=True) | Q(is_active=False)
