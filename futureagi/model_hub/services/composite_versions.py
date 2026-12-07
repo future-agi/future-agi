@@ -450,11 +450,15 @@ def _lock_parent_and_version(
     if locked_parent is None:
         raise CompositeVersionNotRestorable("Composite evaluator no longer exists.")
 
-    locked_version = EvalTemplateVersion.objects.filter(
-        pk=version.pk,
-        eval_template=locked_parent,
-        deleted=False,
-    ).first()
+    locked_version = (
+        EvalTemplateVersion.objects.filter(
+            pk=version.pk,
+            eval_template=locked_parent,
+            deleted=False,
+        )
+        .select_related("organization", "workspace")
+        .first()
+    )
     if locked_version is None:
         raise CompositeVersionNotRestorable("This version no longer exists.")
 

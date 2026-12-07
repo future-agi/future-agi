@@ -1698,7 +1698,7 @@ def test_canonicalizes_non_canonical_child_ids_and_rejects_mixed_case_duplicates
     )
     assert _live_links_state(parent) == [
         (str(child_a.id), 0, 2.5, {"temperature": 0.1}, str(child_a_v1.id)),
-        (str(child_b.id), 1, 0.5, {}, None),
+        (str(child_b.id), 1, 0.5, {"strict": True}, None),
     ]
 
     dup_snapshot = dict(v1.config_snapshot)
