@@ -34,7 +34,7 @@ vi.mock("react-pdf", async () => {
   const Page = () => (
     <div className="react-pdf__Page">
       <div className="react-pdf__Page__annotations annotationLayer">
-        <a href={SENTINEL} title={SENTINEL} target="_blank" rel="noopener">
+        <a href={SENTINEL} title={SENTINEL} target="_blank" rel="noopener noreferrer">
           Report
         </a>
         <a href="#">Contents</a>
