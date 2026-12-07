@@ -1,9 +1,18 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { HelmetProvider } from "react-helmet-async";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import configsFixture from "src/sections/projects/Insights/__tests__/fixtures/configs.json";
@@ -15,13 +24,43 @@ const state = vi.hoisted(() => ({
   denied: new Set(),
   explorer: null,
   project: undefined,
+  // The `enabled` argument of each project-detail read.
+  projectReads: [],
+  // Use the real cached read (needs a QueryClientProvider).
+  realProjectRead: false,
 }));
 vi.mock("../topicsApi", () => ({
   useTopicSources: () => ({ sources: {} }),
   useTopicsOverview: () => state.query,
 }));
-vi.mock("src/api/project/project-detail", () => ({
-  useGetProjectDetails: () => ({ data: state.project }),
+vi.mock("src/api/project/project-detail", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    useGetProjectDetails: (id, enabled = true, ...rest) => {
+      state.projectReads.push(enabled);
+      if (state.realProjectRead) {
+        return actual.useGetProjectDetails(id, enabled, ...rest);
+      }
+      return {
+        data: state.project,
+        error: null,
+        isError: false,
+        refetch: () => {},
+      };
+    },
+  };
+});
+// For the hub frame (InsightsHubPage) around the page.
+vi.mock("src/api/errorFeed/error-feed", () => ({
+  useObserveProjectList: () => ({
+    data: [{ value: "p1", label: "Support bot" }],
+    isLoading: false,
+    isError: false,
+  }),
+}));
+vi.mock("src/contexts/WorkspaceContext", () => ({
+  useWorkspace: () => ({ currentWorkspaceId: "ws-1" }),
 }));
 vi.mock(
   "src/sections/projects/Insights/insightsApi",
@@ -57,9 +96,13 @@ vi.mock("src/utils/Mixpanel", async (importOriginal) => ({
   trackEvent: vi.fn(),
 }));
 
+import { projectDetailQueryKey } from "src/api/project/project-detail";
 import { collectRunUnits } from "src/sections/projects/Insights/insightsApi";
+import axios, { endpoints } from "src/utils/axios";
 import { readHandoff } from "src/sections/projects/observeHandoff";
 import { Events, trackEvent } from "src/utils/Mixpanel";
+import InsightsHubPage from "../../InsightsHubPage";
+import { setTopicsTabOverride } from "../../topicsTabFlag";
 import TopicPage from "../TopicPage";
 import { sampleOf, sampleText } from "../topicsFromInsights";
 
@@ -74,14 +117,19 @@ const NAME = "Unverified Claims and Fabricated Facts";
 const SUB = "e6baf6f113b5";
 // The date is local time (formatDay), so it comes from the same helper.
 const LABEL = sampleText(sampleOf(config, run));
+// The finished run as the report list names it, before its own read.
+const LISTED = config.latest_run;
+const LISTED_LABEL = sampleText(sampleOf(config, LISTED));
+const UNAVAILABLE = "From report · sample unavailable";
+const NO_SAMPLE = "From report · no sample yet";
 
 function LocationProbe() {
   const { pathname, search } = useLocation();
   return <output data-testid="location">{`${pathname}${search}`}</output>;
 }
 
-const renderAt = (topicId = TOPIC, lens = "short", search = "") =>
-  render(
+const renderAt = (topicId = TOPIC, lens = "short", search = "", client) => {
+  const page = (
     <ThemeProvider theme={theme}>
       <MemoryRouter
         initialEntries={[`/dashboard/insights/p1/topics/${lens}/${topicId}${search}`]}
@@ -95,8 +143,16 @@ const renderAt = (topicId = TOPIC, lens = "short", search = "") =>
         </Routes>
         <LocationProbe />
       </MemoryRouter>
-    </ThemeProvider>,
+    </ThemeProvider>
   );
+  return render(
+    client ? (
+      <QueryClientProvider client={client}>{page}</QueryClientProvider>
+    ) : (
+      page
+    ),
+  );
+};
 
 const landed = () =>
   new URL(screen.getByTestId("location").textContent, "http://x");
@@ -114,12 +170,15 @@ beforeEach(() => {
     run,
     isLoading: false,
     isError: false,
+    listOk: true,
     refetch: vi.fn(),
   };
   state.rows = ["u1", "u2", "u3"].map((id) => ({ unit_id: id, time: "t" }));
   state.denied = new Set();
   state.explorer = null;
-  state.project = { id: "p1", name: "Support bot" };
+  state.project = { id: "p1", name: "Support bot", source: "observe" };
+  state.projectReads = [];
+  state.realProjectRead = false;
   vi.mocked(trackEvent).mockClear();
   vi.mocked(collectRunUnits).mockClear();
   vi.mocked(collectRunUnits).mockImplementation(async () => state.rows);
@@ -155,6 +214,23 @@ describe("TopicPage", () => {
       `30 sessions · 28% of the sample · ${LABEL}`,
     );
     expect(screen.getByRole("link", { name: LABEL })).toBeVisible();
+  });
+
+  it("opens the title tooltip on keyboard focus", async () => {
+    const user = userEvent.setup();
+    renderAt();
+    const title = screen.getByText(NAME);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    // Topics, the lens, then the title.
+    await user.tab();
+    await user.tab();
+    await user.tab();
+    expect(title).toHaveFocus();
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip).toHaveTextContent(
+      `30 sessions · 28% of the sample · ${LABEL}`,
+    );
+    expect(title).toHaveAttribute("aria-describedby", tooltip.id);
   });
 
   it("mounts the category view without its own back button and actions", () => {
@@ -264,6 +340,35 @@ describe("TopicPage", () => {
     expect(
       screen.getByRole("link", { name: "Back to Topics" }),
     ).toHaveAttribute("href", LENS_PATH);
+    // The name comes from the frame's cached project, with no read of its own.
+    expect(state.projectReads.length).toBeGreaterThan(0);
+    expect(state.projectReads).not.toContain(true);
+  });
+
+  it("names the project from a stale cached read, with no request", () => {
+    state.realProjectRead = true;
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    // Older than the read's staleTime, so an enabled read would refetch it.
+    client.setQueryData(
+      projectDetailQueryKey("p1"),
+      { data: { result: { id: "p1", name: "Cached bot", source: "observe" } } },
+      { updatedAt: Date.now() - 2 * 60 * 1000 },
+    );
+    const get = vi.spyOn(axios, "get").mockResolvedValue({ data: {} });
+    try {
+      renderAt("gone", "short", "", client);
+      expect(
+        screen.getByText("This topic is not in Cached bot"),
+      ).toBeInTheDocument();
+      expect(client.isFetching()).toBe(0);
+      expect(get.mock.calls.map(([url]) => url)).not.toContain(
+        endpoints.project.projectExperimentDetail("p1"),
+      );
+    } finally {
+      get.mockRestore();
+    }
   });
 
   it("says this project while the project name is not cached", () => {
@@ -301,23 +406,68 @@ describe("TopicPage", () => {
     ).toHaveAttribute("href", LENS_PATH);
   });
 
-  it("shows a loader while loading and a retry on error", () => {
-    state.query = { ...state.query, isLoading: true };
-    const { unmount } = renderAt();
+  it("shows a loader and a skeleton label on a cold load", () => {
+    state.query = {
+      ...state.query,
+      source: null,
+      run: null,
+      isLoading: true,
+      listOk: false,
+    };
+    renderAt();
     expect(screen.getByText("loading")).toBeInTheDocument();
     expect(screen.queryByText(NAME)).toBeNull();
     expect(
       screen.getByRole("link", { name: "Where it falls short" }),
     ).toBeInTheDocument();
     expect(document.querySelector(".MuiSkeleton-root")).not.toBeNull();
-    unmount();
+    expect(screen.queryByText(NO_SAMPLE)).toBeNull();
+  });
 
-    state.query = { ...state.query, isLoading: false, isError: true };
+  it("labels the listed run's sample while its own read loads", () => {
+    state.query = {
+      ...state.query,
+      source: { config, run: LISTED },
+      run: null,
+      isLoading: true,
+    };
+    renderAt();
+    expect(screen.getByText("loading")).toBeInTheDocument();
+    const label = screen.getByRole("link", { name: LISTED_LABEL });
+    expect(LISTED_LABEL).toMatch(/^From report · sample of 108 · as of /);
+    expect(label.getAttribute("href")).toContain(LISTED.id);
+    expect(document.querySelector(".MuiSkeleton-root")).toBeNull();
+  });
+
+  it("keeps the listed run's sample label when its own read fails", () => {
+    state.query = {
+      ...state.query,
+      source: { config, run: LISTED },
+      run: null,
+      isError: true,
+    };
     renderAt();
     expect(screen.getByText("Could not load topic")).toBeInTheDocument();
-    expect(screen.getByText("From report · no sample yet")).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: LISTED_LABEL }).getAttribute("href"),
+    ).toContain(LISTED.id);
+    expect(screen.queryByText(NO_SAMPLE)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(state.query.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("says the sample is unavailable, not missing, when the list fails", () => {
+    state.query = {
+      ...state.query,
+      source: null,
+      run: null,
+      isError: true,
+      listOk: false,
+    };
+    renderAt();
+    expect(screen.getByText("Could not load topic")).toBeInTheDocument();
+    expect(screen.getByText(UNAVAILABLE)).toBeInTheDocument();
+    expect(screen.queryByText(NO_SAMPLE)).toBeNull();
   });
 
   it.each([
@@ -334,7 +484,7 @@ describe("TopicPage", () => {
       "error",
       () => {
         screen.getByText("Could not load topic");
-        screen.getByText("From report · no sample yet");
+        screen.getByText(UNAVAILABLE);
       },
     ],
     [
@@ -352,5 +502,59 @@ describe("TopicPage", () => {
       LENS_PATH,
     );
     check();
+  });
+});
+
+// As routes/sections/dashboard.jsx nests it: the hub frame checks the
+// project and tab, then the topic page answers its own ?state= preview.
+describe("TopicPage inside the hub", () => {
+  beforeEach(() => {
+    setTopicsTabOverride(true);
+  });
+
+  afterEach(() => {
+    // Unmount first, so no mounted flag listener updates state outside act().
+    cleanup();
+    setTopicsTabOverride(null);
+  });
+
+  const renderInHub = (search) =>
+    render(
+      <HelmetProvider>
+        <ThemeProvider theme={theme}>
+          <MemoryRouter
+            initialEntries={[
+              `/dashboard/insights/p1/topics/short/${TOPIC}${search}`,
+            ]}
+          >
+            <Routes>
+              <Route
+                path="/dashboard/insights/:observeId"
+                element={<InsightsHubPage />}
+              >
+                <Route path="topics/:lens/:topicId" element={<TopicPage />} />
+              </Route>
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>
+      </HelmetProvider>,
+    );
+
+  it("previews the loading state on the topic page, under its breadcrumb", () => {
+    renderInHub("?state=loading");
+    expect(crumbs()).toEqual(["Topics", "Where it falls short"]);
+    expect(
+      screen.getByRole("link", { name: "Where it falls short" }),
+    ).toHaveAttribute("href", LENS_PATH);
+    expect(screen.queryByText(NAME)).toBeNull();
+    expect(document.querySelector(".MuiSkeleton-root")).not.toBeNull();
+  });
+
+  it("previews the error state on the topic page, under its breadcrumb", () => {
+    renderInHub("?state=error");
+    expect(crumbs()).toEqual(["Topics", "Where it falls short"]);
+    expect(screen.getByText("Could not load topic")).toBeInTheDocument();
+    expect(screen.getByText(UNAVAILABLE)).toBeInTheDocument();
+    expect(screen.queryByText("Could not load this project")).toBeNull();
   });
 });

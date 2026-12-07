@@ -49,10 +49,11 @@ import { sampleOf, sampleText, topicLens } from "./topicsFromInsights";
 
 // /dashboard/insights/:observeId/topics/:lens/:topicId[?example=<unit>]: one
 // topic of a lens's report, read through the report's category view. Its two
-// hand-offs stay in the hub. ?state=loading|error|empty previews those states;
-// inside the hub, the frame (InsightsHubPage) answers ?state=loading|error
-// before this page mounts. Every state keeps the breadcrumb and sample label;
-// while loading, the label is a skeleton.
+// hand-offs stay in the hub. ?state=loading|error|empty previews those states
+// (the hub frame leaves a topic page's previews to it). Every state keeps the
+// breadcrumb and sample label: while the run's own read loads or fails, the
+// label shows the run the report list names; with no list, a skeleton while
+// loading and "sample unavailable" on error, never "no sample yet".
 
 /** Ask a yes/no question of every session in the report's scope. */
 const checkEverySeed = (run, topic) => ({
@@ -97,6 +98,17 @@ const titleTip = (topic, sample) => {
     .filter(Boolean)
     .join(" · ");
 };
+
+/** The sample label when the report list could not be read. */
+const UnknownSampleLabel = () => (
+  <Typography
+    variant="s1"
+    color="text.secondary"
+    sx={{ whiteSpace: "nowrap" }}
+  >
+    From report · sample unavailable
+  </Typography>
+);
 
 /** Topics / <lens> / <current> on the left; the sample label and actions. */
 function TopicHeader({ lensPath, lensName, current, children }) {
@@ -159,11 +171,9 @@ export default function TopicPage() {
   // Instant eval is Enterprise: without it, Check every session is marked
   // and lands on its upgrade page.
   const askDenied = useFeatureDenied(CAPABILITY.INSTANT_EVAL);
-  // The hub frame has already loaded the project, so this reads its cache.
-  const { data: project } = useGetProjectDetails(
-    observeId,
-    Boolean(observeId),
-  );
+  // The hub frame has already loaded the project, so this reads its cache
+  // and leaves revalidation to the frame.
+  const { data: project } = useGetProjectDetails(observeId, false);
   // An unknown lens leads back to the Topics tab, which picks a lens.
   const topicsPath = hubPath(observeId, HUB_TABS.TOPICS);
   const lensPath = lens
@@ -207,11 +217,19 @@ export default function TopicPage() {
     [model, observeId, run?.id, openCategory, openExample],
   );
 
+  // The finished run the report list names, while the run's own read loads
+  // or fails.
+  const listed = !preview && query.listOk ? query.source?.run : null;
+  const listedLabel =
+    listed && (listed.sample_size ?? listed.analysed_count) != null ? (
+      <SampleLabel projectId={observeId} sample={sampleOf(config, listed)} />
+    ) : null;
+
   if (preview === "loading" || (!preview && query.isLoading)) {
     return (
       <>
         <TopicHeader lensPath={lensPath} lensName={lens?.name}>
-          <Skeleton variant="text" width={220} />
+          {listedLabel ?? <Skeleton variant="text" width={220} />}
         </TopicHeader>
         <LoadingScreen sx={{ minHeight: "60vh" }} />
       </>
@@ -221,7 +239,7 @@ export default function TopicPage() {
     return (
       <>
         <TopicHeader lensPath={lensPath} lensName={lens?.name}>
-          <NoSampleLabel latestRun={preview ? null : config?.latest_run} />
+          {listedLabel ?? <UnknownSampleLabel />}
         </TopicHeader>
         <ErrorState title="Could not load topic" onRetry={query.refetch} />
       </>
