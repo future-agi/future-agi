@@ -74,7 +74,7 @@ _NEVER_ALLOWED_NETWORKS = tuple(
 )
 # IPv6 forms that reach an IPv4 address through a translator: NAT64's
 # well-known prefix carries it in the last 32 bits (RFC 6052); the local-use
-# NAT64 prefix (RFC 8215) can embed it anywhere, so it is never public.
+# NAT64 prefix (RFC 8215) can embed it anywhere, so it is never reachable.
 _NAT64_WELL_KNOWN = ipaddress.ip_network("64:ff9b::/96")
 _NAT64_LOCAL_USE = ipaddress.ip_network("64:ff9b:1::/48")
 # 100.64.0.0/10 is RFC 6598 carrier-grade NAT (used by some cloud providers,
@@ -144,13 +144,19 @@ def is_valid_url(url_string: str) -> bool:
 
 def classify_ip(ip: str | ipaddress.IPv4Address | ipaddress.IPv6Address) -> IPClass:
     """Classify an address. IPv6 forms that embed an IPv4 address (mapped,
-    6to4, NAT64) count as that IPv4 address; Teredo is never reachable."""
+    6to4, NAT64) count as that IPv4 address; Teredo, local-use NAT64 and the
+    deprecated IPv4-compatible form are never reachable."""
     ip = ipaddress.ip_address(ip)
     if ip.version == 6:
         if ip.teredo:
             return IPClass.NEVER  # a tunnel to an obfuscated IPv4 address
         if ip in _NAT64_LOCAL_USE:
-            return IPClass.PRIVATE
+            # The IPv4 address may sit anywhere in it (RFC 8215), so the
+            # address it reaches cannot be told.
+            return IPClass.NEVER
+        if int(ip) >> 32 == 0:
+            # ::, ::1 and the deprecated IPv4-compatible ::a.b.c.d (RFC 4291).
+            return IPClass.NEVER
         if ip.ipv4_mapped:
             ip = ip.ipv4_mapped
         elif ip.sixtofour:
