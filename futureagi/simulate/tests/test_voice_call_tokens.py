@@ -46,6 +46,8 @@ WORKFLOW = "wf-call-a"
 PHONE = "+15551234567"
 SIGNAL_PATH = "/simulate/api/livekit/temporal-signal/"
 REPO = "simulate.views.livekit_api.CallExecutionRepository"
+TRANSCRIPTS = "simulate.views.livekit_api.CallTranscriptRepository"
+PHONES = "simulate.views.livekit_api.PhoneNumberRepository"
 GET_CLIENT = "tfc.temporal.get_client"
 ORG_LOOKUP = "ee.voice.services.livekit.service._call_organization_id"
 
@@ -112,6 +114,33 @@ def _repo(binding=(ORG, WORKFLOW)):
 
 def _config_request(call_id, bearer):
     return _request("get", f"/simulate/api/livekit/call-config/{call_id}/", bearer)
+
+
+# The four call routes, each with a request it would otherwise serve.
+CALL_ROUTES = [
+    (
+        CallConfigView,
+        "get",
+        f"/simulate/api/livekit/call-config/{CALL_A}/",
+        None,
+        {"call_id": uuid.UUID(CALL_A)},
+    ),
+    (
+        TranscriptsView,
+        "post",
+        f"/simulate/api/livekit/transcripts/{CALL_A}/",
+        {"role": "user", "content": "hello", "start_time_ms": 0},
+        {"call_id": uuid.UUID(CALL_A)},
+    ),
+    (
+        CallExecutionUpdateView,
+        "patch",
+        f"/simulate/api/livekit/call-execution/{CALL_A}/",
+        {"ended_reason": "call_completed"},
+        {"call_id": uuid.UUID(CALL_A)},
+    ),
+    (TemporalSignalView, "post", SIGNAL_PATH, {"workflow_id": WORKFLOW}, {}),
+]
 
 
 def _temporal_client():
@@ -237,7 +266,8 @@ def test_a_token_opens_its_own_call():
 def test_a_token_for_one_call_is_refused_on_another(view_class, method, route, body):
     path = f"/simulate/api/livekit/{route}/{CALL_B}/"
 
-    with patch(REPO, _repo()) as repo:
+    with patch(REPO, _repo()) as repo, patch(TRANSCRIPTS) as transcripts:
+        transcripts.create = AsyncMock(return_value={"id": str(uuid.uuid4())})
         response = _send(
             view_class,
             _request(method, path, _token(CALL_A), body),
@@ -247,6 +277,7 @@ def test_a_token_for_one_call_is_refused_on_another(view_class, method, route, b
     assert response.status_code == 403
     repo.get_call_config.assert_not_awaited()
     repo.update_lifecycle.assert_not_awaited()
+    transcripts.create.assert_not_awaited()
 
 
 @pytest.mark.parametrize("binding", [(OTHER_ORG, WORKFLOW), None])
@@ -664,19 +695,55 @@ def test_the_shared_secret_is_accepted_while_the_legacy_setting_is_on():
     assert SECRET not in str(logs)
 
 
-def test_the_shared_secret_is_refused_when_the_legacy_setting_is_off():
+@pytest.mark.parametrize(
+    ("view_class", "method", "path", "body", "url_kwargs"), CALL_ROUTES
+)
+def test_each_call_route_refuses_the_shared_secret_when_the_setting_is_off(
+    view_class, method, path, body, url_kwargs
+):
     with (
         override_settings(VOICE_INTERNAL_LEGACY_SECRET=False),
         patch(REPO, _repo()) as repo,
+        patch(TRANSCRIPTS) as transcripts,
+        patch(GET_CLIENT, new_callable=AsyncMock) as get_client,
     ):
         response = _send(
-            CallConfigView,
-            _config_request(CALL_A, SECRET),
-            call_id=uuid.UUID(CALL_A),
+            view_class,
+            _request(method, path, SECRET, body),
+            **url_kwargs,
         )
 
     assert response.status_code == 401
+    assert "Invalid token" in str(response.data)
     repo.get_call_config.assert_not_awaited()
+    repo.update_lifecycle.assert_not_awaited()
+    assert not transcripts.method_calls
+    get_client.assert_not_awaited()
+
+
+def test_phone_resolution_takes_the_shared_secret_when_the_setting_is_off():
+    config = {
+        "call_id": CALL_A,
+        "call_metadata": {},
+        "provider_call_data": {},
+        "status": "ongoing",
+    }
+    path = f"/simulate/api/livekit/phone-resolution/{PHONE}/"
+
+    with (
+        override_settings(VOICE_INTERNAL_LEGACY_SECRET=False),
+        patch(PHONES) as phones,
+        patch(REPO, _repo()),
+    ):
+        phones.resolve_to_call_config = AsyncMock(return_value=config)
+        response = _send(
+            PhoneResolutionView,
+            _request("get", path, SECRET),
+            phone_number=PHONE,
+        )
+
+    assert response.status_code == 200
+    assert verify_call_token(response.data["call_token"]) == (CALL_A, ORG)
 
 
 def test_a_call_token_works_when_the_legacy_setting_is_off():
@@ -817,12 +884,12 @@ def test_the_outbound_dispatch_carries_the_call_token_and_the_room_does_not():
     [
         ({"max_call_duration_in_minutes": 10}, 10 * 60 + 30 * 60),
         ({"max_call_duration_in_minutes": 100_000}, 4 * 3600 + 30 * 60),
-        # No usable maximum: the longest call the workflow monitors.
-        ({"max_call_duration_in_minutes": 0}, 4 * 3600 + 30 * 60),
-        ({"max_call_duration_in_minutes": "unknown"}, 4 * 3600 + 30 * 60),
-        ({"max_call_duration_in_minutes": ["10"]}, 4 * 3600 + 30 * 60),
-        ({}, 4 * 3600 + 30 * 60),
-        (None, 4 * 3600 + 30 * 60),
+        # No usable maximum: the two-hour default.
+        ({"max_call_duration_in_minutes": 0}, 2 * 3600),
+        ({"max_call_duration_in_minutes": "unknown"}, 2 * 3600),
+        ({"max_call_duration_in_minutes": ["10"]}, 2 * 3600),
+        ({}, 2 * 3600),
+        (None, 2 * 3600),
     ],
 )
 def test_the_call_token_lives_for_the_call_plus_a_buffer(voice_settings, seconds):
@@ -925,31 +992,7 @@ def test_the_phone_resolution_secret_opens_phone_resolution_alone():
 
 @pytest.mark.parametrize("legacy_on", [True, False])
 @pytest.mark.parametrize(
-    ("view_class", "method", "path", "body", "url_kwargs"),
-    [
-        (
-            CallConfigView,
-            "get",
-            f"/simulate/api/livekit/call-config/{CALL_A}/",
-            None,
-            {"call_id": uuid.UUID(CALL_A)},
-        ),
-        (
-            TranscriptsView,
-            "post",
-            f"/simulate/api/livekit/transcripts/{CALL_A}/",
-            {"role": "user", "content": "hello", "start_time_ms": 0},
-            {"call_id": uuid.UUID(CALL_A)},
-        ),
-        (
-            CallExecutionUpdateView,
-            "patch",
-            f"/simulate/api/livekit/call-execution/{CALL_A}/",
-            {"ended_reason": "call_completed"},
-            {"call_id": uuid.UUID(CALL_A)},
-        ),
-        (TemporalSignalView, "post", SIGNAL_PATH, {"workflow_id": WORKFLOW}, {}),
-    ],
+    ("view_class", "method", "path", "body", "url_kwargs"), CALL_ROUTES
 )
 def test_the_phone_resolution_secret_opens_no_other_route(
     legacy_on, view_class, method, path, body, url_kwargs
@@ -978,8 +1021,6 @@ def test_the_phone_resolution_secret_opens_no_other_route(
 # transcripts under a call token
 # ============================================================================
 
-TRANSCRIPTS = "simulate.views.livekit_api.CallTranscriptRepository"
-
 
 def _post_transcripts(body, bearer=None):
     path = f"/simulate/api/livekit/transcripts/{CALL_A}/"
@@ -999,6 +1040,19 @@ def _post_transcripts(body, bearer=None):
 
 def _row(role="assistant", content="hello"):
     return {"role": role, "content": content, "start_time_ms": 0}
+
+
+def test_a_token_writes_a_transcript_row_for_its_own_call():
+    response, transcripts = _post_transcripts(_row())
+
+    assert response.status_code == 201
+    transcripts.create.assert_awaited_once_with(
+        call_id=uuid.UUID(CALL_A),
+        role="assistant",
+        content="hello",
+        start_time_ms=0,
+        end_time_ms=0,
+    )
 
 
 def test_a_token_writes_transcripts_within_bounds():

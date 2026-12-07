@@ -957,6 +957,30 @@ Distributed's `backend` read them too.
     text = "Bearer the runner uses to report results to the platform."
 
     [[part.section.row]]
+    keys = ["VOICE_CALL_TOKEN_KEY"]
+    default = "empty: a key derived from `SECRET_KEY`"
+    setups = ["S", "D", "H"]
+    text = "Signs the per-call credential the LiveKit agent worker gets with each call. The Temporal worker that dispatches LiveKit calls (Distributed's `worker`, or `worker-tasks-l` with the per-queue workers) mints it, and the API (`backend`) checks it. Set the same value on both, or every call's credential is refused. Left empty, the key is derived from `SECRET_KEY`, which must then match on both. Standalone's `app` runs both."
+
+    [[part.section.row]]
+    keys = ["VOICE_CALL_TOKEN_KEY_FALLBACKS"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Comma-separated earlier `VOICE_CALL_TOKEN_KEY` values that still verify, so calls in flight survive a key change. Read only while `VOICE_CALL_TOKEN_KEY` is set. Set the same list everywhere that key is set."
+
+    [[part.section.row]]
+    keys = ["VOICE_INTERNAL_LEGACY_SECRET"]
+    default = "`true`"
+    setups = ["S", "D", "H"]
+    text = "`true`: the LiveKit agent worker's call routes (call config, transcripts, call updates and the call-ended signal) still accept `INTERNAL_API_SECRET`. `false`: they accept only per-call credentials, so set it once every agent worker sends them. Phone number resolution is not affected. Read by the API. Only `true`, `false`, `1`, `0`, `yes`, `no`, `on` and `off` are understood; any other value counts as `true` and prints a warning at start."
+
+    [[part.section.row]]
+    keys = ["VOICE_PHONE_RESOLUTION_SECRET"]
+    default = "empty: not accepted"
+    setups = ["S", "D", "H"]
+    text = "A bearer the LiveKit agent worker can use for phone number resolution instead of `INTERNAL_API_SECRET`. No other route accepts it. Read by the API."
+
+    [[part.section.row]]
     keys = ["LIVEKIT_OUTBOUND_TRUNK_ID"]
     default = "empty"
     setups = ["S", "D", "H"]

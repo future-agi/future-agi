@@ -20,7 +20,8 @@ MAX_CALL_TOKEN_LENGTH = 1024
 _SALT = "voice-call-token"
 # A token lives for the call's maximum length (capped at the longest call the
 # workflow monitors) plus a buffer for closing requests. A call with no
-# maximum length gets the cap.
+# usable maximum length gets the default.
+_DEFAULT_SECONDS = 2 * 60 * 60
 _MAX_CALL_SECONDS = 4 * 60 * 60
 _BUFFER_SECONDS = 30 * 60
 
@@ -53,9 +54,9 @@ def call_token_ttl(voice_settings: dict[str, Any] | None) -> int:
     try:
         seconds = int(float(minutes) * 60)
     except (TypeError, ValueError, OverflowError):
-        seconds = 0
+        return _DEFAULT_SECONDS
     if isinstance(minutes, bool) or seconds <= 0:
-        seconds = _MAX_CALL_SECONDS
+        return _DEFAULT_SECONDS
     return min(seconds, _MAX_CALL_SECONDS) + _BUFFER_SECONDS
 
 

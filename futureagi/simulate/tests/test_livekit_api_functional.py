@@ -14,8 +14,9 @@ from simulate.models.test_execution import (
     CallExecution,
     TestExecution as SimulationTestExecution,
 )
+from simulate.models.simulation_phone_number import SimulationPhoneNumber
 from simulate.repositories import CallExecutionRepository
-from simulate.services.voice_call_tokens import mint_call_token
+from simulate.services.voice_call_tokens import mint_call_token, verify_call_token
 from tracer.models.observability_provider import ProviderChoices
 
 
@@ -258,6 +259,72 @@ class TestCallTokenAgainstTheDatabase:
         assert response.status_code == 403
         ongoing_call.refresh_from_db()
         assert ongoing_call.ended_reason != "call_completed"
+
+
+RESOLUTION_SECRET = "test-internal-secret"
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+class TestPhoneResolutionAgainstTheDatabase:
+    """Phone resolution on real number and call rows. The legacy setting is
+    off: it governs the call routes only."""
+
+    NUMBER = "+15550001111"
+    PATH = "/simulate/api/livekit/phone-resolution/{}/"
+
+    @pytest.fixture(autouse=True)
+    def _worker_settings(self, settings):
+        settings.INTERNAL_API_SECRET = RESOLUTION_SECRET
+        settings.VOICE_CALL_TOKEN_KEY = "test-voice-call-token-key"
+        settings.VOICE_INTERNAL_LEGACY_SECRET = False
+
+    def _number(self, status, call=None):
+        return SimulationPhoneNumber.objects.create(
+            phone_number=self.NUMBER,
+            provider_phone_id="phone-resolution-test",
+            status=status,
+            current_call_execution=call,
+        )
+
+    def _resolve(self, client):
+        return client.get(
+            self.PATH.format(self.NUMBER),
+            HTTP_AUTHORIZATION=f"Bearer {RESOLUTION_SECRET}",
+        )
+
+    def test_an_in_use_number_answers_with_its_calls_token(
+        self, client, ongoing_call, organization
+    ):
+        self._number(SimulationPhoneNumber.PhoneStatus.IN_USE, ongoing_call)
+
+        response = self._resolve(client)
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["call_id"] == str(ongoing_call.id)
+        assert verify_call_token(body["call_token"]) == (
+            str(ongoing_call.id),
+            str(organization.id),
+        )
+
+    def test_a_number_not_in_use_answers_404_without_a_token(
+        self, client, ongoing_call
+    ):
+        self._number(SimulationPhoneNumber.PhoneStatus.IDLE, ongoing_call)
+
+        response = self._resolve(client)
+
+        assert response.status_code == 404
+        assert "call_token" not in response.json()
+
+    def test_an_in_use_number_without_a_call_answers_404_without_a_token(self, client):
+        self._number(SimulationPhoneNumber.PhoneStatus.IN_USE)
+
+        response = self._resolve(client)
+
+        assert response.status_code == 404
+        assert "call_token" not in response.json()
 
 
 @pytest.mark.integration

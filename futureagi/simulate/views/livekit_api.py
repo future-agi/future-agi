@@ -3,8 +3,10 @@
 Two authentication modes:
 1. **Internal API** (agent worker → backend): a per-call token minted at
    dispatch or by phone resolution (``Authorization: Bearer vct1.…``), bound
-   to one call and its organization; or the shared ``INTERNAL_API_SECRET``
-   while ``VOICE_INTERNAL_LEGACY_SECRET`` is on.
+   to one call and its organization; or the shared ``INTERNAL_API_SECRET``,
+   which the call routes accept while ``VOICE_INTERNAL_LEGACY_SECRET`` is on.
+   Phone resolution takes ``VOICE_PHONE_RESOLUTION_SECRET`` or the shared
+   secret.
 2. **Webhook** (LiveKit server → backend): JWT-signed by LiveKit using
    API key/secret, verified via ``livekit.api.WebhookReceiver``.
 """
@@ -103,6 +105,8 @@ class LiveKitPhoneResolutionResponseSerializer(serializers.Serializer):
     call_metadata = serializers.DictField(child=serializers.JSONField())
     provider_call_data = serializers.DictField(child=serializers.JSONField())
     status = serializers.CharField()
+    # The agent worker's credential for the resolved call's own routes.
+    call_token = serializers.CharField(required=False)
 
 
 class LiveKitCallExecutionUpdateRequestSerializer(serializers.Serializer):
@@ -219,9 +223,10 @@ class InternalAPIView(AsyncAPIView):
     Accepts a per-call token on routes that opt in through
     ``call_token_scope``, ``VOICE_PHONE_RESOLUTION_SECRET`` on routes that
     opt in through ``accepts_phone_resolution_secret``, and the shared
-    ``INTERNAL_API_SECRET`` while ``VOICE_INTERNAL_LEGACY_SECRET`` is on.
-    Skips DRF's default authentication/permission classes — the agent worker
-    is a service, not a user.
+    ``INTERNAL_API_SECRET``: while ``VOICE_INTERNAL_LEGACY_SECRET`` is on, or
+    always on routes whose ``legacy_secret_follows_flag`` is False. Skips
+    DRF's default authentication/permission classes — the agent worker is a
+    service, not a user.
     """
 
     authentication_classes = []
@@ -231,6 +236,7 @@ class InternalAPIView(AsyncAPIView):
     # value, None included, refuses call tokens.
     call_token_scope: str | None = None
     accepts_phone_resolution_secret = False
+    legacy_secret_follows_flag = True
     # Per request (DRF builds a view instance per request): the verified
     # token's (call_id, organization_id), and what is stored on that call.
     voice_call: tuple[str, str] | None = None
@@ -265,7 +271,8 @@ class InternalAPIView(AsyncAPIView):
             )
             return
 
-        if not getattr(settings, "VOICE_INTERNAL_LEGACY_SECRET", True):
+        legacy_on = getattr(settings, "VOICE_INTERNAL_LEGACY_SECRET", True)
+        if self.legacy_secret_follows_flag and not legacy_on:
             raise _forbidden("Invalid token")
 
         secret = settings.INTERNAL_API_SECRET
@@ -440,11 +447,13 @@ class PhoneResolutionView(InternalAPIView):
 
     # The worker calls this before it knows which call it serves, so there is
     # no call token to bind. This route takes VOICE_PHONE_RESOLUTION_SECRET,
-    # which no other route accepts, or the shared secret while that is on. A
-    # resolved answer carries a call token for that call, which the worker
-    # uses for the call's own routes.
+    # which no other route accepts, or the shared secret, whatever
+    # VOICE_INTERNAL_LEGACY_SECRET says: that setting governs the call routes
+    # only. A resolved answer carries a call token for that call, which the
+    # worker uses for the call's own routes.
     call_token_scope = None
     accepts_phone_resolution_secret = True
+    legacy_secret_follows_flag = False
 
     @swagger_auto_schema(
         responses={
