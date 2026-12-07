@@ -85,6 +85,34 @@ describe("Findings in the Insights hub", () => {
     expect(screen.queryByText("High detail.")).toBeNull();
   });
 
+  it("shows a detail-only finding's first sentence while collapsed", () => {
+    renderFindings({
+      inHub: true,
+      data: {
+        findings: [
+          {
+            headline: "",
+            detail: "Refunds stall at lookup. Most retried twice.",
+            severity: "high",
+          },
+          { headline: "", detail: "Only one sentence here.", severity: "low" },
+        ],
+      },
+    });
+    // Before any click, each row says something.
+    const rows = headlines();
+    expect(rows[0]).toContain("Refunds stall at lookup.");
+    expect(rows[0]).not.toContain("Most retried twice.");
+    expect(rows[1]).toContain("Only one sentence here.");
+    // Only the finding with more than its first sentence opens.
+    const toggles = screen.getAllByRole("button", { name: "Show details" });
+    expect(toggles).toHaveLength(1);
+
+    fireEvent.click(toggles[0]);
+    expect(screen.getByText("Most retried twice.")).toBeInTheDocument();
+    expect(screen.getAllByText(/Refunds stall at lookup\./)).toHaveLength(1);
+  });
+
   it("leaves the checks line to the method note unless it warns", () => {
     renderFindings({ inHub: true });
     expect(screen.queryByText(/findings checked against/)).toBeNull();

@@ -232,9 +232,50 @@ describe("checksText", () => {
     ).toBe("6 findings verified · 1 dropped · 2 could not be investigated");
   });
 
-  it("is empty when there are no findings", () => {
+  it("reads a v2 run's verifier status before the older verdict", () => {
+    expect(
+      checksText({
+        ...omega,
+        verification: { status: "verified", numbers: true, quotes: true },
+      }),
+    ).toBe("6 findings verified · 0 dropped");
+    // Some claims went unjudged: checked, not verified.
+    expect(
+      checksText({
+        ...omega,
+        verification: { status: "incomplete", model_verifier: "passed" },
+      }),
+    ).toBe("6 findings checked · 0 dropped");
+    expect(checksText({ ...omega, verification: { status: "failed" } })).toBe(
+      "6 findings not confirmed · 0 dropped",
+    );
+  });
+
+  it("says what was dropped when the checks left no finding", () => {
+    expect(
+      checksText({
+        findings: [],
+        key_points: [],
+        dropped_points: 3,
+        verification: { numbers: true, quotes: false },
+      }),
+    ).toBe("0 findings retained · 3 dropped");
+    expect(
+      checksText({
+        findings: [],
+        key_points: [],
+        dropped_points: 0,
+        verification: { investigations_failed: 2 },
+      }),
+    ).toBe("0 findings retained · 0 dropped · 2 could not be investigated");
+  });
+
+  it("is empty when there are no findings and nothing was dropped", () => {
     expect(checksText({ error: "unavailable" })).toBeNull();
     expect(checksText(undefined)).toBeNull();
+    expect(
+      checksText({ findings: [], key_points: [], dropped_points: 0 }),
+    ).toBeNull();
   });
 });
 

@@ -10,6 +10,7 @@ import {
   bySeverity,
   citationBudget,
   normalizeFindings,
+  splitFirstSentence,
   verificationNote,
 } from "./insightsFindings";
 import { useReport } from "./reportContext";
@@ -58,9 +59,17 @@ SeverityDot.propTypes = { severity: PropTypes.string };
 
 const MAX_CHIPS = 2;
 
-function Finding({ finding, index, expandable = false }) {
+// A finding with no headline leads with its detail's first sentence.
+const withLead = (finding) => {
+  const { headline, rest } = splitFirstSentence(finding.detail);
+  return { ...finding, headline, detail: rest };
+};
+
+function Finding({ finding: given, index, expandable = false }) {
   const report = useReport();
   const [open, setOpen] = useState(false);
+  // In the hub the bold line is all a collapsed finding shows.
+  const finding = expandable && !given.headline ? withLead(given) : given;
   const categories = categoriesFor(finding.categoryIds, report.categoriesById);
   const hasMore = Boolean(
     finding.detail || finding.trailingRefs.length > 0 || finding.action,

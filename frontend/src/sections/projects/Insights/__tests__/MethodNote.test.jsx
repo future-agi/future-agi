@@ -107,6 +107,38 @@ describe("MethodNote", () => {
     ).toBeInTheDocument();
   });
 
+  it.each([
+    [
+      "the checks dropped every finding",
+      { findings: [], key_points: [], dropped_points: 2 },
+      "0 findings retained · 2 dropped",
+    ],
+    [
+      "a v2 verifier passed them",
+      {
+        findings: [{ headline: "Refunds stall.", detail: "" }],
+        dropped_points: 0,
+        verification: { status: "verified", numbers: true, quotes: false },
+      },
+      "1 finding verified · 0 dropped",
+    ],
+  ])("keeps the Checks row in the hub when %s", (_case, summary, text) => {
+    render(
+      <InsightsHubContext.Provider
+        value={{ inHub: true, projectId: "project-1", setProject: () => {} }}
+      >
+        <MethodNote
+          run={{ ...run, result: { ...run.result, summary } }}
+          config={{ lens: "failures" }}
+          open
+          onToggle={() => {}}
+        />
+      </InsightsHubContext.Provider>,
+    );
+    expect(screen.getByText("Checks")).toBeInTheDocument();
+    expect(screen.getByText(text)).toBeInTheDocument();
+  });
+
   it("has no Checks row outside the hub", () => {
     renderNote();
     expect(screen.queryByText("Checks")).toBeNull();

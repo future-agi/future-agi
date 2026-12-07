@@ -166,21 +166,36 @@ export function verificationNote(summary, count) {
   };
 }
 
+// The independent verifier's verdict on the findings shown: a v2 run records
+// `verification.status` ("verified" only when every one passed), an older
+// run `verification.model_verifier`.
+const verifierVerdict = (verification) => {
+  const status = verification?.status;
+  if (typeof status !== "string") return verification?.model_verifier || null;
+  if (status === "verified") return "passed";
+  return status === "failed" ? "failed" : null;
+};
+
 /**
  * The short form of that line, for "How this report was made":
  * "3 findings verified · 0 dropped". "Verified" only when the independent
- * verifier passed them. Null when the summary has no findings.
+ * verifier passed them. When the checks left no finding, what they dropped:
+ * "0 findings retained · 2 dropped". Null when there is no summary, or no
+ * finding and nothing the checks left out.
  */
 export function checksText(summary) {
+  if (!summary || summary.error) return null;
   const count = normalizeFindings(summary).length;
-  if (!count) return null;
-  const note = verificationNote(summary, count);
   const { dropped, unchecked } = checkCounts(summary);
-  const verb = !note.checked
-    ? "not confirmed"
-    : note.verifier
-      ? "verified"
-      : "checked";
+  if (!count && !dropped && !unchecked) return null;
+  const verdict = verifierVerdict(summary.verification);
+  const verb = !count
+    ? "retained"
+    : summary.verified === false || (verdict && verdict !== "passed")
+      ? "not confirmed"
+      : verdict === "passed"
+        ? "verified"
+        : "checked";
   return [
     `${count} ${count === 1 ? "finding" : "findings"} ${verb}`,
     `${dropped} dropped`,

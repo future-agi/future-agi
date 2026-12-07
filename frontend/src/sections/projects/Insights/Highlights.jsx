@@ -118,8 +118,11 @@ const HUB_FIRST = 3;
 /** Exemplar conversations the summary points to, as a collapsible grid. */
 export default function Highlights({ highlights }) {
   const { inHub } = useInsightsHub();
+  const runId = useReport()?.runId;
   const [open, setOpen] = useState(true);
-  const [all, setAll] = useState(false);
+  // "Show all" holds for the run it was chosen on: {runId} or null.
+  const [allOf, setAllOf] = useState(null);
+  const all = allOf !== null && allOf.runId === runId;
   if (!highlights?.length) return null;
   const many = inHub && highlights.length > HUB_FIRST;
   const shown = many && !all ? highlights.slice(0, HUB_FIRST) : highlights;
@@ -145,7 +148,7 @@ export default function Highlights({ highlights }) {
       >
         {open
           ? "Hide highlighted examples"
-          : `Show ${highlights.length} highlighted examples`}
+          : `Show ${shown.length} highlighted examples`}
       </Button>
       <Collapse in={open}>
         <Box
@@ -167,7 +170,7 @@ export default function Highlights({ highlights }) {
           <Button
             size="small"
             color="inherit"
-            onClick={() => setAll((value) => !value)}
+            onClick={() => setAllOf(all ? null : { runId })}
             aria-expanded={all}
             sx={{ mt: 1, px: 0.75, ml: -0.75, color: "text.secondary" }}
           >

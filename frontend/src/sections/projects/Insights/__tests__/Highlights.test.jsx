@@ -30,18 +30,19 @@ const report = {
   openExample: () => {},
 };
 
-const renderHighlights = ({ inHub }) =>
-  render(
-    <ThemeProvider theme={theme}>
-      <InsightsHubContext.Provider
-        value={{ inHub, projectId: "project-1", setProject: () => {} }}
-      >
-        <ReportProvider value={report}>
-          <Highlights highlights={highlights} />
-        </ReportProvider>
-      </InsightsHubContext.Provider>
-    </ThemeProvider>,
-  );
+const tree = ({ inHub, runId = "run-1" }) => (
+  <ThemeProvider theme={theme}>
+    <InsightsHubContext.Provider
+      value={{ inHub, projectId: "project-1", setProject: () => {} }}
+    >
+      <ReportProvider value={{ ...report, runId }}>
+        <Highlights highlights={highlights} />
+      </ReportProvider>
+    </InsightsHubContext.Provider>
+  </ThemeProvider>
+);
+
+const renderHighlights = (props) => render(tree(props));
 
 const cards = () => screen.getAllByRole("button", { name: "Open example" });
 
@@ -58,6 +59,32 @@ describe("Highlights", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Show 3" }));
     expect(cards()).toHaveLength(3);
+  });
+
+  it("offers to reopen as many cards as it will show", () => {
+    renderHighlights({ inHub: true });
+    const section = () =>
+      screen.getByRole("button", { name: /highlighted examples$/ });
+    fireEvent.click(section());
+    expect(section()).toHaveTextContent("Show 3 highlighted examples");
+    fireEvent.click(section());
+
+    fireEvent.click(screen.getByRole("button", { name: "Show all 5" }));
+    fireEvent.click(section());
+    expect(section()).toHaveTextContent("Show 5 highlighted examples");
+  });
+
+  it("starts another run at 3 cards after Show all", () => {
+    const { rerender } = renderHighlights({ inHub: true, runId: "run-1" });
+    fireEvent.click(screen.getByRole("button", { name: "Show all 5" }));
+    expect(cards()).toHaveLength(5);
+
+    rerender(tree({ inHub: true, runId: "run-2" }));
+    expect(cards()).toHaveLength(3);
+    expect(screen.getByRole("button", { name: "Show all 5" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
   });
 
   it("shows every card outside the hub", () => {
