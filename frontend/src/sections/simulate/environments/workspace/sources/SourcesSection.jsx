@@ -36,6 +36,7 @@ import useSimulationAccess from "../../hooks/useSimulationAccess";
 import usePrefersReducedMotion from "../../components/usePrefersReducedMotion";
 import SourceReviewPanel from "./SourceReviewPanel";
 import { ProposalDrawerFrame } from "./ProposalsDrawer";
+import { BUILD_STATUS } from "../../myEnvironments.constants";
 import AddSourceMenu from "./AddSourceMenu";
 import KnowledgeBasePicker from "./KnowledgeBasePicker";
 import SourcesTable from "./SourcesTable";
@@ -70,7 +71,10 @@ export default function SourcesSection({ env, locked }) {
   const create = useCreateSourceReview();
   const summary = useEnvironmentSources(env.id);
   const capabilities = useSourceCapabilities(env.id);
-  const off = uploadOff(capabilities.data);
+  const off = uploadOff(
+    capabilities.data,
+    env.buildStatus === BUILD_STATUS.FAILED,
+  );
   const reduceMotion = usePrefersReducedMotion();
   const { data: activeReview } = useEnvironmentSourceReview(reviewId);
   const acceptedReview =
@@ -524,6 +528,9 @@ export default function SourcesSection({ env, locked }) {
   );
 }
 SourcesSection.propTypes = {
-  env: PropTypes.shape({ id: PropTypes.string.isRequired }).isRequired,
+  env: PropTypes.shape({
+    id: PropTypes.string.isRequired,
+    buildStatus: PropTypes.string,
+  }).isRequired,
   locked: PropTypes.bool,
 };

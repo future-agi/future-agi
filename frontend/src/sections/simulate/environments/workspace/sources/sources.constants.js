@@ -8,9 +8,15 @@ export const missingSnapshotMessage = (generation) =>
     ? "This environment was built before uploaded sources were supported, so it has no world snapshot. Build a new environment and add the source there."
     : null;
 
-// The backend's reason this environment can't take sources, or null.
-export const uploadOff = (capabilities) =>
-  capabilities?.upload?.enabled === false ? capabilities.upload.reason : null;
+// The backend's reason this environment can't take sources, or null. A failed
+// build has no world snapshot either, but the backend's reason reads as "too
+// old", so it gets its own.
+export const uploadOff = (capabilities, buildFailed = false) => {
+  if (capabilities?.upload?.enabled !== false) return null;
+  return buildFailed
+    ? "The build didn't finish, so there's no world to add sources to yet. Fix the build and run it again."
+    : capabilities.upload.reason;
+};
 
 // What a PDF ticked "Use as policy" is labelled everywhere it's listed.
 export const POLICY_LABEL = "Policy · graded during design";
