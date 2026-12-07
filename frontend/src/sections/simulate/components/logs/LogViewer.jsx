@@ -4,6 +4,7 @@ import {
   Box,
   Button,
   ButtonBase,
+  Collapse,
   IconButton,
   MenuItem,
   Select,
@@ -13,6 +14,7 @@ import {
   ToggleButtonGroup,
   Tooltip,
   Typography,
+  useMediaQuery,
 } from "@mui/material";
 import { alpha, keyframes, useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
@@ -206,9 +208,110 @@ StepIcon.propTypes = {
   endedOnWarning: PropTypes.bool,
 };
 
+// One step's row; the loading rows share it so nothing shifts when the log lands.
+const STEP_ROW_SX = {
+  width: "100%",
+  display: "grid",
+  gridTemplateColumns:
+    "12px 14px minmax(140px, 200px) minmax(0, 1fr) auto 56px",
+  alignItems: "center",
+  columnGap: 1.25,
+  px: 1.5,
+  height: 36,
+};
+
+const Bar = ({ width, height = 12 }) => (
+  <Skeleton
+    variant="rounded"
+    width={width}
+    height={height}
+    sx={{ bgcolor: "divider" }}
+  />
+);
+Bar.propTypes = {
+  width: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
+  height: PropTypes.number,
+};
+
+function SandboxLineSkeleton({ minHeight }) {
+  return (
+    <Stack
+      direction="row"
+      alignItems="center"
+      spacing={1.25}
+      sx={{ minHeight }}
+    >
+      <Stack direction="row" alignItems="center" spacing={0.75}>
+        <Skeleton
+          variant="circular"
+          width={8}
+          height={8}
+          sx={{ bgcolor: "divider" }}
+        />
+        <Bar width={56} height={14} />
+      </Stack>
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Bar width={360} />
+      </Box>
+      <Stack direction="row" alignItems="center" spacing={0.5}>
+        <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+          Sandbox
+        </Typography>
+        <Bar width={96} />
+      </Stack>
+    </Stack>
+  );
+}
+
+const SKELETON_ROWS = [
+  [120, "40%"],
+  [140, "55%"],
+  [110, "35%"],
+  [90, "50%"],
+  [130, "30%"],
+  [80, "45%"],
+];
+
+function StepRowsSkeleton() {
+  return SKELETON_ROWS.map(([label, summary], i) => (
+    <Box
+      key={label}
+      sx={{
+        ...STEP_ROW_SX,
+        // A loaded row's border sits outside its 36px.
+        height: i ? 37 : 36,
+        borderTop: i ? "1px solid" : "none",
+        borderColor: "divider",
+      }}
+    >
+      <Box />
+      <Skeleton
+        variant="circular"
+        width={14}
+        height={14}
+        sx={{ bgcolor: "divider" }}
+      />
+      <Bar width={label} height={14} />
+      <Bar width={summary} />
+      <Box />
+      <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
+        <Bar width={28} />
+      </Box>
+    </Box>
+  ));
+}
+
+SandboxLineSkeleton.propTypes = { minHeight: PropTypes.number };
+
 /* The sandbox in one line, outcome first: how it ended, how long, when, how
    big, when it was removed; its ID to copy at the end. */
-function SandboxLine({ sandbox: sb, live, outcome: logOutcome, duration }) {
+function SandboxLine({
+  sandbox: sb,
+  live,
+  outcome: logOutcome,
+  duration,
+  minHeight,
+}) {
   const failed = !live && sb.exitCode != null && sb.exitCode !== 0;
   const stopped = !live && sb.exitCode == null && logOutcome === "stopped";
   const outcomeLabel = live
@@ -265,7 +368,7 @@ function SandboxLine({ sandbox: sb, live, outcome: logOutcome, duration }) {
       spacing={1.25}
       flexWrap="wrap"
       useFlexGap
-      sx={{ minWidth: 0 }}
+      sx={{ minWidth: 0, minHeight }}
     >
       <Stack direction="row" alignItems="center" spacing={0.75}>
         <StatusDot role={dotRole} size={8} live={live} />
@@ -311,6 +414,7 @@ SandboxLine.propTypes = {
   live: PropTypes.bool,
   outcome: PropTypes.string,
   duration: PropTypes.number,
+  minHeight: PropTypes.number,
 };
 
 function LogLine({ line, at, highlight, lineRef }) {
@@ -385,6 +489,8 @@ LogLine.propTypes = {
  * `hideFacts` drops the sandbox facts strip where the page above already shows them.
  * `compact` fits the toolbar on one row in a narrow pane: selects for filters
  * and icon buttons for First error and Download.
+ * `fill` sits it in a page column: blocks 16px apart, and the step list takes
+ * the height left below them and scrolls inside it.
  */
 export default function LogViewer({
   log,
@@ -392,6 +498,7 @@ export default function LogViewer({
   hideFacts = false,
   compact = false,
   maxHeight = null,
+  fill = false,
   emptyText = null,
   loading = false,
   error = null,
@@ -408,6 +515,10 @@ export default function LogViewer({
   const lineRefs = useRef({});
   const boxRef = useRef(null);
   const now = useLogClock(Boolean(log?.live), 1000);
+  const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  // Loading draws the loaded layout, with bars where the values go.
+  const skeleton = loading && !log;
+  const rowHeight = fill ? 32 : undefined;
 
   const startedAt = log?.sandbox?.startedAt ?? null;
   const q = query.trim().toLowerCase();
@@ -540,6 +651,23 @@ export default function LogViewer({
   /* A live log keeps its running step open as execution moves on. */
   const runningId = rawSteps.find((s) => s.status === "running")?.id;
 
+  /* A filter opens the steps it matches in once, when it changes; after that
+     the step's own toggle decides. */
+  const filterKey = filtering ? `${q}|${level}|${source}` : "";
+  const listed = filtering ? steps.filter((s) => s.shown.length > 0) : steps;
+  const matchedIds = filtering ? listed.map((s) => s.id).join(",") : "";
+  const seededFilterRef = useRef("");
+  useEffect(() => {
+    if (seededFilterRef.current === filterKey) return;
+    seededFilterRef.current = filterKey;
+    if (!filterKey) return;
+    setOpen((prev) => {
+      const next = new Set(prev);
+      matchedIds.split(",").forEach((id) => id && next.add(id));
+      return next;
+    });
+  }, [filterKey, matchedIds]);
+
   /* A live log follows its newest line. */
   const lineCount = rawSteps.reduce((n, s) => n + (s.lines?.length || 0), 0);
   useEffect(() => {
@@ -549,20 +677,7 @@ export default function LogViewer({
     }
   }, [lineCount, log?.live, filtering, lit]);
 
-  if (loading && !log) {
-    return (
-      <Stack spacing={1} data-testid="log-viewer-loading">
-        <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
-          Loading sandbox log…
-        </Typography>
-        <Skeleton variant="rounded" height={20} width="60%" />
-        <Skeleton variant="rounded" height={36} />
-        <Skeleton variant="rounded" height={36} />
-      </Stack>
-    );
-  }
-
-  if (error && !log) {
+  if (!skeleton && error && !log) {
     return (
       <Typography
         role="alert"
@@ -574,9 +689,10 @@ export default function LogViewer({
   }
 
   if (
-    !log ||
-    log.available === false ||
-    ((log.steps?.length || 0) === 0 && !log.live)
+    !skeleton &&
+    (!log ||
+      log.available === false ||
+      ((log.steps?.length || 0) === 0 && !log.live))
   ) {
     const unavailableText =
       unavailableMessage(log?.unavailableReason) ||
@@ -626,6 +742,7 @@ export default function LogViewer({
       size="small"
       value={level}
       onChange={(e) => setLevel(e.target.value)}
+      disabled={skeleton}
       inputProps={{ "aria-label": "Log level filter" }}
       sx={{ typography: "s2", height: 32, flexShrink: 0 }}
     >
@@ -637,24 +754,32 @@ export default function LogViewer({
     </Select>
   );
 
-  const sb = log.sandbox;
+  const sb = log?.sandbox;
   const keptDays = sb?.keptDays || LOG_KEPT_DAYS;
   const duration =
-    log.live && sb?.startedAt != null
+    log?.live && sb?.startedAt != null
       ? Math.max(0, now - sb.startedAt)
       : sb?.startedAt != null && sb?.endedAt != null
         ? Math.max(0, sb.endedAt - sb.startedAt)
-        : log.totalDurationMs ??
-          (typeof log.span === "number" ? log.span : null);
+        : log?.totalDurationMs ??
+          (typeof log?.span === "number" ? log.span : null);
 
   return (
-    <Stack spacing={1.5} sx={{ minWidth: 0 }}>
+    <Stack
+      spacing={fill ? 2 : 1.5}
+      aria-busy={skeleton}
+      data-testid={skeleton ? "log-viewer-loading" : undefined}
+      sx={{ minWidth: 0, ...(fill && { flex: 1, minHeight: 0 }) }}
+    >
+      {/* On a page every block is as tall as the toolbar, so the 16px gaps read evenly. */}
+      {!hideFacts && skeleton && <SandboxLineSkeleton minHeight={rowHeight} />}
       {!hideFacts && sb && (
         <SandboxLine
           sandbox={sb}
-          live={Boolean(log.live)}
+          live={Boolean(log?.live)}
           outcome={log.outcome}
           duration={duration}
+          minHeight={rowHeight}
         />
       )}
 
@@ -664,6 +789,7 @@ export default function LogViewer({
             searchQuery={query}
             onChange={(e) => setQuery(e.target.value)}
             size="small"
+            disabled={skeleton}
             placeholder="Search the log"
             sx={{ flex: 1, minWidth: 0 }}
           />
@@ -683,7 +809,7 @@ export default function LogViewer({
               ))}
             </Select>
           )}
-          {log.live && hideFacts && (
+          {log?.live && hideFacts && (
             <Tooltip title="Live">
               <Box sx={{ display: "flex", alignItems: "center" }}>
                 <StatusDot role="info" size={7} live />
@@ -708,6 +834,7 @@ export default function LogViewer({
           >
             <IconButton
               size="small"
+              disabled={skeleton}
               onClick={handleDownload}
               aria-label="Download"
               sx={ICON_BTN_SX}
@@ -728,6 +855,7 @@ export default function LogViewer({
             searchQuery={query}
             onChange={(e) => setQuery(e.target.value)}
             size="small"
+            disabled={skeleton}
             placeholder="Search the log"
             sx={{ width: 220 }}
           />
@@ -748,7 +876,7 @@ export default function LogViewer({
             </ToggleButtonGroup>
           )}
           <Box flex={1} />
-          {log.live && hideFacts && (
+          {log?.live && hideFacts && (
             <Stack direction="row" alignItems="center" spacing={0.75}>
               <StatusDot role="info" size={7} live />
               <Typography sx={{ typography: "s2", color: "text.secondary" }}>
@@ -774,6 +902,7 @@ export default function LogViewer({
               size="small"
               variant="outlined"
               color="inherit"
+              disabled={skeleton}
               onClick={handleDownload}
               startIcon={
                 <Iconify icon="solar:download-minimalistic-linear" width={14} />
@@ -817,7 +946,7 @@ export default function LogViewer({
         </Typography>
       )}
 
-      {log.truncated && (
+      {log?.truncated && (
         <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
           {log.returnedEntries != null && log.totalEntries != null
             ? `Showing ${log.returnedEntries} of ${log.totalEntries} lines. Load more or download (up to 4 MiB / 50k lines).`
@@ -832,15 +961,15 @@ export default function LogViewer({
           borderColor: "divider",
           borderRadius: 1,
           overflow: "auto",
-          ...(maxHeight && { maxHeight }),
+          // Takes its content's height, and no more than what the page has left.
+          ...(fill
+            ? { flex: "0 1 auto", minHeight: 0 }
+            : maxHeight && { maxHeight }),
         }}
       >
-        {steps.map((s, i) => {
-          const isOpen =
-            open.has(s.id) ||
-            s.id === runningId ||
-            (filtering && s.shown.length > 0);
-          if (filtering && !s.shown.length) return null;
+        {skeleton && <StepRowsSkeleton />}
+        {listed.map((s, i) => {
+          const isOpen = open.has(s.id) || s.id === runningId;
 
           const isFinished =
             s.status === "done" ||
@@ -866,14 +995,7 @@ export default function LogViewer({
                 disabled={s.status === "pending"}
                 aria-expanded={isOpen}
                 sx={{
-                  width: "100%",
-                  display: "grid",
-                  gridTemplateColumns:
-                    "12px 14px minmax(140px, 200px) minmax(0, 1fr) auto 56px",
-                  alignItems: "center",
-                  columnGap: 1.25,
-                  px: 1.5,
-                  height: 36,
+                  ...STEP_ROW_SX,
                   textAlign: "left",
                   "&:hover": { bgcolor: "action.hover" },
                 }}
@@ -989,7 +1111,15 @@ export default function LogViewer({
                   </Typography>
                 </Tooltip>
               </ButtonBase>
-              {isOpen && (
+              <Collapse
+                in={isOpen}
+                timeout={reduceMotion ? 0 : "auto"}
+                unmountOnExit
+                onEntered={() =>
+                  lit &&
+                  lineRefs.current[lit]?.scrollIntoView?.({ block: "center" })
+                }
+              >
                 <Box sx={{ pb: 1, bgcolor: "background.neutral" }}>
                   {(filtering ? s.shown : s.lines).map((l) => {
                     let at = null;
@@ -1026,11 +1156,11 @@ export default function LogViewer({
                     </Typography>
                   )}
                 </Box>
-              )}
+              </Collapse>
             </Box>
           );
         })}
-        {log.live && steps.length === 0 && (
+        {log?.live && steps.length === 0 && (
           <Typography
             sx={{
               fontFamily: MONO,
@@ -1043,18 +1173,18 @@ export default function LogViewer({
             waiting for output…
           </Typography>
         )}
-        {filtering && steps.every((s) => !s.shown.length) && (
+        {filtering && !listed.length && (
           <Typography sx={{ typography: "s2", color: "text.tertiary", p: 2 }}>
             No lines match.
           </Typography>
         )}
-        {log.nextCursor != null && onLoadMore && (
+        {log?.nextCursor != null && onLoadMore && (
           <Stack
             direction="row"
             justifyContent="center"
             sx={{
               p: 1.25,
-              borderTop: steps.length > 0 ? "1px solid" : "none",
+              borderTop: listed.length > 0 ? "1px solid" : "none",
               borderColor: "divider",
             }}
           >
@@ -1080,6 +1210,7 @@ LogViewer.propTypes = {
   hideFacts: PropTypes.bool,
   compact: PropTypes.bool,
   maxHeight: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
+  fill: PropTypes.bool,
   emptyText: PropTypes.string,
   loading: PropTypes.bool,
   error: PropTypes.oneOfType([PropTypes.object, PropTypes.string]),

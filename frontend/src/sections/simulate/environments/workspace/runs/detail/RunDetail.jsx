@@ -809,7 +809,19 @@ export default function RunDetail({
       <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
         {/* The tabs sit close under the header's divider; 16px above them
             read as an empty band. */}
-        <Box sx={{ px: 2, pb: 2, pt: 0.5 }}>
+        <Box
+          sx={{
+            px: 2,
+            pb: 2,
+            pt: 0.5,
+            // Logs scroll inside their list, which takes the height left below the tabs.
+            ...(tab === "logs" && {
+              height: "100%",
+              display: "flex",
+              flexDirection: "column",
+            }),
+          }}
+        >
           {hasBenchmarkReport && (
             <BenchmarkRunOfficialScore
               envId={env?.id}

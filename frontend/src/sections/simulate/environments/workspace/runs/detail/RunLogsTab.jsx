@@ -1,6 +1,13 @@
 import PropTypes from "prop-types";
 import { useMemo, useState } from "react";
-import { Button, MenuItem, Select, Stack, Typography } from "@mui/material";
+import {
+  Button,
+  MenuItem,
+  Select,
+  Skeleton,
+  Stack,
+  Typography,
+} from "@mui/material";
 import Iconify from "src/components/iconify";
 import { useRunSandboxLogs } from "src/api/simulate-environments/sandboxLogs";
 import { LogViewer } from "src/sections/simulate/components/logs";
@@ -148,7 +155,7 @@ export default function RunLogsTab({
   const handleDownload = shown ? logQuery?.download : undefined;
 
   return (
-    <Stack spacing={1.5}>
+    <Stack spacing={2} sx={{ flex: 1, minHeight: 0 }}>
       <Stack
         direction="row"
         alignItems="center"
@@ -164,7 +171,16 @@ export default function RunLogsTab({
             minWidth: 240,
           }}
         >
-          {hostText}
+          {isLoading && !log ? (
+            <Skeleton
+              variant="rounded"
+              width={320}
+              height={12}
+              sx={{ bgcolor: "divider" }}
+            />
+          ) : (
+            hostText
+          )}
         </Typography>
         {worlds.length > 1 && (
           <Select
@@ -216,7 +232,7 @@ export default function RunLogsTab({
         log={shown}
         loading={isLoading}
         error={error}
-        maxHeight="calc(100vh - 360px)"
+        fill
         emptyText={emptyText}
         onDownload={handleDownload}
         onLoadMore={logQuery?.hasMore ? logQuery.loadMore : undefined}
