@@ -9,7 +9,7 @@ so the build without the engine) and the dataset optimisation.
 
 import uuid
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from django.test import override_settings
@@ -245,6 +245,55 @@ def test_a_dataset_lookup_that_fails_is_that_evaluations_error_and_builds_nothin
 
     engine.assert_not_called()
     fallback.assert_not_called()
+
+
+def test_a_dataset_row_scores_a_failed_lookup_zero_and_still_scores_the_rest(
+    organization, workspace
+):
+    from model_hub.services import optimiser_eval_template as module
+
+    failing = saved_template(organization, workspace)
+    working = saved_template(organization, workspace)
+    with override_settings(EVAL_BUILD_FROM_VERSION_ENABLED=1):
+        # Read here: the row's evaluations run on the event loop, where a new
+        # connection cannot see this test's rows.
+        working_lookup = module.template_for_optimiser_eval(rebuilt(working.id))
+
+    def lookup(held):
+        if held.id == failing.id:
+            raise RuntimeError("version lookup failed")
+        return working_lookup
+
+    evaluator = dataset_evaluator(organization)
+    evaluator.user_eval_configs = [
+        binding(rebuilt(failing.id)),
+        binding(rebuilt(working.id)),
+    ]
+    evaluator.template_variables = None
+    evaluator.initial_agent_prompt = ""
+    evaluator.max_parallel_evals = 1
+    engine = Mock(return_value={"output": "Pass", "reason": "ok"})
+    with (
+        override_settings(EVAL_BUILD_FROM_VERSION_ENABLED=1),
+        patch.object(module, "template_for_optimiser_eval", side_effect=lookup),
+        patch(DATASET_ENGINE, engine),
+        patch.object(
+            type(evaluator), "_call_llm_async", AsyncMock(return_value="an answer")
+        ),
+    ):
+        (result,) = evaluator.evaluate(
+            [{"agent_prompt": "Answer {{input}}", "input": {"input": "hello"}}]
+        )
+
+    (failed_score, failed_reason), (other_score, _) = result.metadata[
+        "individual_scores"
+    ]
+    assert failed_score == 0.0
+    assert "version lookup failed" in failed_reason
+    assert other_score == 1.0
+    assert result.score == 0.5
+    engine.assert_called_once()
+    handed_the_version(engine, working)
 
 
 def test_the_build_without_the_engine_reads_the_copys_config_and_model(
