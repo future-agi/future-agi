@@ -2290,9 +2290,142 @@ class WorkflowTest(unittest.TestCase):
         # No gate reads it.
         self.assertNotRegex(self.text, r"needs: \[[^]]*db-reuse")
 
+    # The Skills cohorts restore the same dump. The campaign-executor job
+    # carries the same steps (e2e/scripts/skills-ci.test.mjs keeps the two
+    # cohort jobs' steps equal), switched off there by this condition.
+    COHORTS = "matrix.cohort != 'campaign-executor' && matrix.cohort != 'native'"
+
+    def without_if(self, step):
+        return [
+            line
+            for line in step.strip().splitlines()
+            if not line.startswith("        if: ")
+        ]
+
+    def test_a_skills_leg_restores_before_its_boot_as_the_ordinary_legs_do(self):
+        e2e, skills = self.job("e2e"), self.job("skills")
+        order = [
+            "Prepare verified Skills clients before stack boot",
+            "Await the vendor image prefetch",
+            "Download the saved database dump",
+            "Restore the saved database dump",
+            "Boot the e2e stack",
+            "Run the Skills cohort",
+        ]
+        at = [skills.index(f"      - name: {name}\n") for name in order]
+        self.assertEqual(at, sorted(at))
+        download = self.step(skills, order[2])
+        self.assertIn(
+            f"if: ${{{{ {self.COHORTS} && {self.MINE}.found == true }}}}\n", download
+        )
+        self.assertIn("continue-on-error: true\n", download)
+        # The same artifact, into the same place, as the ordinary legs.
+        self.assertEqual(
+            self.without_if(download), self.without_if(self.step(e2e, order[2]))
+        )
+        restore = self.step(skills, order[3])
+        ordinary = self.step(e2e, order[3])
+        self.assertIn("        id: db-restore\n", restore)
+        self.assertIn(
+            f"if: ${{{{ {self.COHORTS} && {self.MINE}.restore == true }}}}\n", restore
+        )
+        # No shard here: the same run's e2e shards 2 and 3 keep the from-zero
+        # and the control proofs, so every cohort restores.
+        self.assertIn("          ROLE: restore\n", restore)
+        for line in (
+            f"KEY: ${{{{ {self.MINE}.key }}}}\n",
+            "STACK: ${{ matrix.stack }}\n",
+            'RESTORE: "true"\n',
+            "RECORD: ${{ runner.temp }}/e2e-db-record/${{ matrix.stack }}\n",
+            "RESULT: ${{ runner.temp }}/e2e-db-result\n",
+        ):
+            self.assertIn(line, restore)
+            self.assertIn(line, ordinary)
+        # The ordinary legs' shell, which test_a_restore_step_that_stops_is_undone
+        # runs: the same ten-minute limit and the same undo.
+        self.assertEqual(
+            self.run_block(restore).strip(), self.run_block(ordinary).strip()
+        )
+        self.assertIn("timeout 600 bash futureagi/.ci/e2e-db-restore.sh ||", restore)
+        self.assertNotIn("continue-on-error", restore)
+        self.assertNotIn("|| true", restore)
+        self.assertNotRegex(restore + download, r"secrets\.|github\.token|TOKEN")
+        # A restore that could not be undone (exit 5) ends the leg before its
+        # boot: the boot and the cohort run only on success.
+        boot = self.step(skills, order[4])
+        self.assertIn("        if: matrix.cohort != 'native' # ", boot)
+        self.assertNotRegex(boot, r"always\(\)|cancelled\(\)|failure\(\)")
+        self.assertNotIn("\n        if:", self.step(skills, order[5]))
+        # Every read of the plan's answer survives a run without one.
+        reads = re.findall(r"needs\.changes\.outputs\.db\b(?!_).{0,8}", skills)
+        self.assertTrue(reads)
+        for read in reads:
+            self.assertEqual(read, "needs.changes.outputs.db || '{}'")
+        # No leg result is uploaded: the db-reuse count reads the e2e legs'
+        # alone, by name. No dump is compared or saved here either.
+        self.assertNotIn("db-reuse", skills)
+        for step in skills.split("\n      - ")[1:]:
+            if "upload-artifact" in step:
+                self.assertNotIn("e2e-db", step)
+        self.assertNotIn("e2e-db-control.sh", skills)
+        self.assertEqual(skills.count("db_artifact"), 1)
+
+    def test_a_skills_leg_of_a_restoring_run_checks_temporals_attributes(self):
+        e2e, skills = self.job("e2e"), self.job("skills")
+        name = "Check Temporal's eval-task search attributes"
+        check = self.step(skills, name)
+        # After the cohort, whatever its outcome.
+        for earlier in ("Run the Skills cohort", "Upload Skills execution receipt"):
+            self.assertLess(
+                skills.index(f"      - name: {earlier}\n"), skills.index(check), earlier
+            )
+        self.assertIn(
+            "if: ${{ !cancelled() && steps.boot.outcome == 'success' && "
+            "matrix.cohort != 'campaign-executor' && "
+            f"matrix.stack == 'distributed' && {self.MINE}.restore == true }}}}\n",
+            check,
+        )
+        self.assertIn("timeout-minutes: 3\n", check)
+        self.assertIn("RESULT: ${{ runner.temp }}/e2e-db-result\n", check)
+        self.assertNotIn("continue-on-error", check)
+        # The ordinary legs' shell, which the attribute-check tests above run.
+        self.assertEqual(
+            self.run_block(check).strip(),
+            self.run_block(self.step(e2e, name)).strip(),
+        )
+
+    def test_a_dev_push_fails_a_skills_leg_that_fell_back_after_its_cohort(self):
+        e2e, skills = self.job("e2e"), self.job("skills")
+        name = "Fail a dev push whose leg could not restore the saved dump"
+        late = self.step(skills, name)
+        for earlier in (
+            "Run the Skills cohort",
+            "Upload redacted Skills failure screenshots",
+            "Upload Skills execution receipt",
+            "Check Temporal's eval-task search attributes",
+        ):
+            self.assertLess(
+                skills.index(f"      - name: {earlier}\n"), skills.index(late), earlier
+            )
+        # Skipped wherever the restore step was: native, the executor's leg.
+        self.assertIn(
+            f"if: ${{{{ always() && steps.db-restore.outcome == 'success' && {self.DEV_PUSH} }}}}\n",
+            late,
+        )
+        # The ordinary legs' shell, which
+        # test_a_dev_push_fails_a_fallen_back_leg_after_its_suite_and_uploads runs.
+        self.assertEqual(
+            self.run_block(late).strip(), self.run_block(self.step(e2e, name)).strip()
+        )
+
     def test_no_job_gained_a_permission_or_a_dependency(self):
         self.assertIn("    needs: [changes, lock-wheels]\n", self.job("e2e"))
         self.assertNotIn("actions: read", self.job("e2e"))
+        self.assertIn(
+            "    needs: [changes, lock-wheels, skill-packages, application-wheels]\n",
+            self.job("skills"),
+        )
+        self.assertNotIn("actions: read", self.job("skills"))
 
 
 if __name__ == "__main__":
