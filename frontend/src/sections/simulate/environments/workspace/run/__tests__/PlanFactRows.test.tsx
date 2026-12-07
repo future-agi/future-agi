@@ -1,0 +1,70 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen } from "src/utils/test-utils";
+import userEvent from "@testing-library/user-event";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
+import PlanFactRows from "../PlanFactRows";
+
+vi.mock("src/sections/simulate/environments/hooks/useSimulationAccess", () => ({
+  default: vi.fn(),
+}));
+// The Evaluations tab's picker: here only whether it opened, and its close.
+vi.mock("../../evals/AddEvaluationDrawer", () => {
+  function Picker({ onClose }: { onClose?: () => void }) {
+    return (
+      <button type="button" onClick={onClose}>
+        Close picker
+      </button>
+    );
+  }
+  return { default: Picker };
+});
+
+const ENV = { id: "env-1", surface: "chat" };
+const EVALS = [{ name: "conversation_coherence" }];
+type Access = ReturnType<typeof useSimulationAccess>;
+
+describe("PlanFactRows", () => {
+  beforeEach(() => {
+    vi.mocked(useSimulationAccess).mockReturnValue({ canEdit: true } as Access);
+  });
+
+  it("opens the Evaluations tab's picker from the plan and closes back to it", async () => {
+    const user = userEvent.setup();
+    render(<PlanFactRows env={ENV} evaluations={EVALS} />);
+    expect(screen.getByText("conversation_coherence")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Add evaluation" }));
+    await user.click(screen.getByRole("button", { name: "Close picker" }));
+    expect(screen.queryByRole("button", { name: "Close picker" })).toBeNull();
+    expect(screen.getByText("conversation_coherence")).toBeInTheDocument();
+  });
+
+  it("offers no Add to someone who can't edit the environment", () => {
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canEdit: false,
+    } as Access);
+    render(<PlanFactRows env={ENV} evaluations={[]} />);
+    expect(screen.getByText("None added")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add evaluation" })).toBeNull();
+  });
+
+  it("names the agent's workers, not the environment's actors, and opens where they're listed", async () => {
+    const user = userEvent.setup();
+    const onViewWorkers = vi.fn();
+    render(
+      <PlanFactRows
+        env={{
+          ...ENV,
+          testSubject: { name: "Refunds desk" },
+          workers: [
+            { id: "refund", display_name: "Refunds" },
+            { id: "billing", display_name: "Billing" },
+          ],
+        }}
+        onViewWorkers={onViewWorkers}
+      />,
+    );
+    expect(screen.getByText("Refunds desk + 2 workers")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "View workers" }));
+    expect(onViewWorkers).toHaveBeenCalled();
+  });
+});

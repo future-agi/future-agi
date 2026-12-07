@@ -967,6 +967,11 @@ def test_filter_mode_assignment_materialization_observes_shared_deadline(monkeyp
 
     monkeypatch.setattr(queue_models, "QueueItemAssignment", Assignment)
     monkeypatch.setattr(queue_models, "annotation_queue_role_q", lambda *_: object())
+    monkeypatch.setattr(
+        queue_models,
+        "active_queue_annotators",
+        lambda _queue, queryset=None: queryset,
+    )
 
     queue = SimpleNamespace(queue_annotators=Annotators())
     with pytest.raises(ReadDeadlineExceeded, match="shared request wall"):

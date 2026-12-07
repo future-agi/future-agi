@@ -357,12 +357,16 @@ func (h *Handlers) ReloadRouting(cfg *config.Config, registry *providers.Registr
 }
 
 // resolveOrgConfig extracts the org config from the tenant store based on
-// the API key's org_id metadata (set by the auth plugin).
+// the API key's org_id metadata (set by the auth plugin). The org's provider
+// credentials are recorded on rc, so that no log, span, audit event or
+// request log written for the request carries them.
 func (h *Handlers) resolveOrgConfig(rc *models.RequestContext) (string, *tenant.OrgConfig) {
 	if h.tenantStore == nil {
 		return "", nil
 	}
-	return h.tenantStore.ResolveOrgConfig(rc.Metadata)
+	orgID, orgCfg := h.tenantStore.ResolveOrgConfig(rc.Metadata)
+	rc.AddLogSecrets(orgCfg.ProviderSecrets()...)
+	return orgID, orgCfg
 }
 
 // lookupRequestKey returns the API key the request presented, or nil. It does
@@ -1364,7 +1368,9 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	// Copy request fields before rc is released to the pool. Mirror targets are
 	// configured providers, called outside the pipeline, so a key limited to
 	// its org's providers is never mirrored: a managed key's mirrored request
-	// would not pass through the credits plugin.
+	// would not pass through the credits plugin. A mirror target outside the
+	// key's provider or model allow-list or its model access groups is skipped
+	// (mirrorTargetCheck).
 	if m := h.mirror.Load(); m != nil && len(rc.Errors) == 0 && !rc.IsStream && !h.orgProvidersOnly(ctx, rc) {
 		reqCopy := *rc.Request
 
@@ -1388,7 +1394,32 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 				StatusCode: 200,
 			}
 		}
-		m.ExecuteAsync(&reqCopy, rc.Provider, rc.Model, prod)
+		m.ExecuteAsyncChecked(&reqCopy, rc.Provider, rc.Model, prod, h.mirrorTargetCheck(rc))
+	}
+}
+
+// mirrorTargetCheck limits a mirrored request to the providers and models the
+// calling key may use: the provider allow-list the auth plugin records, the
+// key's own model allow-list and the key's model access groups, checked as
+// the request path checks them. A mirror is a call the caller did not route,
+// so the key's provider list applies to it even for a key type whose routed
+// requests skip that list. The lists are read now, while rc is still in use.
+func (h *Handlers) mirrorTargetCheck(rc *models.RequestContext) routing.MirrorTargetCheck {
+	allowedCSV, limited := rc.Metadata["auth_allowed_providers"]
+	allowedProviders := splitCSV(allowedCSV)
+	keyGroups := splitCSV(rc.Metadata["key_access_groups"])
+	checker := h.accessGroupChecker
+	key := h.lookupRequestKey(rc)
+	return func(provider, model string) bool {
+		if limited && !slices.Contains(allowedProviders, provider) {
+			return false
+		}
+		if checker.IsEnabled() && len(keyGroups) > 0 {
+			if _, ok := checker.Check(model, keyGroups); !ok {
+				return false
+			}
+		}
+		return key == nil || key.CanAccessModel(model)
 	}
 }
 
@@ -1575,6 +1606,7 @@ func (h *Handlers) resolveProviderForOrg(ctx context.Context, rc *models.Request
 		var orgCfg *tenant.OrgConfig
 		if h.tenantStore != nil {
 			orgCfg = h.tenantStore.Get(rc.Metadata["org_id"])
+			rc.AddLogSecrets(orgCfg.ProviderSecrets()...)
 		}
 		for _, fbModel := range effectiveFallbacks.GetChain(model) {
 			p, id, upstream, ok := h.resolveFallbackProviderExcluding(ctx, rc.Metadata["org_id"], orgCfg, rc, fbModel, nil)

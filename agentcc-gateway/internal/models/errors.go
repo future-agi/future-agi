@@ -74,9 +74,12 @@ func (e *APIError) Error() string {
 // LoggedError is the text a log, span or audit event records for err. A
 // decision vendor's error text can quote the content being judged back, so a
 // decision call's API error is recorded as its code and status only
-// ("provider_error: Bad Gateway"); any other error as itself. Every sink that
-// records a request's error goes through this.
-func LoggedError(endpointType string, err error) string {
+// ("provider_error: Bad Gateway"); any other error as its text with
+// credentials removed: secrets, the provider credentials the request used,
+// and anything shaped like a provider key (see RedactSecrets). Every sink that
+// records a request's error goes through this, usually as
+// RequestContext.LoggedError.
+func LoggedError(endpointType string, err error, secrets ...string) string {
 	if err == nil {
 		return ""
 	}
@@ -84,17 +87,17 @@ func LoggedError(endpointType string, err error) string {
 	if endpointType == "decision" && errors.As(err, &apiErr) {
 		return apiErr.Code + ": " + http.StatusText(apiErr.Status)
 	}
-	return err.Error()
+	return RedactSecrets(err.Error(), secrets...)
 }
 
 // Common error constructors.
 //
 // Every one goes through newAPIError, so no message reaches a caller, a
 // request log or an operator's log with a credential still in it. See
-// RedactCredentials.
+// RedactForCaller.
 
 func newAPIError(status int, errType, code, message string) *APIError {
-	return &APIError{Status: status, Type: errType, Code: code, Message: RedactCredentials(message)}
+	return &APIError{Status: status, Type: errType, Code: code, Message: RedactForCaller(message)}
 }
 
 func ErrBadRequest(code, message string) *APIError {
@@ -191,7 +194,7 @@ func WriteError(w http.ResponseWriter, err *APIError) {
 	}
 	resp := ErrorResponse{
 		Error: ErrorDetail{
-			Message: RedactCredentials(err.Message),
+			Message: RedactForCaller(err.Message),
 			Type:    err.Type,
 			Code:    err.Code,
 			Param:   err.Param,
@@ -218,6 +221,6 @@ func WriteErrorFromError(w http.ResponseWriter, err error) {
 		return
 	}
 	// Log the real error server-side, return a generic message to the client.
-	slog.Warn("internal error sanitized for client", "error", RedactCredentials(err.Error()))
+	slog.Warn("internal error sanitized for client", "error", RedactSecrets(err.Error()))
 	WriteError(w, ErrInternal("internal server error"))
 }

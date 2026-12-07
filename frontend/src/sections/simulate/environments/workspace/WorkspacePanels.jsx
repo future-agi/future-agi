@@ -1,8 +1,12 @@
 import PropTypes from "prop-types";
-import { Alert, Box, Stack, Tab, Tooltip } from "@mui/material";
+import { useEffect, useId, useState } from "react";
+import { Alert, Box, IconButton, Stack, Tab, Typography } from "@mui/material";
 import { useNavigate } from "react-router-dom";
-import { CustomTabs } from "src/components/tabs/tabs";
+import Iconify from "src/components/iconify";
+import { CustomTabs, SegmentedTabs } from "src/components/tabs/tabs";
+import { resolveContainerImageWorldsEnabled } from "src/config-global";
 import { paths } from "src/routes/paths";
+import { BUILD_PARAM } from "../buildDrawer/buildDraft";
 import { useEnvironmentRuns } from "src/api/simulate-environments/runs";
 import { useEnvironmentFixRuns } from "src/api/simulate-environments/fixRuns";
 import OverviewPanel from "./overview/OverviewPanel";
@@ -17,12 +21,14 @@ import VersionsPanel from "./versions/VersionsPanel";
 import ImprovementsPanel from "./improvements/ImprovementsPanel";
 import WorkspaceTabLabel from "./WorkspaceTabLabel";
 import CompositionPanel from "./composition/CompositionPanel";
+import SideDrawer from "../components/SideDrawer";
 import { BUILD_STATUS } from "../myEnvironments.constants";
 import TabWaiting from "./TabWaiting";
 import {
   TAB_UNAVAILABLE_COPY,
-  TAB_WAITING_COPY,
   WORKSPACE_COPY,
+  WORKSPACE_SUB_TAB_LABEL,
+  WORKSPACE_TAB_GROUPS,
   WORKSPACE_TABS,
 } from "./workspace.constants";
 
@@ -32,10 +38,24 @@ import {
 // passed in, and the only data it reads for itself is the Runs history (the live
 // executions for a completed harness job — envState.runs is empty for those).
 //
-// The rail is the theme's own tabs, with no restyling. Numeric counts are hidden while
-// the builder streams — the parent passes `counts={null}` then. A deep-linked
+// The rail is the theme's own tabs, with no restyling. It lists the view groups
+// (Overview · World · Scenarios · Evaluations · Runs · History); a group with
+// more than one view lists them in a second row. Settings is a gear at the end
+// that opens a drawer over whatever tab is open. The tabs carry no hover hints.
+// Numeric counts are hidden while the builder streams — the parent passes
+// `counts={null}` then. A deep-linked
 // run detail is a full page (the workspace early-returns the Outlet), so the
 // panels never host the run detail themselves.
+function toWorldSlug(value) {
+  const slug = String(value || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, "_")
+    .replace(/^[^a-z]+/, "")
+    .replace(/_+/g, "_")
+    .replace(/_+$/, "");
+  return /^[a-z][a-z0-9_]*$/.test(slug) ? slug : undefined;
+}
+
 export default function WorkspacePanels({
   env,
   // The client store as the workspace holds it — what every panel reads.
@@ -62,6 +82,9 @@ export default function WorkspacePanels({
   graphData,
   onStartRun,
   runDialogOpen = false,
+  runPlan = null,
+  trialsInPlan = false,
+  onRunPlanKeysChange,
   canRun = false,
   runBlockedReason,
   contractChat = null,
@@ -112,7 +135,9 @@ export default function WorkspacePanels({
       (t.id !== "improvements" || showImprovements) &&
       (t.id !== "versions" || showVersions) &&
       (t.id !== "actors" || Boolean(env?.actorsTab)) &&
-      (t.id !== "composition" || Boolean(env?.composition)),
+      (t.id !== "composition" || Boolean(env?.composition)) &&
+      // Settings opens in a drawer from the gear, never as the page body.
+      t.id !== "settings",
   );
 
   // Default landing is the Overview, which is also the first tab in the rail.
@@ -126,6 +151,33 @@ export default function WorkspacePanels({
     if (!tabs.some((t) => t.id === tabId)) return;
     onTabChange(tabId);
   };
+
+  // The rail's groups, each with the views it can show right now.
+  const groups = WORKSPACE_TAB_GROUPS.map((g) => ({
+    ...g,
+    kids: g.children.map((id) => tabs.find((t) => t.id === id)).filter(Boolean),
+  })).filter((g) => g.kids.length);
+  const activeGroup =
+    groups.find((g) => g.kids.some((t) => t.id === current.id)) || null;
+  // Settings is a drawer over the open tab. An old ?tab=settings link opens it
+  // over the Overview, so bookmarks still land on settings.
+  const [settingsOpen, setSettingsOpen] = useState(tab === "settings");
+  const settingsTitleId = useId();
+  useEffect(() => {
+    if (tab === "settings") setSettingsOpen(true);
+  }, [tab]);
+  const closeSettings = () => {
+    setSettingsOpen(false);
+    // Drop the old link's ?tab=settings in place, so neither a refresh nor
+    // Back reopens it.
+    if (tab === "settings") onTabChange("overview", {}, { replace: true });
+  };
+  // The second row shows when a group has more than one view, or when its only
+  // view isn't the one it's named after (Runs holding just Epochs), so the page
+  // always says which view is open.
+  const showViews =
+    activeGroup &&
+    (activeGroup.kids.length > 1 || activeGroup.kids[0].id !== activeGroup.id);
 
   const openRun = (run) => {
     const runTestId = env?.platform?.runTestId;
@@ -155,11 +207,39 @@ export default function WorkspacePanels({
         ? WORKSPACE_COPY.buildLock.stopped
         : null;
 
+  const handleReinspectImage = resolveContainerImageWorldsEnabled()
+    ? (containerImage, currentEnv) => {
+        const rawName =
+          currentEnv?.composition?.environment?.at?.(-1)?.name ||
+          currentEnv?.name ||
+          "";
+        const worldName = toWorldSlug(rawName);
+        navigate(
+          `${paths.dashboard.simulate.environments.root}?${BUILD_PARAM}=container-image`,
+          {
+            state: {
+              initialContainerImage: {
+                ...(worldName ? { worldName } : {}),
+                ...(containerImage?.runtime
+                  ? { runtime: containerImage.runtime }
+                  : {}),
+              },
+            },
+          },
+        );
+      }
+    : undefined;
+
   const renderBody = () => {
     const wait = tabWaits[current.id];
     if (wait)
       return (
-        <TabWaiting tabId={current.id} tabLabel={current.label} wait={wait} />
+        // The same name the second row shows, e.g. Tools & data, not World & tools.
+        <TabWaiting
+          tabId={current.id}
+          tabLabel={WORKSPACE_SUB_TAB_LABEL[current.id] || current.label}
+          wait={wait}
+        />
       );
     switch (current.id) {
       case "world":
@@ -202,6 +282,9 @@ export default function WorkspacePanels({
             onFork={onFork}
             onStartRun={onStartRun}
             runDialogOpen={runDialogOpen}
+            runPlan={runPlan}
+            trialsInPlan={trialsInPlan}
+            onRunPlanKeysChange={onRunPlanKeysChange}
             canRun={canRun}
             runBlockedReason={runBlockedReason}
           />
@@ -239,8 +322,6 @@ export default function WorkspacePanels({
         return <VersionsPanel env={env} />;
       case "composition":
         return <CompositionPanel composition={env.composition} />;
-      case "settings":
-        return <SettingsPanel env={env} locked={locked} backed={backed} />;
       default:
         return (
           // The next-steps checklist's "Add evaluations" step and its CTA
@@ -252,6 +333,7 @@ export default function WorkspacePanels({
             env={env}
             envState={serverEnvState}
             onGo={go}
+            onReinspectImage={handleReinspectImage}
             agentConnected={!!envState?.agent}
             locked={locked}
             counts={overviewCounts}
@@ -264,70 +346,110 @@ export default function WorkspacePanels({
     }
   };
 
+  // One label for a group or a view. While the build writes them, a label is
+  // greyed until its views land (bold while one is being written), and its
+  // count and gap dot wait too.
+  const tabLabel = (label, views, badge, small = false) => {
+    const waits = views.map((t) => tabWaits[t.id]);
+    const allWaiting = waits.every(Boolean);
+    const writing = waits.some((w) => w?.now);
+    const gaps = views.flatMap((t) =>
+      tabWaits[t.id] ? [] : gapsByTab?.[t.id] || [],
+    );
+    return (
+      <Box
+        component="span"
+        sx={
+          allWaiting && writing
+            ? { color: "text.primary", fontWeight: 500 }
+            : allWaiting
+              ? { color: "text.tertiary" }
+              : undefined
+        }
+      >
+        <WorkspaceTabLabel
+          label={label}
+          small={small}
+          count={badge && !allWaiting ? badgeCount(badge) : null}
+          gaps={gaps}
+        />
+      </Box>
+    );
+  };
+
   return (
     <Stack sx={{ height: "100%", minHeight: 0 }}>
-      <Box
+      <Stack
+        direction="row"
+        alignItems="center"
         sx={{
           flexShrink: 0,
           borderBottom: "1px solid",
           borderColor: "divider",
+          pr: 1.5,
         }}
       >
         <CustomTabs
-          sx={{ boxShadow: "none" }}
-          value={current.id}
-          onChange={(_, v) => onTabChange(v)}
+          sx={{ boxShadow: "none", flex: 1, minWidth: 0 }}
+          value={activeGroup?.id ?? false}
+          onChange={(_, v) => {
+            const group = groups.find((g) => g.id === v);
+            if (!group) return;
+            // Open the first view the build has written; while all of them
+            // wait, the first one says what it's waiting for.
+            const ready = group.kids.find((t) => !tabWaits[t.id]);
+            onTabChange((ready || group.kids[0]).id);
+          }}
           variant="scrollable"
           scrollButtons="auto"
           allowScrollButtonsMobile
         >
-          {tabs.map((t) => {
-            const wait = tabWaits[t.id];
-            const tip = wait ? TAB_WAITING_COPY.tabTip(wait) : t.hint;
-            const label = (
-              <Box
-                component="span"
-                sx={
-                  wait?.now
-                    ? { color: "text.primary", fontWeight: 500 }
-                    : wait
-                      ? { color: "text.tertiary" }
-                      : undefined
-                }
-              >
-                <WorkspaceTabLabel
-                  label={t.label}
-                  count={t.badge && !wait ? badgeCount(t.badge) : null}
-                  gaps={wait ? null : gapsByTab?.[t.id]}
-                />
-              </Box>
-            );
-            return (
+          {groups.map((g) => (
+            <Tab
+              key={g.id}
+              value={g.id}
+              label={tabLabel(g.label, g.kids, g.badge)}
+            />
+          ))}
+        </CustomTabs>
+        <IconButton
+          size="small"
+          aria-label="Settings"
+          aria-pressed={settingsOpen}
+          onClick={() => setSettingsOpen(true)}
+          sx={{
+            flexShrink: 0,
+            ml: 1,
+            color: settingsOpen ? "text.primary" : "text.subtitle",
+            bgcolor: settingsOpen ? "action.selected" : "transparent",
+          }}
+        >
+          <Iconify icon="solar:settings-linear" width={16} />
+        </IconButton>
+      </Stack>
+
+      {showViews && (
+        <Box sx={{ flexShrink: 0, px: 2, pt: 1.5 }}>
+          <SegmentedTabs
+            value={current.id}
+            onChange={(_, v) => onTabChange(v)}
+            aria-label={`${activeGroup.label} views`}
+          >
+            {activeGroup.kids.map((t) => (
               <Tab
                 key={t.id}
                 value={t.id}
-                label={
-                  tip ? (
-                    <Tooltip
-                      title={tip}
-                      describeChild
-                      arrow
-                      placement="bottom"
-                      enterDelay={400}
-                      enterNextDelay={200}
-                      slotProps={{ tooltip: { sx: { maxWidth: 320 } } }}
-                    >
-                      <span>{label}</span>
-                    </Tooltip>
-                  ) : (
-                    label
-                  )
-                }
+                label={tabLabel(
+                  WORKSPACE_SUB_TAB_LABEL[t.id] || t.label,
+                  [t],
+                  t.badge,
+                  true,
+                )}
               />
-            );
-          })}
-        </CustomTabs>
-      </Box>
+            ))}
+          </SegmentedTabs>
+        </Box>
+      )}
 
       {unavailable && (
         <Alert
@@ -341,6 +463,32 @@ export default function WorkspacePanels({
       <Box sx={{ flex: 1, minWidth: 0, minHeight: 0, overflow: "auto" }}>
         {renderBody()}
       </Box>
+
+      <SideDrawer open={settingsOpen} onClose={closeSettings} width={600}>
+        <Stack
+          role="dialog"
+          aria-labelledby={settingsTitleId}
+          sx={{ height: "100%", minHeight: 0 }}
+        >
+          <Box
+            component="header"
+            sx={{
+              px: 2,
+              py: 1.5,
+              pr: 5,
+              borderBottom: 1,
+              borderColor: "divider",
+            }}
+          >
+            <Typography id={settingsTitleId} variant="h6">
+              Settings
+            </Typography>
+          </Box>
+          <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
+            <SettingsPanel env={env} locked={locked} backed={backed} />
+          </Box>
+        </Stack>
+      </SideDrawer>
     </Stack>
   );
 }
@@ -399,6 +547,15 @@ WorkspacePanels.propTypes = {
   // Starts a run scoped to the scenario selection × trials — (ids, trials).
   onStartRun: PropTypes.func,
   runDialogOpen: PropTypes.bool,
+  // The open run plan's scenario keys (undefined runs every scenario), kept in step with the scenarios table; null
+  // while it is closed.
+  // The open run plan's pick: only keys, or every scenario but exclude.
+  runPlan: PropTypes.shape({
+    keys: PropTypes.arrayOf(PropTypes.string),
+    exclude: PropTypes.arrayOf(PropTypes.string),
+  }),
+  trialsInPlan: PropTypes.bool,
+  onRunPlanKeysChange: PropTypes.func,
   // Whether the env is runnable; gates the scenarios selection-bar Run.
   canRun: PropTypes.bool,
   // Why Run is unavailable, for the Scenarios selection bar's disabled Run.

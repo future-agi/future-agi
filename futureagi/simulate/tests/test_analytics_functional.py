@@ -2869,7 +2869,8 @@ class TestRunResultsV3Views:
         assert reliability["scenarios"] == 3
         assert reliability["consistent_pass"] == 1
         assert reliability["passed_at_least_once"] == 2
-        assert reliability["repeated"] == 2
+        # Every scenario ran twice; the errored trial still counts as a run.
+        assert reliability["repeated"] == 3
         assert reliability["flaky"] == 1
         by_key = {row["scenario"]: row for row in reliability["rows"]}
         assert by_key["flips"]["verdict"] == "flaky"
@@ -4672,20 +4673,26 @@ def test_row_charts_total_the_rows_they_count(
     from simulate.services import run_dashboard_v3
 
     # The omitted third call has its own CSAT and turns, so averaging it shows.
+    calls = []
     for index, (csat, turns) in enumerate([(9, 2), (None, 5), (3, 11)]):
-        CallExecution.objects.create(
-            test_execution=test_execution,
-            scenario=scenario,
-            status="completed",
-            simulation_call_type="voice",
-            phone_number=f"+940000000{index}",
-            conversation_metrics_data={"turn_count": turns, "csat_score": csat},
+        calls.append(
+            CallExecution.objects.create(
+                test_execution=test_execution,
+                scenario=scenario,
+                status="completed",
+                simulation_call_type="voice",
+                phone_number=f"+940000000{index}",
+                conversation_metrics_data={"turn_count": turns, "csat_score": csat},
+            )
         )
+    omitted_id = calls[2].id
     read_rows = run_dashboard_v3.dashboard_call_rows
     monkeypatch.setattr(
         run_dashboard_v3,
         "dashboard_call_rows",
-        lambda **kwargs: read_rows(**kwargs)[:2],
+        lambda **kwargs: [
+            row for row in read_rows(**kwargs) if row["id"] != omitted_id
+        ],
     )
 
     response = auth_client.get(
@@ -4780,7 +4787,7 @@ def test_cold_analytics_get_runs_a_fixed_number_of_queries(
 ):
     """Pins the cold analytics read's query budget; a new query must update it."""
     cache.clear()
-    with django_assert_num_queries(21):
+    with django_assert_num_queries(20):
         response = auth_client.get(
             f"/simulate/v3/test-executions/{test_execution.id}/analytics/"
         )
