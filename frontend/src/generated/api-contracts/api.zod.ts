@@ -100145,6 +100145,8 @@ export const SimulateApiPersonasDuplicateBody = zod.object({
  */
 export const simulateApiRlV1EvaluationsCreateBodyCheckpointIdMax = 128;
 
+export const simulateApiRlV1EvaluationsCreateBodyPolicyBaseUrlMax = 2048;
+
 export const simulateApiRlV1EvaluationsCreateBodyPolicyModelMax = 200;
 
 export const simulateApiRlV1EvaluationsCreateBodyTrialsDefault = 1;
@@ -100160,7 +100162,10 @@ export const SimulateApiRlV1EvaluationsCreateBody = zod.object({
     .max(simulateApiRlV1EvaluationsCreateBodyCheckpointIdMax),
   mode: zod.enum(["policy_only", "hosted_agent"]),
   policy: zod.object({
-    base_url: zod.string().min(1),
+    base_url: zod
+      .string()
+      .min(1)
+      .max(simulateApiRlV1EvaluationsCreateBodyPolicyBaseUrlMax),
     api_key: zod.string().min(1),
     model: zod
       .string()

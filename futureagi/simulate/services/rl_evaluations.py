@@ -389,6 +389,12 @@ def start_evaluation(
 
             begin(evaluation, target.test_keys, target.unserved)
     if mode == HOSTED_AGENT:
+        if target.lock is None:
+            raise _refuse(
+                "environment_not_found",
+                "A locked environment is required.",
+                404,
+            )
         _launch_hosted(request, evaluation, target.lock)
     return evaluation, True
 
