@@ -1,6 +1,7 @@
 import logging
 from contextlib import contextmanager
 from contextvars import ContextVar
+from functools import wraps
 
 from django.utils.deprecation import MiddlewareMixin
 
@@ -54,6 +55,39 @@ def clear_workspace_context():
     _current_workspace.set(None)
     _current_organization.set(None)
     _current_user.set(None)
+
+
+@contextmanager
+def restored_workspace_context(*, workspace=_UNSET, organization=_UNSET, user=_UNSET):
+    """Temporarily bind the supplied fields, restoring their prior bindings on exit."""
+    tokens = []
+    try:
+        for var, value in (
+            (_current_workspace, workspace),
+            (_current_organization, organization),
+            (_current_user, user),
+        ):
+            if value is not _UNSET:
+                tokens.append(var.set(value))
+        yield
+    finally:
+        for token in reversed(tokens):
+            token.var.reset(token)
+
+
+def restores_workspace_context(func):
+    """Restore the caller's context after a synchronous function sets its own."""
+
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        with restored_workspace_context(
+            workspace=_current_workspace.get(),
+            organization=_current_organization.get(),
+            user=_current_user.get(),
+        ):
+            return func(*args, **kwargs)
+
+    return wrapper
 
 
 @contextmanager
