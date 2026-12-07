@@ -9,6 +9,8 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from django.core.cache import cache
 from django.db import IntegrityError
+from django.urls import resolve
+from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
@@ -685,6 +687,40 @@ class TestSourceListing:
         ]
 
 
+def _without_request_organization(request, user, workspace, url):
+    """Call the view behind ``url`` with a workspace but no request organization,
+    so a fallback to the user's own organization would be visible."""
+    force_authenticate(request, user=user)
+    request.workspace = workspace
+    match = resolve(url)
+    return match.func(request, *match.args, **match.kwargs)
+
+
+@pytest.mark.django_db
+class TestRequestOrganizationRequired:
+    def test_install_without_a_request_organization_is_refused(self, user, workspace):
+        url = "/integrations/github/install/"
+        request = APIRequestFactory().post(url, {}, format="json")
+
+        with patch("integrations.views.github.start_github_install") as start_install:
+            response = _without_request_organization(request, user, workspace, url)
+
+        assert response.status_code == 403
+        start_install.assert_not_called()
+
+    def test_listing_without_a_request_organization_does_not_fall_back(
+        self, user, workspace, github, github_connection
+    ):
+        github.repositories = [_repository(1, "acme/agent")]
+        url = f"/integrations/connections/{github_connection.id}/repositories/"
+        request = APIRequestFactory().get(url)
+
+        response = _without_request_organization(request, user, workspace, url)
+
+        assert response.status_code == 400
+        assert github.calls == []
+
+
 def _webhook(client, event, body, delivery=None):
     raw = json.dumps(body).encode()
     signature = (
@@ -969,13 +1005,13 @@ class TestGatewayCredential:
 
 
 @pytest.mark.django_db(transaction=True)
-@patch("integrations.temporal.activities.sync_integration_connection")
-def test_github_connections_are_never_synced(sync, github_connection):
+@patch("integrations.temporal.activities.dispatch_connection_sync")
+def test_github_connections_are_never_synced(dispatch, github_connection):
     from integrations.temporal.activities import poll_active_integrations
 
     poll_active_integrations()
 
-    sync.delay.assert_not_called()
+    dispatch.assert_not_called()
 
 
 class TestBranchHead:

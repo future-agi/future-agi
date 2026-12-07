@@ -1,11 +1,15 @@
 """Service layer for prompt operations — shared by views and ai_tools."""
 
 import re
-import uuid
 from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
 
 import structlog
 from django.db import transaction
+from django.utils import timezone
+
+from tfc.utils.base_model import workspace_scope_q
 
 logger = structlog.get_logger(__name__)
 
@@ -165,6 +169,8 @@ def create_prompt_template(
     folder_id=None,
     model=None,
     variable_values=None,
+    is_draft=True,
+    commit_message="",
 ):
     """Create a prompt template with an initial version.
 
@@ -174,12 +180,22 @@ def create_prompt_template(
     """
     from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 
-    # Check duplicate name
-    if PromptTemplate.objects.filter(
-        name=name,
-        organization=organization,
-        deleted=False,
-    ).exists():
+    # Check duplicate name within the target workspace scope (including NULL rows
+    # when targeting the default workspace).
+    if workspace is not None:
+        duplicate_exists = PromptTemplate.no_workspace_objects.filter(
+            workspace_scope_q(PromptTemplate, workspace),
+            name=name,
+            organization=organization,
+            deleted=False,
+        ).exists()
+    else:
+        duplicate_exists = PromptTemplate.objects.filter(
+            name=name,
+            organization=organization,
+            deleted=False,
+        ).exists()
+    if duplicate_exists:
         return ServiceError(
             f"A prompt template named '{name}' already exists.", "DUPLICATE_NAME"
         )
@@ -252,13 +268,14 @@ def create_prompt_template(
     template = PromptTemplate.objects.create(**create_kwargs)
     template.collaborators.add(user)
 
-    # Create initial version (v1, draft, default)
+    # Create initial version (v1, default)
     version = PromptVersion.objects.create(
         original_template=template,
         template_version="v1",
         prompt_config_snapshot=prompt_config[0],
         is_default=True,
-        is_draft=True,
+        is_draft=is_draft,
+        commit_message=commit_message or "",
         variable_names=resolved_variable_values,
         placeholders=resolved_variable_values,
     )
@@ -284,6 +301,7 @@ def create_prompt_version(
     set_default=False,
     metadata=None,
     variable_values=None,
+    workspace=None,
 ):
     """Create a new version of a prompt template.
 
@@ -294,11 +312,19 @@ def create_prompt_version(
     from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 
     try:
-        template = PromptTemplate.objects.get(
-            id=template_id,
-            organization=organization,
-            deleted=False,
-        )
+        if workspace is not None:
+            template = PromptTemplate.no_workspace_objects.get(
+                workspace_scope_q(PromptTemplate, workspace),
+                id=template_id,
+                organization=organization,
+                deleted=False,
+            )
+        else:
+            template = PromptTemplate.objects.get(
+                id=template_id,
+                organization=organization,
+                deleted=False,
+            )
     except PromptTemplate.DoesNotExist:
         return ServiceError(f"Prompt template {template_id} not found.", "NOT_FOUND")
 
@@ -338,7 +364,12 @@ def create_prompt_version(
     version = PromptVersion.objects.create(**create_version_kwargs)
 
     if set_default:
-        PromptVersion.objects.filter(
+        version_mgr = (
+            PromptVersion.no_workspace_objects
+            if workspace is not None
+            else PromptVersion.objects
+        )
+        version_mgr.filter(
             original_template=template,
             deleted=False,
         ).exclude(id=version.id).update(is_default=False)
@@ -353,3 +384,52 @@ def create_prompt_version(
         "is_draft": version.is_draft,
         "variable_names": variable_names,
     }
+
+
+def delete_prompt_template(template: Any, now: datetime | None = None) -> datetime:
+    """Soft-delete a prompt template and its live versions with one timestamp."""
+    from model_hub.models.run_prompt import PromptVersion
+
+    deleted_at: datetime = now or timezone.now()
+    with transaction.atomic():
+        template.deleted = True
+        template.deleted_at = deleted_at
+        template.save(update_fields=["deleted", "deleted_at", "updated_at"])
+        PromptVersion.no_workspace_objects.filter(
+            original_template=template,
+            deleted=False,
+        ).update(
+            deleted=True,
+            deleted_at=deleted_at,
+        )
+    return deleted_at
+
+
+def set_default_prompt_version(*, template, version_id=None, version_name=None):
+    """Set an existing live version as default without creating a new version."""
+    from model_hub.models.run_prompt import PromptVersion
+
+    lookup = {"original_template": template, "deleted": False}
+    if version_id is not None:
+        lookup["id"] = version_id
+    elif version_name is not None:
+        lookup["template_version"] = version_name
+    else:
+        raise ValueError("Either version_id or version_name is required.")
+
+    with transaction.atomic():
+        version_obj = PromptVersion.no_workspace_objects.select_for_update().get(
+            **lookup
+        )
+        now = timezone.now()
+        PromptVersion.no_workspace_objects.filter(
+            original_template=template,
+            deleted=False,
+        ).exclude(id=version_obj.id).update(
+            is_default=False,
+            updated_at=now,
+        )
+        version_obj.is_default = True
+        version_obj.updated_at = now
+        version_obj.save(update_fields=["is_default", "updated_at"])
+    return version_obj

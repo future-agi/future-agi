@@ -25,6 +25,7 @@ const {
   lockPreviewKey,
   useVersionDiff,
   useSuiteMembers,
+  getSuiteMembersPage,
   useRunPlan,
   useMoveDefault,
   useDiscardAgentVersion,
@@ -497,6 +498,33 @@ describe("useSuiteMembers", () => {
   });
 });
 
+describe("getSuiteMembersPage", () => {
+  it("resolves a split against the picked environment and agent versions only", async () => {
+    axios.get.mockResolvedValue({ data: { items: [] } });
+    const picks = { agent: "a1", environment: "e1", suite: "s3" };
+    const path =
+      "/simulate/api/harness-environments/env-1/versions/suite/s3/members/page/";
+
+    await getSuiteMembersPage("env-1", "s3", { split: "test", picks });
+    await getSuiteMembersPage("env-1", "s3", { picks });
+
+    expect(axios.get.mock.calls).toEqual([
+      [
+        path,
+        {
+          params: {
+            limit: 50,
+            split: "test",
+            agent_version_id: "a1",
+            environment_version_id: "e1",
+          },
+        },
+      ],
+      [path, { params: { limit: 50 } }],
+    ]);
+  });
+});
+
 describe("useRunPlan", () => {
   const PLAN = {
     versions: {
@@ -548,6 +576,19 @@ describe("useRunPlan", () => {
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/api/harness-environments/env-1/run-plan/",
       { params: { scenario_keys: "k1,k2" } },
+    );
+  });
+
+  it("asks with the trials, so the plan counts the run's calls", async () => {
+    axios.get.mockResolvedValue({ data: PLAN });
+    const { result } = renderHook(
+      () => useRunPlan("env-1", {}, { scenarioKeys: ["k1"], trials: 3 }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(axios.get).toHaveBeenCalledWith(
+      "/simulate/api/harness-environments/env-1/run-plan/",
+      { params: { scenario_keys: "k1", trials: 3 } },
     );
   });
 
@@ -1959,10 +2000,45 @@ describe("validate before save requests", () => {
     expect(drafts.validation).toEqual({
       state: "failed",
       affectedScenarios: ["refund-1"],
+      droppedScenarios: [],
+      keptAsWrittenScenarios: [],
     });
     expect(drafts.candidates).toEqual({
       environmentVersionId: "e9",
       suiteVersionId: "s9",
+    });
+  });
+
+  it("maps dropped and kept-as-written scenario warnings on ready validation", () => {
+    const drafts = toDrafts({
+      environment: null,
+      suite: null,
+      set_aside: [],
+      validation: {
+        state: "ready",
+        dropped_scenarios: ["drop-1"],
+        kept_as_written_scenarios: [
+          {
+            key: "policy-1",
+            warning: "policy_conflict",
+            warning_text: "Kept as written despite policy conflict.",
+          },
+        ],
+      },
+      candidates: { environment_version_id: "e9", suite_version_id: "s9" },
+    });
+
+    expect(drafts.validation).toEqual({
+      state: "ready",
+      affectedScenarios: [],
+      droppedScenarios: ["drop-1"],
+      keptAsWrittenScenarios: [
+        {
+          key: "policy-1",
+          warning: "policy_conflict",
+          warningText: "Kept as written despite policy conflict.",
+        },
+      ],
     });
   });
 });

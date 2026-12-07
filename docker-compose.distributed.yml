@@ -576,10 +576,21 @@ services:
       # force-kills the child mid-call and the leased number stays taken until
       # its TTL. Raise both together for long phone runs (the prod chart: 4200).
       TEMPORAL_GRACEFUL_SHUTDOWN_TIMEOUT: ${SIMULATION_RUNNER_GRACEFUL_SHUTDOWN_TIMEOUT:-300}
-      # Absolute so the SDK child (runs from a mkdtemp cwd) resolves the key.
+      # The worker's own Google credential. The worker reads it for the other
+      # jobs on this queue (platform simulator secrets for hosted sandboxes);
+      # the SDK child never inherits it.
       GOOGLE_APPLICATION_CREDENTIALS: /app/backend/Vertex_AI_Creds.json
       # gemini-3.1 is 404 in regional endpoints; only served on `global`.
       GOOGLE_CLOUD_LOCATION: global
+      # What the SDK child gets as GOOGLE_APPLICATION_CREDENTIALS,
+      # GOOGLE_CLOUD_PROJECT and GOOGLE_CLOUD_LOCATION for a Vertex simulator,
+      # Gemini voices and Google speech. Each falls back to the worker's own
+      # value, as the child had before it stopped inheriting the worker env;
+      # set the HOSTED_SIMULATOR_* names to give the simulator its own account.
+      # Absolute so the child (runs from a mkdtemp cwd) resolves the key.
+      HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS: /app/backend/Hosted_Simulator_Creds.json
+      HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT: ${HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT:-${GOOGLE_CLOUD_PROJECT:-}}
+      HOSTED_SIMULATOR_GOOGLE_CLOUD_LOCATION: ${HOSTED_SIMULATOR_GOOGLE_CLOUD_LOCATION:-global}
       SIMULATOR_LLM_PROVIDER: vertex
       # A flash-lite model returns no completion for the simulator's full persona prompt, so the
       # caller falls silent and the call is discarded on the deadline. Use a full flash.
@@ -592,6 +603,8 @@ services:
     volumes:
       # Runner image lacks the key (only the backend image has it); mount it.
       - ${GOOGLE_APPLICATION_CREDENTIALS:-/dev/null}:/app/backend/Vertex_AI_Creds.json:ro
+      # The SDK child's key: its own file when set, else the worker's.
+      - ${HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS:-${GOOGLE_APPLICATION_CREDENTIALS:-/dev/null}}:/app/backend/Hosted_Simulator_Creds.json:ro
 
   # LLM gateway. Provider creds live in agentcc-gateway/config.yaml (override
   # the shipped example via AGENTCC_CONFIG_PATH).

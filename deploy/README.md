@@ -31,7 +31,7 @@ After the initialization prerequisite below has been independently satisfied:
 `--confirm-initialized` is an operator acknowledgement, not proof of initialization.
 The existing check-only startup jobs still validate the actual schema/mirror state.
 `--non-interactive` preserves an existing file; for a new one it requires explicit
-`FRONTEND_URL`, `VITE_HOST_API`, all image versions listed below and both catalog-password
+`BASE_URL`, `FRONTEND_URL`, `VITE_HOST_API`, all image versions listed below and both catalog-password
 inputs. Missing required input or closed stdin fails instead of looping. Optional
 provider-key prompts disable terminal echo; supplied provider keys are preserved. Supply
 secrets through a protected environment/file, not command-line arguments or logs.
@@ -56,7 +56,7 @@ docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml up -d --no-build --wait --wait-timeout 1200
 ```
 
-If any required value is empty, compose exits with `must be set for production` and names the missing var.
+Set `BASE_URL` to the API's public HTTPS address, for example `BASE_URL=https://api.example.com`. The backend uses it to build sign-in callbacks. An HTTP callback points the browser away from the HTTPS API, and the browser won't send Secure cookies over HTTP. On an existing installation, add `BASE_URL` to `deploy/.env.production` before upgrading; keep the rest of the file. If a required value is unset or empty, `docker compose config` names it and exits before any service starts.
 
 ## Prerequisites
 
@@ -98,13 +98,14 @@ cd <repo root>
 COMPOSE="docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml"
 
-# 1. PostgreSQL schema, system evals and Temporal schedules.
+# 1. PostgreSQL schema, system evals and personas, and Temporal schedules.
 #    Run the image's own entrypoint with SERVICE_TYPE=bootstrap rather than a
 #    hand-written `manage.py migrate`: the bootstrap path is what also seeds
-#    system evals and registers Temporal schedules, and ordinary startup now
-#    deliberately does neither. All three overrides are required; together
-#    they are the explicit operator authorization -- the overlay pins this job to
-#    `migrate --check` with NO_STARTUP_DB_MUTATIONS=true, and both the
+#    system evals and built-in personas and registers Temporal schedules, and
+#    ordinary startup now deliberately does none of these. All three overrides
+#    are required; together they are the explicit operator authorization -- the
+#    overlay pins this job to `migrate --check` with NO_STARTUP_DB_MUTATIONS=true,
+#    and both the
 #    entrypoint and Django's own startup guard refuse a bare `migrate` without
 #    them.
 $COMPOSE run --rm \
@@ -156,12 +157,17 @@ Order matters: PostgreSQL migrations, then native ClickHouse tables, then the
 PeerDB snapshot/CDC pair, then the observed indexes. Step 4 depends on step 3's
 mirrors existing, which is why it waits rather than assuming.
 
-Step 1 prints the commands it runs. It must reach `migrate`, `seed_system_evals`
-and `register_temporal_schedules` and exit 0 with "One-shot database bootstrap
-completed successfully"; an install whose step 1 stopped at `migrate` has no
-system evals and no registered schedules. In between, `seed_ready_environments`
-downloads the ready environments from GitHub and registers them; without egress
-to github.com it logs "seed_ready_environments failed (continuing)" and the
+Step 1 prints the commands it runs. It must reach `migrate`, `seed_system_evals`,
+`seed_system_personas` and `register_temporal_schedules` and exit 0 with "One-shot
+database bootstrap completed successfully"; an install whose step 1 stopped at
+`migrate` has no system evals, no built-in personas and no registered schedules.
+`seed_system_personas` only adds the missing built-in personas: it never deletes
+or overwrites a row, and only reports a built-in persona that differs from its
+template, is not in the template, or is duplicated. A built-in persona that was
+soft-deleted is added again, and the output names the deleted row. It fails the
+step if any of the 18 could not be added or is still missing afterwards. In
+between, `seed_ready_environments` downloads the ready environments from GitHub
+and registers them; without egress to github.com it logs "seed_ready_environments failed (continuing)" and the
 install starts without them.
 
 Then boot normally. From that point the overlay is check-only for the lifetime of
@@ -420,7 +426,7 @@ TLS proxy (Caddy/nginx)
    └── api.example.com → backend   (port 8000)
 ```
 
-Set `FRONTEND_URL=https://app.example.com` and `VITE_HOST_API=https://api.example.com`. Make sure backend's `CORS_ALLOWED_ORIGINS` includes `https://app.example.com`.
+Set `FRONTEND_URL=https://app.example.com` and set both `BASE_URL` and `VITE_HOST_API` to `https://api.example.com`. Make sure backend's `CORS_ALLOWED_ORIGINS` includes `https://app.example.com`.
 
 ### B. Single-origin via reverse proxy route-split
 
@@ -431,7 +437,7 @@ TLS proxy (Caddy/nginx)
      └── /*    → frontend  (port 3000)
 ```
 
-Set `VITE_HOST_API=/api` and let the proxy do the routing. Backend doesn't need CORS for cross-origin since SPA calls same origin. The skill and context install commands use `https://app.example.com/api` (the UI's address plus `/api`); set `VITE_PUBLIC_API_ORIGIN` to override that address (Distributed: pass it to the `frontend` service in a compose override; Helm: `frontend.extraEnv`).
+Set `VITE_HOST_API=/api` for the browser and `BASE_URL=https://app.example.com/api` for the backend. The backend needs the full public address, not just the path. Backend doesn't need CORS for cross-origin since SPA calls same origin. The skill and context install commands use `https://app.example.com/api` (the UI's address plus `/api`); set `VITE_PUBLIC_API_ORIGIN` to override that address (Distributed: pass it to the `frontend` service in a compose override; Helm: `frontend.extraEnv`).
 
 On Kubernetes, use the [Helm chart](helm/futureagi/README.md) instead (`helm install futureagi oci://ghcr.io/future-agi/charts/futureagi --version X.Y.Z`, signed and published with every release): it covers the Gateway API and Ingress, TLS, external datastores, secrets, upgrades and backups.
 
@@ -524,8 +530,9 @@ remove them later, use a dedicated override that replaces the `ports` list
 `AGENTCC_GATEWAY_INTERNAL_URL` set to `https://agentcc-gateway:8443` to the
 `x-gateway-urls` environment, so every service above calls the gateway over
 HTTPS (they all set the HTTP URLs through `x-backend-env`). Mount a CA bundle directory and set
-`SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` to the bundle file for in-cluster
-trust; it replaces the image's trust store, so include the public roots
+`SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE` to the bundle file for in-cluster
+trust (`SSL_CERT_FILE` is required: clients that pin the checked address,
+such as integration host URLs, read only it or `SSL_CERT_DIR`); it replaces the image's trust store, so include the public roots
 (e.g. append the issuing CA to the system bundle) when the backend also
 calls public providers;
 the gateway certificate needs the `agentcc-gateway` DNS name. For an HTTPS-only
@@ -647,6 +654,10 @@ initialization jobs have to run on the **new** images before those images
 start. The jobs take their images from the pins in `deploy/.env.production`,
 so the order is: check out the release, pin it, pull, initialize, start.
 
+If your `deploy/.env.production` predates the required `BASE_URL`, add it first
+(`BASE_URL=https://<api-host>`, the public HTTPS address of the API): Compose
+refuses to start the production overlay without it.
+
 ```bash
 COMPOSE="docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml"
@@ -679,6 +690,8 @@ topics, volumes and obsolete workloads until their explicit retirement is approv
 [automatic-update setup](update/README.md#automatic-updates-standalone) supports
 only the qualified base Standalone layout. Production and Distributed upgrades
 remain operator-run; Helm uses its [own upgrade flow](helm/futureagi/README.md#upgrading).
+For a production install, make sure `deploy/.env.production` sets `BASE_URL` to the
+public HTTPS address of the API before you upgrade; the production overlay requires it.
 
 `./bin/update --production` does the same upgrade with a signed release, in
 two steps around your initialization jobs. `apply --stage` runs your backup
@@ -757,7 +770,7 @@ docker volume rm futureagi_property-catalog-sequencer-data
 - [ ] Check-only initialization prerequisite independently verified; no implicit production migrations or mirror repair
 - [ ] Backend/workers/frontend and collector/consumer/backfill have matching source, registry digest and architecture receipts; `FI_COLLECTOR_VERSION` is explicit (not `local`/`latest`); remaining image versions are pinned
 - [ ] `FRONTEND_URL` matches the public URL behind your reverse proxy, and `APP_URL` is the same URL (invite and password-reset links; unset, they point at `localhost:3000`)
-- [ ] `VITE_HOST_API` matches the public backend URL (or `/api` if route-split at the proxy)
+- [ ] `BASE_URL` is the full public HTTPS address of the API; `VITE_HOST_API` matches it or uses `/api` if the proxy routes by path
 - [ ] Backend CORS allows the frontend origin (split-domain only)
 - [ ] Reverse proxy terminates TLS; frontend container is not exposed publicly on port 3000
 - [ ] `code-executor` is running and reachable from the backend and workers; `CODE_EXECUTOR_LOCAL_FALLBACK` is unset or `false`

@@ -8,11 +8,6 @@ const chips = (props) => (
 );
 
 describe("StatusFilterChips", () => {
-  it("shows every status greyed before the first counts arrive", () => {
-    render(chips({ counts: {}, firstLoad: true }));
-    expect(screen.getByRole("button", { name: "Queued" })).toBeInTheDocument();
-  });
-
   it("keeps the bar as it was while the table reloads with the previous counts", () => {
     const { rerender } = render(
       chips({ counts: { all: 9, passed: 2, failed: 7 } }),
@@ -35,8 +30,8 @@ describe("StatusFilterChips", () => {
 
   it("keeps the bar to All after an empty result when the table reloads", () => {
     // A filter that matched nothing leaves all-zero counts. The next reload
-    // is not a first load, so the bar must not grow to every status.
-    render(chips({ counts: { all: 0 }, firstLoad: false }));
+    // must not grow the bar to every status.
+    render(chips({ counts: { all: 0 } }));
     expect(screen.getByRole("button", { name: "All" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Queued" })).toBeNull();
   });

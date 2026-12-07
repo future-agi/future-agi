@@ -1,6 +1,14 @@
 import PropTypes from "prop-types";
 import { useState } from "react";
-import { Box, Typography, IconButton, Menu, MenuItem } from "@mui/material";
+import {
+  Box,
+  Divider,
+  IconButton,
+  Menu,
+  MenuItem,
+  Stack,
+  Typography,
+} from "@mui/material";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { WORKSPACE_COPY } from "./workspace.constants";
@@ -10,10 +18,11 @@ import ViewerLock from "../components/ViewerLock";
 // The header overflow menu. A regular environment keeps Fork tucked inside the
 // overflow; a template-seeded env surfaces Fork inside the Overview card
 // instead, so the shell hides this menu for those (renders nothing when locked).
-// `onDelete` is supplied only for real backend-backed environments (§2 DELETE);
-// forked/template envs have no backend row to remove, so it is omitted for them.
+// `onOpenBuildLog` opens the environment's build sandbox log (available to
+// viewers too). `onDelete` is supplied only for real backend-backed
+// environments (§2 DELETE); forked/template envs have no backend row to remove.
 // `onFork` is temporarily unused while the Fork action is commented out below.
-export default function ForkMenu({ onDelete }) {
+export default function ForkMenu({ onDelete, onOpenBuildLog, buildLogMeta }) {
   const [anchor, setAnchor] = useState(null);
   const { canEdit } = useSimulationAccess();
   const close = () => setAnchor(null);
@@ -22,15 +31,17 @@ export default function ForkMenu({ onDelete }) {
   //   close();
   //   onFork();
   // };
+  const openBuildLog = () => {
+    close();
+    onOpenBuildLog?.();
+  };
   const del = () => {
     close();
     onDelete?.();
   };
 
-  // With Fork temporarily disabled, Delete is the only item — so a menu with no
-  // onDelete would open empty. Render nothing rather than an empty menu. (When
-  // Fork is re-enabled below, widen this to `!onDelete && !onFork`.)
-  if (!onDelete) return null;
+  // Render nothing rather than an empty menu when neither action is present.
+  if (!onOpenBuildLog && !onDelete) return null;
 
   return (
     <>
@@ -52,6 +63,54 @@ export default function ForkMenu({ onDelete }) {
         transformOrigin={{ vertical: "top", horizontal: "right" }}
         slotProps={{ paper: { sx: { minWidth: 260, mt: 0.5 } } }}
       >
+        {onOpenBuildLog && (
+          <MenuItem
+            onClick={openBuildLog}
+            sx={{ alignItems: "flex-start", gap: 1.25, py: 1 }}
+          >
+            <Iconify
+              icon="solar:document-text-linear"
+              width={16}
+              sx={{ mt: "2px", flexShrink: 0, color: "text.secondary" }}
+            />
+            <Box flex={1} minWidth={0}>
+              <Stack direction="row" alignItems="baseline" spacing={1}>
+                <Typography
+                  sx={{
+                    typography: "s2",
+                    fontWeight: "fontWeightSemiBold",
+                    flex: 1,
+                    minWidth: 0,
+                  }}
+                >
+                  Build log
+                </Typography>
+                {buildLogMeta && (
+                  <Typography
+                    sx={{
+                      typography: "s3",
+                      color: "text.tertiary",
+                      fontVariantNumeric: "tabular-nums",
+                      flexShrink: 0,
+                    }}
+                  >
+                    {buildLogMeta}
+                  </Typography>
+                )}
+              </Stack>
+              <Typography
+                sx={{
+                  typography: "s3",
+                  color: "text.subtitle",
+                  whiteSpace: "normal",
+                }}
+              >
+                What the last build ran
+              </Typography>
+            </Box>
+          </MenuItem>
+        )}
+        {onOpenBuildLog && onDelete && <Divider sx={{ my: 0.5 }} />}
         {/* Fork environment — temporarily commented out.
         <MenuItem onClick={fork} sx={{ alignItems: "flex-start", gap: 1.25, py: 1 }}>
           <Iconify
@@ -91,7 +150,13 @@ export default function ForkMenu({ onDelete }) {
                 >
                   {WORKSPACE_COPY.deleteEnv}
                 </Typography>
-                <Typography sx={{ typography: "s3", color: "text.subtitle", whiteSpace: "normal" }}>
+                <Typography
+                  sx={{
+                    typography: "s3",
+                    color: "text.subtitle",
+                    whiteSpace: "normal",
+                  }}
+                >
                   {WORKSPACE_COPY.deleteEnvHint}
                 </Typography>
               </Box>
@@ -104,6 +169,8 @@ export default function ForkMenu({ onDelete }) {
 }
 
 ForkMenu.propTypes = {
-  onFork: PropTypes.func.isRequired,
+  onFork: PropTypes.func,
   onDelete: PropTypes.func,
+  onOpenBuildLog: PropTypes.func,
+  buildLogMeta: PropTypes.string,
 };

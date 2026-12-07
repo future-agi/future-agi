@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
-import Markdown from "react-markdown";
+import Markdown from "src/utils/safe-markdown";
 import "./StreamingText.css";
 import PropTypes from "prop-types";
 

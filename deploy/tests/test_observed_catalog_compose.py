@@ -142,6 +142,7 @@ class ComposeContractTests(unittest.TestCase):
         }
         production_env.update(
             **PRODUCTION_PINS,
+            BASE_URL="https://api.example.com",
             FRONTEND_URL="http://localhost:3100", VITE_HOST_API="http://localhost:8100",
         )
         for overlays in (
@@ -486,6 +487,53 @@ class ComposeContractTests(unittest.TestCase):
         base = compose()["services"]["temporal"]["environment"]
         self.assertTrue(settings.keys().isdisjoint(base))
 
+    def test_hosted_simulator_google_credentials_fall_back_to_worker_values(self):
+        # Synthetic host paths only; 'config' never reads the files.
+        key_target = "/app/backend/Hosted_Simulator_Creds.json"
+        worker_target = "/app/backend/Vertex_AI_Creds.json"
+        worker_key = "/compose-contract/google/worker.json"
+        simulator_key = "/compose-contract/google/simulator.json"
+        worker = {
+            "GOOGLE_APPLICATION_CREDENTIALS": worker_key,
+            "GOOGLE_CLOUD_PROJECT": "compose-contract-worker-project",
+        }
+        explicit = {
+            "HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS": simulator_key,
+            "HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT": "compose-contract-simulator-project",
+            "HOSTED_SIMULATOR_GOOGLE_CLOUD_LOCATION": "europe-west4",
+        }
+        # (case, overrides, simulator mount source, project, location, worker mount source)
+        for name, overrides, source, project, location, worker_source in (
+            ("fallback", worker, worker_key,
+             "compose-contract-worker-project", "global", worker_key),
+            # Worker values are set too, so 'explicit wins' cannot pass by fallback.
+            ("explicit", {**worker, **explicit}, simulator_key,
+             "compose-contract-simulator-project", "europe-west4", worker_key),
+            ("unset", {}, "/dev/null", "", "global", "/dev/null"),
+        ):
+            with self.subTest(case=name):
+                runner = compose(COMPOSE_PROFILES="workers", **overrides)["services"][
+                    "worker-simulation-runner"
+                ]
+                env = runner["environment"]
+                # The child always gets the in-container path, never the host path.
+                self.assertEqual(
+                    env["HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS"], key_target
+                )
+                self.assertEqual(env["HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT"], project)
+                self.assertEqual(
+                    env["HOSTED_SIMULATOR_GOOGLE_CLOUD_LOCATION"], location
+                )
+                mounts = {mount["target"]: mount for mount in runner["volumes"]}
+                for target, expected in (
+                    (key_target, source),
+                    (worker_target, worker_source),
+                ):
+                    mount = mounts[target]
+                    self.assertEqual(mount["type"], "bind")
+                    self.assertEqual(mount["source"], expected)
+                    self.assertTrue(mount["read_only"])
+
 
 class ProductionCatalogContractTests(unittest.TestCase):
     def setUp(self):
@@ -503,11 +551,34 @@ class ProductionCatalogContractTests(unittest.TestCase):
         self.env.update(
             **PRODUCTION_PINS,
             FRONTEND_URL="https://app.example.com",
-            VITE_HOST_API="https://api.example.com",
+            BASE_URL="https://app.example.com/api",
+            VITE_HOST_API="/api",
             PROPERTY_CATALOG_API_PASSWORD="reader '\"\\$${not_an_env}\n\t ü",
             PROPERTY_CATALOG_CONSUMER_PASSWORD="writer '\"\\$${not_an_env}\n\t ø",
             COMPOSE_PROFILES="full",
         )
+
+    def test_production_requires_public_api_url(self):
+        env = self.env.copy()
+        url = env.pop("BASE_URL")
+        overlay = "deploy/docker-compose.production.yml"
+        for missing in ({}, {"BASE_URL": ""}):
+            with self.subTest(missing=missing), self.assertRaisesRegex(AssertionError, "BASE_URL"):
+                compose(overlay, **env, **missing)
+
+        services = compose(overlay, BASE_URL=url, **env)["services"]
+        workers = [name for name in services if name.startswith("worker")]
+        bootstrap_jobs = [
+            "postgres-schema-bootstrap",
+            "clickhouse-native-bootstrap",
+            "clickhouse-cdc-bootstrap",
+            "metrics-schema-bootstrap",
+            "peerdb-init",
+            "peerdb-temporal-init",
+        ]
+        apps = ["backend", "serving", "agentcc-gateway"]
+        for name in [*apps, *workers, *bootstrap_jobs]:
+            self.assertEqual(services[name]["environment"].get("BASE_URL"), url, name)
 
     def test_all_production_application_images_require_explicit_pins(self):
         for key in PRODUCTION_PINS:
@@ -518,6 +589,21 @@ class ProductionCatalogContractTests(unittest.TestCase):
                         env[key] = ""
                     with self.assertRaisesRegex(AssertionError, key):
                         compose("deploy/docker-compose.production.yml", **env)
+
+    def test_all_production_workers_use_production_settings_and_pinned_images(self):
+        env = dict(self.env, COMPOSE_PROFILES="*")
+        services = compose("deploy/docker-compose.production.yml", **env)["services"]
+        self.assertIn("worker-sql-workbench", services)
+        for name, service in services.items():
+            if name.startswith("worker"):
+                with self.subTest(service=name):
+                    self.assertEqual(service["environment"]["ENV_TYPE"], "production")
+                    self.assertEqual(service["restart"], "always")
+                    self.assertTrue(service["image"].endswith(":contract-test"), service["image"])
+                    repository = service["image"].rpartition(":")[0]
+                    self.assertIn(repository, ("futureagi/future-agi", "futureagi/future-agi-simulation-runner"),
+                                  service["image"])
+                    self.assertNotIn("build", service)
 
     def test_production_pins_cover_bootstrap_and_specialized_workers(self):
         services = compose("deploy/docker-compose.production.yml", **self.env)["services"]

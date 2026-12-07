@@ -33,6 +33,10 @@ type Config struct {
 	UsageEvents *bool `yaml:"usage_events"`
 	// UsageEventsMaxLen caps that stream (USAGE_EVENTS_MAX_LEN); 0 → default.
 	UsageEventsMaxLen int64 `yaml:"usage_events_max_len"`
+	// MaxProjectVersionKeys caps the distinct project versions one request
+	// resolves (FI_MAX_PROJECT_VERSION_KEYS); the rest stay unversioned.
+	// 0 or below → MaxProjectVersionKeysPerRequest.
+	MaxProjectVersionKeys int `yaml:"max_project_version_keys"`
 }
 
 // UsageEventsOn reports whether the collector writes usage events: unless

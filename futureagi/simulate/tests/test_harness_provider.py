@@ -1687,7 +1687,7 @@ def test_daytona_preflight_lists_six_checks_in_order(settings):
     assert by_id["credentials_valid"]["status"] == "skipped"
 
 
-def _preflight_with_api_keys(secret_refs, api_keys, source=None):
+def _preflight_with_api_keys(secret_refs, api_keys, source=None, optional_api_keys=()):
     payload = _v1_payload()
     payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": secret_refs}
     if source is not None:
@@ -1699,7 +1699,7 @@ def _preflight_with_api_keys(secret_refs, api_keys, source=None):
     )
     with patch(
         "simulate.services.harness_provider._preflight_source_connectors",
-        return_value=([], [], 4, api_keys),
+        return_value=([], [], 4, api_keys, list(optional_api_keys)),
     ):
         response = HostedHarnessProvider().preflight(request)
     return response, {item["id"]: item for item in response.data["checks"]}
@@ -1723,6 +1723,30 @@ def test_preflight_fails_on_an_api_key_the_code_reads_but_was_not_given(settings
         "ANTHROPIC_API_KEY": "missing",
     }
     assert all(item["required"] for item in requirements.values())
+
+
+def test_a_key_read_only_through_getenv_is_listed_as_optional(settings):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+
+    response, by_id = _preflight_with_api_keys(
+        {}, [], optional_api_keys=["OPENAI_API_KEY", "WEATHER_API_KEY"]
+    )
+
+    assert by_id["credentials_present"]["status"] == "passed"
+    requirements = [
+        item
+        for item in response.data["credentials"]["requirements"]
+        if item["purpose"] == "API key the agent's code reads"
+    ]
+    assert requirements == [
+        {
+            "environment_name": "OPENAI_API_KEY",
+            "purpose": "API key the agent's code reads",
+            "required": False,
+            "status": "optional",
+        }
+    ]
 
 
 def test_preflight_passes_once_every_api_key_is_given(settings):
@@ -2323,3 +2347,39 @@ def test_selected_run_rejects_duration_over_e2b_lifetime(user, workspace):
     assert refused.value.code == "run_too_large"
     assert refused.value.status_code == 400
     assert "20 executions" in refused.value.message
+
+
+def test_sandbox_preflight_answers_every_declared_field():
+    from simulate.serializers.harness_job import HarnessPreflightResponseSerializer
+    from simulate.services.harness_provider import _sandbox_preflight_body
+
+    body = _sandbox_preflight_body(
+        {
+            "source": {"kind": "github"},
+            "agent": {"connector": "auto"},
+            "runtime": {"parallelism": 1},
+        },
+        {
+            "ready_to_submit": True,
+            "credentials": {
+                "requirements": [
+                    {
+                        "environment_name": "GOOGLE_APPLICATION_CREDENTIALS",
+                        "kind": "file",
+                        "required": True,
+                        "status": "configured",
+                    }
+                ]
+            },
+            "packaging": {},
+        },
+    )
+
+    declared = {
+        name
+        for name, field in HarnessPreflightResponseSerializer().fields.items()
+        if field.required
+    }
+    assert declared <= set(body)
+    assert body["rejected"] == []
+    assert body["credential_files"] == ["GOOGLE_APPLICATION_CREDENTIALS"]

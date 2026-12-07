@@ -129,11 +129,14 @@ func (e *Engine) Process(ctx context.Context, rc *models.RequestContext, provide
 		providerElapsed := time.Since(start)
 		rc.RecordTiming("provider", providerElapsed)
 		rc.AddError(err)
+		// A decision vendor's error text can quote the content being judged,
+		// and any upstream's can quote the request's provider key;
+		// rc.LoggedError leaves both out.
 		slog.Warn("provider call failed",
 			"request_id", rc.RequestID,
 			"provider", rc.Provider,
 			"model", rc.Model,
-			"error", loggedError(rc, err),
+			"error", rc.LoggedError(err),
 			"elapsed", providerElapsed,
 		)
 		e.RunPostPlugins(ctx, rc)
@@ -174,16 +177,6 @@ func (e *Engine) CheckAccess(ctx context.Context, rc *models.RequestContext) *mo
 		}
 	}
 	return nil
-}
-
-// loggedError is what the failure log records. A decision vendor's error
-// text can quote the content being judged, so decision calls log only the
-// error code and status, as the request log and span do.
-func loggedError(rc *models.RequestContext, err error) any {
-	if rc.EndpointType == "decision" {
-		return models.LoggedError(rc.EndpointType, err)
-	}
-	return err
 }
 
 // RunPostPlugins runs post-processing plugins with optimized execution:

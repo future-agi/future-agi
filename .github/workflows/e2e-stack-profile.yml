@@ -776,7 +776,13 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/once-per-stack"
           [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
-          [[ $SDK_SHA =~ ^[0-9a-f]{40}$ && $(git -C futureagi-sdk rev-parse HEAD) == "$SDK_SHA" ]]
+          # A failure earlier on this shard, such as the catalog check, skips the
+          # stack boot, so the SDK ref and both suites are skipped and there is
+          # no SDK ref to pin. The record still says so, and the report job
+          # refuses any outcome that is not success.
+          if [[ -n $SDK_SHA || $SDK_PYTHON != skipped || $SDK_TYPESCRIPT != skipped ]]; then
+            [[ $SDK_SHA =~ ^[0-9a-f]{40}$ && $(git -C futureagi-sdk rev-parse HEAD) == "$SDK_SHA" ]]
+          fi
           jq -n --arg catalog "$CATALOG" --arg python "$SDK_PYTHON" --arg typescript "$SDK_TYPESCRIPT" \
             --arg run "$GITHUB_RUN_ID" --arg sha "$GITHUB_SHA" --arg sdk "$SDK_SHA" --arg stack "$E2E_STACK" \
             --arg date "$E2E_QUARANTINE_TODAY" --argjson attempt "$GITHUB_RUN_ATTEMPT" --argjson total "$TOTAL" \

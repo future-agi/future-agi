@@ -3,6 +3,7 @@ import { Route, Routes } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   fireEvent,
   renderWithRouter,
   screen,
@@ -16,6 +17,7 @@ const mockGitHubConnection = vi.fn();
 const mockRepositories = vi.fn();
 const mockBranches = vi.fn();
 const mockStartScan = vi.fn();
+const mockStartInstall = vi.fn();
 
 vi.mock("react-router-dom", async () => {
   const actual = await vi.importActual("react-router-dom");
@@ -23,6 +25,8 @@ vi.mock("react-router-dom", async () => {
 });
 
 vi.mock("src/api/integrations", () => ({
+  integrationKeys: { all: ["integrations"] },
+  useStartGitHubInstall: () => ({ mutate: mockStartInstall }),
   useGitHubConnection: (...args) => mockGitHubConnection(...args),
   useSourceRepositories: (...args) => mockRepositories(...args),
   useSourceBranches: (...args) => mockBranches(...args),
@@ -94,6 +98,7 @@ describe("ConnectAgentPage", () => {
     auth.role = "Member";
     mockNavigate.mockReset();
     mockStartScan.mockReset();
+    mockStartInstall.mockReset();
     mockGitHubConnection.mockReturnValue({
       data: null,
       isLoading: false,
@@ -155,14 +160,15 @@ describe("ConnectAgentPage", () => {
     );
 
     expect(
-      await screen.findByRole("button", { name: "Next" }),
+      await screen.findByRole("button", { name: "Continue" }),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Find agents" })).toBeNull();
     await waitFor(() =>
       expect(
         document.querySelectorAll('input[type="file"][webkitdirectory]'),
-      ).toHaveLength(0),
+      ).toHaveLength(1),
     );
+    expect(mockStartScan).toHaveBeenCalledTimes(1);
   });
 
   it("connects Vapi and Retell AI as hosted platforms, nothing coming soon", () => {
@@ -236,21 +242,35 @@ describe("ConnectAgentPage", () => {
     expect(screen.getByText(/No way to connect matches/)).toBeInTheDocument();
   });
 
-  it("asks to install the GitHub App and comes back here afterwards", () => {
+  it("installs the GitHub App in its own window and stays on this page", () => {
+    const popup = { location: {}, closed: false, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockReturnValue(popup);
+    renderPage();
+    fireEvent.click(row("GitHub"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Install GitHub App" }));
+    act(() =>
+      mockStartInstall.mock.lastCall[1].onSuccess({
+        data: { result: { install_url: "https://github.com/apps/x/new" } },
+      }),
+    );
+
+    expect(popup.location.href).toBe("https://github.com/apps/x/new");
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(screen.getByText(/Finish in the GitHub window/)).toBeInTheDocument();
+    open.mockRestore();
+  });
+
+  it("says so when the browser blocks the GitHub window", () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
     renderPage();
     fireEvent.click(row("GitHub"));
 
     fireEvent.click(screen.getByRole("button", { name: "Install GitHub App" }));
 
-    const target = new URL(
-      mockNavigate.mock.calls[0][0],
-      "https://app.example.com",
-    );
-    expect(target.pathname).toBe("/dashboard/settings/integrations");
-    expect(target.searchParams.get("platform")).toBe("github");
-    expect(target.searchParams.get("return_to")).toBe(
-      "/dashboard/agents/connect?source=github",
-    );
+    expect(screen.getByText(/blocked the GitHub window/)).toBeInTheDocument();
+    expect(mockStartInstall).not.toHaveBeenCalled();
+    open.mockRestore();
   });
 
   it("won't let a viewer install the GitHub App", async () => {
@@ -311,7 +331,7 @@ describe("ConnectAgentPage", () => {
 
     expect(mockBranches).toHaveBeenLastCalledWith("connection-1", 7);
     expect(screen.getByText("trunk")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Find agents" }));
+    expect(screen.queryByRole("button", { name: "Find agents" })).toBeNull();
 
     expect(mockStartScan).toHaveBeenCalledWith(
       {

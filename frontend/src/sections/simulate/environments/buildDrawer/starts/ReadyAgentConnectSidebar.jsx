@@ -57,8 +57,8 @@ export default function ReadyAgentConnectSidebar({
       { replace: true },
     );
   };
-  const connected = (id) => {
-    onConnected(id);
+  const connected = (saved) => {
+    onConnected(typeof saved === "string" ? saved : saved.id);
     changeSource(null);
   };
   const draftKey = `ready.connect.${worldId}.${source}`;

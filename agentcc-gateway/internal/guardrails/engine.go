@@ -8,6 +8,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/policy"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // resolvedRule is a guardrail bound to its config-driven parameters.
@@ -295,10 +296,20 @@ func (e *Engine) runAsync(rule resolvedRule, input *CheckInput) {
 	}()
 }
 
+// loggedGuardrailError is the text a log line records for a guardrail's
+// error. A guardrail backed by a remote service can return that service's
+// error text, which can quote a credential back; it is removed.
+func loggedGuardrailError(err error) string {
+	if err == nil {
+		return ""
+	}
+	return models.RedactSecrets(err.Error())
+}
+
 func (e *Engine) handleError(rule resolvedRule, err error) *CheckResult {
 	slog.Error("guardrail error",
 		"guardrail", rule.guardrail.Name(),
-		"error", err,
+		"error", loggedGuardrailError(err),
 		"fail_open", e.failOpen,
 	)
 	return &CheckResult{

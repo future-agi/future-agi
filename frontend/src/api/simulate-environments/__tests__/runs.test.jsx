@@ -263,6 +263,28 @@ describe("executionToRun", () => {
     expect(state("Cancelled")).toBe("cancelled");
   });
 
+  it("maps an all-errored completed run with zero connected calls to error, matching runDetail", () => {
+    const erroredRun = executionToRun({
+      id: "ex-err",
+      status: "Completed",
+      outcome_passed: 0,
+      outcome_failed: 0,
+      outcome_errored: 2,
+      connected_calls: 0,
+    });
+    expect(erroredRun.runState).toBe("error");
+
+    const connectedErroredRun = executionToRun({
+      id: "ex-err-connected",
+      status: "Completed",
+      outcome_passed: 0,
+      outcome_failed: 0,
+      outcome_errored: 2,
+      connected_calls: 2,
+    });
+    expect(connectedErroredRun.runState).toBe("finished");
+  });
+
   it("marks only a pending or running run as stoppable", () => {
     const stoppable = (status) =>
       executionToRun({ id: "x", status, total_chats: 1 }).stoppable;
@@ -325,6 +347,28 @@ describe("executionToRun", () => {
     });
   });
 
+  it("reads the scenario counts from the flat scenarios_* fields, with the scored ones", () => {
+    const run = executionToRun({
+      id: "ex-scenarios",
+      scenarios_passed: 2,
+      scenarios_flaky: 1,
+      scenarios_failed: 1,
+      scenarios_running: 2,
+      scenarios_not_scored: 3,
+      scenario_pass_rate: 50,
+    });
+    expect(run.scenarioPassRate).toBe(50);
+    expect(run.scenarioCounts).toEqual({
+      passed: 2,
+      flaky: 1,
+      failed: 1,
+      running: 2,
+      not_scored: 3,
+      scored: 4,
+    });
+    expect(executionToRun({ id: "ex-old" }).scenarioCounts).toBeNull();
+  });
+
   it("uses scenario verdicts rather than successful transport calls", () => {
     const run = executionToRun({
       id: "ex-outcomes",
@@ -343,6 +387,27 @@ describe("executionToRun", () => {
       failed: 2,
       skipped: 1,
     });
+  });
+
+  it("carries unfinished call summaries and maps absent fields to null", () => {
+    const unfinished = {
+      count: 2,
+      total: 5,
+      reasons: [
+        { reason: "stopped", count: 1 },
+        { reason: "platform_error", count: 1 },
+      ],
+      resumable: true,
+    };
+    const flagged = executionToRun({
+      id: "ex-unfinished",
+      status: "Cancelled",
+      unfinished,
+    });
+    expect(flagged.unfinished).toEqual(unfinished);
+
+    const absent = executionToRun({ id: "ex-clean", status: "Completed" });
+    expect(absent.unfinished).toBeNull();
   });
 });
 

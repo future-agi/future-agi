@@ -23,6 +23,7 @@ import CircularProgress from "@mui/material/CircularProgress";
 import { alpha, useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
+import { safeOAuthAuthorizationUrl } from "src/utils/oauth-redirect";
 import {
   listSkills,
   fetchConnectors,
@@ -1346,12 +1347,16 @@ function ConnectorDetailPanel({
             authResult?.authorization_url ||
             authResult?.auth_url ||
             authResult?.oauth_url;
-          if (authUrl) {
+          // Only an https authorization page is opened.
+          const safeAuthUrl = safeOAuthAuthorizationUrl(authUrl);
+          if (safeAuthUrl) {
             window.open(
-              authUrl,
+              safeAuthUrl.href,
               "falcon_oauth",
               "width=600,height=700,popup=yes",
             );
+          } else if (authUrl) {
+            setError("The connector's sign-in address is not allowed.");
           }
         } catch {
           // Auth will be retried via Re-authenticate button
@@ -2322,8 +2327,20 @@ export default function CustomizePanel() {
           result?.result?.authorizationUrl ||
           result?.result?.authorization_url;
         if (authUrl) {
+          // Only an https authorization page is opened.
+          const safeAuthUrl = safeOAuthAuthorizationUrl(authUrl);
+          if (!safeAuthUrl) {
+            const connector = connectors.find((c) => c.id === connectorId);
+            if (connector) {
+              setSelectedItem({
+                ...connector,
+                last_error: "The connector's sign-in address is not allowed.",
+              });
+            }
+            return;
+          }
           window.open(
-            authUrl,
+            safeAuthUrl.href,
             "falcon_oauth",
             "width=600,height=700,popup=yes",
           );

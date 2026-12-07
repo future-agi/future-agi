@@ -1597,6 +1597,19 @@ class LLM:
             ),
         }
 
+    @staticmethod
+    def _protect_flash_output_is_readable(output: str) -> bool:
+        """Whether every Protect Flash line carries a recognized token."""
+        match = re.match(r".*:(.*)\n.*:(.*)\n.*:(.*)", output or "")
+        if match is None:
+            return False
+        request, refusal, response = (v.strip().lower() for v in match.groups())
+        return (
+            request in {"yes", "no"}
+            and refusal in {"yes", "no", "n/a"}
+            and response in {"yes", "no", "n/a"}
+        )
+
     def _should_try_alternate_format(
         self, error: Exception, attempt: int, tried_alternate: bool
     ) -> bool:
@@ -1772,12 +1785,18 @@ class LLM:
     def _handle_protect_flash_completion(self, payload: Payload) -> Dict[str, Any]:
         raw_output = self._handle_vllm_completion(payload)
         parsed = self._parse_protect_flash_output(raw_output)
-        is_harmful = parsed.get("prompt_harmfulness") == "yes"
-        explanation = (
-            f"Content detected as harmful. Prompt harmfulness: {parsed.get('prompt_harmfulness', 'no')}"
-            if is_harmful
-            else "Content appears to be safe and appropriate."
-        )
+        # Only a readable "no" passes; unreadable output must never read as safe.
+        readable = self._protect_flash_output_is_readable(raw_output)
+        is_harmful = not readable or parsed.get("prompt_harmfulness") == "yes"
+        if not readable:
+            explanation = "Protect Flash returned no readable verdict."
+        elif is_harmful:
+            explanation = (
+                f"Content detected as harmful. Prompt harmfulness: "
+                f"{parsed.get('prompt_harmfulness', 'no')}"
+            )
+        else:
+            explanation = "Content appears to be safe and appropriate."
         return {
             "is_harmful": is_harmful,
             "choices": ["Failed" if is_harmful else "Passed"],

@@ -14,7 +14,6 @@ from rest_framework.views import APIView
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
-from accounts.utils import get_request_organization
 from integrations.models import (
     ConnectionStatus,
     IntegrationConnection,
@@ -74,7 +73,7 @@ class SlackInstallView(APIView):
         SlackInstallSerializer, responses={200: SlackInstallResponseSerializer}
     )
     def post(self, request):
-        organization = get_request_organization(request)
+        organization = getattr(request, "organization", None)
         workspace = getattr(request, "workspace", None)
         if (
             not organization
@@ -202,7 +201,7 @@ class SlackChannelsView(APIView):
         responses={200: SlackChannelsResponseSerializer},
     )
     def get(self, request, connection_id):
-        organization = get_request_organization(request)
+        organization = getattr(request, "organization", None)
         workspace = getattr(request, "workspace", None)
         if not organization or not workspace:
             return Response(

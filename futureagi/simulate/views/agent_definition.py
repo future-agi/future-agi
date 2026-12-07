@@ -1,14 +1,15 @@
 import json
 import re
 from datetime import datetime
-from typing import cast
+from typing import Any, cast
 
 import requests
 import structlog
 from django.db import models, transaction
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
-from rest_framework import status
+from pydantic import ValidationError as PydanticValidationError
+from rest_framework import serializers, status
 from rest_framework.decorators import action
 from rest_framework.exceptions import APIException, NotFound
 from rest_framework.permissions import IsAuthenticated
@@ -27,6 +28,9 @@ from simulate.serializers.requests.agent_definition import (
     AgentDefinitionFilterSerializer,
     AgentRunsQuerySerializer,
     FetchAssistantRequestSerializer,
+    configured_connector,
+    connect_prompt,
+    validate_agent_edit_changes,
 )
 from simulate.serializers.response.agent_definition import (
     AgentDefinitionBulkDeleteResponseSerializer,
@@ -55,7 +59,9 @@ from simulate.services.agent_definition import (
     resolve_stored_api_key,
     sync_provider_credentials,
 )
+from simulate.services.agent_epoch_constraints import set_epoch_constraints
 from simulate.services.agent_overview import (
+    agent_must_pass_summary,
     annotate_agent_rows,
     environment_refs,
     filter_agent_rows,
@@ -67,11 +73,13 @@ from simulate.services.agent_overview import (
 from simulate.services.agent_versions import (
     connected_payload,
     document_prompt,
+    manual_version,
     store_provider_document,
 )
 from simulate.services.configured_agent import ensure_configured_document
 from simulate.services.harness_agent_changes import poll_interval_seconds
 from simulate.services.harness_agent_versions import (
+    configured_prompt,
     connected_agent,
     create_agent_version,
     environment_owned,
@@ -157,22 +165,12 @@ def _text(value) -> str:
 
 def _connected_kind(validated) -> str | None:
     provider = _text(validated.get("provider"))
+    voice = validated.get("agent_type") == AgentDefinition.AgentTypeChoices.VOICE
     if reads_at_connect(
         provider, _text(validated.get("assistant_id")), _text(validated.get("api_key"))
     ):
-        return provider
-    if validated.get("agent_type") != AgentDefinition.AgentTypeChoices.VOICE:
-        return None
-    if provider in ("livekit", "livekit_bridge"):
-        return "livekit"
-    if (
-        provider in ("phone", ProviderChoices.OTHERS)
-        and _text(validated.get("contact_number"))
-        and not _text(validated.get("assistant_id"))
-        and not _text(validated.get("websocket_url"))
-    ):
-        return "phone"
-    return None
+        return "retell_chat" if provider == "retell" and not voice else provider
+    return configured_connector(validated)
 
 
 def _provider_key(validated):
@@ -192,14 +190,70 @@ def _provider_key(validated):
     )
 
 
-def _already_connected(agent) -> Response:
+def _already_connected(agent, message="This agent is already connected") -> Response:
     return Response(
         {
-            "message": "This agent is already connected",
+            "message": message,
             "agent": AgentDefinitionResponseSerializer(agent).data,
             "exists": True,
         },
         status=status.HTTP_200_OK,
+    )
+
+
+def _stored_prompt(agent) -> str:
+    versions = [
+        v for v in (agent.active_version, agent.latest_version) if v is not None
+    ]
+    runtimes = {
+        row.agent_version_id: row
+        for row in HarnessAgentVersionRuntime.no_workspace_objects.defer(
+            "credential_blob", "diff"
+        ).filter(agent_version_id__in=[v.id for v in versions])
+    }
+    saw_configured_runtime = False
+    for version in versions:
+        runtime = runtimes.get(version.id)
+        if runtime is None:
+            continue
+        if runtime.source_kind in (
+            HarnessAgentVersionRuntime.SourceKind.LIVEKIT,
+            HarnessAgentVersionRuntime.SourceKind.PHONE,
+        ):
+            saw_configured_runtime = True
+            target_prompt = configured_prompt({"agent": runtime.agent_payload or {}})
+            if target_prompt:
+                return target_prompt
+    if saw_configured_runtime:
+        return ""
+    prompts = [agent.description, *(getattr(v, "description", "") for v in versions)]
+    return next((_text(p) for p in prompts if _text(p)), "")
+
+
+def _reconnected(agent, validated, user) -> Response:
+    prompt = _text(connect_prompt(validated))
+    if not prompt or configured_connector(validated) is None:
+        return _already_connected(agent)
+    stored = _stored_prompt(agent)
+    if stored == prompt:
+        return _already_connected(agent)
+    if stored:
+        return _already_connected(
+            agent,
+            "This agent is already connected; its system prompt was left unchanged",
+        )
+    try:
+        version = manual_version(agent, prompt=prompt, user=user)
+    except HostedHarnessError as exc:
+        if exc.code == "prompt_in_source":
+            return _already_connected(
+                agent,
+                "This agent is already connected; its system prompt was left unchanged",
+            )
+        raise
+    return _already_connected(
+        agent,
+        f"This agent is already connected; its system prompt was saved as v{version.version_number}. Set it as production once its check passes to build with it",
     )
 
 
@@ -226,7 +280,7 @@ def _connect_target(connector: str, validated) -> str:
 
 
 def _connect_version(request, agent, validated, connector, creds_input, document):
-    description = validated.get("description") or ""
+    description = connect_prompt(validated)
     source: dict = {}
     if connector in CONNECTOR_PROVIDERS:
         source = {"kind": "provider"}
@@ -516,6 +570,15 @@ class CreateAgentDefinitionView(APIView):
                 else None
             )
             if found is not None:
+                # Re-verify submitted credentials before reporting an existing agent so a
+                # rejected key is never silently accepted as 200 OK.
+                if reads_at_connect(provider or "", assistant_id or "", api_key or ""):
+                    connect_document(
+                        provider or "",
+                        assistant_id=assistant_id or "",
+                        api_key=api_key or "",
+                        agent_type=validated["agent_type"],
+                    )
                 if project_selection.has_any:
                     with transaction.atomic():
                         apply_production_project_selection(
@@ -531,7 +594,7 @@ class CreateAgentDefinitionView(APIView):
                         agent=found,
                         organization=organization,
                     )
-                return _already_connected(found)
+                return _reconnected(found, validated, request.user)
 
             document = None
             if reads_at_connect(provider or "", assistant_id or "", api_key or ""):
@@ -571,7 +634,7 @@ class CreateAgentDefinitionView(APIView):
                         agent=found,
                         organization=organization,
                     )
-                return _already_connected(found)
+                return _reconnected(found, validated, request.user)
 
             if document is not None:
                 try:
@@ -633,7 +696,7 @@ class CreateAgentDefinitionView(APIView):
         project_selection=None,
         document=None,
     ):
-        description = validated.get("description", "")
+        description = connect_prompt(validated)
         provider = validated.get("provider")
         api_key = validated.get("api_key")
         assistant_id = validated.get("assistant_id")
@@ -736,7 +799,11 @@ class AgentDefinitionDetailView(APIView):
                     AgentDefinition.objects.all(),
                     workspace=request_workspace(request),
                 )
-                .select_related("observability_provider__project", "production_project")
+                .select_related(
+                    "observability_provider__project",
+                    "production_project",
+                    "epoch_constraints_record",
+                )
                 .get(
                     id=agent_id,
                     organization=getattr(request, "organization", None)
@@ -748,16 +815,19 @@ class AgentDefinitionDetailView(APIView):
             agent_data = AgentDefinitionResponseSerializer(agent).data
 
             # Get version information
-            versions = list(agent.get_version_history())
+            versions = list(agent.get_version_history().defer("configuration_snapshot"))
             active_version = agent.active_version
-            context = version_list_context(
-                versions
-                + (
-                    [active_version]
-                    if active_version is not None and active_version not in versions
-                    else []
-                )
-            )
+            context = {
+                **version_list_context(
+                    versions
+                    + (
+                        [active_version]
+                        if active_version is not None and active_version not in versions
+                        else []
+                    )
+                ),
+                "latest_version_id": versions[0].id if versions else None,
+            }
             versions_data = AgentVersionListResponseSerializer(
                 versions, many=True, context=context
             ).data
@@ -809,6 +879,9 @@ class AgentDefinitionDetailView(APIView):
                     "source_check_interval_seconds": (
                         poll_interval_seconds() if source == "github" else None
                     ),
+                    "must_pass_summary": agent_must_pass_summary(
+                        agent, workspace=request_workspace(request)
+                    ),
                 },
                 status=status.HTTP_200_OK,
             )
@@ -857,7 +930,7 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixin, ModelViewSet):
         return AgentDefinitionResponseSerializer
 
     def get_queryset(self):
-        return super().get_queryset()
+        return super().get_queryset().select_related("epoch_constraints_record")
 
     @swagger_auto_schema(
         responses={
@@ -983,14 +1056,19 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixin, ModelViewSet):
                 vapi_service = VapiService(api_key=api_key)
                 assistant_json = vapi_service.get_assistant(assistant_id=assistant_id)
 
-                model = assistant_json.get("model")
-                messages = model.get("messages")
-                system_object = [
-                    message for message in messages if message.get("role") == "system"
-                ][0]
+                model = assistant_json.get("model") or {}
+                messages = model.get("messages") or []
+                system_object: dict[str, Any] = next(
+                    (
+                        message
+                        for message in messages
+                        if message.get("role") == "system"
+                    ),
+                    {},
+                )
 
                 name = assistant_json.get("name")
-                prompt = system_object.get("content")
+                prompt = system_object.get("content") or ""
 
             elif provider == ProviderChoices.RETELL:
                 from tfc.utils.lazy_extras import load_extra
@@ -998,10 +1076,23 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixin, ModelViewSet):
                 Retell = load_extra("retell", "voice").Retell
                 client = Retell(api_key=api_key)
 
-                assistant_raw = client.agent.retrieve(
-                    agent_id=assistant_id
-                ).model_dump_json()
-                assistant_json = json.loads(assistant_raw)
+                assistant_json = None
+                try:
+                    assistant_raw = client.agent.retrieve(
+                        agent_id=assistant_id
+                    ).model_dump_json()
+                    assistant_json = json.loads(assistant_raw)
+                except Exception:
+                    # Retell Chat agents live on /get-chat-agent/{id}, not /get-agent/{id}.
+                    chat_resp = requests.get(
+                        f"https://api.retellai.com/get-chat-agent/{assistant_id}",
+                        headers={"Authorization": f"Bearer {api_key}"},
+                        timeout=OBSERVABILITY_VERIFY_TIMEOUT_SECONDS,
+                    )
+                    if chat_resp.ok:
+                        assistant_json = chat_resp.json()
+                    else:
+                        raise
                 name = assistant_json.get("agent_name")
                 response_engine = assistant_json.get("response_engine") or {}
                 engine_type = response_engine.get("type")
@@ -1064,9 +1155,26 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixin, ModelViewSet):
         except FeatureUnavailable:
             raise
         except Exception as e:  # noqa: BLE001 - provider boundary, logs the class only
-            logger.error(
-                "fetch_assistant_from_provider_failed", error_type=type(e).__name__
+            provider_status = getattr(e, "status_code", None) or getattr(
+                getattr(e, "response", None), "status_code", None
             )
+            logger.error(
+                "fetch_assistant_from_provider_failed",
+                error_type=type(e).__name__,
+                provider_status=provider_status,
+            )
+            if provider_status == status.HTTP_429_TOO_MANY_REQUESTS:
+                return self._gm.too_many_requests(
+                    "The provider is limiting requests. Please try again shortly."
+                )
+            if (isinstance(provider_status, int) and provider_status >= 500) or (
+                provider_status is None and isinstance(e, requests.RequestException)
+            ):
+                return self._gm.custom_error_response(
+                    status.HTTP_502_BAD_GATEWAY,
+                    "The provider could not be reached. Please try again later.",
+                    code="provider_unavailable",
+                )
             return self._gm.bad_request("Please recheck your API key and assistant ID")
 
 
@@ -1110,6 +1218,7 @@ class EditAgentDefinitionView(APIView):
                     if project_selection.project_id is not None:
                         lock_project_row(request_org.pk, project_selection.project_id)
                 agent, workspace = lock_request_agent(request, agent_id, editing=True)
+                validate_agent_edit_changes(agent, validated)
                 validated.update(
                     merge_websocket_secrets(
                         cast(WebsocketFields, validated),
@@ -1148,8 +1257,13 @@ class EditAgentDefinitionView(APIView):
                     if "knowledge_base" in validated:
                         agent.knowledge_base_id = validated["knowledge_base"]
                         changed_fields.add("knowledge_base")
+                    constraints_updated = "epoch_constraints" in validated
+                    if constraints_updated:
+                        set_epoch_constraints(agent, validated["epoch_constraints"])
                     if changed_fields:
                         agent.save(update_fields=[*changed_fields, "updated_at"])
+                    elif constraints_updated:
+                        agent.save(update_fields=["updated_at"])
                 if validated.get("observability_enabled") is False:
                     set_agent_observability(
                         agent_definition=agent,
@@ -1203,6 +1317,8 @@ class EditAgentDefinitionView(APIView):
 
         except AgentDefinition.DoesNotExist:
             return self._gm.not_found("Agent definition not found")
+        except serializers.ValidationError as error:
+            return self._gm.bad_request(error.detail)
         except ObservabilityRefused as error:
             return Response(refusal_body(error), status=status.HTTP_400_BAD_REQUEST)
         except CredentialsNeedReentry as error:
@@ -1211,6 +1327,10 @@ class EditAgentDefinitionView(APIView):
             return Response(conflict_body(error), status=status.HTTP_409_CONFLICT)
         except ProductionProjectError as error:
             return self._gm.bad_request(str(error))
+        except PydanticValidationError as error:
+            first = error.errors()[0] if error.errors() else None
+            detail = first.get("msg") if isinstance(first, dict) else str(error)
+            return self._gm.bad_request(f"Invalid epoch constraints: {detail}")
         except Exception as e:
             return self._gm.internal_server_error_response(
                 f"Failed to update agent definition: {str(e)}"

@@ -1,9 +1,13 @@
 package models
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -110,6 +114,53 @@ func TestWriteErrorFromError(t *testing.T) {
 		WriteErrorFromError(w, json.Unmarshal([]byte("invalid"), &value))
 		if w.Code != http.StatusInternalServerError {
 			t.Errorf("status = %d, want %d", w.Code, http.StatusInternalServerError)
+		}
+	})
+}
+
+// The error WriteErrorFromError hides from the caller is logged without a
+// key-shaped token or a URL credential in it, and keeps the rest of its text.
+// An APIError built without a constructor reaches the caller without a
+// configured credential.
+func TestWriteErrorFromErrorOmitsCredentials(t *testing.T) {
+	t.Run("logged generic error", func(t *testing.T) {
+		shapedKey := "sk-proj-" + strings.Repeat("Qx7", 12)
+		queryKey := "write-error-query-key-" + strings.Repeat("2", 12)
+		var logs bytes.Buffer
+		prev := slog.Default()
+		slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+		t.Cleanup(func() { slog.SetDefault(prev) })
+
+		w := httptest.NewRecorder()
+		WriteErrorFromError(w, errors.New("dial failed for "+shapedKey+" at https://upstream.example.test/v1?key="+queryKey))
+
+		out := logs.String()
+		if !strings.Contains(out, "internal error sanitized for client") || !strings.Contains(out, "dial failed for") {
+			t.Fatalf("the hidden error was not logged with its text: %s", strings.NewReplacer(shapedKey, "<key>", queryKey, "<query-key>").Replace(out))
+		}
+		if strings.Contains(out, shapedKey) {
+			t.Error("the logged error kept the key-shaped token")
+		}
+		if strings.Contains(out, queryKey) {
+			t.Error("the logged error kept the URL query key")
+		}
+	})
+
+	t.Run("api error built directly", func(t *testing.T) {
+		configKey := "write-error-config-credential-" + strings.Repeat("3", 16)
+		AddConfigSecrets(configKey)
+		w := httptest.NewRecorder()
+		WriteErrorFromError(w, &APIError{Status: http.StatusUnauthorized, Type: ErrTypeAuthentication, Code: "provider_401", Message: "upstream rejected credential " + configKey})
+
+		var resp ErrorResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("failed to parse response: %v", err)
+		}
+		if strings.Contains(resp.Error.Message, configKey) {
+			t.Error("the response kept the configured credential")
+		}
+		if !strings.Contains(resp.Error.Message, "upstream rejected credential") {
+			t.Errorf("the response lost the message: %q", strings.ReplaceAll(resp.Error.Message, configKey, "<config>"))
 		}
 	})
 }

@@ -82,6 +82,23 @@ def _span(project):
     }
 
 
+def _event(message):
+    return {
+        "name": "exception",
+        "timestamp": 1_700_000_000_500_000_000,
+        "attributes": {"exception.type": "ValueError", "exception.message": message},
+    }
+
+
+# Events that are not a list, and event attributes that are not an object.
+_UNREADABLE_EVENTS = [
+    f"Failed for {EMAIL}",
+    {"attributes": {"exception.message": f"Failed for {EMAIL}"}},
+    [{"name": "exception", "attributes": [f"Failed for {EMAIL}"]}],
+    [{"name": "exception", "attributes": f"Failed for {EMAIL}"}],
+]
+
+
 def _ingest(project, organization, user, workspace):
     span = create_single_otel_span(
         _span(project), str(organization.id), str(user.id), str(workspace.id)
@@ -226,6 +243,42 @@ def test_resource_attributes_that_are_not_an_object_pass_without_redaction(
 
 
 @pytest.mark.django_db
+def test_event_attributes_are_scrubbed_only_for_the_redacting_project(
+    organization, workspace, engines
+):
+    enabled = _span(_project(organization, workspace, redaction=True))
+    disabled = _span(_project(organization, workspace, redaction=False))
+    for span in (enabled, disabled):
+        span["events"] = [_event(f"Failed for {EMAIL}")]
+    sent = enabled["events"]
+
+    scrub_pii_in_otel_spans([disabled, enabled], str(organization.id), workspace.id)
+
+    assert disabled["events"] == [_event(f"Failed for {EMAIL}")]
+    assert enabled["events"] == [_event(f"Failed for {TOKEN}")]
+    # The scrubbed events replace the list that was sent, which is not edited.
+    assert sent == [_event(f"Failed for {EMAIL}")]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("events", _UNREADABLE_EVENTS)
+def test_events_the_scrubber_cannot_read_are_left_as_sent(
+    organization, workspace, engines, events
+):
+    """Events that are not a list, and event attributes that are not an object,
+    are left for conversion, which does not store them (see
+    test_events_the_scrubber_cannot_read_are_rejected)."""
+    project = _project(organization, workspace, redaction=True)
+    probe = _span(project)
+    probe["events"] = events
+    sent = json.dumps(events)
+
+    scrub_pii_in_otel_spans([probe], str(organization.id), workspace.id)
+
+    assert json.dumps(probe["events"]) == sent
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize("redacting", ["request", "default"])
 def test_the_request_workspace_decides_and_reaches_conversion(
     auth_client, organization, user, workspace, engines, redacting
@@ -328,6 +381,22 @@ def test_input_and_output_keys_reach_their_columns_as_tokens(
 
 
 @pytest.mark.django_db
+def test_event_attributes_are_stored_as_tokens(organization, user, workspace, engines):
+    """Conversion stores the span's events as they reach it."""
+    project = _project(organization, workspace, redaction=True)
+    data = _span(project)
+    data["events"] = [_event(f"Failed for {EMAIL}")]
+
+    span = create_single_otel_span(
+        data, str(organization.id), str(user.id), str(workspace.id)
+    )
+    span.refresh_from_db()
+
+    assert EMAIL not in json.dumps(span.span_events, default=str)
+    assert span.span_events == [_event(f"Failed for {TOKEN}")]
+
+
+@pytest.mark.django_db
 def test_resource_attributes_the_scrubber_cannot_read_are_rejected(
     organization, user, workspace, engines
 ):
@@ -336,6 +405,27 @@ def test_resource_attributes_the_scrubber_cannot_read_are_rejected(
     data["resource"]["attributes"] = [f"Reach {EMAIL}"]
 
     with pytest.raises(ValueError, match="resource.attributes"):
+        create_single_otel_span(
+            data, str(organization.id), str(user.id), str(workspace.id)
+        )
+
+    assert not ObservationSpan.objects.filter(id=data["span_id"]).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("events", _UNREADABLE_EVENTS)
+def test_events_the_scrubber_cannot_read_are_rejected(
+    organization, user, workspace, engines, events
+):
+    """The scrub leaves these shapes as sent, so a redacting project's span must
+    not be stored with them. If conversion ever accepts them, it must scrub them
+    first."""
+    project = _project(organization, workspace, redaction=True)
+    data = _span(project)
+    data["events"] = events
+
+    # Any ValueError: a deliberate check before conversion would also do.
+    with pytest.raises(ValueError):
         create_single_otel_span(
             data, str(organization.id), str(user.id), str(workspace.id)
         )

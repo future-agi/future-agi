@@ -390,6 +390,7 @@ def recover_stalled_conversations(
         "restarted": 0,
         "settled": 0,
         "abandoned": 0,
+        "lost": 0,
         "errors": 0,
     }
     for candidate in candidates:
@@ -404,6 +405,9 @@ def recover_stalled_conversations(
         )
         if not candidate.outstanding and not building:
             counts["settled"] += _settle_idle(candidate.id)
+            continue
+        if building and _fail_out_of_touch_build(candidate, lease, now):
+            counts["lost"] += 1
             continue
         oldest = _unacked_commands(candidate).order_by("sequence").first()
         if (
@@ -428,6 +432,52 @@ def recover_stalled_conversations(
             continue
         counts["restarted"] += 1
     return counts
+
+
+# How long a build's harness may go without reaching the platform before the build fails instead of
+# being restarted again. Every restart of a sandbox that cannot call back stops the same way.
+BUILD_LOST_SECONDS = 15 * 60
+
+
+def _fail_out_of_touch_build(conversation, lease, now) -> bool:
+    """Fail the attempt of a build whose harness has not reached the platform for the bound: its
+    last event, or its last poll on a lease it made active. A restart's new lease is not contact."""
+    from simulate.services.hosted_harness import build_lost, fail_lost_build
+
+    if lease is None or lease.attempt_id is None:
+        return False
+    bound = int(getattr(settings, "ALK_HOSTED_BUILD_LOST_SECONDS", BUILD_LOST_SECONDS))
+    contact = conversation.last_activity_at
+    if (
+        lease.state == HostedHarnessConversationLease.State.ACTIVE
+        and lease.heartbeat_at is not None
+        and (contact is None or lease.heartbeat_at > contact)
+    ):
+        contact = lease.heartbeat_at
+    if contact is None or now - contact < timedelta(seconds=bound):
+        return False
+    with transaction.atomic():
+        attempt = (
+            HostedHarnessAttempt.no_workspace_objects.select_for_update()
+            .select_related("job")
+            .filter(id=lease.attempt_id)
+            .first()
+        )
+        if attempt is not None and build_lost(attempt):
+            return True  # Already failed: its poll deletes the sandbox; nothing restarts it.
+        if attempt is None or attempt.terminal_stage is not None:
+            return False
+        fail_lost_build(
+            attempt,
+            lease_expired=lease.expires_at <= now,
+            quiet_seconds=int((now - contact).total_seconds()),
+        )
+    logger.warning(
+        "build lost the platform conversation=%s attempt=%s",
+        conversation.id,
+        attempt.id,
+    )
+    return True
 
 
 def _settle_idle(conversation_id) -> int:
@@ -2400,7 +2450,12 @@ def conversation_runs(
                 for run in page
             ]
         }
-    run = runs.filter(id=run_id).first()
+    try:
+        run_pk = uuid.UUID(str(run_id))
+    except ValueError:
+        run = None
+    else:
+        run = runs.filter(id=run_pk).first()
     if run is None:
         return {"error": "no Run with that id belongs to this environment"}
     receipt_of_deleted_call = Q(execution__call_execution__deleted=True) | Q(
@@ -2498,6 +2553,7 @@ def start_conversation_run(
         scenario_keys=[rows[number] for number in wanted],
         trials=trials,
         idempotency_key=f"conversation:{conversation.id}:{operation_id or uuid.uuid4().hex}",
+        apply_policy=True,
     )
     # The workflow id is the run's, so a retry after a lost response or a failed dispatch
     # reaches the same workflow rather than starting a second one.

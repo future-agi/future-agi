@@ -19,8 +19,12 @@ vi.mock("src/utils/axios", () => ({
 
 vi.mock("./TagEditor", () => ({
   // eslint-disable-next-line react/prop-types
-  default: ({ projectId, tags }) => (
-    <div data-testid={`tag-editor-${projectId}`}>
+  default: ({ projectId, projectName, tags, variant }) => (
+    <div
+      data-testid={`tag-editor-${projectId}`}
+      data-variant={variant}
+      data-project-name={projectName}
+    >
       {Array.isArray(tags) ? `tags:${tags.join(",")}` : "tags:none"}
     </div>
   ),
@@ -360,6 +364,16 @@ describe("ObserveListView", () => {
       // TagEditor is stubbed here, so this only shows ObserveListView makes no
       // extra reads; TagEditor.test.jsx covers the cell itself not reading.
       expect(axiosGetMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("asks for the compact list cell and names the project", async () => {
+      respondWith([project({ id: "p1", name: "Tagged Project", tags: ["a"] })]);
+
+      renderList();
+
+      const cell = await screen.findByTestId("tag-editor-p1");
+      expect(cell).toHaveAttribute("data-variant", "list");
+      expect(cell).toHaveAttribute("data-project-name", "Tagged Project");
     });
   });
 });

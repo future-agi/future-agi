@@ -1360,9 +1360,18 @@ class TestWhatACodingAgentReads:
         )
 
         response = _as(api_client, keys.coder, "get", path, {"split": "test"})
+        # Refused before any picked version is read.
+        picked = _as(
+            api_client,
+            keys.coder,
+            "get",
+            path,
+            {"split": "test", "environment_version_id": str(uuid.uuid4())},
+        )
 
-        assert response.status_code == 422, response.content
-        assert response.json()["error"] == "split_not_for_coding_agent"
+        for one in (response, picked):
+            assert one.status_code == 422, one.content
+            assert one.json()["error"] == "split_not_for_coding_agent"
 
     def test_its_own_run_reads_without_the_held_back_cases(
         self, api_client, environment, keys

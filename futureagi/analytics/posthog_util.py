@@ -30,7 +30,15 @@ class PostHogTracker:
 
     @property
     def is_enabled(self) -> bool:
-        return self.client is not None
+        if self.client is None:
+            return False
+        from tfc.deployment_telemetry.config import (
+            is_self_hosted_deployment,
+            telemetry_is_disabled,
+        )
+
+        # A self-hosted install's analytics off switch covers this tracker too.
+        return not (telemetry_is_disabled() and is_self_hosted_deployment())
 
     # ---- User Identification (v7: use set/set_once instead of identify) ----
 

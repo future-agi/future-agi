@@ -78,7 +78,8 @@ else:
             "PATH": str(executables) + os.pathsep + os.defpath,
             "SETUP_TEST_RECORD": str(self.record),
             "FRONTEND_URL": "https://app.example.invalid",
-            "VITE_HOST_API": "https://api.example.invalid",
+            "BASE_URL": "https://app.example.invalid/api",
+            "VITE_HOST_API": "/api",
             "FI_COLLECTOR_VERSION": "test-release",
             "FUTURE_AGI_VERSION": "test-backend-release",
             "FRONTEND_VERSION": "test-frontend-release",
@@ -116,6 +117,7 @@ else:
             self.assertTrue(any(line.startswith(key + "=") for line in content.splitlines()))
         self.assert_compose_credentials({key: self.env[key] for key in (
             "PROPERTY_CATALOG_API_PASSWORD", "PROPERTY_CATALOG_CONSUMER_PASSWORD")})
+        self.assertIn("BASE_URL=https://app.example.invalid/api\n", content)
         self.assertIn("FI_COLLECTOR_VERSION=test-release\n", content)
         self.assertIn("FUTURE_AGI_VERSION=test-backend-release\n", content)
         self.assertIn("FRONTEND_VERSION=test-frontend-release\n", content)
@@ -123,7 +125,7 @@ else:
         self.assert_no_lifecycle()
 
     def test_noninteractive_missing_required_inputs_fail_without_hanging(self):
-        for key in ("FRONTEND_URL", "VITE_HOST_API", "FI_COLLECTOR_VERSION",
+        for key in ("FRONTEND_URL", "BASE_URL", "VITE_HOST_API", "FI_COLLECTOR_VERSION",
                     "FUTURE_AGI_VERSION", "FRONTEND_VERSION", "AGENTCC_GATEWAY_VERSION",
                     "SERVING_VERSION", "CODE_EXECUTOR_VERSION", "SIMULATION_RUNNER_VERSION",
                     "PROPERTY_CATALOG_API_PASSWORD", "PROPERTY_CATALOG_CONSUMER_PASSWORD"):

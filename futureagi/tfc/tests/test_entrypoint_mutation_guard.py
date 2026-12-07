@@ -231,6 +231,7 @@ def test_entrypoint_mutation_free_setup_and_schedule_registration_are_guarded():
         "create_cache_table",
         "run_migrations",
         "seed_system_evals",
+        "seed_system_personas",
         "seed_ready_environments",
     ):
         assert mutation not in startup_block[mutation_free_branch:mutating_branch]
@@ -262,7 +263,14 @@ def test_entrypoint_exposes_one_shot_bootstrap_service():
         in source
     )
     assert "python manage.py seed_system_evals" in source
+    assert "python manage.py seed_system_personas" in source
     assert "python manage.py seed_ready_environments" in source
+    # Personas come after evals and before the advisory ready environments.
+    assert (
+        source.index("python manage.py seed_system_evals")
+        < source.index("python manage.py seed_system_personas")
+        < source.index("python manage.py seed_ready_environments")
+    )
 
 
 def test_entrypoint_mutation_free_backend_still_collects_static_assets():
@@ -447,6 +455,199 @@ def test_search_attribute_registrar_only_waits_and_registers(
     assert calls.read_text().splitlines() == expected_calls
 
 
+def _run_wait_for_db(output: str, status: int) -> subprocess.CompletedProcess[str]:
+    source = ENTRYPOINT.read_text()
+    start = source.index("# Reduce failed database check output")
+    block = source[start : source.index("# Function to run migrations", start)]
+    env = {**os.environ, "FAKE_DB_OUTPUT": output, "FAKE_DB_STATUS": str(status)}
+    return subprocess.run(
+        ["bash"],
+        input=(
+            "set -e\nDB_WAIT_TIMEOUT=4\nsleep() { :; }\n"
+            'python() { if [ -n "$FAKE_DB_OUTPUT" ]; then '
+            'printf \'%s\\n\' "$FAKE_DB_OUTPUT" >&2; fi; return "$FAKE_DB_STATUS"; }\n'
+            f'{block}\nwait_for_db\necho "CONTINUED"\n'
+        ),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+
+
+def test_wait_for_db_shows_redacted_real_error_on_timeout():
+    output = (
+        "Traceback (most recent call last):\n"
+        '  File "/app/backend/manage.py", line 22, in <module>\n'
+        "    raise OperationalError(dsn)\n"
+        "django.db.utils.OperationalError: connection to server at "
+        '"db" (172.18.0.2), port 5432 failed: FATAL:  password authentication '
+        'failed for user "fa" dsn=postgresql://fa:uri-secret@db:5432/fa '
+        "'password': 'quoted secret' PGPASSWORD=env-secret password=dsn;tail-secret\n"
+        "\tIs the server running on that host and accepting TCP/IP connections?\n"
+    )
+    completed = _run_wait_for_db(output, 1)
+
+    assert completed.returncode == 1
+    assert "CONTINUED" not in completed.stdout
+    assert completed.stdout.count("Database not ready, waiting...") == 2
+    assert "ERROR: Database connection timeout after 4s" in completed.stdout
+    expected = (
+        "Last database error: django.db.utils.OperationalError: connection to "
+        'server at "db" (172.18.0.2), port 5432 failed: FATAL:  password '
+        'authentication failed for user "fa" dsn=*** '
+        "'password': *** PGPASSWORD=***\n"
+    )
+    assert expected in completed.stdout
+    combined = completed.stdout + completed.stderr
+    for secret in (
+        "uri-secret",
+        "dsn;",
+        "tail-secret",
+        "env-secret",
+        "quoted secret",
+        "postgresql://",
+        "fa:",
+    ):
+        assert secret not in combined
+    assert "volume" not in combined.lower()
+
+
+def _summarize_db_error(output: str) -> str:
+    source = ENTRYPOINT.read_text()
+    start = source.index("# Reduce failed database check output")
+    block = source[start : source.index("# Function to wait for database", start)]
+    completed = subprocess.run(
+        ["bash"],
+        input=f'{block}\ndb_error_summary "$FAKE_DB_OUTPUT"\n',
+        env={**os.environ, "FAKE_DB_OUTPUT": output},
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=True,
+    )
+    return completed.stdout
+
+
+@pytest.mark.parametrize(
+    ("output", "expected", "secret"),
+    [
+        (
+            "OperationalError: password='it\\'s secret' rejected",
+            "OperationalError: password=*** rejected",
+            "secret",
+        ),
+        (
+            'OperationalError: password="it\\"s secret" rejected',
+            "OperationalError: password=*** rejected",
+            "secret",
+        ),
+        (
+            "OperationalError: password='open sesame",
+            "OperationalError: password=***",
+            "sesame",
+        ),
+        (
+            "OperationalError: password=open sesame",
+            "OperationalError: password=***",
+            "sesame",
+        ),
+        (
+            "OperationalError: password=p:ss@word tail",
+            "OperationalError: password=***",
+            "ss@word",
+        ),
+        (
+            "OperationalError: could not connect to fa:pw-secret@db:5432",
+            "OperationalError: could not connect to ***@db:5432",
+            "pw-secret",
+        ),
+        (
+            "OperationalError: passwd=pw-secret",
+            "OperationalError: passwd=***",
+            "pw-secret",
+        ),
+        (
+            "OperationalError: PASSWD=pw-secret",
+            "OperationalError: PASSWD=***",
+            "pw-secret",
+        ),
+        (
+            "OperationalError: pwd=pw-secret",
+            "OperationalError: pwd=***",
+            "pw-secret",
+        ),
+        (
+            "OperationalError: PGPASSWORD=env-secret",
+            "OperationalError: PGPASSWORD=***",
+            "env-secret",
+        ),
+        (
+            "OperationalError: 'password': 'quoted secret', 'host': 'db'",
+            "OperationalError: 'password': ***, 'host': 'db'",
+            "quoted secret",
+        ),
+    ],
+    ids=[
+        "single-quoted-escaped-quote",
+        "double-quoted-escaped-quote",
+        "unterminated-quote",
+        "unquoted-with-space",
+        "password-before-user-secret-host",
+        "user-secret-host",
+        "passwd",
+        "passwd-upper",
+        "pwd",
+        "pgpassword",
+        "quoted-keeps-tail",
+    ],
+)
+def test_db_error_summary_redacts_password_forms(output, expected, secret):
+    summary = _summarize_db_error(output)
+
+    assert summary == f"{expected}\n"
+    assert secret not in summary
+
+
+def test_wait_for_db_reports_elapsed_seconds():
+    completed = _run_wait_for_db("OperationalError: down", 1)
+
+    assert "Database not ready, waiting... (0s/4s): OperationalError: down" in (
+        completed.stdout
+    )
+    assert "Database not ready, waiting... (2s/4s): OperationalError: down" in (
+        completed.stdout
+    )
+
+
+def test_wait_for_db_prefers_the_cause_over_a_trailing_hint():
+    completed = _run_wait_for_db(
+        'FATAL:  database "tfc" does not exist\nHINT:  check PG_DB\n', 1
+    )
+
+    assert completed.returncode == 1
+    expected = 'Last database error: FATAL:  database "tfc" does not exist\n'
+    assert expected in completed.stdout
+
+
+def test_wait_for_db_without_output_still_times_out():
+    completed = _run_wait_for_db("", 1)
+
+    assert completed.returncode == 1
+    assert completed.stdout.count("Database not ready, waiting...") == 2
+    assert "ERROR: Database connection timeout after 4s" in completed.stdout
+    assert "Last database error: no output" in completed.stdout
+
+
+def test_wait_for_db_returns_when_database_is_ready():
+    completed = _run_wait_for_db("System check identified no issues (0 silenced).", 0)
+
+    assert completed.returncode == 0
+    assert "Database is ready!" in completed.stdout
+    assert "CONTINUED" in completed.stdout
+
+
 def test_backend_forwards_sigterm_so_granian_drains_in_flight_requests(tmp_path):
     # The runtime signals only PID 1 (this script). A foreground granian never
     # saw SIGTERM: bash defers its trap until the child exits, so the pod was
@@ -484,3 +685,49 @@ def test_backend_forwards_sigterm_so_granian_drains_in_flight_requests(tmp_path)
     assert "GRANIAN_TERM" in output
     assert "GRANIAN_EXITED_UNSIGNALLED" not in output
     assert process.returncode == 0
+
+
+def test_backend_stops_an_http_server_still_draining_at_the_deadline(tmp_path):
+    # A server that ignores TERM (a worker stuck in a long stream) is stopped
+    # with KILL once the drain deadline passes, so the drain ends before the
+    # pod's grace period rather than at its SIGKILL.
+    stub = tmp_path / "granian"
+    stub.write_text(
+        "#!/bin/bash\n"
+        "trap 'echo GRANIAN_TERM' TERM\n"
+        "echo GRANIAN_UP\n"
+        "for _ in $(seq 1 150); do sleep 0.1; done\n"
+        "echo GRANIAN_EXITED_UNSIGNALLED\n"
+    )
+    stub.chmod(0o755)
+    source = ENTRYPOINT.read_text()
+    script = tmp_path / "backend.sh"
+    script.write_text(
+        "set -e\nSERVICE_TYPE=backend\nENV_TYPE=prod\nNO_STARTUP_DB_MUTATIONS=true\n"
+        "ENABLE_HTTP=true\nENABLE_GRPC=false\nGRANIAN_WORKERS=4\nGRANIAN_THREADS=1\n"
+        "BACKEND_DRAIN_TIMEOUT_SECONDS=2\n"
+        f"{source[source.index('should_register_temporal_schedules()') :]}"
+    )
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    process = subprocess.Popen(
+        ["bash", str(script)], stdout=subprocess.PIPE, text=True, env=env
+    )
+    try:
+        for line in process.stdout:
+            if line.strip() == "GRANIAN_UP":
+                break
+        time.sleep(0.3)  # let the script reach its wait, as a pod would
+        signalled = time.monotonic()
+        process.send_signal(signal.SIGTERM)
+        output, _ = process.communicate(timeout=12)
+        elapsed = time.monotonic() - signalled
+    finally:
+        process.kill()
+
+    assert "GRANIAN_TERM" in output
+    assert "still draining at the deadline" in output
+    assert "GRANIAN_EXITED_UNSIGNALLED" not in output
+    assert process.returncode == 0
+    # Stopped at the deadline (2 s, counted in whole seconds), well before the
+    # stub would have finished on its own (15 s).
+    assert 1 <= elapsed < 8

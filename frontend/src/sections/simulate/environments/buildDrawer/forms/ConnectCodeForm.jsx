@@ -85,11 +85,8 @@ export default function ConnectCodeForm({ kind, item, onBusyChange }) {
   const [picked, setPicked] = useState(saved?.picked || null);
   const [form, setForm] = useState(() => restoredForm(saved));
   const build = usePanelBuild();
-  const { pathname, search } = useLocation();
-  // The GitHub install comes back to this drawer, adding its own `github` outcome.
-  const query = new URLSearchParams(search);
-  const outcome = query.get("github") || undefined;
-  query.delete("github");
+  const { search } = useLocation();
+  const outcome = new URLSearchParams(search).get("github") || undefined;
 
   useEffect(() => {
     if (!picked || !form) {
@@ -106,7 +103,6 @@ export default function ConnectCodeForm({ kind, item, onBusyChange }) {
       <Flow
         draftKey={buildDraftKey(way, "flow")}
         outcome={outcome}
-        returnTo={`${pathname}?${query}`}
         onComplete={(next) => {
           build.resetPreflight();
           setPicked(next);
@@ -137,7 +133,10 @@ export default function ConnectCodeForm({ kind, item, onBusyChange }) {
       scenarioCount={form.scenarioCount}
       onScenarioCount={set("scenarioCount")}
       canRun={!selectionError && !!form.name.trim()}
-      blockedReason={selectionError || "Name the agent, then preflight checks it and its values."}
+      blockedReason={
+        selectionError ||
+        "Name the agent, then preflight checks it and its values."
+      }
       onRun={() => build.runPreflight(draftFor(kind, picked, form))}
       onBusyChange={onBusyChange}
     >

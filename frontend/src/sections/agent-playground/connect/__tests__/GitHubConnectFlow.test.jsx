@@ -7,10 +7,24 @@ import {
   screen,
   within,
 } from "src/utils/test-utils";
+import { GITHUB_INSTALL_OUTCOMES } from "src/sections/settings/integrations/constants";
 import GitHubConnectFlow from "../GitHubConnectFlow";
 
 const mockConnect = vi.fn();
 const mockStartScan = vi.fn();
+const installWindow = vi.hoisted(() => ({
+  status: "idle",
+  error: null,
+  open: () => {},
+  focus: () => {},
+  dismiss: () => {},
+}));
+const githubState = vi.hoisted(() => ({
+  data: null,
+  isLoading: false,
+  isError: false,
+  refetch: () => {},
+}));
 const scanState = vi.hoisted(() => ({
   data: null,
   isError: false,
@@ -24,7 +38,7 @@ vi.mock("react-router-dom", async () => {
 });
 
 vi.mock("src/api/integrations", () => ({
-  useGitHubConnection: () => ({ data: null, isLoading: false, isError: false }),
+  useGitHubConnection: () => ({ ...githubState }),
   useSourceRepositories: () => ({ data: [], isFetching: false }),
   useSourceBranches: () => ({ data: [], isFetching: false }),
 }));
@@ -45,6 +59,10 @@ const checkState = vi.hoisted(() => ({
 }));
 
 vi.mock("../useConnectPreflight", () => ({ default: () => checkState }));
+
+vi.mock("src/sections/settings/integrations/useGitHubInstallWindow", () => ({
+  default: () => ({ ...installWindow }),
+}));
 
 vi.mock("src/hooks/use-debounce", () => ({ useDebounce: (value) => value }));
 
@@ -91,7 +109,9 @@ const pick = (name) =>
   );
 
 const next = () =>
-  fireEvent.click(screen.getByRole("button", { name: /^Next/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
+
+const continueButton = () => screen.getByRole("button", { name: /^Continue/ });
 
 const back = () =>
   fireEvent.click(screen.getByRole("button", { name: /^Back/ }));
@@ -109,39 +129,253 @@ beforeEach(() => {
   mockStartScan.mockReset();
   mockProjects.current = [];
   scanState.data = null;
+  installWindow.status = "idle";
+  installWindow.error = null;
+  installWindow.open = vi.fn();
+  installWindow.focus = vi.fn();
+  githubState.data = null;
+  githubState.isError = false;
+  githubState.refetch = vi.fn();
 });
 
 describe("GitHubConnectFlow", () => {
+  it("lists the agents under the link as soon as it is given, then continues", () => {
+    startAt({ mode: "link", link: "acme/one", stage: "pick" });
+
+    expect(mockStartScan).toHaveBeenCalledTimes(1);
+    const [scanned, callbacks] = mockStartScan.mock.calls[0];
+    expect(scanned).toEqual(SCANNED);
+    expect(screen.queryByRole("button", { name: "Find agents" })).toBeNull();
+
+    scanState.data = TWO_AGENTS;
+    act(() => callbacks.onSuccess({ id: "scan-1" }));
+
+    expect(
+      screen.getByPlaceholderText("https://github.com/owner/repo"),
+    ).toHaveValue("acme/one");
+    expect(continueButton()).toBeDisabled();
+    pick("x");
+    expect(continueButton()).toBeEnabled();
+    next();
+    expect(
+      screen.getByRole("button", { name: /^Connect agent/ }),
+    ).toBeInTheDocument();
+  });
+
   it("drops a scan of a repository that was changed while it ran", () => {
-    startAt({ mode: "link", link: "acme/one", stage: "source" });
-    fireEvent.click(screen.getByRole("button", { name: "Find agents" }));
+    startAt({ mode: "link", link: "acme/one", stage: "pick" });
     const [scanned, callbacks] = mockStartScan.mock.calls[0];
     expect(scanned.repository).toBe("acme/one");
 
-    fireEvent.change(
-      screen.getByPlaceholderText("https://github.com/owner/repo"),
-      { target: { value: "acme/two" } },
+    const linkBox = screen.getByPlaceholderText(
+      "https://github.com/owner/repo",
     );
+    fireEvent.change(linkBox, { target: { value: "acme/two" } });
+    fireEvent.blur(linkBox);
+    expect(mockStartScan.mock.calls[1][0].repository).toBe("acme/two");
+    scanState.data = TWO_AGENTS;
     act(() => callbacks.onSuccess({ id: "scan-1" }));
 
-    expect(screen.getByRole("button", { name: "Find agents" })).toBeEnabled();
-    expect(screen.queryByRole("button", { name: /^Next/ })).toBeNull();
+    expect(screen.queryByTestId("found-agent-x")).toBeNull();
+    expect(continueButton()).toBeDisabled();
   });
 
-  it("connects the repository that was scanned, not the one typed since", () => {
+  it("waits for Enter, a paste or leaving the field before reading a typed link", () => {
+    startAt({ mode: "link", link: "", stage: "pick" });
+    const linkBox = screen.getByPlaceholderText(
+      "https://github.com/owner/repo",
+    );
+    const branchBox = screen.getByPlaceholderText("Default branch");
+
+    fireEvent.change(linkBox, { target: { value: "openai/agen" } });
+    fireEvent.change(linkBox, { target: { value: "openai/agents-sdk" } });
+    expect(mockStartScan).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(linkBox, { key: "Enter" });
+    expect(mockStartScan).toHaveBeenCalledTimes(1);
+    expect(mockStartScan.mock.calls[0][0].repository).toBe("openai/agents-sdk");
+
+    fireEvent.change(branchBox, { target: { value: "rel" } });
+    expect(mockStartScan).toHaveBeenCalledTimes(1);
+    fireEvent.blur(branchBox);
+    expect(mockStartScan).toHaveBeenCalledTimes(2);
+    expect(mockStartScan.mock.calls[1][0].ref).toBe("rel");
+
+    fireEvent.paste(linkBox);
+    fireEvent.change(linkBox, { target: { value: "acme/one" } });
+    expect(mockStartScan).toHaveBeenCalledTimes(3);
+    expect(mockStartScan.mock.calls[2][0]).toEqual({ ...SCANNED, ref: "rel" });
+  });
+
+  it("says why the scan couldn't start and tries it again", () => {
+    startAt({ mode: "link", link: "acme/one", stage: "pick" });
+    act(() =>
+      mockStartScan.mock.calls[0][1].onError({
+        response: { data: { detail: "GitHub is limiting requests." } },
+      }),
+    );
+
+    expect(screen.getByTestId("scan-start-error")).toHaveTextContent(
+      "GitHub is limiting requests.",
+    );
+    expect(continueButton()).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(mockStartScan).toHaveBeenCalledTimes(2);
+  });
+
+  it("drops the read error once the link is cleared or changed", () => {
+    startAt({ mode: "link", link: "acme/one", stage: "pick" });
+    act(() =>
+      mockStartScan.mock.calls[0][1].onError({
+        response: { data: { detail: "GitHub is limiting requests." } },
+      }),
+    );
+    expect(screen.getByTestId("scan-start-error")).toBeInTheDocument();
+
+    const linkBox = screen.getByPlaceholderText(
+      "https://github.com/owner/repo",
+    );
+    fireEvent.change(linkBox, { target: { value: "" } });
+    expect(screen.queryByTestId("scan-start-error")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+
+    fireEvent.change(linkBox, { target: { value: "acme/two" } });
+    expect(screen.queryByTestId("scan-start-error")).toBeNull();
+    fireEvent.blur(linkBox);
+    expect(mockStartScan).toHaveBeenCalledTimes(2);
+    expect(mockStartScan.mock.calls[1][0].repository).toBe("acme/two");
+  });
+
+  it("opens a saved scan without scanning again", () => {
     scanState.data = TWO_AGENTS;
     startAt({
       mode: "link",
-      link: "acme/two",
+      link: "acme/one",
       stage: "agents",
       scanId: "scan-1",
       scanSource: SCANNED,
     });
 
-    expect(screen.getByText("acme/one")).toBeInTheDocument();
+    expect(mockStartScan).not.toHaveBeenCalled();
+    expect(screen.getByTestId("found-agent-x")).toBeInTheDocument();
+  });
+
+  it("scans again when the link no longer matches the saved scan", () => {
+    scanState.data = TWO_AGENTS;
+    startAt({
+      mode: "link",
+      link: "acme/two",
+      stage: "pick",
+      scanId: "scan-1",
+      scanSource: SCANNED,
+    });
+
+    expect(mockStartScan.mock.calls[0][0].repository).toBe("acme/two");
+    expect(screen.queryByTestId("found-agent-x")).toBeNull();
+  });
+
+  it("installs the GitHub App in its own window, staying on this page", () => {
+    renderWithRouter(<GitHubConnectFlow />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Install GitHub App" }));
+
+    expect(installWindow.open).toHaveBeenCalledTimes(1);
+  });
+
+  it("says when the GitHub window is open, blocked or closed early", () => {
+    installWindow.status = "waiting";
+    const { unmount } = renderWithRouter(<GitHubConnectFlow />);
+    expect(screen.getByText(/Finish in the GitHub window/)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Install GitHub App" }),
+    ).toBeDisabled();
+    unmount();
+
+    installWindow.status = "blocked";
+    const blocked = renderWithRouter(<GitHubConnectFlow />);
+    expect(screen.getByText(/blocked the GitHub window/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(installWindow.open).toHaveBeenCalledTimes(1);
+    blocked.unmount();
+
+    installWindow.status = "checking";
+    const checking = renderWithRouter(<GitHubConnectFlow />);
+    expect(
+      screen.getByText("Checking the GitHub connection…"),
+    ).toBeInTheDocument();
+    checking.unmount();
+
+    installWindow.status = "closed";
+    renderWithRouter(<GitHubConnectFlow />);
+    expect(screen.getByText(/isn't connected yet/)).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing changed/)).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Try again" }),
+    ).toBeInTheDocument();
+  });
+
+  it("says GitHub is connected when the window closed after the install finished", () => {
+    const view = renderWithRouter(<GitHubConnectFlow />);
+    fireEvent.click(screen.getByRole("button", { name: "Install GitHub App" }));
+
+    githubState.data = { id: "conn-1", status: "active", display_name: "acme" };
+    installWindow.status = "closed";
+    view.rerender(<GitHubConnectFlow />);
+
+    expect(
+      screen.getByText(GITHUB_INSTALL_OUTCOMES.connected.text),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("says added repositories show when the window closes on a connected account", () => {
+    githubState.data = { id: "conn-1", status: "active", display_name: "acme" };
+    const view = renderWithRouter(<GitHubConnectFlow />);
+    fireEvent.click(
+      screen.getByText("Missing a repository or an account? Add it on GitHub"),
+    );
+
+    installWindow.status = "closed";
+    view.rerender(<GitHubConnectFlow />);
+
+    expect(
+      screen.getByText(/Repositories you added there show in the list/),
+    ).toBeInTheDocument();
+  });
+
+  it("shows why the install failed", () => {
+    installWindow.status = "error";
+    installWindow.error =
+      "This GitHub installation was started by another user.";
+    renderWithRouter(<GitHubConnectFlow />);
+
+    expect(
+      screen.getByText("This GitHub installation was started by another user."),
+    ).toBeInTheDocument();
+  });
+
+  it("offers to check the GitHub connection again when it couldn't", () => {
+    githubState.isError = true;
+    renderWithRouter(<GitHubConnectFlow />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(githubState.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("connects the repository that was scanned", () => {
+    scanState.data = TWO_AGENTS;
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "agents",
+      scanId: "scan-1",
+      scanSource: SCANNED,
+    });
+
     pick("x");
     next();
 
+    expect(screen.getByText("acme/one")).toBeInTheDocument();
     expect(connectBody()).toMatchObject({
       repository: "acme/one",
       entry: "x.py",
