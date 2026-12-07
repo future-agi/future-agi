@@ -420,6 +420,10 @@ def validate_surface_metadata(
                 f"must be an integer between 1 and {MAX_PARALLEL_BROWSERS}"
             )
 
+    for reserved_key in ("cua_certification", "procedural_coverage"):
+        if reserved_key in metadata and metadata[reserved_key] is not None:
+            errors[reserved_key] = "managed by harness certification; cannot be self-asserted"
+
     if errors:
         raise SurfaceValidationError(errors)
 
@@ -681,6 +685,80 @@ def surface_summary_from_metadata(
     if max_parallel_browsers == 0:
         max_parallel_browsers = None
 
+    raw_cert = meta.get("cua_certification")
+    cua_certification: dict[str, Any] | None = None
+    if isinstance(raw_cert, Mapping) and isinstance(raw_cert.get("checks"), list):
+        clean_checks = []
+        for chk in raw_cert["checks"]:
+            if not isinstance(chk, Mapping) or not chk.get("name"):
+                continue
+            raw_status = str(
+                chk.get("status")
+                or ("passed" if chk.get("passed") is True else "failed")
+            ).strip().lower()
+            passed_flag = (
+                bool(chk["passed"])
+                if isinstance(chk.get("passed"), bool)
+                else raw_status == "passed"
+            )
+            clean_checks.append(
+                {
+                    "name": str(chk["name"]),
+                    "status": raw_status,
+                    "passed": passed_flag,
+                    "duration_ms": _safe_int(chk.get("duration_ms"), 0, min_value=0),
+                    "detail": str(chk.get("detail") or ""),
+                }
+            )
+        if clean_checks:
+            passed_count = sum(1 for c in clean_checks if c["passed"])
+            cua_certification = {
+                "schema_version": str(
+                    raw_cert.get("schema_version") or "alk.cua-certification.v1"
+                ),
+                "certified": bool(raw_cert.get("certified", False))
+                and passed_count == len(clean_checks),
+                "passed_count": passed_count,
+                "total_checks": len(clean_checks),
+                "checks": clean_checks,
+            }
+
+    raw_proc = meta.get("procedural_coverage")
+    procedural_coverage: dict[str, Any] | None = None
+    if isinstance(raw_proc, Mapping) and (
+        raw_proc.get("total_variants") is not None
+        or raw_proc.get("kept_count") is not None
+    ):
+        procedural_coverage = {
+            "schema_version": str(
+                raw_proc.get("schema_version") or "alk.pass-at-k-filter.v1"
+            ),
+            "total_variants": _safe_int(
+                raw_proc.get("total_variants") or raw_proc.get("total_evaluated"),
+                0,
+                min_value=0,
+            ),
+            "kept_count": _safe_int(raw_proc.get("kept_count"), 0, min_value=0),
+            "dropped_impossible_count": _safe_int(
+                raw_proc.get("dropped_impossible_count"), 0, min_value=0
+            ),
+            "dropped_too_hard_count": _safe_int(
+                raw_proc.get("dropped_too_hard_count"), 0, min_value=0
+            ),
+            "dropped_trivial_count": _safe_int(
+                raw_proc.get("dropped_trivial_count"), 0, min_value=0
+            ),
+            "dropped_ungraded_count": _safe_int(
+                raw_proc.get("dropped_ungraded_count"), 0, min_value=0
+            ),
+            "k": _safe_int(raw_proc.get("k"), 4, min_value=1),
+            "splits": (
+                dict(raw_proc["splits"])
+                if isinstance(raw_proc.get("splits"), Mapping)
+                else {}
+            ),
+        }
+
     return {
         "kind": kind,
         "works_by": works_by,
@@ -694,6 +772,8 @@ def surface_summary_from_metadata(
             meta.get("action_limit"), 30, min_value=1, max_value=MAX_ACTION_LIMIT
         ),
         "max_parallel_browsers": max_parallel_browsers,
+        "cua_certification": cua_certification,
+        "procedural_coverage": procedural_coverage,
         "readiness_checks": [
             _check_entry("opens_page", "Opens a page", None),
             _check_entry("isolated_browser", "One browser per task", None),
@@ -867,6 +947,36 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
         ),
     }
 
+    raw_rlds = visual_map.get("rlds_trajectory")
+    rlds_trajectory: dict[str, Any] | None = None
+    if isinstance(raw_rlds, Mapping):
+        rlds_key = raw_rlds.get("object_key")
+        rlds_url = _resolve_media_url(
+            str(raw_rlds.get("url") or ""),
+            rlds_key if isinstance(rlds_key, str) else None,
+        )
+        rlds_entry: dict[str, Any] = {
+            "schema_version": str(
+                raw_rlds.get("schema_version") or "alk.rlds-verl.v1"
+            ),
+            "format": str(raw_rlds.get("format") or "jsonl"),
+        }
+        if raw_rlds.get("step_count") is not None and not isinstance(
+            raw_rlds.get("step_count"), bool
+        ):
+            rlds_entry["step_count"] = _safe_int(
+                raw_rlds.get("step_count"), 0, min_value=0
+            )
+        if raw_rlds.get("unique_frames") is not None and not isinstance(
+            raw_rlds.get("unique_frames"), bool
+        ):
+            rlds_entry["unique_frames"] = _safe_int(
+                raw_rlds.get("unique_frames"), 0, min_value=0
+            )
+        if rlds_url:
+            rlds_entry["url"] = rlds_url
+        rlds_trajectory = rlds_entry
+
     return {
         "surface": str(surface or "browser"),
         "works_by": str(
@@ -881,6 +991,7 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
         "step_count": len(steps),
         "screenshots": screenshots,
         "cua_guards": dict(cua_guards) if isinstance(cua_guards, Mapping) else None,
+        "rlds_trajectory": rlds_trajectory,
         "site_changes": list(site_changes) if isinstance(site_changes, list) else [],
         "allowed_sites": list(allowed_sites or []),
         "action_counts": action_counts,

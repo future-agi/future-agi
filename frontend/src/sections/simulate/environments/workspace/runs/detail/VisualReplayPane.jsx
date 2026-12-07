@@ -173,7 +173,24 @@ export default function VisualReplayPane({ visualEvidence }) {
   const actionCounts = visualEvidence.action_counts || {};
   const videoUrl = isSafeMediaUrl(visualEvidence.video_url) ? visualEvidence.video_url : null;
   const safeScreenshots = screenshots.filter((s) => isSafeMediaUrl(s?.url));
-  const posterUrl = safeScreenshots[0]?.url || undefined;
+  const nonBeforeShots = safeScreenshots.filter(
+    (s) => !/^(?:frames\/)?before[_-]/i.test(String(s?.frame_ref || s?.label || "")),
+  );
+  const meaningfulPoster =
+    nonBeforeShots[nonBeforeShots.length - 1] ||
+    safeScreenshots[safeScreenshots.length - 1];
+  const posterUrl = meaningfulPoster?.url || undefined;
+  const rldsTrajectory = visualEvidence.rlds_trajectory || null;
+  const rldsLabelParts = ["RLDS"];
+  if (rldsTrajectory?.step_count != null) {
+    rldsLabelParts.push(`${rldsTrajectory.step_count} steps`);
+  }
+  if (rldsTrajectory?.unique_frames != null) {
+    rldsLabelParts.push(`${rldsTrajectory.unique_frames} frames`);
+  }
+  if (rldsLabelParts.length === 1 && rldsTrajectory?.format) {
+    rldsLabelParts.push(String(rldsTrajectory.format).toUpperCase());
+  }
   const currentUrl =
     activeStep?.detail?.url ||
     steps.find((s) => s?.detail?.url)?.detail?.url ||
@@ -401,6 +418,20 @@ export default function VisualReplayPane({ visualEvidence }) {
             variant="soft"
             label={`${worksByLabel} · ${viewport.width} × ${viewport.height}`}
           />
+          {rldsTrajectory && (
+            <Chip
+              size="small"
+              color="secondary"
+              variant="soft"
+              component={isSafeMediaUrl(rldsTrajectory.url) ? "a" : "div"}
+              href={isSafeMediaUrl(rldsTrajectory.url) ? rldsTrajectory.url : undefined}
+              target={isSafeMediaUrl(rldsTrajectory.url) ? "_blank" : undefined}
+              rel={isSafeMediaUrl(rldsTrajectory.url) ? "noopener noreferrer" : undefined}
+              clickable={isSafeMediaUrl(rldsTrajectory.url)}
+              data-testid="replay-rlds-chip"
+              label={rldsLabelParts.join(" · ")}
+            />
+          )}
         </Stack>
 
         {/* Stage: Video or Screenshot + Animated Coordinate Target Ring */}
@@ -882,6 +913,13 @@ VisualReplayPane.propTypes = {
     step_count: PropTypes.number,
     screenshots: PropTypes.arrayOf(PropTypes.object),
     cua_guards: PropTypes.object,
+    rlds_trajectory: PropTypes.shape({
+      schema_version: PropTypes.string,
+      step_count: PropTypes.number,
+      unique_frames: PropTypes.number,
+      format: PropTypes.string,
+      url: PropTypes.string,
+    }),
     task: PropTypes.string,
     persona: PropTypes.oneOfType([
       PropTypes.string,

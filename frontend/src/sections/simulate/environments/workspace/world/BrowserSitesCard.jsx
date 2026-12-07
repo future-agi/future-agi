@@ -16,6 +16,13 @@ import {
   isValidPublicSitePattern,
 } from "../../buildDrawer/forms/BrowserSurfaceFields";
 
+const CERT_CHECK_LABELS = {
+  reset_idempotency: "Reset idempotency",
+  zero_action_baseline: "Zero-action baseline",
+  reference_rollout: "Reference rollout",
+  cheat_spoof_probe: "Anti-cheat probe",
+};
+
 export default function BrowserSitesCard({
   surface,
   canEdit = true,
@@ -49,6 +56,17 @@ export default function BrowserSitesCard({
   const readinessChecks = Array.isArray(surface.readiness_checks)
     ? surface.readiness_checks
     : [];
+  const cuaCertification =
+    surface.cua_certification &&
+    Array.isArray(surface.cua_certification.checks) &&
+    surface.cua_certification.checks.length > 0
+      ? surface.cua_certification
+      : null;
+  const proceduralCoverage =
+    surface.procedural_coverage &&
+    typeof surface.procedural_coverage.total_variants === "number"
+      ? surface.procedural_coverage
+      : null;
 
   const commitSites = async (nextSites, fallbackError) => {
     if (inFlightRef.current) return;
@@ -334,6 +352,106 @@ export default function BrowserSitesCard({
         </Alert>
       )}
 
+      {cuaCertification && (
+        <>
+          <Divider sx={{ my: 1.5 }} />
+          <Box data-testid="cua-rl-certification-gate">
+            <Stack
+              direction="row"
+              alignItems="center"
+              justifyContent="space-between"
+              sx={{ mb: 1 }}
+            >
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                fontWeight={600}
+              >
+                RL certification gate ({cuaCertification.passed_count}/
+                {cuaCertification.total_checks})
+              </Typography>
+              <Chip
+                size="small"
+                variant="soft"
+                color={cuaCertification.certified ? "success" : "error"}
+                label={cuaCertification.certified ? "Certified for RL" : "Certification failed"}
+              />
+            </Stack>
+            <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+              {cuaCertification.checks.map((chk) => {
+                const title = CERT_CHECK_LABELS[chk.name] || chk.name;
+                const status = chk.passed
+                  ? "passed"
+                  : chk.status === "not_run"
+                    ? "not run"
+                    : "failed";
+                return (
+                  <Chip
+                    key={chk.name}
+                    size="small"
+                    variant={chk.passed ? "soft" : "outlined"}
+                    color={chk.passed ? "success" : chk.status === "not_run" ? "default" : "error"}
+                    data-testid={`cua-cert-check-${chk.name}`}
+                    label={`${title} · ${status}`}
+                  />
+                );
+              })}
+            </Stack>
+          </Box>
+        </>
+      )}
+
+      {proceduralCoverage && (
+        <>
+          <Divider sx={{ my: 1.5 }} />
+          <Box data-testid="cua-procedural-coverage">
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              fontWeight={600}
+              sx={{ display: "block", mb: 1 }}
+            >
+              Procedural task pool (pass@{proceduralCoverage.k} filtered)
+            </Typography>
+            <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+              <Chip
+                size="small"
+                variant="soft"
+                color="primary"
+                label={`${proceduralCoverage.total_variants} generated variants`}
+              />
+              <Chip
+                size="small"
+                variant="soft"
+                color="success"
+                label={`${proceduralCoverage.kept_count} kept for RL`}
+              />
+              {proceduralCoverage.dropped_impossible_count > 0 && (
+                <Chip
+                  size="small"
+                  variant="outlined"
+                  label={`${proceduralCoverage.dropped_impossible_count} impossible dropped`}
+                />
+              )}
+              {proceduralCoverage.dropped_too_hard_count > 0 && (
+                <Chip
+                  size="small"
+                  variant="outlined"
+                  label={`${proceduralCoverage.dropped_too_hard_count} too hard dropped`}
+                />
+              )}
+              {proceduralCoverage.dropped_trivial_count > 0 && (
+                <Chip
+                  size="small"
+                  variant="outlined"
+                  label={`${proceduralCoverage.dropped_trivial_count} trivial dropped`}
+                />
+              )}
+            </Stack>
+          </Box>
+        </>
+      )}
+
       {readinessChecks.length > 0 && (
         <>
           <Divider sx={{ my: 1.5 }} />
@@ -402,6 +520,32 @@ BrowserSitesCard.propTypes = {
     simulated_sites: PropTypes.arrayOf(PropTypes.object),
     read_only_writes: PropTypes.bool,
     max_parallel_browsers: PropTypes.number,
+    cua_certification: PropTypes.shape({
+      schema_version: PropTypes.string,
+      certified: PropTypes.bool,
+      passed_count: PropTypes.number,
+      total_checks: PropTypes.number,
+      checks: PropTypes.arrayOf(
+        PropTypes.shape({
+          name: PropTypes.string,
+          status: PropTypes.string,
+          passed: PropTypes.bool,
+          duration_ms: PropTypes.number,
+          detail: PropTypes.string,
+        }),
+      ),
+    }),
+    procedural_coverage: PropTypes.shape({
+      schema_version: PropTypes.string,
+      total_variants: PropTypes.number,
+      kept_count: PropTypes.number,
+      dropped_impossible_count: PropTypes.number,
+      dropped_too_hard_count: PropTypes.number,
+      dropped_trivial_count: PropTypes.number,
+      dropped_ungraded_count: PropTypes.number,
+      k: PropTypes.number,
+      splits: PropTypes.object,
+    }),
     readiness_checks: PropTypes.arrayOf(
       PropTypes.shape({
         id: PropTypes.string,

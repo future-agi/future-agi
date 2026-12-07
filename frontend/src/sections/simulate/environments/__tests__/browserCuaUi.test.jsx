@@ -386,4 +386,96 @@ describe("Browser & Computer-Use Platform UI", () => {
     expect(chips).toHaveTextContent("File");
     expect(chips).toHaveTextContent("Guard");
   });
+
+  it("BrowserSitesCard renders RL certification gate and procedural pass@k pool only when present", () => {
+    const { rerender } = wrap(
+      <BrowserSitesCard
+        surface={{
+          kind: "browser",
+          works_by: "page",
+          viewport: { width: 1280, height: 800 },
+          allowed_sites: [],
+          simulated_sites: [{ name: "CloudProcure", host: "app.cloudprocure.test", pages: 5 }],
+          readiness_checks: [],
+        }}
+      />,
+    );
+    expect(screen.queryByTestId("cua-rl-certification-gate")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("cua-procedural-coverage")).not.toBeInTheDocument();
+
+    rerender(
+      <ThemeProvider theme={createTheme()}>
+        <BrowserSitesCard
+          surface={{
+            kind: "desktop",
+            works_by: "screen",
+            viewport: { width: 1280, height: 800 },
+            allowed_sites: [],
+            simulated_sites: [{ name: "CloudProcure", host: "app.cloudprocure.test", pages: 5 }],
+            cua_certification: {
+              schema_version: "alk.cua-certification.v1",
+              certified: true,
+              passed_count: 4,
+              total_checks: 4,
+              checks: [
+                { name: "reset_idempotency", status: "passed", passed: true, duration_ms: 1200 },
+                { name: "zero_action_baseline", status: "passed", passed: true, duration_ms: 400 },
+                { name: "reference_rollout", status: "passed", passed: true, duration_ms: 900 },
+                { name: "cheat_spoof_probe", status: "passed", passed: true, duration_ms: 1500 },
+              ],
+            },
+            procedural_coverage: {
+              total_variants: 120,
+              kept_count: 96,
+              dropped_impossible_count: 10,
+              dropped_trivial_count: 14,
+              k: 4,
+            },
+            readiness_checks: [],
+          }}
+        />
+      </ThemeProvider>,
+    );
+
+    expect(screen.getByTestId("cua-rl-certification-gate")).toHaveTextContent("Certified for RL");
+    expect(screen.getByTestId("cua-cert-check-reset_idempotency")).toHaveTextContent(
+      "Reset idempotency · passed",
+    );
+    expect(screen.getByTestId("cua-cert-check-cheat_spoof_probe")).toHaveTextContent(
+      "Anti-cheat probe · passed",
+    );
+    expect(screen.getByTestId("cua-procedural-coverage")).toHaveTextContent("120 generated variants");
+    expect(screen.getByTestId("cua-procedural-coverage")).toHaveTextContent("96 kept for RL");
+  });
+
+  it("VisualReplayPane uses a meaningful non-blank poster without #t seek jump and renders RLDS download chip", () => {
+    wrap(
+      <VisualReplayPane
+        visualEvidence={{
+          surface: "browser",
+          works_by: "page",
+          viewport: { width: 1280, height: 800 },
+          video_url: "https://cdn.futureagi.com/run.mp4",
+          screenshots: [
+            { step: 1, frame_ref: "before_step_1.png", url: "https://cdn.futureagi.com/blank.png" },
+            { step: 2, frame_ref: "after_step_2.png", url: "https://cdn.futureagi.com/app.png" },
+          ],
+          steps: [{ step: 1, action: "click", t_s: 0.5 }],
+          rlds_trajectory: {
+            schema_version: "alk.rlds-verl.v1",
+            step_count: 5,
+            unique_frames: 4,
+            format: "jsonl",
+            url: "https://cdn.futureagi.com/rlds.jsonl",
+          },
+        }}
+      />,
+    );
+    const video = screen.getByTestId("visual-replay-video");
+    expect(video.getAttribute("src")).toBe("https://cdn.futureagi.com/run.mp4");
+    expect(video.getAttribute("poster")).toBe("https://cdn.futureagi.com/app.png");
+    const rldsChip = screen.getByTestId("replay-rlds-chip");
+    expect(rldsChip).toHaveTextContent("RLDS · 5 steps · 4 frames");
+    expect(rldsChip.getAttribute("href")).toBe("https://cdn.futureagi.com/rlds.jsonl");
+  });
 });

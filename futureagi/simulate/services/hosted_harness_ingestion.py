@@ -134,6 +134,8 @@ _ARTIFACT_KINDS = {
     "visual_timeline",
     "screenshot",
     "cua_guards",
+    "rlds_trajectory",
+    "cua_certification",
     "transcript",
     "tool_trace",
     # The world's records at a trial's end with its action log, kept so a fixed check can grade it again.
@@ -175,11 +177,20 @@ _VISUAL_ARTIFACT_KINDS = (
     "video",
     "visual_timeline",
     "cua_guards",
+    "rlds_trajectory",
     "screenshot",
 )
 _RECORDING_ARTIFACT_KINDS = _AUDIO_RECORDING_ARTIFACT_KINDS | {"recording_video"}
 _PRIVATE_MEDIA_ARTIFACT_KINDS = frozenset(
-    {"screenshot", "video", "recording_video", "visual_timeline", "cua_guards"}
+    {
+        "screenshot",
+        "video",
+        "recording_video",
+        "visual_timeline",
+        "cua_guards",
+        "rlds_trajectory",
+        "cua_certification",
+    }
 )
 
 
@@ -219,8 +230,12 @@ def _normalized_artifact_content_type(
             "screenshot artifacts must be PNG, WebP, or JPEG raster images",
             status_code=422,
         )
-    if kind in ("visual_timeline", "cua_guards"):
+    if kind in ("visual_timeline", "cua_guards", "cua_certification"):
         return "application/json"
+    if kind == "rlds_trajectory":
+        if header.startswith(b"PAR1") or "parquet" in supplied.lower():
+            return "application/vnd.apache.parquet"
+        return "application/x-ndjson"
     if kind not in _RECORDING_ARTIFACT_KINDS:
         return supplied
     if len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WAVE":
@@ -1872,8 +1887,9 @@ def _ingest_hosted_visual_artifacts(
         (item for item in artifacts if item.kind == "visual_timeline"), None
     )
     guards_art = next((item for item in artifacts if item.kind == "cua_guards"), None)
+    rlds_art = next((item for item in artifacts if item.kind == "rlds_trajectory"), None)
     shots = [item for item in artifacts if item.kind == "screenshot"]
-    if not any([video, timeline_art, guards_art, shots]):
+    if not any([video, timeline_art, guards_art, rlds_art, shots]):
         return
 
     visual = dict(metadata.get("alk_visual_artifacts") or {})
@@ -1912,6 +1928,15 @@ def _ingest_hosted_visual_artifacts(
         parsed_guards = _read_hosted_json_artifact(guards_art, field="cua guards")
         if isinstance(parsed_guards, dict):
             visual["cua_guards"] = parsed_guards
+    if rlds_art is not None:
+        is_parquet = "parquet" in str(rlds_art.content_type or "").lower()
+        rlds_meta: dict[str, Any] = {
+            "schema_version": "alk.rlds-verl.v1",
+            "object_key": rlds_art.object_key,
+            "sha256": rlds_art.sha256,
+            "format": "parquet" if is_parquet else "jsonl",
+        }
+        visual["rlds_trajectory"] = rlds_meta
     timeline_steps = (
         visual.get("timeline", {}).get("steps")
         if isinstance(visual.get("timeline"), dict)

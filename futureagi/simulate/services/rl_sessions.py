@@ -1128,6 +1128,11 @@ def _forget_timed_out_sandbox(session_id) -> bool:
 
 def _boot(session_id) -> None:
     from simulate.services.browser_sites import browser_sites_at_pin
+    from simulate.services.browser_surface import (
+        detect_surface_kind,
+        effective_surface_metadata,
+        surface_summary_from_metadata,
+    )
     from simulate.services.hosted_harness_gateway import (
         _CHAT_RUNTIME_PATH,
         _SIMULATOR_SECRETS_PATH,
@@ -1135,6 +1140,7 @@ def _boot(session_id) -> None:
         _alk_source_overlay,
         _platform_simulator_material,
         _resolved_egress_domains,
+        _surface_launch_labels,
         _validate_resolved_egress_domains,
     )
 
@@ -1167,6 +1173,11 @@ def _boot(session_id) -> None:
     _validate_resolved_egress_domains(
         allowed_domains, max_domains=provider.max_egress_domains
     )
+    surface_kind = detect_surface_kind(env_payload, is_payload=True)
+    surface_meta = effective_surface_metadata(env_payload)
+    surface_summary = (
+        surface_summary_from_metadata(surface_meta) if surface_kind is not None else None
+    )
     sandbox = provider.create(
         SandboxLaunchSpec(
             # The same size hosted runs get, so a Daytona sandbox matches production's E2B one.
@@ -1175,7 +1186,10 @@ def _boot(session_id) -> None:
             disk_gb=int(getattr(settings, "ALK_E2B_TEMPLATE_DISK_GB", 10)),
             ttl_seconds=MAX_SESSION_SECONDS,
             os_user=str(getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control")),
-            labels={"futureagi.rl_session": str(session.id)},
+            labels={
+                "futureagi.rl_session": str(session.id),
+                **_surface_launch_labels(env_payload),
+            },
             allowed_domains=tuple(sorted(allowed_domains)),
             unrestricted_egress=bool(
                 getattr(settings, "ALK_HOSTED_EGRESS_UNRESTRICTED", False)
@@ -1252,6 +1266,19 @@ def _boot(session_id) -> None:
     _wait_until_up(preview)
     headers = {**preview.headers, "Authorization": f"Bearer {token}"}
     built = built_lock is not None
+    cua_serve_fields: dict[str, Any] = {}
+    if not built and surface_kind in ("browser", "desktop"):
+        cua_serve_fields["surface"] = surface_kind
+        allowed_sites = browser_sites_at_pin(env_payload)
+        if allowed_sites:
+            cua_serve_fields["browser_sites"] = list(allowed_sites)
+        if surface_kind == "desktop":
+            vp = (surface_summary or {}).get("viewport") or {"width": 1280, "height": 800}
+            cua_serve_fields["desktop_environment"] = {
+                "enabled": True,
+                "width": int(vp.get("width", 1280)),
+                "height": int(vp.get("height", 800)),
+            }
     served = requests.post(
         target_url(preview.url, "rl/serve", ""),
         json={
@@ -1260,6 +1287,7 @@ def _boot(session_id) -> None:
             "roster": dict(playable.roster),
             **({"lanes": BUILT_LANES} if built else {}),
             **({"secrets": secrets} if secrets else {}),
+            **cua_serve_fields,
         },
         headers=headers,
         # A built environment starts its world first: its database, and the agent's own build.
@@ -1791,11 +1819,18 @@ def rl_access(
     cannot see it: the active lock with its train and test task counts, the address and names
     a trainer uses, and its attempts, newest first. ``extra_attempts`` adds rows of another
     kind ("train my model" episodes) for the same environment."""
+    from simulate.services.browser_surface import (
+        effective_surface_metadata,
+        surface_summary_from_metadata,
+    )
     from simulate.services.harness_environment import environment_name
 
     environment = _rl_environments(request).filter(id=environment_id).first()
     if environment is None:
         return None
+    env_surface = surface_summary_from_metadata(
+        effective_surface_metadata(environment.payload)
+    )
     lock = (
         HarnessLockedVersion.no_workspace_objects.filter(
             environment=environment, unlocked_at__isnull=True
@@ -1808,6 +1843,7 @@ def rl_access(
         "environment_id": str(environment.id),
         "locked": lock is not None,
         "lock": None,
+        "surface": env_surface,
         "sessions": [],
     }
     if lock is None:
