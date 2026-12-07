@@ -28,12 +28,17 @@ class MatchRow(TypedDict):
     at: str | None
 
 
+def _unread(span: WorkerEvent, side: str) -> bool:
+    """Whether a tool call's side holds the marker for content that could not be
+    read in full: it is not the call's own, so it is never compared with a row's."""
+    return side in (span.get("content_unavailable") or ())
+
+
 def _sig(span: WorkerEvent) -> str | None:
-    return (
-        digest(span.get("input"))
-        if span["type"] == "tool_call"
-        else (span.get("task") or None)
-    )
+    if span["type"] == "tool_call":
+        # An input that could not be read is no evidence: the match rests on time.
+        return None if _unread(span, "input") else digest(span.get("input"))
+    return span.get("task") or None
 
 
 def _fits(row: MatchRow, span: WorkerEvent) -> bool:
@@ -145,7 +150,7 @@ def _same_outcome(
         status, mine, theirs = (
             span.get("status"),
             row["output"],
-            digest(span.get("output")),
+            None if _unread(span, "output") else digest(span.get("output")),
         )
     else:
         status = returned.get("status") if returned is not None else None

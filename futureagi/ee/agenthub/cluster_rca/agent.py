@@ -2507,7 +2507,7 @@ class ClusterAnalysisAgent:
         # ---- Notable attributes (ClickHouse per-trace lookup). Graceful no-op.
         notable_attributes: dict[str, Any] = {}
         try:
-            for attr in list_attributes_for_trace(trace_uuid):
+            for attr in list_attributes_for_trace(self.project_id, trace_uuid):
                 if len(attr.values) == 1:
                     notable_attributes[attr.key] = attr.values[0]
                 else:

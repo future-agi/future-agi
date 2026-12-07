@@ -23,6 +23,11 @@ class SessionAnalyticsQueryBuilder(BaseQueryBuilder):
     trace context (including ``trace_session_id`` and ``end_user_id``)
     into every span row.
 
+    The queries read only ids, times, token counts and cost. None selects
+    span ``input`` or ``output``: on a span whose content is stored as items
+    those columns hold only a preview, so a message read belongs in a reader
+    that hydrates the content or refuses.
+
     Args:
         project_id: Project UUID string.
     """
@@ -36,7 +41,7 @@ class SessionAnalyticsQueryBuilder(BaseQueryBuilder):
         """Not used directly -- call specific build_* methods instead."""
         raise NotImplementedError(
             "Use build_session_metrics_query, build_session_navigation_query, "
-            "build_user_stats_query, or build_first_last_message_query instead."
+            "or build_user_stats_query instead."
         )
 
     # ------------------------------------------------------------------
@@ -113,21 +118,12 @@ class SessionAnalyticsQueryBuilder(BaseQueryBuilder):
         Returns:
             A ``(query_string, params)`` tuple.
 
-        P3b step1.5 — DORMANT, NOT id-remap-resolved (intentional). This CH query
-        ERRORS on the v2 spans schema (CH 25.3): `trace_session_id` is
-        `Nullable(UUID)` and the committed `AND trace_session_id != ''` raises
-        `Code 376 Cannot parse uuid : converting '' to UUID`, so its only caller
-        (`tracer/utils/session.py::_try_session_navigation_ch`) always hits the
-        `except` and falls back to the PG navigation path. A read that cannot
-        execute can produce neither a gate-B byte-identical proof nor a gate-C
-        straddler-unify, so adding remap resolution here would be untestable dead
-        SQL. Mirrors the end_user `dashboard.py` deferral (commit 9bcbff7e7).
-        SEQUENCING FLAG (human): when the `!= ''`→`Nullable(UUID)` bug is fixed to
-        make this CH path live, it MUST simultaneously resolve `trace_session_id`
-        new→old (mirror `build_session_metrics_query` above) BEFORE step2's
-        ingestion flip — else session prev/next-nav splits a cross-cutover
-        straddler. The transitively-reached `build_first_last_message_query` (fed
-        this query's session ids) is dormant for the same reason.
+        Nothing live calls this method: session navigation uses
+        ``SessionAnalyticsQueryBuilderV2.build_session_navigation_query``. It
+        does not resolve ``trace_session_id`` through the id remap. Before
+        anything calls it again, resolve ``trace_session_id`` new to old as
+        ``build_session_metrics_query`` does, or previous/next navigation
+        splits a session whose spans carry both its old and its new id.
         """
         params = dict(self.params)
 
@@ -213,53 +209,3 @@ class SessionAnalyticsQueryBuilder(BaseQueryBuilder):
         WHERE end_user_id = %(user_id)s
         """
         return query, params
-
-    # ------------------------------------------------------------------
-    # First/last message per session
-    # ------------------------------------------------------------------
-
-    def build_first_last_message_query(
-        self, session_ids: list[str]
-    ) -> tuple[str, dict[str, Any]]:
-        """Build queries returning the first and last input/output per session.
-
-        Uses ClickHouse's ``LIMIT 1 BY`` to efficiently get the first and
-        last root spans per session.
-
-        Args:
-            session_ids: List of session ID strings.
-
-        Returns:
-            A ``(first_query, last_query, params)`` tuple. Both queries share
-            the same params dict.
-
-        P3b step1.5 — DORMANT, NOT id-remap-resolved: the only caller
-        (`_try_session_navigation_ch`) runs `build_session_navigation_query`
-        FIRST, which errors on the v2 schema (see that method) and short-circuits
-        to PG, so this never executes on CH. Resolve it together with the nav
-        query when that path is made live (same SEQUENCING FLAG).
-        """
-        params = dict(self.params)
-        params["session_ids"] = session_ids
-
-        first_query = f"""
-        SELECT trace_session_id, input, output
-        FROM {self.TABLE}
-        {self.project_where()}
-          AND trace_session_id IN %(session_ids)s
-          AND (parent_span_id IS NULL OR parent_span_id = '')
-        ORDER BY start_time ASC
-        LIMIT 1 BY trace_session_id
-        """
-
-        last_query = f"""
-        SELECT trace_session_id, input, output
-        FROM {self.TABLE}
-        {self.project_where()}
-          AND trace_session_id IN %(session_ids)s
-          AND (parent_span_id IS NULL OR parent_span_id = '')
-        ORDER BY start_time DESC
-        LIMIT 1 BY trace_session_id
-        """
-
-        return first_query, last_query, params

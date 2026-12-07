@@ -9,15 +9,21 @@ on the 656 GB ``tracer_observation_span`` table now that the GINs are gone.
 Each helper degrades gracefully: if ClickHouse is disabled / unavailable
 it returns the same shape an empty result would, with an info-level log,
 so callers can keep working (though potentially with degraded results
-until CH is restored).
+until CH is restored). The simulator lookup raises a failed read instead
+of answering it with an empty set.
 
-Notes on the schema:
-  - ``spans`` (the CH table mirroring tracer_observation_span) holds the
-    raw JSON in ``span_attributes_raw`` and ``eval_attributes`` (String
-    columns, ZSTD-compressed).
-  - ``spans`` also has ``attrs_string``/``attrs_number``/``attrs_bool``
-    Map columns shredded from ``span_attributes``. ``mapContains(...)`` over
-    these maps is the cheapest way to test key existence.
+Notes on the schema (the v2 ``spans`` table):
+  - ``attrs_string``/``attrs_number``/``attrs_bool`` are Map columns
+    holding the span attributes by value type. ``mapContains(...)`` over
+    these maps is the cheapest way to test key existence. Trajectory
+    compaction never changes them.
+  - ``attributes_extra`` is a String column with the JSON of every other
+    attribute (null, array and object values among them). On a compacted
+    (``items_v1``) row it lacks the promoted content attributes and holds
+    sentinel keys, so SQL here reads only a fixed key that is neither.
+  - ``spans`` is a ReplacingMergeTree: the newest version (``_version``)
+    of a span decides its attributes and whether it is deleted
+    (``is_deleted``); older versions stay readable until a merge.
 """
 
 from __future__ import annotations
@@ -49,6 +55,18 @@ _READ_SETTINGS = {
     "result_overflow_mode": "throw",
     "timeout_overflow_mode": "throw",
 }
+
+# The ORDER BY of ``spans``: the rows a ReplacingMergeTree merge collapses into
+# one span, so grouping by it and taking argMax(..., _version) reads each
+# span's newest version.
+_SPAN_VERSION_KEY = (
+    "project_id, observation_type, service_name, toStartOfHour(start_time), "
+    "trace_id, id"
+)
+# Trace ids bound into one statement: parameters are inlined (about 40 bytes
+# a UUID) and ClickHouse parses at most max_query_size (256 KiB) of it.
+_TRACE_ID_BATCH = 2_500
+_SIMULATOR_CALL_KEY = "fi.simulator.call_execution_id"
 
 
 def _read_settings(*, max_result_rows: int) -> dict[str, int | str]:
@@ -132,19 +150,22 @@ def list_attribute_keys_for_project(project_id: str) -> list[AttributeKey]:
     ]
 
 
-def list_attributes_for_trace(trace_id: str) -> list[TraceAttribute]:
+def list_attributes_for_trace(project_id: str, trace_id: str) -> list[TraceAttribute]:
     """Return distinct (key, type, values[]) per attribute on a single trace.
 
     Walks the three shredded Map columns (``attrs_string`` /
-    ``attrs_number`` / ``attrs_bool``) for every span in the trace,
-    groups by key, and emits one row per key with the distinct value set
-    seen across that trace's spans. A trace with consistent attribute
-    values renders cleanly; cross-span drift (e.g. a flag toggled mid-trace)
-    surfaces as ``values=["a", "b"]``.
+    ``attrs_number`` / ``attrs_bool``) of the newest version of every live
+    span of the trace, groups by key, and emits one row per key with the
+    distinct value set seen across that trace's spans. A trace with
+    consistent attribute values renders cleanly; cross-span drift (e.g. a
+    flag toggled mid-trace) surfaces as ``values=["a", "b"]``.
+
+    Only the spans ``project_id`` holds are read: the same trace id can be
+    held by another project. A missing project or trace reads nothing.
 
     Returns an empty list (with a log) if ClickHouse is unavailable.
     """
-    if not trace_id:
+    if not project_id or not trace_id:
         return []
     if not is_clickhouse_enabled():
         logger.info(
@@ -153,42 +174,56 @@ def list_attributes_for_trace(trace_id: str) -> list[TraceAttribute]:
         )
         return []
 
-    # arrayZip(mapKeys, mapValues) flattened by ARRAY JOIN gives us one
+    # ``latest`` holds one row per span with its newest version's maps.
+    # arrayZip(mapKeys, mapValues) flattened by ARRAY JOIN then gives one
     # row per (span, key, value) tuple. The CTE unions the three typed
     # Maps so we can group by key once across all of them.
-    query = """
-        WITH attrs AS (
-            SELECT pair.1 AS key, toString(pair.2) AS value, 'string' AS type
+    query = f"""
+        WITH latest AS (
+            SELECT
+                argMax(attrs_string, _version) AS latest_string,
+                argMax(attrs_number, _version) AS latest_number,
+                argMax(attrs_bool, _version) AS latest_bool,
+                argMax(is_deleted, _version) AS latest_deleted
             FROM spans
+            WHERE project_id = %(pid)s AND trace_id = %(trace_id)s
+            GROUP BY {_SPAN_VERSION_KEY}
+        ),
+        attrs AS (
+            SELECT pair.1 AS attr_key, toString(pair.2) AS attr_value,
+                   'string' AS attr_type
+            FROM latest
             ARRAY JOIN arrayZip(
-                mapKeys(attrs_string), mapValues(attrs_string)
+                mapKeys(latest_string), mapValues(latest_string)
             ) AS pair
-            WHERE toString(trace_id) = %(trace_id)s
+            WHERE latest_deleted = 0
 
             UNION ALL
 
-            SELECT pair.1 AS key, toString(pair.2) AS value, 'number' AS type
-            FROM spans
+            SELECT pair.1 AS attr_key, toString(pair.2) AS attr_value,
+                   'number' AS attr_type
+            FROM latest
             ARRAY JOIN arrayZip(
-                mapKeys(attrs_number), mapValues(attrs_number)
+                mapKeys(latest_number), mapValues(latest_number)
             ) AS pair
-            WHERE toString(trace_id) = %(trace_id)s
+            WHERE latest_deleted = 0
 
             UNION ALL
 
-            SELECT pair.1 AS key, toString(pair.2) AS value, 'boolean' AS type
-            FROM spans
+            SELECT pair.1 AS attr_key, toString(pair.2) AS attr_value,
+                   'boolean' AS attr_type
+            FROM latest
             ARRAY JOIN arrayZip(
-                mapKeys(attrs_bool), mapValues(attrs_bool)
+                mapKeys(latest_bool), mapValues(latest_bool)
             ) AS pair
-            WHERE toString(trace_id) = %(trace_id)s
+            WHERE latest_deleted = 0
         )
-        SELECT key, any(type) AS type, groupUniqArray(value) AS values
+        SELECT attr_key, any(attr_type), groupUniqArray(attr_value)
         FROM attrs
-        GROUP BY key
-        ORDER BY key
+        GROUP BY attr_key
+        ORDER BY attr_key
     """
-    params = {"trace_id": str(trace_id)}
+    params = {"pid": str(project_id), "trace_id": str(trace_id)}
 
     try:
         client = ClickHouseClient()
@@ -481,17 +516,35 @@ def aggregate_attribute_over_traces(
 
 def trace_ids_with_simulator_call_execution_id(
     trace_ids: Iterable[str],
+    *,
+    project_ids: Iterable[str],
 ) -> set[str]:
-    """Return the subset of ``trace_ids`` that have at least one span carrying
-    the ``fi.simulator.call_execution_id`` key in ``span_attributes``
-    (with a non-null value).
+    """Return the subset of ``trace_ids`` that, in one of ``project_ids``,
+    have at least one live span carrying the ``fi.simulator.call_execution_id``
+    span attribute with a non-null value.
+
+    Each span is judged by its newest version: a span whose newest version
+    is deleted, or no longer carries the key, does not count. A string,
+    number or boolean value is in the typed maps; any other value (null,
+    array, object) is in ``attributes_extra``, whose copy of this key
+    trajectory compaction never removes, so the answer is the same in every
+    trajectory read state.
+
+    Only the given projects are read: the same trace id can be held by
+    another project. Without a project or a trace id nothing is read.
 
     Replaces the old ``Exists()`` subquery in
     ``tracer/utils/replay_session.py`` which used
     ``span_attributes__has_key`` + ``span_attributes__contains``.
+
+    Returns an empty set (with a log) if ClickHouse is unavailable; a failed
+    read raises.
     """
-    trace_id_list = [str(t) for t in trace_ids if t]
-    if not trace_id_list:
+    trace_id_list = list(dict.fromkeys(str(t) for t in trace_ids if t))
+    if isinstance(project_ids, str):
+        project_ids = (project_ids,)
+    project_id_list = tuple(sorted({str(p) for p in project_ids if p}))
+    if not trace_id_list or not project_id_list:
         return set()
     if not _ch_available():
         logger.info(
@@ -500,161 +553,51 @@ def trace_ids_with_simulator_call_execution_id(
         )
         return set()
 
-    # mapContains is O(map size); for the typed shred path we can fall
-    # back to JSONExtractRaw against span_attributes_raw for spans whose
-    # value got bucketed into a different map or where the key didn't
-    # land in the str map. The OR keeps us safe regardless of which map
-    # the key was assigned to (string vs numeric vs bool).
-    query = """
-        SELECT DISTINCT toString(trace_id)
-        FROM spans
-        WHERE trace_id IN %(trace_ids)s
-          AND (
-                mapContains(attrs_string,  'fi.simulator.call_execution_id')
-             OR mapContains(attrs_number,  'fi.simulator.call_execution_id')
-             OR mapContains(attrs_bool, 'fi.simulator.call_execution_id')
-             OR JSONHas(span_attributes_raw, 'fi.simulator.call_execution_id')
-          )
-          AND JSONExtractRaw(span_attributes_raw,
-                             'fi.simulator.call_execution_id') NOT IN ('null', '')
+    # Grouping by the sorting key gives one row per span, and argMax over
+    # _version reads its newest version: neither a deleted span nor an older
+    # version that still carried the key can count.
+    query = f"""
+        SELECT trace_id
+        FROM (
+            SELECT
+                trace_id,
+                argMax(is_deleted, _version) AS latest_deleted,
+                argMax(
+                    mapContains(attrs_string, %(key)s)
+                    OR mapContains(attrs_number, %(key)s)
+                    OR mapContains(attrs_bool, %(key)s)
+                    OR JSONExtractRaw(attributes_extra, %(key)s) NOT IN ('', 'null'),
+                    _version
+                ) AS latest_marked
+            FROM spans
+            WHERE project_id IN %(project_ids)s
+              AND trace_id IN %(trace_ids)s
+            GROUP BY {_SPAN_VERSION_KEY}
+        )
+        WHERE latest_deleted = 0 AND latest_marked = 1
+        GROUP BY trace_id
     """
-    try:
-        client = get_clickhouse_client()
-        rows, _column_types, _query_time_ms = client.execute_read(
-            query,
-            {"trace_ids": trace_id_list},
-            timeout_ms=_READ_TIMEOUT_MS,
-            settings=_read_settings(max_result_rows=max(1, len(trace_id_list))),
-        )
-        return {row[0] for row in rows}
-    except Exception as e:
-        logger.warning(
-            "ch_simulator_lookup_failed",
-            error=str(e),
-            trace_count=len(trace_id_list),
-        )
-        return set()
-
-
-def spans_by_eval_attribute_call_execution_ids(
-    call_execution_ids: Iterable[str],
-) -> dict[str, list[dict]]:
-    """For each call_execution_id, return the spans whose ``eval_attributes``
-    contain ``{"fi.simulator.call_execution_id": <call_execution_id>}``.
-
-    Output: ``{call_execution_id: [{"id": str, "trace_id": str,
-                                    "eval_attributes": str (raw JSON)}, ...]}``.
-
-    Replaces the OR-of-Q-objects against PG ``eval_attributes__contains``
-    in ``simulate/views/run_test.py``.
-    """
-    ids = [str(c) for c in call_execution_ids if c]
-    if not ids:
-        return {}
-    if not _ch_available():
-        logger.info(
-            "ch_unavailable_for_eval_attr_lookup",
-            call_execution_count=len(ids),
-        )
-        return {}
-
-    # JSONExtractString for an exact value match — equivalent to PG's
-    # ``eval_attributes @> '{"k": "v"}'`` when the value is a scalar string.
-    query = """
-        SELECT
-            toString(id)        AS span_id,
-            toString(trace_id)  AS trace_id,
-            JSONExtractString(eval_attributes,
-                              'fi.simulator.call_execution_id') AS call_exec_id,
-            eval_attributes     AS eval_attributes
-        FROM spans
-        WHERE JSONExtractString(eval_attributes,
-                                'fi.simulator.call_execution_id') IN %(ids)s
-    """
-    out: dict[str, list[dict]] = {}
-    try:
-        client = get_clickhouse_client()
-        rows, _column_types, _query_time_ms = client.execute_read(
-            query,
-            {"ids": ids},
-            timeout_ms=_READ_TIMEOUT_MS,
-            settings=_read_settings(max_result_rows=_READ_MAX_RESULT_ROWS),
-        )
-        for span_id, trace_id, call_exec_id, eval_attrs in rows:
-            out.setdefault(call_exec_id, []).append(
+    client = get_clickhouse_client()
+    found: set[str] = set()
+    for start in range(0, len(trace_id_list), _TRACE_ID_BATCH):
+        batch = tuple(trace_id_list[start : start + _TRACE_ID_BATCH])
+        try:
+            rows, _column_types, _query_time_ms = client.execute_read(
+                query,
                 {
-                    "id": span_id,
-                    "trace_id": trace_id,
-                    "eval_attributes": eval_attrs,
-                }
+                    "key": _SIMULATOR_CALL_KEY,
+                    "project_ids": project_id_list,
+                    "trace_ids": batch,
+                },
+                timeout_ms=_READ_TIMEOUT_MS,
+                settings=_read_settings(max_result_rows=len(batch)),
             )
-        return out
-    except Exception as e:
-        logger.warning(
-            "ch_eval_attr_lookup_failed",
-            error=str(e),
-            call_execution_count=len(ids),
-        )
-        return {}
-
-
-def span_id_by_provider_log_id(
-    project_id: str,
-    provider: str,
-    provider_log_id: str,
-) -> str | None:
-    """Look up the most recent span id for a ``(project, provider, provider_log_id)``.
-
-    Mirrors the OR-Q lookup in ``tracer/utils/observability_provider.py`` which
-    previously used three JSONB filters on PG (``metadata__provider_log_id``,
-    ``span_attributes__raw_log__id``, ``eval_attributes__raw_log__id``).
-
-    Returns the span id as a string, or None if not found / CH unavailable.
-    """
-    if not provider_log_id:
-        return None
-    if not _ch_available():
-        logger.info(
-            "ch_unavailable_for_provider_log_lookup",
-            provider_log_id=provider_log_id,
-        )
-        return None
-
-    # The previous PG query also matched ``metadata.provider_log_id`` (note:
-    # ``metadata`` lives in ``metadata_map`` in CH) and ``eval_attributes``.
-    # The denormalized ``spans`` table has no ``eval_attributes`` column
-    # (only the CDC landing table ``tracer_observation_span`` does), so that
-    # branch is dropped here: ``metadata_map['provider_log_id']`` reliably
-    # carries the provider_log_id written at span creation.
-    query = """
-        SELECT toString(id)
-        FROM spans
-        WHERE project_id = %(project_id)s
-          AND provider   = %(provider)s
-          AND (
-                metadata_map['provider_log_id']                                = %(pid)s
-             OR JSONExtractString(span_attributes_raw, 'raw_log', 'id')       = %(pid)s
-          )
-        ORDER BY updated_at DESC
-        LIMIT 1
-    """
-    try:
-        client = get_clickhouse_client()
-        rows, _column_types, _query_time_ms = client.execute_read(
-            query,
-            {
-                "project_id": str(project_id),
-                "provider": provider,
-                "pid": provider_log_id,
-            },
-            timeout_ms=_READ_TIMEOUT_MS,
-            settings=_read_settings(max_result_rows=1),
-        )
-        return rows[0][0] if rows else None
-    except Exception as e:
-        logger.warning(
-            "ch_provider_log_lookup_failed",
-            error=str(e),
-            provider_log_id=provider_log_id,
-        )
-        return None
+        except Exception as e:
+            logger.warning(
+                "ch_simulator_lookup_failed",
+                error=str(e),
+                trace_count=len(trace_id_list),
+            )
+            raise
+        found.update(str(row[0]) for row in rows)
+    return found

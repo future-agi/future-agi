@@ -2283,6 +2283,64 @@ def test_a_row_that_cannot_be_told_apart_is_kept_rather_than_dropped():
     assert len(_searches(spans[:-1], [bare])) == 2
 
 
+def test_a_row_with_no_id_is_matched_by_time_to_a_call_whose_input_was_unread():
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CONTENT_UNAVAILABLE_TEXT,
+    )
+
+    # Only the stored preview of the span's input could be read: it holds the marker.
+    unread = _span(
+        "a",
+        "r",
+        "tool",
+        "search",
+        "2024-11-01T09:50:02",
+        "2024-11-01T09:50:02",
+        input=CONTENT_UNAVAILABLE_TEXT,
+        content_unavailable=["input"],
+    )
+    spans = [*_RESEARCH, unread]
+    rows = [_search_row("a", 2)]
+    events = worker_timeline(spans, [], run_key=RUN, traced_calls=rows)["events"]
+    # The marker is never compared with the row's input: the row is the span's call by
+    # time, shown once, with the row's input in place of the marker.
+    (call,) = [one for one in events if one["type"] == "tool_call"]
+    assert call["span_id"] == "a"
+    assert call["row"] == 0
+    assert call["input"] == {"q": "a"}
+    assert "content_unavailable" not in call
+    # Two rows in its time: the marker tells neither apart, so both are kept.
+    assert len(_searches(spans, [_search_row("b", 2), _search_row("a", 2)])) == 3
+
+
+def test_a_row_with_no_id_is_the_call_of_a_span_whose_output_was_unread():
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CONTENT_UNAVAILABLE_TEXT,
+    )
+
+    unread = _span(
+        "a",
+        "r",
+        "tool",
+        "search",
+        "2024-11-01T09:50:02",
+        "2024-11-01T09:50:02",
+        input=json.dumps({"q": "a"}),
+        output=CONTENT_UNAVAILABLE_TEXT,
+        content_unavailable=["output"],
+    )
+    spans = [*_RESEARCH, unread]
+    rows = [_search_row("a", 2, result={"hits": 3})]
+    events = worker_timeline(spans, [], run_key=RUN, traced_calls=rows)["events"]
+    # The marker is not an outcome that differs from the row's: one call, shown with
+    # the row's output in place of the marker.
+    (call,) = [one for one in events if one["type"] == "tool_call"]
+    assert call["span_id"] == "a"
+    assert call["row"] == 0
+    assert call["output"] == {"hits": 3}
+    assert "content_unavailable" not in call
+
+
 def test_a_sealed_hand_off_the_spans_did_not_show_is_kept_whatever_order_the_rows_come_in():
     spans = [
         *_RESEARCH[:2],

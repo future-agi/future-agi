@@ -100,6 +100,25 @@ class TestTheReadPathMakesNoLlmCall:
         )
 
 
+class TestTheAttributesAreReadInTheClusterProject:
+    def test_the_attribute_lookup_is_given_the_cluster_project(self):
+        """The same trace id can be held by another project; the notable
+        attributes come from the cluster's project only."""
+        with (
+            patch(
+                "ee.agenthub.cluster_rca.agent.list_attributes_for_trace",
+                return_value=[],
+            ) as lookup,
+            patch(
+                "ee.agenthub.cluster_rca.selectors.trace_eval_results",
+                return_value=[],
+            ),
+        ):
+            _agent([_span(0)])._read_trace("T01", "summary")
+
+        lookup.assert_called_once_with("proj-1", TRACE_UUID)
+
+
 class TestThePayloadIsBounded:
     def test_a_thousand_chatty_spans_stay_under_the_trace_budget(self):
         # Each span alone is far past any per-field cap; only a whole-trace

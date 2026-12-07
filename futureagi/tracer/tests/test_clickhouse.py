@@ -7739,6 +7739,16 @@ class TestVoiceCallListQueryBuilder:
         query, params = builder.build_annotation_query([], ["label-1"])
         assert query == ""
 
+    @staticmethod
+    def _dev_read_state():
+        """Pin NOT_READY: the dev statement, built with no read-state probe."""
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryReadState,
+            pinned_read_state,
+        )
+
+        return pinned_read_state(TrajectoryReadState.NOT_READY)
+
     def test_child_spans_query(self):
         """Phase 4 should fetch non-root spans for given trace_ids."""
         from tracer.services.clickhouse.query_builders.voice_call_list import (
@@ -7746,7 +7756,8 @@ class TestVoiceCallListQueryBuilder:
         )
 
         builder = VoiceCallListQueryBuilder(project_id="test-project-id")
-        query, params = builder.build_child_spans_query(["trace-1", "trace-2"])
+        with self._dev_read_state():
+            query, params = builder.build_child_spans_query(["trace-1", "trace-2"])
         assert "parent_span_id IS NOT NULL" in query
         assert "trace_id IN %(trace_ids)s" in query
         assert params["trace_ids"] == ("trace-1", "trace-2")
@@ -8686,6 +8697,16 @@ class TestVoiceCallListQueryBuilderComprehensive:
     # Phase 4: Child spans — edge cases
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _dev_read_state():
+        """Pin NOT_READY: the dev statement, built with no read-state probe."""
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryReadState,
+            pinned_read_state,
+        )
+
+        return pinned_read_state(TrajectoryReadState.NOT_READY)
+
     def test_child_spans_query_scopes_to_project(self):
         """Child spans query should scope by project_id."""
         from tracer.services.clickhouse.query_builders.voice_call_list import (
@@ -8693,7 +8714,8 @@ class TestVoiceCallListQueryBuilderComprehensive:
         )
 
         builder = VoiceCallListQueryBuilder(project_id="proj-1")
-        query, params = builder.build_child_spans_query(["trace-1"])
+        with self._dev_read_state():
+            query, params = builder.build_child_spans_query(["trace-1"])
         assert "project_id = %(project_id)s" in query
         assert params["project_id"] == "proj-1"
 
@@ -8704,7 +8726,8 @@ class TestVoiceCallListQueryBuilderComprehensive:
         )
 
         builder = VoiceCallListQueryBuilder(project_id="proj-1")
-        query, _ = builder.build_child_spans_query(["trace-1"])
+        with self._dev_read_state():
+            query, _ = builder.build_child_spans_query(["trace-1"])
         assert "is_deleted = 0" in query
 
     def test_child_spans_query_orders_by_start_time(self):
@@ -8714,7 +8737,8 @@ class TestVoiceCallListQueryBuilderComprehensive:
         )
 
         builder = VoiceCallListQueryBuilder(project_id="proj-1")
-        query, _ = builder.build_child_spans_query(["trace-1"])
+        with self._dev_read_state():
+            query, _ = builder.build_child_spans_query(["trace-1"])
         assert "ORDER BY start_time ASC" in query
 
     def test_child_spans_query_selects_span_columns(self):
@@ -8724,7 +8748,8 @@ class TestVoiceCallListQueryBuilderComprehensive:
         )
 
         builder = VoiceCallListQueryBuilder(project_id="proj-1")
-        query, _ = builder.build_child_spans_query(["trace-1"])
+        with self._dev_read_state():
+            query, _ = builder.build_child_spans_query(["trace-1"])
         for col in [
             "id",
             "trace_id",
@@ -8749,7 +8774,8 @@ class TestVoiceCallListQueryBuilderComprehensive:
 
         trace_ids = [f"trace-{i}" for i in range(100)]
         builder = VoiceCallListQueryBuilder(project_id="proj-1")
-        _, params = builder.build_child_spans_query(trace_ids)
+        with self._dev_read_state():
+            _, params = builder.build_child_spans_query(trace_ids)
         assert len(params["trace_ids"]) == 100
 
     # ------------------------------------------------------------------
@@ -9926,52 +9952,19 @@ class TestSessionAnalyticsQueryBuilder:
         assert "project_id" in query
         assert params["project_id"] == self.PROJECT_ID
 
-    # -- First/last message query --
+    # -- Span content --
 
-    def test_first_last_message_query_structure(self):
-        """Should return two queries (first and last) with shared params."""
+    def test_no_query_reads_span_content(self):
+        """No query selects span input or output, which may hold only a preview."""
         builder = self._make_builder()
-        first_q, last_q, params = builder.build_first_last_message_query(
-            ["sess-1", "sess-2"]
-        )
-        assert isinstance(first_q, str)
-        assert isinstance(last_q, str)
-        assert params["session_ids"] == ["sess-1", "sess-2"]
-
-    def test_first_message_orders_asc(self):
-        """First message query should ORDER BY start_time ASC."""
-        builder = self._make_builder()
-        first_q, _, _ = builder.build_first_last_message_query(["sess-1"])
-        assert "ORDER BY start_time ASC" in first_q
-
-    def test_last_message_orders_desc(self):
-        """Last message query should ORDER BY start_time DESC."""
-        builder = self._make_builder()
-        _, last_q, _ = builder.build_first_last_message_query(["sess-1"])
-        assert "ORDER BY start_time DESC" in last_q
-
-    def test_first_last_message_uses_limit_1_by(self):
-        """Both queries should use LIMIT 1 BY trace_session_id."""
-        builder = self._make_builder()
-        first_q, last_q, _ = builder.build_first_last_message_query(["sess-1"])
-        assert "LIMIT 1 BY trace_session_id" in first_q
-        assert "LIMIT 1 BY trace_session_id" in last_q
-
-    def test_first_last_message_filters_root_spans(self):
-        """Both queries should filter parent_span_id IS NULL."""
-        builder = self._make_builder()
-        first_q, last_q, _ = builder.build_first_last_message_query(["sess-1"])
-        assert "parent_span_id IS NULL" in first_q
-        assert "parent_span_id IS NULL" in last_q
-
-    def test_first_last_message_selects_io(self):
-        """Both queries should select input and output columns."""
-        builder = self._make_builder()
-        first_q, last_q, _ = builder.build_first_last_message_query(["sess-1"])
-        assert "input" in first_q
-        assert "output" in first_q
-        assert "input" in last_q
-        assert "output" in last_q
+        assert not hasattr(builder, "build_first_last_message_query")
+        queries = [
+            builder.build_session_metrics_query(["sess-1"])[0],
+            builder.build_session_navigation_query()[0],
+            builder.build_user_stats_query("user-123")[0],
+        ]
+        for query in queries:
+            assert not re.search(r"\b(input|output|payload_envelope)\b", query)
 
 
 # ============================================================================

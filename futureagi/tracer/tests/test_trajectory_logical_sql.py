@@ -1208,3 +1208,93 @@ def test_scoped_trace_ids_reports_a_refused_content_filter_as_unavailable(
             )
             is None
         )
+
+
+# --------------------------------------------------------------------------- #
+# Raw attributes text: no logical rewrite in either compiler
+# --------------------------------------------------------------------------- #
+_RAW_ATTRIBUTE_CODE = "logical_attribute_unsupported:raw_attributes_filter"
+_RAW_ATTRIBUTE_FILTERS = (
+    ("attributes_extra", "contains", "abc"),
+    ("span_attributes_raw", "contains", "abc"),
+    ("span_attributes_raw", "not_contains", "abc"),
+    ("attributes_extra", "equals", "{}"),
+)
+
+
+def _compile(compiler, state, *filters):
+    translate = _translate_v1 if compiler == "v1" else _translate
+    return translate(state, *filters)
+
+
+@pytest.mark.parametrize("compiler", ["v1", "v2"])
+@pytest.mark.parametrize("state", [READY, KILLED])
+@pytest.mark.parametrize(("column", "op", "value"), _RAW_ATTRIBUTE_FILTERS)
+def test_raw_attributes_filter_in_a_compacted_scope_refuses(
+    compiler, state, column, op, value
+):
+    """On an items_v1 row the promoted content keys are moved out of
+    ``attributes_extra`` and sentinel keys are written in their place, so a
+    comparison over its text would match the sentinels and miss the content.
+    Neither compiler rebuilds that text: it refuses instead."""
+    with pytest.raises(TrajectoryHydrationUnavailable) as caught:
+        _compile(compiler, state, _filter(column, op, value))
+    if state is READY:
+        assert caught.value.code == _RAW_ATTRIBUTE_CODE
+        assert not caught.value.retryable
+    else:
+        assert caught.value.code == "kill_switch"
+
+
+@pytest.mark.parametrize("compiler", ["v1", "v2"])
+@pytest.mark.parametrize("column", ["attributes_extra", "span_attributes_raw"])
+@pytest.mark.parametrize("op", ["is_null", "is_not_null"])
+def test_raw_attributes_emptiness_filters_stay_on_the_stored_column(
+    compiler, column, op
+):
+    dev = _compile(compiler, NOT_READY, _filter(column, op, None))
+    assert _compile(compiler, READY, _filter(column, op, None)) == dev
+
+
+@pytest.mark.parametrize("compiler", ["v1", "v2"])
+@pytest.mark.parametrize(("column", "op", "value"), _RAW_ATTRIBUTE_FILTERS)
+def test_raw_attributes_filter_outside_a_compacted_scope_keeps_the_dev_sql(
+    compiler, column, op, value, monkeypatch
+):
+    def no_scope_read(*_args, **_kwargs):
+        raise AssertionError("NOT_READY must not read the compacted scope")
+
+    item = _filter(column, op, value)
+    with monkeypatch.context() as patched:
+        patched.setattr(trajectory_sql, "require_logical_reads_for", no_scope_read)
+        dev = _compile(compiler, NOT_READY, item)
+    assert column in dev[0]
+    with trajectory_sql.pinned_compacted_scope(False):
+        assert _compile(compiler, READY, item) == dev
+        assert _compile(compiler, KILLED, item) == dev
+
+
+@pytest.mark.parametrize("column", ["attributes_extra", "span_attributes_raw"])
+def test_monitor_raw_attributes_filter_refuses_in_a_compacted_scope(column):
+    """Monitor span attribute filters compile through the v1 compiler under
+    either monitor builder. A NORMAL filter on the raw attributes text would
+    count rows by their sentinel keys; it refuses instead, and outside a
+    compacted scope it keeps its predicate."""
+    from tracer.services.clickhouse.query_builders.monitor_metrics import (
+        MonitorMetricsQueryBuilder,
+    )
+    from tracer.services.clickhouse.v2.query_builders.monitor_metrics import (
+        MonitorMetricsQueryBuilderV2,
+    )
+
+    filters = {"span_attributes_filters": [_filter(column, "contains", "abc")]}
+    for builder_cls in (MonitorMetricsQueryBuilder, MonitorMetricsQueryBuilderV2):
+        with (
+            pinned_read_state(READY),
+            pytest.raises(TrajectoryHydrationUnavailable) as caught,
+        ):
+            builder_cls(project_id=PROJECT_ID, filters=filters)
+        assert caught.value.code == _RAW_ATTRIBUTE_CODE
+        with pinned_read_state(READY), trajectory_sql.pinned_compacted_scope(False):
+            builder = builder_cls(project_id=PROJECT_ID, filters=filters)
+        assert column in builder._filter_clause

@@ -4,6 +4,7 @@ No database socket or production query is opened by these tests.
 """
 
 from datetime import datetime, timezone
+import hashlib
 import json
 from types import SimpleNamespace
 import unittest
@@ -15,6 +16,18 @@ import replay_observe_filters as replay
 
 PROJECT = "11111111-1111-4111-8111-111111111111"
 WHEN = datetime(2026, 9, 1, 12, 30, tzinfo=timezone.utc)
+# A deduplicated (items_v1) side: the stored row keeps only a preview, and the
+# full text is its literal gaps plus one stored item.
+ITEM = '{"role":"user","content":"the full question only the store holds"}'
+FULL = '{"messages":[' + ITEM + "]}"
+PREVIEW = "[preview]"
+SCOPE = "session-scope"
+# Written long ago: a missing item is lost content, not replica lag.
+WRITTEN = datetime(2020, 1, 1, tzinfo=timezone.utc)
+
+
+def checksum(text):
+    return hashlib.sha256(text.encode("utf-8")).digest()[:16].hex()
 
 
 class Reader:
@@ -64,13 +77,35 @@ class HydrationTests(unittest.TestCase):
             SpanListQueryBuilderV2 if entity == "spans" else TraceListQueryBuilderV2
         )(project_id=PROJECT, filters=[])
 
-    def run_page(self, entity, content, attributes=None, keys=None):
+    def run_page(
+        self, entity, content, attributes=None, keys=None, *, items=None, state=None
+    ):
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryReadState,
+            pinned_read_state,
+            trajectory_read_state,
+        )
+
         builder = self.builder(entity)
         row = self.row(entity)
-        reader = Reader([content] + ([] if attributes is None else [attributes]))
+        replies = [content]
+        replies += [] if items is None else [items]
+        replies += [] if attributes is None else [attributes]
+        reader = Reader(replies)
+        reader.content_builds = []
+
+        def build_content_query(*args, **kwargs):
+            # Whether the pointers were asked for, and the state the content
+            # SQL is built under.
+            reader.content_builds.append(
+                (kwargs.get("include_trajectory"), trajectory_read_state())
+            )
+            return "SELECT content", {}
+
         with (
+            pinned_read_state(state or TrajectoryReadState.NOT_READY),
             patch.object(
-                builder, "build_content_query", return_value=("SELECT content", {})
+                builder, "build_content_query", side_effect=build_content_query
             ),
             patch.object(
                 builder,
@@ -87,6 +122,38 @@ class HydrationTests(unittest.TestCase):
                 request={"params": {"attribute_keys": json.dumps(keys or [])}},
             )
         return reader, result
+
+    def compacted(self, entity, **changes):
+        """The page row's content as stored deduplicated: preview plus pointers."""
+        start = FULL.index(ITEM)
+        side = {
+            "g": [FULL[:start], FULL[start + len(ITEM) :]],
+            "r": "m",
+            "il": len(FULL),
+            "x": checksum(FULL),
+        }
+        return {
+            **self.row(entity),
+            "input": PREVIEW,
+            "output": "full output",
+            "attributes_extra": json.dumps(
+                {"k": "v", "__fi_promoted_input_key": "input.value"}
+            ),
+            "attrs_string": {},
+            "attrs_number": {},
+            "attrs_bool": {},
+            "payload_encoding": "items_v1",
+            "payload_envelope": json.dumps({"v": 2, "in": side}),
+            "input_item_hashes": [checksum(ITEM)],
+            "output_item_hashes": [],
+            "tool_def_hashes": [],
+            "item_scope_id": SCOPE,
+            "created_at": WRITTEN,
+            **changes,
+        }
+
+    def items(self, content=ITEM):
+        return [{"scope_id": SCOPE, "item_hash": checksum(ITEM), "content": content}]
 
     def test_span_and_trace_content_is_loaded_and_hashed_without_changing_identity(
         self,
@@ -208,6 +275,112 @@ class HydrationTests(unittest.TestCase):
         for raw in ("{", '"key"', '[""]', "[12]"):
             with self.subTest(raw=raw), self.assertRaises(replay.ReplayError):
                 hydration.requested_attribute_keys({"params": {"attribute_keys": raw}})
+
+    def test_deduplicated_content_is_rebuilt_from_its_items_before_merge(self):
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryReadState,
+        )
+
+        for entity in ("traces", "spans"):
+            with self.subTest(entity=entity):
+                reader, result = self.run_page(
+                    entity,
+                    [self.compacted(entity)],
+                    items=self.items(),
+                    state=TrajectoryReadState.READY,
+                )
+                self.assertEqual(
+                    reader.content_builds, [(True, TrajectoryReadState.READY)]
+                )
+                row = result["table"][0]
+                self.assertEqual(row["input"], FULL)
+                self.assertEqual(row["output"], "full output")
+                # The promoted attribute comes back from the rebuilt side and
+                # the sentinel is gone, as the public page shows it.
+                self.assertEqual(
+                    json.loads(row["attributes_extra"]),
+                    {"k": "v", "input.value": FULL},
+                )
+                for key in ("_content_state", "payload_envelope", "item_scope_id"):
+                    self.assertNotIn(key, row)
+                self.assertEqual(
+                    result["hydration_phases"],
+                    [
+                        {"name": "content", "rows": 1},
+                        {"name": "trajectory_items", "rows": 1},
+                    ],
+                )
+                sql, params = reader.calls[1]
+                self.assertIn("trajectory_items", sql)
+                self.assertEqual(params["traj_project_id"], PROJECT)
+                self.assertEqual(params["traj_pairs"], ((SCOPE, checksum(ITEM)),) * 2)
+
+    def test_store_not_ready_reads_no_pointers_and_no_items(self):
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryReadState,
+        )
+
+        for entity in ("traces", "spans"):
+            with self.subTest(entity=entity):
+                content = {**self.row(entity), "input": "full input"}
+                reader, result = self.run_page(entity, [content])
+                self.assertEqual(
+                    reader.content_builds, [(True, TrajectoryReadState.NOT_READY)]
+                )
+                self.assertEqual(len(reader.calls), 1)
+                self.assertEqual(result["table"][0]["input"], "full input")
+                self.assertNotIn("_content_state", result["table"][0])
+
+    def test_unreadable_deduplicated_content_refuses_the_page(self):
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryReadState,
+        )
+
+        cases = (
+            # The item is gone: only the preview is left.
+            (TrajectoryReadState.READY, []),
+            # The stored item does not rebuild the checksummed side.
+            (TrajectoryReadState.READY, self.items(ITEM.replace("full", "fake"))),
+            # The kill switch reads no item at all.
+            (TrajectoryReadState.KILLED, None),
+        )
+        for entity in ("traces", "spans"):
+            for state, items in cases:
+                with (
+                    self.subTest(entity=entity, state=state, items=items),
+                    self.assertRaisesRegex(
+                        replay.ReplayError, "REPLAY_TRAJECTORY_CONTENT_UNAVAILABLE"
+                    ),
+                ):
+                    self.run_page(
+                        entity, [self.compacted(entity)], items=items, state=state
+                    )
+
+    def test_items_not_yet_visible_is_the_typed_unavailable_error(self):
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryHydrationUnavailable,
+            TrajectoryReadState,
+        )
+
+        fresh = self.compacted("traces", created_at=datetime.now(timezone.utc))
+        with self.assertRaises(TrajectoryHydrationUnavailable) as caught:
+            self.run_page("traces", [fresh], items=[], state=TrajectoryReadState.READY)
+        self.assertEqual(caught.exception.code, "items_not_yet_visible")
+
+    def test_trajectory_items_read_passes_the_readonly_validator(self):
+        import replay_observe_queries_readonly as queries
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryReadState,
+        )
+
+        reader, _ = self.run_page(
+            "traces",
+            [self.compacted("traces")],
+            items=self.items(),
+            state=TrajectoryReadState.READY,
+        )
+        sql, params = reader.calls[1]
+        self.assertTrue(queries.validate_select(sql, params, [PROJECT]))
 
     def test_session_routes_include_every_hydration_phase_without_changing_selection(self):
         from tracer.services.clickhouse.v2.query_builders.session_list import SessionListQueryBuilderV2

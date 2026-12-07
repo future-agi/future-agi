@@ -3931,16 +3931,32 @@ class ClickHouseFilterBuilder:
     _TRAJECTORY_PREVIEW_COLUMNS = frozenset(
         {"input", "output", "input_length", "output_length"}
     )
+    # On a compacted (items_v1) row ``attributes_extra`` (``span_attributes_raw``
+    # before the v2 column rewrite) no longer holds the promoted content keys:
+    # the collector moves their values into the side's items and writes
+    # sentinel keys in their place. Neither compiler rebuilds that JSON text,
+    # so in a scope that can hold compacted rows a comparison over it refuses
+    # under either compiler rather than match the sentinels. Emptiness
+    # predicates stay exact: such a row keeps its sentinel keys, so it is
+    # non-empty exactly when the inline row would have been.
+    _TRAJECTORY_RAW_ATTRIBUTE_COLUMNS = frozenset(
+        {"attributes_extra", "span_attributes_raw"}
+    )
 
     def _refuse_preview_content_filter(
         self, column: str, filter_op: str | None
     ) -> None:
-        if (
+        if filter_op in ("is_null", "is_not_null"):
+            return
+        if column in self._TRAJECTORY_RAW_ATTRIBUTE_COLUMNS:
+            code = "logical_attribute_unsupported:raw_attributes_filter"
+        elif (
             self._TRAJECTORY_LOGICAL_CONTENT
             or column not in self._TRAJECTORY_PREVIEW_COLUMNS
-            or filter_op in ("is_null", "is_not_null")
         ):
             return
+        else:
+            code = "logical_v1_content_filter_unsupported"
         from tracer.services.clickhouse.v2 import trajectory_sql
         from tracer.services.clickhouse.v2.trajectory_hydration import (
             TrajectoryHydrationUnavailable,
@@ -3950,9 +3966,7 @@ class ClickHouseFilterBuilder:
         if state is trajectory_sql.TrajectoryReadState.NOT_READY:
             return
         if trajectory_sql.require_logical_reads_for(self.project_ids, state):
-            raise TrajectoryHydrationUnavailable(
-                "logical_v1_content_filter_unsupported"
-            )
+            raise TrajectoryHydrationUnavailable(code)
 
     def _build_column_condition(
         self,

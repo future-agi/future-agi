@@ -4,11 +4,11 @@ from unittest.mock import patch
 
 import pytest
 
+from tracer.services.clickhouse import span_attribute_lookups
 from tracer.services.clickhouse.span_attribute_lookups import (
     aggregate_attribute_over_traces,
     list_attribute_keys_for_traces,
-    span_id_by_provider_log_id,
-    spans_by_eval_attribute_call_execution_ids,
+    list_attributes_for_trace,
     trace_ids_with_simulator_call_execution_id,
 )
 
@@ -139,34 +139,92 @@ class TestListAttributeKeysForTraces:
         assert result[0].count == 5
 
 
-class TestFormerRawExecuteLookups:
-    def test_simulator_trace_lookup_uses_input_bounded_guarded_read(self, mock_ch):
+class TestListAttributesForTrace:
+    def test_project_scoped(self, mock_ch):
+        mock_ch.execute_read.return_value = ([], [], 0)
+        list_attributes_for_trace("proj-1", "t1")
+        query, params = mock_ch.execute_read.call_args[0][:2]
+        assert "project_id = %(pid)s" in query
+        assert params == {"pid": "proj-1", "trace_id": "t1"}
+
+    def test_reads_the_newest_live_version_of_each_span(self, mock_ch):
+        mock_ch.execute_read.return_value = ([], [], 0)
+        list_attributes_for_trace("proj-1", "t1")
+        query = mock_ch.execute_read.call_args[0][0]
+        assert "argMax(attrs_string, _version)" in query
+        assert "argMax(is_deleted, _version) AS latest_deleted" in query
+        assert "WHERE latest_deleted = 0" in query
+
+    def test_missing_project_reads_nothing(self, mock_ch):
+        assert list_attributes_for_trace("", "t1") == []
+        assert list_attributes_for_trace(None, "t1") == []
+        mock_ch.execute_read.assert_not_called()
+
+    def test_returns_trace_attributes(self, mock_ch):
+        mock_ch.execute_read.return_value = (
+            [("region", "string", ["eu", "us"]), ("retries", "number", ["2"])],
+            [],
+            5,
+        )
+        result = list_attributes_for_trace("proj-1", "t1")
+        assert [(a.key, a.type, a.values) for a in result] == [
+            ("region", "string", ["eu", "us"]),
+            ("retries", "number", ["2"]),
+        ]
+        assert_guarded_read(mock_ch, max_result_rows=100_000)
+
+
+class TestSimulatorTraceLookup:
+    def test_uses_input_bounded_guarded_read(self, mock_ch):
         mock_ch.execute_read.return_value = ([("t1",), ("t2",)], [], 3)
 
-        result = trace_ids_with_simulator_call_execution_id(["t1", "t2"])
+        result = trace_ids_with_simulator_call_execution_id(
+            ["t1", "t2"], project_ids=["proj-1"]
+        )
 
         assert result == {"t1", "t2"}
         assert_guarded_read(mock_ch, max_result_rows=2)
         mock_ch.execute.assert_not_called()
 
-    def test_eval_attribute_lookup_uses_guarded_read(self, mock_ch):
-        mock_ch.execute_read.return_value = (
-            [("s1", "t1", "call-1", '{"ok": true}')],
-            [],
-            4,
+    def test_reads_v2_columns_in_the_given_projects(self, mock_ch):
+        mock_ch.execute_read.return_value = ([], [], 0)
+        trace_ids_with_simulator_call_execution_id(
+            ["t1"], project_ids=["proj-2", "proj-1"]
         )
+        query, params = mock_ch.execute_read.call_args[0][:2]
+        assert "span_attributes_raw" not in query
+        assert "JSONExtractRaw(attributes_extra, %(key)s)" in query
+        assert "project_id IN %(project_ids)s" in query
+        assert "argMax(is_deleted, _version) AS latest_deleted" in query
+        assert params == {
+            "key": "fi.simulator.call_execution_id",
+            "project_ids": ("proj-1", "proj-2"),
+            "trace_ids": ("t1",),
+        }
 
-        result = spans_by_eval_attribute_call_execution_ids(["call-1"])
+    def test_without_a_project_reads_nothing(self, mock_ch):
+        result = trace_ids_with_simulator_call_execution_id(["t1"], project_ids=[])
+        assert result == set()
+        mock_ch.execute_read.assert_not_called()
 
-        assert result["call-1"][0]["id"] == "s1"
-        assert_guarded_read(mock_ch, max_result_rows=100_000)
-        mock_ch.execute.assert_not_called()
+    def test_a_failed_read_raises(self, mock_ch):
+        mock_ch.execute_read.side_effect = RuntimeError("Code: 47")
+        with pytest.raises(RuntimeError):
+            trace_ids_with_simulator_call_execution_id(["t1"], project_ids=["proj-1"])
 
-    def test_provider_log_lookup_uses_single_row_guarded_read(self, mock_ch):
-        mock_ch.execute_read.return_value = ([("span-1",)], [], 2)
+    def test_large_id_sets_are_read_in_bounded_batches(self, mock_ch):
+        mock_ch.execute_read.return_value = ([], [], 0)
+        trace_ids_with_simulator_call_execution_id(
+            [f"t{i}" for i in range(2_501)], project_ids=["proj-1"]
+        )
+        calls = mock_ch.execute_read.call_args_list
+        assert [len(c.args[1]["trace_ids"]) for c in calls] == [2_500, 1]
+        assert [c.kwargs["settings"]["max_result_rows"] for c in calls] == [2_500, 1]
 
-        result = span_id_by_provider_log_id("project-1", "openai", "log-1")
 
-        assert result == "span-1"
-        assert_guarded_read(mock_ch, max_result_rows=1)
-        mock_ch.execute.assert_not_called()
+def test_the_v1_column_lookups_are_gone():
+    # They read columns the v2 spans table does not have and had no live caller.
+    assert not hasattr(span_attribute_lookups, "span_id_by_provider_log_id")
+    assert not hasattr(
+        span_attribute_lookups, "spans_by_eval_attribute_call_execution_ids"
+    )

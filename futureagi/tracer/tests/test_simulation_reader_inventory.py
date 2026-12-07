@@ -1418,9 +1418,6 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     },
     "tracer.services.clickhouse.query_builders.session_analytics": {
         (
-            "SessionAnalyticsQueryBuilder.build_first_last_message_query"
-        ): _NO_LIVE_CALLER_SESSION_ANALYTICS,
-        (
             "SessionAnalyticsQueryBuilder.build_session_metrics_query"
         ): _NO_LIVE_CALLER_SESSION_ANALYTICS,
         (
@@ -1673,8 +1670,6 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         ),
         "list_attributes_for_trace": _READS_THE_IDS_IT_IS_GIVEN,
         "scoped_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
-        "span_id_by_provider_log_id": _READS_THE_IDS_IT_IS_GIVEN,
-        "spans_by_eval_attribute_call_execution_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "trace_ids_with_simulator_call_execution_id": _READS_THE_IDS_IT_IS_GIVEN,
     },
     "tracer.services.clickhouse.trace_project_scope": {

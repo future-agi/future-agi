@@ -32,6 +32,10 @@ from tracer.selectors.eval_tasks.row_resolver import (
 )
 from tracer.services.clickhouse.v2.adapter import _OVERFLOW_KEY_PREFIXES
 from tracer.services.clickhouse.v2.query_service import get_v2_query_client
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryHydrationUnavailable,
+)
+from tracer.services.clickhouse.v2.trajectory_sql import refuse_promoted_attribute_sql
 from tracer.services.eval_tasks.sampling.audit import MAX_AUDIT_STRATA, parse_stratum
 from tracer.services.eval_tasks.sampling.errors import (
     MAX_UNIT_ID_BYTES,
@@ -440,6 +444,26 @@ def scan_residency(reads, subjects, profile, cutover, emit, key_label):
     plans: dict[tuple, list[int]] = defaultdict(list)
     flags: dict[int, set[str]] = defaultdict(set)
     roles_by_subject = [span_roles(subject.policy) for subject in subjects]
+    refusals: dict[tuple[str, str], bool] = {}
+
+    def refused(project, key):
+        # On items_v1 rows a promoted content key is moved out of
+        # attributes_extra and sentinel keys are written in its place, so the
+        # stored JSON cannot count either key while the trajectory store is
+        # readable in a scope that can hold such rows. Decided once per key.
+        scope = (str(project), key)
+        if scope not in refusals:
+            try:
+                refuse_promoted_attribute_sql(
+                    key, surface="eval_sampling_overflow_audit", project_ids=project
+                )
+            except TrajectoryHydrationUnavailable:
+                refusals[scope] = True
+                emit("residency_unavailable", key=key_label(key))
+            else:
+                refusals[scope] = False
+        return refusals[scope]
+
     for index, subject in enumerate(subjects):
         if not roles_by_subject[index]:
             continue
@@ -477,10 +501,16 @@ def scan_residency(reads, subjects, profile, cutover, emit, key_label):
         for index in indices:
             for key in roles_by_subject[index]:
                 keys[key].append(index)
-        ordered = sorted(keys)
+        project = subjects[indices[0]].task.project_id
+        ordered: list[str] = []
+        for k in sorted(keys):
+            if refused(project, k):
+                for index in keys[k]:
+                    flags[index].add("CONTENT_UNREADABLE")
+            else:
+                ordered.append(k)
         for offset in range(0, len(ordered), KEY_BATCH):
             batch = ordered[offset : offset + KEY_BATCH]
-            project = subjects[indices[0]].task.project_id
             for start, end, rows in residency_slices(reads, project, batch, lo, hi):
                 if rows is None:
                     emit(
@@ -1040,6 +1070,10 @@ class Command(BaseCommand):
                 flags.add("POLICY_OR_FILTER_REJECTED")
             except EvalTaskReadBudgetExceeded:
                 flags.add("NEEDS_NARROWER_RUN")
+            except TrajectoryHydrationUnavailable:
+                # The policy or task filters read span content that has no
+                # exact SQL right now, such as a promoted content key.
+                flags.add("CONTENT_UNREADABLE")
             marked = subject.policy.get(ATTRIBUTE_SEMANTICS) == OVERFLOW_V1
             if not marked and spend is not None:
                 forecasts[subject.policy["mode"]] += spend
@@ -1072,6 +1106,7 @@ class Command(BaseCommand):
                 "SQL_TOO_LARGE",
                 "WOULD_FAIL_OVERSIZED",
                 "WOULD_EXCEED_STRATA",
+                "CONTENT_UNREADABLE",
             }
         )
         emit(

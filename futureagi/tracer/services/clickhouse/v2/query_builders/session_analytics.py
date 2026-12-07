@@ -223,7 +223,8 @@ class SessionAnalyticsQueryBuilderV2(BaseQueryBuilder):
         )
 
         # While the store is readable, each root's message is a content ref
-        # (``trajectory_refs``): the caller hydrates the ones it reads.
+        # (``trajectory_refs``): the caller hydrates the ones it reads under
+        # the read state this SQL was built with (one snapshot for both).
         message_value = "input"
         if message_refs and trajectory_read_state().projects_pointers:
             from tracer.services.clickhouse.v2.trajectory_refs import content_ref_sql

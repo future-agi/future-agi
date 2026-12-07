@@ -48,8 +48,8 @@ _SKIPPED_DIRS = {"node_modules", "__pycache__", "venv", "site-packages"}
 
 HYDRATED = "full rows; Python hydration restores or hides sentinels (RD-4/RD-13)"
 LEGACY = (
-    "base class of the v2 builder of the same name, whose entry is the READY "
-    "handling; not reviewed separately"
+    "base class of the v2 builder of the same name, whose entry in this file "
+    "is the READY handling; not reviewed separately"
 )
 
 READY_HANDLING: dict[str, str] = {
@@ -73,9 +73,11 @@ READY_HANDLING: dict[str, str] = {
         "operator-only overflow audit: preflight reads system.columns "
         "metadata only; residency_statement reads "
         "JSONExtractRaw(toString(attributes_extra), key) for policy keys and "
-        "emits aggregate counts without refusing a promoted key or sentinel "
-        "(gap: on items_v1 rows a promoted key reads as absent and the "
-        "sentinels are counted as stored keys)"
+        "emits aggregate counts; a promoted key or sentinel is not counted in "
+        "a scope that can hold compacted rows while readable "
+        "(refuse_promoted_attribute_sql): its subjects report the "
+        "CONTENT_UNREADABLE verdict, as does a comparison whose statements "
+        "refuse, and the audit is incomplete"
     ),
     "tracer/services/clickhouse/attribute_reads.py": (
         "value reads of a promoted key or sentinel refuse (503); key browse "
@@ -87,12 +89,16 @@ READY_HANDLING: dict[str, str] = {
         "a promoted key or sentinel refuses (503)"
     ),
     "tracer/services/clickhouse/filter_value_reads.py": (
-        "projects attributes_extra for the normalized voice value expressions; "
-        "not reviewed beyond that (gap)"
+        "the voice value CTE projects attributes_extra only for the normalized "
+        "voice expressions, which read the fixed raw_log and metadata keys, "
+        "never a promoted key or sentinel; the other system values read fixed "
+        "non-content columns"
     ),
     "tracer/services/clickhouse/query_builders/filters.py": (
         "base class of the v2 builder of the same name; its own SQL reads only "
-        "the fixed fi.skills.version_ids key, never a promoted key"
+        "the fixed fi.skills.version_ids key, never a promoted key; a comparison "
+        "filter on the attributes_extra column itself refuses (503) under "
+        "either compiler in a scope that can hold compacted rows"
     ),
     "tracer/services/clickhouse/query_builders/latest_filter_predicates.py": (
         "JSON array/map filters on a promoted key or sentinel refuse (503); "
@@ -107,8 +113,12 @@ READY_HANDLING: dict[str, str] = {
     ),
     "tracer/services/clickhouse/schema.py": "legacy schema DDL text, no reader",
     "tracer/services/clickhouse/span_attribute_lookups.py": (
-        "simulator lookup reads the fixed fi.simulator.call_execution_id key; "
-        "the rest of the module is not reviewed (gap)"
+        "the simulator lookup reads only the fixed fi.simulator.call_execution_id "
+        "key of attributes_extra, never a promoted key or a sentinel; the module's "
+        "other SQL reads only the typed attribute maps, which are never "
+        "compacted; scoped_trace_ids takes its filter SQL from the filter "
+        "builder, which has its own entry, and answers None (never the "
+        "unfiltered set) when that builder refuses a content filter"
     ),
     "tracer/services/clickhouse/v2/physical_span_detail_reads.py": HYDRATED,
     "tracer/services/clickhouse/v2/query_builders/filters.py": (
@@ -137,7 +147,8 @@ READY_HANDLING: dict[str, str] = {
     "tracer/services/clickhouse/v2/query_builders/voice_call_list.py": (
         "the four sentinels are dropped on items_v1 rows; the promoted "
         "attribute is rebuilt in Python from the hydrated side, or the row is "
-        "marked content_unavailable"
+        "marked content_unavailable; the child-spans query it inherits refuses "
+        "while the pointers are projected"
     ),
     "tracer/services/clickhouse/v2/trace_detail_reads.py": HYDRATED,
     "tracer/services/clickhouse/v2/trajectory_sql.py": (
@@ -254,9 +265,11 @@ def test_every_attributes_extra_sql_reader_is_registered():
     )
 
 
-# Modules the plan named as attribute-filter compilers that the scan above does
-# not match (they hold no attributes_extra SQL literal of their own). Each one's
-# READY-mode handling is recorded here; the test pins that they still exist.
+# Modules the plan named as attribute-filter compilers, and attributes_extra
+# readers whose SQL is assembled from several literals, that the scan above does
+# not match (no single literal of theirs holds both attributes_extra and an SQL
+# keyword). Each one's READY-mode handling is recorded here; the test pins that
+# they still exist.
 PLAN_NAMED_HANDLING: dict[str, str] = {
     "tracer/services/clickhouse/v2/query_builders/dashboard.py": (
         "exact replay never packs input/output, so content filters are not "
@@ -278,6 +291,13 @@ PLAN_NAMED_HANDLING: dict[str, str] = {
     "model_hub/services/bulk_selection.py": (
         "bulk selection reuses the list builders and ClickHouseFilterBuilderV2, "
         "so it inherits the logical content filters and the refusals"
+    ),
+    "tracer/services/eval_tasks/sampling/overflow.py": (
+        "overflow-v1 span attribute expressions read attributes_extra by key; "
+        "SpanAttributes.resolve is reached only through SamplingQuery.attribute "
+        "(sampling/query.py), which first refuses a promoted key or sentinel "
+        "(503) in a scope that can hold compacted rows; any other key stays in "
+        "attributes_extra on items_v1 rows, so its value is exact"
     ),
 }
 
@@ -316,8 +336,9 @@ CONTENT_READY_HANDLING: dict[str, str] = {
     "tracer/services/clickhouse/filter_value_reads.py": (
         "session first/last message values read the logical text "
         "(trajectory_sql.logical_text_join_sql) in a scope that can hold "
-        "compacted rows and fail the read (503) when a compacted message does "
-        "not rebuild; in a scope the item gate found without items the chosen "
+        "compacted rows (the kill switch refuses there) and fail the read "
+        "(503) when a compacted message does not rebuild; in a scope the item "
+        "gate found without items while the pointers exist the chosen "
         "message's stored input carries inline_scope_guard_text_sql, so a "
         "compacted one fails the read; the unguarded stored-input statement "
         "runs only while NOT_READY"
@@ -382,6 +403,45 @@ def test_content_scan_sees_raw_content_selects_and_ignores_others():
 # matches the scan above. Each one's READY-mode handling is recorded here; the
 # test pins that they still exist.
 CONTENT_NAMED_HANDLING: dict[str, str] = {
+    "tracer/services/clickhouse/exact_graph_reads.py": (
+        "the session graph aggregates argMin/argMax of the root input only for "
+        "a first/last-message filter; a text comparison on a message refuses "
+        "(TrajectoryHydrationUnavailable) while readable in a scope that can "
+        "hold compacted rows, and in a scope the item gate found without items "
+        "while the pointers exist the aggregated input carries "
+        "inline_scope_guard_text_sql, so a compacted root fails the statement; "
+        "emptiness checks read the stored input, which a preview answers "
+        "exactly; NOT_READY keeps the dev SQL"
+    ),
+    "tracer/services/clickhouse/v2/query_builders/session_analytics.py": (
+        "session navigation selects the root input from a runtime table name; "
+        "when a filter or sort reads a message it is a content ref once readable, "
+        "and tracer/utils/session.py builds the SQL and hydrates the refs "
+        "under one read state (hydrate_refs); a message that cannot be "
+        "rebuilt is None, listed as unavailable and never matched by a "
+        "message filter; too many items queries or a failed read give no "
+        "arrows; with no message filter or sort the stored input is selected "
+        "and never read"
+    ),
+    "tracer/services/clickhouse/v2/query_builders/session_detail.py": (
+        "each trace's message pair (its root, or its first LLM span with "
+        "content) is packed with the pointer columns once readable; the session "
+        "detail view (tracer/views/trace_session.py) builds the SQL under one "
+        "read_state_snapshot and hydrates with hydrate_span_dicts, and a side "
+        "that cannot be rebuilt is marked content_unavailable; the only content "
+        "predicates are emptiness tests, which a preview answers exactly"
+    ),
+    "tracer/services/clickhouse/v2/query_builders/span_list.py": (
+        "build_content_query selects input, output and attributes_extra from a "
+        "runtime latest-state source and, with include_trajectory, the pointer "
+        "columns once readable; both span list reads in "
+        "tracer/views/observation_span.py pass include_trajectory and hydrate "
+        "with hydrate_span_dicts (attr_key attributes_extra) under one "
+        "read_state_snapshot, so a side that cannot be rebuilt is marked "
+        "content_unavailable (the CSV prefixes its preview); content filters "
+        "and sorts compile through ClickHouseFilterBuilderV2, which reads the "
+        "logical text or refuses (503)"
+    ),
     "tracer/services/clickhouse/v2/validate.py": (
         "Layer B selects CH_INSERT_COLUMNS (input, output, attributes_extra) "
         "plus the pointer columns once readable; items_v1 rows are compared by "

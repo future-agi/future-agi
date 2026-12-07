@@ -294,12 +294,23 @@ def _try_session_navigation_ch(
             end_user_ids=end_user_ids,
         )
 
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            lazy_read_state_snapshot,
+        )
+
         # Latest-live session metrics and first/last root messages are returned
         # together, avoiding the legacy raw-RMT scan and two extra round trips.
+        # One read state for the navigation SQL and the hydration of its
+        # messages below: a second read could differ (a READY from the
+        # fallback probe or a true flag is not latched), and a NOT_READY at
+        # hydration time would read the stored previews of messages selected
+        # as content refs as their content. The state is read when first
+        # needed, so a navigation that reads no message probes nothing.
         reads_messages = _navigation_reads_messages(filters, sort_params)
-        nav_query, nav_params = builder.build_session_navigation_query(
-            message_refs=reads_messages
-        )
+        with lazy_read_state_snapshot() as nav_read_state:
+            nav_query, nav_params = builder.build_session_navigation_query(
+                message_refs=reads_messages
+            )
 
         nav_result = service.execute_ch_query(
             nav_query,
@@ -309,13 +320,16 @@ def _try_session_navigation_ch(
 
         if not nav_result.data:
             return None
-        if not _hydrate_navigation_messages(
-            nav_result.data,
-            service,
-            filters=filters,
-            sort_params=sort_params,
-            deadline=deadline,
-        ):
+        # The state the navigation SQL was built under, never a second read.
+        with lazy_read_state_snapshot(nav_read_state):
+            hydrated = _hydrate_navigation_messages(
+                nav_result.data,
+                service,
+                filters=filters,
+                sort_params=sort_params,
+                deadline=deadline,
+            )
+        if not hydrated:
             logger.warning(
                 "ch_session_navigation_message_hydration_too_large",
                 project_id=str(project_id),
@@ -455,6 +469,11 @@ def _hydrate_navigation_messages(rows, service, *, filters, sort_params, deadlin
     (never its preview) and its column is listed under
     ``SESSION_MESSAGES_UNAVAILABLE_KEY``: such a row is never matched by a
     text filter on that column and sorts with the empty values.
+
+    Call it under the read state the rows were selected with
+    (``_try_session_navigation_ch`` keeps one snapshot for both): under a
+    state that projects no pointers, ``hydrate_refs`` answers each ref's
+    stored preview as inline content.
 
     Returns False, reading no item, when the refs need more than
     ``NAVIGATION_MAX_ITEMS_QUERIES`` items queries: the navigation then has
