@@ -966,7 +966,7 @@ Distributed's `backend` read them too.
     keys = ["VOICE_CALL_TOKEN_KEY_FALLBACKS"]
     default = "empty"
     setups = ["S", "D", "H"]
-    text = "Comma-separated earlier `VOICE_CALL_TOKEN_KEY` values that still verify, so calls in flight survive a key change. Read only while `VOICE_CALL_TOKEN_KEY` is set. Set the same list everywhere that key is set. When you move from the key derived from `SECRET_KEY` to a dedicated `VOICE_CALL_TOKEN_KEY`, list the `SECRET_KEY` value here for at least one token lifetime (up to 4.5 hours: the longest call plus a 30-minute buffer) so calls in flight keep working."
+    text = "Comma-separated earlier `VOICE_CALL_TOKEN_KEY` values that still verify, so calls in flight survive a key change. Read only while `VOICE_CALL_TOKEN_KEY` is set. Set the same list everywhere that key is set. When you move from the key derived from `SECRET_KEY` to a dedicated `VOICE_CALL_TOKEN_KEY`, list the `SECRET_KEY` value, and any `SECRET_KEY_FALLBACKS` values still in use, here for at least one token lifetime (up to 4.5 hours: the longest call plus a 30-minute buffer) so calls in flight keep working."
 
     [[part.section.row]]
     keys = ["VOICE_INTERNAL_LEGACY_SECRET"]
