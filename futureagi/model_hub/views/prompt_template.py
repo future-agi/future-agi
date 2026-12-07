@@ -1256,13 +1256,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             if prompt_base_template:
                 try:
-                    org = (
-                        getattr(self.request, "organization", None)
-                        or self.request.user.organization
-                    )
                     prompt_base_template = PromptBaseTemplate.no_workspace_objects.get(
                         (
-                            models.Q(organization=org)
+                            models.Q(organization_id=_request_organization_id(request))
                             & request_workspace_filter(request)
                         )
                         | models.Q(
