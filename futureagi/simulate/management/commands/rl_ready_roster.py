@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
+from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
 from simulate.models import HarnessSuiteRelease
@@ -15,9 +17,26 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser) -> None:
         parser.add_argument("--world", required=True, help="Ready world name (e.g. retail).")
+        parser.add_argument(
+            "--pinned",
+            default=str(Path(settings.BASE_DIR) / "simulate" / "ready_environments.json"),
+            help="Path to ready_environments.json for digest verification.",
+        )
 
     def handle(self, *args, **options) -> None:
         world = options["world"]
+        pinned_path = Path(options["pinned"])
+        try:
+            manifest = json.loads(pinned_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise CommandError(f"could not read pinned manifest {pinned_path}: {exc}") from exc
+        entry = next(
+            (e for e in (manifest.get("environments") or []) if e.get("name") == world),
+            None,
+        )
+        if entry is None:
+            raise CommandError(f"world {world!r} not found in {pinned_path}")
+
         suite = (
             HarnessSuiteRelease.no_workspace_objects.filter(
                 organization__isnull=True,
@@ -33,4 +52,9 @@ class Command(BaseCommand):
         )
         if suite is None:
             raise CommandError(f"no ready release found for world {world!r}")
+        if suite.environment.digest != entry.get("environment") or suite.digest != entry.get("suite"):
+            raise CommandError(
+                f"digest mismatch for {world!r}: db=({suite.environment.digest}, {suite.digest}) "
+                f"pinned=({entry.get('environment')}, {entry.get('suite')})"
+            )
         self.stdout.write(json.dumps(release_roster(suite), indent=2, sort_keys=True))

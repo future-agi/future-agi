@@ -164,8 +164,6 @@ class E2BProcess:
                     "hosted_isolation_marker_missing",
                     sandbox_id=getattr(self._sandbox, "sandbox_id", None),
                 )
-        elif request.require_isolation:
-            raise SandboxIsolationUnavailable("isolation requires steps")
         if isolate:
             wrapped = self._isolated_command(request.steps, log_path, exit_path)
             user = "root"
