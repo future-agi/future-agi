@@ -108,6 +108,10 @@ const PAUSED_STATES = new Set(["paused", "pausing"]);
 const ANSWERING_STATES = new Set(["running", "preparing", "pausing"]);
 // A live task that is answering new rows, or about to.
 const LIVE_TASK_STATES = new Set(["running", "pending"]);
+const isLiveTask = (task) => LIVE_TASK_STATES.has(task?.status ?? "");
+// Runs whose finish the hub has said, so a run started here says it once,
+// even when it is already done by the time its page first reads it.
+const finishAnnounced = new Set();
 
 /**
  * A run that finished without one answer: every row it read failed (a
@@ -147,12 +151,14 @@ function finishedWords(run, unit) {
   return [subject, answered].filter(Boolean).join(" · ");
 }
 
-// "Random 1,000 of 184,000" for a sample, else null.
+// "Random 1,000 of 184,000" for a sample, else null: the rows it picked.
+// Until they are picked it is the size asked for, "Picking 1,000 of …".
 function sampleWords(run) {
   const sample = run.sample;
-  const size = sample?.requested || run.total;
+  const size = sample?.read ?? sample?.requested ?? run.total;
   if (!sample?.is_sample || !size) return null;
-  return `Random ${size.toLocaleString()} of ${formatCount(
+  const lead = run.summary?.preparing ? "Picking" : "Random";
+  return `${lead} ${size.toLocaleString()} of ${formatCount(
     sample.population,
     sample.population_is_lower_bound,
   )}`;
@@ -758,6 +764,7 @@ export default function AskRunView({
   unit,
   scope,
   creating,
+  launched = false,
   onRunAgain,
   rerunning,
   needsEvaluator = false,
@@ -1117,6 +1124,15 @@ export default function AskRunView({
   // Inside the hub, a live task already answering these questions over this
   // view shows as a Live dot. Only trace and span runs have live tasks.
   const configIds = questions.map((item) => item.configId);
+  // Filters read back from the server are already bound to whoever started
+  // the run, so another member reading it sees that person's live task.
+  const liveFiltersBound = scope?.filters == null;
+  const liveLookup =
+    inHub &&
+    (unit === "traces" || unit === "spans") &&
+    Boolean(liveFilters) &&
+    configIds.length > 0 &&
+    configIds.every(Boolean);
   const liveTask = useQuery({
     queryKey: [
       "instant-eval-live-task",
@@ -1124,14 +1140,10 @@ export default function AskRunView({
       unit,
       configIds,
       liveFilters,
+      liveFiltersBound,
       user?.id ?? null,
     ],
-    enabled:
-      inHub &&
-      (unit === "traces" || unit === "spans") &&
-      Boolean(liveFilters) &&
-      configIds.length > 0 &&
-      configIds.every(Boolean),
+    enabled: liveLookup,
     queryFn: async () =>
       (await findContinuousTask({
         projectId,
@@ -1139,15 +1151,17 @@ export default function AskRunView({
         scopeFilters: liveFilters,
         unit,
         userId: user?.id,
+        bound: liveFiltersBound,
+        accept: isLiveTask,
       })) ?? null,
     staleTime: 60_000,
     retry: false,
   });
-  const answeredLive =
-    inHub && LIVE_TASK_STATES.has(liveTask.data?.status ?? "");
+  const answeredLive = inHub && isLiveTask(liveTask.data);
 
-  // Inside the hub, a run seen answering says so once when it finishes. A
-  // run opened already finished, or one that answered nothing, doesn't.
+  // Inside the hub, a run seen answering, or started here, says so once when
+  // it finishes. A run opened already finished, or one that answered
+  // nothing, doesn't.
   const finishSeen = useRef({ taskId: run.taskId, answering: false });
   const finishedText = run.status === "done" ? finishedWords(run, unit) : null;
   const finishedEmpty =
@@ -1158,11 +1172,16 @@ export default function AskRunView({
       finishSeen.current = { taskId: run.taskId, answering: false };
     const seen = finishSeen.current;
     if (ANSWERING_STATES.has(run.status)) seen.answering = true;
-    else if (run.status === "done" && seen.answering) {
+    else if (
+      run.status === "done" &&
+      (seen.answering ||
+        (launched && run.taskId && !finishAnnounced.has(run.taskId)))
+    ) {
       seen.answering = false;
+      if (run.taskId) finishAnnounced.add(run.taskId);
       if (!finishedEmpty) enqueueSnackbar(finishedText, { variant: "success" });
     }
-  }, [inHub, run.taskId, run.status, finishedText, finishedEmpty]);
+  }, [inHub, launched, run.taskId, run.status, finishedText, finishedEmpty]);
 
   // Charts: the server's counts always; every row as well when there are
   // few enough to draw one square each.
@@ -1311,6 +1330,8 @@ export default function AskRunView({
                     unit={unit}
                     billed={run.creditsUsed != null}
                     disabled={!canRun}
+                    // The Live dot reads its lookup again once a task is on.
+                    onSaved={liveLookup ? () => liveTask.refetch() : undefined}
                   />
                 )}
               <MoreMenu questions={questions} onCopyLink={copyLink} />
@@ -1349,7 +1370,7 @@ export default function AskRunView({
                 <StatusBadge
                   variant="dot"
                   status="live"
-                  title={`Keeps answering every new ${meta.noun}`}
+                  title={`A live task answers new matching ${meta.plural}`}
                 />
               )}
             </Stack>
@@ -1751,6 +1772,8 @@ AskRunView.propTypes = {
     filters: PropTypes.array,
   }),
   creating: PropTypes.bool,
+  // Started on this page: the hub says when it finishes, once.
+  launched: PropTypes.bool,
   // Run again; `{confirm: true}` once the person confirmed its credits.
   onRunAgain: PropTypes.func,
   rerunning: PropTypes.bool,

@@ -482,8 +482,9 @@ const isPlainObject = (value) =>
 // bind_my_annotations_principal): its type lowercased and de-aliased, a JSON
 // span attribute matched against an object read as a map, comma-joined ids
 // pasted into a text list split into one member per id, and "My annotations"
-// bound to the user who saved it.
-function savedFilter(item, userId) {
+// bound to the user who saved it. `keepBound` leaves a filter the server
+// already bound to its user as it is.
+function savedFilter(item, userId, keepBound = false) {
   const config = item?.filter_config;
   if (!isPlainObject(config)) return item;
   const raw = String(config.filter_type ?? "").toLowerCase();
@@ -511,14 +512,18 @@ function savedFilter(item, userId) {
         : [member];
     });
   }
-  if (item.column_id === "my_annotations") saved.user_id = String(userId);
+  if (
+    item.column_id === "my_annotations" &&
+    !(keepBound && config.user_id != null)
+  )
+    saved.user_id = String(userId);
   return { ...item, filter_config: saved };
 }
 
 // A view's filters as one comparable key: in any order, with keys sorted.
 // `userId` binds the browser's filters as the server would for this user; a
 // saved task's are already bound to whoever saved it.
-function filtersKey(filters = [], userId) {
+function filtersKey(filters = [], userId, keepBound = false) {
   const canonical = (value) => {
     if (Array.isArray(value)) return value.map(canonical);
     if (!value || typeof value !== "object") return value;
@@ -532,7 +537,9 @@ function filtersKey(filters = [], userId) {
     (Array.isArray(filters) ? filters : [])
       .map((item) =>
         JSON.stringify(
-          canonical(userId === undefined ? item : savedFilter(item, userId)),
+          canonical(
+            userId === undefined ? item : savedFilter(item, userId, keepBound),
+          ),
         ),
       )
       .sort(),
@@ -545,23 +552,31 @@ function filtersKey(filters = [], userId) {
 // Live tasks are found by name, page by page, so a long run history can't hide
 // an existing one. A list too long to read to its end refuses rather than
 // risk a duplicate.
+// `bound` says the filters are a saved run's, which the server already bound
+// to whoever started it. `accept` narrows which matching task counts, read
+// past any match it turns down.
 export async function findContinuousTask({
   projectId,
   items,
   scopeFilters,
   unit = "traces",
   userId,
+  bound = false,
+  accept,
 }) {
   const wanted = await liveTaskNames(projectId, items);
   const { filters } = splitScopeFilters(scopeFilters || []);
+  const mine = filters.filter((item) => item?.column_id === "my_annotations");
   // "My annotations" means this user's: without knowing who that is, a task
-  // over it can't be matched.
+  // over it can't be matched. A saved run's says whose it was, or can't be
+  // matched either.
   if (
-    userId == null &&
-    filters.some((item) => item?.column_id === "my_annotations")
+    bound
+      ? mine.some((item) => item?.filter_config?.user_id == null)
+      : userId == null && mine.length > 0
   )
     throw new LiveTaskUnchecked();
-  const view = filtersKey(filters, userId ?? null);
+  const view = filtersKey(filters, userId ?? null, bound);
   const rowType = unit === "spans" ? "spans" : "traces";
   const matches = (task) =>
     task.run_type === "continuous" &&
@@ -581,7 +596,9 @@ export async function findContinuousTask({
       },
     });
     const rows = result(response)?.table || [];
-    const found = rows.find(matches);
+    const found = rows.find(
+      (task) => matches(task) && (!accept || accept(task)),
+    );
     if (found) return found;
     if (rows.length < LIVE_TASK_PAGE_SIZE) return undefined;
   }

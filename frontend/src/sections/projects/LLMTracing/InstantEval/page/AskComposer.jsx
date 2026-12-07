@@ -1,7 +1,8 @@
 import Section from "src/components/section";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { enqueueSnackbar } from "notistack";
+import { visuallyHidden } from "@mui/utils";
 import {
   Alert,
   Box,
@@ -1052,11 +1053,17 @@ export default function AskComposer({
     });
 
   // Inside the hub, Ask looks disabled until a question has words, and a
-  // press says what is missing rather than doing nothing.
+  // press says what is missing rather than doing nothing. A Viewer's Ask
+  // stays reachable by keyboard too, described by why it can't run.
   const noQuestion = !questions.some((question) => question.question.trim());
-  const askDimmed = inHub && noQuestion;
+  const askDimmed = inHub && (noQuestion || !canRun);
+  const viewerNoteId = useId();
   const questionsRef = useRef(null);
   const hubBlocked = () => {
+    if (!canRun) {
+      enqueueSnackbar(VIEWER_CANT_RUN, { variant: "info" });
+      return true;
+    }
     if (noQuestion) {
       enqueueSnackbar("Write a question first", { variant: "info" });
       questionsRef.current?.querySelector("textarea, input")?.focus();
@@ -1114,14 +1121,8 @@ export default function AskComposer({
   // The hub's Ask tooltip: what it reads, costs and takes, and what it saves.
   const askTip = canRun
     ? [
-        cost &&
-          [
-            rowWords,
-            cost.credits != null && creditWords(cost.credits),
-            durationWords(cost.seconds),
-          ]
-            .filter(Boolean)
-            .join(" · "),
+        // The size cards' words: a user question's sessions are a bound.
+        costLine(cost, unit, estimate),
         "Saved as a reusable Jev evaluator",
         "TypeSafe bills its tokens to your own key",
       ].filter(Boolean)
@@ -1473,7 +1474,7 @@ export default function AskComposer({
                 variant="contained"
                 color="primary"
                 disabled={
-                  !canRun ||
+                  (!canRun && !inHub) ||
                   !jev.available ||
                   jev.isLoading ||
                   starting ||
@@ -1484,6 +1485,7 @@ export default function AskComposer({
                   !cost?.allowed
                 }
                 aria-disabled={askDimmed || undefined}
+                aria-describedby={inHub && !canRun ? viewerNoteId : undefined}
                 onClick={() => ask(false)}
                 sx={{
                   "&:focus-visible": {
@@ -1532,6 +1534,11 @@ export default function AskComposer({
                 VIEWER_CANT_RUN
               )}
             </Typography>
+          )}
+          {inHub && !canRun && (
+            <Box component="span" id={viewerNoteId} sx={visuallyHidden}>
+              {VIEWER_CANT_RUN}
+            </Box>
           )}
         </Box>
       </Stack>

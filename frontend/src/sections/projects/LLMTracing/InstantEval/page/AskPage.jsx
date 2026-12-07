@@ -133,6 +133,7 @@ function RunPane({
       unit={run.unit || unit}
       scope={launch ? { label: launch.label, filters: launch.filters } : null}
       creating={!taskId}
+      launched={Boolean(launch)}
       onRunAgain={
         RERUNNABLE_STATES.has(run.status) &&
         run.questions.every((q) => q.configId)
