@@ -11,7 +11,7 @@ coding-standards/03-architecture-and-layers.
 """
 
 import structlog
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import WorkspaceMembership
@@ -19,7 +19,7 @@ from accounts.models.workspace import WorkspaceMembership
 logger = structlog.get_logger(__name__)
 
 
-def _removed_workspace_memberships():
+def _removed_workspace_memberships() -> QuerySet[WorkspaceMembership]:
     """Every workspace membership that was turned off or soft-deleted.
 
     Includes soft-deleted rows and turned-off rows in workspaces in any state:
