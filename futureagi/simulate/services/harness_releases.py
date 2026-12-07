@@ -2247,11 +2247,11 @@ def template_source_columns(
 
 def _sqlite_identifier(name: str) -> str:
     """`name` as a quoted SQLite identifier: wrapped in double quotes, each inner double
-    quote doubled. A name must be non-empty and free of NUL characters."""
-    if not name or "\x00" in name:
+    quote doubled. A name must be free of NUL characters."""
+    if "\x00" in name:
         raise _error(
             "release_invalid",
-            "A world table name must be non-empty and contain no NUL character.",
+            "A world table name must not contain a NUL character.",
         )
     return '"' + name.replace('"', '""') + '"'
 

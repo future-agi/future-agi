@@ -61,15 +61,15 @@ def test_world_tables_reads_a_table_whose_name_needs_quoting(tmp_path):
     ]
 
 
-def test_world_table_identifiers_are_quoted_and_must_be_non_empty_without_nul():
+def test_world_table_identifiers_are_quoted_and_must_not_contain_nul():
     assert releases._sqlite_identifier("plain") == '"plain"'
     assert releases._sqlite_identifier('a "b"') == '"a ""b"""'
+    assert releases._sqlite_identifier("") == '""'
     quoted_name = 'x" y; z'
     assert releases._sqlite_identifier(quoted_name) == '"x"" y; z"'
-    for name in ("", "a\x00b"):
-        with pytest.raises(HostedHarnessError) as error:
-            releases._sqlite_identifier(name)
-        assert error.value.code == "release_invalid"
+    with pytest.raises(HostedHarnessError) as error:
+        releases._sqlite_identifier("a\x00b")
+    assert error.value.code == "release_invalid"
 
 
 def test_composition_with_no_environment_releases_has_no_stage_outputs():
