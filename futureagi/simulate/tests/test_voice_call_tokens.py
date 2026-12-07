@@ -13,6 +13,7 @@ import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from django.conf import settings
 from django.core import signing
 from django.core.exceptions import ImproperlyConfigured
 from django.test import RequestFactory, override_settings
@@ -1102,6 +1103,25 @@ def test_a_token_signed_with_a_listed_earlier_key_still_verifies():
     with (
         override_settings(
             VOICE_CALL_TOKEN_KEY="current-key",
+            VOICE_CALL_TOKEN_KEY_FALLBACKS=[],
+        ),
+        pytest.raises(CallTokenError),
+    ):
+        verify_call_token(token)
+
+
+def test_a_token_from_the_derived_key_verifies_after_moving_to_a_dedicated_key():
+    with override_settings(VOICE_CALL_TOKEN_KEY=""):
+        token = _token()
+
+    with override_settings(
+        VOICE_CALL_TOKEN_KEY="dedicated-key",
+        VOICE_CALL_TOKEN_KEY_FALLBACKS=[settings.SECRET_KEY],
+    ):
+        assert verify_call_token(token) == (CALL_A, ORG)
+    with (
+        override_settings(
+            VOICE_CALL_TOKEN_KEY="dedicated-key",
             VOICE_CALL_TOKEN_KEY_FALLBACKS=[],
         ),
         pytest.raises(CallTokenError),
