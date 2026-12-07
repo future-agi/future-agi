@@ -161,6 +161,8 @@ export const mapAgentDetail = (raw) => ({
   sourceCheckedAt: raw.source_checked_at ?? null,
   sourceCheckIntervalSeconds: raw.source_check_interval_seconds ?? null,
   observabilityProviderId: raw.observability_provider ?? null,
+  epochConstraints: raw.epoch_constraints ?? null,
+  mustPassSummary: raw.must_pass_summary ?? null,
 });
 
 const toStoredAgent = (d) => ({
@@ -387,6 +389,50 @@ export function useEditVoiceCredentials(agentId) {
     mutationFn: (body) =>
       axios.put(endpoints.agentDefinitions.edit(agentId), body),
     onSuccess: () => invalidateVersions(queryClient, agentId),
+  });
+}
+
+/**
+ * Partial update of agent-level Epoch Constraints (never creates a new agent version).
+ * @param {string | undefined} agentId
+ * @returns {import("@tanstack/react-query").UseMutationResult<any, unknown, any>}
+ */
+export function useUpdateAgentConstraints(agentId) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: async (patch) => {
+      const payload = unwrap(
+        (
+          await axios.put(endpoints.agentDefinitions.edit(agentId), {
+            epoch_constraints: patch,
+          })
+        ).data,
+      );
+      return payload?.agent ?? payload;
+    },
+    onSuccess: (agent) => {
+      if (
+        agent &&
+        typeof agent === "object" &&
+        agent.epoch_constraints !== undefined
+      ) {
+        queryClient.setQueryData(agentDetailQueryKey(agentId), (prev) =>
+          prev
+            ? {
+                ...prev,
+                epoch_constraints: agent.epoch_constraints,
+              }
+            : prev,
+        );
+      }
+      queryClient.removeQueries({
+        queryKey: ["agent-fix-launch-options"],
+      });
+      return queryClient.invalidateQueries({
+        queryKey: agentDetailQueryKey(agentId),
+      });
+    },
   });
 }
 

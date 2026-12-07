@@ -1,4 +1,8 @@
-from .agent_definition import AgentDefinition, ProviderCredentials
+from .agent_definition import (
+    AgentDefinition,
+    AgentEpochConstraint,
+    ProviderCredentials,
+)
 from .agent_fix import AgentFixCandidate, AgentFixIssueJob, AgentFixRun
 from .agent_optimiser import AgentOptimiser
 from .agent_optimiser_run import AgentOptimiserRun
@@ -109,6 +113,7 @@ __all__ = [
     "HarnessScenarioLabel",
     "Scenarios",
     "AgentDefinition",
+    "AgentEpochConstraint",
     "ProviderCredentials",
     "AgentOptimiser",
     "AgentOptimiserRun",

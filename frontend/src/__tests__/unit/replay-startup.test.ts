@@ -3,6 +3,10 @@ import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { replayIntegration } from "@sentry-internal/replay";
 import { createSentryReplay } from "src/utils/sentry-replay";
+import {
+  filterReplayRecordingEvent,
+  scrubSamlRecordingEvent,
+} from "src/utils/saml-telemetry-urls";
 
 vi.mock("@sentry-internal/replay", () => ({
   replayIntegration: vi.fn(() => ({ name: "Replay" })),
@@ -175,13 +179,67 @@ describe("Replay after the committed frame", () => {
     expect(replayIntegration).toHaveBeenCalledExactlyOnceWith({
       maskAllText: true,
       blockAllMedia: true,
-      beforeAddRecordingEvent: filter,
+      beforeAddRecordingEvent: filterReplayRecordingEvent,
     });
     const clean = historyFrame("/dashboard?keep=1");
     expect(filter(clean)).toEqual(clean);
     expect(filter(historyFrame("/dashboard?keep=1&saml_code=example"))).toEqual(
       clean,
     );
+    // The hook is typed for Sentry custom (type 5) frames; the rrweb Meta
+    // (type 4) projection is asserted on the exported function directly.
+    expect(
+      filter({
+        type: 5,
+        timestamp: 0,
+        data: {
+          tag: "breadcrumb",
+          payload: {
+            timestamp: 0,
+            type: "default",
+            category: "navigation",
+            data: {
+              from: "https://app.invalid/login",
+              to: "https://app.invalid/dashboard?keep=1&saml_code=example",
+            },
+          },
+        },
+      }),
+    ).toEqual({
+      type: 5,
+      timestamp: 0,
+      data: {
+        tag: "breadcrumb",
+        payload: {
+          timestamp: 0,
+          type: "default",
+          category: "navigation",
+          data: {
+            from: "https://app.invalid/login",
+            to: "https://app.invalid/dashboard?keep=1",
+          },
+        },
+      },
+    });
+    expect(
+      scrubSamlRecordingEvent({
+        type: 4,
+        timestamp: 0,
+        data: {
+          href: "https://app.invalid/dashboard?keep=1&saml_code=example",
+          width: 100,
+          height: 100,
+        },
+      }),
+    ).toEqual({
+      type: 4,
+      timestamp: 0,
+      data: {
+        href: "https://app.invalid/dashboard?keep=1",
+        width: 100,
+        height: 100,
+      },
+    });
   });
 
   it.each([

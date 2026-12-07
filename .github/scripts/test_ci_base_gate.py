@@ -879,6 +879,12 @@ class WorkflowTests(unittest.TestCase):
                 ("packages", "read"),
             ],
         )
+        # Only the calling jobs grant the read the called workflows' queue-pool
+        # jobs (skipped here) ask for.
+        for job in ("retarget-backend", "retarget-e2e"):
+            block = re.search(rf"(?ms)^  {job}:\n(.*?)(?=^  \S|\Z)", text)[1]
+            self.assertIn("    permissions:\n", block)
+            self.assertIn("      pull-requests: read\n", block)
         self.assertNotIn("secrets", text.split("\njobs:\n", 1)[1])
         candidate = re.search(r"(?ms)^  candidate:\n(.*?)(?=^  \S|\Z)", text)[1]
         self.assertIn("    if: ${{ github.event.changes.base }}\n", candidate)
@@ -907,8 +913,9 @@ class WorkflowTests(unittest.TestCase):
                 )
 
     def test_producers_record_receipts_outside_the_required_aggregate(self):
-        # Backend CI's receipt runs on !cancelled(): with the implicit
-        # success() a skipped upstream job skipped it (run 45819635797).
+        # Both receipts run on !cancelled(): with the implicit success() a
+        # skipped upstream job skipped it (run 45819635797), and queue-pool
+        # is skipped on every pull request.
         for kind, name, aggregate, selected, guard in (
             (
                 "backend",
@@ -917,7 +924,7 @@ class WorkflowTests(unittest.TestCase):
                 "needs.changes.outputs.backend == 'true'",
                 "!cancelled() && ",
             ),
-            ("e2e", "e2e-ci.yml", "e2e-tests", "needs.changes.outputs.any == 'true'", ""),
+            ("e2e", "e2e-ci.yml", "e2e-tests", "needs.changes.outputs.any == 'true'", "!cancelled() && "),
         ):
             text = self.text(name)
             job = re.search(r"(?ms)^  candidate-receipt:\n(.*?)(?=^  \S|\Z)", text)[1]
