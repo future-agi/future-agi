@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -1107,6 +1108,9 @@ def test_stop_user_eval_view_survives_version_outage_when_off_pinned(monkeypatch
         config={"mapping": {}},
         status=StatusType.RUNNING.value,
     )
+    previous_updated_at = metric.updated_at - timedelta(minutes=5)
+    UserEvalMetric.objects.filter(id=metric.id).update(updated_at=previous_updated_at)
+    metric.refresh_from_db()
     previous_updated_at = metric.updated_at
     eval_column = Column.objects.create(
         name="stop-eval-col",
@@ -1152,7 +1156,7 @@ def test_stop_user_eval_view_survives_version_outage_when_off_pinned(monkeypatch
     assert response.status_code == 200, getattr(response, "data", response.content)
     metric.refresh_from_db()
     assert metric.status == StatusType.ERROR.value
-    assert metric.updated_at >= previous_updated_at
+    assert metric.updated_at > previous_updated_at
     eval_cell.refresh_from_db()
     assert eval_cell.status == CellStatus.ERROR.value
     assert eval_cell.value == "Evaluation stopped by user"

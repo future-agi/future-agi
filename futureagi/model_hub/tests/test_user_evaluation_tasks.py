@@ -153,6 +153,7 @@ class TestProcessSingleEvaluation:
         mock_tracker.mark_completed.assert_called_once_with("eval-123")
         mock_tracker.clear_cancel_flag.assert_called_once_with("eval-123")
 
+    @patch("model_hub.tasks.user_evaluation.UserEvalMetric")
     @patch("model_hub.tasks.user_evaluation.evaluation_tracker")
     @patch("model_hub.tasks.user_evaluation.EvaluationRunner")
     @patch("model_hub.tasks.user_evaluation.Row")
@@ -169,6 +170,7 @@ class TestProcessSingleEvaluation:
         mock_row,
         mock_runner_class,
         mock_tracker,
+        mock_user_eval_metric,
     ):
         """Test that evaluation is skipped if it depends on a running prompt."""
         from model_hub.models.choices import SourceChoices, StatusType
@@ -208,7 +210,10 @@ class TestProcessSingleEvaluation:
         mock_runner.run_prompt.assert_not_called()
         # Status should be reset to NOT_STARTED
         assert mock_eval_metric.status == StatusType.NOT_STARTED.value
-        mock_eval_metric.save.assert_called_once()
+        mock_user_eval_metric.objects.filter.assert_called_once_with(id="eval-123")
+        mock_user_eval_metric.objects.filter.return_value.update.assert_called_once_with(
+            status=StatusType.NOT_STARTED.value
+        )
 
 
 class TestProcessExperimentEvaluation:
