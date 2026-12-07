@@ -18,6 +18,7 @@ import { getRequestErrorMessage } from "src/utils/errorUtils";
 
 import ExperimentListView from "./ExperimentListView";
 import ObserveListView from "./ObserveListView";
+import useObserveProjectPermissions from "./useObserveProjectPermissions";
 import ProjectObserveContextProvider from "./context/ProjectObserveContextProvider";
 import ProjectExperimentContextProvider from "./context/ProjectExperimentContextProvider";
 import ProjectRightSection from "./RightSection/ProjectRightSection";
@@ -50,7 +51,9 @@ const ProjectWrapperView = () => {
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const location = useLocation();
   const gridRef = useRef(null);
-  const currentTab = location.pathname.split("/").pop();
+  const currentTab = location.pathname.split("/").filter(Boolean).pop();
+  const observePermissions = useObserveProjectPermissions();
+  const canDelete = currentTab !== "observe" || observePermissions.canDelete;
   const { enqueueSnackbar } = useSnackbar();
   const queryClient = useQueryClient();
   const { data, isLoading, isError, error, refetch } = useQuery(
@@ -288,6 +291,7 @@ const ProjectWrapperView = () => {
                     label: "Delete",
                     icon: "solar:trash-bin-trash-linear",
                     onClick: handleDelete,
+                    hidden: !canDelete,
                   },
                 ]}
               />
@@ -332,7 +336,7 @@ const ProjectWrapperView = () => {
             />
           )}
           <ConfirmDialog
-            open={deleteModalOpen}
+            open={canDelete && deleteModalOpen}
             onClose={() => setDeleteModalOpen(false)}
             title="Delete Project"
             content={
@@ -349,6 +353,7 @@ const ProjectWrapperView = () => {
                 color="error"
                 size="small"
                 onClick={confirmDelete}
+                disabled={!canDelete}
                 loading={isDeleting}
               >
                 <Typography variant="s2" fontWeight="fontWeightSemiBold">

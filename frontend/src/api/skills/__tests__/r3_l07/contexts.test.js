@@ -1,12 +1,15 @@
 import { createElement } from 'react';
-import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import axios from 'src/utils/axios';
 import * as api from '../../contexts';
 import { mapConsumptionManifest, mapContextCredential } from '../../context-mappers';
 import { skillsKeys } from '../../keys';
+import ContextPilotCredentials from 'src/sections/skills/contexts/ContextPilotCredentials';
 import wire from './wire-fixtures.json';
+
+vi.mock('src/api/skills', () => import('../../contexts'));
 
 const state = vi.hoisted(() => ({
   auth: { authenticated: true, loading: false, user: { id: 'author' } },
@@ -92,6 +95,38 @@ describe('credential administration through the shared scope boundary', () => {
     await waitFor(() => expect(hook.result.current.isSuccess).toBe(true));
     expect(hook.result.current.data.secretAvailable).toBe(false);
     expect(hook.result.current.data.secret).toBeNull();
+  });
+  it('replays the original seven-day POST after a lost response', async () => {
+    const now = Date.UTC(2026, 10, 1, 12);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      let committed;
+      axios.get.mockImplementation(async () => envelope(page(committed ? [committed] : [])));
+      axios.post.mockImplementationOnce(async (_url, body) => {
+        committed = { ...wire.CredentialMetadata, ...body };
+        throw new Error('Response lost after issuance');
+      }).mockImplementationOnce(async () => envelope({
+        id: committed.id, metadata: committed, secret: null, secret_available: false,
+      }));
+      render(createElement(ContextPilotCredentials, {
+        contextId: '00000000-0000-4000-8000-000000000002',
+        snapshot: { version: 1, versionId: operation }, canIssue: true,
+      }), { wrapper });
+      const create = screen.getByRole('button', { name: 'Create key' });
+      fireEvent.click(create);
+      await screen.findByText(/Retrying reuses the same request/);
+      const [url, body, config] = axios.post.mock.calls[0];
+      expect(body.expires_at).toBe('2026-11-08T12:00:00.000Z');
+      expect(config.headers['Idempotency-Key']).toMatch(/^[0-9a-f-]{36}$/);
+      clock.mockReturnValue(now + 1000);
+      fireEvent.click(create);
+      await screen.findByText(/the secret is no longer available/);
+      expect(axios.post).toHaveBeenCalledTimes(2);
+      expect(axios.post.mock.calls[1]).toEqual([url, body, config]);
+      expect(screen.queryByRole('button', { name: 'Copy key secret' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Technical details' }));
+      expect(screen.getByTitle(committed.id)).toBeVisible();
+    } finally { clock.mockRestore(); }
   });
   it('requires an original operation key before sending and does not cache a one-time secret', async () => {
     axios.post.mockResolvedValue(envelope({ ...wire.CredentialIssued, secret: 'synthetic-once', secret_available: true }));
