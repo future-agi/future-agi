@@ -5,10 +5,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
 from simulate.models import HarnessSuiteRelease
+from simulate.services.ready_environments import PINNED
 from simulate.services.rl_sessions import release_roster
 
 
@@ -19,7 +19,7 @@ class Command(BaseCommand):
         parser.add_argument("--world", required=True, help="Ready world name (e.g. retail).")
         parser.add_argument(
             "--pinned",
-            default=str(Path(settings.BASE_DIR) / "simulate" / "ready_environments.json"),
+            default=str(PINNED),
             help="Path to ready_environments.json for digest verification.",
         )
 

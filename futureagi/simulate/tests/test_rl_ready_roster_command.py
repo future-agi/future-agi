@@ -60,3 +60,14 @@ def test_rl_ready_roster_refuses_digest_mismatch(ready, tmp_path):
     )
     with pytest.raises(CommandError, match="digest mismatch"):
         call_command("rl_ready_roster", world=ready.environment.name, pinned=str(pinned))
+
+
+def test_rl_ready_roster_is_startup_safe_and_uses_pinned_default():
+    from model_hub.apps import guarded_management_command
+    from simulate.management.commands.rl_ready_roster import Command
+    from simulate.services.ready_environments import PINNED
+
+    assert guarded_management_command(["manage.py", "rl_ready_roster", "--world", "retail"]) is None
+    parser = Command().create_parser("manage.py", "rl_ready_roster")
+    assert parser.get_default("pinned") == str(PINNED)
+    assert PINNED.exists()
