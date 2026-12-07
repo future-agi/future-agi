@@ -85538,6 +85538,81 @@
                 }
             ]
         },
+        "/simulate/api/rl/v1/evaluations/": {
+            "post": {
+                "operationId": "simulate_api_rl_v1_evaluations_create",
+                "description": "Start a blind evaluation of a checkpoint on the environment's whole test split.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/RlEvaluationRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RlEvaluation"
+                        }
+                    },
+                    "202": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RlEvaluation"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/simulate/api/rl/v1/evaluations/{evaluation_id}/": {
+            "get": {
+                "operationId": "simulate_api_rl_v1_evaluations_read",
+                "description": "An evaluation's counts and range; never a task.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RlEvaluation"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "evaluation_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/api/rl/v1/runs/": {
             "post": {
                 "operationId": "simulate_api_rl_v1_runs_create",
@@ -226245,6 +226320,253 @@
                     "title": "Regional mix choices",
                     "type": "string",
                     "readOnly": true
+                }
+            }
+        },
+        "RlEvaluationPolicy": {
+            "required": [
+                "base_url",
+                "api_key"
+            ],
+            "type": "object",
+            "properties": {
+                "base_url": {
+                    "title": "Base url",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "api_key": {
+                    "title": "Api key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "maxLength": 200
+                }
+            }
+        },
+        "RlEvaluationRequest": {
+            "required": [
+                "checkpoint_id",
+                "mode",
+                "policy"
+            ],
+            "type": "object",
+            "properties": {
+                "env_name": {
+                    "title": "Env name",
+                    "type": "string"
+                },
+                "checkpoint_id": {
+                    "title": "Checkpoint id",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                },
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                        "policy_only",
+                        "hosted_agent"
+                    ]
+                },
+                "policy": {
+                    "$ref": "#/definitions/RlEvaluationPolicy"
+                },
+                "trials": {
+                    "title": "Trials",
+                    "type": "integer",
+                    "default": 1,
+                    "maximum": 3,
+                    "minimum": 1
+                },
+                "agent_prompt": {
+                    "title": "Agent prompt",
+                    "type": "string",
+                    "maxLength": 8000
+                }
+            }
+        },
+        "_EnvironmentRelease": {
+            "required": [
+                "name",
+                "digest"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "digest": {
+                    "title": "Digest",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "RlEvaluationProvenance": {
+            "required": [
+                "environment",
+                "suite"
+            ],
+            "type": "object",
+            "properties": {
+                "environment": {
+                    "$ref": "#/definitions/_EnvironmentRelease"
+                },
+                "suite": {
+                    "$ref": "#/definitions/_EnvironmentRelease"
+                }
+            }
+        },
+        "RlEvaluation": {
+            "required": [
+                "evaluation_id",
+                "env_name",
+                "checkpoint_id",
+                "mode",
+                "split",
+                "state",
+                "stop_reason",
+                "trials_per_task",
+                "test_tasks",
+                "total",
+                "graded",
+                "passed",
+                "failed",
+                "ungraded",
+                "ungraded_by",
+                "pass_rate",
+                "pass_rate_wilson_95",
+                "coverage_too_low",
+                "limited_validation",
+                "test_exposures",
+                "reward_definition",
+                "provenance",
+                "created_at",
+                "ended_at"
+            ],
+            "type": "object",
+            "properties": {
+                "evaluation_id": {
+                    "title": "Evaluation id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "env_name": {
+                    "title": "Env name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "checkpoint_id": {
+                    "title": "Checkpoint id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "split": {
+                    "title": "Split",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "stop_reason": {
+                    "title": "Stop reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "trials_per_task": {
+                    "title": "Trials per task",
+                    "type": "integer"
+                },
+                "test_tasks": {
+                    "title": "Test tasks",
+                    "type": "integer"
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                },
+                "graded": {
+                    "title": "Graded",
+                    "type": "integer"
+                },
+                "passed": {
+                    "title": "Passed",
+                    "type": "integer"
+                },
+                "failed": {
+                    "title": "Failed",
+                    "type": "integer"
+                },
+                "ungraded": {
+                    "title": "Ungraded",
+                    "type": "integer"
+                },
+                "ungraded_by": {
+                    "title": "Ungraded by",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer"
+                    }
+                },
+                "pass_rate": {
+                    "title": "Pass rate",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "pass_rate_wilson_95": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    },
+                    "x-nullable": true
+                },
+                "coverage_too_low": {
+                    "title": "Coverage too low",
+                    "type": "boolean"
+                },
+                "limited_validation": {
+                    "title": "Limited validation",
+                    "type": "boolean"
+                },
+                "test_exposures": {
+                    "title": "Test exposures",
+                    "type": "integer"
+                },
+                "reward_definition": {
+                    "title": "Reward definition",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "provenance": {
+                    "$ref": "#/definitions/RlEvaluationProvenance"
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "ended_at": {
+                    "title": "Ended at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
                 }
             }
         },

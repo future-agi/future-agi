@@ -1344,6 +1344,8 @@ import type {
   ReserveGroupingCallApi,
   ResetAnnotationsRequestApi,
   ReviewItemRequestApi,
+  RlEvaluationApi,
+  RlEvaluationRequestApi,
   RlRunApi,
   RlRunEpisodesApi,
   RlRunRequestApi,
@@ -95344,6 +95346,101 @@ export const simulateApiPersonasDuplicate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(personaDuplicateRequestApi),
+    },
+  );
+};
+
+export type simulateApiRlV1EvaluationsCreateResponse200 = {
+  data: RlEvaluationApi;
+  status: 200;
+};
+
+export type simulateApiRlV1EvaluationsCreateResponse202 = {
+  data: RlEvaluationApi;
+  status: 202;
+};
+
+export type simulateApiRlV1EvaluationsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 202>;
+};
+
+export type simulateApiRlV1EvaluationsCreateResponseSuccess = (
+  | simulateApiRlV1EvaluationsCreateResponse200
+  | simulateApiRlV1EvaluationsCreateResponse202
+) & {
+  headers: ApiResponseHeaders;
+};
+export type simulateApiRlV1EvaluationsCreateResponseError =
+  simulateApiRlV1EvaluationsCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlV1EvaluationsCreateResponse =
+  | simulateApiRlV1EvaluationsCreateResponseSuccess
+  | simulateApiRlV1EvaluationsCreateResponseError;
+
+export const getSimulateApiRlV1EvaluationsCreateUrl = () => {
+  return `/simulate/api/rl/v1/evaluations/`;
+};
+
+/**
+ * Start a blind evaluation of a checkpoint on the environment's whole test split.
+ */
+export const simulateApiRlV1EvaluationsCreate = async (
+  rlEvaluationRequestApi: RlEvaluationRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiRlV1EvaluationsCreateResponse> => {
+  return apiMutator<simulateApiRlV1EvaluationsCreateResponse>(
+    getSimulateApiRlV1EvaluationsCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(rlEvaluationRequestApi),
+    },
+  );
+};
+
+export type simulateApiRlV1EvaluationsReadResponse200 = {
+  data: RlEvaluationApi;
+  status: 200;
+};
+
+export type simulateApiRlV1EvaluationsReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlV1EvaluationsReadResponseSuccess =
+  simulateApiRlV1EvaluationsReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlV1EvaluationsReadResponseError =
+  simulateApiRlV1EvaluationsReadResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlV1EvaluationsReadResponse =
+  | simulateApiRlV1EvaluationsReadResponseSuccess
+  | simulateApiRlV1EvaluationsReadResponseError;
+
+export const getSimulateApiRlV1EvaluationsReadUrl = (evaluationId: string) => {
+  return `/simulate/api/rl/v1/evaluations/${evaluationId}/`;
+};
+
+/**
+ * An evaluation's counts and range; never a task.
+ */
+export const simulateApiRlV1EvaluationsRead = async (
+  evaluationId: string,
+  options?: RequestInit,
+): Promise<simulateApiRlV1EvaluationsReadResponse> => {
+  return apiMutator<simulateApiRlV1EvaluationsReadResponse>(
+    getSimulateApiRlV1EvaluationsReadUrl(evaluationId),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };

@@ -5,7 +5,7 @@
 export const API_SURFACE_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1461,
+  endpointCount: 1463,
   groups: {
     accounts: {
       "/accounts/2fa/recovery-codes/": ["get"],
@@ -1429,6 +1429,8 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/personas/workspace/": ["get"],
       "/simulate/api/personas/{id}/": ["delete", "get", "patch", "put"],
       "/simulate/api/personas/{id}/duplicate/": ["post"],
+      "/simulate/api/rl/v1/evaluations/": ["post"],
+      "/simulate/api/rl/v1/evaluations/{evaluation_id}/": ["get"],
       "/simulate/api/rl/v1/runs/": ["post"],
       "/simulate/api/rl/v1/runs/{run_id}/episodes/": ["get"],
       "/simulate/api/run-policy/": ["get", "put"],
@@ -3223,6 +3225,8 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/personas/workspace/": ["get"],
   "/simulate/api/personas/{id}/": ["delete", "get", "patch", "put"],
   "/simulate/api/personas/{id}/duplicate/": ["post"],
+  "/simulate/api/rl/v1/evaluations/": ["post"],
+  "/simulate/api/rl/v1/evaluations/{evaluation_id}/": ["get"],
   "/simulate/api/rl/v1/runs/": ["post"],
   "/simulate/api/rl/v1/runs/{run_id}/episodes/": ["get"],
   "/simulate/api/run-policy/": ["get", "put"],

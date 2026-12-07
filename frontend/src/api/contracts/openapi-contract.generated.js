@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1461,
+  endpointCount: 1463,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -45781,6 +45781,45 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           500: {
             $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/rl/v1/evaluations/": {
+      post: {
+        operationId: "simulate_api_rl_v1_evaluations_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/RlEvaluationRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RlEvaluation",
+          },
+          202: {
+            $ref: "#/definitions/RlEvaluation",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/rl/v1/evaluations/{evaluation_id}/": {
+      get: {
+        operationId: "simulate_api_rl_v1_evaluations_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RlEvaluation",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -106189,6 +106228,188 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RlEvaluation: {
+      required: [
+        "evaluation_id",
+        "env_name",
+        "checkpoint_id",
+        "mode",
+        "split",
+        "state",
+        "stop_reason",
+        "trials_per_task",
+        "test_tasks",
+        "total",
+        "graded",
+        "passed",
+        "failed",
+        "ungraded",
+        "ungraded_by",
+        "pass_rate",
+        "pass_rate_wilson_95",
+        "coverage_too_low",
+        "limited_validation",
+        "test_exposures",
+        "reward_definition",
+        "provenance",
+        "created_at",
+        "ended_at",
+      ],
+      type: "object",
+      properties: {
+        evaluation_id: {
+          title: "Evaluation id",
+          type: "string",
+          format: "uuid",
+        },
+        env_name: {
+          title: "Env name",
+          type: "string",
+          minLength: 1,
+        },
+        checkpoint_id: {
+          title: "Checkpoint id",
+          type: "string",
+          minLength: 1,
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          minLength: 1,
+        },
+        split: {
+          title: "Split",
+          type: "string",
+          minLength: 1,
+        },
+        state: {
+          title: "State",
+          type: "string",
+          minLength: 1,
+        },
+        stop_reason: {
+          title: "Stop reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        trials_per_task: {
+          title: "Trials per task",
+          type: "integer",
+        },
+        test_tasks: {
+          title: "Test tasks",
+          type: "integer",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+        graded: {
+          title: "Graded",
+          type: "integer",
+        },
+        passed: {
+          title: "Passed",
+          type: "integer",
+        },
+        failed: {
+          title: "Failed",
+          type: "integer",
+        },
+        ungraded: {
+          title: "Ungraded",
+          type: "integer",
+        },
+        ungraded_by: {
+          title: "Ungraded by",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+          },
+        },
+        pass_rate: {
+          title: "Pass rate",
+          type: "number",
+          "x-nullable": true,
+        },
+        pass_rate_wilson_95: {
+          type: "array",
+          items: {
+            type: "number",
+          },
+          "x-nullable": true,
+        },
+        coverage_too_low: {
+          title: "Coverage too low",
+          type: "boolean",
+        },
+        limited_validation: {
+          title: "Limited validation",
+          type: "boolean",
+        },
+        test_exposures: {
+          title: "Test exposures",
+          type: "integer",
+        },
+        reward_definition: {
+          title: "Reward definition",
+          type: "string",
+          minLength: 1,
+        },
+        provenance: {
+          $ref: "#/definitions/RlEvaluationProvenance",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        ended_at: {
+          title: "Ended at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+      },
+    },
+    RlEvaluationRequest: {
+      required: ["checkpoint_id", "mode", "policy"],
+      type: "object",
+      properties: {
+        env_name: {
+          title: "Env name",
+          type: "string",
+        },
+        checkpoint_id: {
+          title: "Checkpoint id",
+          type: "string",
+          maxLength: 128,
+          minLength: 1,
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["policy_only", "hosted_agent"],
+        },
+        policy: {
+          $ref: "#/definitions/RlEvaluationPolicy",
+        },
+        trials: {
+          title: "Trials",
+          type: "integer",
+          default: 1,
+          maximum: 3,
+          minimum: 1,
+        },
+        agent_prompt: {
+          title: "Agent prompt",
+          type: "string",
+          maxLength: 8000,
+        },
+      },
+    },
     RlRun: {
       required: [
         "run_id",
@@ -154755,6 +154976,39 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       default: {},
     },
+    RlEvaluationProvenance: {
+      required: ["environment", "suite"],
+      type: "object",
+      properties: {
+        environment: {
+          $ref: "#/definitions/_EnvironmentRelease",
+        },
+        suite: {
+          $ref: "#/definitions/_EnvironmentRelease",
+        },
+      },
+    },
+    RlEvaluationPolicy: {
+      required: ["base_url", "api_key"],
+      type: "object",
+      properties: {
+        base_url: {
+          title: "Base url",
+          type: "string",
+          minLength: 1,
+        },
+        api_key: {
+          title: "Api key",
+          type: "string",
+          minLength: 1,
+        },
+        model: {
+          title: "Model",
+          type: "string",
+          maxLength: 200,
+        },
+      },
+    },
     RlPolicyView: {
       required: ["base_url"],
       type: "object",
@@ -185644,6 +185898,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Emitted at",
           type: "string",
           format: "date-time",
+        },
+      },
+    },
+    _EnvironmentRelease: {
+      required: ["name", "digest"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        digest: {
+          title: "Digest",
+          type: "string",
+          minLength: 1,
         },
       },
     },

@@ -99680,6 +99680,123 @@ export const SimulateApiPersonasDuplicateBody = zod.object({
 });
 
 /**
+ * Start a blind evaluation of a checkpoint on the environment's whole test split.
+ */
+export const simulateApiRlV1EvaluationsCreateBodyCheckpointIdMax = 128;
+
+export const simulateApiRlV1EvaluationsCreateBodyPolicyModelMax = 200;
+
+export const simulateApiRlV1EvaluationsCreateBodyTrialsDefault = 1;
+export const simulateApiRlV1EvaluationsCreateBodyTrialsMax = 3;
+
+export const simulateApiRlV1EvaluationsCreateBodyAgentPromptMax = 8000;
+
+export const SimulateApiRlV1EvaluationsCreateBody = zod.object({
+  env_name: zod.string().optional(),
+  checkpoint_id: zod
+    .string()
+    .min(1)
+    .max(simulateApiRlV1EvaluationsCreateBodyCheckpointIdMax),
+  mode: zod.enum(["policy_only", "hosted_agent"]),
+  policy: zod.object({
+    base_url: zod.string().min(1),
+    api_key: zod.string().min(1),
+    model: zod
+      .string()
+      .max(simulateApiRlV1EvaluationsCreateBodyPolicyModelMax)
+      .optional(),
+  }),
+  trials: zod
+    .number()
+    .min(1)
+    .max(simulateApiRlV1EvaluationsCreateBodyTrialsMax)
+    .default(simulateApiRlV1EvaluationsCreateBodyTrialsDefault),
+  agent_prompt: zod
+    .string()
+    .max(simulateApiRlV1EvaluationsCreateBodyAgentPromptMax)
+    .optional(),
+});
+
+export const SimulateApiRlV1EvaluationsCreateResponse = zod.object({
+  evaluation_id: zod.string().uuid(),
+  env_name: zod.string().min(1),
+  checkpoint_id: zod.string().min(1),
+  mode: zod.string().min(1),
+  split: zod.string().min(1),
+  state: zod.string().min(1),
+  stop_reason: zod.string().min(1),
+  trials_per_task: zod.number(),
+  test_tasks: zod.number(),
+  total: zod.number(),
+  graded: zod.number(),
+  passed: zod.number(),
+  failed: zod.number(),
+  ungraded: zod.number(),
+  ungraded_by: zod.record(zod.string(), zod.number()),
+  pass_rate: zod.number(),
+  pass_rate_wilson_95: zod.array(zod.number()),
+  coverage_too_low: zod.boolean(),
+  limited_validation: zod.boolean(),
+  test_exposures: zod.number(),
+  reward_definition: zod.string().min(1),
+  provenance: zod.object({
+    environment: zod.object({
+      name: zod.string().min(1),
+      digest: zod.string().min(1),
+    }),
+    suite: zod.object({
+      name: zod.string().min(1),
+      digest: zod.string().min(1),
+    }),
+  }),
+  created_at: zod.string().datetime({ offset: true }),
+  ended_at: zod.string().datetime({ offset: true }),
+});
+
+/**
+ * An evaluation's counts and range; never a task.
+ */
+export const SimulateApiRlV1EvaluationsReadParams = zod.object({
+  evaluation_id: zod.string(),
+});
+
+export const SimulateApiRlV1EvaluationsReadResponse = zod.object({
+  evaluation_id: zod.string().uuid(),
+  env_name: zod.string().min(1),
+  checkpoint_id: zod.string().min(1),
+  mode: zod.string().min(1),
+  split: zod.string().min(1),
+  state: zod.string().min(1),
+  stop_reason: zod.string().min(1),
+  trials_per_task: zod.number(),
+  test_tasks: zod.number(),
+  total: zod.number(),
+  graded: zod.number(),
+  passed: zod.number(),
+  failed: zod.number(),
+  ungraded: zod.number(),
+  ungraded_by: zod.record(zod.string(), zod.number()),
+  pass_rate: zod.number(),
+  pass_rate_wilson_95: zod.array(zod.number()),
+  coverage_too_low: zod.boolean(),
+  limited_validation: zod.boolean(),
+  test_exposures: zod.number(),
+  reward_definition: zod.string().min(1),
+  provenance: zod.object({
+    environment: zod.object({
+      name: zod.string().min(1),
+      digest: zod.string().min(1),
+    }),
+    suite: zod.object({
+      name: zod.string().min(1),
+      digest: zod.string().min(1),
+    }),
+  }),
+  created_at: zod.string().datetime({ offset: true }),
+  ended_at: zod.string().datetime({ offset: true }),
+});
+
+/**
  * Start a train-split run whose agent calls the trainer's model; the split is not a field.
  */
 

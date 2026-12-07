@@ -41963,6 +41963,89 @@ export interface PersonaFieldOptionsApi {
   readonly regional_mix_choices?: string;
 }
 
+export type RlEvaluationRequestApiMode =
+  (typeof RlEvaluationRequestApiMode)[keyof typeof RlEvaluationRequestApiMode];
+
+export const RlEvaluationRequestApiMode = {
+  policy_only: "policy_only",
+  hosted_agent: "hosted_agent",
+} as const;
+
+export interface RlEvaluationPolicyApi {
+  /** @minLength 1 */
+  base_url: string;
+  /** @minLength 1 */
+  api_key: string;
+  /** @maxLength 200 */
+  model?: string;
+}
+
+export interface RlEvaluationRequestApi {
+  env_name?: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  checkpoint_id: string;
+  mode: RlEvaluationRequestApiMode;
+  policy: RlEvaluationPolicyApi;
+  /**
+   * @minimum 1
+   * @maximum 3
+   */
+  trials?: number;
+  /** @maxLength 8000 */
+  agent_prompt?: string;
+}
+
+export type RlEvaluationApiUngradedBy = { [key: string]: number };
+
+export interface _EnvironmentReleaseApi {
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  digest: string;
+}
+
+export interface RlEvaluationProvenanceApi {
+  environment: _EnvironmentReleaseApi;
+  suite: _EnvironmentReleaseApi;
+}
+
+export interface RlEvaluationApi {
+  evaluation_id: string;
+  /** @minLength 1 */
+  env_name: string;
+  /** @minLength 1 */
+  checkpoint_id: string;
+  /** @minLength 1 */
+  mode: string;
+  /** @minLength 1 */
+  split: string;
+  /** @minLength 1 */
+  state: string;
+  /** @minLength 1 */
+  stop_reason: string;
+  trials_per_task: number;
+  test_tasks: number;
+  total: number;
+  graded: number;
+  passed: number;
+  failed: number;
+  ungraded: number;
+  ungraded_by: RlEvaluationApiUngradedBy;
+  pass_rate: number;
+  pass_rate_wilson_95: number[];
+  coverage_too_low: boolean;
+  limited_validation: boolean;
+  test_exposures: number;
+  /** @minLength 1 */
+  reward_definition: string;
+  provenance: RlEvaluationProvenanceApi;
+  created_at: string;
+  ended_at: string;
+}
+
 export interface RlPolicyApi {
   /** @minLength 1 */
   base_url: string;
