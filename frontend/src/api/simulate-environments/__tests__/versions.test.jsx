@@ -579,6 +579,19 @@ describe("useRunPlan", () => {
     );
   });
 
+  it("asks with the trials, so the plan counts the run's calls", async () => {
+    axios.get.mockResolvedValue({ data: PLAN });
+    const { result } = renderHook(
+      () => useRunPlan("env-1", {}, { scenarioKeys: ["k1"], trials: 3 }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(axios.get).toHaveBeenCalledWith(
+      "/simulate/api/harness-environments/env-1/run-plan/",
+      { params: { scenario_keys: "k1", trials: 3 } },
+    );
+  });
+
   it("asks about a split, keyed apart from the whole suite", async () => {
     axios.get.mockResolvedValue({ data: PLAN });
     const { result } = renderHook(
@@ -1987,10 +2000,45 @@ describe("validate before save requests", () => {
     expect(drafts.validation).toEqual({
       state: "failed",
       affectedScenarios: ["refund-1"],
+      droppedScenarios: [],
+      keptAsWrittenScenarios: [],
     });
     expect(drafts.candidates).toEqual({
       environmentVersionId: "e9",
       suiteVersionId: "s9",
+    });
+  });
+
+  it("maps dropped and kept-as-written scenario warnings on ready validation", () => {
+    const drafts = toDrafts({
+      environment: null,
+      suite: null,
+      set_aside: [],
+      validation: {
+        state: "ready",
+        dropped_scenarios: ["drop-1"],
+        kept_as_written_scenarios: [
+          {
+            key: "policy-1",
+            warning: "policy_conflict",
+            warning_text: "Kept as written despite policy conflict.",
+          },
+        ],
+      },
+      candidates: { environment_version_id: "e9", suite_version_id: "s9" },
+    });
+
+    expect(drafts.validation).toEqual({
+      state: "ready",
+      affectedScenarios: [],
+      droppedScenarios: ["drop-1"],
+      keptAsWrittenScenarios: [
+        {
+          key: "policy-1",
+          warning: "policy_conflict",
+          warningText: "Kept as written despite policy conflict.",
+        },
+      ],
     });
   });
 });

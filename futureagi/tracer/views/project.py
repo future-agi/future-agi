@@ -3,7 +3,7 @@ from datetime import timedelta
 from functools import wraps
 
 import structlog
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Count
 from django.http import Http404
 from django.utils import timezone
@@ -53,6 +53,7 @@ from tracer.serializers.project import (
     ProjectUsersAggregateGraphDataRequestSerializer,
     ProjectViewSetListQuerySerializer,
 )
+from tracer.services import project_deletion
 from tracer.services.clickhouse.graph_action_deadline import (
     GraphActionUnavailable,
     finish_graph_action_response,
@@ -407,13 +408,22 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         return queryset.order_by(sort_query)
 
     def perform_update(self, serializer):
-        """Refuse a reserved name; invalidate the PII cache on a metadata change."""
+        """Refuse a reserved name; invalidate the PII cache on a metadata change
+        and the collector's project cache on a trace_type change."""
         if (
             agent_id_in_simulation_project_name(serializer.validated_data.get("name"))
             is not None
         ):
             raise ValidationError({"name": [RESERVED_PROJECT_NAME_MESSAGE]})
+        previous_trace_type = serializer.instance.trace_type
         instance = serializer.save()
+        if instance.trace_type != previous_trace_type:
+            # The collector caches each project's trace_type; drop it on commit,
+            # the same way a delete does, so the next ingest reads the new one.
+            project_ids = [str(instance.id)]
+            transaction.on_commit(
+                lambda: project_deletion.publish_project_invalidation(project_ids)
+            )
         try:
             from tracer.utils.pii_settings import invalidate_pii_cache
 

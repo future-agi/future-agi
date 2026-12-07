@@ -2035,7 +2035,7 @@ export type ${jsonAlias} = JsonValueApi;`,
       [`"piece": zod.enum(['agent', 'environment', 'suite'])`, "piece"],
       ['"bundle_cached": zod.boolean()', "bundle_cached"],
       [`"split": zod.enum(['train', 'test'])`, "split"],
-      [`"blocked_code": zod.enum(['production_only'])`, "blocked_code"],
+      [`"blocked_code": zod.enum(['production_only', 'all_cases_blocked'])`, "blocked_code"],
     ]) {
       zod = assertReplaceInNamedBlock(
         zod,

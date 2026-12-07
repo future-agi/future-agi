@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from unittest.mock import patch
+import json
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -18,7 +20,10 @@ from simulate.models.scenario_graph import ScenarioGraph
 from simulate.models.test_execution import (
     TestExecution as SimulationTestExecution,
 )
-from simulate.services.branch_deviation_analyzer import BranchAnalysis
+from simulate.services.branch_deviation_analyzer import (
+    BranchAnalysis,
+    BranchDeviationAnalyzer,
+)
 
 
 def _create_voice_call_execution(
@@ -418,3 +423,157 @@ class TestCallBranchAnalysisRendering:
         assert body["scenario_graph_id"] == str(scenario_graph.id)
         assert body["deviation_data"] == fake_deviation
         assert "1 deviation" in body["message"]
+
+    def test_branch_analysis_get_does_not_store_unavailable_analysis(
+        self, auth_client, vapi_inbound_call
+    ):
+        unavailable = BranchAnalysis(
+            new_nodes=[],
+            new_edges=[],
+            current_path=[],
+            expected_path=[],
+            analysis_summary="Path analysis unavailable.",
+        )
+
+        with patch(
+            "simulate.views.call_transcript.BranchDeviationAnalyzer"
+            ".analyze_call_execution_branch",
+            return_value=unavailable,
+        ):
+            response = auth_client.get(
+                f"/simulate/call-executions/{vapi_inbound_call.id}/branch-analysis/"
+            )
+
+        assert response.status_code == 200
+        assert response.data["analysis"]["current_path"] == []
+        vapi_inbound_call.refresh_from_db()
+        assert "branch_analysis" not in (vapi_inbound_call.analysis_data or {})
+
+
+_GRAPH_BRANCHES = [
+    {"path": ["start", "verify_identity", "resolve_issue"]},
+    {"path": ["start", "verify_identity", "transfer_agent"]},
+]
+
+# Each turn trips the keyword stage guess: "hi" inside "this", "can you",
+# "problem" and "schedule" give start, collect_info, identify_problem and
+# close_conversation, a longer list than the model's path.
+_KEYWORD_TURNS = [
+    {"speaker_role": "assistant", "content": "This is the support line."},
+    {"speaker_role": "user", "content": "Can you check my account?"},
+    {"speaker_role": "user", "content": "I have a problem with my bill."},
+    {"speaker_role": "assistant", "content": "Let me schedule it for you."},
+]
+
+
+def _analyze(reply, graph_config=None):
+    analyzer = BranchDeviationAnalyzer()
+    analyzer._sda = MagicMock()
+    analyzer._sda.llm._get_completion_content.return_value = reply
+    scenario_graph = SimpleNamespace(
+        name="Support graph",
+        scenario=SimpleNamespace(name="Support"),
+        graph_config=graph_config or {},
+    )
+    return analyzer._analyze_with_llm(
+        _KEYWORD_TURNS,
+        _GRAPH_BRANCHES,
+        scenario_graph,
+        SimpleNamespace(call_metadata={}),
+    )
+
+
+def _model_reply(current_path):
+    return json.dumps(
+        {
+            "newNodes": [],
+            "newEdges": [],
+            "currentPath": current_path,
+            "expectedPath": ["start", "verify_identity", "resolve_issue"],
+            "analysis_summary": "Agent verified the caller.",
+        }
+    )
+
+
+@pytest.mark.unit
+class TestBranchAnalysisCurrentPath:
+    """current_path only ever holds scenario graph node names."""
+
+    def test_model_path_is_not_replaced_by_keyword_stages(self):
+        analysis = _analyze(_model_reply(["start", "verify_identity"]))
+
+        assert analysis.current_path == ["start", "verify_identity"]
+
+    def test_non_graph_names_are_dropped_from_model_path(self):
+        analysis = _analyze(
+            _model_reply(["start", "collect_info", "verify_identity", "faq"]),
+            graph_config={"graph_data": {"nodes": [{"name": "faq"}]}},
+        )
+
+        assert analysis.current_path == ["start", "verify_identity", "faq"]
+
+    def test_unparseable_reply_marks_analysis_unavailable(self):
+        analysis = _analyze("not json at all")
+
+        assert analysis.current_path == []
+        assert analysis.expected_path == []
+        assert "unavailable" in analysis.analysis_summary
+
+
+@pytest.mark.unit
+class TestBranchAnalysisExpectedPath:
+    """Which expected path the analyzer keeps, with the model call stubbed."""
+
+    def test_most_aligned_branch_is_the_best_score_not_the_last(self):
+        # Scores 0.8 and about 0.21: the first branch is the better match.
+        branches = [
+            {"path": ["start", "collect_info", "close"]},
+            {"path": ["start", "a", "b", "c", "d"]},
+        ]
+
+        best = BranchDeviationAnalyzer()._find_most_aligned_expected_path(
+            ["start", "collect_info"], branches
+        )
+
+        assert best == ["start", "collect_info", "close"]
+
+    @staticmethod
+    def _analyze(model_expected_path):
+        analyzer = BranchDeviationAnalyzer()
+        analyzer._sda = MagicMock()
+        analyzer._sda.llm._get_completion_content.return_value = json.dumps(
+            {
+                "newNodes": [],
+                "newEdges": [],
+                "currentPath": ["start", "collect_info"],
+                "expectedPath": model_expected_path,
+                "analysis_summary": "Model analysis.",
+            }
+        )
+        branches = [{"path": ["start", "collect_info", "close"]}]
+        transcripts = [{"speaker_role": "agent", "content": "Hello there."}]
+
+        with (
+            patch.object(
+                analyzer,
+                "_extract_current_path_from_transcript",
+                return_value=["start", "collect_info"],
+            ),
+            patch.object(analyzer, "_extract_psa_data", return_value=({}, {}, {})),
+            patch.object(analyzer, "_create_analysis_prompt", return_value="prompt"),
+        ):
+            return analyzer._analyze_with_llm(
+                transcripts, branches, MagicMock(), MagicMock()
+            )
+
+    def test_model_expected_path_is_not_replaced_by_a_longer_heuristic(self):
+        analysis = self._analyze(["start", "collect_info"])
+
+        assert analysis.analysis_summary == "Model analysis."
+        assert analysis.expected_path == ["start", "collect_info"]
+
+    def test_heuristic_expected_path_fills_an_empty_model_answer(self):
+        analysis = self._analyze([])
+
+        assert analysis.analysis_summary == "Model analysis."
+        assert analysis.expected_path == ["start", "collect_info", "close"]

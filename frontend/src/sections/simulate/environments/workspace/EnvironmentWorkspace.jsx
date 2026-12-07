@@ -264,13 +264,14 @@ export default function EnvironmentWorkspace() {
       split,
       exclude,
       maxCredits,
+      rerun,
     }) => {
       // Run-all names no scenarios (or only the left-out ones), so a suite past 1,000 can start; a composition
       // with unscorable cases names the rest instead. Run-all of a split sends no
       // keys: the server runs the split's.
       const leftOut = new Set(exclude || []);
       const scenarioIds =
-        ids === undefined && !split && unscorable.size
+        ids === undefined && !split && !rerun && unscorable.size
           ? (
               await resolveScenarioSelection(env.id, {
                 mode: "all",
@@ -293,6 +294,7 @@ export default function EnvironmentWorkspace() {
         split ?? null,
         excludeIds ?? null,
         maxCredits ?? null,
+        rerun ?? null,
       ]);
       if (pendingSubmission.current?.selection !== selection) {
         pendingSubmission.current = {
@@ -310,6 +312,7 @@ export default function EnvironmentWorkspace() {
         split,
         excludeIds,
         maxCredits,
+        rerun,
       );
     },
     onSuccess: (run) => {
@@ -357,7 +360,7 @@ export default function EnvironmentWorkspace() {
   const startRun = (
     ids,
     trials = 1,
-    { initialPicks, seed, exclude, maxCredits } = {},
+    { initialPicks, seed, exclude, maxCredits, rerun } = {},
   ) => {
     const effectiveTrials = lockedRepeats ?? trials;
     if (source !== "harness") {
@@ -374,6 +377,7 @@ export default function EnvironmentWorkspace() {
         initialPicks,
         seed,
         maxCredits,
+        rerun,
         request: runRequests.current,
       });
       return;
@@ -384,6 +388,7 @@ export default function EnvironmentWorkspace() {
       seed,
       exclude,
       maxCredits,
+      rerun,
     });
   };
   // The table's Run with a plan already open only changes its scenarios; a re-run (with its own picks) starts anew.
@@ -504,6 +509,7 @@ export default function EnvironmentWorkspace() {
           seed,
           split,
           maxCredits,
+          rerun: runDialog.rerun,
         })
       }
       submitting={runMutation.isPending}
@@ -981,15 +987,19 @@ export default function EnvironmentWorkspace() {
     navigate(paths.dashboard.simulate.environments.detail(fork.env.id));
   };
 
-  // A backed env's run gate reads the server scenario count, not the seeded
-  // client list, which keeps the count from first load.
+  // A backed env's run gate reads the server scenario count minus unscorable cases,
+  // not the seeded client list, which keeps the count from first load.
+  const runnableScenarioCount =
+    backedScenarioCount != null
+      ? Math.max(0, backedScenarioCount - unscorable.size)
+      : null;
   const runnable =
     roleCanRun &&
     canRunHeader(
       source,
       env,
-      backedScenarioCount != null
-        ? !!envState.agent && backedScenarioCount > 0
+      runnableScenarioCount != null
+        ? !!envState.agent && runnableScenarioCount > 0
         : canRun,
     );
   const runReason = (reason) =>

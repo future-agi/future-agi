@@ -102,9 +102,10 @@ class RunTestNameView(APIView):
             )
 
             qs = RunTest.no_workspace_objects.filter(
+                run_test_workspace_filter(request),
                 name=run_test_name,
                 organization=organization,
-            )
+            ).order_by("-created_at")
             count = qs.count()
             if count > 1:
                 logger.warning(

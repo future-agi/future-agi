@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import html
 import json
 import re
@@ -79,8 +80,25 @@ _TRACEAI_REPO_URL = "https://github.com/future-agi/traceAI"
 _PYTHON_REQ_PRESENT = re.compile(
     r"(?im)^\s*fi[-_]instrumentation[-_]otel(?:\[[^\]]*\])?(?:\s|[=<>!~;@]|$)"
 )
+_TRACEAI_PYTHON_NAME_RE = r"fi[-_]instrumentation[-_]otel"
+# One TOML key segment: bare (`dev`, `my-group`) or quoted (`"my group"`).
+_TOML_KEY_PART_RE = r"(?:[A-Za-z0-9_-]+|\"[^\"\n]*\"|'[^'\n]*')"
+# Finds fi-instrumentation-otel in pyproject.toml text. Matches:
+# - quoted entries: PEP 621 dependency strings, quoted keys and quoted sub-table
+#   names, e.g. `"fi-instrumentation-otel>=0.1"`, `"fi-instrumentation-otel" = ...`;
+# - bare or dotted keys, e.g. `fi-instrumentation-otel = "^0.1"`,
+#   `fi-instrumentation-otel.version = "^0.1"`,
+#   `dependencies.fi-instrumentation-otel = "^0.1"`;
+# - dependency sub-table headers, e.g. `[tool.poetry.dependencies.<pkg>]` and
+#   `[tool.poetry.group.<name>.dependencies.<pkg>]`.
+# Each form requires a name boundary after the package name, so names such as
+# fi-instrumentation-otel-extra do not match.
 _PYPROJECT_PKG_PRESENT = re.compile(
-    r"(?i)[\"']fi[-_]instrumentation[-_]otel(?:\[[^\]]*\])?(?:\s|[=<>!~;@\"'])"
+    rf"(?im)[\"']{_TRACEAI_PYTHON_NAME_RE}(?:\[[^\]]*\])?(?:\s|[=<>!~;@\"'])"
+    rf"|^[ \t]*(?:{_TOML_KEY_PART_RE}[ \t]*\.[ \t]*)*{_TRACEAI_PYTHON_NAME_RE}"
+    rf"[ \t]*(?:\.[ \t]*{_TOML_KEY_PART_RE}[ \t]*)*="
+    rf"|^[ \t]*\[[ \t]*(?:{_TOML_KEY_PART_RE}[ \t]*\.[ \t]*)*(?:dev-)?dependencies"
+    rf"[ \t]*\.[ \t]*{_TRACEAI_PYTHON_NAME_RE}[ \t]*\]"
 )
 _PYTHON_SDK_INSTRUMENTORS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"(?im)^\s*openai(?:\[[^\]]*\])?(?:\s|[=<>!~;@]|$)"), "traceai-openai"),
@@ -541,7 +559,7 @@ def open_tracing_pull_request(
         )
 
     installation_id = _resolve_installation_id(agent, runtime, workspace=workspace)
-    branch = _branch_name(project.name, str(project.id))
+    branch = _branch_name(project.name, str(project.id), subfolder)
     entry = _sanitize_entry((runtime.agent_payload or {}).get("entry"))
 
     with GitHubAppTokenProvider.from_settings().credential(installation_id) as token:
@@ -621,7 +639,7 @@ def open_tracing_pull_request(
                 branch=branch,
                 created=False,
                 language=language,
-                files_changed=gh.pr_files(pr_number),
+                files_changed=_reusable_pr_files(gh, pr_number, subfolder),
             )
 
         plan = _build_plan(
@@ -707,7 +725,7 @@ def open_tracing_pull_request(
                         branch=branch,
                         created=False,
                         language=plan.language,
-                        files_changed=gh.pr_files(pr_number),
+                        files_changed=_reusable_pr_files(gh, pr_number, subfolder),
                     )
                 if (
                     gh.branch_matches_tree(
@@ -758,7 +776,7 @@ def open_tracing_pull_request(
                         branch=branch,
                         created=False,
                         language=plan.language,
-                        files_changed=gh.pr_files(pr_number),
+                        files_changed=_reusable_pr_files(gh, pr_number, subfolder),
                     )
             raise gh._refused(pr_resp, action="open draft pull request")
 
@@ -963,11 +981,27 @@ def _resolve_target_tree(
     return entries
 
 
-def _branch_name(project_name: str, project_id: str) -> str:
+def _branch_name(project_name: str, project_id: str, subfolder: str = "") -> str:
+    """Branch unique per project and subfolder; the name slug alone can collide."""
     slug = re.sub(r"[^a-z0-9]+", "-", project_name.lower()).strip("-")[:48].rstrip("-")
-    if not slug:
-        slug = f"project-{project_id[:8].lower()}"
-    return f"{_BRANCH_PREFIX}{slug}"
+    branch = f"{_BRANCH_PREFIX}{slug or 'project'}-{project_id[:8].lower()}"
+    if subfolder:
+        branch += "-" + hashlib.sha256(subfolder.encode("utf-8")).hexdigest()[:6]
+    return branch
+
+
+def _reusable_pr_files(gh: _GitHubClient, pr_number: int, subfolder: str) -> list[str]:
+    """Return an open PR's files; 409 when none sit under the agent's subfolder."""
+    files = gh.pr_files(pr_number)
+    prefix = f"{subfolder}/"
+    if subfolder and not any(path.startswith(prefix) for path in files):
+        raise HostedHarnessError(
+            "tracing_pr_branch_exists",
+            f"Pull request #{pr_number} on this branch does not change files under"
+            f" '{subfolder}'. Close that pull request on GitHub and try again.",
+            status_code=409,
+        )
+    return files
 
 
 def _entry_language(entry: str) -> TracingLanguage | None:

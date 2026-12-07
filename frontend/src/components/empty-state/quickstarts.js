@@ -77,16 +77,29 @@ export const quickstartTracing = (project = "my-project", sdkUrls = null) => ({
   snippets: [
     {
       label: "Python",
-      code: `pip install -U "fi-instrumentation-otel>=1.5.0"
+      // register() alone sends nothing: the instrumentor plus one model call
+      // is what produces the first span.
+      code: `pip install -U "fi-instrumentation-otel>=1.5.0" traceai-openai openai
 ${keysFor(sdkUrls, { traces: true })}
+export OPENAI_API_KEY="your-openai-api-key"
 
 from fi_instrumentation import register
 from fi_instrumentation.fi_types import ProjectType
+from openai import OpenAI
+from traceai_openai import OpenAIInstrumentor
 
 trace_provider = register(
     project_type=ProjectType.OBSERVE,
     project_name="${project}",
-)`,
+)
+OpenAIInstrumentor().instrument(tracer_provider=trace_provider)
+
+client = OpenAI()
+response = client.chat.completions.create(
+    model="gpt-4o-mini",
+    messages=[{"role": "user", "content": "Say hello in one short sentence."}],
+)
+print(response.choices[0].message.content)`,
     },
   ],
   waiting: "Waiting for the first trace…",
