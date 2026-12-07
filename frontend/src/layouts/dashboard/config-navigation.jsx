@@ -452,7 +452,7 @@ function CurrentWorkspaceMark() {
       sx={{
         display: "inline-flex",
         alignItems: "center",
-        px: 0.75,
+        px: 0.5,
         py: 0.125,
         borderRadius: 0.5,
         bgcolor: "action.selected",
