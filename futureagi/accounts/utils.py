@@ -5,6 +5,7 @@ import secrets
 import string
 import threading
 import urllib.parse
+from typing import Any
 
 import requests
 import structlog
@@ -788,7 +789,7 @@ def pending_invites_for_address(address, *, organization=None):
     )
     if organization is not None:
         invites = invites.filter(organization=organization)
-    by_organization = {}
+    by_organization: dict[Any, list[OrganizationInvite]] = {}
     for invite in invites:
         by_organization.setdefault(invite.organization_id, []).append(invite)
     found = []
@@ -957,7 +958,7 @@ def send_invite_email(email, organization, inviter):
             # the link carries the token the accept needs under a normal
             # sign-in.
             template = "existing_user_invite.html"
-            extra_context = {}
+            extra_context: dict[str, Any] = {}
         elif existing and existing.is_deactivated:
             # A deactivated account gets no link; it comes back only through
             # Reactivate.

@@ -4,7 +4,7 @@ import structlog
 from django.core.cache import cache
 from django.db import transaction
 from rest_framework import status
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -152,7 +152,7 @@ class PasskeyDetailView(APIView):
     _gm = GeneralMethods()
 
     def get_permissions(self):
-        permission_classes = [IsAuthenticated]
+        permission_classes: list[type[BasePermission]] = [IsAuthenticated]
         if self.request.method in {"PATCH", "DELETE"}:
             permission_classes.append(RequiresIndependentAuth)
         if self.request.method == "DELETE":

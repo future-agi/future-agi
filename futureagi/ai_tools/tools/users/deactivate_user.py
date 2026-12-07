@@ -85,7 +85,8 @@ class DeactivateUserTool(BaseTool):
         close_sockets_for_membership(target_user.id, org.id)
 
         # The account stays on when another organization membership is active.
-        if target_user.is_active:
+        # Read from the row: the removal above may have turned it off.
+        if User.objects.filter(pk=target_user.pk, is_active=True).exists():
             status = "Deactivated in this organization"
             action = (
                 "User is removed from this organization. Their account stays "

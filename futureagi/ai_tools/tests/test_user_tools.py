@@ -963,7 +963,6 @@ def test_the_assistant_invite_of_an_active_account_waits_for_its_accept(
     alone accepts nothing; the link's token under that sign-in turns the
     membership on."""
     from accounts.models.organization_invite import InviteStatus
-    from accounts.models.organization_membership import OrganizationMembership
     from accounts.models.user import User
     from accounts.utils import invite_accept_token_matches
     from conftest import WorkspaceAwareAPIClient

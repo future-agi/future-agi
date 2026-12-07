@@ -145,6 +145,7 @@ def classify_addresses(emails, organization, workspace_ids=()):
     )
     live = rows.filter(is_active=True, deleted=False)
     workspace_ids = [str(ws_id) for ws_id in workspace_ids]
+    workspace_admin: Exists | Value
     if workspace_ids:
         workspace_admin = Exists(
             WorkspaceMembership._base_manager.filter(
@@ -525,7 +526,7 @@ def _start_delivery(args):
             queue="default",
             dispatch_timeout_seconds=2,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - best-effort after commit; a resend queues it again
         logger.warning("address_invite_dispatch_failed", error_class=type(exc).__name__)
 
 
@@ -593,7 +594,7 @@ def deliver_address_invite(organization_id, email, invited_by_id, workspace_id=N
                 _send_link_email(
                     account, email, organization, workspace, inviter, invite
                 )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - best-effort background send; logged by class only
         logger.warning("address_invite_delivery_failed", error_class=type(exc).__name__)
 
 

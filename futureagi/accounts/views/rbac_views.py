@@ -1078,8 +1078,7 @@ def session_skips_second_factor(request):
 
 def _passkeys_added_without_second_factor(user):
     config = (
-        User.objects.filter(pk=user.pk).values_list("config", flat=True).first()
-        or {}
+        User.objects.filter(pk=user.pk).values_list("config", flat=True).first() or {}
     )
     added = config.get(PASSKEYS_ADDED_WITHOUT_SECOND_FACTOR_KEY)
     return list(added) if isinstance(added, list) else []

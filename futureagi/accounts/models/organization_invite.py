@@ -259,7 +259,7 @@ class OrganizationInvite(BaseModel):
                 if cancelled:
                     self.status = InviteStatus.CANCELLED
         self.sent_by_org_admin = stored
-        return stored
+        return bool(stored)
 
     def waiting_rows(self, user) -> models.QuerySet | None:
         """``user``'s inactive, not deleted organization row here read as

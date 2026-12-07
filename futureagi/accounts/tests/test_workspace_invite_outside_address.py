@@ -5010,6 +5010,7 @@ def test_the_accept_decides_a_null_invite_as_the_migration_marks_it(
             False,
         ),
     }
+
     def invites(twin: str) -> dict[str, OrganizationInvite]:
         return {
             case: OrganizationInvite.objects.create(
@@ -5256,9 +5257,9 @@ def test_two_first_evaluations_of_a_null_invite_store_one_answer(
         "accounts_organization_invite" in sql and "FOR UPDATE" in sql
         for sql in statements
     ), statements
-    assert not any(
-        sql.lstrip().upper().startswith("UPDATE") for sql in statements
-    ), statements
+    assert not any(sql.lstrip().upper().startswith("UPDATE") for sql in statements), (
+        statements
+    )
     invite.refresh_from_db()
     assert invite.sent_by_org_admin is admitted
     assert two.sent_by_org_admin is admitted
@@ -5729,9 +5730,7 @@ def test_a_cancel_checks_the_grant_on_the_invite_as_locked(
 
     def raised_first(locked):
         if locked.pk == org_admin.pk:
-            OrganizationInvite.objects.filter(id=invite.id).update(
-                level=Level.OWNER, role=OrganizationRoles.OWNER
-            )
+            OrganizationInvite.objects.filter(id=invite.id).update(level=Level.OWNER)
         real_lock_row(locked)
 
     monkeypatch.setattr(User, "lock_row", raised_first)

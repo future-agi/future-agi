@@ -289,7 +289,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                     joined_invite = accept_invite_with_token(
                         user, invite_token, origin=AUTH_ORIGIN_PASSWORD
                     )
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - a failed accept never fails the sign-in; class only, the token is never logged
                     logger.warning(
                         "login_invite_accept_failed",
                         user_id=str(user.id),

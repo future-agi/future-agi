@@ -154,13 +154,16 @@ def session_origin(request):
     origin stored on the access token the request authenticated with. An API
     key, a forced login or a token with no stored origin gives None.
     """
+    from rest_framework.exceptions import AuthenticationFailed
+
     from accounts.authentication import decrypt_message, is_browser_session
 
     if not is_browser_session(request):
         return None
     try:
         token_id = decrypt_message(request.auth).get("id")
-    except Exception:
+    except AuthenticationFailed:
+        # decrypt_message turns every decrypt or parse failure into this.
         return None
     if not token_id:
         return None

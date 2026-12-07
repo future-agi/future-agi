@@ -2086,9 +2086,7 @@ class TestWorkspaceAdminScope:
             assert resp.json()["result"]["invited"] == [email]
         else:
             assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.json()
-            assert get_error_message("INVITE_WS_ACCESS_FORBIDDEN") in str(
-                resp.json()
-            )
+            assert get_error_message("INVITE_WS_ACCESS_FORBIDDEN") in str(resp.json())
         invite.refresh_from_db()
         assert invite.status == InviteStatus.PENDING
         assert invite.workspace_access == before

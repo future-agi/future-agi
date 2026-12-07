@@ -1,6 +1,7 @@
 import re
 import ssl
 from functools import partial
+from typing import Any
 
 import structlog
 from django.contrib.auth.tokens import (
@@ -1103,7 +1104,7 @@ class WorkspaceMembershipView(APIView):
         view's transaction makes the batch atomic.
         """
         summary = {"id": str(workspace.id), "name": workspace.name}
-        requested = {}
+        requested: dict[str, Any] = {}
         errors = []
         for user_data in users_data:
             email = normalise_email(user_data.get("email", ""))

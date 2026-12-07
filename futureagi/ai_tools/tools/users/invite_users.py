@@ -103,8 +103,8 @@ class InviteUsersTool(BaseTool):
                 id=context.workspace.id, organization=org, is_active=True, deleted=False
             )
 
-        workspaces = list(workspaces)
-        if not workspaces:
+        workspace_list = list(workspaces)
+        if not workspace_list:
             return ToolResult.error(
                 "No valid workspaces found for invitation.",
                 error_code="VALIDATION_ERROR",
@@ -142,12 +142,12 @@ class InviteUsersTool(BaseTool):
         # A workspace-only role invites at the Viewer organization level, as
         # every other invite path does (``persist_pending_org_invite``).
         org_level = Level.from_string(org_role) if org_role else Level.VIEWER
-        workspace_levels = {str(workspace.id): ws_level for workspace in workspaces}
+        workspace_levels = {str(workspace.id): ws_level for workspace in workspace_list}
 
         emails = unique_addresses(params.emails)
         own_address = normalise_email(inviter.email)
         targets = classify_addresses(
-            emails, org, [workspace.id for workspace in workspaces]
+            emails, org, [workspace.id for workspace in workspace_list]
         )
 
         results = []
@@ -204,7 +204,7 @@ class InviteUsersTool(BaseTool):
                             )
                             continue
                         ws_added = self._add_member_workspaces(
-                            target.account, workspaces, workspace_role, inviter
+                            target.account, workspace_list, workspace_role, inviter
                         )
                         results.append(
                             {
@@ -225,7 +225,7 @@ class InviteUsersTool(BaseTool):
                         org_level=org_level,
                         workspace_role=workspace_role,
                         workspace_levels=workspace_levels,
-                        workspaces=workspaces,
+                        workspaces=workspace_list,
                     )
                     if refusal is not None:
                         errors.append({"email": email, "error": refusal})
@@ -234,7 +234,7 @@ class InviteUsersTool(BaseTool):
                         {
                             "email": email,
                             "status": "invited",
-                            "workspaces": [w.name for w in workspaces],
+                            "workspaces": [w.name for w in workspace_list],
                             "role": workspace_role,
                         }
                     )
