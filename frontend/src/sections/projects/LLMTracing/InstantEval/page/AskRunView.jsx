@@ -5,6 +5,7 @@ import {
   Alert,
   Box,
   Button,
+  Divider,
   IconButton,
   LinearProgress,
   Link,
@@ -19,6 +20,7 @@ import {
 } from "@mui/material";
 import { Link as RouterLink, useNavigate } from "react-router-dom";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
+import { ConfirmDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge";
 import { CustomTabs } from "src/components/tabs/tabs";
@@ -42,6 +44,8 @@ import {
   AskNoCredits,
   AskRefused,
   askError,
+  deleteAskRun,
+  stopLiveTask,
 } from "../useInstantEval";
 import KeepAnswering from "../results/KeepAnswering";
 import { AskCrossTab, AskHeatmap, AskPatterns, AskTimeline } from "./viz";
@@ -107,6 +111,38 @@ const cancelWords = (answers) =>
   answers
     ? `Stop this run? The ${answers.toLocaleString()} ${answers === 1 ? "answer" : "answers"} so far ${answers === 1 ? "is" : "are"} kept; it can't be resumed.`
     : "Stop this run? Nothing has been answered yet, and it can't be resumed.";
+
+// Explain in Reports hands over at most this many of an answer's rows.
+const EXPLAIN_SAMPLE = 300;
+
+// A run the server can delete: one no longer being answered. Pause and Stop
+// mark the task paused at once; a run still answering is paused or stopped
+// first. A stalled run's task can still read as running: Delete pauses it
+// first when the server refuses.
+const DELETABLE_STATES = new Set([
+  ...RERUNNABLE_STATES,
+  "paused",
+  "pausing",
+  "stalled",
+]);
+
+/**
+ * The answer Explain in Reports asks about: the one in focus, else "No" for
+ * a Yes/No question, else the most common category. `{answer, count}`, or
+ * null before anything is answered.
+ */
+function problemAnswer(question, split, focusAnswer) {
+  const labels = split?.labels || [];
+  const countOf = (answer) =>
+    labels.find((entry) => entry.label === answer)?.count || 0;
+  if (focusAnswer && !String(focusAnswer).startsWith("__"))
+    return { answer: focusAnswer, count: countOf(focusAnswer) };
+  if (!question) return null;
+  if (question.answerType !== ANSWER_TYPES.CATEGORY)
+    return { answer: "No", count: countOf("No") };
+  const top = [...labels].sort((a, b) => b.count - a.count)[0];
+  return top ? { answer: top.label, count: top.count } : null;
+}
 
 // "2 of 49 sessions done with both questions": with several questions a row
 // is done once each has its answer, so the progress says so beside the
@@ -525,11 +561,52 @@ SampleBanner.propTypes = {
   busy: PropTypes.bool,
 };
 
-function MoreMenu({ questions, onCopyLink }) {
+// A menu entry that runs `onClick` once the menu has closed. The rest
+// (autoFocus, tabIndex from the menu list) goes to the item.
+function MenuAction({
+  icon,
+  label,
+  onClick,
+  close,
+  disabled,
+  title,
+  ...rest
+}) {
+  return (
+    <MenuItem
+      {...rest}
+      disabled={disabled}
+      title={title}
+      onClick={() => {
+        close();
+        onClick();
+      }}
+    >
+      <ListItemIcon>
+        <Iconify icon={icon} width={18} />
+      </ListItemIcon>
+      <ListItemText>{label}</ListItemText>
+    </MenuItem>
+  );
+}
+
+MenuAction.propTypes = {
+  icon: PropTypes.string.isRequired,
+  label: PropTypes.string.isRequired,
+  onClick: PropTypes.func.isRequired,
+  close: PropTypes.func.isRequired,
+  disabled: PropTypes.bool,
+  title: PropTypes.string,
+};
+
+// `hubActions`, in the Insights hub only: {explain: {label, onClick,
+// disabled, title}, onEditAsNew, onDelete, canEdit, canDelete, deleteTitle}.
+function MoreMenu({ questions, onCopyLink, hubActions }) {
   const [anchor, setAnchor] = useState(null);
   const navigate = useNavigate();
   const close = () => setAnchor(null);
   const editable = questions.filter((question) => question.templateId);
+  const hub = hubActions;
   return (
     <>
       <IconButton
@@ -547,6 +624,26 @@ function MoreMenu({ questions, onCopyLink }) {
         anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
         transformOrigin={{ vertical: "top", horizontal: "right" }}
       >
+        {hub?.explain && (
+          <MenuAction
+            icon="solar:chart-square-linear"
+            label={hub.explain.label}
+            onClick={hub.explain.onClick}
+            disabled={hub.explain.disabled}
+            title={hub.explain.title}
+            close={close}
+          />
+        )}
+        {hub?.explain && <Divider />}
+        {hub && (
+          <MenuAction
+            icon="solar:pen-new-square-linear"
+            label="Edit as a new question"
+            onClick={hub.onEditAsNew}
+            disabled={!hub.canEdit}
+            close={close}
+          />
+        )}
         {editable.map((question, index) => (
           <MenuItem
             key={question.configId}
@@ -574,6 +671,18 @@ function MoreMenu({ questions, onCopyLink }) {
           </ListItemIcon>
           <ListItemText>Copy link to this run</ListItemText>
         </MenuItem>
+        {hub && <Divider />}
+        {/* Plain here: red only on the confirm. */}
+        {hub && (
+          <MenuAction
+            icon="solar:trash-bin-trash-linear"
+            label="Delete"
+            onClick={hub.onDelete}
+            disabled={!hub.canDelete}
+            title={hub.deleteTitle}
+            close={close}
+          />
+        )}
       </Menu>
     </>
   );
@@ -582,6 +691,19 @@ function MoreMenu({ questions, onCopyLink }) {
 MoreMenu.propTypes = {
   questions: PropTypes.array.isRequired,
   onCopyLink: PropTypes.func.isRequired,
+  hubActions: PropTypes.shape({
+    explain: PropTypes.shape({
+      label: PropTypes.string.isRequired,
+      onClick: PropTypes.func.isRequired,
+      disabled: PropTypes.bool,
+      title: PropTypes.string,
+    }),
+    onEditAsNew: PropTypes.func.isRequired,
+    onDelete: PropTypes.func.isRequired,
+    canEdit: PropTypes.bool,
+    canDelete: PropTypes.bool,
+    deleteTitle: PropTypes.string,
+  }),
 };
 
 function SelectionBar({
@@ -719,6 +841,9 @@ export default function AskRunView({
   needsEvaluator = false,
   runAgainConfirm,
   onCancelRunAgain,
+  onEditAsNew,
+  onDeleted,
+  onLiveSaved,
 }) {
   const navigate = useNavigate();
   const canRun = useCanStartRuns();
@@ -744,6 +869,9 @@ export default function AskRunView({
   // Why a hand-off of the selection was refused: {label, message}, shown
   // while that selection stays.
   const [refused, setRefused] = useState(null);
+  // Delete asks first; its answers go with it.
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   // Focus the first question once the questions are known.
   const firstConfigId = questions[0]?.configId || null;
@@ -945,6 +1073,26 @@ export default function AskRunView({
     return rows.length <= cap ? rows : null;
   };
 
+  // A new Insights report over these rows: why they got `answer`, or with
+  // none, what they have in common.
+  const reportLink = (rows, answer, label) => {
+    const noun = rows.length === 1 ? meta.noun : meta.plural;
+    const subject = rows.length === 1 ? `this ${noun}` : `these ${noun}`;
+    return insightsReportLink(projectId, {
+      unit,
+      population: rows.map((record) => ({
+        id: record.id,
+        time: record.time || "",
+        user_id: record.user_id || "",
+      })),
+      question: answer
+        ? `Why did ${subject} get ${quoted(answerText(answer))} for ${quoted(question.question)}?`
+        : `What do ${subject} have in common?`,
+      label,
+      source: `Instant eval: ${question.question}`,
+    });
+  };
+
   // Insights is Enterprise: without it, Find patterns opens its gate rather
   // than reading the rows first.
   const insightsDenied = useFeatureDenied(CAPABILITY.INSIGHTS);
@@ -964,23 +1112,12 @@ export default function AskRunView({
                 );
                 return;
               }
-              const noun = rows.length === 1 ? meta.noun : meta.plural;
-              const subject =
-                rows.length === 1 ? `this ${noun}` : `these ${noun}`;
               navigate(
-                insightsReportLink(projectId, {
-                  unit,
-                  population: rows.map((record) => ({
-                    id: record.id,
-                    time: record.time || "",
-                    user_id: record.user_id || "",
-                  })),
-                  question: focus.answer
-                    ? `Why did ${subject} get ${quoted(answerText(focus.answer))} for ${quoted(question.question)}?`
-                    : `What do ${subject} have in common?`,
-                  label: filterLabel || question.question,
-                  source: `Instant eval: ${question.question}`,
-                }),
+                reportLink(
+                  rows,
+                  focus.answer,
+                  filterLabel || question.question,
+                ),
               );
             } catch (error) {
               setActionError(
@@ -990,6 +1127,108 @@ export default function AskRunView({
               setHanding(false);
             }
           };
+
+  // Explain in Reports (Insights hub): a new report on why the rows got the
+  // problem answer, over up to EXPLAIN_SAMPLE of them.
+  const problem = inHub
+    ? problemAnswer(
+        question,
+        split,
+        focus.configId === question?.configId ? focus.answer : null,
+      )
+    : null;
+  const explainAnswer = async () => {
+    setActionError(null);
+    if (insightsDenied) {
+      navigate(`/dashboard/observe/${projectId}/insights`);
+      return;
+    }
+    setHanding(true);
+    try {
+      const rows = await fetchRowIds({
+        projectId,
+        taskId: run.taskId,
+        tz: run.tz,
+        filter: answerFilter(question.configId, problem.answer),
+        limit: EXPLAIN_SAMPLE,
+        unit,
+      });
+      if (!rows.length) {
+        setActionError("No rows have this answer yet.");
+        return;
+      }
+      const label = [
+        answerText(problem.answer),
+        question.question,
+        problem.count > rows.length
+          ? `${rows.length.toLocaleString()} of ${problem.count.toLocaleString()}`
+          : null,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      navigate(reportLink(rows, problem.answer, label));
+    } catch (error) {
+      setActionError(
+        getSafeActionErrorMessage(error, "The rows couldn't be read."),
+      );
+    } finally {
+      setHanding(false);
+    }
+  };
+
+  const deleteRun = async () => {
+    setDeleting(true);
+    setActionError(null);
+    try {
+      try {
+        await deleteAskRun(run.taskId);
+      } catch (refused) {
+        if (run.status !== "stalled") throw refused;
+        // Its task can still read as running, which the server won't delete:
+        // pause it, then delete again. A pause can fail after it took effect,
+        // so the second delete is what says whether it worked.
+        await stopLiveTask(run.taskId).catch(() => {});
+        await deleteAskRun(run.taskId);
+      }
+      setConfirmDelete(false);
+      onDeleted?.(run.taskId);
+    } catch (error) {
+      setConfirmDelete(false);
+      setActionError(
+        getSafeActionErrorMessage(error, "The run couldn't be deleted."),
+      );
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const deletable = DELETABLE_STATES.has(run.status);
+  const hubActions = inHub
+    ? {
+        explain: problem
+          ? {
+              label: `Explain ${quoted(answerText(problem.answer))} in Reports`,
+              onClick: explainAnswer,
+              disabled: unit === "spans" || !problem.count || handing,
+              title:
+                unit === "spans"
+                  ? "Reports read traces, sessions and users"
+                  : !problem.count
+                    ? "No rows have this answer yet"
+                    : `A new report on up to ${EXPLAIN_SAMPLE} of these rows`,
+            }
+          : null,
+        onEditAsNew: () => onEditAsNew?.(questions, unit),
+        canEdit: Boolean(onEditAsNew) && canRun && questions.length > 0,
+        onDelete: () => setConfirmDelete(true),
+        canDelete: Boolean(run.taskId) && canRun && deletable && !deleting,
+        deleteTitle: !canRun
+          ? VIEWER_CANT_RUN
+          : !deletable
+            ? "Pause or stop the run first"
+            : undefined,
+      }
+    : null;
 
   // An answer in focus is shown in Traces from the selection bar, which
   // names the rows first and falls back to this filter only past one link.
@@ -1209,9 +1448,15 @@ export default function AskRunView({
                   unit={unit}
                   billed={run.creditsUsed != null}
                   disabled={!canRun}
+                  onSaved={inHub ? onLiveSaved : undefined}
+                  resumeStopped={inHub}
                 />
               )}
-              <MoreMenu questions={questions} onCopyLink={copyLink} />
+              <MoreMenu
+                questions={questions}
+                onCopyLink={copyLink}
+                hubActions={hubActions}
+              />
             </Stack>
           </Stack>
           {!canRun && (
@@ -1584,6 +1829,26 @@ export default function AskRunView({
         )}
       </Stack>
 
+      {hubActions && (
+        <ConfirmDialog
+          open={confirmDelete}
+          onClose={() => setConfirmDelete(false)}
+          closeDisabled={deleting}
+          title="Delete this run?"
+          content="It leaves History, and its answers are deleted with it."
+          action={
+            <Button
+              size="small"
+              variant="contained"
+              color="error"
+              disabled={deleting}
+              onClick={deleteRun}
+            >
+              {deleting ? "Deleting…" : "Delete"}
+            </Button>
+          }
+        />
+      )}
       {opened && unit === "sessions" && (
         <Suspense fallback={null}>
           <TracesDrawer
@@ -1630,4 +1895,11 @@ AskRunView.propTypes = {
     credits: PropTypes.number,
   }),
   onCancelRunAgain: PropTypes.func,
+  // Insights hub only. Open the composer with these questions: (questions,
+  // unit).
+  onEditAsNew: PropTypes.func,
+  // The run was deleted: (taskId).
+  onDeleted: PropTypes.func,
+  // Keep answering saved a live task.
+  onLiveSaved: PropTypes.func,
 };

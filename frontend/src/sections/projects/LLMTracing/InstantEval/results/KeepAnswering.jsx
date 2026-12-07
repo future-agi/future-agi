@@ -9,6 +9,7 @@ import {
   LiveTaskUnchecked,
   createContinuousTask,
   findContinuousTask,
+  resumeLiveTask,
 } from "../useInstantEval";
 import { unitMeta } from "../instantEvalUnits";
 
@@ -22,6 +23,8 @@ export default function KeepAnswering({
   unit = "traces",
   billed = false,
   disabled = false,
+  onSaved,
+  resumeStopped = false,
 }) {
   const noun = unitMeta(unit);
   const { user } = useSafeAuthContext();
@@ -29,6 +32,7 @@ export default function KeepAnswering({
   const start = async () => {
     setState({ step: "working" });
     let createAttempted = false;
+    let resumeAttempted = false;
     const creationUnconfirmed =
       "Creation unconfirmed. Check Tasks before creating another.";
     try {
@@ -40,6 +44,14 @@ export default function KeepAnswering({
         userId: user?.id,
       });
       if (existing) {
+        // A stopped matching task is started again rather than left stopped.
+        if (resumeStopped && existing.status === "paused") {
+          resumeAttempted = true;
+          await resumeLiveTask(existing.id);
+          setState({ step: "done", taskId: existing.id, resumed: true });
+          onSaved?.(existing.id);
+          return;
+        }
         setState({ step: "done", taskId: existing.id, existed: true });
         return;
       }
@@ -55,6 +67,7 @@ export default function KeepAnswering({
         return;
       }
       setState({ step: "done", taskId });
+      onSaved?.(taskId);
     } catch (error) {
       setState({
         step: "error",
@@ -65,9 +78,11 @@ export default function KeepAnswering({
             ? error.message
             : getSafeActionErrorMessage(
                 error,
-                createAttempted
-                  ? creationUnconfirmed
-                  : "Could not check for an existing task. No new task was created.",
+                resumeAttempted
+                  ? "The saved task couldn't be resumed. Try again."
+                  : createAttempted
+                    ? creationUnconfirmed
+                    : "Could not check for an existing task. No new task was created.",
               ),
       });
     }
@@ -85,9 +100,11 @@ export default function KeepAnswering({
           </Button>
         }
       >
-        {state.existed
-          ? "A matching task is already saved. Check its status on the task page."
-          : "Task saved. Check its status on the task page."}
+        {state.resumed
+          ? "Task resumed. Check its status on the task page."
+          : state.existed
+            ? "A matching task is already saved. Check its status on the task page."
+            : "Task saved. Check its status on the task page."}
       </Alert>
     );
   if (state.step === "confirm" || state.step === "working")
@@ -159,4 +176,8 @@ KeepAnswering.propTypes = {
   billed: PropTypes.bool,
   // A Viewer reads the run; the server refuses them a live task.
   disabled: PropTypes.bool,
+  // A new live task was saved, or a stopped one resumed: (taskId).
+  onSaved: PropTypes.func,
+  // Resume a stopped matching task instead of only pointing to it.
+  resumeStopped: PropTypes.bool,
 };

@@ -12,6 +12,7 @@ vi.mock("src/utils/axios", () => ({
       getEvalTaskConfig: () => "/configs",
       createEvalTask: () => "/task",
       getEvalTaskList: () => "/tasks",
+      resumeEvalTask: (id) => `/tasks/${id}/resume`,
     },
     develop: { eval: {} },
   },
@@ -74,13 +75,19 @@ const serve = ({ tasks = [], configs = [CONFIG] } = {}) => {
   http.post.mockResolvedValue(ok({ id: NEW_ID }));
 };
 
-const start = async ({ billed = true, scopeFilters = [], navigate = vi.fn() } = {}) => {
+const start = async ({
+  billed = true,
+  scopeFilters = [],
+  navigate = vi.fn(),
+  ...props
+} = {}) => {
   render(
     <KeepAnswering
       projectId="p1"
       run={{ items: ITEMS, scopeFilters }}
       navigate={navigate}
       billed={billed}
+      {...props}
     />,
   );
   fireEvent.click(
@@ -115,6 +122,44 @@ describe("Keep answering", () => {
     },
   );
 
+  it("resumes a stopped matching task where asked to, and creates none", async () => {
+    serve({ tasks: [{ ...LIVE_ROW, status: "paused" }] });
+    const onSaved = vi.fn();
+    const navigate = vi.fn();
+    await start({ navigate, onSaved, resumeStopped: true });
+    expect(http.post).toHaveBeenCalledTimes(1);
+    expect(http.post).toHaveBeenCalledWith(`/tasks/${EXISTING_ID}/resume`, {});
+    expect(onSaved).toHaveBeenCalledExactlyOnceWith(EXISTING_ID);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Task resumed. Check its status on the task page.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "View task" }));
+    expect(navigate).toHaveBeenCalledWith(`/dashboard/tasks/${EXISTING_ID}`);
+  });
+
+  it("leaves a running matching task alone where resuming is on", async () => {
+    serve({ tasks: [LIVE_ROW] });
+    const onSaved = vi.fn();
+    await start({ onSaved, resumeStopped: true });
+    expect(http.post).not.toHaveBeenCalled();
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "A matching task is already saved.",
+    );
+  });
+
+  it("says a resume failed, and creates none", async () => {
+    serve({ tasks: [{ ...LIVE_ROW, status: "paused" }] });
+    http.post.mockRejectedValue(new Error("Network reply lost"));
+    const onSaved = vi.fn();
+    await start({ onSaved, resumeStopped: true });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "The saved task couldn't be resumed. Try again.",
+    );
+    expect(http.post).toHaveBeenCalledTimes(1);
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+
   it("acknowledges a newly saved task without claiming live execution", async () => {
     serve({
       tasks: [
@@ -122,9 +167,11 @@ describe("Keep answering", () => {
       ],
     });
     const navigate = vi.fn();
-    const confirm = await start({ navigate });
+    const onSaved = vi.fn();
+    const confirm = await start({ navigate, onSaved });
     expect(confirm).toMatch(/billed as one eval run/);
     expect(http.post).toHaveBeenCalledTimes(1);
+    expect(onSaved).toHaveBeenCalledExactlyOnceWith(NEW_ID);
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Task saved. Check its status on the task page.",
     );

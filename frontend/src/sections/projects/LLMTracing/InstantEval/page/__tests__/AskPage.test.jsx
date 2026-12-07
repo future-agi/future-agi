@@ -114,6 +114,13 @@ vi.mock("../../useInstantEval", async (importOriginal) => ({
     loadMore: () => {},
     refetch: () => {},
   }),
+  // The hub rail's live questions: none here.
+  useLiveQuestions: () => ({
+    tasks: [],
+    isLoading: false,
+    isError: false,
+    refetch: () => {},
+  }),
 }));
 vi.mock("../useAskRun", async (importOriginal) => {
   const actual = await importOriginal();
@@ -3758,5 +3765,71 @@ describe("where answers aren't billed", () => {
     });
     expect(screen.getByText("Read 6,000 more sessions?")).toBeInTheDocument();
     noCredits();
+  });
+});
+
+describe("the run's menu in the Insights hub", () => {
+  const OPEN = `/dashboard/observe/${PROJECT}/ask?run=task-sessions&unit=sessions&tab=sessions`;
+  const openMenu = () =>
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+
+  const spies = [];
+  afterEach(() => {
+    spies.splice(0).forEach((spy) => spy.mockRestore());
+  });
+
+  it("opens the composer seeded with the run's questions", async () => {
+    fakes.askRuns["task-sessions"] = doneRun;
+    renderAt(OPEN, { hub: true });
+    openMenu();
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Edit as a new question" }),
+    );
+    expect(
+      await screen.findByRole("textbox", { name: "Question 1" }),
+    ).toHaveValue(QUESTION);
+    expect(where().params).toMatchObject({ new: "1", unit: "sessions" });
+    expect(where().params.run).toBeUndefined();
+    // Not a recreated question: its evaluator is still there.
+    expect(screen.queryByText(/Review the question, labels/)).toBeNull();
+  });
+
+  it("deletes the run, refreshes History and opens another run", async () => {
+    const { HISTORY_KEY } = await vi.importActual("../../useInstantEval");
+    fakes.askRuns["task-sessions"] = doneRun;
+    fakes.runs = [historyItem("task-older", "sessions", "Older question?")];
+    const post = vi
+      .spyOn(axios, "post")
+      .mockResolvedValue({ data: { status: true, result: {} } });
+    const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+    spies.push(post, invalidate);
+    renderAt(OPEN, { hub: true });
+    openMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+    await act(async () => {
+      fireEvent.click(
+        within(screen.getByRole("dialog")).getByRole("button", {
+          name: "Delete",
+        }),
+      );
+    });
+    expect(post).toHaveBeenCalledWith(endpoints.project.markEvalsDeleted(), {
+      eval_task_ids: ["task-sessions"],
+    });
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: [HISTORY_KEY, PROJECT],
+    });
+    await waitFor(() => expect(where().params.run).toBe("task-older"));
+  });
+
+  it("isn't there on the Observe Ask page", () => {
+    fakes.askRuns["task-sessions"] = doneRun;
+    renderAt(OPEN);
+    openMenu();
+    expect(
+      screen.queryByRole("menuitem", { name: "Edit as a new question" }),
+    ).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: /in Reports/ })).toBeNull();
   });
 });

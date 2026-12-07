@@ -593,6 +593,114 @@ export async function findContinuousTask({
   throw new LiveTaskUnchecked();
 }
 
+// Live tasks the rail lists: those still answering new rows.
+export const LIVE_TASKS_KEY = "instant-eval-live-tasks";
+const LIVE_TASK_COUNT_KEY = "instant-eval-live-task-count";
+const LIVE_TASK_STATUSES = new Set(["pending", "running"]);
+const LIVE_COUNT_STALE_MS = 60_000;
+// The list is read again this often while a task is still starting.
+const LIVE_STARTING_MS = 5000;
+
+/** Whether an eval task is one of Instant eval's live tasks, still answering. */
+export const isLiveTask = (task) =>
+  task?.run_type === "continuous" &&
+  String(task?.name || "").startsWith(LIVE_TASK_PREFIX) &&
+  LIVE_TASK_STATUSES.has(task?.status);
+
+/** A live task as the rail shows it: its first question and its row type. */
+export function liveQuestion(task) {
+  const name = String(task.name || "");
+  const question = name
+    .slice(LIVE_TASK_PREFIX.length)
+    .replace(/^\s*·\s*/, "")
+    .trim();
+  return {
+    taskId: String(task.id),
+    question: question || name,
+    status: task.status,
+    unit: task.row_type || "traces",
+    questions: (task.evals_applied || []).length || 1,
+    createdAt: task.created_at || null,
+  };
+}
+
+/**
+ * The project's live ("Keep answering") questions, newest first. One page of
+ * the task list, filtered here: the list matches names by substring.
+ */
+export function useLiveQuestions(projectId, { enabled = true } = {}) {
+  const query = useQuery({
+    queryKey: [LIVE_TASKS_KEY, projectId],
+    enabled: Boolean(projectId) && enabled,
+    queryFn: async ({ signal }) => {
+      const response = await axios.get(endpoints.project.getEvalTaskList(), {
+        params: {
+          project_id: projectId,
+          name: LIVE_TASK_PREFIX,
+          page_number: 0,
+          page_size: LIVE_TASK_PAGE_SIZE,
+        },
+        signal,
+      });
+      return (result(response)?.table || [])
+        .filter(isLiveTask)
+        .map(liveQuestion);
+    },
+    staleTime: 30_000,
+    refetchInterval: (current) =>
+      (current.state.data || []).some((task) => task.status === "pending")
+        ? LIVE_STARTING_MS
+        : false,
+    meta: { errorHandled: true },
+  });
+  return {
+    tasks: query.data || [],
+    isLoading: query.isLoading,
+    isError: query.isError,
+    refetch: query.refetch,
+  };
+}
+
+/**
+ * How many answers a live task has saved, or null until it is known. Read
+ * once per task and kept a minute: the count comes with the task's logs.
+ */
+export function useLiveTaskCount(taskId, { enabled = true } = {}) {
+  const query = useQuery({
+    queryKey: [LIVE_TASK_COUNT_KEY, taskId],
+    enabled: Boolean(taskId) && enabled,
+    queryFn: async ({ signal }) => {
+      const response = await axios.get(endpoints.project.getEvalTaskLogs(), {
+        params: { eval_task_id: taskId },
+        signal,
+      });
+      const count = result(response)?.success_count;
+      return typeof count === "number" ? count : null;
+    },
+    staleTime: LIVE_COUNT_STALE_MS,
+    meta: { errorHandled: true },
+  });
+  return query.data ?? null;
+}
+
+/** Stop a live task answering new rows. Its answers so far are kept. */
+export async function stopLiveTask(taskId) {
+  // A body is required: a bodyless POST is dropped on the way out.
+  await axios.post(endpoints.project.pauseEvalTask(taskId), {});
+}
+
+/** Start a stopped live task answering new rows again. */
+export async function resumeLiveTask(taskId) {
+  await axios.post(endpoints.project.resumeEvalTask(taskId), {});
+}
+
+/** Delete a run: it leaves History, and its answers go with it. */
+export async function deleteAskRun(taskId) {
+  await axios.post(endpoints.project.markEvalsDeleted(), {
+    eval_task_ids: [taskId],
+  });
+}
+
 // The saved questions' query, read again once a start has saved new ones.
 export const SAVED_QUESTIONS_KEY = "instant-evals";
 

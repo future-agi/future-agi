@@ -18,10 +18,12 @@ import EmptyState from "src/components/empty-state";
 import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge";
 import { unitWord } from "src/sections/projects/observePopulation";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { isLiveRun, useInstantEvalHistory } from "../useInstantEval";
 import { answerText } from "../instantEvalAnswers";
 import { formatAgo } from "../instantEvalUnits";
 import { answerColor } from "../results/answerColors";
+import AskLiveGroup from "./AskLiveGroup";
 import { dayGroup } from "./askFormat";
 import { sourceViewTitle } from "./askLinks";
 import { displayQuestions, isNotFound } from "./useAskRun";
@@ -376,6 +378,7 @@ export default function AskRail({
   onRecreate,
   openProgress,
 }) {
+  const { inHub } = useInsightsHub();
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   useEffect(() => {
@@ -500,6 +503,8 @@ export default function AskRail({
       </Box>
 
       <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 2, pb: 2 }}>
+        {/* Live questions, above the day groups: in the Insights hub only. */}
+        {inHub && <AskLiveGroup projectId={projectId} query={query} />}
         {history.isLoading ? (
           <Stack spacing={1}>
             {[0, 1, 2, 3].map((key) => (
