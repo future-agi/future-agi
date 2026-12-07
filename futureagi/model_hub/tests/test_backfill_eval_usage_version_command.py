@@ -269,3 +269,103 @@ class TestBackfillUsageLogsCommand:
         from django.core.management import call_command
 
         call_command("backfill_eval_usage_version", "--dry-run")
+
+    def test_skips_versionless_composite_without_creating_v1_or_marking_failed(
+        self, organization, workspace
+    ):
+        from ee.usage.models.usage import APICallLog, APICallStatusChoices
+        from model_hub.models.choices import OwnerChoices, SourceChoices
+        from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
+
+        composite = EvalTemplate.no_workspace_objects.create(
+            name=f"cmd-comp-noversion-{uuid.uuid4().hex[:6]}",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            template_type="composite",
+            config={},
+            criteria="",
+        )
+        EvalTemplateVersion.objects.filter(eval_template=composite).delete()
+
+        log = APICallLog.objects.create(
+            organization=organization,
+            workspace=workspace,
+            status=APICallStatusChoices.SUCCESS.value,
+            cost=0,
+            source=SourceChoices.EVAL_PLAYGROUND.value,
+            source_id=str(composite.id),
+            config={"output": {"output": 1.0}},
+        )
+
+        emitted: list[str] = []
+        result = backfill_usage_logs(
+            only_template=str(composite.id),
+            database="default",
+            log=emitted.append,
+        )
+
+        assert result["updated"] == 0
+        assert (
+            EvalTemplateVersion.objects.filter(
+                eval_template=composite, deleted=False
+            ).count()
+            == 0
+        )
+        log.refresh_from_db()
+        assert "version_id" not in log.config
+        joined = "\n".join(emitted)
+        assert "skipped (composite, no version)" in joined
+        assert "failed to create v1" not in joined
+        assert "v1 creation failed" not in joined
+
+    def test_pin_stamps_composite_that_already_has_default_version(
+        self, organization, workspace
+    ):
+        from ee.usage.models.usage import APICallLog, APICallStatusChoices
+        from model_hub.models.choices import OwnerChoices, SourceChoices
+        from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
+
+        composite = EvalTemplate.no_workspace_objects.create(
+            name=f"cmd-comp-withver-{uuid.uuid4().hex[:6]}",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            template_type="composite",
+            config={},
+            criteria="",
+        )
+        version = EvalTemplateVersion.objects.create_version(
+            eval_template=composite,
+            config_snapshot={"children": []},
+            criteria="composite v1",
+            model="",
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+
+        log = APICallLog.objects.create(
+            organization=organization,
+            workspace=workspace,
+            status=APICallStatusChoices.SUCCESS.value,
+            cost=0,
+            source=SourceChoices.EVAL_PLAYGROUND.value,
+            source_id=str(composite.id),
+            config={"output": {"output": 1.0}},
+        )
+
+        emitted: list[str] = []
+        result = backfill_usage_logs(
+            only_template=str(composite.id),
+            database="default",
+            log=emitted.append,
+        )
+
+        assert result["updated"] == 1
+        log.refresh_from_db()
+        assert log.config.get("version_id") == str(version.id)
+        assert log.config.get("version_number") == version.version_number
+        joined = "\n".join(emitted)
+        assert "skipped (composite, no version)" not in joined
+        assert "failed to create v1" not in joined
