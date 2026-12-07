@@ -15,14 +15,26 @@ import ActionReason from "../components/ActionReason";
 import Money from "../components/Money";
 import AssistProposal from './AssistProposal';
 
-const titles = { draft: 'Draft with AI', description: 'Improve when this skill is used', summary: 'Summarize changes' };
+const titles = { draft: 'Draft with AI', description: 'Improve when this skill is used', summary: 'Summarize changes', revise: 'Revise from failures' };
+const intro = {
+  draft: 'Provide your policy. Missing facts will be questions, not invented rules.',
+  description: 'Choose reviewed positive and near-miss examples from the source run. Only the description will change.',
+  summary: 'Summarize the exact change from the draft’s base version. The note remains editable.',
+  revise: 'Choose test cases your saved draft failed in the source run. The proposal changes only the files those failures need. It is not verified until you check it.',
+};
+// Mirrors the server cap on failing test cases sent with one revision request.
+const MAX_REVISE_CASES = 10;
 const stamp = (draft) => JSON.stringify([draft?.revision, draft?.files]);
 const fileShape = PropTypes.shape({ path: PropTypes.string.isRequired, content: PropTypes.string.isRequired });
+// The same rule as the server: any failed verdict on a tested-draft attempt.
+const failedOnCandidate = (row) => (row.variants?.find((variant) => variant.variant === 'candidate')?.attempts ?? [])
+  .some((attempt) => [attempt.routingVerdict, attempt.deliveryVerdict, attempt.answerVerdict].includes('fail'));
 const panelProps = {
   skill: PropTypes.shape({ id: PropTypes.string.isRequired, name: PropTypes.string.isRequired, permissions: PropTypes.object }).isRequired,
   draft: PropTypes.shape({ revision: PropTypes.number.isRequired, files: PropTypes.arrayOf(fileShape).isRequired, baseVersion: PropTypes.number }),
-  kind: PropTypes.oneOf(['draft', 'description', 'summary']).isRequired,
+  kind: PropTypes.oneOf(['draft', 'description', 'summary', 'revise']).isRequired,
   sourceRunId: PropTypes.string,
+  caseIds: PropTypes.arrayOf(PropTypes.string),
   onApplied: PropTypes.func,
   onUseSummary: PropTypes.func,
   isDirty: PropTypes.bool,
@@ -44,9 +56,10 @@ function RoutingExample({ skillId, runId, row }) {
 }
 RoutingExample.propTypes = { skillId: PropTypes.string.isRequired, runId: PropTypes.string.isRequired, row: PropTypes.object.isRequired };
 
-function AssistForm({ skill, draft, kind, sourceRunId, onApplied, onUseSummary, isDirty = false, onSave }) {
+function AssistForm({ skill, draft, kind, sourceRunId, caseIds: initialCaseIds, onApplied, onUseSummary, isDirty = false, onSave }) {
   const options = useSkillTestingOptions();
-  const examples = useSkillTestResults(skill.id, kind === 'description' ? sourceRunId : null, { pageSize: 20 });
+  const fromRun = kind === 'description' || kind === 'revise';
+  const examples = useSkillTestResults(skill.id, fromRun ? sourceRunId : null, { pageSize: 20 });
   const previewMutation = usePreviewSkillAssist(skill.id);
   const create = useCreateSkillAssist(skill.id);
   const [proposalId, setProposalId] = useState(null);
@@ -57,7 +70,7 @@ function AssistForm({ skill, draft, kind, sourceRunId, onApplied, onUseSummary, 
   const [contextText, setContextText] = useState('');
   const [modelId, setModelId] = useState('');
   const [spend, setSpend] = useState('');
-  const [caseIds, setCaseIds] = useState([]);
+  const [caseIds, setCaseIds] = useState(() => (kind === 'revise' ? initialCaseIds ?? [] : []));
   const [review, setReview] = useState(null);
   const [reasons, setReasons] = useState({});
   const [acknowledged, setAcknowledged] = useState(false);
@@ -80,6 +93,10 @@ function AssistForm({ skill, draft, kind, sourceRunId, onApplied, onUseSummary, 
   const stale = Boolean(review && (review.stamp !== stamp(draft) || isDirty));
   const selectedRows = (examples.data?.results ?? []).filter((row) => caseIds.includes(row.caseId));
   const routingReady = selectedRows.some((row) => row.expectedTrigger === true) && selectedRows.some((row) => row.expectedTrigger === false);
+  // Only test cases the tested draft failed can be sent; a preselected passing case is never included.
+  const failingRows = (examples.data?.results ?? []).filter(failedOnCandidate);
+  const reviseCaseIds = failingRows.filter((row) => caseIds.includes(row.caseId)).map((row) => row.caseId);
+  const reviseReady = reviseCaseIds.length >= 1 && reviseCaseIds.length <= MAX_REVISE_CASES;
   const selectedModel = options.data?.models.find((model) => model.modelId === modelId);
 
   const invalidatePreview = () => {
@@ -96,7 +113,7 @@ function AssistForm({ skill, draft, kind, sourceRunId, onApplied, onUseSummary, 
       const saved = onSave ? await onSave() : current.current.draft;
       if (!saved || (!onSave && current.current.isDirty) || saved.revision < 1) throw new Error('Save the draft and resolve any conflict before previewing assistance.');
       const digest = await skillFilesDigest(saved.files);
-      const input = { kind, model: { modelId, temperature: 0, maxOutputTokens: 4096 }, maxEstimatedCostUsd: spend, ...(kind === 'summary' ? { fromVersion: saved.baseVersion, to: { kind: 'draft', revision: saved.revision, digest } } : { revision: saved.revision, expectedDigest: digest }), ...(kind === 'draft' ? { instruction, contextText } : {}), ...(kind === 'description' ? { sourceRunId, caseIds } : {}) };
+      const input = { kind, model: { modelId, temperature: 0, maxOutputTokens: 4096 }, maxEstimatedCostUsd: spend, ...(kind === 'summary' ? { fromVersion: saved.baseVersion, to: { kind: 'draft', revision: saved.revision, digest } } : { revision: saved.revision, expectedDigest: digest }), ...(kind === 'draft' ? { instruction, contextText } : {}), ...(kind === 'description' ? { sourceRunId, caseIds } : {}), ...(kind === 'revise' ? { sourceRunId, caseIds: reviseCaseIds } : {}) };
       if (!mounted.current) return;
       const plan = await previewMutation.mutateAsync(input);
       if (!mounted.current) return;
@@ -159,7 +176,7 @@ function AssistForm({ skill, draft, kind, sourceRunId, onApplied, onUseSummary, 
   return (
     <Section title={titles[kind]} description="Private proposal → review exact changes → apply to draft">
       <Stack spacing={2} sx={{ minWidth: 0 }}>
-        <Typography variant="s1" color="text.secondary">{kind === 'draft' ? 'Provide your policy. Missing facts will be questions, not invented rules.' : kind === 'description' ? 'Choose reviewed positive and near-miss examples from the source run. Only the description will change.' : 'Summarize the exact change from the draft’s base version. The note remains editable.'}</Typography>
+        <Typography variant="s1" color="text.secondary">{intro[kind]}</Typography>
         {kind === 'draft' && <>
           <TextField label="Task and use / non-use boundary" value={instruction} multiline minRows={3} fullWidth disabled={locked} onChange={(event) => { setInstruction(event.target.value); invalidatePreview(); }} />
           <TextField label="Actual policy, examples and constraints" value={contextText} multiline minRows={4} fullWidth disabled={locked} helperText="Text only. Do not include credentials or facts that are not approved." onChange={(event) => { setContextText(event.target.value); invalidatePreview(); }} />
@@ -173,6 +190,17 @@ function AssistForm({ skill, draft, kind, sourceRunId, onApplied, onUseSummary, 
             {caseIds.includes(row.caseId) && <RoutingExample skillId={skill.id} runId={sourceRunId} row={row} />}
           </Box>)}
         </Section>}
+        {kind === 'revise' && <Section title="Failing test cases" description={`Choose 1 to ${MAX_REVISE_CASES}. Only these test cases, their failed checks and the draft's answers are sent.`}>
+          {!sourceRunId && <Alert severity="info">Open this action from a test run to select its failing test cases.</Alert>}
+          {examples.isLoading && <ContentSkeleton rows={3} />}
+          {examples.isError && <ErrorState title="Could not load the source run" onRetry={examples.refetch} />}
+          {examples.data && !failingRows.length && <Alert severity="info">The tested draft passed every test case in this run. There is nothing to revise from.</Alert>}
+          {failingRows.map((row) => <Box key={row.caseId} sx={{ mb: 1 }}>
+            <FormControlLabel control={<Checkbox disabled={locked || (!caseIds.includes(row.caseId) && reviseCaseIds.length >= MAX_REVISE_CASES)} checked={caseIds.includes(row.caseId)} onChange={(_, checked) => { setCaseIds((ids) => checked ? [...ids, row.caseId] : ids.filter((id) => id !== row.caseId)); invalidatePreview(); }} />} label={`${row.title} · failed`} />
+            {caseIds.includes(row.caseId) && <RoutingExample skillId={skill.id} runId={sourceRunId} row={row} />}
+          </Box>)}
+          {reviseCaseIds.length > 0 && <Typography variant="s3" color="text.secondary">These test cases will be marked as used in assistance. A later check on them is diagnostic only.</Typography>}
+        </Section>}
         <Stack spacing={1.5} direction={{ xs: 'column', sm: 'row' }}>
           <TextField select fullWidth size="small" label="Workspace model" value={modelId} disabled={locked} onChange={(event) => { setModelId(event.target.value); invalidatePreview(); }}>
             {options.data.models.map((model) => <MenuItem key={model.modelId} value={model.modelId} disabled={!model.canRun}>{model.modelId}{!model.canRun ? ` — ${model.disabledReason}` : ''}</MenuItem>)}
@@ -180,8 +208,8 @@ function AssistForm({ skill, draft, kind, sourceRunId, onApplied, onUseSummary, 
           <TextField fullWidth size="small" label="Estimated-cost stop (USD)" value={spend} disabled={locked} inputProps={{ inputMode: 'decimal' }} onChange={(event) => { setSpend(event.target.value); invalidatePreview(); }} />
         </Stack>
         <Typography variant="s3" color="text.secondary">One completion · up to 4096 output tokens · no scripts, external actions or automatic publication.</Typography>
-        <ActionReason id="assist-action-reason-1" reason={locked ? 'Finish the current request first' : !selectedModel?.canRun ? 'Choose an available workspace model' : !/^(?:\d+)(?:\.\d{1,8})?$/.test(spend) || Number(spend) <= 0 ? 'Enter an estimated-cost stop' : kind === 'draft' && !instruction.trim() ? 'Describe the task first' : kind === 'description' && !routingReady ? 'Choose reviewed use and non-use examples' : ''} />
-        <Box><Button variant="outlined" disabled={locked || !selectedModel?.canRun || !/^(?:\d+)(?:\.\d{1,8})?$/.test(spend) || Number(spend) <= 0 || (kind === 'draft' && !instruction.trim()) || (kind === 'description' && !routingReady)} onClick={preview}>{preparing ? 'Saving and previewing…' : 'Preview data and spend'}</Button></Box>
+        <ActionReason id="assist-action-reason-1" reason={locked ? 'Finish the current request first' : !selectedModel?.canRun ? 'Choose an available workspace model' : !/^(?:\d+)(?:\.\d{1,8})?$/.test(spend) || Number(spend) <= 0 ? 'Enter an estimated-cost stop' : kind === 'draft' && !instruction.trim() ? 'Describe the task first' : kind === 'description' && !routingReady ? 'Choose reviewed use and non-use examples' : kind === 'revise' && !reviseReady ? 'Choose failing test cases' : ''} />
+        <Box><Button variant="outlined" disabled={locked || !selectedModel?.canRun || !/^(?:\d+)(?:\.\d{1,8})?$/.test(spend) || Number(spend) <= 0 || (kind === 'draft' && !instruction.trim()) || (kind === 'description' && !routingReady) || (kind === 'revise' && !reviseReady)} onClick={preview}>{preparing ? 'Saving and previewing…' : 'Preview data and spend'}</Button></Box>
         {error && <Alert severity="error">{error}</Alert>}
         {review && !proposalId && <Section title="Confirm outbound processing" description={<>Estimated upper bound: <Money value={review.plan.estimate.upperBoundUsd} round="up" /></>}>
           <Stack spacing={1.5}>
@@ -203,7 +231,7 @@ function AssistForm({ skill, draft, kind, sourceRunId, onApplied, onUseSummary, 
           <Stack direction="row" alignItems="center" spacing={1} role="status" aria-live="polite"><StatusBadge status={proposalQuery.data.status} /><Typography variant="s3" color="text.secondary">Closing this panel does not cancel the job.</Typography></Stack>
           {active && <Stack spacing={1}><Typography variant="s3">Stop prevents new calls. An in-flight request may finish and incur provider charges.</Typography><Box><Button variant="outlined" disabled={cancel.isPending || proposalQuery.data.status === 'cancelling'} onClick={stop}>{proposalQuery.data.status === 'cancelling' ? 'Stopping…' : 'Stop generation'}</Button></Box></Stack>}
           {proposalQuery.data.error && <Alert severity="error">{proposalQuery.data.error.message}</Alert>}
-          {applied ? <Alert severity="success">Applied to your draft. Review and test it before publishing.</Alert> : <AssistProposal proposal={proposalQuery.data} beforeFiles={review?.beforeFiles ?? []} isStale={stale || previewState === 'stale'} applying={apply.isPending} onApply={applyProposal} onUseSummary={onUseSummary} />}
+          {applied ? <Alert severity="success">{kind === 'revise' ? 'Saved as your draft. Nothing was published. Review and test it before publishing.' : 'Applied to your draft. Review and test it before publishing.'}</Alert> : <AssistProposal skill={skill} proposal={proposalQuery.data} beforeFiles={review?.beforeFiles ?? []} isStale={stale || previewState === 'stale'} applying={apply.isPending} onApply={applyProposal} onUseSummary={onUseSummary} onRefresh={proposalQuery.refetch} />}
         </>}
         {previewState === 'empty' && !proposalId && <Typography variant="s3" color="text.secondary">No suggestion yet. Previewing does not call the model.</Typography>}
       </Stack>
@@ -214,6 +242,6 @@ AssistForm.propTypes = panelProps;
 
 export default function AssistPanel(props) {
   const access = useSkillV11Scope();
-  return <AssistForm key={`${access.identity}:${props.skill.id}:${props.kind}:${props.sourceRunId ?? ''}`} {...props} />;
+  return <AssistForm key={`${access.identity}:${props.skill.id}:${props.kind}:${props.sourceRunId ?? ''}:${(props.caseIds ?? []).join(',')}`} {...props} />;
 }
 AssistPanel.propTypes = panelProps;

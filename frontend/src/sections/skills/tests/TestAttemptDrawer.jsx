@@ -39,6 +39,7 @@ const armName = (variant) =>
     candidate: "Candidate",
     production: "Production",
     without_target: "Without this skill",
+    base: "Base draft",
   })[variant] ?? variant;
 
 function SnapshotFile({ skillId, runId, receipt, variant, onClose }) {
@@ -154,6 +155,7 @@ function AttemptContent({
   attemptId,
   onOpenFile,
   onImproveSelection,
+  onReviseFailures,
   showRequest = false,
   refreshToken,
 }) {
@@ -199,6 +201,13 @@ function AttemptContent({
     attempt.case.expectedTrigger !== null &&
     attempt.targetLoaded !== null &&
     attempt.case.expectedTrigger !== attempt.targetLoaded;
+  const candidateFailed =
+    attempt.variant === "candidate" &&
+    [
+      attempt.routingVerdict,
+      attempt.deliveryVerdict,
+      attempt.answerVerdict,
+    ].includes("fail");
   return (
     <Stack spacing={2} sx={{ minWidth: 0 }}>
       {showRequest && <RequestContent testCase={attempt.case} />}
@@ -285,6 +294,15 @@ function AttemptContent({
             onClick={() => onImproveSelection(attempt.case.id)}
           >
             Improve when this skill is used
+          </Button>
+        )}
+        {candidateFailed && onReviseFailures && (
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={() => onReviseFailures([attempt.case.id])}
+          >
+            Revise from failures
           </Button>
         )}
         {onOpenFile && (
@@ -487,6 +505,7 @@ AttemptContent.propTypes = {
   attemptId: PropTypes.string,
   onOpenFile: PropTypes.func,
   onImproveSelection: PropTypes.func,
+  onReviseFailures: PropTypes.func,
   showRequest: PropTypes.bool,
   refreshToken: PropTypes.string,
 };
@@ -503,6 +522,7 @@ export default function TestAttemptDrawer({
   onNext,
   onOpenFile,
   onImproveSelection,
+  onReviseFailures,
   refreshToken,
 }) {
   const covered = useDrawerCovered(open);
@@ -635,6 +655,7 @@ export default function TestAttemptDrawer({
                       refreshToken={refreshToken}
                       onOpenFile={onOpenFile}
                       onImproveSelection={onImproveSelection}
+                      onReviseFailures={onReviseFailures}
                     />
                   ) : (
                     <Typography variant="s1">
@@ -653,6 +674,7 @@ export default function TestAttemptDrawer({
                 refreshToken={refreshToken}
                 onOpenFile={onOpenFile}
                 onImproveSelection={onImproveSelection}
+                onReviseFailures={onReviseFailures}
               />
             )}
           </Box>
@@ -673,5 +695,6 @@ TestAttemptDrawer.propTypes = {
   onNext: PropTypes.func,
   onOpenFile: PropTypes.func,
   onImproveSelection: PropTypes.func,
+  onReviseFailures: PropTypes.func,
   refreshToken: PropTypes.string,
 };

@@ -8,7 +8,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import TestsTab from "./TestsTab";
@@ -1731,5 +1731,156 @@ describe("result rows (UXF-12)", () => {
     fireEvent.click(within(table).getByLabelText("Actions for Eligible refund"));
     fireEvent.click(screen.getByRole("menuitem", { name: "Inspect" }));
     expect(onSelectionChange).toHaveBeenCalledWith({ caseId: ids.case, attemptId: null });
+  });
+});
+
+describe("revise from failures", () => {
+  const failCandidate = () => {
+    api.results.data.results[0].variants[0].attempts[0].answerVerdict = "fail";
+  };
+  const reviseButton = () =>
+    screen.queryByRole("button", { name: "Revise from failures" });
+
+  it("offers the action only for a finished run that needs changes", () => {
+    const onReviseFailures = vi.fn();
+    failCandidate();
+    const results = (
+      <TestRunResults
+        skillId={ids.skill}
+        runId={ids.run}
+        onReviseFailures={onReviseFailures}
+      />
+    );
+    mount(results);
+    expect(reviseButton()).not.toBeInTheDocument();
+    cleanup();
+    api.run.data.decision.state = "needs_changes";
+    mount(results);
+    fireEvent.click(reviseButton());
+    expect(onReviseFailures).toHaveBeenCalledWith([ids.case], ids.run);
+    cleanup();
+    api.run.data.status = "running";
+    mount(results);
+    expect(reviseButton()).not.toBeInTheDocument();
+    cleanup();
+    api.run.data.status = "completed";
+    mount(<TestRunResults skillId={ids.skill} runId={ids.run} />);
+    expect(reviseButton()).not.toBeInTheDocument();
+  });
+
+  it("names a proposal check's arms and never revises the proposal again", () => {
+    api.run.data = {
+      ...api.run.data,
+      assistProposalId: "proposal-1",
+      base: { draftRevision: 7, version: null, digest: "sha256:base" },
+      candidate: { draftRevision: null, version: null, digest: "sha256:proposal" },
+      validity: "diagnostic",
+      validityReasons: ["assistance_exposure"],
+      decision: { ...api.run.data.decision, state: "diagnostic" },
+      answerComparisons: [
+        { baseline: "base", matchedCases: 1, expectedCases: 1, deltaPercentagePoints: null },
+      ],
+    };
+    api.results.data.results[0].variants[1].variant = "base";
+    failCandidate();
+    mount(
+      <TestRunResults skillId={ids.skill} runId={ids.run} onReviseFailures={vi.fn()} />,
+    );
+    const table = screen.getByRole("table", { name: "Test case comparisons" });
+    expect(within(table).getByText("Proposal")).toBeInTheDocument();
+    expect(within(table).getByText("Base draft r7")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Against Base draft r7: 1\/1 matched test cases · No answer delta reported/),
+    ).toBeInTheDocument();
+    expect(reviseButton()).not.toBeInTheDocument();
+  });
+
+  it("revises from a failing tested-draft attempt in the evidence drawer only", () => {
+    const onReviseFailures = vi.fn();
+    const drawer = (
+      <TestAttemptDrawer
+        open
+        onClose={vi.fn()}
+        skillId={ids.skill}
+        runId={ids.run}
+        attemptId={ids.attempt}
+        onReviseFailures={onReviseFailures}
+      />
+    );
+    mount(drawer);
+    expect(reviseButton()).not.toBeInTheDocument();
+    cleanup();
+    api.attempt.data.answerVerdict = "fail";
+    mount(drawer);
+    fireEvent.click(reviseButton());
+    expect(onReviseFailures).toHaveBeenCalledWith([ids.case]);
+    cleanup();
+    api.attempt.data.variant = "base";
+    mount(drawer);
+    expect(screen.getByText("Base draft · attempt 1")).toBeInTheDocument();
+    expect(reviseButton()).not.toBeInTheDocument();
+  });
+
+  it("checks a proposal against its base draft as a diagnostic with no other arms", async () => {
+    const candidate = {
+      kind: "assist_proposal",
+      proposalId: "proposal-1",
+      digest: "sha256:proposal",
+    };
+    mount(setup({ draft: undefined, candidate, verification: { baseRevision: 7 } }));
+    expect(
+      screen.getByText(/Checking the AI proposal against base draft r7/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Compare with")).not.toBeInTheDocument();
+    await configure();
+    expect(screen.queryByLabelText("Add published competitor")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Preview answer check" }));
+    await waitFor(() => expect(api.preview).toHaveBeenCalledTimes(1));
+    expect(api.preview.mock.calls[0][0]).toMatchObject({
+      candidate,
+      cases: { kind: "saved", caseIds: [ids.case] },
+      baselines: ["base"],
+      competitors: [],
+      purpose: "diagnostic",
+      parentRunId: null,
+    });
+  });
+
+  function LocationProbe() {
+    const location = useLocation();
+    return <div data-testid="location">{`${location.pathname}${location.search}`}</div>;
+  }
+  const mountTab = () =>
+    render(
+      <MemoryRouter
+        initialEntries={[`/dashboard/skills/${ids.skill}?tab=tests&run=${ids.run}`]}
+      >
+        <Routes>
+          <Route path="/dashboard/skills/:skillId" element={<TestsTab skill={api.skill} />} />
+          <Route path="/dashboard/skills/:skillId/edit" element={<LocationProbe />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+  it("opens the editor's revise assistance with the run and its failing cases", () => {
+    api.run.data.decision.state = "needs_changes";
+    failCandidate();
+    mountTab();
+    fireEvent.click(reviseButton());
+    expect(screen.getByTestId("location")).toHaveTextContent(
+      `/dashboard/skills/${ids.skill}/edit?assist=revise&run=${ids.run}&cases=${ids.case}`,
+    );
+  });
+
+  it.each([
+    ["assistance is off", () => { api.options.data.assistEnabled = false; }],
+    ["the user cannot write", () => { api.skill.permissions.canRunTests = false; }],
+  ])("hides the action when %s", (_, arrange) => {
+    api.run.data.decision.state = "needs_changes";
+    failCandidate();
+    arrange();
+    mountTab();
+    expect(screen.getByText("Selected result")).toBeInTheDocument();
+    expect(reviseButton()).not.toBeInTheDocument();
   });
 });

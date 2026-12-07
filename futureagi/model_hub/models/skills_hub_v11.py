@@ -228,6 +228,14 @@ class HubSkillTestRun(models.Model):
     candidate = models.JSONField(default=dict)
     production = models.JSONField(null=True)
     reference = models.JSONField(null=True)
+    # Frozen base draft identity for a proposal check; retained after snapshot purge.
+    base = models.JSONField(null=True)
+    assist_proposal = models.ForeignKey(
+        "model_hub.HubSkillAssistProposal",
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name="hub_skill_verification_runs",
+    )
     competitors = models.JSONField(default=list)
     baseline_version = models.ForeignKey(
         "model_hub.HubSkillVersion",
@@ -281,7 +289,8 @@ class HubSkillTestAttempt(models.Model):
     variant = models.CharField(
         max_length=16,
         choices=[
-            (v, v) for v in ("candidate", "production", "reference", "without_target")
+            (v, v)
+            for v in ("candidate", "production", "reference", "without_target", "base")
         ],
     )
     repeat_index = models.PositiveSmallIntegerField()
@@ -449,7 +458,8 @@ class HubSkillAssistProposal(models.Model):
         related_name="hub_skill_assist_proposals",
     )
     kind = models.CharField(
-        max_length=16, choices=[(v, v) for v in ("draft", "description", "summary")]
+        max_length=16,
+        choices=[(v, v) for v in ("draft", "description", "summary", "revise")],
     )
     base_revision = models.PositiveBigIntegerField(null=True)
     base_digest = models.CharField(max_length=71)

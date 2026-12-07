@@ -67,7 +67,8 @@ const contextGridSx = {
 };
 const savingState = (session) => session.dirty || session.status === 'saving';
 // Opening or closing AI assistance only rewrites these params on the editor's own route; the session stays mounted, so no edits are at risk.
-const ASSIST_PARAMS = ['assist', 'run', 'case'];
+const ASSIST_PARAMS = ['assist', 'run', 'case', 'cases'];
+const ASSIST_KINDS = ['draft', 'description', 'revise'];
 const contextReadOnly = (path) => /^(skills|\.futureagi)(\/|$)/i.test(path);
 const contextReserved = (path) => contextReadOnly(path) || /(^|\/)(AGENTS|CLAUDE|GEMINI|SKILL)\.md$/i.test(path);
 
@@ -79,13 +80,18 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
   const [params, setParams] = useSearchParams();
   const [mobilePanel, setMobilePanel] = useState(params.get('tab') === 'tests' ? 'review' : 'editor');
   const [panel, setPanel] = useState(params.get('tab') === 'tests' ? 'tests' : 'checks');
-  const assistParam = !isContext && ['draft', 'description'].includes(params.get('assist')) ? params.get('assist') : null;
+  const assistParam = !isContext && ASSIST_KINDS.includes(params.get('assist')) ? params.get('assist') : null;
   const sourceRunId = params.get('run');
+  // Revise from failures carries its preselected failing test cases; the panel still confirms them.
+  const caseIdsParam = params.get('cases') ?? '';
+  const assistCaseIds = caseIdsParam ? caseIdsParam.split(',').filter(Boolean) : [];
   const openAssist = (value, selection = {}) => setParams((previous) => {
     const next = new URLSearchParams(previous);
     next.set('assist', value);
     if (selection.sourceRunId) next.set('run', selection.sourceRunId);
     if (selection.caseId) next.set('case', selection.caseId);
+    if (selection.caseIds?.length) next.set('cases', selection.caseIds.join(','));
+    else next.delete('cases');
     return next;
   });
   const closeAssist = () => setParams((previous) => { const next = new URLSearchParams(previous); next.delete('assist'); return next; });
@@ -313,10 +319,10 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
           <Typography variant="s3">Checks cover the saved context, including its linked skills.</Typography>
           {session.dirty ? <Alert severity="info">For earlier content. Save and review the complete context again.</Alert> : session.checks ? <ChecksList checks={session.checks} onSelect={(check) => openFile(check.path, check.line)} dense /> : <Alert severity="info">Compiled checks are unavailable. Review is required before publication.</Alert>}
         </Stack> : <DraftChecksPanel validation={validation} files={session.files} onSelect={(check) => openFile(check.path, check.line)} />}</Box>
-        <Box sx={{ pt: 1.5 }} hidden={panel !== 'tests'}>{isContext ? contextControls.renderTests?.({ session, onSave: session.flush, onOpenFile: openFile }) : <EditorTestsPanel skill={skill} draft={session} isDirty={session.dirty} onSave={session.flush} onOpenFile={openFile} onImproveSelection={options.data?.assistEnabled ? (selection) => openAssist('description', selection) : undefined} />}</Box>
+        <Box sx={{ pt: 1.5 }} hidden={panel !== 'tests'}>{isContext ? contextControls.renderTests?.({ session, onSave: session.flush, onOpenFile: openFile }) : <EditorTestsPanel skill={skill} draft={session} isDirty={session.dirty} onSave={session.flush} onOpenFile={openFile} onImproveSelection={options.data?.assistEnabled ? (selection) => openAssist('description', selection) : undefined} onReviseFailures={options.data?.assistEnabled ? (selection) => openAssist('revise', selection) : undefined} />}</Box>
       </Box>
     </Box>
-    {assistKind && !publishDraft && <Stack spacing={1.5}><Box><Button size="small" onClick={closeAssist}>Close assistance</Button></Box><AssistPanel skill={skill} draft={session} kind={assistKind} sourceRunId={sourceRunId} isDirty={session.dirty} onSave={session.flush} onApplied={session.reload} /></Stack>}
+    {assistKind && !publishDraft && <Stack spacing={1.5}><Box><Button size="small" onClick={closeAssist}>Close assistance</Button></Box><AssistPanel skill={skill} draft={session} kind={assistKind} sourceRunId={sourceRunId} caseIds={assistKind === 'revise' ? assistCaseIds : undefined} isDirty={session.dirty} onSave={session.flush} onApplied={session.reload} /></Stack>}
     {isContext && conflictOpen ? <Stack spacing={1.5}>
       <Button onClick={refreshConflict}>Load current server draft</Button>
       <RecoverableDraftChanges scopeKey={scopeKey} session={session} baseFiles={contextControls.baseFiles} serverDraft={serverDraft} onReload={(draft) => { session.reload(draft); setConflictOpen(false); }} />

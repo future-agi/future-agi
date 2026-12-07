@@ -267,11 +267,21 @@ def check_job_running(job: HubSkillJob) -> None:
             check_snapshot_distribution,
         )
 
-        snapshot = (
+        row = (
             HubSkillTestRun.objects.filter(job=job)
-            .values_list("snapshot", flat=True)
+            .values_list("snapshot", "assist_proposal_id")
             .first()
         )
+        snapshot, proposal_id = row if row else (None, None)
+        # A proposal check is assistance spend: the assistance switch stops it too.
+        proposal_check = proposal_id or (snapshot or {}).get("assist_proposal_id")
+        if proposal_check and (
+            not settings.SKILLS_TESTING_ENABLED
+            or not getattr(settings, "SKILLS_ASSIST_ENABLED", False)
+        ):
+            raise SkillsHubError(
+                "skills_unavailable", "Paid assistance is not enabled.", status=503
+            )
         if snapshot is not None:
             scope = SkillScope(job.organization_id, job.workspace_id)
             if snapshot.get("harness") == "contexts-text-v1.2":
@@ -889,15 +899,22 @@ def finish_job(
                 elif job.kind == "assist":
                     from model_hub.models.skills_hub_v11 import HubSkillAssistProposal
 
+                    from model_hub.services.skills_hub.v11.revise import capped_expiry
+
                     proposal = HubSkillAssistProposal.objects.get(job=job)
                     days = (
                         proposal.input.get("retention_days", retention_days())
                         if proposal.input
                         else retention_days()
                     )
+                    resolved = (proposal.input or {}).get("resolved") or {}
+                    expires_at = capped_expiry(
+                        job.finished_at + timedelta(days=days),
+                        resolved.get("source_payload_expires_at"),
+                    )
                     HubSkillAssistProposal.objects.filter(
                         job=job, payload_expires_at__isnull=True
-                    ).update(payload_expires_at=job.finished_at + timedelta(days=days))
+                    ).update(payload_expires_at=expires_at)
         if job.status in TERMINAL_JOB_STATUSES:
             from model_hub.models.skills_hub_r3 import HubSkillSpendReservation
 

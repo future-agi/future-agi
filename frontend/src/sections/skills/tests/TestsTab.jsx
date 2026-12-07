@@ -154,9 +154,11 @@ function RunHistory({ skillId, onOpen, selectedId }) {
                 >
                   <TableCell>{fDateTime(run.createdAt)}</TableCell>
                   <TableCell>
-                    {run.candidate.draftRevision === null
-                      ? `v${run.candidate.version}`
-                      : `Draft r${run.candidate.draftRevision}`}
+                    {run.assistProposalId
+                      ? `AI proposal on draft r${run.base?.draftRevision}`
+                      : run.candidate.draftRevision === null
+                        ? `v${run.candidate.version}`
+                        : `Draft r${run.candidate.draftRevision}`}
                   </TableCell>
                   <TableCell>
                     <StatusBadge status={run.status} />
@@ -318,6 +320,14 @@ function TestsContent({ skill }) {
                     setRetry({ parentRunId });
                     setView("run");
                   }
+                : undefined
+            }
+            onReviseFailures={
+              canWrite && options.data?.assistEnabled
+                ? (failedIds, sourceRunId) =>
+                    navigate(
+                      `${paths.dashboard.skills.edit(skill.id)}?${new URLSearchParams({ assist: "revise", run: sourceRunId, cases: failedIds.join(",") })}`,
+                    )
                 : undefined
             }
           />

@@ -217,15 +217,19 @@ export default function TestRunSetup({
   onStarted,
   compact = false,
   parentRunId = null,
+  verification = null,
 }) {
   const options = useSkillTestingOptions();
   const { scope } = useSkillV11Scope();
   const previewMutation = usePreviewSkillTestRun(skill.id);
   const create = useCreateSkillTestRun(skill.id);
-  const production = skill.labels.find((label) => label.name === "production");
+  // A proposal check compares only with the proposal's own base draft, as a diagnostic.
+  const production = verification
+    ? null
+    : skill.labels?.find((label) => label.name === "production");
   const [settings, setSettings] = useState({
     profile: "quick",
-    baselines: production ? ["production"] : [],
+    baselines: verification ? ["base"] : production ? ["production"] : [],
     modelId: "",
     judgeId: "",
     temperature: "0",
@@ -233,7 +237,7 @@ export default function TestRunSetup({
     maxTotalTokens: "",
     cost: "",
     competitors: [],
-    purpose: parentRunId ? "diagnostic" : "regression",
+    purpose: parentRunId || verification ? "diagnostic" : "regression",
   });
   const [plan, setPlan] = useState(null);
   const [review, setReview] = useState(null);
@@ -505,9 +509,11 @@ export default function TestRunSetup({
   return (
     <Stack spacing={2} sx={{ minWidth: 0 }}>
       <Typography variant="s1">
-        {candidate
-          ? `Testing v${candidate.version}`
-          : `Testing your saved draft (revision ${draft?.revision ?? 0})`}{" "}
+        {verification
+          ? `Checking the AI proposal against base draft r${verification.baseRevision}`
+          : candidate
+            ? `Testing v${candidate.version}`
+            : `Testing your saved draft (revision ${draft?.revision ?? 0})`}{" "}
         · {plural(caseIds.length, "test case")}
       </Typography>
       <Typography variant="s3" color="text.secondary">
@@ -617,6 +623,13 @@ export default function TestRunSetup({
               ))}
             </TextField>
           )}
+          {verification ? (
+            <Typography variant="s3" color="text.secondary">
+              Compared with base draft r{verification.baseRevision} only. The
+              result is diagnostic: these test cases were used to write the
+              proposal.
+            </Typography>
+          ) : (
           <FormControl component="fieldset" sx={{ minWidth: 0 }}>
             <FormLabel component="legend" sx={{ color: "text.primary", typography: "s1" }}>Compare with</FormLabel>
             {!production && (
@@ -671,6 +684,7 @@ export default function TestRunSetup({
               />
             </Stack>
           </FormControl>
+          )}
           {settings.baselines.length + 1 > profileLimits.maxVariants && (
             <Alert severity="warning">
               An answer check compares with one version. Untick one, or choose
@@ -684,7 +698,9 @@ export default function TestRunSetup({
           )}
           {caseIds.length > profileLimits.maxCases && (
             <Alert severity="warning">
-              Select at most {plural(profileLimits.maxCases, "test case")} for this test.
+              {verification
+                ? `Choose Repeated answer check under More options to check all ${plural(caseIds.length, "test case")}.`
+                : `Select at most ${plural(profileLimits.maxCases, "test case")} for this test.`}
             </Alert>
           )}
           <TechnicalDetails title="More options">
@@ -757,7 +773,7 @@ export default function TestRunSetup({
                 size="small"
                 label="Use of the result"
                 value={settings.purpose}
-                disabled={Boolean(parentRunId)}
+                disabled={Boolean(parentRunId || verification)}
                 onChange={(event) => change({ purpose: event.target.value })}
               >
                 <MenuItem value="regression">
@@ -767,13 +783,15 @@ export default function TestRunSetup({
                   Diagnostic only (no improvement claim)
                 </MenuItem>
               </TextField>
-              <CompetitorPicker
-                skillId={skill.id}
-                value={settings.competitors}
-                onChange={(competitors) => change({ competitors })}
-                limit={limits.maxCompetitors}
-                disabled={locked}
-              />
+              {!verification && (
+                <CompetitorPicker
+                  skillId={skill.id}
+                  value={settings.competitors}
+                  onChange={(competitors) => change({ competitors })}
+                  limit={limits.maxCompetitors}
+                  disabled={locked}
+                />
+              )}
             </Stack>
           </TechnicalDetails>
         </Stack>
@@ -946,4 +964,6 @@ TestRunSetup.propTypes = {
   onStarted: PropTypes.func.isRequired,
   compact: PropTypes.bool,
   parentRunId: PropTypes.string,
+  // Set for a revision proposal check: the candidate is { kind: 'assist_proposal', proposalId, digest }.
+  verification: PropTypes.shape({ baseRevision: PropTypes.number }),
 };

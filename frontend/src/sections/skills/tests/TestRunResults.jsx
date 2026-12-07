@@ -58,15 +58,32 @@ const TITLES = {
     "Diagnostic check: these results are not independent improvement evidence.",
 };
 const variantTitle = (variant, run) => {
-  if (variant === "candidate")
+  if (variant === "candidate") {
+    if (run.assistProposalId) return "Proposal";
     return run.candidate.draftRevision === null
       ? `Candidate v${run.candidate.version}`
       : `Draft r${run.candidate.draftRevision}`;
+  }
   if (variant === "production") return `Production v${run.production?.version}`;
   if (variant === "without_target")
     return run.competitors.length ? "Without this skill" : "Without any skills";
+  if (variant === "base") return `Base draft r${run.base?.draftRevision}`;
   return variant;
 };
+// A candidate attempt with any failed verdict; the same rule the server applies.
+const failedCaseIds = (rows) =>
+  rows
+    .filter((row) =>
+      (row.variants.find((item) => item.variant === "candidate")?.attempts ?? []).some(
+        (attempt) =>
+          [
+            attempt.routingVerdict,
+            attempt.deliveryVerdict,
+            attempt.answerVerdict,
+          ].includes("fail"),
+      ),
+    )
+    .map((row) => row.caseId);
 
 export function TestExecutionConfiguration({ configuration }) {
   return (
@@ -135,6 +152,7 @@ export default function TestRunResults({
   onOpenFile,
   onImproveSelection,
   onRetryCases,
+  onReviseFailures,
 }) {
   const query = useSkillTestRun(skillId, runId);
   const [chosenFilter, setFilter] = useState(
@@ -208,7 +226,13 @@ export default function TestRunResults({
       />
     );
   const active = isActiveSkillJob(run.status);
-  const variants = ["candidate", "production", "without_target"].filter(
+  // A proposal check's candidate is not the author's draft, so it cannot be revised again here.
+  const canRevise =
+    Boolean(onReviseFailures) && !run.assistProposalId && !run.payloadExpired;
+  const reviseFailures = canRevise
+    ? (caseIds) => onReviseFailures(caseIds.slice(0, 10), run.id)
+    : undefined;
+  const variants = ["candidate", "production", "without_target", "base"].filter(
     (variant) =>
       variant === "candidate" ||
       run.answerComparisons.some(
@@ -360,6 +384,15 @@ export default function TestRunResults({
             onClick={() => onRetryCases(retryIds, run.id)}
           >
             Retry selected test cases as diagnostic
+          </Button>
+        )}
+        {reviseFailures && run.decision.state === "needs_changes" && !active && (
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={() => reviseFailures(failedCaseIds(rows))}
+          >
+            Revise from failures
           </Button>
         )}
       </Stack>
@@ -596,6 +629,7 @@ export default function TestRunResults({
               }
               onOpenFile={onOpenFile}
               onImproveSelection={onImproveSelection}
+              onReviseFailures={active ? undefined : reviseFailures}
             />
           )}
         </>
@@ -631,4 +665,6 @@ TestRunResults.propTypes = {
   onOpenFile: PropTypes.func,
   onImproveSelection: PropTypes.func,
   onRetryCases: PropTypes.func,
+  // (caseIds, runId) => void. Opens assistance; it never starts paid work by itself.
+  onReviseFailures: PropTypes.func,
 };
