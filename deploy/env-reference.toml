@@ -1110,7 +1110,7 @@ Distributed's `backend` read them too.
     keys = ["VOICE_CREDENTIAL_REENTRY_ENFORCED"]
     default = "`false`"
     setups = ["S", "D", "H"]
-    text = "`true` (`1` and `yes` also work) makes a voice agent's key saved before keys were tied to an agent version, with no provider or version recorded on it, have to be entered again with its provider and assistant before it is used. `false` keeps such a key working as before on a Save or Version Sync that keeps its destination, and when call logs are read with it; changing the provider, assistant, LiveKit server or dispatch name needs the key entered again either way."
+    text = "`true` (`1` and `yes` also work) makes a voice agent's key saved before keys were tied to an agent version, with no provider or version recorded on it, have to be entered again with its provider and assistant before it is used, and refuses a LiveKit save that has only one of the key and secret. `false` keeps such a key working as before on a Save or Version Sync that keeps its destination, and when call logs are read with it; changing to another voice provider, assistant, LiveKit server or dispatch name needs the key entered again either way."
 
   [[part.section]]
   heading = "Deployment telemetry"
@@ -1181,8 +1181,8 @@ sends, and how to see what your install sent:
   [[part.section]]
   heading = "Integrations of Future AGI's hosted service"
   body = '''
-These power Future AGI's own cloud service. Leave them empty when you self-host:
-empty means the feature is skipped and nothing is sent.
+These power Future AGI's own cloud service. When you self-host, leave the
+integration credentials empty to skip the corresponding integrations.
 '''
   after = '''
 Browser-side analytics (PostHog, Sentry, ad pixels) are build-time settings of
@@ -1232,6 +1232,12 @@ matters in an image built with a PostHog key.
     default = "on outside `ENV_TYPE=local`, but only with a DSN"
     setups = ["S", "D", "H"]
     text = "`false` turns Sentry off even with a DSN."
+
+    [[part.section.row]]
+    keys = ["VITE_SESSION_REPLAY_BLOCKED_PATH_PREFIXES"]
+    default = "`/dashboard/observe`, `/dashboard/users`, `/dashboard/dashboards`, `/dashboard/tasks`, `/dashboard/annotations`, `/dashboard/error-feed`, `/dashboard/insights`"
+    setups = ["S", "D", "H"]
+    text = "UI paths kept out of PostHog session replays, comma-separated; each also covers its subpaths. A value replaces the default list instead of adding to it. Written into the UI's `config.js` at container start. A nonblank value there is used; a blank or unset one falls back to the value built into the image, and with neither the default list applies, so leaving it empty does not turn replay off. Distributed: set it in a compose override; Helm: `frontend.extraEnv`. It only changes which paths replay skips, not whether replay runs, and matters only in a UI image built with a PostHog key."
 
     [[part.section.row]]
     keys = ["USAGE_EVENTS_ENABLED"]
@@ -1864,6 +1870,10 @@ exporters with a 10-second export timeout can still retry), then gets `503`
 with `Retry-After` (gRPC `UNAVAILABLE`), which OpenTelemetry exporters retry. A request that cannot succeed as sent gets
 `413` or `400` (gRPC `INVALID_ARGUMENT`), which they do not retry. See
 [Ingestion request limits](/docs/observe/reference/export-formats#ingestion-request-limits).
+
+To set `FI_MAX_PROJECT_VERSION_KEYS` or `FI_SHUTDOWN_DRAIN_TIMEOUT`:
+use the install's `.env` for Standalone's `app`, a Compose override for the
+`fi-collector` service's environment in Distributed, or `fiCollector.extraEnv` in Helm.
 '''
 
     [[part.section.row]]
@@ -1901,6 +1911,18 @@ with `Retry-After` (gRPC `UNAVAILABLE`), which OpenTelemetry exporters retry. A 
     default = "`3` from a 512 MiB collector `GOMEMLIMIT` up, `2` from 384 MiB, else `1`"
     setups = ["S", "D", "H"]
     text = "ClickHouse inserts of received spans that the trace collector runs at once, across batches and within a large one. More drains bursts faster; each insert takes about two 8 to 16 MiB buffers out of the ingest budget's allowance."
+
+    [[part.section.row]]
+    keys = ["FI_MAX_PROJECT_VERSION_KEYS"]
+    default = "`256`"
+    setups = ["S", "D", "H"]
+    text = "Most distinct project version keys (project, version id and version name together) the trace collector resolves for one request. The collector considers valid keys in key order and leaves keys beyond the limit unresolved. A blank value leaves the configured limit unchanged. Zero or below means 256; a nonblank value that is not an integer stops the collector at startup."
+
+    [[part.section.row]]
+    keys = ["FI_SHUTDOWN_DRAIN_TIMEOUT"]
+    default = { "S D" = "`5s`", H = "`20s`: `fiCollector.terminationGracePeriodSeconds` less `fiCollector.preStopSleepSeconds` less 15, at least `5s`" }
+    setups = ["S", "D", "H"]
+    text = "How long the trace collector waits from the start of shutdown for ClickHouse to store pending spans before it sends the remainder to its dead-letter file. Requests in progress get the first half of the timeout. Use a positive Go duration such as `5s`; the collector logs and ignores invalid nonempty values. After any preStop sleep, leave at least 5 seconds of stop grace beyond the timeout for dead-letter writes, or 15 seconds with Error Feed on. Distributed enables Error Feed: set `fi-collector`'s `stop_grace_period` to at least `20s` for the default `5s` timeout. Standalone's supervisor gives the collector 10 seconds to stop; to raise the timeout, also raise the collector's `stopwaitsecs` and make sure the container grace period covers shutdown. In Helm, omit the key to keep the derived timeout; an empty override uses the collector's own timeout (`5s` by default)."
 
   [[part.section]]
   heading = "Databases and storage"
@@ -2208,16 +2230,40 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "The running version, reported by the license check, Sentry and the model server. Helm sets it to the backend image tag."
 
     [[part.section.row]]
+    keys = ["SIMULATOR_PHONE_NUMBERS"]
+    default = "Future AGI's simulator caller numbers"
+    setups = ["S", "D", "H"]
+    text = "List only dedicated voice simulator numbers, separated by commas. This list replaces the built-in list, and provider-call redaction keeps exact matches in phone fields. A voice call your observed agent's provider reports is recognised as simulated when one of its numbers is in this list, or is `PSTN_CALLER_NUMBER` or `SIP_OUTBOUND_FROM_NUMBER`: the customer number for Vapi, the from or to number for Retell, Bland and Twilio. That check ignores spaces, dashes, dots and parentheses on both sides. The simulated-call filters of the Voice list and chart select calls in ClickHouse by the number as the provider reports it: there a call with no simulation mark matches only when that number equals a list entry as written or with those characters removed. In Exclude mode the Voice list then checks each call it is about to return with both numbers normalized and drops those that match, so it can also leave out an unmarked call whose number differs from a list entry only in formatting."
+
+    [[part.section.row]]
     keys = ["SIM_COLLECTOR_OTLP_ENDPOINT"]
     default = "`fi-collector:4317`"
     setups = ["D", "H"]
     text = "OTLP/gRPC `host:port` where simulations and voice calls send their spans. Helm sets it to the release's collector."
 
     [[part.section.row]]
+    keys = ["FI_SIMULATION_HEADER_SECRET"]
+    default = "empty"
+    setups = ["S", "D"]
+    text = "The receiving trace collector uses this secret to verify the `X-FI-Simulation` request header when your agent's instrumentation records it on a span. A valid signature lets the collector mark the span as simulated traffic and read the run id from the header. In Distributed, pass the secret to `fi-collector` in a Compose override. If you deploy a hosted simulation runner, set the same secret on its worker so it signs HTTP chat simulation requests. Empty: the collector marks no span from that header unless `FI_SIMULATION_HEADER_ALLOW_UNSIGNED` is on."
+
+    [[part.section.row]]
+    keys = ["FI_SIMULATION_HEADER_ALLOW_UNSIGNED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "Read by the trace collector, for local development only: `true`, `1` or `yes` lets it accept an unsigned `X-FI-Simulation` header while `FI_SIMULATION_HEADER_SECRET` is empty. Ignored once that secret is set. In Distributed, pass this setting to `fi-collector` in a Compose override."
+
+    [[part.section.row]]
     keys = ["OTEL_ENABLED"]
     default = "`false`"
     setups = ["S", "D", "H"]
     text = "Export the platform's own OpenTelemetry traces (monitoring Future AGI itself, not your application's traces)."
+
+    [[part.section.row]]
+    keys = ["TRACER_SPAN_EXPORT_MAX_ROWS"]
+    default = "`1000` (1 to 5000)"
+    setups = ["S", "D", "H"]
+    text = "Most span rows one CSV export of the Observe span list holds. If the first page fails, the export returns an error instead of a CSV. A final truncation row means the CSV is incomplete. Causes include the row limit, the size limits (100,000 cells or 16,000,000 characters of text), a timeout after the first page, or a later page being temporarily unavailable. A complete CSV has no truncation row but can end with a warning if membership or ordering is inexact. A value outside the range stops the app at start."
 
     [[part.section.row]]
     keys = ["FAST_STARTUP"]
@@ -2230,6 +2276,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "`true`"
     setups = ["S", "D", "H"]
     text = "Run test executions as Temporal workflows."
+
+    [[part.section.row]]
+    keys = ["PROMPT_SIM_MAX_CONCURRENT_PER_ORG"]
+    default = "`10`"
+    setups = ["S", "D", "H"]
+    text = "Most prompt-based chat simulation calls one organization runs at once; the rest wait their turn. Each dispatcher pass selects up to 50 organizations below their cap, oldest waiting call first. It queues up to 50 calls in total, taking one from each selected organization in turn. Read by the worker serving the `tasks_s` queue, where the dispatcher runs: set a positive integer there, or leave it unset for 10. Zero or below starts no new prompt-based chat calls, and a blank or non-integer value makes every dispatcher pass fail (logged) instead of falling back to 10."
 
     [[part.section.row]]
     keys = ["TEMPORAL_MARKS_FAILED_WORKFLOW_ENABLED"]
@@ -2324,8 +2376,8 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     [[part.section.row]]
     keys = ["SKILLS_MAX_FILES"]
     default = "`200` (1 to 1000)"
-    setups = ["S", "D"]
-    text = "Files per skill, and loose files per Skills import. Checked when the app starts; a value outside the range stops it. Writes, imports, publishing and test runs of drafts use this bound. Downloads, file paging, test runs of published versions, checkpoints and context compiles of stored skills and drafts use the larger of it and the default, so lowering it keeps content stored under the default readable and lets authors shrink a draft stored under the default. A skill stored under a raised bound stops downloading, and a draft stored under one can no longer be edited and must be discarded, if the bound is lowered below it again."
+    setups = ["S", "D", "H"]
+    text = "Files per skill, and loose files per Skills import. Checked when the app starts; a value outside the range stops it. Helm: `config.extraEnv`. Writes, imports, publishing and test runs of drafts use this bound. Downloads, file paging, test runs of published versions, checkpoints and context compiles of stored skills and drafts use the stored bound, the larger of it and the default, so lowering it keeps content stored under the default readable. A stored skill stops downloading only when it has more files than the stored bound, which happens when a raised value is lowered again. An author can remove files from a draft over a lowered value when the old draft fits the stored bound and the result fits the new value: the save first checkpoints the old draft against the stored bound. A draft over the stored bound fails that checkpoint; discard it, or raise the value again until it fits. A draft over a lowered byte bound can still be saved in place, with no checkpoint, by an edit that keeps every file and fits the new bound."
 
     [[part.section.row]]
     keys = ["SKILLS_MAX_FILE_BYTES"]
@@ -2363,7 +2415,8 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
 Jev evals run on every edition, always on the organization's own TypeSafe key.
 Instant eval and Insights need an Enterprise license that lists `instant_eval`
 and `insights`; Future AGI Cloud plans include them. The API and the workers
-read these keys.
+read these keys, except `VITE_INSIGHTS_HUB`, which is read when the frontend
+image is built.
 '''
 
     [[part.section.row]]
@@ -2437,6 +2490,12 @@ read these keys.
     default = "`turing_flash`, `turing_large`"
     setups = ["S", "D", "H"]
     text = "Models Insights uses: the fast one reads every trace or session, the thinking one names the categories and writes the report. The Turing defaults run on Future AGI's keys, which a licensed self-hosted install reaches through Future AGI's managed service; any other model goes through your gateway on your own provider key."
+
+    [[part.section.row]]
+    keys = ["VITE_INSIGHTS_HUB"]
+    default = "`off`"
+    setups = ["S", "D", "H"]
+    text = "`on`, `true` or `1` (any case) turns on the Insights hub page, its navigation item and the project tab bar's link to it. Read when the UI image is built, not when its container starts: pass it as a build argument of the `frontend` image (`--build-arg VITE_INSIGHTS_HUB=on`). For Standalone, rebuild the Standalone image using that frontend image as `FRONTEND_IMAGE`, then deploy the rebuilt Standalone image. Off leaves the hub disabled unless an initialized PostHog client turns on the `insightsHub` flag for the organization; only while the hub is effectively off does a link to it open Observe. Each tab keeps its own capability check, and the API still authorizes every read."
 
     [[part.section.row]]
     keys = ["INSIGHTS_AGENT_URL", "INSIGHTS_AGENT_SECRET"]
