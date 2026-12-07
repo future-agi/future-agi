@@ -1283,6 +1283,51 @@ class TestEvalTaskRowTypePersistence:
         task = EvalTask.objects.get(id=task_id)
         assert task.row_type == "spans"
 
+    def test_live_session_task_is_listed_for_the_duplicate_check(
+        self, auth_client, project, custom_eval_config
+    ):
+        """A session question's live task, created with the body the Ask page
+        sends, lists with the fields its duplicate check matches on: name,
+        run type, row type, evaluator names and the view's filters."""
+        name = "Instant eval (live) · Did the user get help?"
+        response = auth_client.post(
+            "/tracer/eval-task/",
+            {
+                "name": name,
+                "project": str(project.id),
+                "evals": [str(custom_eval_config.id)],
+                "filters": {},
+                "run_type": "continuous",
+                "row_type": "sessions",
+                "sampling_rate": 100,
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+        task_id = get_result(response)["id"]
+        task = EvalTask.objects.get(id=task_id)
+        assert (task.run_type, task.row_type) == ("continuous", "sessions")
+
+        response = auth_client.get(
+            "/tracer/eval-task/list_eval_tasks/",
+            {
+                "project_id": str(project.id),
+                "name": "Instant eval (live)",
+                "page_number": 0,
+                "page_size": 50,
+            },
+        )
+        assert response.status_code == status.HTTP_200_OK
+        table = get_result(response)["table"]
+        rows = [row for row in table if str(row["id"]) == str(task_id)]
+        assert len(rows) == 1
+        row = rows[0]
+        assert row["name"] == name
+        assert row["run_type"] == "continuous"
+        assert row["row_type"] == "sessions"
+        assert row["evals_applied"] == [custom_eval_config.name]
+        assert not (row["filters_applied"] or {}).get("filters")
+
     def test_get_eval_details_returns_row_type(
         self, auth_client, project, custom_eval_config
     ):

@@ -730,6 +730,20 @@ describe("Keep answering", () => {
     expect((await find({ unit: "spans" })).id).toBe("spans-1");
   });
 
+  it("matches a session question only to a session task", async () => {
+    // Trace and span tasks over the same questions and view.
+    serveTasks([
+      [taskRow("traces-1"), taskRow("spans-1", { row_type: "spans" })],
+    ]);
+    expect(await find({ unit: "sessions" })).toBeUndefined();
+
+    // A session task answers neither a trace nor a span question.
+    serveTasks([[taskRow("sessions-1", { row_type: "sessions" })]]);
+    expect(await find()).toBeUndefined();
+    expect(await find({ unit: "spans" })).toBeUndefined();
+    expect((await find({ unit: "sessions" })).id).toBe("sessions-1");
+  });
+
   it("matches My annotations only to the same user's task", async () => {
     const MINE = {
       column_id: "my_annotations",
@@ -780,6 +794,38 @@ describe("Keep answering", () => {
       row_type: "spans",
       sampling_rate: 100,
     });
+  });
+
+  it("starts a session question's live task over sessions", async () => {
+    http.post.mockResolvedValue(ok({ id: "live-4" }));
+    expect(
+      await createContinuousTask({
+        projectId: "p1",
+        items: QUESTIONS,
+        scopeFilters: [STATUS_ITEM, DATE_ITEM],
+        unit: "sessions",
+      }),
+    ).toBe("live-4");
+    expect(http.post).toHaveBeenCalledWith("/task", {
+      name: "Instant eval (live) · Did the user get help?",
+      project: "p1",
+      evals: ["c1"],
+      filters: { filters: [STATUS_ITEM] },
+      run_type: "continuous",
+      row_type: "sessions",
+      sampling_rate: 100,
+    });
+  });
+
+  it("still answers per trace for any other view", async () => {
+    http.post.mockResolvedValue(ok({ id: "live-5" }));
+    await createContinuousTask({
+      projectId: "p1",
+      items: QUESTIONS,
+      scopeFilters: [],
+      unit: "users",
+    });
+    expect(postBody("/task").row_type).toBe("traces");
   });
 });
 

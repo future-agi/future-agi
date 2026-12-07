@@ -8,6 +8,7 @@ import pytest
 from django.utils import timezone
 
 import tracer.services.eval_tasks.reconciler as reconciler_module
+import tracer.services.eval_tasks.run_entry as run_entry_module
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask, EvalTaskStatus, RowType, RunType
 from tracer.models.observation_span import (
@@ -18,7 +19,7 @@ from tracer.models.observation_span import (
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
 from tracer.selectors.eval_tasks.row_resolver import ResolvedRowSet
-from tracer.services.eval_tasks.entries import soft_delete_live
+from tracer.services.eval_tasks.entries import claim_pending_batch, soft_delete_live
 from tracer.services.eval_tasks.reconciler import (
     _CONTINUOUS_CURSOR_OVERLAP,
     _advance_continuous_cursor,
@@ -970,6 +971,90 @@ class TestLifecycleFlows:
         }
         assert str(hit_session.id) in materialized
         assert str(miss_session.id) not in materialized
+
+    def test_continuous_session_is_evaluated_once_as_it_grows(
+        self, monkeypatch, project, eval_template, custom_eval_config
+    ):
+        # A live sessions task holds one entry per (session, eval), and the
+        # eval (which is what bills) runs once for each. A session that gains
+        # a turn after it was answered is a candidate again, but its completed
+        # entries under the same eval configs are kept, not re-run or re-billed.
+        t = timezone.now()
+        second = _config(project, eval_template, "eval-2")
+        task = _task(
+            project,
+            evals=[custom_eval_config, second],
+            run_type=RunType.CONTINUOUS,
+            row_type=RowType.SESSIONS,
+        )
+        EvalTask.objects.filter(id=task.id).update(
+            start_time=t - timedelta(minutes=60),
+            continuous_cursor=t - timedelta(minutes=10),
+        )
+        task.refresh_from_db()
+        session = TraceSession.objects.create(project=project, name="sess-grows")
+        # Arrives behind the overlap the next pass re-reads, so only the later
+        # turn can make the session a candidate again.
+        _make_span_with_gap(
+            project,
+            start_time=t - timedelta(minutes=10),
+            created_at=t - timedelta(minutes=9),
+            session=session,
+            prefix="grow-turn-1",
+        )
+        pairs = sorted(
+            [(str(session.id), custom_eval_config.id), (str(session.id), second.id)],
+            key=str,
+        )
+
+        evaluated = []
+        monkeypatch.setattr(
+            run_entry_module,
+            "_run_for_target",
+            lambda entry, config, **_kwargs: evaluated.append(
+                (str(entry.trace_session_id), config.id)
+            ),
+        )
+        monkeypatch.setattr(
+            run_entry_module, "_reseed_eval_clustering", lambda *_args: None
+        )
+
+        assert reconcile(task).created == 2
+        targets = _live(task).values_list("trace_session_id", flat=True)
+        assert {str(x) for x in targets} == {str(session.id)}
+        for claimed in claim_pending_batch(task, 10):
+            assert run_entry_module.run_entry(claimed) == EvalEntryStatus.COMPLETED
+        assert sorted(evaluated, key=str) == pairs
+
+        # The session gains a turn after its answer landed.
+        _make_span_with_gap(
+            project,
+            start_time=timezone.now() - timedelta(seconds=40),
+            created_at=timezone.now() - timedelta(seconds=30),
+            session=session,
+            prefix="grow-turn-2",
+        )
+        resolved_sets = []
+        resolve = reconciler_module.resolve_desired_rows
+
+        def watched_resolve(task_, *, ceiling):
+            resolved = resolve(task_, ceiling=ceiling)
+            resolved_sets.append(resolved)
+            return resolved
+
+        monkeypatch.setattr(reconciler_module, "resolve_desired_rows", watched_resolve)
+        task.refresh_from_db()
+
+        result = reconcile(task)
+
+        # The growth was seen: the session is in this pass's window and matches.
+        assert str(session.id) in {str(x) for x in resolved_sets[-1].candidate_ids}
+        assert str(session.id) in {str(x) for x in resolved_sets[-1].matched_ids}
+        assert (result.created, result.requeued, result.dropped) == (0, 0, 0)
+        assert claim_pending_batch(task, 10) == []
+        assert sorted(evaluated, key=str) == pairs
+        assert _live(task).count() == 2
+        assert _live(task, status=EvalEntryStatus.COMPLETED).count() == 2
 
     def test_continuous_evaluates_late_arrival_started_long_ago(
         self, project, custom_eval_config

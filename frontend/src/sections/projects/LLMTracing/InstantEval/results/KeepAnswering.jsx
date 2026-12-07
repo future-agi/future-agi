@@ -12,8 +12,8 @@ import {
 } from "../useInstantEval";
 import { unitMeta } from "../instantEvalUnits";
 
-// Turns a trace (or span) run's questions into a live task: every new trace
-// that matches the run's filters is answered as it arrives. `billed` says
+// Turns a trace (span or session) run's questions into a live task: every new
+// row that matches the run's filters is answered as it arrives. `billed` says
 // whether each answer costs credits here (on Cloud).
 export default function KeepAnswering({
   projectId,
@@ -120,6 +120,9 @@ export default function KeepAnswering({
           ? `these ${run.items.length} questions`
           : "this question"}{" "}
         for every new {noun.noun} that matches this view&apos;s filters.
+        {unit === "sessions"
+          ? " Each session is answered once, soon after it starts."
+          : ""}
         {billed ? " Every answer is billed as one eval run;" : ""} TypeSafe
         bills its tokens to your own key.
       </Alert>
@@ -152,7 +155,7 @@ KeepAnswering.propTypes = {
   projectId: PropTypes.string.isRequired,
   run: PropTypes.object.isRequired,
   navigate: PropTypes.func.isRequired,
-  unit: PropTypes.oneOf(["traces", "spans"]),
+  unit: PropTypes.oneOf(["traces", "spans", "sessions"]),
   billed: PropTypes.bool,
   // A Viewer reads the run; the server refuses them a live task.
   disabled: PropTypes.bool,

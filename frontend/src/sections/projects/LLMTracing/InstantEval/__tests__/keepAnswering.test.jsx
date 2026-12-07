@@ -243,10 +243,65 @@ describe("Keep answering", () => {
     expect(http.post).not.toHaveBeenCalled();
   });
 
+  it("keeps answering a session question over new sessions", async () => {
+    // The same questions are answered live per trace, which isn't this task.
+    serve({ tasks: [LIVE_ROW] });
+    render(
+      <KeepAnswering
+        projectId="p1"
+        run={{ items: ITEMS, scopeFilters: [] }}
+        navigate={vi.fn()}
+        unit="sessions"
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Keep answering new sessions" }),
+    );
+    expect(
+      screen.getByText(/Jev will answer this question/).textContent,
+    ).toMatch(
+      /for every new session that matches this view's filters\. Each session is answered once, soon after it starts\./,
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    });
+    expect(http.post).toHaveBeenCalledTimes(1);
+    expect(http.post).toHaveBeenCalledWith(
+      "/task",
+      expect.objectContaining({ row_type: "sessions", run_type: "continuous" }),
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Task saved. Check its status on the task page.",
+    );
+  });
+
+  it("finds the session task already answering, and starts none", async () => {
+    serve({ tasks: [{ ...LIVE_ROW, row_type: "sessions" }] });
+    render(
+      <KeepAnswering
+        projectId="p1"
+        run={{ items: ITEMS, scopeFilters: [] }}
+        navigate={vi.fn()}
+        unit="sessions"
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Keep answering new sessions" }),
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "A matching task is already saved. Check its status on the task page.",
+    );
+    expect(http.post).not.toHaveBeenCalled();
+  });
+
   it("says nothing of billing where answers aren't billed", async () => {
     serve({ tasks: [LIVE_ROW] });
     const confirm = await start({ billed: false });
     expect(confirm).not.toMatch(/billed/);
+    expect(confirm).not.toMatch(/answered once/);
     expect(confirm).toMatch(/\. TypeSafe bills its tokens to your own key\.$/);
   });
 });
