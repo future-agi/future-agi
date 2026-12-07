@@ -1432,6 +1432,15 @@ HARNESS_HOSTED_DESIGN_REVIEW_ENABLED = os.getenv(
 HARNESS_EVAL_SUGGESTIONS_ENABLED = os.getenv(
     "HARNESS_EVAL_SUGGESTIONS_ENABLED", ""
 ).lower() in ("1", "true", "yes")
+# Container-image world inspection/proof/sealing ("World from your image"). Off by
+# default until execution moves from in-process web workers to hosted sandbox jobs
+# (`python -m fi.alk.harness.container_image`).
+HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED = os.getenv(
+    "HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED", ""
+).lower() in ("1", "true", "yes")
+HARNESS_CONTAINER_IMAGE_PROOF_POSTGRES_DSN = (
+    os.getenv("HARNESS_CONTAINER_IMAGE_PROOF_POSTGRES_DSN", "").strip() or None
+)
 # Pauses hosted harness phone, Vapi and Retell voice environments and their runs: on,
 # creation, page and API runs, reruns and resumes are refused before anything is reset,
 # and every launch is refused, so runs started another way end failed with no call.
@@ -1553,6 +1562,18 @@ BASE_URL = os.getenv(
         else "http://localhost:8000"
     ),
 )
+
+
+def _is_https_url(url: str | None) -> bool:
+    return urlsplit(url or "").scheme.lower() == "https"
+
+
+# The session and CSRF cookies (the admin site's sign-in) are sent only over
+# https when the API is served over https, the scheme its sign-in callbacks
+# use. An install served over plain http keeps them usable there.
+SESSION_COOKIE_SECURE = _is_https_url(BASE_URL)
+CSRF_COOKIE_SECURE = _is_https_url(BASE_URL)
+SESSION_COOKIE_HTTPONLY = True
 WEBSOCKET_ENDPOINT = os.getenv("WEBSOCKET_ENDPOINT", f"{BASE_URL}/call-websocket/")
 
 

@@ -241,6 +241,7 @@ class QueueRunnerTest(unittest.TestCase):
     HOSTED = (
         "!cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && "
         "needs.changes.outputs.backend == 'true' && "
+        "(github.event_name != 'pull_request' || !github.event.pull_request.draft) && "
         "(needs.gce.result == 'skipped' || needs.gce.result == 'success' && needs.gce.outputs.leg == 'hosted')"
     )
 
@@ -726,7 +727,8 @@ class ExtendedOverlayTest(unittest.TestCase):
     def test_internal_backend_runs_select_the_whole_directory(self):
         self.assertIn(
             "    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success'"
-            " && needs.changes.outputs.backend == 'true' && needs.changes.outputs.internal == 'true' }}\n",
+            " && needs.changes.outputs.backend == 'true' && needs.changes.outputs.internal == 'true'"
+            " && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}\n",
             self.job,
         )
         self.assertNotIn("        extended-overlay,\n", self.gate.split("    if:")[0])

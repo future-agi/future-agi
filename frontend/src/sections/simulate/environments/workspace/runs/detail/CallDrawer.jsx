@@ -32,6 +32,7 @@ export default function CallDrawer({
   trials = null,
   onPickTrial,
   onOpenTrial,
+  openingId = null,
 }) {
   const open = !!task;
   const voice = isVoiceCall(task, agentType);
@@ -103,6 +104,7 @@ export default function CallDrawer({
             trials={pickerTrials}
             onPickTrial={pickTrial}
             onOpenTrial={onOpenTrial}
+            openingId={openingId}
             wide={wide}
           />
         ) : (
@@ -119,6 +121,7 @@ export default function CallDrawer({
             trials={pickerTrials}
             onPickTrial={pickTrial}
             onOpenTrial={onOpenTrial}
+            openingId={openingId}
             wide={wide}
           />
         ))}
@@ -126,6 +129,8 @@ export default function CallDrawer({
   );
 }
 CallDrawer.propTypes = {
+  // A trial being opened by id: the drawer shows it as loading until it arrives.
+  openingId: PropTypes.string,
   task: PropTypes.shape({
     id: PropTypes.string,
     simulationCallType: PropTypes.string,
