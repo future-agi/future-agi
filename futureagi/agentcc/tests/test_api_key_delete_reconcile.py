@@ -5,6 +5,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 import structlog
 from django.contrib import admin as django_admin
+from django.contrib import messages
+from django.contrib.messages.storage.cookie import CookieStorage
 from django.db import transaction
 from django.test import RequestFactory
 from rest_framework import status
@@ -13,12 +15,31 @@ from accounts.models import Organization
 from accounts.models.workspace import Workspace
 from agentcc.models import AgentccAPIKey
 from agentcc.services import auth_bridge
+from agentcc.services.auth_bridge import GatewayRevokeOutcome
 from agentcc.services.gateway_client import GatewayClientError
 from tfc.middleware.workspace_context import set_workspace_context
 
 pytestmark = pytest.mark.django_db
 
 GATEWAY_CLIENT = "agentcc.services.auth_bridge.get_gateway_client"
+UNCONFIRMED = "Key record deleted; gateway confirmation pending."
+CONFIG_MANAGED = (
+    "The gateway loads this key from its own configuration; remove it there."
+)
+
+
+def _committing_delete(capture_on_commit_callbacks):
+    """``delete_key`` as it runs with no outer transaction: the gateway is
+    asked as soon as the delete commits, before the call returns. Tests run
+    inside a transaction, so the commit callbacks are run here instead."""
+    real_delete_key = auth_bridge.delete_key
+
+    def delete(api_key):
+        with capture_on_commit_callbacks(execute=True):
+            result = real_delete_key(api_key)
+        return result
+
+    return delete
 
 
 def _stored(gateway_key_id):
@@ -96,13 +117,20 @@ class TestDeleteKey:
         client.list_keys.side_effect = list_keys
         with patch(GATEWAY_CLIENT, return_value=client):
             with django_capture_on_commit_callbacks(execute=True) as callbacks:
-                auth_bridge.delete_key(key)
+                returned, outcome = auth_bridge.delete_key(key)
                 client.list_keys.assert_not_called()
                 client.revoke_key.assert_not_called()
+                # Inside an outer transaction the gateway has not been asked.
+                assert outcome.state == GatewayRevokeOutcome.PENDING
+                assert outcome.confirmed is False
 
+        assert returned is key
         assert len(callbacks) == 1
         client.list_keys.assert_called_once_with()
         client.revoke_key.assert_called_once_with("gw-delete")
+        assert outcome.state == GatewayRevokeOutcome.CONFIRMED
+        assert outcome.confirmed is True
+        assert outcome.reason is None
         ((status_seen, deleted_seen, deleted_at_seen),) = seen_at_notify
         assert status_seen == AgentccAPIKey.REVOKED
         assert deleted_seen is True
@@ -113,16 +141,20 @@ class TestDeleteKey:
     ):
         key = _key(organization, "gw-rollback")
         client = _gateway([_gateway_entry("gw-rollback", organization.id)])
+        outcomes = []
         with patch(GATEWAY_CLIENT, return_value=client):
             with django_capture_on_commit_callbacks(execute=True) as callbacks:
                 with pytest.raises(RuntimeError, match="rollback"):
                     with transaction.atomic():
-                        auth_bridge.delete_key(key)
+                        outcomes.append(auth_bridge.delete_key(key)[1])
                         raise RuntimeError("rollback")
 
         assert callbacks == []
         client.list_keys.assert_not_called()
         client.revoke_key.assert_not_called()
+        (outcome,) = outcomes
+        assert outcome.state == GatewayRevokeOutcome.PENDING
+        assert outcome.confirmed is False
         (row,) = _stored("gw-rollback")
         assert row.status == AgentccAPIKey.ACTIVE
         assert row.deleted is False
@@ -159,10 +191,17 @@ class TestDeleteKey:
         with patch(GATEWAY_CLIENT, return_value=client):
             with structlog.testing.capture_logs() as logs:
                 with django_capture_on_commit_callbacks(execute=True):
-                    auth_bridge.delete_key(key)
+                    _, outcome = auth_bridge.delete_key(key)
 
         client.list_keys.assert_called_once_with()
         client.revoke_key.assert_not_called()
+        assert outcome.confirmed is False
+        if entry_fields.get("source") == "config":
+            assert outcome.state == GatewayRevokeOutcome.CONFIG_MANAGED
+            assert outcome.reason == CONFIG_MANAGED
+        else:
+            assert outcome.state == GatewayRevokeOutcome.SKIPPED
+            assert outcome.reason is None
         (skipped,) = _events(logs, "api_key_delete_gateway_revoke_skipped")
         assert set(skipped) == {"event", "log_level", "key_id", "gateway_key_id"}
         assert skipped["key_id"] == str(key.id)
@@ -170,6 +209,26 @@ class TestDeleteKey:
         (row,) = _stored("gw-notify-check")
         assert row.status == AgentccAPIKey.REVOKED
         assert row.deleted is True
+
+    @pytest.mark.parametrize("metadata", ["other-org", "no-org"])
+    def test_a_config_key_of_no_or_another_org_gets_no_config_reason(
+        self, organization, metadata, django_capture_on_commit_callbacks
+    ):
+        other_org = Organization.objects.create(name="Synthetic Config Org")
+        key = _key(organization, "gw-config-mismatch")
+        fields = {"metadata": {}} if metadata == "no-org" else {}
+        entry_org = other_org.id if metadata == "other-org" else organization.id
+        client = _gateway(
+            [_gateway_entry("gw-config-mismatch", entry_org, source="config", **fields)]
+        )
+        with patch(GATEWAY_CLIENT, return_value=client):
+            with django_capture_on_commit_callbacks(execute=True):
+                _, outcome = auth_bridge.delete_key(key)
+
+        client.revoke_key.assert_not_called()
+        assert outcome.state == GatewayRevokeOutcome.SKIPPED
+        assert outcome.confirmed is False
+        assert outcome.reason is None
 
     @pytest.mark.parametrize("stage", ["constructor", "list", "revoke"])
     @pytest.mark.parametrize(
@@ -193,8 +252,11 @@ class TestDeleteKey:
         with patch(GATEWAY_CLIENT, **factory):
             with structlog.testing.capture_logs() as logs:
                 with django_capture_on_commit_callbacks(execute=True):
-                    auth_bridge.delete_key(key)
+                    _, outcome = auth_bridge.delete_key(key)
 
+        assert outcome.state == GatewayRevokeOutcome.FAILED
+        assert outcome.confirmed is False
+        assert outcome.reason is None
         (row,) = _stored("gw-notify-fails")
         assert row.status == AgentccAPIKey.REVOKED
         assert row.deleted is True
@@ -209,16 +271,18 @@ class TestDeleteKey:
 
 
 class TestDeleteKeyEndpoint:
-    def test_delete_returns_no_content_and_revokes_after_commit(
+    def test_delete_returns_no_content_once_the_gateway_confirms(
         self, auth_client, organization, django_capture_on_commit_callbacks
     ):
         key = _key(organization, "gw-endpoint-delete")
         client = _gateway([_gateway_entry("gw-endpoint-delete", organization.id)])
+        delete = _committing_delete(django_capture_on_commit_callbacks)
         with patch(GATEWAY_CLIENT, return_value=client):
-            with django_capture_on_commit_callbacks(execute=True):
+            with patch.object(auth_bridge, "delete_key", side_effect=delete):
                 response = auth_client.delete(f"/agentcc/api-keys/{key.id}/")
 
         assert response.status_code == status.HTTP_204_NO_CONTENT
+        assert response.content == b""
         client.revoke_key.assert_called_once_with("gw-endpoint-delete")
         (row,) = _stored("gw-endpoint-delete")
         assert row.status == AgentccAPIKey.REVOKED
@@ -226,18 +290,77 @@ class TestDeleteKeyEndpoint:
         listed = auth_client.get("/agentcc/api-keys/").json()["result"]
         assert str(key.id) not in {item["id"] for item in listed}
 
-    def test_delete_succeeds_when_the_gateway_refuses(
+    @pytest.mark.parametrize(
+        "gateway, reason",
+        [
+            pytest.param("refused-gateway-error", None, id="gateway-refuses"),
+            pytest.param("refused-unexpected", None, id="unexpected-error"),
+            pytest.param("unlisted", None, id="not-listed"),
+            pytest.param("other-org", None, id="other-org-metadata"),
+            pytest.param("config", CONFIG_MANAGED, id="config-source"),
+        ],
+    )
+    def test_delete_warns_when_the_gateway_does_not_confirm(
+        self,
+        auth_client,
+        organization,
+        gateway,
+        reason,
+        django_capture_on_commit_callbacks,
+    ):
+        other_org = Organization.objects.create(name="Synthetic Endpoint Org")
+        key = _key(organization, "gw-endpoint-warn")
+        if gateway == "unlisted":
+            entries = [_gateway_entry("gw-some-other-id", organization.id)]
+        elif gateway == "other-org":
+            entries = [_gateway_entry("gw-endpoint-warn", other_org.id)]
+        elif gateway == "config":
+            entries = [
+                _gateway_entry("gw-endpoint-warn", organization.id, source="config")
+            ]
+        else:
+            entries = [_gateway_entry("gw-endpoint-warn", organization.id)]
+        client = _gateway(entries)
+        if gateway == "refused-gateway-error":
+            client.revoke_key.side_effect = GatewayClientError(
+                "synthetic-marker-9e3a gateway body", 503
+            )
+        elif gateway == "refused-unexpected":
+            client.revoke_key.side_effect = RuntimeError("synthetic-marker-9e3a")
+        delete = _committing_delete(django_capture_on_commit_callbacks)
+        with patch(GATEWAY_CLIENT, return_value=client):
+            with patch.object(auth_bridge, "delete_key", side_effect=delete):
+                response = auth_client.delete(f"/agentcc/api-keys/{key.id}/")
+
+        assert response.status_code == status.HTTP_200_OK
+        expected = {"warning": UNCONFIRMED}
+        if reason:
+            expected["reason"] = reason
+        assert response.json()["result"] == expected
+        assert "synthetic-marker-9e3a" not in response.content.decode()
+        assert "sk-agentcc-s" not in response.content.decode()
+        (row,) = _stored("gw-endpoint-warn")
+        assert row.status == AgentccAPIKey.REVOKED
+        assert row.deleted is True
+        assert row.deleted_at is not None
+
+    def test_delete_inside_an_open_transaction_is_not_reported_as_confirmed(
         self, auth_client, organization, django_capture_on_commit_callbacks
     ):
-        key = _key(organization, "gw-endpoint-refused")
-        client = _gateway([_gateway_entry("gw-endpoint-refused", organization.id)])
-        client.revoke_key.side_effect = GatewayClientError("refused", 503)
+        # The test's own transaction stays open across the request, as an
+        # outer transaction would: the gateway is asked only after the
+        # response is built, so the response must not claim it confirmed.
+        key = _key(organization, "gw-endpoint-pending")
+        client = _gateway([_gateway_entry("gw-endpoint-pending", organization.id)])
         with patch(GATEWAY_CLIENT, return_value=client):
             with django_capture_on_commit_callbacks(execute=True):
                 response = auth_client.delete(f"/agentcc/api-keys/{key.id}/")
+                client.revoke_key.assert_not_called()
 
-        assert response.status_code == status.HTTP_204_NO_CONTENT
-        (row,) = _stored("gw-endpoint-refused")
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["result"] == {"warning": UNCONFIRMED}
+        client.revoke_key.assert_called_once_with("gw-endpoint-pending")
+        (row,) = _stored("gw-endpoint-pending")
         assert row.status == AgentccAPIKey.REVOKED
         assert row.deleted is True
 
@@ -268,17 +391,28 @@ class TestAdminDelete:
     def _request(user):
         request = RequestFactory().post("/")
         request.user = user
+        request._messages = CookieStorage(request)
         return request
+
+    @staticmethod
+    def _messages(request):
+        return [(message.level, message.message) for message in request._messages]
 
     def test_admin_delete_keeps_a_revoked_tombstone(
         self, organization, user, django_capture_on_commit_callbacks
     ):
         key = _key(organization, "gw-admin-one")
         client = _gateway([_gateway_entry("gw-admin-one", organization.id)])
+        request = self._request(user)
         with patch(GATEWAY_CLIENT, return_value=client):
             with django_capture_on_commit_callbacks(execute=True):
-                self._model_admin().delete_model(self._request(user), key)
+                self._model_admin().delete_model(request, key)
+                client.revoke_key.assert_not_called()
 
+        # The admin's delete page holds a transaction open around
+        # delete_model, as the test's does: the gateway is asked only after
+        # it returns, so the page says confirmation is pending.
+        assert self._messages(request) == [(messages.WARNING, UNCONFIRMED)]
         (row,) = _stored("gw-admin-one")
         assert row.id == key.id
         assert row.status == AgentccAPIKey.REVOKED
@@ -308,10 +442,13 @@ class TestAdminDelete:
         queryset = AgentccAPIKey.no_workspace_objects.filter(
             pk__in=[first.id, second.id]
         )
+        request = self._request(user)
         with patch(GATEWAY_CLIENT, return_value=client):
             with django_capture_on_commit_callbacks(execute=True):
-                self._model_admin().delete_queryset(self._request(user), queryset)
+                self._model_admin().delete_queryset(request, queryset)
 
+        # The test's transaction is still open when delete_queryset returns.
+        assert self._messages(request) == [(messages.WARNING, UNCONFIRMED)]
         for gateway_key_id, key in (
             ("gw-admin-bulk-a", first),
             ("gw-admin-bulk-b", second),
@@ -339,6 +476,94 @@ class TestAdminDelete:
             auth_bridge.sync_keys(org=organization)
         assert _live("gw-admin-bulk-a") == []
         assert _live("gw-admin-bulk-b") == []
+
+    @pytest.mark.parametrize("bulk", [False, True])
+    def test_admin_delete_shows_no_warning_once_the_gateway_confirms(
+        self, organization, user, bulk, django_capture_on_commit_callbacks
+    ):
+        key = _key(organization, "gw-admin-confirmed")
+        client = _gateway([_gateway_entry("gw-admin-confirmed", organization.id)])
+        request = self._request(user)
+        delete = _committing_delete(django_capture_on_commit_callbacks)
+        with patch(GATEWAY_CLIENT, return_value=client):
+            with patch.object(auth_bridge, "delete_key", side_effect=delete):
+                if bulk:
+                    self._model_admin().delete_queryset(
+                        request,
+                        AgentccAPIKey.no_workspace_objects.filter(pk=key.id),
+                    )
+                else:
+                    self._model_admin().delete_model(request, key)
+
+        client.revoke_key.assert_called_once_with("gw-admin-confirmed")
+        assert self._messages(request) == []
+        (row,) = _stored("gw-admin-confirmed")
+        assert row.status == AgentccAPIKey.REVOKED
+        assert row.deleted is True
+
+    @pytest.mark.parametrize("bulk", [False, True])
+    @pytest.mark.parametrize(
+        "gateway, reason",
+        [
+            pytest.param("refused", None, id="gateway-refuses"),
+            pytest.param("config", CONFIG_MANAGED, id="config-source"),
+        ],
+    )
+    def test_admin_delete_warns_when_the_gateway_does_not_confirm(
+        self,
+        organization,
+        user,
+        bulk,
+        gateway,
+        reason,
+        django_capture_on_commit_callbacks,
+    ):
+        key = _key(organization, "gw-admin-warn")
+        confirmed = _key(organization, "gw-admin-warn-ok")
+        client = _gateway(
+            [
+                _gateway_entry(
+                    "gw-admin-warn",
+                    organization.id,
+                    source="config" if gateway == "config" else "sync",
+                ),
+                _gateway_entry("gw-admin-warn-ok", organization.id),
+            ]
+        )
+        if gateway == "refused":
+
+            def revoke(gateway_key_id):
+                if gateway_key_id == "gw-admin-warn":
+                    raise GatewayClientError("synthetic-marker-5f1b", 503)
+                return {}
+
+            client.revoke_key.side_effect = revoke
+        request = self._request(user)
+        delete = _committing_delete(django_capture_on_commit_callbacks)
+        with patch(GATEWAY_CLIENT, return_value=client):
+            with patch.object(auth_bridge, "delete_key", side_effect=delete):
+                if bulk:
+                    self._model_admin().delete_queryset(
+                        request,
+                        AgentccAPIKey.no_workspace_objects.filter(
+                            pk__in=[key.id, confirmed.id]
+                        ),
+                    )
+                else:
+                    self._model_admin().delete_model(request, key)
+
+        expected = [(messages.WARNING, UNCONFIRMED)]
+        if reason:
+            expected.append((messages.WARNING, reason))
+        assert self._messages(request) == expected
+        assert "synthetic-marker-5f1b" not in repr(self._messages(request))
+        deleted_ids = ["gw-admin-warn"]
+        if bulk:
+            deleted_ids.append("gw-admin-warn-ok")
+        for gateway_key_id in deleted_ids:
+            (row,) = _stored(gateway_key_id)
+            assert row.status == AgentccAPIKey.REVOKED
+            assert row.deleted is True
 
 
 class TestSyncAfterDelete:
@@ -409,9 +634,15 @@ class TestSyncAfterDelete:
         assert _live("gw-reused") == []
         client.revoke_key.assert_not_called()
 
-    @pytest.mark.parametrize("gateway_status", ["active", "revoked"])
-    def test_a_new_live_key_under_a_deleted_id_is_left_as_it_is(
-        self, organization, gateway_status
+    @pytest.mark.parametrize(
+        "gateway_status, live_status",
+        [
+            ("active", AgentccAPIKey.ACTIVE),
+            ("revoked", AgentccAPIKey.REVOKED),
+        ],
+    )
+    def test_a_new_live_key_under_a_deleted_id_follows_the_gateway(
+        self, organization, gateway_status, live_status
     ):
         deleted = _deleted_key(organization, "gw-shared-id")
         live = _key(organization, "gw-shared-id", name="new-live-key")
@@ -427,8 +658,41 @@ class TestSyncAfterDelete:
         assert rows[deleted.id].deleted is True
         assert rows[deleted.id].status == AgentccAPIKey.REVOKED
         assert rows[live.id].deleted is False
-        assert rows[live.id].status == AgentccAPIKey.ACTIVE
+        assert rows[live.id].status == live_status
         assert rows[live.id].name == "new-live-key"
+
+    def test_a_gateway_revoke_of_a_replacement_key_is_recorded_despite_a_tombstone(
+        self, organization
+    ):
+        # An older gateway reissued the ID: the old key is deleted here and a
+        # new key of the same org now holds the ID. Both have stored hashes,
+        # so the new key is one the gateway would load back.
+        tombstone = _deleted_key(organization, "gw-replaced", key_hash="a" * 64)
+        replacement = _key(
+            organization, "gw-replaced", name="replacement", key_hash="b" * 64
+        )
+        loadable = auth_bridge.gateway_loadable_keys(organization)
+        assert loadable.filter(id=replacement.id).exists()
+        client = _gateway(
+            [_gateway_entry("gw-replaced", organization.id, status="revoked")]
+        )
+        with patch(GATEWAY_CLIENT, return_value=client):
+            auth_bridge.sync_keys(org=organization)
+
+        client.revoke_key.assert_not_called()
+        client.import_keys.assert_not_called()
+        replacement.refresh_from_db()
+        assert replacement.status == AgentccAPIKey.REVOKED
+        assert replacement.deleted is False
+        loadable = auth_bridge.gateway_loadable_keys(organization)
+        assert not loadable.filter(id=replacement.id).exists()
+        everyones = auth_bridge.gateway_loadable_keys()
+        assert not everyones.filter(gateway_key_id="gw-replaced").exists()
+        tombstone.refresh_from_db()
+        assert tombstone.deleted is True
+        assert tombstone.status == AgentccAPIKey.REVOKED
+        assert tombstone.key_hash == "a" * 64
+        assert len(_stored("gw-replaced")) == 2
 
     @pytest.mark.parametrize(
         "source, heals", [("sync", True), ("config", False), (None, False)]
@@ -619,6 +883,40 @@ class TestSyncLeavesOtherOrgsKeys:
         assert live.organization_id == other_org.id
         assert live.status == foreign_status
         assert len(_stored("gw-foreign-and-deleted")) == 2
+
+    @pytest.mark.parametrize(
+        "foreign_status", [AgentccAPIKey.REVOKED, AgentccAPIKey.ACTIVE]
+    )
+    def test_another_orgs_tombstone_does_not_withdraw_this_orgs_key(
+        self, organization, foreign_status
+    ):
+        # Only the other org deleted a key under this ID; this org has no row.
+        other_org = Organization.objects.create(name="Synthetic Foreign Org 3")
+        tombstone = _key(
+            other_org,
+            "gw-foreign-tombstone",
+            name="foreign-tombstone",
+            status=foreign_status,
+            deleted=True,
+        )
+        client = _gateway([_gateway_entry("gw-foreign-tombstone", organization.id)])
+        with patch(GATEWAY_CLIENT, return_value=client):
+            auth_bridge.sync_keys(org=organization)
+
+        client.revoke_key.assert_not_called()
+        (live,) = _live("gw-foreign-tombstone")
+        assert live.id != tombstone.id
+        assert live.organization_id == organization.id
+        assert live.status == AgentccAPIKey.ACTIVE
+        rows = {row.id: row for row in _stored("gw-foreign-tombstone")}
+        assert set(rows) == {tombstone.id, live.id}
+        foreign = rows[tombstone.id]
+        assert foreign.organization_id == other_org.id
+        assert foreign.status == foreign_status
+        assert foreign.deleted is True
+        assert foreign.deleted_at == tombstone.deleted_at
+        assert foreign.name == "foreign-tombstone"
+        assert foreign.updated_at == tombstone.updated_at
 
 
 class TestSyncStillWorks:

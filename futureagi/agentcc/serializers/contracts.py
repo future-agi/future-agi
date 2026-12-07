@@ -550,6 +550,23 @@ class APIKeyBulkResponseSerializer(serializers.Serializer):
     result = APIKeyBulkItemSerializer(many=True)
 
 
+class APIKeyDeleteWarningResultSerializer(serializers.Serializer):
+    warning = serializers.CharField(
+        help_text="Fixed text: the key record is deleted, and the gateway has "
+        "not confirmed the revoke."
+    )
+    reason = serializers.CharField(
+        required=False,
+        help_text="Fixed text, present when the gateway loads the key from its "
+        "own configuration and it must be removed there.",
+    )
+
+
+class APIKeyDeleteWarningResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = APIKeyDeleteWarningResultSerializer()
+
+
 class OrgConfigBulkItemSerializer(serializers.Serializer):
     providers = serializers.DictField(child=serializers.JSONField())
     guardrails = serializers.JSONField()
