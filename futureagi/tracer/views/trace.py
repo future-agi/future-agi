@@ -2150,6 +2150,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
         responses={
             200: TraceDetailResponseSerializer,
             **ERROR_RESPONSES,
+            404: ApiErrorResponseSerializer,
             503: ApiErrorResponseSerializer,
         },
     )
@@ -2198,7 +2199,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                     query.get("test_execution_id") or query.get("call_execution_id")
                 ),
             )
-            return self._gm.bad_request(
+            return self._gm.not_found(
                 f"error retrieving trace {get_error_message('ERROR_GETTING_TRACE')}"
             )
         except TraceDetailReadUnavailable as exc:

@@ -690,12 +690,10 @@ def test_detail_boundaries_preserve_typed_unavailable_response(
     ],
     ids=["trace", "span"],
 )
-def test_detail_boundaries_preserve_not_found_bad_request(
-    monkeypatch, call_boundary, exc
-):
+def test_detail_boundaries_return_not_found(monkeypatch, call_boundary, exc):
     response = call_boundary(monkeypatch, exc)
 
-    assert response.status_code == 400
+    assert response.status_code == 404
 
 
 @pytest.mark.unit
@@ -727,7 +725,7 @@ def _trace_not_found_body():
     from tfc.utils.general_methods import GeneralMethods
 
     message = f"error retrieving trace {get_error_message('ERROR_GETTING_TRACE')}"
-    return GeneralMethods().bad_request(message).data
+    return GeneralMethods().not_found(message).data
 
 
 @pytest.mark.unit
@@ -747,7 +745,7 @@ def test_trace_detail_not_found_logs_outcome_and_keeps_response(
     with capture_logs() as events:
         response = _trace_detail_call(monkeypatch, exc)
 
-    assert response.status_code == 400
+    assert response.status_code == 404
     assert response.data == _trace_not_found_body()
     assert _events_named(events, "trace_detail_not_found") == [
         {
@@ -772,7 +770,7 @@ def test_trace_detail_not_found_log_records_only_scope_flags(monkeypatch):
             query={"project_id": PROJECT_ID, "test_execution_id": execution_id},
         )
 
-    assert response.status_code == 400
+    assert response.status_code == 404
     assert response.data == _trace_not_found_body()
     [event] = _events_named(events, "trace_detail_not_found")
     assert event["project_pinned"] is True

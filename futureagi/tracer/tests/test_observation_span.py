@@ -123,7 +123,7 @@ class TestObservationSpanRetrieveAPI:
         """Retrieve non-existent span returns error."""
         fake_id = f"span_{uuid.uuid4().hex[:16]}"
         response = auth_client.get(f"/tracer/observation-span/{fake_id}/")
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_404_NOT_FOUND
 
     def test_retrieve_span_from_different_org(self, auth_client, organization):
         """Cannot retrieve span from different organization."""
@@ -150,7 +150,7 @@ class TestObservationSpanRetrieveAPI:
         )
 
         response = auth_client.get(f"/tracer/observation-span/{other_span.id}/")
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_404_NOT_FOUND
 
 
 @pytest.mark.integration
@@ -199,7 +199,7 @@ class TestObservationSpanWorkspaceScopeAPI:
 
         response = auth_client.get(f"/tracer/observation-span/{other_span.id}/")
 
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_404_NOT_FOUND
 
     def test_retrieve_loading_rejects_same_org_other_workspace_span(
         self, auth_client, organization, user
