@@ -63,6 +63,7 @@ import UsageTab from "./UsageTab";
 import UseSkillPanel from "./UseSkillPanel";
 import { resolveViewedVersion } from "./detail-state";
 import RuntimeTab from "../runtime/RuntimeTab";
+import useRuntimeTabData from "../runtime/useRuntimeTabData";
 import HeaderMoveChip from "../runtime/MoveStateChip";
 import CheckTracing from "../runtime/CheckTracing";
 import { useSkillTracesEnabled } from "../runtime/skillTracesFlag";
@@ -104,6 +105,7 @@ const RUNTIME_VERSIONS_PAGE = { page: 1, pageSize: 100 };
 
 // Mounted only with `skillTraces` on, so the flag-off page makes no runtime reads.
 function SkillRuntimeSection({
+  runtimeData,
   skill,
   productionVersion,
   viewingVersion,
@@ -113,6 +115,7 @@ function SkillRuntimeSection({
   const versions = useSkillVersions(skill.id, RUNTIME_VERSIONS_PAGE);
   return (
     <RuntimeTab
+      runtimeData={runtimeData}
       skill={{ id: skill.id, name: skill.name }}
       versions={versions.data?.results || []}
       productionVersion={productionVersion}
@@ -123,6 +126,7 @@ function SkillRuntimeSection({
   );
 }
 SkillRuntimeSection.propTypes = {
+  runtimeData: PropTypes.object.isRequired,
   skill: PropTypes.object.isRequired,
   productionVersion: PropTypes.number,
   viewingVersion: PropTypes.number,
@@ -146,9 +150,26 @@ function DetailContent({ skill, preview }) {
   const [operationError, setOperationError] = useState(null);
   const traces = useSkillTracesEnabled();
   const tabValues = traces ? TRACES_TABS : BASE_TABS;
-  const tab = tabValues.includes(params.get("tab"))
-    ? params.get("tab")
-    : "files";
+  const [landingTab, setLandingTab] = useState(null);
+  const requestedTab = params.get("tab");
+  let tab = landingTab;
+  if (requestedTab !== null) {
+    tab = tabValues.includes(requestedTab) ? requestedTab : "files";
+  } else if (!traces || params.has("version") || params.has("path")) {
+    tab = "files";
+  }
+  const selectingDefault = tab === null;
+  const runtimeData = useRuntimeTabData(skill.id, {
+    enabled: selectingDefault || tab === "runtime",
+    selectingDefault,
+  });
+  // Choose once for this scoped visit. Filter changes and background reads
+  // update the Runtime panel, not the user's tab or the URL.
+  const { query } = runtimeData;
+  const pausedWithoutData = query.fetchStatus === "paused" && query.data === undefined;
+  if (selectingDefault && (query.isSuccess || query.isError || pausedWithoutData)) {
+    setLandingTab(query.isSuccess && query.data?.summary?.loads > 0 ? "runtime" : "files");
+  }
   const production = skill.labels.find((label) => label.name === "production");
   const otherDrafts = (skill.drafts || []).filter((draft) => !draft.isMine);
   const { number: downloadNumber } = resolveViewedVersion(
@@ -252,6 +273,8 @@ function DetailContent({ skill, preview }) {
                   onChange={(value) =>
                     setParams((previous) => {
                       const next = new URLSearchParams(previous);
+                      // Keep a selected Runtime panel when pinning its viewed version.
+                      if (tab === "runtime") next.set("tab", tab);
                       next.set("version", String(value));
                       next.set("path", "SKILL.md");
                       return next;
@@ -347,7 +370,7 @@ function DetailContent({ skill, preview }) {
         </Alert>
       )}
       <CustomTabs
-        value={tab}
+        value={tab ?? false}
         onChange={(_event, value) => changeTab(value)}
         variant="scrollable"
         scrollButtons="auto"
@@ -365,10 +388,14 @@ function DetailContent({ skill, preview }) {
       </CustomTabs>
       <Box
         role="tabpanel"
-        id={`skill-panel-${tab}`}
-        aria-labelledby={`skill-tab-${tab}`}
+        id={tab ? `skill-panel-${tab}` : undefined}
+        aria-labelledby={tab ? `skill-tab-${tab}` : undefined}
+        aria-label={selectingDefault ? "Skill details" : undefined}
         sx={{ pt: 3, minWidth: 0 }}
       >
+        {selectingDefault && (
+          <ContentSkeleton variant="panel" label="Loading skill details" />
+        )}
         {tab === "files" &&
           (preview === "empty" ? (
             <EmptyState
@@ -389,6 +416,7 @@ function DetailContent({ skill, preview }) {
         )}
         {tab === "runtime" && traces && (
           <SkillRuntimeSection
+            runtimeData={runtimeData}
             skill={skill}
             productionVersion={production?.version}
             viewingVersion={downloadNumber}

@@ -11,7 +11,7 @@ import Iconify from "src/components/iconify";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 import { fDateTime, relativeTime } from "src/utils/format-time";
 import { usePreviewState } from "src/sections/skills/components/SkillsStatePreview";
-import { isSkillTracesEnabled } from "src/sections/skills/runtime/skillTracesFlag";
+import { useSkillTracesEnabled } from "src/sections/skills/runtime/skillTracesFlag";
 import { HOW_IT_WENT } from "src/sections/skills/runtime/runtimeCopy";
 import { runtimeTabUrl } from "src/sections/skills/utils/traces";
 import useLabelHistoryPage from "./useLabelHistoryPage";
@@ -36,7 +36,7 @@ function HistoryEvents({ skillId, label }) {
   const loading = preview === "loading" || (!preview && history.isPending);
   const error = preview === "error" || (!preview && history.isError);
   const empty = preview === "empty" || !events.length;
-  const runtimeLinks = isSkillTracesEnabled();
+  const runtimeLinks = useSkillTracesEnabled();
 
   return (
     <>

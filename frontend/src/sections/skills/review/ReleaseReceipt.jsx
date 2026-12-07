@@ -7,7 +7,7 @@ import { paths } from 'src/routes/paths';
 import IdentityChip from '../components/IdentityChip';
 import TechnicalDetails from '../components/TechnicalDetails';
 import SummaryTable from './SummaryTable';
-import { isSkillTracesEnabled } from '../runtime/skillTracesFlag';
+import { useSkillTracesEnabled } from '../runtime/skillTracesFlag';
 import ReceiptLoadsLine from '../runtime/ReceiptLoadsLine';
 import ContextReleaseCard from '../runtime/ContextReleaseCard';
 
@@ -23,7 +23,8 @@ export default function ReleaseReceipt({ receipt, request }) {
   const resourceUrl = subjectId ? (kind === 'agent_context' ? paths.dashboard.skills.contextDetail(subjectId) : paths.dashboard.skills.detail(subjectId)) : null;
   const receiptUrl = `${paths.dashboard.skills.reviews}?request=${encodeURIComponent(receipt.requestId)}`;
   // The comparison reads production moves only.
-  const runtime = Boolean(subjectId && after.eventId) && label === 'production' && isSkillTracesEnabled();
+  const traces = useSkillTracesEnabled();
+  const runtime = traces && Boolean(subjectId && after.eventId) && label === 'production';
   return <Stack spacing={1.5} aria-label="Release receipt">
       {/* The page title already states the move ("Production moved from v1 to v2"); the receipt is the record. */}
       <Stack direction="row" gap={0.75} alignItems="baseline" flexWrap="wrap">

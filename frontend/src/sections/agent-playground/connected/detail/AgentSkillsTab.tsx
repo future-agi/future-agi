@@ -5,6 +5,7 @@ import { enqueueSnackbar } from "notistack";
 import { useAgentVersion, useChangeVersion } from "src/api/agents/agentDetail";
 import { useProjectRuntimeSkills } from "src/api/skills/runtime";
 import { useAuthContext } from "src/auth/hooks";
+import { useSkillTracesEnabled } from "src/sections/skills/runtime/skillTracesFlag";
 import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
@@ -65,17 +66,15 @@ export default function AgentSkillsTab() {
     [attachedSkills],
   );
 
+  const tracesEnabled = useSkillTracesEnabled();
   const runtimeQuery = useProjectRuntimeSkills({
     projectId: agent?.observeProject?.id,
     skillIds: attachedSkillIds,
     window: "7d",
-    enabled: Boolean(supported && agent?.observeProject?.id),
+    enabled: Boolean(tracesEnabled && supported && agent?.observeProject?.id),
   });
-
-  const runtimeRows = useMemo(
-    () => (runtimeQuery.data?.rows || []) as RuntimeAgentSkillRow[],
-    [runtimeQuery.data],
-  );
+  const runtimeRows: RuntimeAgentSkillRow[] =
+    tracesEnabled && runtimeQuery.isSuccess ? (runtimeQuery.data?.rows ?? []) : [];
 
   const viewingOlderVersion = Boolean(
     version && agent?.activeVersionId && version.id !== agent.activeVersionId,
@@ -316,10 +315,12 @@ export default function AgentSkillsTab() {
                           {item.skillName}
                         </Link>
                         <Pill tone="primary">{item.display}</Pill>
-                        <StatusBadge
-                          status={runtimeStatus.status}
-                          label={runtimeStatus.label}
-                        />
+                        {tracesEnabled && (
+                          <StatusBadge
+                            status={runtimeStatus.status}
+                            label={runtimeStatus.label}
+                          />
+                        )}
                       </Stack>
                       {item.skillDescription && (
                         <Typography
@@ -350,70 +351,78 @@ export default function AgentSkillsTab() {
           )}
       </Card>
 
-      <Card title="Activation · Observed">
-        <Stack spacing={1.5} sx={{ px: 2, py: 1.5 }}>
-          <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-            Attaching declares a library skill on this agent version; your agent
-            loads it when its code fetches that label or version via the SDK or{" "}
-            <Box component="code" sx={{ typography: "s3" }}>
-              fagi skills
-            </Box>
-            . Observed status reflects skill-load traces from the linked tracing
-            project over the last 7 days.
-          </Typography>
+      {tracesEnabled && (
+        <Card title="Activation · Observed">
+          <Stack spacing={1.5} sx={{ px: 2, py: 1.5 }}>
+            <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+              Attaching declares a library skill on this agent version; your agent
+              loads it when its code fetches that label or version via the SDK or{" "}
+              <Box component="code" sx={{ typography: "s3" }}>
+                fagi skills
+              </Box>
+              . Observed status reflects skill-load traces from the linked tracing
+              project over the last 7 days.
+            </Typography>
 
-          {!agent.observeProject ? (
-            <Stack spacing={1.25}>
-              <Stack direction="row" spacing={1} alignItems="center">
-                <StatusBadge status="unset" label="Unknown" />
+            {!agent.observeProject ? (
+              <Stack spacing={1.25}>
+                <Stack direction="row" spacing={1} alignItems="center">
+                  <StatusBadge status="unset" label="Unknown" />
+                  <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+                    No tracing project linked yet.
+                  </Typography>
+                </Stack>
+                <AgentTracingProjectNote
+                  agent={agent}
+                  canEdit={canEdit}
+                  showObservabilitySwitch={false}
+                />
+              </Stack>
+            ) : (
+              <Stack
+                direction="row"
+                spacing={1}
+                alignItems="center"
+                flexWrap="wrap"
+                useFlexGap
+              >
+                <StatusBadge
+                  status={
+                    runtimeQuery.isPending
+                      ? "checking"
+                      : runtimeRows.length > 0
+                        ? "released"
+                        : "unset"
+                  }
+                  label={
+                    runtimeQuery.isPending
+                      ? "Checking traces…"
+                      : runtimeRows.length > 0
+                        ? "Observed"
+                        : "Unknown"
+                  }
+                />
                 <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-                  No tracing project linked yet.
+                  {runtimeQuery.isError ? (
+                    "Could not read traces from the linked project."
+                  ) : (
+                    <>
+                      Reading traces from{" "}
+                      <Box
+                        component="span"
+                        sx={{ color: "text.primary", fontWeight: 500 }}
+                      >
+                        {agent.observeProject.name}
+                      </Box>
+                      .
+                    </>
+                  )}
                 </Typography>
               </Stack>
-              <AgentTracingProjectNote
-                agent={agent}
-                canEdit={canEdit}
-                showObservabilitySwitch={false}
-              />
-            </Stack>
-          ) : (
-            <Stack
-              direction="row"
-              spacing={1}
-              alignItems="center"
-              flexWrap="wrap"
-              useFlexGap
-            >
-              <StatusBadge
-                status={
-                  runtimeQuery.isPending
-                    ? "checking"
-                    : runtimeRows.length > 0
-                      ? "released"
-                      : "unset"
-                }
-                label={
-                  runtimeQuery.isPending
-                    ? "Checking traces…"
-                    : runtimeRows.length > 0
-                      ? "Observed"
-                      : "Unknown"
-                }
-              />
-              <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-                Reading traces from{" "}
-                <Box
-                  component="span"
-                  sx={{ color: "text.primary", fontWeight: 500 }}
-                >
-                  {agent.observeProject.name}
-                </Box>
-                .
-              </Typography>
-            </Stack>
-          )}
-        </Stack>
-      </Card>
+            )}
+          </Stack>
+        </Card>
+      )}
 
       <RepoSkillsSection
         agentId={agent.id}

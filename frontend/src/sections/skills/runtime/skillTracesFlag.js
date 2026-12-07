@@ -1,20 +1,9 @@
 import { useEffect, useState } from "react";
 import posthog from "posthog-js";
+import { organizationFlagsPending } from "src/utils/PostHog/organizationFlags";
 
-// The `skillTraces` UI flag (SKILL-TRACES §7, §10 "The skillTraces flag",
-// verification item V12).
-//
-// V12 finding: at 8254acd488 the Skills UI had no feature-flag mechanism of
-// its own, and nothing in the app called the PostHog flag helpers. This module
-// is therefore the flag's single definition. Lane ST10 owns it; ST9 and UXF5
-// only read it through `useSkillTracesEnabled()` or `isSkillTracesEnabled()`.
-//
-// The flag is OFF unless one of these turns it on:
-//   1. the deployment build sets VITE_SKILL_TRACES=on (or true/1), which is
-//      how the standalone e2e stack and self-hosted installs enable it, since
-//      PostHog is not initialised there;
-//   2. the PostHog feature flag `skillTraces` is on for the workspace.
-// Tests use `setSkillTracesOverride(true | false | null)`.
+// PostHog can enable skill traces or explicitly disable them with false.
+// Without a flag, VITE_SKILL_TRACES=on/true/1 enables traces; the default is off.
 //
 // posthog-js is read directly (not through src/utils/PostHog) so this module
 // loads no app config: many suites mock src/config-global partially, and the
@@ -41,11 +30,15 @@ function buildSetting() {
 /** Synchronous read, for helpers that are not hooks (for example traces.js). */
 export function isSkillTracesEnabled() {
   if (override !== null) return override;
-  if (buildSetting()) return true;
+  const buildEnabled = buildSetting();
   try {
-    return Boolean(posthog?.__loaded && posthog.isFeatureEnabled(SKILL_TRACES_FLAG));
+    if (!posthog?.__loaded) return buildEnabled;
+    const flag = posthog.getFeatureFlag(SKILL_TRACES_FLAG);
+    if (flag === false) return false;
+    // A cached flag may still belong to the previous organization.
+    return buildEnabled || (Boolean(flag) && !organizationFlagsPending());
   } catch {
-    return false;
+    return buildEnabled;
   }
 }
 

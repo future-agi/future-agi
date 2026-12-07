@@ -66,6 +66,31 @@ describe('AgentPanel', () => {
     expect(screen.getByText("You can't open this project.")).toBeInTheDocument();
   });
 
+  it('withholds the header, links and paging after its own project read is denied', () => {
+    const data = { agent: { name: 'project-agent' }, rows, nextCursor: 'agent-two' };
+    hooks.agent.mockReturnValue(success(data));
+    const view = show();
+    expect(screen.getByRole('dialog', { name: 'project-agent' })).toBeVisible();
+    expect(screen.getByRole('link', { name: 'refund-policy v4' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Next page' })).toBeEnabled();
+
+    const update = (result) => {
+      hooks.agent.mockReturnValue(result);
+      view.update(<AgentPanel open onClose={vi.fn()} agent={refund} window="24h" />);
+    };
+    for (const result of [failure('project_not_readable', 403), failure('runtime_read_unavailable')]) {
+      update({ ...result, data });
+      const panel = screen.getByRole('dialog', { name: 'Agent' });
+      expect(panel).not.toHaveTextContent(/project-agent|refund-agent|acme-support-production|support-agent|refund-policy|Connected app/);
+      expect(within(panel).queryByRole('link')).toBeNull();
+      expect(within(panel).queryByRole('table')).toBeNull();
+      expect(within(panel).queryByRole('button', { name: 'Next page' })).toBeNull();
+    }
+    update(success(data));
+    expect(screen.getByRole('dialog', { name: 'project-agent' })).toBeVisible();
+    expect(screen.getByRole('link', { name: 'refund-policy v4' })).toBeVisible();
+  });
+
   it('reads nothing while closed', () => {
     show({ open: false });
     expect(hooks.agent.mock.calls.at(-1)[0].enabled).toBe(false);

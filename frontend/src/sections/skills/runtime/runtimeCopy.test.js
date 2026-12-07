@@ -14,7 +14,7 @@ import { MoveStateChip } from './MoveStateChip';
 import { MoveCardBody } from './ProductionMoveCard';
 import ReceiptLoadsLine from './ReceiptLoadsLine';
 import RuntimeDiagnosis, { RuntimeNotes } from './RuntimeDiagnosis';
-import RuntimeTab from './RuntimeTab';
+import RuntimeTabHarness from './__tests__/RuntimeTabHarness';
 import { setSkillTracesOverride } from './skillTracesFlag';
 import { MOVE, NOW, ROWS, RUNTIME, SKILL, renderRuntime, success } from './__tests__/fixtures';
 
@@ -115,7 +115,7 @@ describe('runtime copy (§2.1, UX-06)', () => {
   });
 
   const cases = [
-    ['RuntimeTab', () => h(RuntimeTab, { skill: SKILL, productionVersion: 4 }), '/dashboard/skills/skill-a?tab=runtime&move=event-1'],
+    ['RuntimeTab', () => h(RuntimeTabHarness, { productionVersion: 4 }), '/dashboard/skills/skill-a?tab=runtime&move=event-1'],
     ['ContextRuntimeView', () => h(ContextRuntimeView, { context: { id: 'ctx-1', name: 'support-agent' } })],
     ['LoadedByTable', () => h(LoadedByTable, { skill: SKILL, rows: ROWS, productionVersion: 4, allVersions: [{ id: 'v1', number: 1 }] })],
     ['MoveCardBody', () => h(MoveCardBody, { data: MOVE, subjectId: SKILL.id })],

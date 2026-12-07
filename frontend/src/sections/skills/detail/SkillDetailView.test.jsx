@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -12,6 +13,7 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { dsPalette, dsTypography } from "src/theme/ds-tokens";
 import { downloadVersionZip, useArchiveSkill, useSkill } from "src/api/skills";
 import { enqueueSnackbar } from "notistack";
+import axios from "src/utils/axios";
 import VersionsTab from "../versions/VersionsTab";
 import { setSkillTracesOverride } from "../runtime/skillTracesFlag";
 import SkillDetailView from "./SkillDetailView";
@@ -84,6 +86,7 @@ vi.mock("../versions/VersionsTab", () => ({
 // Stream A components (lane ST10) are stand-ins here: this suite checks only where the shell
 // places them and what it hands them (SKILL-TRACES §10 UXF5 commit 2).
 const runtime = vi.hoisted(() => ({
+  usage: vi.fn(),
   tab: vi.fn(),
   chip: vi.fn(),
   check: vi.fn(),
@@ -93,6 +96,9 @@ vi.mock("../runtime/RuntimeTab", () => ({
     runtime.tab(props);
     return (
       <section aria-label="Runtime view">
+        <button type="button" onClick={() => props.runtimeData.setWindowValue("24h")}>
+          Show 24 hours
+        </button>
         <button type="button" onClick={() => props.onRollback(1)}>
           Roll back to v1
         </button>
@@ -139,6 +145,7 @@ const theme = createTheme({
 });
 const success = (data) => ({
   data,
+  isSuccess: true,
   isPending: false,
   isError: false,
   refetch: vi.fn(),
@@ -153,7 +160,7 @@ function Location() {
   );
 }
 function show(search = "") {
-  return render(
+  const tree = () => (
     <ThemeProvider theme={theme}>
       <MemoryRouter initialEntries={[`/dashboard/skills/skill-a${search}`]}>
         <Routes>
@@ -165,13 +172,18 @@ function show(search = "") {
         </Routes>
         <Location />
       </MemoryRouter>
-    </ThemeProvider>,
+    </ThemeProvider>
   );
+  const view = render(tree());
+  return { ...view, refresh: () => view.rerender(tree()) };
 }
 beforeEach(() => {
+  vi.clearAllMocks();
+  setSkillTracesOverride(false);
+  access.identity = "org:ws:user";
+  runtime.usage.mockReturnValue(success({ summary: { loads: 0 } }));
   access.archivedReady = false;
   access.canAdmin = true;
-  vi.clearAllMocks();
   access.isViewer = false;
   useSkill.mockReturnValue(success(skill));
   useArchiveSkill.mockReturnValue({
@@ -454,7 +466,9 @@ it("mounts Tests without losing immutable result deep links or competing primary
 });
 
 vi.mock("src/api/skills/testing", () => ({
-  useSkillV11Scope: () => ({ identity: "org:ws:user" }),
+  useSkillV11Scope: () => ({ identity: access.identity }),
+  useSkillV11Query: runtime.usage,
+  skillV11Result: (response) => response.data.result,
 }));
 vi.mock("src/api/skills/context-follower-update", () => ({
   useFollowerUpdates: () => ({ prepare: vi.fn(), apply: vi.fn() }),
@@ -750,8 +764,169 @@ describe("Stream A wiring with skillTraces on", () => {
   });
 });
 
+describe("skill detail landing tab", () => {
+  const baseUrl = "/dashboard/skills/skill-a";
+  const pending = { isPending: true, fetchStatus: "fetching" };
+  const withLoads = (loads) => success({ summary: { loads }, rows: [] });
+  const expectSelected = (name) => {
+    expect(screen.getByRole("tab", { name, selected: true })).toBeVisible();
+    const panel = within(screen.getByRole("tabpanel", { name }));
+    if (name === "Runtime") expect(panel.getByRole("region", { name: "Runtime view" })).toBeVisible();
+    else expect(panel.getByText("Published file viewer")).toBeVisible();
+  };
+  beforeEach(() => setSkillTracesOverride(true));
+
+  it("waits with the tabs usable, then shares the first positive summary with Runtime", () => {
+    runtime.usage.mockReturnValue(pending);
+    const view = show("?source=library");
+    expect(screen.getByRole("progressbar", { name: "Loading skill details" })).toBeVisible();
+    expect(screen.queryByText("Published file viewer")).toBeNull();
+    expect(screen.getByRole("tab", { name: "Files" })).toBeEnabled();
+    const firstRead = runtime.usage.mock.lastCall[0];
+    expect(firstRead).toMatchObject({
+      parts: [skill.id, "runtime", { window: "7d", projects: "all", cursor: null }], enabled: true,
+    });
+    const answer = withLoads(2);
+    runtime.usage.mockReturnValue(answer);
+    view.refresh();
+    expectSelected("Runtime");
+    expect(runtime.tab.mock.lastCall[0].runtimeData.query).toBe(answer);
+    expect(runtime.usage.mock.lastCall[0].parts).toEqual(firstRead.parts);
+    expect(screen.getByLabelText("URL").textContent).toBe(`${baseUrl}?source=library`);
+  });
+
+  it.each([
+    ["zero loads", withLoads(0)],
+    ["a missing count", success({ rows: [{ agent: "worker" }] })],
+    ["fetches only", success({ summary: { loads: 0 }, diagnosis: { fetches: 3 } })],
+    ["failed loads only", success({ summary: { loads: 0 }, failedLoads: { total: 2 } })],
+    ["a denied read", { isError: true, error: { response: { status: 403 } } }],
+    ["an unavailable read", { isError: true, error: { response: { status: 503 } } }],
+    ["a probe paused offline before its first result", { isPending: true, fetchStatus: "paused" }],
+  ])("chooses Files for %s without rewriting the URL", (_reason, answer) => {
+    runtime.usage.mockReturnValue(answer);
+    const view = show();
+    expectSelected("Files");
+    expect(runtime.usage.mock.lastCall[0].enabled).toBe(false);
+    runtime.usage.mockReturnValue(withLoads(4));
+    view.refresh();
+    expectSelected("Files");
+    expect(screen.getByLabelText("URL").textContent).toBe(baseUrl);
+  });
+
+  it.each(["?tab=files", "?tab=unknown", "?version=1", "?path=SKILL.md"])(
+    "keeps explicit file navigation %s without a usage read", (search) => {
+      runtime.usage.mockReturnValue(withLoads(2));
+      show(search);
+      expectSelected("Files");
+      expect(screen.getByLabelText("URL").textContent).toBe(baseUrl + search);
+      expect(runtime.usage.mock.calls.every(([options]) => !options.enabled)).toBe(true);
+    },
+  );
+
+  it.each([["use", "Install"], ["files", "Files"]])(
+    "starts the usage window when leaving %s for Runtime", async (tab, label) => {
+      const get = vi.spyOn(axios, "get");
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date("2026-11-17T10:00:00Z"));
+        show(`?tab=${tab}`);
+        expect(screen.getByRole("tab", { name: label, selected: true })).toBeVisible();
+        expect(runtime.usage.mock.lastCall[0].enabled).toBe(false);
+
+        const loadedAt = "2026-11-17T10:05:00.000Z";
+        get.mockImplementation(async (_url, { params }) => ({
+          data: { result: { summary: { loads: params.from <= loadedAt && loadedAt < params.to ? 1 : 0 } } },
+        }));
+        const openedAt = "2026-11-17T10:06:00.000Z";
+        vi.setSystemTime(new Date(openedAt));
+        fireEvent.click(screen.getByRole("tab", { name: "Runtime" }));
+        const first = runtime.usage.mock.lastCall[0];
+        expect(first.enabled).toBe(true);
+        expect((await first.load({})).summary.loads).toBe(1);
+        const firstParams = get.mock.lastCall[1].params;
+        expect(firstParams.to).toBe(openedAt);
+
+        const later = "2026-11-17T10:10:00.000Z";
+        vi.setSystemTime(new Date(later));
+        act(() => runtime.tab.mock.lastCall[0].runtimeData.paging.next("next-page"));
+        await runtime.usage.mock.lastCall[0].load({});
+        expect(get.mock.lastCall[1].params).toEqual({ ...firstParams, cursor: "next-page" });
+
+        fireEvent.click(screen.getByRole("tab", { name: label }));
+        fireEvent.click(screen.getByRole("tab", { name: "Runtime" }));
+        await runtime.usage.mock.lastCall[0].load({});
+        const restarted = get.mock.lastCall[1].params;
+        expect(restarted.to).toBe(later);
+        expect(restarted).not.toHaveProperty("cursor");
+      } finally {
+        get.mockRestore();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("respects an explicit Runtime link even without loads", () => {
+    show("?version=1&tab=runtime");
+    expectSelected("Runtime");
+    expect(screen.getByLabelText("URL").textContent).toBe(`${baseUrl}?version=1&tab=runtime`);
+  });
+
+  it("honors a tab click made before the usage response", () => {
+    runtime.usage.mockReturnValue(pending);
+    const view = show("?source=library");
+    fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+    runtime.usage.mockReturnValue(withLoads(2));
+    view.refresh();
+    expectSelected("Files");
+    expect(runtime.usage.mock.lastCall[0].enabled).toBe(false);
+    expect(screen.getByLabelText("URL").textContent).toBe(`${baseUrl}?source=library&tab=files`);
+  });
+
+  it("keeps Runtime selected when a different window has no loads", () => {
+    runtime.usage.mockImplementation(({ parts }) => withLoads(parts[2].window === "7d" ? 2 : 0));
+    show();
+    expectSelected("Runtime");
+    fireEvent.click(screen.getByRole("button", { name: "Show 24 hours" }));
+    expect(runtime.tab.mock.lastCall[0].runtimeData.query.data.summary.loads).toBe(0);
+    expectSelected("Runtime");
+    expect(screen.getByLabelText("URL").textContent).toBe(baseUrl);
+  });
+
+  it("decides again for a new scope even for the same skill ID", () => {
+    runtime.usage.mockReturnValue(withLoads(1));
+    const view = show();
+    expectSelected("Runtime");
+    access.identity = "org:other-ws:user";
+    runtime.usage.mockReturnValue(pending);
+    view.refresh();
+    expect(screen.queryByRole("region", { name: "Runtime view" })).toBeNull();
+    expect(screen.getByRole("progressbar", { name: "Loading skill details" })).toBeVisible();
+    runtime.usage.mockReturnValue(withLoads(0));
+    view.refresh();
+    expectSelected("Files");
+  });
+
+  it.each(["", "?tab=runtime"])("hides a mounted Runtime panel on a veto at %s", (search) => {
+    runtime.usage.mockReturnValue(withLoads(1));
+    show(search);
+    expectSelected("Runtime");
+    act(() => setSkillTracesOverride(false));
+    expectSelected("Files");
+    expect(screen.queryByRole("tab", { name: "Runtime" })).toBeNull();
+    expect(runtime.usage.mock.lastCall[0].enabled).toBe(false);
+    expect(screen.getByLabelText("URL").textContent).toBe(baseUrl + search);
+  });
+});
+
 describe("with skillTraces off, nothing from runtime/ renders", () => {
   beforeEach(() => setSkillTracesOverride(false));
+  it.each(["", "?tab=runtime"])("does not probe for usage at %s", (search) => {
+    runtime.usage.mockReturnValue(success({ summary: { loads: 3 } }));
+    show(search);
+    expect(screen.getByRole("tab", { name: "Files", selected: true })).toBeVisible();
+    expect(runtime.usage.mock.calls.every(([options]) => !options.enabled)).toBe(true);
+  });
   it("has no Runtime tab, chip or Check tracing, and ?tab=runtime falls back to Files", () => {
     show("?tab=runtime");
     expect(

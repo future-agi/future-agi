@@ -44,10 +44,12 @@ export default function AgentPanel({ open, onClose, agent, window: windowValue =
     to,
     enabled: Boolean(open && agent?.projectId),
   });
-  const header = { ...agent, ...(query.data?.agent || {}) };
-  const unnamed = header.nameSource === 'project' || !(header.name || header.agentName);
-  const title = unnamed ? unnamedAgent(header.projectName) : header.name || header.agentName;
-  const rows = query.data?.rows ?? [];
+  // The opener's display fields and the cached page may both predate a denial.
+  const data = query.isSuccess ? query.data : undefined;
+  const header = data ? { ...agent, ...data.agent } : {};
+  const unnamed = data && (header.nameSource === 'project' || !(header.name || header.agentName));
+  const title = unnamed ? unnamedAgent(header.projectName) : header.name || header.agentName || AGENT_PANEL_TITLE;
+  const rows = data?.rows ?? [];
   const topEval = useMemo(() => topEvalConfig(rows), [rows]);
   const columns = COLUMNS.filter((column) => column !== 'topEval' || topEval);
   const errorKind = query.isError ? runtimeErrorKind(query.error) : null;
@@ -57,7 +59,7 @@ export default function AgentPanel({ open, onClose, agent, window: windowValue =
       <Stack spacing={2} sx={{ p: 3, minHeight: 0, height: '100%', overflowY: 'auto' }}>
         <Stack direction="row" alignItems="flex-start" justifyContent="space-between" spacing={1}>
           <Stack spacing={0.5} sx={{ minWidth: 0 }}>
-            <Typography variant="s3" color="text.secondary">{AGENT_PANEL_TITLE}</Typography>
+            {data && <Typography variant="s3" color="text.secondary">{AGENT_PANEL_TITLE}</Typography>}
             <Stack direction="row" spacing={1} alignItems="baseline" useFlexGap sx={{ flexWrap: 'wrap' }}>
               <Typography id={titleId} variant="m1" component="h2" sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{title}</Typography>
               {unnamed && <NameIt />}
@@ -77,7 +79,7 @@ export default function AgentPanel({ open, onClose, agent, window: windowValue =
           {header.bindingId && <StatusBadge status="connected" role="info" variant="badge" label={CONNECTED_APP_BADGE} />}
         </Stack>
         <RuntimeQueryState query={query} errorKind={errorKind} errorTitle={RUNTIME_ERROR} deniedText={CANT_OPEN_PROJECT} loadingLabel="Loading this agent's skills" rows={4} />
-        {query.data && !rows.length && (
+        {data && !rows.length && (
           <EmptyState variant="no-results" title={NO_LOADS_RECORDED} description={`${DIAGNOSIS.unknown}`} sx={{ flex: '0 0 auto', height: 'auto', py: 3 }} />
         )}
         {rows.length > 0 && (
@@ -113,7 +115,7 @@ export default function AgentPanel({ open, onClose, agent, window: windowValue =
 
           </Stack>
         )}
-        <RuntimePagination paging={paging} query={query} />
+        {data && <RuntimePagination paging={paging} query={query} />}
       </Stack>
     </Drawer>
   );
