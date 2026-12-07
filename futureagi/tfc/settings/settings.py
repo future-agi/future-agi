@@ -1630,6 +1630,18 @@ BASE_URL = os.getenv(
         else "http://localhost:8000"
     ),
 )
+
+
+def _is_https_url(url: str | None) -> bool:
+    return urlsplit(url or "").scheme.lower() == "https"
+
+
+# The session and CSRF cookies (the admin site's sign-in) are sent only over
+# https when the API is served over https, the scheme its sign-in callbacks
+# use. An install served over plain http keeps them usable there.
+SESSION_COOKIE_SECURE = _is_https_url(BASE_URL)
+CSRF_COOKIE_SECURE = _is_https_url(BASE_URL)
+SESSION_COOKIE_HTTPONLY = True
 WEBSOCKET_ENDPOINT = os.getenv("WEBSOCKET_ENDPOINT", f"{BASE_URL}/call-websocket/")
 
 
