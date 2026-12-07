@@ -851,6 +851,13 @@ logging:
 #   drain_timeout: 30s
 
 # Shared state across replicas. Fallback to in-memory on Redis outage.
+# Required to run more than one replica: batches (/-/batches) are then kept in
+# Redis so any replica can read and cancel them; without it a batch exists only
+# on the replica that accepted it. The batch keys must not be evicted: a batch
+# records which items were already sent, and that record is what stops a takeover
+# sending an item twice. Run Redis with maxmemory-policy noeviction (as the video
+# store also requires); the gateway logs a warning at startup when it can see
+# that eviction is enabled.
 # redis:
 #   enabled: true
 #   address: "localhost:6379"

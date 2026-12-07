@@ -4701,13 +4701,41 @@ class TestExecutionBulkDeleteView(APIView):
                     f"Active IDs: {[str(id) for id in active_ids]}"
                 )
 
+            from simulate.models import HostedHarnessJob
+
+            finished = (
+                HostedHarnessJob.State.COMPLETED,
+                HostedHarnessJob.State.FAILED,
+                HostedHarnessJob.State.CANCELED,
+            )
+            # An environment's run can still be winding down after its calls ended.
+            # Deleted now, it would read as a run not begun yet once it finished.
+            unfinished = test_executions.filter(
+                hosted_harness_job__environment__isnull=False
+            ).exclude(hosted_harness_job__state__in=finished)
+            if unfinished.exists():
+                unfinished_ids = list(unfinished.values_list("id", flat=True))
+                return self._gm.bad_request(
+                    f"Cannot delete test executions whose run is still finishing. "
+                    f"Try again once it ends. "
+                    f"Unfinished IDs: {[str(id) for id in unfinished_ids]}"
+                )
+
             deleted_ids = [
                 str(id) for id in test_executions.values_list("id", flat=True)
             ]
             count = len(deleted_ids)
 
-            # Hard delete (cascades to call executions)
-            test_executions.delete()
+            with transaction.atomic():
+                # The delete leaves an environment's run without its execution, like
+                # a run not begun yet; hide each finished one with it.
+                HostedHarnessJob.no_workspace_objects.filter(
+                    test_execution_id__in=deleted_ids,
+                    environment__isnull=False,
+                    state__in=finished,
+                ).update(deleted=True, deleted_at=timezone.now())
+                # Hard delete (cascades to call executions)
+                test_executions.delete()
 
             logger.info(
                 f"Bulk deleted {count} test executions from run test {run_test_id}"
