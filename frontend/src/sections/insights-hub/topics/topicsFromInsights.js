@@ -98,15 +98,28 @@ const newIds = (run) =>
       .map((c) => c.category_id),
   );
 
+// The UTC day ("2026-10-15") of a time, as the report keys its daily counts.
+const utcDay = (ms) =>
+  Number.isFinite(ms) ? new Date(ms).toISOString().slice(0, 10) : null;
+
+// The first and last day of the [from, to] the run read; an end at midnight
+// closes the day before. None when the run kept no window.
+const windowDays = (scope) => {
+  const [from, to] = Array.isArray(scope?.window) ? scope.window : [];
+  return [utcDay(Date.parse(from ?? "")), utcDay(Date.parse(to ?? "") - 1)];
+};
+
 // Every day the report has counts for, oldest first, so all topics share one
-// time range and a quiet day reads as 0.
-const reportDays = (totals, categories) =>
+// time range and a quiet day reads as 0. The run's window, when known, sets
+// the ends, so a topic that went quiet still runs to the report's last day.
+const reportDays = (totals, categories, scope) =>
   [
-    ...new Set(
-      [totals, ...categories.map((c) => c.stats)].flatMap((stats) =>
+    ...new Set([
+      ...[totals, ...categories.map((c) => c.stats)].flatMap((stats) =>
         Object.keys(stats?.daily ?? {}),
       ),
-    ),
+      ...windowDays(scope).filter(Boolean),
+    ]),
   ].sort();
 
 // A topic with no daily counts keeps an empty series.
@@ -150,7 +163,7 @@ export function topicsOverview(lensId, config, run) {
   const sessions = totals.count ?? run.analysed_count ?? 0;
   const fresh = newIds(run);
   const listed = tops.filter((c) => !isMutedCategory(c));
-  const days = reportDays(totals, listed);
+  const days = reportDays(totals, listed, run.scope);
   return {
     lens: lensId,
     taxonomy_version: null,

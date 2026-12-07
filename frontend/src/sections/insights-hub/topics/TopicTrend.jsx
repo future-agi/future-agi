@@ -4,8 +4,8 @@ import { Box } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import { seriesColor } from "src/theme/data-colors";
 
-// A topic's sessions a day over the report's last 14 days, as a small line.
-// Days with no sessions count as 0.
+// A topic's sessions a day over the report's last 14 days, as a small line
+// that screen readers read as its numbers. Days with no sessions count as 0.
 
 const DAYS = 14;
 const WIDTH = 64;
@@ -32,6 +32,10 @@ export function trendValues(sparkline) {
 
 export const hasTrend = (topic) => trendValues(topic.sparkline).length > 1;
 
+/** What the line shows, read out in place of the drawing. */
+const trendLabel = (values) =>
+  `Sessions a day, oldest first: ${values.join(", ")}`;
+
 export default function TopicTrend({ sparkline }) {
   const theme = useTheme();
   const values = trendValues(sparkline);
@@ -49,7 +53,8 @@ export default function TopicTrend({ sparkline }) {
     <Box
       component="svg"
       data-testid="topic-trend"
-      aria-hidden
+      role="img"
+      aria-label={trendLabel(values)}
       viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
       preserveAspectRatio="none"
       sx={{ display: "block", width: WIDTH, height: HEIGHT }}

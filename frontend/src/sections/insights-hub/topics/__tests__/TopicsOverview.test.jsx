@@ -53,9 +53,9 @@ const renderAt = (search = "") =>
     </ThemeProvider>,
   );
 
-// The stacked bar in a topic's row; the trend line is hidden from it.
+// The stacked bar in a topic's row; the trend line, if any, comes after it.
 const barOf = (name) =>
-  within(screen.getByRole("link", { name })).getByRole("img");
+  within(screen.getByRole("link", { name })).getAllByRole("img")[0];
 
 // A run whose changes mark the first topic new since the last report.
 const freshRun = {
@@ -153,6 +153,79 @@ describe("TopicsOverview", () => {
     ).toHaveLength(3);
     // No topic in this run is new.
     expect(screen.queryByText("New")).toBeNull();
+  });
+
+  it("reads each row's trend out as its daily counts, oldest first", () => {
+    const topic = (id, name, daily) => ({
+      id,
+      name,
+      level: 1,
+      stats: { count: 6, daily },
+    });
+    state.query = query({
+      source: { config, run },
+      overview: topicsOverview("want", config, {
+        ...run,
+        result: {
+          totals: { count: 12 },
+          categories: [
+            topic("x", "Billing", {
+              "2026-10-09": 1,
+              "2026-10-10": 2,
+              "2026-10-11": 3,
+            }),
+            topic("y", "Login", {
+              "2026-10-09": 3,
+              "2026-10-10": 2,
+              "2026-10-11": 1,
+            }),
+          ],
+        },
+      }),
+    });
+    renderAt("?lens=want");
+    const trendOf = (name) =>
+      within(screen.getByRole("link", { name })).getByRole("img", {
+        name: /^Sessions a day/,
+      });
+    expect(trendOf(/^Billing/)).toHaveAccessibleName(
+      "Sessions a day, oldest first: 1, 2, 3",
+    );
+    expect(trendOf(/^Login/)).toHaveAccessibleName(
+      "Sessions a day, oldest first: 3, 2, 1",
+    );
+  });
+
+  it("runs every trend to the last day of the report's window", () => {
+    const { topics } = topicsOverview("want", config, {
+      ...run,
+      // An end at midnight closes Oct 15.
+      scope: {
+        label: "Custom",
+        window: ["2026-10-09T00:00:00+00:00", "2026-10-16T00:00:00+00:00"],
+      },
+      result: {
+        totals: { count: 5, daily: { "2026-10-09": 3, "2026-10-11": 2 } },
+        categories: [
+          {
+            id: "x",
+            name: "Billing",
+            level: 1,
+            stats: { count: 3, daily: { "2026-10-09": 3 } },
+          },
+          {
+            id: "y",
+            name: "Login",
+            level: 1,
+            stats: { count: 2, daily: { "2026-10-11": 2 } },
+          },
+        ],
+      },
+    });
+    const [early, later] = topics.map((t) => trendValues(t.sparkline));
+    // Both went quiet days before the window ended.
+    expect(early).toEqual([3, 0, 0, 0, 0, 0, 0]);
+    expect(later).toEqual([0, 0, 2, 0, 0, 0, 0]);
   });
 
   it("draws no trend for a report without daily counts", () => {
@@ -316,6 +389,28 @@ describe("TopicsOverview", () => {
     ].forEach((line) => expect(screen.getByText(line)).toBeInTheDocument());
     expect(
       screen.getByText(/^From report · sample of 108 · as of /),
+    ).toBeInTheDocument();
+  });
+
+  it("reads the colour key's shares after its name", () => {
+    renderAt("?lens=short");
+    expect(
+      screen.getByRole("button", { name: "What the colours mean" }),
+    ).toHaveAccessibleDescription(/Resolved\s*\d+%/);
+  });
+
+  it("keeps the colour key when every outcome is unclear", async () => {
+    state.query = query({
+      source: { config, run },
+      overview: billing({ count: 4, outcomes: { unclear: 4 } }),
+    });
+    renderAt("?lens=want");
+    const key = screen.getByRole("button", { name: "What the colours mean" });
+    expect(within(key).getByText("Unclear")).toBeInTheDocument();
+    expect(within(key).getByText("100%")).toBeInTheDocument();
+    fireEvent.click(key);
+    expect(
+      await screen.findByText("The report could not tell"),
     ).toBeInTheDocument();
   });
 

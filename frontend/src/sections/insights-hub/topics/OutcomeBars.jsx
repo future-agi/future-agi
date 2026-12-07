@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useId } from "react";
 import PropTypes from "prop-types";
 import { Box, ButtonBase, Stack, Tooltip, Typography } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
@@ -50,11 +50,13 @@ const LEGEND_LABEL = "What the colours mean";
 
 /**
  * The outcomes of all topics, one swatch and share each. Clicking it opens
- * what each colour means. A lens with no outcomes shows no legend.
+ * what each colour means. A lens with no outcomes shows no legend; one whose
+ * outcomes are all unclear shows Unclear.
  */
 export function OutcomeLegend({ topics }) {
   const theme = useTheme();
   const popover = usePopover();
+  const keyId = useId();
   const total = { sessions: 0, outcomes: {} };
   topics.forEach((topic) => {
     total.sessions += topic.sessions;
@@ -65,12 +67,16 @@ export function OutcomeLegend({ topics }) {
   });
   const parts = segments(theme, total);
   const outcomes = parts.slice(0, 4);
-  if (!outcomes.some((p) => p.count > 0)) return null;
+  // With no outcome counted the key shows Unclear (Legend drops empty parts).
+  const shown = outcomes.some((p) => p.count > 0) ? outcomes : parts;
+  const recorded = topics.some((topic) => topic.outcomes);
+  if (!recorded || !shown.some((p) => p.count > 0)) return null;
   return (
     <>
       <Tooltip title={LEGEND_LABEL} arrow>
         <ButtonBase
           aria-label={LEGEND_LABEL}
+          aria-describedby={keyId}
           aria-expanded={Boolean(popover.open)}
           onClick={popover.onOpen}
           sx={{
@@ -83,7 +89,10 @@ export function OutcomeLegend({ topics }) {
             },
           }}
         >
-          <Legend dense segments={outcomes} />
+          {/* The shares, read out after the button's name. */}
+          <Box component="span" id={keyId} sx={{ display: "block" }}>
+            <Legend dense segments={shown} />
+          </Box>
         </ButtonBase>
       </Tooltip>
       <CustomPopover
