@@ -599,6 +599,12 @@ keeps its default below, so parallelism stays off until you turn it on.
     text = "E2B API key."
 
     [[part.section.row]]
+    keys = ["E2B_DOMAIN"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Optional E2B API domain for a self-hosted or E2B-compatible deployment. Defaults to `e2b.app` when unset."
+
+    [[part.section.row]]
     keys = ["ALK_E2B_TEMPLATE_REFERENCE", "ALK_E2B_TEMPLATE_BUILD_ID"]
     default = "empty"
     setups = ["S", "D", "H"]
