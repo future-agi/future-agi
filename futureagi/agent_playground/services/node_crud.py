@@ -30,6 +30,7 @@ from agent_playground.services.engine.utils.json_path import parse_variable
 from agent_playground.utils.graph import get_exposed_ports_for_versions
 from agent_playground.utils.graph_validation import (
     can_reference_graph,
+    can_reference_graph_version,
     would_create_graph_reference_cycle,
 )
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
@@ -244,7 +245,7 @@ def create_node(
 
         # Use FE-supplied ports if provided, otherwise auto-create output ports
         if ports_data:
-            _validate_subgraph_fe_ports(ports_data, ref_graph_version)
+            _validate_subgraph_fe_ports(ports_data, ref_graph_version, version.graph)
             _create_ports_from_fe_array(node, ports_data)
         else:
             _create_subgraph_output_ports(node, ref_graph_version)
@@ -878,10 +879,25 @@ def _create_ports_from_fe_array(node: Node, ports_data: list[dict]) -> None:
         ).save(skip_validation=True)
 
 
+def _usable_exposed_ports(
+    owner_graph: Any, ref_graph_version: GraphVersion
+) -> list[dict[str, Any]]:
+    """
+    Return the exposed ports of ``ref_graph_version`` that a subgraph node in
+    ``owner_graph`` may copy.
+
+    Returns an empty list when ``owner_graph`` may not use the version,
+    including any link nested inside it, so no port is copied from it.
+    """
+    if not can_reference_graph_version(owner_graph, ref_graph_version):
+        return []
+    exposed_map = get_exposed_ports_for_versions([ref_graph_version.id])
+    return exposed_map.get(ref_graph_version.id, [])
+
+
 def _create_subgraph_ports(node: Node, ref_graph_version: GraphVersion) -> None:
     """Auto-create ports for a subgraph node from exposed ports."""
-    exposed_map = get_exposed_ports_for_versions([ref_graph_version.id])
-    exposed_ports = exposed_map.get(ref_graph_version.id, [])
+    exposed_ports = _usable_exposed_ports(node.graph_version.graph, ref_graph_version)
 
     seen_names: set[str] = set()
     for ep in exposed_ports:
@@ -916,8 +932,7 @@ def _dedupe_name(name: str, seen: set[str]) -> str:
 
 def _create_subgraph_input_ports(node: Node, ref_graph_version: GraphVersion) -> None:
     """Auto-create input ports for a subgraph node from exposed input ports."""
-    exposed_map = get_exposed_ports_for_versions([ref_graph_version.id])
-    exposed_ports = exposed_map.get(ref_graph_version.id, [])
+    exposed_ports = _usable_exposed_ports(node.graph_version.graph, ref_graph_version)
 
     seen_names: set[str] = set()
     for ep in exposed_ports:
@@ -936,8 +951,7 @@ def _create_subgraph_input_ports(node: Node, ref_graph_version: GraphVersion) ->
 
 def _create_subgraph_output_ports(node: Node, ref_graph_version: GraphVersion) -> None:
     """Fallback: auto-create output ports for a subgraph node from exposed output ports."""
-    exposed_map = get_exposed_ports_for_versions([ref_graph_version.id])
-    exposed_ports = exposed_map.get(ref_graph_version.id, [])
+    exposed_ports = _usable_exposed_ports(node.graph_version.graph, ref_graph_version)
 
     seen_names: set[str] = set()
     for ep in exposed_ports:
@@ -955,11 +969,10 @@ def _create_subgraph_output_ports(node: Node, ref_graph_version: GraphVersion) -
 
 
 def _validate_subgraph_fe_ports(
-    ports_data: list[dict], ref_graph_version: GraphVersion
+    ports_data: list[dict], ref_graph_version: GraphVersion, owner_graph: Any
 ) -> None:
     """Validate that FE-sent ports have valid ref_port_ids matching exposed ports."""
-    exposed_map = get_exposed_ports_for_versions([ref_graph_version.id])
-    exposed_ports = exposed_map.get(ref_graph_version.id, [])
+    exposed_ports = _usable_exposed_ports(owner_graph, ref_graph_version)
     exposed_port_ids = {ep["id"] for ep in exposed_ports}
 
     for pd in ports_data:

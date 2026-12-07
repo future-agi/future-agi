@@ -25,6 +25,43 @@ AUTH_REQUIRED_STATUS_CODES = (
 )
 
 
+def _add_link_node_with_port(version, ref_version, port_name):
+    """Store a subgraph node in ``version`` with one unconnected input port."""
+    link_node = Node(
+        graph_version=version,
+        ref_graph_version=ref_version,
+        type=NodeType.SUBGRAPH,
+        name=f"Link {port_name}",
+        config={},
+        position={},
+    )
+    link_node.save(skip_validation=True)
+    Port(
+        node=link_node,
+        key="custom",
+        display_name=port_name,
+        direction=PortDirection.INPUT,
+        data_schema={"type": "string"},
+    ).save(skip_validation=True)
+    return link_node
+
+
+def _allowed_link_target(organization, workspace, user):
+    """Create an active version in the test graph's organization and workspace."""
+    allowed_graph = Graph.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        name="Allowed Linked Graph",
+        created_by=user,
+    )
+    return GraphVersion.no_workspace_objects.create(
+        graph=allowed_graph,
+        version_number=1,
+        status=GraphVersionStatus.ACTIVE,
+        tags=[],
+    )
+
+
 # ==================== Graph List Tests ====================
 
 
@@ -1119,6 +1156,69 @@ class TestGraphListVersions:
         assert metadata["total_count"] == 3
         assert metadata["page_number"] == 2
 
+    def test_global_variables_leave_out_ports_of_other_org_link(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        other_org_active_graph_version,
+    ):
+        """Ports of a link to another organization are not global variables."""
+        _add_link_node_with_port(
+            graph_version, other_org_active_graph_version, "linked_only_input"
+        )
+
+        url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        version_data = response.data["result"]["versions"][0]
+        assert version_data["global_variables"] == []
+
+    def test_global_variables_leave_out_ports_of_link_with_other_org_nested_link(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        active_referenced_graph_version,
+        other_org_active_graph_version,
+    ):
+        """A link is only as usable as the links nested inside it."""
+        _add_link_node_with_port(
+            active_referenced_graph_version,
+            other_org_active_graph_version,
+            "nested_only_input",
+        )
+        _add_link_node_with_port(
+            graph_version, active_referenced_graph_version, "linked_only_input"
+        )
+
+        url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        version_data = response.data["result"]["versions"][0]
+        assert version_data["global_variables"] == []
+
+    def test_global_variables_list_ports_of_allowed_link(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        active_referenced_graph_version,
+    ):
+        """Ports of a link in the graph's own scope stay global variables."""
+        _add_link_node_with_port(
+            graph_version, active_referenced_graph_version, "allowed_linked_input"
+        )
+
+        url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        version_data = response.data["result"]["versions"][0]
+        assert version_data["global_variables"] == ["allowed_linked_input"]
+
 
 # ==================== Version Retrieve Tests ====================
 
@@ -1841,6 +1941,86 @@ class TestGraphReferenceableGraphs:
                     format="json",
                 )
                 assert write_response.status_code == status.HTTP_201_CREATED
+
+    def test_leaves_out_version_holding_other_org_link(
+        self,
+        authenticated_client,
+        graph,
+        referenced_graph,
+        active_referenced_graph_version,
+        other_org_active_graph_version,
+    ):
+        """A version whose own link leaves its graph's scope is not listed."""
+        _add_link_node_with_port(
+            active_referenced_graph_version,
+            other_org_active_graph_version,
+            "linked_only_input",
+        )
+        plain_version = GraphVersion.no_workspace_objects.create(
+            graph=referenced_graph,
+            version_number=3,
+            status=GraphVersionStatus.INACTIVE,
+        )
+
+        url = reverse("graph-referenceable-graphs", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        listed = {g["id"]: g for g in response.data["result"]["graphs"]}
+        versions = listed[str(referenced_graph.id)]["versions"]
+        assert [v["id"] for v in versions] == [str(plain_version.id)]
+        assert "linked_only_input" not in str(response.data)
+
+    def test_skips_graph_whose_only_version_holds_other_org_link(
+        self,
+        authenticated_client,
+        graph,
+        referenced_graph,
+        active_referenced_graph_version,
+        other_org_active_graph_version,
+    ):
+        """A graph with no version the current graph may use is not listed."""
+        _add_link_node_with_port(
+            active_referenced_graph_version,
+            other_org_active_graph_version,
+            "linked_only_input",
+        )
+
+        url = reverse("graph-referenceable-graphs", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        graph_ids = {g["id"] for g in response.data["result"]["graphs"]}
+        assert str(referenced_graph.id) not in graph_ids
+        assert str(other_org_active_graph_version.graph_id) not in graph_ids
+        assert "linked_only_input" not in str(response.data)
+
+    def test_lists_version_with_allowed_link_and_its_ports(
+        self,
+        authenticated_client,
+        organization,
+        workspace,
+        user,
+        graph,
+        referenced_graph,
+        active_referenced_graph_version,
+    ):
+        """A version whose links stay in scope is listed with its ports."""
+        allowed_version = _allowed_link_target(organization, workspace, user)
+        _add_link_node_with_port(
+            active_referenced_graph_version, allowed_version, "allowed_linked_input"
+        )
+
+        url = reverse("graph-referenceable-graphs", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        listed = {g["id"]: g for g in response.data["result"]["graphs"]}
+        versions = listed[str(referenced_graph.id)]["versions"]
+        assert [v["id"] for v in versions] == [str(active_referenced_graph_version.id)]
+        names = {p["display_name"] for p in versions[0]["exposed_ports"]}
+        assert names == {"allowed_linked_input"}
+        assert str(allowed_version.graph_id) in listed
 
 
 # ==================== Version Delete Tests ====================

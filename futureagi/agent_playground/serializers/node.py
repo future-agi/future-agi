@@ -135,7 +135,8 @@ class NodeReadSerializer(serializers.ModelSerializer):
         Returns a list like [
             {"key": "context", "value": "DataLoader.output"},
             {"key": "question", "value": None}
-        ] for subgraph nodes, or None for atomic nodes.
+        ] for subgraph nodes, or None for atomic nodes. An input fed by a
+        subgraph node whose link may not be used has value None.
 
         Uses prefetched ``ports`` and ``incoming_edges`` when available
         (see ``prefetch_version_detail``) to avoid N+1 queries.
@@ -151,7 +152,11 @@ class NodeReadSerializer(serializers.ModelSerializer):
             # Use prefetched incoming_edges reverse relation
             edges = list(port.incoming_edges.all())
             edge = edges[0] if edges else None
-            if edge:
+            if edge and node_reference_unusable(edge.source_port.node):
+                # The source port mirrors a graph this node's graph may not
+                # use, so its name is not shown.
+                value = None
+            elif edge:
                 source_node_name = edge.source_port.node.name
                 source_port_name = edge.source_port.display_name
                 value = f"{source_node_name}.{source_port_name}"

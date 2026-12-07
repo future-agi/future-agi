@@ -243,9 +243,16 @@ class NodeCrudViewSet(ModelViewSet):
             result = []
             for nc in incoming_connections:
                 # Get all output ports from source node
-                output_ports = Port.no_workspace_objects.filter(
-                    node=nc.source_node, direction=PortDirection.OUTPUT
-                ).order_by("display_name")
+                output_ports = (
+                    Port.no_workspace_objects.filter(
+                        node=nc.source_node, direction=PortDirection.OUTPUT
+                    )
+                    .select_related(
+                        "node__graph_version__graph",
+                        "node__ref_graph_version__graph",
+                    )
+                    .order_by("display_name")
+                )
 
                 result.append(
                     {

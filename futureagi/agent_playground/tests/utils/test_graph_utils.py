@@ -14,7 +14,10 @@ from agent_playground.models.node import Node
 from agent_playground.models.node_connection import NodeConnection
 from agent_playground.models.node_template import NodeTemplate
 from agent_playground.models.port import Port
-from agent_playground.utils.graph import get_exposed_ports_for_versions
+from agent_playground.utils.graph import (
+    get_exposed_ports_for_versions,
+    get_versions_with_allowed_links,
+)
 
 
 @pytest.fixture
@@ -247,3 +250,129 @@ class TestGetExposedPortsForVersions:
         result = get_exposed_ports_for_versions([version.id])
         # Version may not be in result or may have empty list
         assert result.get(version.id, []) == []
+
+
+def _store_link_node_with_port(version, ref_version, port_name):
+    """Store a subgraph node in ``version`` with one unconnected input port."""
+    link_node = Node(
+        graph_version=version,
+        ref_graph_version=ref_version,
+        type=NodeType.SUBGRAPH,
+        name=f"Link {port_name}",
+        config={},
+        position={},
+    )
+    link_node.save(skip_validation=True)
+    Port(
+        node=link_node,
+        key="custom",
+        display_name=port_name,
+        direction=PortDirection.INPUT,
+        data_schema={"type": "string"},
+    ).save(skip_validation=True)
+
+
+@pytest.mark.unit
+class TestExposedPortsReferenceScope:
+    """Ports of subgraph nodes follow the reference rule of their graph."""
+
+    def test_leaves_out_ports_of_other_org_link(
+        self, db, graph_version, other_org_active_graph_version
+    ):
+        _store_link_node_with_port(
+            graph_version, other_org_active_graph_version, "linked_only_input"
+        )
+
+        result = get_exposed_ports_for_versions([graph_version.id])
+
+        assert result.get(graph_version.id, []) == []
+
+    def test_leaves_out_ports_of_link_with_other_org_nested_link(
+        self,
+        db,
+        graph_version,
+        active_referenced_graph_version,
+        other_org_active_graph_version,
+    ):
+        _store_link_node_with_port(
+            active_referenced_graph_version,
+            other_org_active_graph_version,
+            "nested_only_input",
+        )
+        _store_link_node_with_port(
+            graph_version, active_referenced_graph_version, "linked_only_input"
+        )
+
+        result = get_exposed_ports_for_versions([graph_version.id])
+
+        assert result.get(graph_version.id, []) == []
+
+    def test_keeps_ports_of_allowed_link(
+        self, db, graph_version, active_referenced_graph_version
+    ):
+        _store_link_node_with_port(
+            graph_version, active_referenced_graph_version, "allowed_input"
+        )
+
+        result = get_exposed_ports_for_versions([graph_version.id])
+
+        names = [p["display_name"] for p in result[graph_version.id]]
+        assert names == ["allowed_input"]
+
+    def test_left_out_port_does_not_hide_same_named_port(
+        self, db, graph_version, other_org_active_graph_version, dynamic_template
+    ):
+        _store_link_node_with_port(
+            graph_version, other_org_active_graph_version, "question"
+        )
+        plain_node = Node.no_workspace_objects.create(
+            graph_version=graph_version,
+            node_template=dynamic_template,
+            type=NodeType.ATOMIC,
+            name="Plain",
+            config={},
+        )
+        plain_port = Port.no_workspace_objects.create(
+            node=plain_node,
+            key="custom",
+            display_name="question",
+            direction=PortDirection.INPUT,
+        )
+
+        result = get_exposed_ports_for_versions([graph_version.id])
+
+        assert [p["id"] for p in result[graph_version.id]] == [plain_port.id]
+
+
+@pytest.mark.unit
+class TestGetVersionsWithAllowedLinks:
+    """Tests for get_versions_with_allowed_links."""
+
+    def test_empty_version_ids(self):
+        assert get_versions_with_allowed_links([]) == set()
+
+    def test_keeps_versions_without_links_and_with_allowed_links(
+        self, db, graph_version, active_graph_version, active_referenced_graph_version
+    ):
+        _store_link_node_with_port(
+            active_graph_version, active_referenced_graph_version, "allowed_input"
+        )
+
+        result = get_versions_with_allowed_links(
+            [graph_version.id, active_graph_version.id]
+        )
+
+        assert result == {graph_version.id, active_graph_version.id}
+
+    def test_leaves_out_version_with_other_org_link(
+        self, db, graph_version, active_graph_version, other_org_active_graph_version
+    ):
+        _store_link_node_with_port(
+            active_graph_version, other_org_active_graph_version, "linked_only_input"
+        )
+
+        result = get_versions_with_allowed_links(
+            [graph_version.id, active_graph_version.id]
+        )
+
+        assert result == {graph_version.id}

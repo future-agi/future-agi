@@ -10,6 +10,7 @@ This ensures OTel context (trace/span info) is propagated to the sync thread.
 
 from uuid import UUID
 
+from django.core.exceptions import ObjectDoesNotExist
 from django.db import close_old_connections
 from django.utils import timezone
 from temporalio import activity
@@ -101,15 +102,13 @@ def _inject_inputs_sync(
     close_old_connections()
 
     try:
-        from agent_playground.models import GraphExecution, NodeExecution
-        from agent_playground.models.choices import (
-            GraphExecutionStatus,
-            NodeExecutionStatus,
-        )
+        from agent_playground.models import GraphExecution
         from agent_playground.services.engine import GraphTopology, inject_graph_inputs
 
         # A child run re-checks the link from its parent before any input is
-        # stored, so runs set up earlier follow the current rule as well.
+        # stored, so runs set up earlier follow the current rule as well. A
+        # run whose own row, parent node execution or parent execution no
+        # longer exists is refused the same way.
         graph_execution = (
             GraphExecution.no_workspace_objects.select_related(
                 "graph_version__graph",
@@ -118,24 +117,10 @@ def _inject_inputs_sync(
             .filter(id=UUID(graph_execution_id))
             .first()
         )
-        if graph_execution is not None and not _incoming_reference_allowed(
-            graph_execution
-        ):
-            now = timezone.now()
-            GraphExecution.no_workspace_objects.filter(id=graph_execution.id).update(
-                status=GraphExecutionStatus.FAILED,
-                completed_at=now,
-                error_message=MODULE_REFERENCE_UNAVAILABLE,
-            )
-            NodeExecution.no_workspace_objects.filter(
-                id=graph_execution.parent_node_execution_id
-            ).update(
-                status=NodeExecutionStatus.FAILED,
-                completed_at=now,
-                error_message=MODULE_REFERENCE_UNAVAILABLE,
-            )
+        if graph_execution is None or not _incoming_reference_allowed(graph_execution):
+            _fail_refused_run(graph_execution_id)
             activity.logger.warning(
-                f"Child run refused: graph_execution={graph_execution_id}"
+                f"Run refused before inputs: graph_execution={graph_execution_id}"
             )
             return {
                 "graph_execution_id": graph_execution_id,
@@ -720,16 +705,69 @@ def _incoming_reference_allowed(graph_execution) -> bool:
     Return whether a child run may start under its parent execution.
 
     Top-level runs have no parent and are always allowed. A child run is
-    allowed when the graph of the parent execution may reference the
+    allowed only when its parent node execution and parent execution both
+    still exist and the graph of the parent execution may reference the
     child's graph.
     """
     from agent_playground.utils.graph_validation import can_reference_graph
 
-    parent_node_execution = graph_execution.parent_node_execution
-    if parent_node_execution is None:
+    if graph_execution.parent_node_execution_id is None:
         return True
-    parent_graph = parent_node_execution.graph_execution.graph_version.graph
-    return can_reference_graph(parent_graph, graph_execution.graph_version.graph)
+    parent_node_execution = _existing_related(graph_execution, "parent_node_execution")
+    if parent_node_execution is None:
+        return False
+    parent_execution = _existing_related(parent_node_execution, "graph_execution")
+    if parent_execution is None:
+        return False
+    return can_reference_graph(
+        parent_execution.graph_version.graph,
+        graph_execution.graph_version.graph,
+    )
+
+
+def _existing_related(instance, field_name: str):
+    """Return a related row, or None when it is missing or soft-deleted."""
+    try:
+        related = getattr(instance, field_name)
+    except ObjectDoesNotExist:
+        return None
+    if related is None or getattr(related, "deleted", False):
+        return None
+    return related
+
+
+def _fail_refused_run(graph_execution_id: str) -> None:
+    """
+    Mark a run refused before its inputs are stored as FAILED.
+
+    The run and the module node execution that started it are both marked
+    with ``MODULE_REFERENCE_UNAVAILABLE``. Only rows that still exist are
+    updated; a missing or soft-deleted row is left as it is.
+    """
+    from agent_playground.models import GraphExecution, NodeExecution
+    from agent_playground.models.choices import (
+        GraphExecutionStatus,
+        NodeExecutionStatus,
+    )
+
+    run_id = UUID(graph_execution_id)
+    parent_node_execution_id = (
+        GraphExecution.all_objects.filter(id=run_id)
+        .values_list("parent_node_execution_id", flat=True)
+        .first()
+    )
+    now = timezone.now()
+    GraphExecution.no_workspace_objects.filter(id=run_id).update(
+        status=GraphExecutionStatus.FAILED,
+        completed_at=now,
+        error_message=MODULE_REFERENCE_UNAVAILABLE,
+    )
+    if parent_node_execution_id is not None:
+        NodeExecution.no_workspace_objects.filter(id=parent_node_execution_id).update(
+            status=NodeExecutionStatus.FAILED,
+            completed_at=now,
+            error_message=MODULE_REFERENCE_UNAVAILABLE,
+        )
 
 
 def _fail_node_execution(graph_execution_id: str, node_id: str, error: str) -> None:

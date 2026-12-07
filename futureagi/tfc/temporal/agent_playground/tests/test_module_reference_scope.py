@@ -239,6 +239,83 @@ class TestChildEntryReferenceScope:
         assert node_execution.completed_at is not None
         assert node_execution.error_message == NOT_FOUND
 
+    @pytest.mark.parametrize(
+        "missing",
+        ["child_execution", "parent_node_execution", "parent_execution"],
+    )
+    def test_child_with_missing_row_fails_without_inputs(self, module_run, missing):
+        """A child run whose own or parent row is gone stores no input."""
+        setup = _setup(module_run)
+        assert setup["status"] == "SUCCESS"
+        child_version = module_run["child_version"]
+        child_execution_id = setup["child_graph_execution_id"]
+        node_execution_id = _module_node_execution(module_run).id
+        child_analysis = activities._analyze_graph_sync(str(child_version.id))
+        assert child_analysis["status"] == "SUCCESS"
+
+        # Soft-delete one row; a hard delete would cascade to the child run.
+        rows = {
+            "child_execution": GraphExecution.all_objects.filter(id=child_execution_id),
+            "parent_node_execution": NodeExecution.all_objects.filter(
+                id=node_execution_id
+            ),
+            "parent_execution": GraphExecution.all_objects.filter(
+                id=module_run["parent_execution"].id
+            ),
+        }
+        assert rows[missing].update(deleted=True) == 1
+
+        result = activities._inject_inputs_sync(
+            child_execution_id,
+            str(child_version.id),
+            setup["input_payload"],
+            child_analysis["topology_data"],
+        )
+
+        assert result["status"] == "FAILED"
+        assert result["error"] == NOT_FOUND
+        assert result["injected_count"] == 0
+        assert not ExecutionData.all_objects.filter(
+            node_execution__graph_execution_id=child_execution_id
+        ).exists()
+
+        child_execution = GraphExecution.all_objects.get(id=child_execution_id)
+        assert child_execution.started_at is None
+        if missing == "child_execution":
+            assert child_execution.status == GraphExecutionStatus.PENDING
+            assert child_execution.error_message is None
+        else:
+            assert child_execution.status == GraphExecutionStatus.FAILED
+            assert child_execution.completed_at is not None
+            assert child_execution.error_message == NOT_FOUND
+
+        node_execution = NodeExecution.all_objects.get(id=node_execution_id)
+        if missing == "parent_node_execution":
+            assert node_execution.status == NodeExecutionStatus.RUNNING
+        else:
+            assert node_execution.status == NodeExecutionStatus.FAILED
+            assert node_execution.completed_at is not None
+            assert node_execution.error_message == NOT_FOUND
+
+    def test_unknown_run_stores_no_input(self, module_run):
+        """A run id with no execution row is refused before any input."""
+        unknown_id = str(uuid.uuid4())
+
+        result = activities._inject_inputs_sync(
+            unknown_id,
+            str(module_run["parent_version"].id),
+            {"input1": "hello"},
+            module_run["topology_data"],
+        )
+
+        assert result["status"] == "FAILED"
+        assert result["error"] == NOT_FOUND
+        assert result["injected_count"] == 0
+        assert not GraphExecution.all_objects.filter(id=unknown_id).exists()
+        assert not ExecutionData.all_objects.filter(
+            node_execution__graph_execution_id=unknown_id
+        ).exists()
+
     def test_child_with_allowed_reference_starts(self, module_run):
         setup = _setup(module_run)
         child_version = module_run["child_version"]

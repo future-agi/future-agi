@@ -2147,7 +2147,7 @@ class TestCreateInputAndOutputPortsFromPrompt:
 
 @pytest.mark.unit
 class TestValidateSubgraphFePorts:
-    def test_valid_ref_port_ids_pass(self, db, active_referenced_graph_version):
+    def test_valid_ref_port_ids_pass(self, db, graph, active_referenced_graph_version):
         exposed_port_id = uuid.uuid4()
         exposed = [
             {
@@ -2164,9 +2164,13 @@ class TestValidateSubgraphFePorts:
                 {"id": uuid.uuid4(), "ref_port_id": exposed_port_id},
             ]
             # Should not raise
-            _validate_subgraph_fe_ports(ports_data, active_referenced_graph_version)
+            _validate_subgraph_fe_ports(
+                ports_data, active_referenced_graph_version, graph
+            )
 
-    def test_invalid_ref_port_id_raises(self, db, active_referenced_graph_version):
+    def test_invalid_ref_port_id_raises(
+        self, db, graph, active_referenced_graph_version
+    ):
         exposed = [
             {
                 "id": uuid.uuid4(),
@@ -2182,9 +2186,11 @@ class TestValidateSubgraphFePorts:
                 {"id": uuid.uuid4(), "ref_port_id": uuid.uuid4()},  # non-matching
             ]
             with pytest.raises(ValidationError):
-                _validate_subgraph_fe_ports(ports_data, active_referenced_graph_version)
+                _validate_subgraph_fe_ports(
+                    ports_data, active_referenced_graph_version, graph
+                )
 
-    def test_no_ref_port_id_passes(self, db, active_referenced_graph_version):
+    def test_no_ref_port_id_passes(self, db, graph, active_referenced_graph_version):
         exposed = [
             {
                 "id": uuid.uuid4(),
@@ -2198,7 +2204,9 @@ class TestValidateSubgraphFePorts:
         ):
             ports_data = [{"id": uuid.uuid4()}]  # no ref_port_id
             # Should not raise
-            _validate_subgraph_fe_ports(ports_data, active_referenced_graph_version)
+            _validate_subgraph_fe_ports(
+                ports_data, active_referenced_graph_version, graph
+            )
 
 
 # ── create_node: LLM node with FE output ports ────────────────────────
@@ -3356,6 +3364,115 @@ class TestCreateSubgraphInputOutputPorts:
             _create_subgraph_output_ports(node, active_referenced_graph_version)
 
         assert Port.no_workspace_objects.filter(node=node).count() == 0
+
+
+def _store_link_node(graph_version, ref_version, name="Stored Link"):
+    """Store a subgraph node without the write-path checks."""
+    link_node = Node(
+        graph_version=graph_version,
+        ref_graph_version=ref_version,
+        type=NodeType.SUBGRAPH,
+        name=name,
+        config={},
+        position={},
+    )
+    link_node.save(skip_validation=True)
+    return link_node
+
+
+@pytest.mark.unit
+class TestSubgraphPortCopyScope:
+    """Ports are only copied from versions the owning graph may use."""
+
+    def test_copies_no_ports_from_other_org_version(
+        self, db, graph_version, other_org_active_graph_version
+    ):
+        _make_ref_port(other_org_active_graph_version, PortDirection.INPUT, "other_in")
+        _make_ref_port(
+            other_org_active_graph_version, PortDirection.OUTPUT, "other_out"
+        )
+        node = _store_link_node(graph_version, other_org_active_graph_version)
+
+        _create_subgraph_input_ports(node, other_org_active_graph_version)
+        _create_subgraph_output_ports(node, other_org_active_graph_version)
+
+        assert not Port.no_workspace_objects.filter(node=node).exists()
+
+    def test_fe_ref_port_from_other_org_version_is_rejected(
+        self, db, graph, other_org_active_graph_version
+    ):
+        other_port = _make_ref_port(
+            other_org_active_graph_version, PortDirection.OUTPUT, "other_out"
+        )
+        ports_data = [{"id": uuid.uuid4(), "ref_port_id": other_port.id}]
+
+        with pytest.raises(ValidationError):
+            _validate_subgraph_fe_ports(
+                ports_data, other_org_active_graph_version, graph
+            )
+
+    def test_create_node_copies_no_ports_from_version_with_other_org_link(
+        self,
+        db,
+        graph_version,
+        active_referenced_graph_version,
+        other_org_active_graph_version,
+        user,
+        organization,
+        workspace,
+    ):
+        """The referenced version itself links to another organization."""
+        _make_ref_port(active_referenced_graph_version, PortDirection.INPUT, "plain_in")
+        nested_link = _store_link_node(
+            active_referenced_graph_version, other_org_active_graph_version
+        )
+        Port(
+            node=nested_link,
+            key="custom",
+            display_name="linked_only_in",
+            direction=PortDirection.INPUT,
+            data_schema={"type": "string"},
+        ).save(skip_validation=True)
+
+        data = {
+            "id": uuid.uuid4(),
+            "type": NodeType.SUBGRAPH,
+            "name": "Sub",
+            "ref_graph_version_id": active_referenced_graph_version.id,
+        }
+        node, _ = create_node(graph_version, data, user, organization, workspace)
+
+        assert not Port.no_workspace_objects.filter(node=node).exists()
+
+    def test_create_node_copies_ports_from_allowed_version(
+        self,
+        db,
+        graph_version,
+        active_referenced_graph_version,
+        user,
+        organization,
+        workspace,
+    ):
+        plain_in = _make_ref_port(
+            active_referenced_graph_version, PortDirection.INPUT, "plain_in"
+        )
+        plain_out = _make_ref_port(
+            active_referenced_graph_version, PortDirection.OUTPUT, "plain_out"
+        )
+
+        data = {
+            "id": uuid.uuid4(),
+            "type": NodeType.SUBGRAPH,
+            "name": "Sub",
+            "ref_graph_version_id": active_referenced_graph_version.id,
+        }
+        node, _ = create_node(graph_version, data, user, organization, workspace)
+
+        copied = {
+            p.display_name: p.ref_port_id
+            for p in Port.no_workspace_objects.filter(node=node)
+        }
+        assert copied == {"plain_in": plain_in.id, "plain_out": plain_out.id}
 
 
 # ── update_node: prompt_template when no PTN exists ────────────────────

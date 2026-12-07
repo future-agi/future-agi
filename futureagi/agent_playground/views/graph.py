@@ -45,6 +45,7 @@ from agent_playground.utils.graph import (
     annotate_graph_list_fields,
     get_exposed_ports_for_versions,
     get_global_variable_names_for_versions,
+    get_versions_with_allowed_links,
 )
 from agent_playground.utils.graph_validation import (
     can_reference_graph,
@@ -663,6 +664,8 @@ class GraphViewSet(ModelViewSet):
         - Excludes the current graph
         - Excludes graphs with only draft versions
         - Excludes graphs that would create a reference cycle
+        - Excludes versions holding a nested link the current graph may not
+          use, and graphs left with no listed version
         """
         try:
             current_graph = self.get_object()
@@ -723,13 +726,21 @@ class GraphViewSet(ModelViewSet):
             for candidate in valid_candidates:
                 all_version_ids.extend([v.id for v in candidate.non_draft_versions])
 
-            # Batch-fetch exposed ports for all versions
-            exposed_ports_map = get_exposed_ports_for_versions(all_version_ids)
+            # Only list versions whose nested links the current graph may
+            # also use, so every listed version passes activation.
+            usable_version_ids = get_versions_with_allowed_links(all_version_ids)
 
-            # Build response with all versions
+            # Batch-fetch exposed ports for the listed versions
+            exposed_ports_map = get_exposed_ports_for_versions(
+                [vid for vid in all_version_ids if vid in usable_version_ids]
+            )
+
+            # Build response with all listed versions
             for candidate in valid_candidates:
                 versions_data = []
                 for version in candidate.non_draft_versions:
+                    if version.id not in usable_version_ids:
+                        continue
                     versions_data.append(
                         {
                             "id": version.id,
@@ -738,6 +749,10 @@ class GraphViewSet(ModelViewSet):
                             "exposed_ports": exposed_ports_map.get(version.id, []),
                         }
                     )
+
+                # Skip graphs left with no version the current graph may use
+                if not versions_data:
+                    continue
 
                 result.append(
                     {
