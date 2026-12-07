@@ -47,7 +47,7 @@ def test_skills_registry_count_and_default_group():
     registry = GeneratedToolRegistry.from_manifest()
     # dev's 136 generated tools, the 13 Skills tools, and the agent,
     # environment, design review, run and epoch tools.
-    assert registry.count() == 243
+    assert registry.count() == 245
     assert {tool.name for tool in registry.list_by_groups(["skills"])} == SKILLS
     assert len(SKILL_READS) == 10 and len(SKILL_WRITES) == 3
     assert "skills" in TOOL_GROUPS and "skills" in DEFAULT_TOOL_GROUPS

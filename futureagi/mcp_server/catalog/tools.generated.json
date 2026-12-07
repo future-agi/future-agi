@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "source_contract": "swagger.json",
-  "tool_names_sha256": "810e3afd02a5f7c8fa5a45f7a43924cab8bd8e81a2244a39da4920555b975263",
-  "tool_count": 243,
+  "tool_names_sha256": "78c0a579fd4a719e9da1faf5a8ddeaec365d6686e82489a71680d1d6982f754c",
+  "tool_count": 245,
   "tools": [
     {
       "name": "whoami",
@@ -18343,6 +18343,133 @@
       },
       "source": {
         "operationId": "simulate_api_harness-environments_runs_evaluations_run_evaluations"
+      }
+    },
+    {
+      "name": "create_rl_run",
+      "description": "Start a train-split RL run whose agent calls the trainer's model; the split is not a field. Runs episodes in sandboxes and may incur usage charges.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_name": {
+            "title": "Env name",
+            "type": "string"
+          },
+          "task_specs": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "trials": {
+            "title": "Trials",
+            "type": "integer",
+            "default": 1
+          },
+          "policy": {
+            "$ref": "#/definitions/RlPolicy"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "policy"
+        ],
+        "definitions": {
+          "RlPolicy": {
+            "required": [
+              "base_url",
+              "api_key"
+            ],
+            "type": "object",
+            "properties": {
+              "base_url": {
+                "title": "Base url",
+                "type": "string",
+                "minLength": 1
+              },
+              "api_key": {
+                "title": "Api key",
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/api/rl/v1/runs/",
+        "parameters": {
+          "path": [],
+          "query": [],
+          "body": [
+            "env_name",
+            "task_specs",
+            "trials",
+            "policy"
+          ]
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_rl_v1_runs_create"
+      }
+    },
+    {
+      "name": "list_rl_run_episodes",
+      "description": "Return an RL run's episodes and state.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "run_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/api/rl/v1/runs/{run_id}/episodes/",
+        "parameters": {
+          "path": [
+            "run_id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_rl_v1_runs_episodes_list"
       }
     },
     {

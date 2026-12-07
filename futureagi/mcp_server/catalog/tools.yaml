@@ -1,5 +1,5 @@
 version: 1
-expected_tool_count: 243
+expected_tool_count: 245
 
 # Pagination is an MCP-only page-size ceiling, so an oversized page is rejected
 # before the REST view queries and serializes it. The generator keeps a stricter
@@ -1026,6 +1026,18 @@ tools:
     operation: {method: POST, path: "/simulate/api/harness-environments/{id}/runs/{execution_id}/evaluations/run/"}
     access: write
     open_world: true
+  # rl runs: train-split RL runs calling the trainer's model
+  - name: create_rl_run
+    group: simulation
+    description: Start a train-split RL run whose agent calls the trainer's model; the split is not a field. Runs episodes in sandboxes and may incur usage charges.
+    operation: {method: POST, path: "/simulate/api/rl/v1/runs/"}
+    access: write
+    open_world: true
+  - name: list_rl_run_episodes
+    group: simulation
+    description: Return an RL run's episodes and state.
+    operation: {method: GET, path: "/simulate/api/rl/v1/runs/{run_id}/episodes/"}
+    access: read
   # epoch: Debug failures, evidence imports and Epoch, the loop from a failing run
   # to a shipped change. `entitlement` hides a tool from organizations whose plan
   # lacks the feature its REST view checks.

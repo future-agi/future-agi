@@ -27,12 +27,15 @@ def _route_shapes(resolver: Any, prefix: str = "") -> Iterator[str]:
     from django.utils.regex_helper import normalize
 
     for entry in resolver.url_patterns:
-        for template, _ in normalize(entry.pattern.regex.pattern):
+        pattern = entry.pattern.regex.pattern
+        for template, _ in normalize(pattern):
             route = prefix + re.sub(r"%\(\w+\)s", "{}", template)
             if isinstance(entry, URLResolver):
                 yield from _route_shapes(entry, route)
             else:
                 yield route
+                if pattern.endswith("/?$") and not route.endswith("/"):
+                    yield route + "/"
 
 
 @lru_cache(maxsize=8)
