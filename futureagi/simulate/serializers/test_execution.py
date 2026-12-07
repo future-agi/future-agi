@@ -1395,12 +1395,7 @@ class RunTestKPIsResponseSerializer(serializers.Serializer):
     # same name.
     completed_calls = serializers.IntegerField(
         read_only=True,
-        help_text=(
-            "Calls with status completed, counted like every other KPI here: "
-            "soft-deleted calls included. The run-level add's 202 counts live "
-            "calls only, so the two can differ for a run with a deleted call "
-            "(TH-8057)."
-        ),
+        help_text="Number of non-deleted calls with status completed.",
     )
     scenario_count = serializers.IntegerField(
         read_only=True,

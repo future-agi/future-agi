@@ -107577,8 +107577,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         completed_calls: {
           title: "Completed calls",
-          description:
-            "Calls with status completed, counted like every other KPI here: soft-deleted calls included. The run-level add's 202 counts live calls only, so the two can differ for a run with a deleted call (TH-8057).",
+          description: "Number of non-deleted calls with status completed.",
           type: "integer",
           readOnly: true,
         },
