@@ -10,6 +10,7 @@ import TechnicalDetails from 'src/sections/skills/components/TechnicalDetails';
 import { AuthorizedProjectPicker } from 'src/sections/skills/governance/AdoptionPanel';
 import AgentPanel, { agentPanelInput } from './AgentPanel';
 import FailedLoadsLine, { ContentsWarningLine } from './FailedLoadsLine';
+import FilesReadTable from './FilesReadTable';
 import LoadedByTable from './LoadedByTable';
 import ProductionMoveCard, { formatMetric } from './ProductionMoveCard';
 import RuntimeDiagnosis, { RuntimeNotes } from './RuntimeDiagnosis';
@@ -87,6 +88,9 @@ export default function RuntimeTab({ skill, versions = [], productionVersion, vi
   const incomplete = rows.filter((row) => !row.agent).reduce((max, row) => Math.max(max, row.incomplete || 0), 0);
   const loading = query.isPending && query.fetchStatus !== 'idle';
   const noProject = !query.isError && !projectIds.length && data?.diagnosis?.state === 'no_tracing_project';
+  // Files read are shown for the viewed version, else the production version.
+  const filesVersion = viewingVersion ?? productionVersion;
+  const filesVersionId = versions.find((version) => version.number === filesVersion)?.id;
 
   return (
     <Stack spacing={2.5} aria-label={RUNTIME_TAB} data-tab="runtime">
@@ -127,6 +131,15 @@ export default function RuntimeTab({ skill, versions = [], productionVersion, vi
                 viewingVersion={viewingVersion}
                 onOpenAgent={(row) => setAgent(agentPanelInput(row.agent))}
               />
+              {filesVersionId && (
+                <FilesReadTable
+                  skillId={skill.id}
+                  versionId={String(filesVersionId)}
+                  version={filesVersion}
+                  window={windowValue}
+                  projectIds={projectIds}
+                />
+              )}
             </>
           )}
 

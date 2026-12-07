@@ -79,7 +79,12 @@ import {
   getQueryReadMessage,
 } from "src/utils/queryReadState";
 import { useExactTraceAttributeProperties } from "./useExactTraceAttributeProperties";
-import { OBSERVE_SKILL_COPY, SKILL_COL_TYPE } from "./skillFilters";
+import {
+  OBSERVE_SKILL_COPY,
+  SKILL_COL_TYPE,
+  isSkillFileValue,
+  isUuid,
+} from "./skillFilters";
 import { useSkillTracesEnabled } from "src/sections/skills/runtime/skillTracesFlag";
 import { useRuntimeFilterValues } from "src/api/skills/runtime";
 import {
@@ -332,6 +337,12 @@ export const getSkillFilterFields = (tab) => {
       ]),
     }),
     skillField("skill.digest", { operators: ["in"] }),
+    // Files read are listed for one skill: choose the Skill first.
+    skillField("skill.file", {
+      operators: ["in"],
+      runtimeValues: "skill.file",
+      allowCustomValue: false,
+    }),
     ...(tab === "spans"
       ? [
           skillField("skill.in_scope", {
@@ -372,6 +383,18 @@ export const skillValueOptions = (data, field) => {
           label: entry.skillName ? `${entry.skillName} ${label}` : label,
         };
       }
+      if (field === "skill.file") {
+        // The value names a version and an ordinal; the path is the label.
+        if (!isSkillFileValue(entry.value)) return null;
+        return {
+          value: entry.value,
+          label: OBSERVE_SKILL_COPY.fileOption(
+            entry.skillName,
+            entry.version,
+            entry.label ?? entry.value,
+          ),
+        };
+      }
       const value = entry.value ?? null;
       if (value === null || value === undefined) return null;
       return { value, label: entry.label ?? String(value) };
@@ -384,11 +407,21 @@ export const skillValueOptions = (data, field) => {
  * open, and reports picker options to `onChange`. Mounted only for `SKILL`
  * fields, so no other picker depends on the Skills API.
  */
-function SkillValueOptionsProbe({ projectId, field, search, onChange }) {
+function SkillValueOptionsProbe({
+  projectId,
+  field,
+  search,
+  skillId,
+  onChange,
+}) {
+  // Files read are listed for one skill only; without one, list nothing.
+  const fileField = field === "skill.file";
   const query = useRuntimeFilterValues({
     projectId,
     field,
     q: search || undefined,
+    ...(fileField ? { skillId: skillId || undefined } : {}),
+    enabled: !fileField || Boolean(skillId),
   });
   const failed = query.isError;
   const pending = query.isPending && query.fetchStatus !== "idle";
@@ -407,7 +440,23 @@ SkillValueOptionsProbe.propTypes = {
   projectId: PropTypes.string,
   field: PropTypes.string.isRequired,
   search: PropTypes.string,
+  skillId: PropTypes.string,
   onChange: PropTypes.func.isRequired,
+};
+
+/**
+ * The one skill the panel's Skill rows select, or null. The File read picker
+ * lists the published files of that skill only.
+ */
+export const selectedSkillId = (rows = []) => {
+  const ids = new Set();
+  (rows || []).forEach((row) => {
+    const positive = ["in", "equals"].includes(row?.operator);
+    if (row?.field !== "skill.id" || !positive) return;
+    const values = Array.isArray(row.value) ? row.value : [row.value];
+    values.filter(isUuid).forEach((value) => ids.add(value));
+  });
+  return ids.size === 1 ? [...ids][0] : null;
 };
 
 // Map a static trace field to a picker property. In spans view the root
@@ -3264,6 +3313,7 @@ function ValuePicker({
   source = "traces",
   property,
   singleSelect = false,
+  skillId = null,
 }) {
   const [anchorEl, setAnchorEl] = useState(null);
   const [search, setSearch] = useState("");
@@ -3565,6 +3615,7 @@ function ValuePicker({
           projectId={projectId}
           field={runtimeValuesField}
           search={backendValueSearch}
+          skillId={skillId || undefined}
           onChange={setSkillValues}
         />
       )}
@@ -3838,9 +3889,11 @@ function ValuePicker({
                   color: "text.disabled",
                 }}
               >
-                {hasMoreDashboardValues
-                  ? "No values found yet. Continue searching or enter an exact value."
-                  : FREE_TEXT_NO_OPTIONS_TEXT}
+                {runtimeValuesField === "skill.file" && !skillId
+                  ? OBSERVE_SKILL_COPY.chooseSkillForFiles
+                  : hasMoreDashboardValues
+                    ? "No values found yet. Continue searching or enter an exact value."
+                    : FREE_TEXT_NO_OPTIONS_TEXT}
               </Typography>
             )}
           {/* Custom-value row is rendered below in the showCustomValueRow
@@ -4066,6 +4119,7 @@ function FilterRow({
   catalogQueryProvenance,
   attributeSource,
   propertyFilter,
+  skillScopeId = null,
 }) {
   const [pickerAnchor, setPickerAnchor] = useState(null);
   const selectedProp = findTraceFilterProperty(properties, filter);
@@ -4538,6 +4592,7 @@ function FilterRow({
           (SINGLE_VALUE_OPS.has(safeOperator) && !isArray) ||
           Boolean(selectedProp?.singleValue)
         }
+        {...(filter.field === "skill.file" ? { skillId: skillScopeId } : {})}
         onChange={(newVal, newValueTypes = []) =>
           updateRow(
             { value: newVal, valueTypes: newValueTypes },
@@ -5757,6 +5812,7 @@ const TraceFilterPanel = ({
                   index={idx}
                   properties={properties}
                   projectId={observeId}
+                  skillScopeId={selectedSkillId(rows)}
                   allowWorkspaceScope={allowWorkspaceScope}
                   onChange={handleChange}
                   onRemove={handleRemove}

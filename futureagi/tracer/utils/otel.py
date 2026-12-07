@@ -21,6 +21,7 @@ from tracer.utils.normalization import (
     requires_immutable_admission,
 )
 from tracer.utils.normalization.details import store_details
+from tracer.utils.skill_files_read import sanitize_skill_files_read
 
 logger = structlog.get_logger(__name__)
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
@@ -832,6 +833,8 @@ def convert_otel_span_to_observation_span(
         attributes = process_attributes(
             otel_span.get("attributes", {}), org_id=organization_id
         )
+        # Per-file skill read evidence keeps only ordinals, hashes and counts.
+        attributes = sanitize_skill_files_read(attributes)
 
         # Detect semantic convention source
         semconv_source = detect_semconv(attributes)
@@ -961,6 +964,8 @@ def convert_otel_span_to_observation_span(
 
         # Parse attributes once for both fields (backward compatibility)
         parsed_attributes = decoder.parse_nested_json(attributes)
+        # JSON decoding can change a value's type; check the stored form again.
+        parsed_attributes = sanitize_skill_files_read(parsed_attributes)
 
         observation_span = {
             "id": span_id,
@@ -1507,6 +1512,8 @@ def _convert_single_span(otel_span, projects, project_versions, organization_id)
     attributes = process_attributes(
         otel_span.get("attributes", {}), org_id=organization_id
     )
+    # Per-file skill read evidence keeps only ordinals, hashes and counts.
+    attributes = sanitize_skill_files_read(attributes)
 
     # Detect semantic convention source
     semconv_source = detect_semconv(attributes)
@@ -1625,6 +1632,8 @@ def _convert_single_span(otel_span, projects, project_versions, organization_id)
 
     # Parse attributes once for both fields (backward compatibility)
     parsed_attributes = DECODER.parse_nested_json(attributes)
+    # JSON decoding can change a value's type; check the stored form again.
+    parsed_attributes = sanitize_skill_files_read(parsed_attributes)
 
     observation_span_dict = {
         "id": otel_span.get("span_id"),

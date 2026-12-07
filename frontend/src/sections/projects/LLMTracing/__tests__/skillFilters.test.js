@@ -9,6 +9,7 @@ import {
   hasGroupedSkillItems,
   hasSkillFilter,
   hydrateFiltersWithSkills,
+  isSkillFileValue,
   isSkillFilterItem,
   nextSkillGroup,
   normalizeSkillItem,
@@ -94,8 +95,49 @@ describe("normalizeSkillItem", () => {
     expect(SKILL_COLUMN_IDS).toEqual(expect.arrayContaining([
       "skill.id", "skill.version_id", "skill.name", "skill.version", "skill.requested_label", "skill.digest",
       "skill.evidence", "skill.agent", "skill.service", "skill.context_id", "skill.context_version_id",
-      "skill.binding_id", "skill.in_scope", "skill.load_result", "skill.root_status",
+      "skill.binding_id", "skill.in_scope", "skill.load_result", "skill.root_status", "skill.file",
     ]));
+  });
+
+  it("accepts a file read only as a version id and an ordinal, as the server does", () => {
+    expect(normalizeSkillItem(item("skill.file", "in", [`${V3}:0`, `${V4}:12`])).filter_config).toMatchObject({
+      filter_op: "in",
+      filter_value: [`${V3}:0`, `${V4}:12`],
+    });
+    [
+      "references/api.md",
+      "/Users/alice/acme/SKILL.md",
+      `${V3}:references/api.md`,
+      `${V3}:-1`,
+      `${V3}:01`,
+      `${V3}:1000000`,
+      `${V3.toUpperCase()}:0`,
+      V3,
+    ].forEach((value) => {
+      expect(normalizeSkillItem(item("skill.file", "in", [value])), value).toBeNull();
+      expect(isSkillFileValue(value), value).toBe(false);
+    });
+    expect(normalizeSkillItem(item("skill.file", "not_in", [`${V3}:0`]))).toBeNull();
+  });
+
+  it("keeps a file read out of a failed group", () => {
+    expect(validateSkillGroups([
+      item("skill.id", "equals", SKILL),
+      item("skill.file", "in", [`${V3}:0`]),
+      item("skill.load_result", "equals", "failed"),
+    ]).reason).toBe("failed_group_column");
+  });
+
+  it("names a file read chip without a path it does not have", () => {
+    const { text } = skillGroupChipText([item("skill.id", "equals", SKILL), item("skill.file", "in", [`${V3}:2`])], {
+      "skill.id": { [SKILL]: "refund-policy" },
+    });
+    expect(text).toBe("refund-policy · File read: file 3 of version 33333333…");
+    const labelled = skillGroupChipText([
+      item("skill.id", "equals", SKILL),
+      item("skill.file", "in", [`${V3}:2`], { _meta: { valueLabel: "references/api.md" } }),
+    ], { "skill.id": { [SKILL]: "refund-policy" } });
+    expect(labelled.text).toBe("refund-policy · File read: references/api.md");
   });
 });
 

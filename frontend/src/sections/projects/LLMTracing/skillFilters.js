@@ -50,6 +50,7 @@ export const OBSERVE_SKILL_COPY = Object.freeze({
     "skill.context_id": "Context",
     "skill.context_version_id": "Context version",
     "skill.binding_id": "Connected app",
+    "skill.file": "File read",
     "skill.evidence": "Evidence",
     "skill.load_result": "Load result",
     "skill.digest": "Contents",
@@ -77,6 +78,12 @@ export const OBSERVE_SKILL_COPY = Object.freeze({
     productionVersion == null
       ? name
       : `${name} · ${labelNow("production")}: ${versionName(productionVersion)}`,
+  // A published file of one version: "refund-policy v3 · references/api.md".
+  fileOption: (name, version, path) =>
+    `${name || "Skill"} ${versionName(Number.isInteger(version) ? version : null)} · ${path}`,
+  chooseSkillForFiles: "Choose a skill to list the files it read.",
+  // A chip with no picker label: the published file's position in its version.
+  fileValue: (version, ordinal) => `file ${ordinal + 1} of version ${version}`,
   moreChips: (count) => `+${count}`,
   skillsUnavailable: "Skills unavailable",
   loadingSkills: "Loading skills",
@@ -159,6 +166,7 @@ export const OBSERVE_SKILL_COPY = Object.freeze({
     skill: "Skill",
     skillVersion: "Skill version",
     skillAgent: "Skill agent",
+    skillFile: "Skill file read",
     versionAttributeWarning:
       "fi.skill.version_id is recorded on skill.load spans only, so this breakdown counts those spans, not whole requests. Use the Skill version breakdown to measure requests.",
   }),
@@ -187,6 +195,8 @@ export const SKILL_COLUMNS = Object.freeze({
   "skill.context_id": { type: TEXT, ops: ["equals", "in"], failedGroup: true },
   "skill.context_version_id": { type: TEXT, ops: ["equals", "in"], failedGroup: true },
   "skill.binding_id": { type: TEXT, ops: ["equals", "in"], failedGroup: false },
+  // "<version id>:<ordinal>" of a published file; never a path.
+  "skill.file": { type: TEXT, ops: ["equals", "in"], failedGroup: false },
   "skill.in_scope": { type: TEXT, ops: ["equals", "in"], failedGroup: false, spanOnly: true },
   "skill.load_result": { type: TEXT, ops: ["equals"], failedGroup: true },
   "skill.root_status": { type: TEXT, ops: ["equals"], failedGroup: true },
@@ -227,6 +237,10 @@ const CONFIG_KEYS = new Set(["col_type", "filter_type", "filter_op", "filter_val
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isUuid = (value) => typeof value === "string" && UUID_RE.test(value);
+// The server's skill.file value: a lowercase version id and an ordinal.
+const SKILL_FILE_VALUE_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:(0|[1-9][0-9]{0,5})$/;
+export const isSkillFileValue = (value) => typeof value === "string" && SKILL_FILE_VALUE_RE.test(value);
 
 const configOf = (item) => item?.filter_config || item?.filterConfig || {};
 const colTypeOf = (item) => configOf(item).col_type || configOf(item).colType || "";
@@ -275,6 +289,7 @@ export function skillItemError(item) {
   }
   const allowed = ENUM_VALUES[columnId];
   if (allowed && values.some((member) => !allowed.includes(member))) return "bad_choice";
+  if (columnId === "skill.file" && !values.every(isSkillFileValue)) return "bad_choice";
   return null;
 }
 
@@ -581,6 +596,10 @@ const valueText = (item, labels = {}) => {
       if (item.column_id === "skill.evidence") return ownName(EVIDENCE, key, key);
       if (item.column_id === "skill.version") return versionName(entry);
       if (item.column_id === "skill.requested_label") return key;
+      if (item.column_id === "skill.file" && isSkillFileValue(key)) {
+        const [versionId, ordinal] = key.split(":");
+        return OBSERVE_SKILL_COPY.fileValue(OBSERVE_SKILL_COPY.shortId(versionId), Number(ordinal));
+      }
       return isUuid(key) ? OBSERVE_SKILL_COPY.shortId(key) : key;
     })
     .join(", ");

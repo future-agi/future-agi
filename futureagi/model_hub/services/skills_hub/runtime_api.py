@@ -24,6 +24,10 @@ from model_hub.models.skills_hub_v12 import (
 )
 from model_hub.selectors.skills_hub_v12 import get_resource, resources_for_scope
 from model_hub.services.skills_hub.errors import SkillsHubError
+from model_hub.services.skills_hub.runtime_files import (
+    map_load_files,
+    version_file_index,
+)
 from model_hub.services.skills_hub.runtime_reads import (
     CATALOG_LIMIT,
     cursor_after,
@@ -57,6 +61,8 @@ from tracer.services.clickhouse.v2.query_builders.skill_runtime import (
 from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
 
 FACT_LIMIT = 20000
+# Per-file read entries one group_by=file read may map (loads x entries).
+FILE_ENTRY_LIMIT = 262_144
 
 
 def cohort_filter(project_id, trace_ids, *, latency_window=None):
@@ -256,8 +262,12 @@ class RuntimeFacts:
             "agent": agent,
         }
         if not self.query.get("_context_comparison"):
+            # Per-file evidence is read only for the file breakdown.
+            files_read = self.query.get("group_by") == "file"
             self.loads = read_runtime_statement(
-                self.session, builder.build_usage_loads(**options), max_rows=FACT_LIMIT
+                self.session,
+                builder.build_usage_loads(**options, files_read=files_read),
+                max_rows=FACT_LIMIT,
             )
             self.failed = read_runtime_statement(
                 self.session,
@@ -899,6 +909,42 @@ class RuntimeFacts:
         }
 
 
+def file_groups(facts, groups):
+    """Group loads by each published file read, keyed (version id, ordinal).
+
+    Names are mapped from the stored versions only. A load counts once per
+    file it read. The summary carries counts, never an emitter value.
+    """
+    entries = sum(len(load.get("files_read_ordinals") or ()) for load in facts.loads)
+    if entries > FILE_ENTRY_LIMIT:
+        raise SkillsHubError(
+            "runtime_read_too_large",
+            "Choose a version to narrow this read.",
+            status=503,
+        )
+    loaded = {str(load["skill_version_id"]) for load in facts.loads}
+    index = version_file_index(
+        facts.versions[key] for key in sorted(loaded & facts.versions.keys())
+    )
+    summary = {
+        "loads_with_evidence": 0,
+        "unmanaged_reads": 0,
+        "dropped_reads": 0,
+        "unmatched_entries": 0,
+        "malformed_loads": 0,
+    }
+    for load in facts.loads:
+        evidence = map_load_files(load, index)
+        for ordinal in evidence.ordinals:
+            groups[(str(load["skill_version_id"]), ordinal)].append(load)
+        summary["loads_with_evidence"] += int(evidence.has_evidence)
+        summary["unmanaged_reads"] += evidence.unmanaged
+        summary["dropped_reads"] += evidence.dropped
+        summary["unmatched_entries"] += evidence.unmatched
+        summary["malformed_loads"] += int(evidence.malformed)
+    return index, summary
+
+
 def page_rows(rows, *, principal, query, projection, pin=None):
     identity = query_identity(principal=principal, query=query, projection=projection)
     after = cursor_after(query=query, identity=identity)
@@ -937,7 +983,12 @@ def usage(*, principal, workspace, query):
         ]
     groups = defaultdict(list)
     group_by = query["group_by"]
-    for load in facts.loads:
+    file_index, files_read = {}, None
+    if group_by == "file":
+        # One group per published file read; a load can be in several.
+        file_index, files_read = file_groups(facts, groups)
+    loads_by_key = [] if group_by == "file" else facts.loads
+    for load in loads_by_key:
         key = (
             (str(load["skill_id"]),)
             if group_by == "skill"
@@ -981,13 +1032,16 @@ def usage(*, principal, workspace, query):
         row = facts.row(
             loads,
             skill_id=key[0] if group_by == "skill" else None,
-            version_id=key[0] if group_by in {"version", "agent"} else None,
+            version_id=key[0] if group_by in {"version", "agent", "file"} else None,
             agent=key[1:] if group_by == "agent" else None,
             context_id=key[0] if group_by == "context" else None,
         )
         row["page_key"] = f"{FACT_LIMIT - row['traces']:05d}:" + json.dumps(
             key, separators=(",", ":")
         )
+        if group_by == "file":
+            # The name comes from the stored version, never from telemetry.
+            row["file"] = {"ordinal": key[1], "path": file_index[key[0]][key[1]][0]}
         if group_by == "version":
             agents = defaultdict(list)
             for load in loads:
@@ -1077,6 +1131,8 @@ def usage(*, principal, workspace, query):
         "projects": len({str(row["project_id"]) for row in facts.loads}),
         "same_agent_compare": None,
     }
+    if files_read is not None:
+        summary["files_read"] = files_read
     if facts.resource and facts.resource.kind == "skill":
         loaded_versions = sorted(
             {str(row["skill_version_id"]) for row in facts.loads},
