@@ -258,7 +258,7 @@ function DraftPullRequestRow({
       onSuccess: (data) => setResult((data as DraftPrResult) || null),
       onError: (err) =>
         setPrError(
-          errorMessage(err) || "Couldn't open a draft pull request right now.",
+          errorMessage(err, "Couldn't open a draft pull request right now."),
         ),
     });
   };

@@ -31,7 +31,7 @@ from asgiref.sync import sync_to_async
 from django.db import close_old_connections
 from temporalio import activity
 
-from ee.voice.exceptions import VapiApiError
+from ee.voice.exceptions import VapiApiError, VapiCallDataFetchError
 from simulate.models.test_execution import CallExecution, TestExecution
 from simulate.semantics import CallType
 from simulate.temporal.types.activities import (
@@ -515,18 +515,24 @@ async def fetch_and_persist_call_result(
                 f"fetching and storing call data for {input.call_id}",
             )
 
-            (
-                message_count,
-                has_agent_message,
-                has_customer_message,
-            ) = await voice_manager.fetch_and_store_call_data(
-                call_execution_id=input.call_id,
-                provider_call_id=input.provider_call_id,
-                status=input.status,
-                duration_seconds=input.duration_seconds,
-                end_reason=input.end_reason,
-                provider_data=input.provider_data,
-            )
+            async def store_call_data(provider_call_id):
+                return await voice_manager.fetch_and_store_call_data(
+                    call_execution_id=input.call_id,
+                    provider_call_id=provider_call_id,
+                    status=input.status,
+                    duration_seconds=input.duration_seconds,
+                    end_reason=input.end_reason,
+                    provider_data=input.provider_data,
+                )
+
+            try:
+                stored = await store_call_data(input.provider_call_id)
+            except VapiCallDataFetchError:
+                if not input.allow_missing_provider_data:
+                    raise
+                # Failed/cancelled call cleanup must still persist its terminal status.
+                stored = await store_call_data("")
+            message_count, has_agent_message, has_customer_message = stored
 
             activity.logger.info(
                 f"Stored call data for {input.call_id}: "
@@ -781,6 +787,10 @@ async def fetch_and_persist_call_result(
             success=False,
             error=f"Call not found: {input.call_id}",
         )
+
+    except VapiCallDataFetchError:
+        # Only retry the provider read, not errors after transcript insertion.
+        raise
 
     except Exception as e:
         activity.logger.error(f"Failed to fetch and persist call result: {str(e)}")
