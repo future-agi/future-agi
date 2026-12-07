@@ -20,7 +20,6 @@ from accounts.authentication import (
     INFRASTRUCTURE_ERRORS,
     decrypt_message,
     generate_encrypted_message,
-    get_client_ip,
     login_service_unavailable_result,
 )
 from accounts.models import User
@@ -99,11 +98,12 @@ class CustomTokenObtainPairView(TokenObtainPairView):
         reject_unknown_fields=True,
     )
     def post(self, request, *args, **kwargs):
+        # Log lines name the account by id, never by address.
+        account_id = "unknown account"
         try:
             validated_data = request.validated_data
             email = validated_data["email"].lower()
             remember_me = validated_data.get("remember_me", False)
-            client_ip, _ = get_client_ip(request)
 
             # Check if user is blocked
             block_key = f"user_blocked_{email}"
@@ -149,6 +149,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 # Query without an is_active filter: a deactivated account is
                 # reported only once its password has been verified.
                 user = User.objects.select_related("organization").get(email=email)
+                account_id = str(user.id)
             except User.DoesNotExist:
                 _hash_unknown_account_password(validated_data["password"])
                 failed_attempts += 1
@@ -216,11 +217,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             # password has been verified, so every account answers a wrong
             # password the same way.
             if not user.is_active:
-                logger.warning(
-                    "login_deactivated_user",
-                    email=email,
-                    user_id=str(user.id),
-                )
+                logger.warning("login_deactivated_user", user_id=account_id)
                 return self._gm.bad_request(
                     {
                         "error": "Account deactivated",
@@ -232,7 +229,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             try:
                 user.update_config(remember_me=remember_me)
             except Exception:
-                logger.exception("login_config_save_failed", email=email)
+                logger.exception("login_config_save_failed", user_id=account_id)
 
             # --- 2FA check ---
             if user.has_2fa_enabled:
@@ -399,7 +396,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             # The cache may be what is down, so don't touch the attempt counter.
             logger.exception(
                 "login_infrastructure_unavailable",
-                email=request.data.get("email", "").lower(),
+                user_id=account_id,
                 error_type=type(exc).__name__,
             )
             return self._gm.custom_error_response(
@@ -412,12 +409,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             # Previously this returned "Invalid credentials" for every
             # exception, hiding the real cause (TH-3463).
             email = request.data.get("email", "").lower()
-            client_ip, _ = get_client_ip(request)
-            logger.exception(
-                "login_unexpected_error",
-                email=email,
-                client_ip=client_ip,
-            )
+            logger.exception("login_unexpected_error", user_id=account_id)
 
             block_key = f"user_blocked_{email}"
             attempts_key = f"login_attempts_{email}"
