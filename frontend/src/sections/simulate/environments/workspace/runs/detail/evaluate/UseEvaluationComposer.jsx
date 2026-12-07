@@ -20,7 +20,7 @@ import {
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 import { useAskEvaluations } from "src/api/simulate-environments/runEvaluations";
 
-import AskFooter, { AskFailure } from "./AskFooter";
+import AskFooter, { AskFailure, AskRefusal } from "./AskFooter";
 import { SCOPES } from "./askModel";
 import {
   EVAL_READS,
@@ -391,11 +391,11 @@ export default function UseEvaluationComposer({
               {calls.error?.message || "Couldn't read this run's trials"}
             </Alert>
           )}
-          {check?.refusal && (
-            <Alert severity="warning" data-testid="eval-refusal">
-              {check.refusal.message}
-            </Alert>
-          )}
+          <AskRefusal
+            testId="eval-refusal"
+            refusal={check?.refusal}
+            onRetry={recheck}
+          />
           <AskFailure
             testId="eval-error"
             notice={notice}

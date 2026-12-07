@@ -29,7 +29,7 @@ import {
   askBody,
 } from "src/api/simulate-environments/runAsks";
 
-import AskFooter, { AskFailure } from "./AskFooter";
+import AskFooter, { AskFailure, AskRefusal } from "./AskFooter";
 import { READS, SCOPES, readsOfKinds } from "./askModel";
 import { DOCS_HREF } from "./resultStatus";
 import ScopePicker, { FieldLabel, ScopeReview } from "./ScopePicker";
@@ -342,11 +342,11 @@ export default function AskTrialsComposer({
             {`One ask reads up to ${MAX_ASK_CALLS} trials; this choice has ${requested}.`}
           </Alert>
         )}
-        {check?.refusal && (
-          <Alert severity="warning" data-testid="ask-refusal">
-            {check.refusal.message}
-          </Alert>
-        )}
+        <AskRefusal
+          testId="ask-refusal"
+          refusal={check?.refusal}
+          onRetry={recheck}
+        />
         {ready.length > questionCap && (
           <Alert severity="warning" data-testid="ask-over-answers">
             {`One ask gives up to ${MAX_ASK_ANSWERS.toLocaleString("en-US")} answers: ${requested} trials take up to ${questionCap} ${questionCap === 1 ? "question" : "questions"}. Remove one or pick fewer trials.`}

@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 import { checkAsk, launchAsk } from "src/api/simulate-environments/runAsks";
 
@@ -9,6 +15,7 @@ import {
   markAnswered,
   markUnanswered,
   mayHaveStarted,
+  subscribe,
   unansweredOn,
 } from "./askLaunch";
 import { failureTextOf } from "./evalModel";
@@ -40,9 +47,9 @@ const MAY_HAVE_STARTED =
  * @param {(askId: string) => void} o.onLaunched
  * @param {() => void} [o.onMaybeLaunched] a launch got no answer and may have
  *   started an ask: read the results again
- * @returns `unanswered` stays true, through edits and a new composer on the
- *   run, until a launch on the run is answered; `notice` is the last launch's
- *   failure, cleared by an edit
+ * @returns `unanswered` stays true, through edits, a new composer on the run
+ *   and a reload, until a launch on the run is answered or the ask it started
+ *   is listed; `notice` is the last launch's failure, cleared by an edit
  */
 export default function useAskCheck({
   executionId,
@@ -62,8 +69,11 @@ export default function useAskCheck({
   const [notice, setNotice] = useState(null);
   const [rechecks, setRechecks] = useState(0);
   const [launching, setLaunching] = useState(false);
-  // A launch on this run got no answer, here or in a composer closed since.
-  const [unanswered, setUnanswered] = useState(() => unansweredOn(executionId));
+  // A launch on this run got no answer, here, in a composer closed since, or
+  // before a reload, and nothing has settled it since.
+  const unanswered = useSyncExternalStore(subscribe, () =>
+    unansweredOn(executionId),
+  );
   // Only the latest check may land; a launch is never sent twice at once.
   const requestRef = useRef(0);
   const launchingRef = useRef(false);
@@ -97,7 +107,8 @@ export default function useAskCheck({
   }, [body, canCheck, checkFailed, executionId, rechecks]);
 
   const launch = async () => {
-    if (launchingRef.current || !check || !body) return;
+    // A check is cleared whenever the request changes, so it is this body's.
+    if (launchingRef.current || !check) return;
     launchingRef.current = true;
     setLaunching(true);
     setNotice(null);
@@ -108,20 +119,19 @@ export default function useAskCheck({
       });
       forgetLaunchKey(executionId, bodyKey);
       markAnswered(executionId);
-      setUnanswered(false);
       onLaunched(launched.id);
     } catch (failed) {
       if (mayHaveStarted(failed)) {
         // The key is kept, so sending it again returns the ask if it started.
         setNotice(MAY_HAVE_STARTED);
         markUnanswered(executionId);
-        setUnanswered(true);
         onMaybeLaunched?.();
       } else {
         setNotice(failureTextOf(failed, launchFailed));
-        if (failed?.code === KEY_REUSED) forgetLaunchKey(executionId, bodyKey);
-        if (failed?.code === KEY_REUSED || stale.has(failed?.code))
+        if (failed?.code === KEY_REUSED) {
+          forgetLaunchKey(executionId, bodyKey);
           setRechecks((n) => n + 1);
+        } else if (stale.has(failed?.code)) setRechecks((n) => n + 1);
       }
     } finally {
       launchingRef.current = false;

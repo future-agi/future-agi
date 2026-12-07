@@ -1,6 +1,7 @@
 import PropTypes from "prop-types";
 import { Alert, Button, Stack, Typography } from "@mui/material";
 
+import { isTransientCode } from "./askLaunch";
 import { creditsLabel } from "./askModel";
 
 /*
@@ -51,6 +52,38 @@ AskFailure.propTypes = {
   error: PropTypes.string,
   retryable: PropTypes.bool,
   unanswered: PropTypes.bool,
+  onRetry: PropTypes.func.isRequired,
+};
+
+/**
+ * The check's own refusal: why the launch would be refused now. Check again
+ * is offered when the refusal says to try again in a moment, as it is for a
+ * refused check with the same code.
+ */
+export function AskRefusal({ testId, refusal, onRetry }) {
+  if (!refusal) return null;
+  return (
+    <Alert
+      severity="warning"
+      data-testid={testId}
+      action={
+        isTransientCode(refusal.code) ? (
+          <Button color="inherit" size="small" onClick={onRetry}>
+            Check again
+          </Button>
+        ) : undefined
+      }
+    >
+      {refusal.message}
+    </Alert>
+  );
+}
+AskRefusal.propTypes = {
+  testId: PropTypes.string.isRequired,
+  refusal: PropTypes.shape({
+    code: PropTypes.string,
+    message: PropTypes.string,
+  }),
   onRetry: PropTypes.func.isRequired,
 };
 

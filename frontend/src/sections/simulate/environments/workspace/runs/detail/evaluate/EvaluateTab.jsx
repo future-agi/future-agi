@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { enqueueSnackbar } from "notistack";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -23,6 +23,7 @@ import {
   useRunAsks,
 } from "src/api/simulate-environments/runAsks";
 
+import { noteListed, settleListed } from "./askLaunch";
 import { askTitleOf, whenOf } from "./askModel";
 import AskTrialsComposer from "./AskTrialsComposer";
 import { evaluationOfAsk } from "./evalModel";
@@ -86,9 +87,17 @@ export default function EvaluateTab({
     setSeed(null);
     openAsk(id);
   };
-  // A launch got no answer: it may have started, so the results are read again.
-  const maybeLaunched = () =>
+  // A launch got no answer: it may have started, so the results are read
+  // again. An ask listed then that isn't listed now is the one it started.
+  const listedIds = asks.map((ask) => ask.id).join(" ");
+  const maybeLaunched = () => {
+    noteListed(executionId, listedIds ? listedIds.split(" ") : []);
     queryClient.invalidateQueries({ queryKey: runAsksKey(executionId) });
+  };
+  useEffect(() => {
+    if (executionId && listedIds)
+      settleListed(executionId, listedIds.split(" "));
+  }, [executionId, listedIds]);
   const stop = async () => {
     if (!openId || stopping) return;
     setStopping(true);
