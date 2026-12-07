@@ -1965,3 +1965,37 @@ def test_actions_succeed_when_parent_has_null_workspace(
         assert default_ver.id == v1.id
     else:
         assert default_ver.version_number == 3
+
+
+@pytest.mark.parametrize("action", ["set_default", "restore"])
+@pytest.mark.parametrize("bad_order", [10**18, 2**31, -(2**31) - 1])
+def test_refuses_out_of_range_integer_order_before_writes(
+    organization, workspace, user, action, bad_order
+):
+    data = _make_composite_with_two_versions(organization, workspace, user)
+    parent, v1 = data["parent"], data["v1"]
+    snapshot = dict(v1.config_snapshot)
+    snapshot["children"] = [
+        {**snapshot["children"][0], "order": bad_order},
+        dict(snapshot["children"][1]),
+    ]
+    v1.config_snapshot = snapshot
+    v1.save(update_fields=["config_snapshot"])
+
+    links_before = _live_links_state(parent)
+    parent_before = _parent_state(parent)
+    versions_before = _versions_state(parent)
+
+    with pytest.raises(CompositeVersionNotRestorable):
+        _call_action(
+            action,
+            parent,
+            v1,
+            organization=organization,
+            scope=Q(workspace=workspace),
+            user=user,
+        )
+
+    assert _live_links_state(parent) == links_before
+    assert _parent_state(parent) == parent_before
+    assert _versions_state(parent) == versions_before

@@ -5,6 +5,8 @@ from __future__ import annotations
 import uuid
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from accounts.models.workspace import Workspace
 from model_hub.models.choices import OwnerChoices
@@ -497,6 +499,152 @@ class TestCompositeVersionActions:
             == "One or more child template IDs are invalid or not accessible."
         )
 
+    def test_set_default_and_restore_refuse_same_org_sibling_workspace_child_end_to_end(
+        self, auth_client, organization, workspace, user, child_evals
+    ):
+        first, _second = child_evals
+        sibling_workspace = Workspace.objects.create(
+            name=f"Sibling WS {uuid.uuid4().hex[:6]}",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        sibling_child = EvalTemplate.no_workspace_objects.create(
+            name=f"sibling-ws-child-{uuid.uuid4().hex[:6]}",
+            organization=organization,
+            workspace=sibling_workspace,
+            owner=OwnerChoices.USER.value,
+            config={"output": "Pass/Fail"},
+            output_type_normalized="pass_fail",
+            eval_tags=["llm"],
+            visible_ui=True,
+        )
+        created = auth_client.post(
+            CREATE_URL,
+            {
+                "name": f"sibling-scope-comp-{uuid.uuid4().hex[:6]}",
+                "child_template_ids": [str(first.id)],
+            },
+            format="json",
+        )
+        assert created.status_code == 200, created.data
+        composite = EvalTemplate.objects.get(id=created.data["result"]["id"])
+
+        v_sibling = EvalTemplateVersion.objects.create_version(
+            eval_template=composite,
+            config_snapshot={
+                "aggregation_enabled": True,
+                "aggregation_function": "weighted_avg",
+                "composite_child_axis": "pass_fail",
+                "children": [
+                    {
+                        "child_id": str(sibling_child.id),
+                        "child_name": sibling_child.name,
+                        "order": 0,
+                        "weight": 1.0,
+                        "config": {},
+                        "pinned_version_id": None,
+                    }
+                ],
+            },
+            criteria="",
+            model="",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=False,
+        )
+
+        links_before = list(
+            CompositeEvalChild.objects.filter(parent=composite, deleted=False)
+            .order_by("order")
+            .values_list("child_id", flat=True)
+        )
+        version_count_before = EvalTemplateVersion.objects.filter(
+            eval_template=composite, deleted=False
+        ).count()
+
+        set_resp = auth_client.put(
+            _set_default_url(composite.id, v_sibling.id), {}, format="json"
+        )
+        assert set_resp.status_code == 400, set_resp.data
+        assert sibling_child.name in set_resp.data["message"]
+
+        restore_resp = auth_client.post(
+            _restore_url(composite.id, v_sibling.id), {}, format="json"
+        )
+        assert restore_resp.status_code == 400, restore_resp.data
+        assert sibling_child.name in restore_resp.data["message"]
+
+        links_after = list(
+            CompositeEvalChild.objects.filter(parent=composite, deleted=False)
+            .order_by("order")
+            .values_list("child_id", flat=True)
+        )
+        assert links_after == links_before
+        assert (
+            EvalTemplateVersion.objects.filter(
+                eval_template=composite, deleted=False
+            ).count()
+            == version_count_before
+        )
+
+    def test_patch_name_only_skips_lazy_org_and_workspace_selects_and_handles_null_workspace(
+        self, auth_client, child_evals
+    ):
+        first, _second = child_evals
+        created = auth_client.post(
+            CREATE_URL,
+            {
+                "name": f"patch-qcount-comp-{uuid.uuid4().hex[:6]}",
+                "child_template_ids": [str(first.id)],
+            },
+            format="json",
+        )
+        assert created.status_code == 200, created.data
+        composite_id = created.data["result"]["id"]
+
+        with CaptureQueriesContext(connection) as ctx:
+            resp = auth_client.patch(
+                _composite_url(composite_id),
+                {"name": f"patch-qcount-renamed-{uuid.uuid4().hex[:6]}"},
+                format="json",
+            )
+        assert resp.status_code == 200, resp.data
+
+        non_savepoint = [
+            q["sql"]
+            for q in ctx.captured_queries
+            if not q["sql"]
+            .lstrip()
+            .upper()
+            .startswith(("SAVEPOINT", "RELEASE SAVEPOINT"))
+        ]
+        lock_idx = next(
+            idx for idx, sql in enumerate(non_savepoint) if "FOR UPDATE" in sql.upper()
+        )
+        post_lock_lazy_fks = [
+            sql
+            for sql in non_savepoint[lock_idx + 1 :]
+            if (
+                'FROM "accounts_organization"' in sql
+                or 'FROM "accounts_workspace"' in sql
+            )
+            and "SELECT 1 " not in sql
+            and "SELECT (1)" not in sql
+        ]
+        assert post_lock_lazy_fks == []
+        assert len(non_savepoint) <= 14
+
+        EvalTemplate.no_workspace_objects.filter(id=composite_id).update(workspace=None)
+        null_ws_resp = auth_client.patch(
+            _composite_url(composite_id),
+            {"name": f"patch-null-ws-{uuid.uuid4().hex[:6]}"},
+            format="json",
+        )
+        assert null_ws_resp.status_code == 200, null_ws_resp.data
+
 
 @pytest.mark.integration
 @pytest.mark.django_db
@@ -585,11 +733,11 @@ class TestCompositeViewsWiringAndBoundaries:
         assert refused.data["message"] == "Evaluator 'missing-child' no longer exists."
         assert refused.data["result"] == "Evaluator 'missing-child' no longer exists."
 
-    def test_set_default_returns_404_when_service_raises_eval_template_does_not_exist(
+    def test_set_default_returns_400_when_composite_soft_deleted_before_service_lock(
         self, auth_client, organization, workspace, user, monkeypatch
     ):
         composite = EvalTemplate.no_workspace_objects.create(
-            name=f"wire-set-def-404-{uuid.uuid4().hex[:6]}",
+            name=f"wire-set-def-del-{uuid.uuid4().hex[:6]}",
             organization=organization,
             workspace=workspace,
             owner=OwnerChoices.USER.value,
@@ -607,20 +755,22 @@ class TestCompositeViewsWiringAndBoundaries:
             workspace=workspace,
             make_default=True,
         )
+        real_set_default = composite_versions.set_composite_default
         calls = 0
 
-        def deleted_mid_flight(*_args, **_kwargs):
+        def delete_then_call(*args, **kwargs):
             nonlocal calls
             calls += 1
-            raise EvalTemplate.DoesNotExist("gone")
+            EvalTemplate.all_objects.filter(pk=composite.pk).update(deleted=True)
+            return real_set_default(*args, **kwargs)
 
         monkeypatch.setattr(
-            composite_versions, "set_composite_default", deleted_mid_flight
+            composite_versions, "set_composite_default", delete_then_call
         )
         resp = auth_client.put(_set_default_url(composite.id, v1.id), {}, format="json")
         assert calls == 1
-        assert resp.status_code == 404, resp.data
-        assert resp.data["message"] == "Eval template not found or not editable."
+        assert resp.status_code == 400, resp.data
+        assert resp.data["message"] == "Composite evaluator no longer exists."
 
     def test_restore_delegates_to_service_and_preserves_refusal_message(
         self, auth_client, organization, workspace, user, monkeypatch
@@ -726,11 +876,11 @@ class TestCompositeViewsWiringAndBoundaries:
         assert refused.data["message"] == "Evaluator 'gone-child' no longer exists."
         assert refused.data["result"] == "Evaluator 'gone-child' no longer exists."
 
-    def test_restore_returns_404_when_service_raises_eval_template_does_not_exist(
+    def test_restore_returns_400_when_composite_soft_deleted_before_service_lock(
         self, auth_client, organization, workspace, user, monkeypatch
     ):
         composite = EvalTemplate.no_workspace_objects.create(
-            name=f"wire-restore-404-{uuid.uuid4().hex[:6]}",
+            name=f"wire-restore-del-{uuid.uuid4().hex[:6]}",
             organization=organization,
             workspace=workspace,
             owner=OwnerChoices.USER.value,
@@ -748,20 +898,28 @@ class TestCompositeViewsWiringAndBoundaries:
             workspace=workspace,
             make_default=True,
         )
+        real_restore = composite_versions.restore_composite_as_new_version
         calls = 0
 
-        def deleted_mid_flight(*_args, **_kwargs):
+        def delete_then_call(*args, **kwargs):
             nonlocal calls
             calls += 1
-            raise EvalTemplate.DoesNotExist("gone")
+            EvalTemplate.all_objects.filter(pk=composite.pk).update(deleted=True)
+            return real_restore(*args, **kwargs)
 
         monkeypatch.setattr(
-            composite_versions, "restore_composite_as_new_version", deleted_mid_flight
+            composite_versions, "restore_composite_as_new_version", delete_then_call
         )
         resp = auth_client.post(_restore_url(composite.id, v1.id), {}, format="json")
         assert calls == 1
-        assert resp.status_code == 404, resp.data
-        assert resp.data["message"] == "Eval template not found or not editable."
+        assert resp.status_code == 400, resp.data
+        assert resp.data["message"] == "Composite evaluator no longer exists."
+        assert (
+            EvalTemplateVersion.objects.filter(
+                eval_template=composite, deleted=False
+            ).count()
+            == 1
+        )
 
     def test_create_and_edit_delegate_to_find_children_and_snapshot(
         self, auth_client, child_evals, monkeypatch
