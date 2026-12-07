@@ -41,3 +41,9 @@ class RunResumeSerializer(serializers.Serializer):
         many=True,
         help_text="Chronological history of prior resume actions on this run.",
     )
+    retried_count = serializers.IntegerField(
+        min_value=0,
+        required=False,
+        default=0,
+        help_text="Count of trials retried in place across resumes on this run.",
+    )

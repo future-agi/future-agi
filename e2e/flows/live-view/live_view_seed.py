@@ -420,12 +420,26 @@ def _seed_script_environment(options: dict[str, Any]) -> dict[str, Any]:
             agent_config["session_id"] = "session_id"
 
     tools = ("lookup_order", "issue_refund")
+    script_human_titles: dict[str, tuple[str, ...]] = {
+        "sandbox_stop_cleanup_ok": (
+            "List active plans for account",
+            "Update workspace seat count",
+            "Deliver billing receipt",
+            "Refuse expired refund request",
+        ),
+    }
+    human_titles = script_human_titles.get(script_name, ())
     documents: list[dict[str, Any]] = []
     for index in range(scenario_count):
         scenario_key = f"case-{index + 1:03d}"
+        scenario_title = (
+            human_titles[index]
+            if index < len(human_titles)
+            else f"Scenario {index + 1:02d} ({script_name})"
+        )
         documents.append(
             {
-                "name": f"Scenario {index + 1:02d} ({script_name})",
+                "name": scenario_title,
                 "scenario_key": scenario_key,
                 "persona": {"name": f"Customer {index + 1}"},
                 "instruction": f"Run scenario {index + 1} for {script_name}",
@@ -695,6 +709,12 @@ def _seed_script_environment(options: dict[str, Any]) -> dict[str, Any]:
         )
         drafted_case_ids: list[str] = []
         drafted_docs: list[dict[str, Any]] = []
+        epoch_scenario_titles = (
+            "Prevent duplicate refund on retry",
+            "Detect already-refunded order on retry",
+            "Preserve single ledger entry after timeout retry",
+            "Return idempotent refund confirmation on retry",
+        )
         for idx in range(4):
             stored = StoredTranscript(
                 name=f"Issue {epoch_review_issue_id} trace {idx + 1}",
@@ -724,8 +744,10 @@ def _seed_script_environment(options: dict[str, Any]) -> dict[str, Any]:
                 transcript=stored,
             )
             key = scenario_key_for(case)
+            epoch_title = epoch_scenario_titles[idx % len(epoch_scenario_titles)]
             drafted_doc = {
-                "name": key,
+                "name": epoch_title,
+                "title": epoch_title,
                 "scenario_key": key,
                 "persona": {"name": f"Affected customer {idx + 1}"},
                 "instruction": f"Reproduce {epoch_review_issue_id} failure #{idx + 1}",

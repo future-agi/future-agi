@@ -66,6 +66,9 @@ from simulate.selectors.run_resume import (
     INTERRUPTED_JOB_STATES,
     RESUMES,
     SETTLED_RUN_STATUSES,
+    _pinned_scenario_docs,
+    compute_retried_count,
+    resolve_human_scenario_name,
 )
 from simulate.selectors.runs import user_executions
 from simulate.services.harness_cancel import (
@@ -251,6 +254,7 @@ class LiveRunResume(TypedDict):
     finished: int | None
     unfinished: int | None
     history: list[dict[str, Any]]
+    retried_count: int
 
 
 class LiveTrialRow(TypedDict):
@@ -260,6 +264,7 @@ class LiveTrialRow(TypedDict):
     scenario_name: str
     persona_label: str | None
     trial_index: int
+    attempt_number: int
     critical: bool
     state: str
     verdict: str | None
@@ -913,12 +918,14 @@ def _build_live_run_snapshot_with_expiry(
 
     attempt = _latest_attempt(job) if job is not None else None
     is_voice_run = (
-        _resolve_stage_type_for_run(execution=execution, job=job)
-        == LiveStageType.CALL
+        _resolve_stage_type_for_run(execution=execution, job=job) == LiveStageType.CALL
     )
     event_projection = _project_attempt_events(job, attempt, is_voice=is_voice_run)
     must_pass_keys = _must_pass_scenario_keys(job)
-    trial_sources = _load_trial_sources(execution, job, must_pass_keys)
+    suite_docs_by_key = _pinned_scenario_docs(job) if job is not None else {}
+    trial_sources = _load_trial_sources(
+        execution, job, must_pass_keys, suite_docs_by_key=suite_docs_by_key
+    )
     all_receipts = _load_job_receipts(job) if job is not None else []
     current_receipt_by_execution, current_receipt_by_registration = (
         _index_current_receipts(job, all_receipts, trial_sources)
@@ -958,7 +965,7 @@ def _build_live_run_snapshot_with_expiry(
     )
     versions = _resolve_versions(execution, job)
     stop, stops = _resolve_stops(job)
-    resume = _resolve_resume(execution, job, trial_sources, all_receipts)
+    resume = _resolve_resume(execution, job, trial_sources, all_receipts, trials=trials)
     pause = _resolve_pause(run_status, event_projection, now)
     epoch = _resolve_epoch(job)
     group = _resolve_group(job)
@@ -1028,11 +1035,9 @@ def derive_live_run_status(
             return LiveRunStatus.STOPPED
         if current_cancel_status == _CancelStatusValue.UNCONFIRMED.value:
             return LiveRunStatus.STOP_UNCONFIRMED
-        if current_cancel_status == _CancelStatusValue.REQUESTED.value:
-            if stop_kind(job.payload or {}) == _StopKindValue.ENDPOINT.value:
-                return LiveRunStatus.STOP_UNCONFIRMED
-            return LiveRunStatus.STOP_REQUESTED
-        return LiveRunStatus.STOPPED
+        if stop_kind(job.payload or {}) == _StopKindValue.ENDPOINT.value:
+            return LiveRunStatus.STOP_UNCONFIRMED
+        return LiveRunStatus.STOP_REQUESTED
 
     if job_state == HostedHarnessJob.State.FAILED:
         failure = job.failure if isinstance(job.failure, Mapping) else {}
@@ -1305,7 +1310,10 @@ def _load_trial_sources(
     execution: TestExecution,
     job: HostedHarnessJob | None,
     must_pass_keys: frozenset[str],
+    *,
+    suite_docs_by_key: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> list[_TrialSource]:
+    docs_map = suite_docs_by_key or {}
     if job is not None:
         # Use values_list rather than full ORM hydration to avoid instantiating
         # thousands of related model objects on 500-trial cold snapshot rebuilds.
@@ -1346,7 +1354,7 @@ def _load_trial_sources(
         )
         if execution_rows:
             return [
-                _trial_source_from_execution_row(row, must_pass_keys)
+                _trial_source_from_execution_row(row, must_pass_keys, docs_map)
                 for row in execution_rows
             ]
 
@@ -1380,7 +1388,7 @@ def _load_trial_sources(
         )
         if registration_rows:
             return [
-                _trial_source_from_registration_row(row, must_pass_keys)
+                _trial_source_from_registration_row(row, must_pass_keys, docs_map)
                 for row in registration_rows
             ]
 
@@ -1405,12 +1413,15 @@ def _load_trial_sources(
             "conversation_metrics_data",
         )[:MAX_LIVE_VIEW_TRIALS]
     )
-    return [_trial_source_from_call_row(row, must_pass_keys) for row in call_rows]
+    return [
+        _trial_source_from_call_row(row, must_pass_keys, docs_map) for row in call_rows
+    ]
 
 
 def _trial_source_from_execution_row(
     row: tuple[Any, ...],
     must_pass_keys: frozenset[str],
+    suite_docs_by_key: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> _TrialSource:
     (
         execution_id,
@@ -1448,11 +1459,18 @@ def _trial_source_from_execution_row(
         scenario_metadata=call_scenario_metadata,
         conversation_metrics_data=call_conversation_metrics_data,
     )
-    scenario_name = (
-        source_scenario_name
-        or (call_scenario_name if call_scenario_id else "")
-        or source_scenario_key
-    )[:_MAX_SCENARIO_NAME_LENGTH]
+    suite_doc = (suite_docs_by_key or {}).get(source_scenario_key) or (
+        suite_docs_by_key or {}
+    ).get(execution_key)
+    scenario_name = resolve_human_scenario_name(
+        raw_name=source_scenario_name,
+        scenario_key=source_scenario_key,
+        fallback_name=call_scenario_name if call_scenario_id else None,
+        suite_doc=suite_doc,
+        scenario_metadata=call_scenario_metadata,
+        call_metadata=call_metadata,
+        max_length=_MAX_SCENARIO_NAME_LENGTH,
+    )
     return _TrialSource(
         call_execution=call_execution,
         scenario_id=linked_scenario_id or source_scenario_id,
@@ -1475,6 +1493,7 @@ def _trial_source_from_execution_row(
 def _trial_source_from_registration_row(
     row: tuple[Any, ...],
     must_pass_keys: frozenset[str],
+    suite_docs_by_key: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> _TrialSource:
     (
         registration_id,
@@ -1509,11 +1528,15 @@ def _trial_source_from_registration_row(
         scenario_metadata=call_scenario_metadata,
         conversation_metrics_data=call_conversation_metrics_data,
     )
-    scenario_name = (
-        registration_name
-        or (call_scenario_name if call_scenario_id else "")
-        or registration_key
-    )[:_MAX_SCENARIO_NAME_LENGTH]
+    scenario_name = resolve_human_scenario_name(
+        raw_name=registration_name,
+        scenario_key=registration_key,
+        fallback_name=call_scenario_name if call_scenario_id else None,
+        suite_doc=(suite_docs_by_key or {}).get(registration_key),
+        scenario_metadata=call_scenario_metadata,
+        call_metadata=call_metadata,
+        max_length=_MAX_SCENARIO_NAME_LENGTH,
+    )
     return _TrialSource(
         call_execution=call_execution,
         scenario_id=linked_scenario_id or registration_id,
@@ -1536,6 +1559,7 @@ def _trial_source_from_registration_row(
 def _trial_source_from_call_row(
     row: tuple[Any, ...],
     must_pass_keys: frozenset[str],
+    suite_docs_by_key: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> _TrialSource:
     (
         call_id,
@@ -1566,9 +1590,14 @@ def _trial_source_from_call_row(
     )
     metadata = call_metadata if isinstance(call_metadata, Mapping) else {}
     scenario_key = str(metadata.get("harness_scenario_key") or call_id)[:255]
-    scenario_name = (call_scenario_name if call_scenario_id else scenario_key)[
-        :_MAX_SCENARIO_NAME_LENGTH
-    ]
+    scenario_name = resolve_human_scenario_name(
+        raw_name=call_scenario_name if call_scenario_id else None,
+        scenario_key=scenario_key,
+        suite_doc=(suite_docs_by_key or {}).get(scenario_key),
+        scenario_metadata=call_scenario_metadata,
+        call_metadata=call_metadata,
+        max_length=_MAX_SCENARIO_NAME_LENGTH,
+    )
     raw_trial_index = metadata.get("harness_trial_index")
     trial_index = (
         raw_trial_index
@@ -1795,6 +1824,12 @@ def _project_trial_row(
             )
         )
 
+    attempt_number = _resolve_trial_attempt_number(
+        source=source,
+        receipt=receipt,
+        trial_events=trial_events,
+        job=job,
+    )
     return {
         "call_execution_id": str(call_execution.id),
         "scenario_id": str(source.scenario_id) if source.scenario_id else None,
@@ -1802,6 +1837,7 @@ def _project_trial_row(
         "scenario_name": source.scenario_name,
         "persona_label": source.persona_label,
         "trial_index": source.trial_index,
+        "attempt_number": attempt_number,
         "critical": source.critical,
         "state": state.value,
         "verdict": verdict.value if verdict is not None else None,
@@ -1810,6 +1846,39 @@ def _project_trial_row(
         "ended_at": _format_optional_timestamp(ended_at),
         "turn_count": max(0, turn_count),
     }
+
+
+def _resolve_trial_attempt_number(
+    *,
+    source: _TrialSource,
+    receipt: HostedHarnessReceipt | None,
+    trial_events: _TrialEventState | None,
+    job: HostedHarnessJob | None,
+) -> int:
+    if receipt is not None:
+        return max(1, int(receipt.attempt_number or 1))
+    if job is None:
+        return 1
+    current_attempt_number = max(1, int(job.current_attempt_number or 1))
+    if current_attempt_number <= 1:
+        return 1
+    raw_metadata = (
+        job.payload.get("metadata") if isinstance(job.payload, Mapping) else None
+    )
+    metadata: Mapping[str, Any] = (
+        raw_metadata if isinstance(raw_metadata, Mapping) else {}
+    )
+    raw_rerun_keys = metadata.get(RERUN_EXECUTION_KEYS)
+    rerun_keys = (
+        {key for key in raw_rerun_keys if isinstance(key, str) and key}
+        if isinstance(raw_rerun_keys, list)
+        else set()
+    )
+    if source.scenario_key in rerun_keys:
+        return current_attempt_number
+    if not rerun_keys and trial_events is not None and trial_events.started:
+        return current_attempt_number
+    return 1
 
 
 def _project_from_receipt(
@@ -2577,8 +2646,15 @@ def _resolve_resume(
     job: HostedHarnessJob | None,
     trial_sources: Sequence[_TrialSource],
     all_receipts: Sequence[HostedHarnessReceipt],
+    *,
+    trials: Sequence[LiveTrialRow] = (),
 ) -> LiveRunResume:
     history = list((execution.execution_metadata or {}).get(RESUMES) or [])
+    retried_count = compute_retried_count(
+        history=history,
+        job=job,
+        trial_attempt_numbers=[trial["attempt_number"] for trial in trials],
+    )
     if (
         execution.status not in SETTLED_RUN_STATUSES
         or job is None
@@ -2591,6 +2667,7 @@ def _resolve_resume(
             "finished": None,
             "unfinished": None,
             "history": history,
+            "retried_count": retried_count,
         }
 
     billable_execution_ids = {
@@ -2614,12 +2691,14 @@ def _resolve_resume(
             "finished": None,
             "unfinished": None,
             "history": history,
+            "retried_count": retried_count,
         }
     return {
         "resumable": True,
         "finished": finished_count,
         "unfinished": unfinished_count,
         "history": history,
+        "retried_count": retried_count,
     }
 
 
@@ -2680,9 +2759,7 @@ _CALL_MONITOR_PROVIDERS: frozenset[str] = frozenset(CallMonitorProvider.values)
 _LISTEN_SUPPORTED_VOICE_CONNECTORS: frozenset[str] = frozenset(
     {
         LiveAgentConnector.VAPI.value,
-        LiveAgentConnector.RETELL.value,
         LiveAgentConnector.LIVEKIT.value,
-        LiveAgentConnector.PHONE.value,
     }
 )
 
@@ -2695,10 +2772,7 @@ def _resolve_listen_live(
     events_by_key: Mapping[str, _TrialEventState],
     server_now: datetime,
 ) -> tuple[LiveRunListenCapability, datetime | None]:
-    is_voice_listen_supported = (
-        agent["type_stage"] == LiveStageType.CALL.value
-        or agent["connector"] in _LISTEN_SUPPORTED_VOICE_CONNECTORS
-    )
+    is_voice_listen_supported = agent["connector"] in _LISTEN_SUPPORTED_VOICE_CONNECTORS
     if not is_voice_listen_supported:
         return (
             {

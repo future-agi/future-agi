@@ -26,7 +26,6 @@ from simulate.constants.live_view import (
     LiveAgentConnector,
     LiveListenMode,
     LiveListenUnavailableReason,
-    LiveStageType,
     LiveTrialState,
 )
 from simulate.models import (
@@ -65,9 +64,7 @@ _LIVEKIT_VIEWER_IDENTITY_PREFIX = "live-viewer-"
 _VOICE_LISTEN_CONNECTORS: frozenset[str] = frozenset(
     {
         LiveAgentConnector.VAPI.value,
-        LiveAgentConnector.RETELL.value,
         LiveAgentConnector.LIVEKIT.value,
-        LiveAgentConnector.PHONE.value,
     }
 )
 _PLATFORM_LIVEKIT_CONNECTORS: frozenset[str] = frozenset(
@@ -316,10 +313,7 @@ def _trial_has_final_receipt_or_grading(
 
 
 def _is_voice_listen_supported(agent: Mapping[str, Any]) -> bool:
-    return (
-        agent.get("type_stage") == LiveStageType.CALL.value
-        or agent.get("connector") in _VOICE_LISTEN_CONNECTORS
-    )
+    return agent.get("connector") in _VOICE_LISTEN_CONNECTORS
 
 
 _LIVEKIT_CONFIG_URL_KEYS: tuple[str, ...] = ("livekit_url", "LIVEKIT_URL")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -97,6 +98,103 @@ class ResumeState:
     finished: int | None
     unfinished: int | None
     history: list[dict[str, Any]]
+    retried_count: int = 0
+
+
+_MACHINE_SCENARIO_NAME_RE = re.compile(
+    r"^(?:evidence-[0-9a-f]{8,}|case-\d+)$", re.IGNORECASE
+)
+_HUMAN_SCENARIO_TITLE_KEYS: tuple[str, ...] = (
+    "title",
+    "display_name",
+    "summary",
+    "scenario_title",
+    "description",
+)
+
+
+def _clean_title_value(raw: Any) -> str:
+    if not isinstance(raw, str):
+        return ""
+    first_line = raw.strip().splitlines()[0].strip() if raw.strip() else ""
+    return first_line
+
+
+def _is_machine_scenario_name(name: str) -> bool:
+    return bool(_MACHINE_SCENARIO_NAME_RE.match(name.strip()))
+
+
+def _extract_human_title_from_mapping(mapping: Any) -> str:
+    if not isinstance(mapping, dict):
+        return ""
+    for key in _HUMAN_SCENARIO_TITLE_KEYS:
+        candidate = _clean_title_value(mapping.get(key))
+        if candidate and not _is_machine_scenario_name(candidate):
+            return candidate
+    raw_name = _clean_title_value(mapping.get("name"))
+    if raw_name and not _is_machine_scenario_name(raw_name):
+        return raw_name
+    evidence = mapping.get("evidence")
+    if isinstance(evidence, dict):
+        for key in ("title", "display_name", "summary", "name", "description"):
+            candidate = _clean_title_value(evidence.get(key))
+            if candidate and not _is_machine_scenario_name(candidate):
+                return candidate
+    return ""
+
+
+def resolve_human_scenario_name(
+    *,
+    raw_name: str | None,
+    scenario_key: str,
+    fallback_name: str | None = None,
+    suite_doc: Any = None,
+    scenario_metadata: Any = None,
+    call_metadata: Any = None,
+    max_length: int = 512,
+) -> str:
+    cleaned_raw = _clean_title_value(raw_name)
+    if cleaned_raw and not _is_machine_scenario_name(cleaned_raw):
+        return cleaned_raw[:max_length]
+    for source_mapping in (suite_doc, scenario_metadata, call_metadata):
+        extracted = _extract_human_title_from_mapping(source_mapping)
+        if extracted:
+            return extracted[:max_length]
+    cleaned_fallback = _clean_title_value(fallback_name)
+    if cleaned_fallback and not _is_machine_scenario_name(cleaned_fallback):
+        return cleaned_fallback[:max_length]
+    return (cleaned_raw or cleaned_fallback or scenario_key)[:max_length]
+
+
+def compute_retried_count(
+    *,
+    history: list[dict[str, Any]],
+    job: HostedHarnessJob | None = None,
+    trial_attempt_numbers: list[int] | None = None,
+) -> int:
+    from_trials = (
+        sum(1 for num in trial_attempt_numbers if isinstance(num, int) and num > 1)
+        if trial_attempt_numbers is not None
+        else 0
+    )
+    rerun_keys_count = 0
+    if job is not None and isinstance(job.payload, dict):
+        metadata = job.payload.get("metadata")
+        if isinstance(metadata, dict):
+            rerun_keys = metadata.get("rerun_execution_keys")
+            if isinstance(rerun_keys, list) and (
+                int(job.current_attempt_number or 1) > 1 or bool(history)
+            ):
+                rerun_keys_count = sum(
+                    1 for key in rerun_keys if isinstance(key, str) and key
+                )
+    history_calls = 0
+    for entry in history:
+        if isinstance(entry, dict):
+            calls = entry.get("calls")
+            if isinstance(calls, int) and not isinstance(calls, bool) and calls > 0:
+                history_calls = max(history_calls, calls)
+    return max(from_trials, rerun_keys_count, history_calls)
 
 
 @dataclass(frozen=True)
@@ -566,21 +664,32 @@ def external_action_tools(job: HostedHarnessJob) -> list[str]:
     return sorted(tools)
 
 
-def _pinned_scenario_names(job: HostedHarnessJob) -> dict[str, str]:
+def _pinned_scenario_docs(job: HostedHarnessJob) -> dict[str, dict[str, Any]]:
     suite_version = job.suite_version
     documents = suite_version.documents if suite_version is not None else None
     scenarios = documents.get("scenarios") if isinstance(documents, dict) else None
     if not isinstance(scenarios, list):
         return {}
-    names: dict[str, str] = {}
+    docs: dict[str, dict[str, Any]] = {}
     for entry in scenarios:
         if not isinstance(entry, dict):
             continue
-        raw_name = entry.get("name")
-        name = raw_name.strip() if isinstance(raw_name, str) else ""
         key = scenario_key(entry)
-        if key and name:
-            names.setdefault(key, name)
+        if key:
+            docs.setdefault(key, entry)
+    return docs
+
+
+def _pinned_scenario_names(job: HostedHarnessJob) -> dict[str, str]:
+    names: dict[str, str] = {}
+    for key, entry in _pinned_scenario_docs(job).items():
+        resolved = resolve_human_scenario_name(
+            raw_name=entry.get("name") if isinstance(entry.get("name"), str) else None,
+            scenario_key=key,
+            suite_doc=entry,
+        )
+        if resolved:
+            names[key] = resolved
     return names
 
 
@@ -598,16 +707,30 @@ def _trial_sort_key(
 
 
 def _trial_scenario_name(
-    execution: HostedHarnessExecution, pinned_names: dict[str, str]
+    execution: HostedHarnessExecution,
+    pinned_names: dict[str, str],
+    pinned_docs: dict[str, dict[str, Any]] | None = None,
 ) -> str:
     source = execution.source_scenario
-    candidate = (
-        pinned_names.get(source.scenario_key)
-        or (source.name or "").strip()
-        or source.scenario_key
-        or execution.execution_key
+    linked_scenario = getattr(source, "scenario", None)
+    call_execution = getattr(execution, "call_execution", None)
+    return resolve_human_scenario_name(
+        raw_name=pinned_names.get(source.scenario_key) or source.name,
+        scenario_key=source.scenario_key or execution.execution_key,
+        fallback_name=None,
+        suite_doc=(pinned_docs or {}).get(source.scenario_key),
+        scenario_metadata=(
+            getattr(linked_scenario, "metadata", None)
+            if linked_scenario is not None
+            else None
+        ),
+        call_metadata=(
+            getattr(call_execution, "call_metadata", None)
+            if call_execution is not None
+            else None
+        ),
+        max_length=512,
     )
-    return candidate[:512]
 
 
 def resume_plan(
@@ -621,12 +744,13 @@ def resume_plan(
     missing = check_resume_versions(check.job)
     if missing is not None:
         return missing
+    pinned_docs = _pinned_scenario_docs(check.job)
     pinned_names = _pinned_scenario_names(check.job)
     ordered = sorted(check.unfinished, key=_trial_sort_key)
     unfinished: list[ResumePlanTrial] = [
         {
             "scenario_key": execution.execution_key,
-            "scenario_name": _trial_scenario_name(execution, pinned_names),
+            "scenario_name": _trial_scenario_name(execution, pinned_names, pinned_docs),
             "trial_index": execution.trial_index,
         }
         for execution in ordered
@@ -672,6 +796,20 @@ def resume_state(
                     max(0, total_calls - len(unfinished_calls)),
                     len(unfinished_calls),
                     history,
+                    retried_count=compute_retried_count(history=history),
                 )
-        return ResumeState(False, None, None, history)
-    return ResumeState(True, check.finished_count, len(check.unfinished), history)
+        resolved_job = job if isinstance(job, HostedHarnessJob) else None
+        return ResumeState(
+            False,
+            None,
+            None,
+            history,
+            retried_count=compute_retried_count(history=history, job=resolved_job),
+        )
+    return ResumeState(
+        True,
+        check.finished_count,
+        len(check.unfinished),
+        history,
+        retried_count=compute_retried_count(history=history, job=check.job),
+    )

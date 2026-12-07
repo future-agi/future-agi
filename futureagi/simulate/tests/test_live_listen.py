@@ -492,8 +492,6 @@ def test_t17_vapi_call_monitor_ingest_resolve_and_lifecycle_clearing(
 @pytest.mark.parametrize(
     "connector",
     [
-        LiveAgentConnector.RETELL.value,
-        LiveAgentConnector.PHONE.value,
         LiveAgentConnector.VAPI.value,
     ],
 )
@@ -594,7 +592,7 @@ def test_livekit_viewer_token_ttl_clamped_to_remaining_monitor_ttl(
     job, execution, call, capability = _setup_hosted_voice_or_text_run(
         organization,
         workspace,
-        connector=LiveAgentConnector.RETELL.value,
+        connector=LiveAgentConnector.VAPI.value,
         idempotency_key="lvb14-lk-short-ttl",
     )
     room_name = _harness_room_name(job)
@@ -992,7 +990,7 @@ def test_livekit_origin_mismatch_and_missing_credentials_fail_closed(
     job, execution, call, capability = _setup_hosted_voice_or_text_run(
         organization,
         workspace,
-        connector=LiveAgentConnector.RETELL.value,
+        connector=LiveAgentConnector.VAPI.value,
         idempotency_key="lvb14-origin-mismatch",
     )
     room_name = _harness_room_name(job)
@@ -1101,7 +1099,7 @@ def test_finished_and_not_ready_states_return_expected_reasons(
     job, execution, call, _capability = _setup_hosted_voice_or_text_run(
         organization,
         workspace,
-        connector=LiveAgentConnector.PHONE.value,
+        connector=LiveAgentConnector.VAPI.value,
         idempotency_key="lvb14-states",
     )
 
@@ -1306,7 +1304,7 @@ def test_t17_zero_leaks_across_snapshot_events_ws_and_shared_report(
     job, execution, call, capability = _setup_hosted_voice_or_text_run(
         organization,
         workspace,
-        connector=LiveAgentConnector.RETELL.value,
+        connector=LiveAgentConnector.VAPI.value,
         idempotency_key="lvb14-t17-surfaces",
     )
     t17_room = _harness_room_name(job)
@@ -1355,7 +1353,7 @@ def test_t17_zero_leaks_across_snapshot_events_ws_and_shared_report(
     # 1. /live/ snapshot (selector + HTTP endpoint) shows listen_live available=True for Retell without leaking room/url/token.
     snapshot = build_live_run_snapshot(execution)
     assert snapshot["run"]["agent"]["type_stage"] == LiveStageType.CALL.value
-    assert snapshot["run"]["agent"]["connector"] == LiveAgentConnector.RETELL.value
+    assert snapshot["run"]["agent"]["connector"] == LiveAgentConnector.VAPI.value
     assert snapshot["run"]["listen_live"] == {"available": True, "reason": None}
     with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
         live_resp = auth_client.get(
@@ -1547,9 +1545,9 @@ def test_live_trial_http_endpoint_serves_vapi_ws_and_livekit_with_no_store_and_a
     retell_job, retell_exec, retell_call, retell_cap = _setup_hosted_voice_or_text_run(
         organization,
         workspace,
-        connector=LiveAgentConnector.RETELL.value,
+        connector=LiveAgentConnector.VAPI.value,
         source_kind="provider",
-        idempotency_key=f"lv-b14-http-retell-{uuid.uuid4().hex}",
+        idempotency_key=f"lv-b14-http-vapi-lk-{uuid.uuid4().hex}",
         scenario_key=scenario_key,
     )
     retell_room = _harness_room_name(retell_job, scenario_key=scenario_key)
@@ -2139,7 +2137,7 @@ def test_t17_non_monitor_events_strip_livekit_api_key_secret_token_and_listen_ur
     _job, execution, _call, capability = _setup_hosted_voice_or_text_run(
         organization,
         workspace,
-        connector=LiveAgentConnector.RETELL.value,
+        connector=LiveAgentConnector.VAPI.value,
         source_kind="provider",
         idempotency_key=f"lvb14-t17-non-monitor-scrub-{uuid.uuid4().hex}",
     )
@@ -2305,7 +2303,7 @@ def test_livekit_room_name_prefix_mismatch_fails_closed(
     job, execution, call, capability = _setup_hosted_voice_or_text_run(
         organization,
         workspace,
-        connector=LiveAgentConnector.PHONE.value,
+        connector=LiveAgentConnector.VAPI.value,
         idempotency_key=f"lvb14-prefix-check-{uuid.uuid4().hex}",
         scenario_key=scenario_key,
     )
@@ -2391,7 +2389,7 @@ def test_livekit_token_mint_emits_structured_audit_log_without_token(
     job, execution, call, capability = _setup_hosted_voice_or_text_run(
         organization,
         workspace,
-        connector=LiveAgentConnector.RETELL.value,
+        connector=LiveAgentConnector.VAPI.value,
         source_kind="provider",
         idempotency_key=f"lvb14-audit-log-{uuid.uuid4().hex}",
         scenario_key=scenario_key,
@@ -2454,3 +2452,69 @@ def test_livekit_token_mint_emits_structured_audit_log_without_token(
     assert minted_token not in caplog.text
     assert room_name not in caplog.text
     assert _PLATFORM_LK_SECRET not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "connector",
+    [
+        LiveAgentConnector.RETELL.value,
+        LiveAgentConnector.PHONE.value,
+    ],
+)
+def test_retell_and_phone_connectors_gate_listen_live_unsupported(
+    organization, workspace, connector: str
+) -> None:
+    scenario_key = "cancel-subscription__t1"
+    job, execution, call, capability = _setup_hosted_voice_or_text_run(
+        organization,
+        workspace,
+        connector=connector,
+        source_kind="provider",
+        idempotency_key=f"lvb14-gated-{connector}-{uuid.uuid4().hex}",
+        scenario_key=scenario_key,
+    )
+    room_name = _harness_room_name(job, scenario_key=scenario_key)
+    future_expiry = (timezone.now() + timedelta(minutes=5)).strftime(
+        "%Y-%m-%dT%H:%M:%S.000Z"
+    )
+    ingest_event_batch(
+        capability.attempt,
+        [
+            _build_signed_event(
+                capability,
+                sequence=1,
+                event_type=LiveViewEventType.SCENARIO_STARTED.value,
+                payload={"scenario_key": scenario_key},
+            ),
+            _build_signed_event(
+                capability,
+                sequence=2,
+                event_type=AlkV14EventType.CALL_MONITOR.value,
+                payload={
+                    "scenario_key": scenario_key,
+                    "provider": CallMonitorProvider.LIVEKIT.value,
+                    "room_name": room_name,
+                    "livekit_url": _PLATFORM_LK_URL,
+                    "expires_at": future_expiry,
+                },
+            ),
+        ],
+    )
+
+    with override_settings(**_platform_livekit_settings()):
+        resolved = resolve_trial_listen(job, call, execution, trial_is_running=True)
+    assert resolved["available"] is False
+    assert resolved["url"] is None
+    assert resolved["livekit_token"] is None
+    assert (
+        resolved["reason"]
+        == LiveListenUnavailableReason.NOT_SUPPORTED_FOR_PROVIDER.value
+    )
+
+    snapshot = build_live_run_snapshot(execution)
+    assert snapshot["run"]["agent"]["type_stage"] == LiveStageType.CALL.value
+    assert snapshot["run"]["agent"]["connector"] == connector
+    assert snapshot["run"]["listen_live"] == {
+        "available": False,
+        "reason": LiveListenUnavailableReason.PROVIDER_UNSUPPORTED.value,
+    }

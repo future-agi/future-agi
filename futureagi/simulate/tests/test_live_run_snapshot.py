@@ -2286,7 +2286,9 @@ def test_voice_turn_count_counts_agent_turns_only_during_streaming_and_after_rec
                 "scenario_key": first_exec.execution_key,
                 "turn": idx,
                 "role": role,
-                "participant": "Caller" if role == LiveTurnRole.CALLER.value else "Agent",
+                "participant": "Caller"
+                if role == LiveTurnRole.CALLER.value
+                else "Agent",
                 "start_ms": idx * 500,
                 "end_ms": idx * 500 + 300,
                 "text": f"Turn {idx}",
@@ -2320,7 +2322,9 @@ def test_voice_turn_count_counts_agent_turns_only_during_streaming_and_after_rec
                 "scenario_key": second_exec.execution_key,
                 "turn": idx,
                 "role": role,
-                "participant": "Caller" if role == LiveTurnRole.CALLER.value else "Agent",
+                "participant": "Caller"
+                if role == LiveTurnRole.CALLER.value
+                else "Agent",
                 "start_ms": idx * 500,
                 "end_ms": idx * 500 + 300,
                 "text": f"Turn {idx}",
@@ -2332,7 +2336,9 @@ def test_voice_turn_count_counts_agent_turns_only_during_streaming_and_after_rec
         )
 
     streaming_snapshot = build_live_run_snapshot(test_execution)
-    streaming_by_key = {row["scenario_key"]: row for row in streaming_snapshot["trials"]}
+    streaming_by_key = {
+        row["scenario_key"]: row for row in streaming_snapshot["trials"]
+    }
     assert streaming_by_key[first_exec.execution_key]["turn_count"] == 1
     assert streaming_by_key[second_exec.execution_key]["turn_count"] == 2
 
@@ -2363,10 +2369,193 @@ def test_voice_turn_count_counts_agent_turns_only_during_streaming_and_after_rec
         )
         ingest_result_receipt(attempt, receipt_body, replay_usage=False)
         CallExecution.no_workspace_objects.filter(id=exec_row.call_execution_id).update(
-            conversation_metrics_data={"turn_count": agent_turns, "message_count": total_messages}
+            conversation_metrics_data={
+                "turn_count": agent_turns,
+                "message_count": total_messages,
+            }
         )
 
     post_receipt_snapshot = build_live_run_snapshot(test_execution)
     post_by_key = {row["scenario_key"]: row for row in post_receipt_snapshot["trials"]}
     assert post_by_key[first_exec.execution_key]["turn_count"] == 1
     assert post_by_key[second_exec.execution_key]["turn_count"] == 2
+
+
+@pytest.mark.django_db
+def test_canceled_job_without_confirmation_never_reports_stopped(
+    organization, workspace
+):
+    from simulate.selectors.live_run import derive_live_run_status
+
+    script = load_script("sandbox_stop_cleanup_ok")
+    run_job = _create_run_for_script(
+        organization, workspace, script, key_prefix="vel3-unconfirmed-cancel"
+    )
+    run_job.state = HostedHarnessJob.State.CANCELED
+    run_job.save(update_fields=["state", "updated_at"])
+    test_execution = TestExecution.no_workspace_objects.get(
+        id=run_job.test_execution_id
+    )
+    # No cancel record / cancel_status is None -> must stay stop_requested, never stopped.
+    assert (
+        derive_live_run_status(test_execution, run_job) == LiveRunStatus.STOP_REQUESTED
+    )
+
+    # Remote endpoint stop with no cancel record -> stop_unconfirmed, never stopped.
+    endpoint_script = load_script("endpoint_stop_never_confirmed")
+    endpoint_job = _create_run_for_script(
+        organization, workspace, endpoint_script, key_prefix="vel3-endpoint-cancel"
+    )
+    endpoint_job.state = HostedHarnessJob.State.CANCELED
+    endpoint_job.save(update_fields=["state", "updated_at"])
+    endpoint_execution = TestExecution.no_workspace_objects.get(
+        id=endpoint_job.test_execution_id
+    )
+    assert (
+        derive_live_run_status(endpoint_execution, endpoint_job)
+        == LiveRunStatus.STOP_UNCONFIRMED
+    )
+
+
+@pytest.mark.django_db
+def test_human_scenario_title_replaces_machine_evidence_and_case_slugs(
+    organization, workspace
+):
+    from simulate.models import HostedHarnessScenario, Scenarios
+
+    script = load_script("chat_code_agent_happy")
+    run_job = _create_run_for_script(
+        organization, workspace, script, key_prefix="vel5-human-titles"
+    )
+    executions = list(
+        HostedHarnessExecution.no_workspace_objects.filter(job=run_job)
+        .select_related("source_scenario", "call_execution", "call_execution__scenario")
+        .order_by("execution_key")
+    )
+    first_exec, second_exec = executions[0], executions[1]
+    HostedHarnessScenario.no_workspace_objects.filter(
+        id=first_exec.source_scenario_id
+    ).update(name="evidence-5c9e632b011d")
+    CallExecution.no_workspace_objects.filter(id=first_exec.call_execution_id).update(
+        call_metadata={
+            **(first_exec.call_execution.call_metadata or {}),
+            "title": "Prevent duplicate refund on retry",
+        }
+    )
+    HostedHarnessScenario.no_workspace_objects.filter(
+        id=second_exec.source_scenario_id
+    ).update(name="case-002")
+    CallExecution.no_workspace_objects.filter(id=second_exec.call_execution_id).update(
+        call_metadata={
+            **(second_exec.call_execution.call_metadata or {}),
+            "summary": "Update workspace seat count",
+        }
+    )
+    Scenarios.no_workspace_objects.filter(
+        id=first_exec.call_execution.scenario_id
+    ).update(name="evidence-5c9e632b011d", metadata={})
+
+    test_execution = TestExecution.no_workspace_objects.get(
+        id=run_job.test_execution_id
+    )
+    snapshot = build_live_run_snapshot(test_execution)
+    by_key = {row["scenario_key"]: row["scenario_name"] for row in snapshot["trials"]}
+    assert by_key[first_exec.execution_key] == "Prevent duplicate refund on retry"
+    assert by_key[second_exec.execution_key] == "Update workspace seat count"
+
+
+@pytest.mark.django_db
+def test_resume_in_place_exposes_trial_attempt_number_retried_count_and_original_stop(
+    organization, workspace
+):
+    from simulate.services.harness_cancel import (
+        Confirmation,
+        record_confirmation,
+    )
+    from simulate.services.hosted_harness import request_cancellation
+
+    script = load_script("sandbox_stop_cleanup_ok")
+    run_job = _create_run_for_script(
+        organization, workspace, script, key_prefix="vel-d2-attempt-num"
+    )
+    attempt_1 = register_attempt(run_job.id, endpoint_base_url=BASE_URL).attempt
+    executions = list(
+        HostedHarnessExecution.no_workspace_objects.filter(job=run_job)
+        .select_related("source_scenario", "call_execution")
+        .order_by("execution_key")
+    )
+    now = timezone.now()
+    # Trial 0 finished in attempt 1; trials 1, 2, 3 unfinished when stopped.
+    receipt_1 = _make_signed_receipt(
+        attempt_1,
+        executions[0],
+        receipt_status="passed",
+        call_payload={
+            "started_at": (now - timedelta(seconds=10))
+            .astimezone(UTC)
+            .isoformat()
+            .replace("+00:00", "Z"),
+            "ended_at": now.astimezone(UTC).isoformat().replace("+00:00", "Z"),
+            "duration_ms": 10000,
+            "turns": 2,
+            "transcript_artifact": None,
+            "recording_artifacts": [],
+            "stop_reason": "script_completed",
+            "script_completed": True,
+        },
+    )
+    ingest_result_receipt(attempt_1, receipt_1, replay_usage=False)
+
+    request_cancellation(run_job, "user_canceled")
+    run_job.refresh_from_db()
+    run_job.state = HostedHarnessJob.State.CANCELED
+    run_job.terminal_at = now
+    run_job.save(update_fields=["state", "terminal_at", "updated_at"])
+    record_confirmation(run_job.id, Confirmation.SANDBOX_ABSENT)
+
+    # Simulate resume-in-place into attempt 2 for the 3 unfinished trials.
+    rerun_keys = [ex.execution_key for ex in executions[1:]]
+    payload = dict(run_job.payload or {})
+    meta = dict(payload.get("metadata") or {})
+    meta["rerun_execution_keys"] = rerun_keys
+    meta["attempt_cycle_start"] = 2
+    payload["metadata"] = meta
+    HostedHarnessJob.no_workspace_objects.filter(id=run_job.id).update(
+        state=HostedHarnessJob.State.RUNNING,
+        current_attempt_number=2,
+        terminal_at=None,
+        cancel_requested_at=None,
+        payload=payload,
+    )
+    HostedHarnessAttempt.no_workspace_objects.create(
+        job=run_job,
+        attempt_number=2,
+        state=HostedHarnessAttempt.State.RUNNING,
+        expires_at=now + timedelta(hours=1),
+    )
+    TestExecution.no_workspace_objects.filter(id=run_job.test_execution_id).update(
+        status=TestExecution.ExecutionStatus.RUNNING,
+        execution_metadata={
+            "resumes": [
+                {
+                    "at": now.astimezone(UTC).isoformat().replace("+00:00", "Z"),
+                    "by": None,
+                    "calls": 3,
+                }
+            ]
+        },
+    )
+
+    test_execution = TestExecution.no_workspace_objects.get(
+        id=run_job.test_execution_id
+    )
+    snapshot = build_live_run_snapshot(test_execution)
+    _assert_snapshot_invariants(
+        snapshot, job=HostedHarnessJob.no_workspace_objects.get(id=run_job.id)
+    )
+    by_key = {row["scenario_key"]: row for row in snapshot["trials"]}
+    assert by_key[executions[0].execution_key]["attempt_number"] == 1
+    for retried_exec in executions[1:]:
+        assert by_key[retried_exec.execution_key]["attempt_number"] == 2
+    assert snapshot["run"]["resume"]["retried_count"] == 3
+    assert len(snapshot["run"]["stops"]) >= 1

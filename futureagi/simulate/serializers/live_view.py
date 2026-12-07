@@ -599,6 +599,12 @@ class LiveTrialRowSerializer(serializers.Serializer):
         min_value=1,
         help_text="One-based trial repeat index for this scenario.",
     )
+    attempt_number = serializers.IntegerField(
+        min_value=1,
+        required=False,
+        default=1,
+        help_text="One-based job attempt number on which this trial ran or is running.",
+    )
     critical = serializers.BooleanField(
         help_text="True when this scenario is marked critical (must-pass).",
     )

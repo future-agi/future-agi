@@ -1005,3 +1005,44 @@ def test_resume_plan_auth_viewer_and_tenant_isolation(
         _get_resume_plan(auth_client, interrupted_run.test_execution_id).status_code
         == status.HTTP_404_NOT_FOUND
     )
+
+
+@pytest.mark.django_db
+def test_resume_plan_resolves_human_scenario_titles_and_retried_count(
+    organization,
+    workspace,
+    interrupted_run,  # noqa: F811
+):
+    from simulate.selectors.run_resume import resume_plan, resume_state
+
+    test_execution = TestExecution.no_workspace_objects.get(
+        id=interrupted_run.test_execution_id
+    )
+    initial_plan = resume_plan(test_execution, interrupted_run)
+    assert hasattr(initial_plan, "unfinished") and initial_plan.unfinished
+    unfinished_key = initial_plan.unfinished[0]["scenario_key"]
+    target = HostedHarnessExecution.no_workspace_objects.select_related(
+        "source_scenario", "source_scenario__scenario", "call_execution"
+    ).get(job=interrupted_run, execution_key=unfinished_key)
+    HostedHarnessScenario.no_workspace_objects.filter(
+        id=target.source_scenario_id
+    ).update(name="evidence-5c9e632b011d")
+    CallExecution.no_workspace_objects.filter(id=target.call_execution_id).update(
+        call_metadata={
+            **(target.call_execution.call_metadata or {}),
+            "title": "Prevent duplicate refund on retry",
+        }
+    )
+    plan = resume_plan(test_execution, interrupted_run)
+    assert hasattr(plan, "unfinished")
+    by_key = {row["scenario_key"]: row["scenario_name"] for row in plan.unfinished}
+    assert by_key[target.execution_key] == "Prevent duplicate refund on retry"
+
+    TestExecution.no_workspace_objects.filter(id=test_execution.id).update(
+        execution_metadata={
+            "resumes": [{"at": "2026-12-06T00:00:00Z", "by": None, "calls": 3}]
+        }
+    )
+    test_execution.refresh_from_db()
+    state = resume_state(test_execution, interrupted_run)
+    assert state.retried_count == 3
