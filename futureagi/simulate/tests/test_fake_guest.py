@@ -1904,3 +1904,55 @@ class TestSimulateFakeGuestCommand:
         finally:
             cache.delete(fake_guest_listen_url_cache_key(parent_env.id))
             cache.delete(fake_guest_listen_url_cache_key(run_job.id))
+
+
+@pytest.mark.django_db
+def test_healthy_await_cancel_and_active_delay_emit_periodic_heartbeats(
+    organization, workspace, storage
+):
+    # Long await_cancel wait (> 10s simulated) must emit periodic heartbeats so the
+    # stall banner never flashes during an active live call waiting for user Stop.
+    stop_script = load_script("voice_stop_confirmed")
+    stop_job = _create_run_for_script(
+        organization, workspace, stop_script, key_prefix="vel5-await-hb"
+    )
+    slept_total = 0.0
+
+    def _sleep_and_cancel_after_12s(seconds: float) -> None:
+        nonlocal slept_total
+        slept_total += seconds
+        if slept_total >= 12.0 and stop_job.cancel_requested_at is None:
+            request_cancellation(stop_job, "user_canceled")
+
+    stop_report = replay_fake_guest(
+        stop_job,
+        stop_script,
+        speed=0.0,
+        sleep_fn=_sleep_and_cancel_after_12s,
+        cancel_wait_timeout_s=30.0,
+        cancel_poll_interval_s=1.0,
+        start_time=datetime(2026, 12, 4, 15, 0, 0, tzinfo=UTC),
+    )
+    assert stop_report.cancel_received is True
+    assert stop_report.emitted_event_types.count(str(EventType.HEARTBEAT)) >= 3
+    assert stop_report.max_event_gap_s <= 6.0
+
+    # Long healthy trial_active_delay_s (> 10s) must also keep heartbeats flowing.
+    happy_script = load_script("voice_vapi_happy")
+    happy_job = _create_run_for_script(
+        organization, workspace, happy_script, key_prefix="vel5-active-delay-hb"
+    )
+    recorded_sleeps: list[float] = []
+    happy_report = replay_fake_guest(
+        happy_job,
+        happy_script,
+        speed=0.0,
+        sleep_fn=recorded_sleeps.append,
+        trial_active_delay_s=11.0,
+        trial_active_delay_ref=0,
+        start_time=datetime(2026, 12, 4, 16, 0, 0, tzinfo=UTC),
+    )
+    assert happy_report.final_job_state == HostedHarnessJob.State.COMPLETED
+    assert sum(recorded_sleeps) == pytest.approx(11.0)
+    assert happy_report.emitted_event_types.count(str(EventType.HEARTBEAT)) >= 3
+    assert happy_report.max_event_gap_s <= 6.0

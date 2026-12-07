@@ -1240,7 +1240,7 @@ def test_ci_contract_all_v14_events_projected_and_counts_invariants(
             if trial["scenario_key"] == scenario_keys[0]
         )
         assert trial_one["state"] == LiveTrialState.RUNNING.value
-        assert trial_one["turn_count"] == 2
+        assert trial_one["turn_count"] == 1
 
         _, pre_receipt_trial = _fetch_live_trial_detail(
             auth_client, execution.id, trial_one_call_id

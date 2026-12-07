@@ -478,6 +478,7 @@ class RunCallSerializer(serializers.Serializer):
     harness_outcome_status = serializers.CharField(allow_null=True)
     source_scenario_key = serializers.CharField(allow_null=True)
     trial_index = serializers.IntegerField(allow_null=True)
+    attempt_number = serializers.IntegerField(default=1)
     outcome = serializers.ChoiceField(choices=list(OUTCOME_LABELS))
     required_evals_failed = serializers.ListField(
         child=serializers.CharField(),
@@ -940,7 +941,7 @@ def _execution_payload(
             else connected_calls
         ),
         "seed": str(job.seed) if job is not None else None,
-        "resume": asdict(resume or resume_state(execution)),
+        "resume": asdict(resume or resume_state(execution, job)),
         "summary": summary,
         "fix_run": fix_run,
         "must_pass_failed": must_pass_failures(execution),

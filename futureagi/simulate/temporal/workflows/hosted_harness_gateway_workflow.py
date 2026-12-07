@@ -29,6 +29,7 @@ from simulate.temporal.types.hosted_harness_gateway import (
 
 # At roughly 11 history events per poll, leave room below Temporal's 51,200 limit.
 _MAX_POLL_TURNS = 2_000
+_LIVE_VIEW_CANCEL_PATCH = "hosted-harness-live-view-cancel"
 
 
 @workflow.defn
@@ -47,7 +48,10 @@ class HostedHarnessGatewayWorkflow:
     def _is_cancel_requested(self) -> bool:
         return self.cancel_requested
 
-    async def _wait(self, pause: timedelta) -> None:
+    async def _wait(self, pause: timedelta, *, interruptible: bool = True) -> None:
+        if not interruptible:
+            await workflow.sleep(pause)
+            return
         try:
             await workflow.wait_condition(self._is_cancel_requested, timeout=pause)
         except TimeoutError:
@@ -97,6 +101,7 @@ class HostedHarnessGatewayWorkflow:
         backoff: float,
         turns: int = 0,
         cancel_started_at: datetime | None = None,
+        live_view_cancel: bool = True,
     ) -> HostedHarnessGatewayOutput:
         started_at = cancel_started_at or workflow.now()
         retry_window = timedelta(minutes=HOSTED_HARNESS_CLEANUP_RETRY_WINDOW_MINUTES)
@@ -107,10 +112,30 @@ class HostedHarnessGatewayWorkflow:
                 turns=turns,
                 attempt_id=attempt_input.attempt_id,
                 backoff=backoff,
-                cancel_started_at=started_at,
+                cancel_started_at=started_at if live_view_cancel else None,
             )
             turns += 1
-            try:
+            if live_view_cancel:
+                try:
+                    outcome = await workflow.execute_activity(
+                        "cancel_hosted_harness_attempt",
+                        attempt_input,
+                        task_queue=QUEUE_RUNNER,
+                        start_to_close_timeout=timedelta(minutes=4),
+                        retry_policy=RetryPolicy(maximum_attempts=3),
+                        result_type=HostedHarnessPollOutput,
+                    )
+                except ActivityError as exc:
+                    if isinstance(exc.cause, CancelledError):
+                        raise
+                    workflow.logger.warning(
+                        "hosted_harness_cleanup_activity_error job_id=%s attempt_id=%s error=%s",
+                        input.job_id,
+                        attempt_input.attempt_id,
+                        exc,
+                    )
+                    outcome = HostedHarnessPollOutput(done=False, state=last_state)
+            else:
                 outcome = await workflow.execute_activity(
                     "cancel_hosted_harness_attempt",
                     attempt_input,
@@ -119,36 +144,28 @@ class HostedHarnessGatewayWorkflow:
                     retry_policy=RetryPolicy(maximum_attempts=3),
                     result_type=HostedHarnessPollOutput,
                 )
-            except ActivityError as exc:
-                if isinstance(exc.cause, CancelledError):
-                    raise
-                workflow.logger.warning(
-                    "hosted_harness_cleanup_activity_error job_id=%s attempt_id=%s error=%s",
-                    input.job_id,
-                    attempt_input.attempt_id,
-                    exc,
-                )
-                outcome = HostedHarnessPollOutput(done=False, state=last_state)
             last_state = outcome.state
             if outcome.done:
                 return HostedHarnessGatewayOutput(
                     job_id=input.job_id, state=outcome.state
                 )
-            elapsed = workflow.now() - started_at
-            if elapsed >= retry_window:
-                workflow.logger.warning(
-                    "hosted_harness_cleanup_retry_exhausted alert=true job_id=%s attempt_id=%s elapsed_seconds=%s",
-                    input.job_id,
-                    attempt_input.attempt_id,
-                    int(elapsed.total_seconds()),
-                )
-                return HostedHarnessGatewayOutput(
-                    job_id=input.job_id, state=outcome.state
-                )
+            if live_view_cancel:
+                elapsed = workflow.now() - started_at
+                if elapsed >= retry_window:
+                    workflow.logger.warning(
+                        "hosted_harness_cleanup_retry_exhausted alert=true job_id=%s attempt_id=%s elapsed_seconds=%s",
+                        input.job_id,
+                        attempt_input.attempt_id,
+                        int(elapsed.total_seconds()),
+                    )
+                    return HostedHarnessGatewayOutput(
+                        job_id=input.job_id, state=outcome.state
+                    )
             await workflow.sleep(timedelta(seconds=15))
 
     @workflow.run
     async def run(self, input: HostedHarnessGatewayInput) -> HostedHarnessGatewayOutput:
+        live_view_cancel = workflow.patched(_LIVE_VIEW_CANCEL_PATCH)
         turns = 0
         attempt_id: str | None = None
         backoff = input.initial_backoff_seconds
@@ -166,7 +183,7 @@ class HostedHarnessGatewayWorkflow:
             input = replace(input, checkpoint=None)
 
         while True:
-            if self._is_cancel_requested():
+            if live_view_cancel and self._is_cancel_requested():
                 return await self._run_cancel_loop(
                     input,
                     HostedHarnessAttemptInput(
@@ -175,48 +192,68 @@ class HostedHarnessGatewayWorkflow:
                     backoff=backoff,
                     turns=turns,
                     cancel_started_at=cancel_started_at,
+                    live_view_cancel=True,
                 )
             launch_canceled = False
             cancel_waiter: asyncio.Task[None] | None = None
             try:
                 if attempt_id is None:
-                    launch_handle = workflow.start_activity(
-                        "launch_hosted_harness_job",
-                        input,
-                        task_queue=QUEUE_RUNNER,
-                        # A cold runtime build can exceed twenty minutes; a short bound cancels and restarts it.
-                        start_to_close_timeout=timedelta(minutes=45),
-                        heartbeat_timeout=timedelta(
-                            seconds=HOSTED_HARNESS_LAUNCH_HEARTBEAT_TIMEOUT_SECONDS
-                        ),
-                        cancellation_type=workflow.ActivityCancellationType.WAIT_CANCELLATION_COMPLETED,
-                        retry_policy=RetryPolicy(
-                            maximum_attempts=input.max_infrastructure_attempts,
-                            initial_interval=timedelta(seconds=1),
-                            maximum_interval=timedelta(seconds=15),
-                        ),
-                        result_type=HostedHarnessLaunchOutput,
-                    )
-                    cancel_waiter = asyncio.create_task(
-                        workflow.wait_condition(self._is_cancel_requested)
-                    )
-                    waitables: set[asyncio.Task[Any]] = {launch_handle, cancel_waiter}
-                    done, _ = await asyncio.wait(
-                        waitables, return_when=asyncio.FIRST_COMPLETED
-                    )
-                    if launch_handle not in done:
-                        launch_handle.cancel()
-                    launched = await launch_handle
-                    attempt_id = launched.attempt_id
-                    launch_canceled = launched.canceled
+                    if live_view_cancel:
+                        launch_handle = workflow.start_activity(
+                            "launch_hosted_harness_job",
+                            input,
+                            task_queue=QUEUE_RUNNER,
+                            # A cold runtime build can exceed twenty minutes; a short bound cancels and restarts it.
+                            start_to_close_timeout=timedelta(minutes=45),
+                            heartbeat_timeout=timedelta(
+                                seconds=HOSTED_HARNESS_LAUNCH_HEARTBEAT_TIMEOUT_SECONDS
+                            ),
+                            cancellation_type=workflow.ActivityCancellationType.WAIT_CANCELLATION_COMPLETED,
+                            retry_policy=RetryPolicy(
+                                maximum_attempts=input.max_infrastructure_attempts,
+                                initial_interval=timedelta(seconds=1),
+                                maximum_interval=timedelta(seconds=15),
+                            ),
+                            result_type=HostedHarnessLaunchOutput,
+                        )
+                        cancel_waiter = asyncio.create_task(
+                            workflow.wait_condition(self._is_cancel_requested)
+                        )
+                        waitables: set[asyncio.Task[Any]] = {
+                            launch_handle,
+                            cancel_waiter,
+                        }
+                        done, _ = await asyncio.wait(
+                            waitables, return_when=asyncio.FIRST_COMPLETED
+                        )
+                        if launch_handle not in done:
+                            launch_handle.cancel()
+                        launched = await launch_handle
+                        attempt_id = launched.attempt_id
+                        launch_canceled = launched.canceled
+                    else:
+                        launched = await workflow.execute_activity(
+                            "launch_hosted_harness_job",
+                            input,
+                            task_queue=QUEUE_RUNNER,
+                            start_to_close_timeout=timedelta(minutes=45),
+                            retry_policy=RetryPolicy(
+                                maximum_attempts=input.max_infrastructure_attempts,
+                                initial_interval=timedelta(seconds=1),
+                                maximum_interval=timedelta(seconds=15),
+                            ),
+                            result_type=HostedHarnessLaunchOutput,
+                        )
+                        attempt_id = launched.attempt_id
             except ActivityError as exc:
-                if self._is_cancel_requested():
+                if live_view_cancel and self._is_cancel_requested():
                     return await self._run_cancel_loop(
                         input,
                         HostedHarnessAttemptInput(attempt_id="", job_id=input.job_id),
                         backoff=backoff,
                         turns=turns,
                         cancel_started_at=cancel_started_at,
+                        live_view_cancel=True,
                     )
                 if isinstance(exc.cause, CancelledError):
                     raise
@@ -260,7 +297,7 @@ class HostedHarnessGatewayWorkflow:
             attempt_input = HostedHarnessAttemptInput(
                 attempt_id=attempt_id, job_id=input.job_id
             )
-            if launch_canceled or self._is_cancel_requested():
+            if launch_canceled or (live_view_cancel and self._is_cancel_requested()):
                 self.cancel_requested = True
                 return await self._run_cancel_loop(
                     input,
@@ -268,6 +305,7 @@ class HostedHarnessGatewayWorkflow:
                     backoff=backoff,
                     turns=turns,
                     cancel_started_at=cancel_started_at,
+                    live_view_cancel=live_view_cancel,
                 )
             while True:
                 self._maybe_continue_as_new(
@@ -283,6 +321,7 @@ class HostedHarnessGatewayWorkflow:
                         backoff=backoff,
                         turns=turns,
                         cancel_started_at=cancel_started_at,
+                        live_view_cancel=live_view_cancel,
                     )
                 turns += 1
                 try:
@@ -314,7 +353,9 @@ class HostedHarnessGatewayWorkflow:
                         attempt_id,
                         exc,
                     )
-                    await self._wait(timedelta(seconds=15))
+                    await self._wait(
+                        timedelta(seconds=15), interruptible=live_view_cancel
+                    )
                     continue
                 if outcome.cancel_requested:
                     self.cancel_requested = True
@@ -328,8 +369,8 @@ class HostedHarnessGatewayWorkflow:
                     # gateway parked the job in RETRY_WAIT. Back off, then
                     # relaunch a fresh attempt (new sandbox + capability token).
                     break
-                await self._wait(timedelta(seconds=15))
-            await self._wait(timedelta(seconds=backoff))
+                await self._wait(timedelta(seconds=15), interruptible=live_view_cancel)
+            await self._wait(timedelta(seconds=backoff), interruptible=live_view_cancel)
             backoff = min(backoff * 2, input.max_backoff_seconds)
             attempt_id = None
 

@@ -1,12 +1,14 @@
 import asyncio
 import uuid
+from datetime import timedelta
 
 import pytest
 from temporalio import activity, workflow
 from temporalio.api.enums.v1 import EventType
+from temporalio.common import RetryPolicy
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
-from temporalio.worker import UnsandboxedWorkflowRunner, Worker
+from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
 from simulate.temporal.constants import QUEUE_RUNNER
 from simulate.temporal.types.hosted_harness_gateway import (
@@ -210,17 +212,19 @@ class LongRunningActivities:
 
     @activity.defn(name="poll_hosted_harness_attempt")
     async def poll(self, input: HostedHarnessAttemptInput) -> HostedHarnessPollOutput:
-        return self._observe("poll", input.attempt_id, "completed")
+        return await self._observe("poll", input.attempt_id, "completed")
 
     @activity.defn(name="cancel_hosted_harness_attempt")
     async def cancel(self, input: HostedHarnessAttemptInput) -> HostedHarnessPollOutput:
-        return self._observe("cancel", input.attempt_id, "canceled")
+        return await self._observe("cancel", input.attempt_id, "canceled")
 
-    def _observe(self, action, attempt_id, terminal_state):
+    async def _observe(self, action, attempt_id, terminal_state):
         self.turns.append((action, attempt_id, activity.info().workflow_run_id))
         turn = len(self.turns)
         if self.after_turn is not None:
-            self.after_turn(turn)
+            maybe_coro = self.after_turn(turn)
+            if asyncio.iscoroutine(maybe_coro):
+                await maybe_coro
         if turn in self.retry_on:
             return HostedHarnessPollOutput(
                 done=False, state="retry_wait", retryable=True
@@ -231,7 +235,7 @@ class LongRunningActivities:
         )
 
 
-async def _run_long_job(options, acts, *, cancel=False):
+async def _run_long_job(options, acts, *, cancel=False, on_handle=None):
     async with await WorkflowEnvironment.start_time_skipping(**options) as env:
         # The start payload predates checkpointing (no checkpoint key at all).
         handle = await env.client.start_workflow(
@@ -247,6 +251,8 @@ async def _run_long_job(options, acts, *, cancel=False):
             id=f"hosted-long-{uuid.uuid4()}",
             task_queue=QUEUE_RUNNER,
         )
+        if on_handle is not None:
+            on_handle(handle)
         if cancel:
             await handle.signal(HostedHarnessGatewayWorkflow.cancel)
         async with Worker(
@@ -371,3 +377,218 @@ async def test_cancel_loop_rollover_preserves_cleanup_retry_window(
         for action, attempt, _ in acts.turns
     )
     assert len({run_id for _, _, run_id in acts.turns}) > 1
+
+
+@pytest.mark.asyncio
+async def test_mid_poll_cancel_signal_rolls_over_and_counts_retry_window_from_first_cancel_turn(
+    temporal_test_server_options, monkeypatch
+):
+    monkeypatch.setattr(gateway, "_MAX_POLL_TURNS", 15, raising=False)
+    workflow_handle = None
+
+    def capture_handle(handle):
+        nonlocal workflow_handle
+        workflow_handle = handle
+
+    async def cancel_after_five_polls(turn: int):
+        if turn == 5:
+            assert workflow_handle is not None
+            await workflow_handle.signal(HostedHarnessGatewayWorkflow.cancel)
+
+    acts = LongRunningActivities(settle_on=10_000, after_turn=cancel_after_five_polls)
+    result, _ = await _run_long_job(
+        temporal_test_server_options,
+        acts,
+        cancel=False,
+        on_handle=capture_handle,
+    )
+
+    assert result == HostedHarnessGatewayOutput("job-long", "pending")
+    assert acts.launches == 1
+    poll_turns = [turn for turn in acts.turns if turn[0] == "poll"]
+    cancel_turns = [turn for turn in acts.turns if turn[0] == "cancel"]
+    assert acts.turns[:5] == poll_turns
+    assert acts.turns[5:] == cancel_turns
+    assert len(poll_turns) == 5
+    # Full 30-minute cleanup retry window (120 * 15s intervals = 121 cancel turns)
+    # measured from the first cancel turn rather than workflow start.
+    assert len(cancel_turns) == 121
+    assert all(attempt == "attempt-1" for _, attempt, _ in acts.turns)
+    assert len({run_id for _, _, run_id in cancel_turns}) > 1
+
+
+@workflow.defn(name="HostedHarnessGatewayWorkflow")
+class _LegacyDevGatewayWorkflow:
+    """Pre-patch dev HostedHarnessGatewayWorkflow used to generate replay fixtures."""
+
+    def __init__(self) -> None:
+        self.cancel_requested = False
+
+    @workflow.signal
+    def cancel(self) -> None:
+        self.cancel_requested = True
+
+    @workflow.run
+    async def run(self, input: HostedHarnessGatewayInput) -> HostedHarnessGatewayOutput:
+        attempt_id = None
+        while True:
+            if attempt_id is None:
+                launched = await workflow.execute_activity(
+                    "launch_hosted_harness_job",
+                    input,
+                    task_queue=QUEUE_RUNNER,
+                    start_to_close_timeout=timedelta(minutes=45),
+                    retry_policy=RetryPolicy(
+                        maximum_attempts=input.max_infrastructure_attempts,
+                        initial_interval=timedelta(seconds=1),
+                        maximum_interval=timedelta(seconds=15),
+                    ),
+                    result_type=HostedHarnessLaunchOutput,
+                )
+                attempt_id = launched.attempt_id
+            attempt_input = HostedHarnessAttemptInput(attempt_id=attempt_id)
+            while True:
+                if self.cancel_requested:
+                    outcome = await workflow.execute_activity(
+                        "cancel_hosted_harness_attempt",
+                        attempt_input,
+                        task_queue=QUEUE_RUNNER,
+                        start_to_close_timeout=timedelta(minutes=4),
+                        retry_policy=RetryPolicy(maximum_attempts=3),
+                        result_type=HostedHarnessPollOutput,
+                    )
+                    if outcome.done:
+                        return HostedHarnessGatewayOutput(
+                            job_id=input.job_id, state=outcome.state
+                        )
+                    await workflow.sleep(timedelta(seconds=15))
+                    continue
+                outcome = await workflow.execute_activity(
+                    "poll_hosted_harness_attempt",
+                    attempt_input,
+                    task_queue=QUEUE_RUNNER,
+                    start_to_close_timeout=timedelta(minutes=5),
+                    retry_policy=RetryPolicy(
+                        maximum_attempts=3,
+                        initial_interval=timedelta(seconds=1),
+                        maximum_interval=timedelta(seconds=15),
+                    ),
+                    result_type=HostedHarnessPollOutput,
+                )
+                if outcome.done:
+                    return HostedHarnessGatewayOutput(
+                        job_id=input.job_id, state=outcome.state
+                    )
+                await workflow.sleep(timedelta(seconds=15))
+
+
+@pytest.mark.asyncio
+async def test_legacy_dev_histories_replay_without_nondeterminism(
+    temporal_test_server_options,
+):
+    launch_started = asyncio.Event()
+    release_launch = asyncio.Event()
+
+    class LegacyActivities:
+        def __init__(self, *, cancel_settle_turn: int, block_launch: bool) -> None:
+            self.cancel_settle_turn = cancel_settle_turn
+            self.block_launch = block_launch
+            self.cancel_calls = 0
+
+        @activity.defn(name="launch_hosted_harness_job")
+        async def launch(
+            self, _: HostedHarnessGatewayInput
+        ) -> HostedHarnessLaunchOutput:
+            if self.block_launch:
+                launch_started.set()
+                await release_launch.wait()
+            return HostedHarnessLaunchOutput(attempt_id="attempt-legacy")
+
+        @activity.defn(name="poll_hosted_harness_attempt")
+        async def poll(self, _: HostedHarnessAttemptInput) -> HostedHarnessPollOutput:
+            return HostedHarnessPollOutput(done=False, state="pending")
+
+        @activity.defn(name="cancel_hosted_harness_attempt")
+        async def cancel(self, _: HostedHarnessAttemptInput) -> HostedHarnessPollOutput:
+            self.cancel_calls += 1
+            done = self.cancel_calls >= self.cancel_settle_turn
+            return HostedHarnessPollOutput(
+                done=done, state="canceled" if done else "cleaning_up"
+            )
+
+    replayer = Replayer(
+        workflows=[HostedHarnessGatewayWorkflow],
+        workflow_runner=UnsandboxedWorkflowRunner(),
+    )
+
+    # Case (a): Cancel signal arrived while launch was running on dev.
+    acts_launch_cancel = LegacyActivities(cancel_settle_turn=2, block_launch=True)
+    async with await WorkflowEnvironment.start_time_skipping(
+        **temporal_test_server_options
+    ) as env:
+        async with Worker(
+            env.client,
+            task_queue=QUEUE_RUNNER,
+            workflows=[_LegacyDevGatewayWorkflow],
+            activities=[
+                acts_launch_cancel.launch,
+                acts_launch_cancel.poll,
+                acts_launch_cancel.cancel,
+            ],
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            handle = await env.client.start_workflow(
+                _LegacyDevGatewayWorkflow.run,
+                HostedHarnessGatewayInput(
+                    job_id="job-legacy-launch-cancel",
+                    endpoint_base_url="https://example.test",
+                    max_infrastructure_attempts=2,
+                    initial_backoff_seconds=1,
+                    max_backoff_seconds=4,
+                ),
+                id=f"legacy-launch-cancel-{uuid.uuid4()}",
+                task_queue=QUEUE_RUNNER,
+            )
+            await asyncio.wait_for(launch_started.wait(), timeout=15)
+            await handle.signal(_LegacyDevGatewayWorkflow.cancel)
+            release_launch.set()
+            result = await asyncio.wait_for(handle.result(), timeout=30)
+            assert result.state == "canceled"
+            history_a = await handle.fetch_history()
+
+    await replayer.replay_workflow(history_a)
+
+    # Case (b): Cancel cleanup ran past 30 minutes (125 turns) on dev.
+    acts_long_cancel = LegacyActivities(cancel_settle_turn=125, block_launch=False)
+    async with await WorkflowEnvironment.start_time_skipping(
+        **temporal_test_server_options
+    ) as env:
+        async with Worker(
+            env.client,
+            task_queue=QUEUE_RUNNER,
+            workflows=[_LegacyDevGatewayWorkflow],
+            activities=[
+                acts_long_cancel.launch,
+                acts_long_cancel.poll,
+                acts_long_cancel.cancel,
+            ],
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            handle = await env.client.start_workflow(
+                _LegacyDevGatewayWorkflow.run,
+                HostedHarnessGatewayInput(
+                    job_id="job-legacy-long-cancel",
+                    endpoint_base_url="https://example.test",
+                    max_infrastructure_attempts=2,
+                    initial_backoff_seconds=1,
+                    max_backoff_seconds=4,
+                ),
+                id=f"legacy-long-cancel-{uuid.uuid4()}",
+                task_queue=QUEUE_RUNNER,
+            )
+            await handle.signal(_LegacyDevGatewayWorkflow.cancel)
+            result = await asyncio.wait_for(handle.result(), timeout=60)
+            assert result.state == "canceled"
+            history_b = await handle.fetch_history()
+
+    await replayer.replay_workflow(history_b)

@@ -2596,3 +2596,34 @@ def test_builder_turn_usage_reads_report_records_and_reconciles_ledger() -> None
     assert len(payload["by_action"]) == 1
     assert payload["by_action"][0]["quantity"] == 2.0
     assert payload["by_action"][0]["credits"] == pytest.approx(20.5)
+
+
+@pytest.mark.django_db
+def test_external_provider_cost_copy_omits_sandbox_cleanup(organization, workspace):
+    t0 = timezone.now().replace(microsecond=0)
+    execution, job, attempt = _create_hosted_run(
+        organization,
+        workspace,
+        connector=LiveAgentConnector.VAPI.value,
+        source_kind="remote",
+        job_state=HostedHarnessJob.State.COMPLETED,
+        execution_status=TestExecution.ExecutionStatus.COMPLETED,
+    )
+    assert attempt is not None
+    cleanup = HostedHarnessCleanupReceipt.no_workspace_objects.create(
+        attempt=attempt,
+        provider_ref="vapi-attempt-1",
+        verified_absent=True,
+        details={},
+    )
+    unsealed = get_run_cost(execution)
+    assert unsealed["state"] == RunCostState.PROVISIONAL.value
+    assert "sandbox" not in (unsealed["final_reason"] or "").lower()
+    assert "usage seal" in (unsealed["final_reason"] or "").lower()
+
+    cleanup.details = {"usage_sealed_at": (t0 + timedelta(minutes=1)).isoformat()}
+    cleanup.save(update_fields=["details", "updated_at"])
+    sealed = get_run_cost(execution)
+    assert sealed["state"] == RunCostState.FINAL.value
+    assert "sandbox" not in (sealed["final_reason"] or "").lower()
+    assert "sealed" in (sealed["final_reason"] or "").lower()

@@ -2642,7 +2642,11 @@ def test_snapshot_query_count_invariant_across_trial_counts(settings) -> None:
         assert cold_snapshot["run"]["counts"]["total"] == scenario_count
         assert cold_snapshot["run"]["counts"]["running"] == scenario_count
         assert cold_snapshot["run"]["agent"]["multi_agent"] is True
-        assert all(trial["turn_count"] == 1 for trial in cold_snapshot["trials"])
+        assert all(
+            trial["turn_count"]
+            == (0 if trial["scenario_key"] == seeded.scenario_keys[0] else 1)
+            for trial in cold_snapshot["trials"]
+        )
 
         connection.queries_log.clear()
         with CaptureQueriesContext(connection) as warm_queries:

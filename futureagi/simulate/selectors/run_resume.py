@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import re
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, Literal, TypedDict, cast
 
-from django.db.models import OuterRef, Prefetch, QuerySet, Subquery
+from django.db.models import Max, OuterRef, Prefetch, QuerySet, Subquery
 from django.db.models.fields.json import KeyTextTransform, KeyTransform
 
 from simulate.constants.hosted_harness import USER_CANCELED
@@ -24,6 +23,7 @@ from simulate.models import (
     TestExecution,
 )
 from simulate.selectors.environment_documents import version_contract
+from simulate.selectors.live_run_status import resolve_human_scenario_name
 from simulate.selectors.stage_outputs import stage_output
 from simulate.services.harness_tool_reach import production_only
 from simulate.services.harness_usage import (
@@ -101,76 +101,51 @@ class ResumeState:
     retried_count: int = 0
 
 
-_MACHINE_SCENARIO_NAME_RE = re.compile(
-    r"^(?:evidence-[0-9a-f]{8,}|case-\d+)$", re.IGNORECASE
-)
-_HUMAN_SCENARIO_TITLE_KEYS: tuple[str, ...] = (
-    "title",
-    "display_name",
-    "summary",
-    "scenario_title",
-    "description",
-)
-
-
-def _clean_title_value(raw: Any) -> str:
-    if not isinstance(raw, str):
-        return ""
-    first_line = raw.strip().splitlines()[0].strip() if raw.strip() else ""
-    return first_line
-
-
-def _is_machine_scenario_name(name: str) -> bool:
-    return bool(_MACHINE_SCENARIO_NAME_RE.match(name.strip()))
-
-
-def _extract_human_title_from_mapping(mapping: Any) -> str:
-    if not isinstance(mapping, dict):
-        return ""
-    for key in _HUMAN_SCENARIO_TITLE_KEYS:
-        candidate = _clean_title_value(mapping.get(key))
-        if candidate and not _is_machine_scenario_name(candidate):
-            return candidate
-    raw_name = _clean_title_value(mapping.get("name"))
-    if raw_name and not _is_machine_scenario_name(raw_name):
-        return raw_name
-    evidence = mapping.get("evidence")
-    if isinstance(evidence, dict):
-        for key in ("title", "display_name", "summary", "name", "description"):
-            candidate = _clean_title_value(evidence.get(key))
-            if candidate and not _is_machine_scenario_name(candidate):
-                return candidate
-    return ""
-
-
-def resolve_human_scenario_name(
-    *,
-    raw_name: str | None,
-    scenario_key: str,
-    fallback_name: str | None = None,
-    suite_doc: Any = None,
-    scenario_metadata: Any = None,
-    call_metadata: Any = None,
-    max_length: int = 512,
-) -> str:
-    cleaned_raw = _clean_title_value(raw_name)
-    if cleaned_raw and not _is_machine_scenario_name(cleaned_raw):
-        return cleaned_raw[:max_length]
-    for source_mapping in (suite_doc, scenario_metadata, call_metadata):
-        extracted = _extract_human_title_from_mapping(source_mapping)
-        if extracted:
-            return extracted[:max_length]
-    cleaned_fallback = _clean_title_value(fallback_name)
-    if cleaned_fallback and not _is_machine_scenario_name(cleaned_fallback):
-        return cleaned_fallback[:max_length]
-    return (cleaned_raw or cleaned_fallback or scenario_key)[:max_length]
+def retried_trial_attempt_numbers(job: HostedHarnessJob | None) -> list[int]:
+    """Resolve per-trial attempt numbers for multi-attempt hosted jobs."""
+    if job is None or int(job.current_attempt_number or 1) <= 1:
+        return []
+    current_attempt = max(1, int(job.current_attempt_number or 1))
+    metadata = job.payload.get("metadata") if isinstance(job.payload, dict) else None
+    raw_rerun_keys = (
+        metadata.get("rerun_execution_keys") if isinstance(metadata, dict) else None
+    )
+    rerun_keys = (
+        {key for key in raw_rerun_keys if isinstance(key, str) and key}
+        if isinstance(raw_rerun_keys, list)
+        else set()
+    )
+    max_receipt_attempt_by_exec: dict[Any, int] = {
+        row["execution_id"]: int(row["max_attempt"] or 1)
+        for row in HostedHarnessReceipt.no_workspace_objects.filter(
+            job=job,
+            execution_id__isnull=False,
+        )
+        .values("execution_id")
+        .annotate(max_attempt=Max("attempt_number"))
+    }
+    attempts: list[int] = []
+    for (
+        execution_id,
+        execution_key,
+    ) in HostedHarnessExecution.no_workspace_objects.filter(job=job).values_list(
+        "id", "execution_key"
+    ):
+        receipt_attempt = max_receipt_attempt_by_exec.get(execution_id)
+        if receipt_attempt is not None:
+            attempts.append(max(1, receipt_attempt))
+        elif execution_key in rerun_keys:
+            attempts.append(current_attempt)
+        else:
+            attempts.append(1)
+    return attempts
 
 
 def compute_retried_count(
     *,
     history: list[dict[str, Any]],
     job: HostedHarnessJob | None = None,
-    trial_attempt_numbers: list[int] | None = None,
+    trial_attempt_numbers: Sequence[int] | None = None,
 ) -> int:
     from_trials = (
         sum(1 for num in trial_attempt_numbers if isinstance(num, int) and num > 1)
@@ -773,6 +748,20 @@ def resume_states(executions: list[TestExecution]) -> dict[Any, ResumeState]:
     }
 
 
+def _resolve_job_for_retried_count(
+    test_execution: TestExecution,
+    job: HostedHarnessJob | None,
+) -> HostedHarnessJob | None:
+    if isinstance(job, HostedHarnessJob):
+        return job
+    if job is not _READ_JOB:
+        return None
+    metadata = test_execution.execution_metadata
+    if not isinstance(metadata, dict) or not metadata.get("harness_job_id"):
+        return None
+    return _run_jobs([test_execution.id]).first()
+
+
 def resume_state(
     test_execution: TestExecution, job: HostedHarnessJob | None = _READ_JOB
 ) -> ResumeState:
@@ -781,6 +770,12 @@ def resume_state(
     history = list((test_execution.execution_metadata or {}).get(RESUMES) or [])
     check = check_resume(test_execution, job)
     if isinstance(check, ResumeRefused):
+        resolved_job = _resolve_job_for_retried_count(test_execution, job)
+        retried_count = compute_retried_count(
+            history=history,
+            job=resolved_job,
+            trial_attempt_numbers=retried_trial_attempt_numbers(resolved_job),
+        )
         if (
             job in (_READ_JOB, None)
             and test_execution.status in SETTLED_RUN_STATUSES
@@ -796,20 +791,23 @@ def resume_state(
                     max(0, total_calls - len(unfinished_calls)),
                     len(unfinished_calls),
                     history,
-                    retried_count=compute_retried_count(history=history),
+                    retried_count=retried_count,
                 )
-        resolved_job = job if isinstance(job, HostedHarnessJob) else None
         return ResumeState(
             False,
             None,
             None,
             history,
-            retried_count=compute_retried_count(history=history, job=resolved_job),
+            retried_count=retried_count,
         )
     return ResumeState(
         True,
         check.finished_count,
         len(check.unfinished),
         history,
-        retried_count=compute_retried_count(history=history, job=check.job),
+        retried_count=compute_retried_count(
+            history=history,
+            job=check.job,
+            trial_attempt_numbers=retried_trial_attempt_numbers(check.job),
+        ),
     )

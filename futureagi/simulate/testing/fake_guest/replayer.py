@@ -187,6 +187,9 @@ def _transcript_role(role: TurnRole) -> str:
     return "system"
 
 
+_HEALTHY_HEARTBEAT_INTERVAL_S = 5.0
+
+
 class FakeGuestReplayer:
     """Replays a YAML script against hosted-harness attempt ingestion endpoints."""
 
@@ -498,18 +501,60 @@ class FakeGuestReplayer:
                     return step.outcome, step.stop_confirmation
         return CleanupOutcome.VERIFIED_ABSENT, StopConfirmationOutcome.SANDBOX_ABSENT
 
+    def _emit_healthy_heartbeat(self) -> None:
+        active_keys = [
+            self._target(ref).scenario_key for ref in sorted(self._active_trials)
+        ]
+        queued = max(
+            0,
+            len(self._selected_trial_refs)
+            - len(self._completed_trials)
+            - len(self._active_trials),
+        )
+        self._emit_event(
+            HarnessStage.RUNNING,
+            EventType.HEARTBEAT,
+            {"active": active_keys, "queued": queued},
+        )
+
     def _wait_wall_seconds(
-        self, wall_seconds: float, *, interrupt_on_cancel: bool
+        self,
+        wall_seconds: float,
+        *,
+        interrupt_on_cancel: bool,
+        emit_heartbeats: bool = False,
     ) -> None:
         if wall_seconds <= 0:
             return
-        self._now = self._now + timedelta(seconds=wall_seconds)
-        if self._sleep_fn is not time.sleep:
-            self._sleep_fn(wall_seconds)
-        elif interrupt_on_cancel and self._cancel_event is not None:
-            self._cancel_event.wait(timeout=wall_seconds)
-        else:
-            self._sleep_fn(wall_seconds)
+        if not emit_heartbeats or wall_seconds < _HEALTHY_HEARTBEAT_INTERVAL_S:
+            self._now = self._now + timedelta(seconds=wall_seconds)
+            if self._sleep_fn is not time.sleep:
+                self._sleep_fn(wall_seconds)
+            elif interrupt_on_cancel and self._cancel_event is not None:
+                self._cancel_event.wait(timeout=wall_seconds)
+            else:
+                self._sleep_fn(wall_seconds)
+            if self._sleep_fn is time.sleep:
+                self._now = max(self._now, timezone.now())
+            return
+
+        remaining = wall_seconds
+        while remaining > 0:
+            slice_s = min(_HEALTHY_HEARTBEAT_INTERVAL_S, remaining)
+            if self._sleep_fn is not time.sleep:
+                self._sleep_fn(slice_s)
+            elif interrupt_on_cancel and self._cancel_event is not None:
+                self._cancel_event.wait(timeout=slice_s)
+            else:
+                self._sleep_fn(slice_s)
+            self._now = self._now + timedelta(seconds=slice_s)
+            if self._sleep_fn is time.sleep:
+                self._now = max(self._now, timezone.now())
+            remaining -= slice_s
+            if interrupt_on_cancel and self._cancel_requested(check_db=True):
+                return
+            if remaining > 0:
+                self._emit_healthy_heartbeat()
 
     def _advance_delay(self, seconds: float) -> None:
         if seconds <= 0:
@@ -1012,7 +1057,9 @@ class FakeGuestReplayer:
                 and self._pre_terminal_delay_s > 0
             ):
                 self._wait_wall_seconds(
-                    self._pre_terminal_delay_s, interrupt_on_cancel=True
+                    self._pre_terminal_delay_s,
+                    interrupt_on_cancel=True,
+                    emit_heartbeats=True,
                 )
                 if self._cancel_requested():
                     return _StepOutcome.CANCELLED_EXTERNALLY
@@ -1143,16 +1190,33 @@ class FakeGuestReplayer:
 
         if not received and self._cancel_wait_timeout_s > 0:
             deadline = time.monotonic() + self._cancel_wait_timeout_s
+            elapsed_since_heartbeat_s = 0.0
             while not received:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     break
                 wait_slice = min(self._cancel_poll_interval_s, remaining)
+                slice_started = time.monotonic()
                 if self._cancel_event is not None and self._sleep_fn is time.sleep:
                     self._cancel_event.wait(timeout=wait_slice)
                 else:
                     self._sleep_fn(wait_slice)
+                actual_elapsed = (
+                    max(wait_slice, time.monotonic() - slice_started)
+                    if self._sleep_fn is time.sleep
+                    else wait_slice
+                )
+                self._now = self._now + timedelta(seconds=actual_elapsed)
+                if self._sleep_fn is time.sleep:
+                    self._now = max(self._now, timezone.now())
+                elapsed_since_heartbeat_s += actual_elapsed
                 received = self._cancel_requested(check_db=True)
+                if (
+                    not received
+                    and elapsed_since_heartbeat_s >= _HEALTHY_HEARTBEAT_INTERVAL_S
+                ):
+                    self._emit_healthy_heartbeat()
+                    elapsed_since_heartbeat_s = 0.0
 
         if not received:
             self._cancel_received = False
@@ -1247,7 +1311,9 @@ class FakeGuestReplayer:
             or step.trial_ref == self._trial_active_delay_ref
         ):
             self._wait_wall_seconds(
-                self._trial_active_delay_s, interrupt_on_cancel=True
+                self._trial_active_delay_s,
+                interrupt_on_cancel=True,
+                emit_heartbeats=True,
             )
             if self._cancel_requested():
                 return True
@@ -1295,7 +1361,9 @@ class FakeGuestReplayer:
                 or step.trial_ref == self._trial_grading_delay_ref
             ):
                 self._wait_wall_seconds(
-                    self._trial_grading_delay_s, interrupt_on_cancel=True
+                    self._trial_grading_delay_s,
+                    interrupt_on_cancel=True,
+                    emit_heartbeats=True,
                 )
                 if self._cancel_requested():
                     return True

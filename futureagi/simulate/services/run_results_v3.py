@@ -13,6 +13,7 @@ from typing import Any, NamedTuple, cast, get_args
 
 from django.core.cache import cache
 from django.db import connections, router
+from django.db.models import F, Max
 from django.utils import timezone
 
 from model_hub.models.develop_dataset import Cell
@@ -20,9 +21,16 @@ from simulate.constants.hosted_harness import SCENARIO_FAILURE_CODES
 from simulate.models import (
     CallExecution,
     HostedHarnessExecution,
+    HostedHarnessJob,
+    HostedHarnessReceipt,
     HostedHarnessScenario,
+    Scenarios,
     SimulateEvalConfig,
     TestExecution,
+)
+from simulate.selectors.live_run_status import (
+    is_machine_scenario_name,
+    resolve_human_scenario_name,
 )
 from simulate.serializers.hosted_harness import HARNESS_FAILURE_DOMAINS
 from simulate.services.call_provider import (
@@ -120,7 +128,16 @@ CALL_ROW_FIELDS = (
     "ended_at",
     "overall_score",
 )
-CALL_ROW_SCENARIO_FIELDS = ("name", "metadata")
+CALL_ROW_SCENARIO_FIELDS = ("name", "metadata", "scenario_type", "dataset_id")
+SCENARIO_TITLE_METADATA_KEYS = (
+    "title",
+    "display_name",
+    "summary",
+    "scenario_title",
+    "description",
+    "name",
+    "evidence",
+)
 CALL_ROW_METADATA_KEYS = (
     "row_data",
     "row_id",
@@ -135,6 +152,7 @@ CALL_ROW_METADATA_KEYS = (
     "harness_scenario_key",
     "harness_trial_index",
     STARTED_BY_KEY,
+    *SCENARIO_TITLE_METADATA_KEYS,
     *SCORING_META_KEYS,
 )
 
@@ -377,6 +395,58 @@ def _persona_details(value: Any) -> dict[str, Any] | None:
     }
 
 
+def _attach_harness_attempt_numbers(
+    calls: list[CallExecution],
+    executions: Sequence[HostedHarnessExecution],
+) -> None:
+    if not executions:
+        return
+    calls_by_id = {call.id: call for call in calls}
+    multi_attempt_executions = [
+        execution
+        for execution in executions
+        if int(getattr(execution, "job_attempt_number", 1) or 1) > 1
+    ]
+    if not multi_attempt_executions:
+        for execution in executions:
+            call = calls_by_id.get(execution.call_execution_id)
+            if call is not None:
+                call._harness_attempt_number = 1  # type: ignore[attr-defined]
+        return
+    exec_ids = [execution.id for execution in multi_attempt_executions]
+    max_receipt_attempt_by_exec = {
+        row["execution_id"]: int(row["max_attempt"] or 1)
+        for row in HostedHarnessReceipt.all_objects.filter(execution_id__in=exec_ids)
+        .values("execution_id")
+        .annotate(max_attempt=Max("attempt_number"))
+    }
+    job_ids = {execution.job_id for execution in multi_attempt_executions}
+    job_payloads = dict(
+        HostedHarnessJob.no_workspace_objects.filter(id__in=job_ids).values_list(
+            "id", "payload"
+        )
+    )
+    for execution in executions:
+        call = calls_by_id.get(execution.call_execution_id)
+        if call is None:
+            continue
+        receipt_attempt = max_receipt_attempt_by_exec.get(execution.id)
+        if receipt_attempt is not None:
+            call._harness_attempt_number = max(1, receipt_attempt)  # type: ignore[attr-defined]
+            continue
+        attempt_num = max(1, int(getattr(execution, "job_attempt_number", 1) or 1))
+        if attempt_num > 1:
+            payload = job_payloads.get(execution.job_id)
+            meta = payload.get("metadata") if isinstance(payload, Mapping) else None
+            rerun_keys = (
+                meta.get("rerun_execution_keys") if isinstance(meta, Mapping) else None
+            )
+            if isinstance(rerun_keys, list) and execution.execution_key in rerun_keys:
+                call._harness_attempt_number = attempt_num  # type: ignore[attr-defined]
+                continue
+        call._harness_attempt_number = 1  # type: ignore[attr-defined]
+
+
 def _harness_scenarios(
     calls: list[CallExecution],
 ) -> dict[str, HostedHarnessScenario]:
@@ -387,13 +457,15 @@ def _harness_scenarios(
     # all_objects, as the sub-goal filter and facet joins do: a pruned
     # scenario still describes the calls it ran.
     # One row per call either way, so no ordering is needed.
-    executions = (
+    executions = list(
         HostedHarnessExecution.all_objects.filter(call_execution_id__in=call_ids)
         .order_by()
         .select_related("source_scenario")
+        .annotate(job_attempt_number=F("job__current_attempt_number"))
     )
     for execution in executions:
         scenarios[str(execution.call_execution_id)] = execution.source_scenario
+    _attach_harness_attempt_numbers(calls, executions)
     for scenario in HostedHarnessScenario.all_objects.filter(
         call_execution_id__in=call_ids
     ).order_by():
@@ -548,14 +620,58 @@ def _shared_columns(call: CallExecution, sources: _RowSources) -> dict[str, Any]
         or sources.scenario_dimensions.get("situation")
         or row_dimensions.get("situation")
     )
+    harness_scenario = sources.harness_scenario
+    scenario_name = call.scenario.name
+    if harness_scenario is not None:
+        suite_doc = getattr(harness_scenario, "_suite_doc", None) or row_data or None
+        is_suite_placeholder = (
+            call.scenario.scenario_type == Scenarios.ScenarioTypes.DATASET
+            or call.scenario.dataset_id is not None
+        )
+        preferred_name = (
+            harness_scenario.name or None
+            if is_suite_placeholder
+            or not call.scenario.name
+            or is_machine_scenario_name(call.scenario.name)
+            else call.scenario.name
+        )
+        scenario_name = resolve_human_scenario_name(
+            raw_name=preferred_name,
+            scenario_key=(
+                harness_scenario.scenario_key
+                or str(metadata.get("harness_scenario_key") or "")
+            ),
+            fallback_name=None if is_suite_placeholder else call.scenario.name,
+            suite_doc=suite_doc,
+            scenario_metadata=sources.scenario_metadata,
+            call_metadata=metadata,
+        )
+    if goal == call.scenario.name and scenario_name != call.scenario.name:
+        goal = scenario_name
     return {
-        "scenario": call.scenario.name,
+        "scenario": scenario_name,
         "scenario_details": str(situation) if situation else None,
         "goal": str(goal),
         "ideal_outcome": str(ideal_outcome) if ideal_outcome else None,
         "persona": persona_details.get("name") if persona_details else None,
         "persona_details": persona_details,
     }
+
+
+def _resolve_row_attempt_number(
+    db_attempt: int | None,
+    receipt: Mapping[str, Any],
+) -> int:
+    if isinstance(db_attempt, int) and db_attempt > 1:
+        return db_attempt
+    raw_receipt_attempt = receipt.get("attempt_number")
+    if (
+        isinstance(raw_receipt_attempt, int)
+        and not isinstance(raw_receipt_attempt, bool)
+        and raw_receipt_attempt > 1
+    ):
+        return raw_receipt_attempt
+    return max(1, db_attempt or 1)
 
 
 def _authored_branches(
@@ -1097,6 +1213,9 @@ def build_call_rows(
                 or _unscored_reason(outcome, sub_goal_results),
                 "source_scenario_key": metadata.get("harness_scenario_key"),
                 "trial_index": metadata.get("harness_trial_index"),
+                "attempt_number": _resolve_row_attempt_number(
+                    getattr(call, "_harness_attempt_number", None), receipt
+                ),
                 "modality": call.simulation_call_type,
                 "provider": call_agent_provider(call),
                 "started_at": call.started_at,

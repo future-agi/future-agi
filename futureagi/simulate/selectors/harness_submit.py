@@ -6,8 +6,9 @@ import uuid
 from typing import Any
 
 from simulate.constants.live_view import LiveRunStatus
-from simulate.models import HostedHarnessJob
+from simulate.models import HostedHarnessJob, RunStopRecord
 from simulate.selectors.agent_environments import in_scope
+from simulate.selectors.live_run_status import derive_canceled_live_run_status
 from simulate.services.harness_cancel import cancel_status
 from simulate.services.hosted_harness import (
     PLATFORM_FAILURE_DOMAINS,
@@ -21,14 +22,7 @@ def derive_live_run_status(job: HostedHarnessJob) -> LiveRunStatus:
     if state == HostedHarnessJob.State.COMPLETED:
         return LiveRunStatus.COMPLETED
     if state == HostedHarnessJob.State.CANCELED:
-        stop_state = cancel_status(job)
-        if stop_state == "confirmed" or stop_state is None:
-            return LiveRunStatus.STOPPED
-        if stop_state == "cleanup_failed":
-            return LiveRunStatus.CLEANUP_FAILED
-        if stop_state == "unconfirmed":
-            return LiveRunStatus.STOP_UNCONFIRMED
-        return LiveRunStatus.STOP_REQUESTED
+        return derive_canceled_live_run_status(job)
     if state == HostedHarnessJob.State.FAILED:
         failure_domain = (job.failure or {}).get("domain")
         if failure_domain in PLATFORM_FAILURE_DOMAINS:
@@ -38,7 +32,7 @@ def derive_live_run_status(job: HostedHarnessJob) -> LiveRunStatus:
         state == HostedHarnessJob.State.CLEANING_UP
         or job.cancel_requested_at is not None
     ):
-        if cancel_status(job) == "cleanup_failed":
+        if cancel_status(job) == RunStopRecord.Status.CLEANUP_FAILED.value:
             return LiveRunStatus.CLEANUP_FAILED
         return LiveRunStatus.STOP_REQUESTED
     if state in (HostedHarnessJob.State.RUNNING, HostedHarnessJob.State.FINALIZING):
