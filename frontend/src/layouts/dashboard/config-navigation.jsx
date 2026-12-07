@@ -1,6 +1,7 @@
 /* eslint-disable react-refresh/only-export-components */
 import React from "react";
 import { useMemo } from "react";
+import Box from "@mui/material/Box";
 import {
   useWorkspaceFromList,
   useWorkspacesList,
@@ -444,11 +445,33 @@ const SettingsIcons = {
   Security: settingsIcon("Security"),
 };
 
+function CurrentWorkspaceMark() {
+  return (
+    <Box
+      component="span"
+      sx={{
+        display: "inline-flex",
+        alignItems: "center",
+        px: 0.75,
+        py: 0.125,
+        borderRadius: 0.5,
+        bgcolor: "action.selected",
+        color: "text.primary",
+        typography: "s3",
+        fontWeight: "fontWeightMedium",
+        whiteSpace: "nowrap",
+      }}
+    >
+      Current
+    </Box>
+  );
+}
+
 export function useNavSettingsData() {
   const { user } = useAuthContext();
   const { isCloud } = useDeploymentMode();
   const { allowed: hostUpdatesAllowed } = useHostUpdateAccess();
-  const { currentWorkspaceRole } = useWorkspace();
+  const { currentWorkspaceId, currentWorkspaceRole } = useWorkspace();
 
   const { data: workspaces = [] } = useWorkspacesList({
     enabled: !!user?.ws_enabled,
@@ -620,12 +643,17 @@ export function useNavSettingsData() {
           title: ws.display_name || ws.name,
           path: `/dashboard/settings/workspace/${ws.id}`,
           icon: SettingsIcons.Workspaces,
+          ...(currentWorkspaceId &&
+            String(ws.id) === String(currentWorkspaceId) && {
+              info: <CurrentWorkspaceMark />,
+            }),
         })),
       });
     }
 
     return result;
   }, [
+    currentWorkspaceId,
     effectiveRole,
     isOrgAdminPlus,
     isWsAdmin,

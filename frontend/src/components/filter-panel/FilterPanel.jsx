@@ -607,7 +607,11 @@ function FilterRow({
           onChange={(e) =>
             onChange(index, { ...filter, operator: e.target.value })
           }
-          sx={{ minWidth: compact ? 104 : 110, fontSize: 12, height: rowHeight }}
+          sx={{
+            minWidth: compact ? 104 : 110,
+            fontSize: 12,
+            height: rowHeight,
+          }}
           MenuProps={{
             transitionDuration: 0,
             sx: { zIndex: (theme) => theme.zIndex.modal + 10 },
@@ -824,6 +828,34 @@ const FilterPanel = ({
   const [rows, setRows] = useState([{ ...defaultRow }]);
   const applyTimerRef = useRef(null);
   const lastAppliedRef = useRef(undefined);
+  const wasOpenRef = useRef(false);
+  const latestRef = useRef({ rows, fieldMap, keyedOperators, onApply });
+  latestRef.current = { rows, fieldMap, keyedOperators, onApply };
+
+  const flushPendingApply = useCallback(() => {
+    if (applyTimerRef.current) {
+      clearTimeout(applyTimerRef.current);
+      applyTimerRef.current = null;
+    }
+    const {
+      rows: currentRows,
+      fieldMap: currentFieldMap,
+      keyedOperators: currentKeyedOperators,
+      onApply: currentOnApply,
+    } = latestRef.current;
+    const result = buildFilterResult(
+      currentRows,
+      currentFieldMap,
+      currentKeyedOperators,
+    );
+    // `result` is rebuilt on every run, so callers keying off its identity
+    // (an AG Grid datasource, a memo) would refetch even when nothing
+    // changed. Compare by value and stay quiet when it hasn't.
+    const serialized = serializeFilters(result);
+    if (serialized === lastAppliedRef.current) return;
+    lastAppliedRef.current = serialized;
+    currentOnApply(result);
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -877,24 +909,29 @@ const FilterPanel = ({
     );
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Auto-apply on row changes (debounced)
+  // Auto-apply on row changes (debounced); flush pending edits if the panel
+  // closes before the debounce window finishes.
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      if (wasOpenRef.current) {
+        wasOpenRef.current = false;
+        flushPendingApply();
+      }
+      return;
+    }
+    wasOpenRef.current = true;
     if (applyTimerRef.current) clearTimeout(applyTimerRef.current);
     applyTimerRef.current = setTimeout(() => {
-      const result = buildFilterResult(rows, fieldMap, keyedOperators);
-      // `result` is rebuilt on every run, so callers keying off its identity
-      // (an AG Grid datasource, a memo) would refetch even when nothing
-      // changed. Compare by value and stay quiet when it hasn't.
-      const serialized = serializeFilters(result);
-      if (serialized === lastAppliedRef.current) return;
-      lastAppliedRef.current = serialized;
-      onApply(result);
+      applyTimerRef.current = null;
+      flushPendingApply();
     }, 400);
     return () => {
-      if (applyTimerRef.current) clearTimeout(applyTimerRef.current);
+      if (applyTimerRef.current) {
+        clearTimeout(applyTimerRef.current);
+        applyTimerRef.current = null;
+      }
     };
-  }, [rows, open]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [rows, open, flushPendingApply]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A `single` field holds exactly one value, so a second row targeting it can
   // never be honoured — apply merges the rows and the caller keeps one value
@@ -965,11 +1002,25 @@ const FilterPanel = ({
   }, [aiQuery, aiParseQuery, filterFields, fieldMap, projectId, source]);
 
   const handleClear = useCallback(() => {
-    setRows([{ ...defaultRow }]);
+    if (applyTimerRef.current) {
+      clearTimeout(applyTimerRef.current);
+      applyTimerRef.current = null;
+    }
+    const clearedRows = [{ ...defaultRow }];
+    latestRef.current.rows = clearedRows;
+    setRows(clearedRows);
     lastAppliedRef.current = serializeFilters(null);
     onApply(null);
     onClose();
   }, [defaultRow, onApply, onClose]);
+
+  const handleClose = useCallback(
+    (...args) => {
+      flushPendingApply();
+      onClose?.(...args);
+    },
+    [flushPendingApply, onClose],
+  );
 
   const handleApplyFromNlp = useCallback((nlpRows) => {
     setRows(nlpRows);
@@ -988,7 +1039,7 @@ const FilterPanel = ({
     <Popover
       open={open}
       anchorEl={anchorEl}
-      onClose={onClose}
+      onClose={handleClose}
       anchorOrigin={{ vertical: "bottom", horizontal: popoverEdge }}
       transformOrigin={{ vertical: "top", horizontal: popoverEdge }}
       slotProps={{
@@ -1144,7 +1195,11 @@ const FilterPanel = ({
                 startIcon={<Iconify icon="mingcute:add-line" width={14} />}
                 onClick={handleAddRow}
                 disabled={!nextAvailableField}
-                sx={compact ? { color: "text.secondary" } : { textTransform: "none", fontSize: 12, fontWeight: 500 }}
+                sx={
+                  compact
+                    ? { color: "text.secondary" }
+                    : { textTransform: "none", fontSize: 12, fontWeight: 500 }
+                }
               >
                 Add filter
               </Button>
@@ -1154,7 +1209,15 @@ const FilterPanel = ({
                   color="inherit"
                   disabled={activeFilterCount === 0}
                   onClick={handleClear}
-                  sx={compact ? { color: "text.primary" } : { textTransform: "none", fontSize: 12, color: "text.secondary" }}
+                  sx={
+                    compact
+                      ? { color: "text.primary" }
+                      : {
+                          textTransform: "none",
+                          fontSize: 12,
+                          color: "text.secondary",
+                        }
+                  }
                 >
                   Clear all
                 </Button>

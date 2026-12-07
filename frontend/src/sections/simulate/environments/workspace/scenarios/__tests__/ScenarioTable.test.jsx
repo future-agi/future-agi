@@ -295,3 +295,25 @@ describe("scenario row buttons", () => {
     );
   });
 });
+
+describe("ScenarioTable — scenario cell layout", () => {
+  it("gives the Scenario column enough default width and allows badges to wrap below long names", async () => {
+    const { DEFAULT_WIDTHS } = await import("../scenarioColumnWidths");
+    expect(DEFAULT_WIDTHS.Scenario).toBeGreaterThanOrEqual(260);
+
+    const longName =
+      "Customer requests full refund after missed cancellation window";
+    renderTable({
+      rows: [{ ...rows[0], name: longName, draftChange: "added" }],
+    });
+
+    const nameEl = screen.getByText(longName);
+    const titleStack = nameEl.closest(".MuiStack-root");
+    expect(getComputedStyle(titleStack).flexWrap).toBe("wrap");
+
+    const unsavedStack = screen
+      .getByText("Save to run")
+      .closest(".MuiStack-root");
+    expect(getComputedStyle(unsavedStack).flexWrap).toBe("wrap");
+  });
+});
