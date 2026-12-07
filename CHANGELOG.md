@@ -10,6 +10,7 @@
 
 ### Bug Fixes
 
+- **evals:** Updating an evaluation's grading settings through the API now saves a new default version in the same transaction unless marked as a draft, and saving a version aligns the evaluation with that version.
 - **evals:** Editing one dataset column's evaluation no longer changes the evaluation's default version for everyone else.
 - **simulate:** Asking a question over a run's calls using one of the run's evaluations now grades with the same model, knowledge-base, and supported runtime settings as the run, refuses unsupported settings with distinct codes, checks size and usage against the resolved model, and includes the config ID with its applied settings in the ask summary.
 - **gateway:** Changing a provider's base URL or API format now requires its API key in the same save, so a saved key is never sent to a new address. This includes changing a Bedrock region or a Vertex project or location, which changes the provider's address; the edit dialog explains why it asks for the key again. Unchanged settings still save without re-entering the key.
