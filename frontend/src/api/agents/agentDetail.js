@@ -49,6 +49,21 @@ export const toRun = (raw) => ({
   completedAt: raw.completed_at ?? null,
 });
 
+export const toLibrarySkill = (raw) => ({
+  id: raw.id,
+  skillId: raw.skill_id,
+  skillName: raw.skill_name,
+  skillDescription: raw.skill_description ?? "",
+  selector: raw.selector ?? {},
+  selectorKind:
+    raw.selector_kind ?? (raw.selector?.label ? "label" : "version"),
+  label: raw.label ?? raw.selector?.label ?? null,
+  resolvedVersionId: raw.resolved_version_id ?? null,
+  resolvedVersionNumber: raw.resolved_version_number ?? null,
+  display: raw.display ?? "",
+  attachedAt: raw.attached_at ?? null,
+});
+
 export const toVersion = (v) => ({
   id: v.id,
   number: v.version_number,
@@ -71,10 +86,13 @@ export const toVersion = (v) => ({
         message: v.check_failure.message ?? "",
         retryable: !!v.check_failure.retryable,
         missing: v.check_failure.missing ?? [],
+        invalid: v.check_failure.invalid ?? [],
+        files: v.check_failure.files ?? [],
       }
     : null,
   environmentsCount: v.environments_count ?? 0,
   source: v.source ?? null,
+  librarySkills: (v.library_skills ?? []).map(toLibrarySkill),
 });
 
 export const CHECK_POLL_MS = 5000;
@@ -93,6 +111,11 @@ export const mapAgentDetail = (raw) => ({
   name: raw.agent_name,
   assistantId: raw.assistant_id || null,
   provider: raw.provider || null,
+  apiKey: raw.api_key || null,
+  websocketUrl: raw.websocket_url || null,
+  livekitUrl: raw.livekit_url || null,
+  livekitAgentName: raw.livekit_agent_name || null,
+  livekitApiKey: raw.livekit_api_key || null,
   createdAt: raw.created_at ?? null,
   activeVersionId: raw.active_version?.id ?? null,
   activeVersionNumber: raw.active_version?.version_number ?? null,
@@ -138,6 +161,8 @@ export const mapAgentDetail = (raw) => ({
   sourceCheckedAt: raw.source_checked_at ?? null,
   sourceCheckIntervalSeconds: raw.source_check_interval_seconds ?? null,
   observabilityProviderId: raw.observability_provider ?? null,
+  epochConstraints: raw.epoch_constraints ?? null,
+  mustPassSummary: raw.must_pass_summary ?? null,
 });
 
 const toStoredAgent = (d) => ({
@@ -213,7 +238,11 @@ export function useAgentRuns(agentId, { limit = 5 } = {}) {
   });
 }
 
-export function useAgentVersion(agentId, versionId) {
+export function useAgentVersion(
+  agentId,
+  versionId,
+  { pollCheck = false } = {},
+) {
   return useQuery({
     queryKey: ["agents", "version", agentId, versionId],
     queryFn: async () =>
@@ -226,6 +255,12 @@ export function useAgentVersion(agentId, versionId) {
       ),
     select: mapVersionDetail,
     enabled: !!agentId && !!versionId,
+    refetchInterval: pollCheck
+      ? (query) =>
+          !query.state.data || query.state.data.preflight_status === "pending"
+            ? CHECK_POLL_MS
+            : false
+      : false,
   });
 }
 
@@ -305,7 +340,7 @@ const listAgentEnvironments = async (agentId) => {
   }
 };
 
-export function useAgentEnvironments(agentId) {
+export function useAgentEnvironments(agentId, { enabled = true } = {}) {
   return useQuery({
     queryKey: ["agents", "environments", agentId],
     queryFn: () => listAgentEnvironments(agentId),
@@ -322,7 +357,7 @@ export function useAgentEnvironments(agentId) {
         policy: toPolicy(e.agent_policy),
         lastRun: e.last_run ? toRun(e.last_run) : null,
       })),
-    enabled: !!agentId,
+    enabled: !!agentId && enabled,
   });
 }
 
@@ -354,6 +389,63 @@ export function useEditVoiceCredentials(agentId) {
     mutationFn: (body) =>
       axios.put(endpoints.agentDefinitions.edit(agentId), body),
     onSuccess: () => invalidateVersions(queryClient, agentId),
+  });
+}
+
+/**
+ * Partial update of agent-level Epoch Constraints (never creates a new agent version).
+ * @param {string | undefined} agentId
+ * @returns {import("@tanstack/react-query").UseMutationResult<any, unknown, any>}
+ */
+export function useUpdateAgentConstraints(agentId) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: async (patch) => {
+      const payload = unwrap(
+        (
+          await axios.put(endpoints.agentDefinitions.edit(agentId), {
+            epoch_constraints: patch,
+          })
+        ).data,
+      );
+      return payload?.agent ?? payload;
+    },
+    onSuccess: (agent) => {
+      if (
+        agent &&
+        typeof agent === "object" &&
+        agent.epoch_constraints !== undefined
+      ) {
+        queryClient.setQueryData(agentDetailQueryKey(agentId), (prev) =>
+          prev
+            ? {
+                ...prev,
+                epoch_constraints: agent.epoch_constraints,
+              }
+            : prev,
+        );
+      }
+      queryClient.removeQueries({
+        queryKey: ["agent-fix-launch-options"],
+      });
+      return queryClient.invalidateQueries({
+        queryKey: agentDetailQueryKey(agentId),
+      });
+    },
+  });
+}
+
+export function useEditAgentConnection(agentId) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body) =>
+      axios.put(endpoints.agentDefinitions.edit(agentId), body),
+    onSuccess: () =>
+      Promise.all([
+        invalidateVersions(queryClient, agentId),
+        queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+      ]),
   });
 }
 
@@ -453,13 +545,13 @@ export function useObserveSetupCode() {
 }
 
 // One change to the agent by kind: `sync` reads the branch head, `upload` a
-// new archive, `manual` a prompt edit, `credentials` new values. Answers
-// 202 with the new version, or 200 with `up_to_date` and the version that
-// already stands for that content.
+// new archive, `manual` a prompt edit, `credentials` new values, `skills`
+// attaches or detaches library skills. Answers 202 with the new version, or
+// 200 with `up_to_date` and the version that already stands for that content.
 export function useChangeVersion(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (body) =>
+    mutationFn: async (/** @type {Record<string, any>} */ body) =>
       (
         await axios.post(
           endpoints.agentDefinitions.changeVersion(agentId),
@@ -468,7 +560,33 @@ export function useChangeVersion(agentId) {
       ).data,
     // The values sent are not kept once the form is gone.
     gcTime: 0,
-    onSuccess: () => invalidateVersions(queryClient, agentId),
+    onSuccess: (_data, variables) =>
+      Promise.all([
+        invalidateVersions(queryClient, agentId),
+        queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+        ...(variables?.kind === "skills"
+          ? [queryClient.invalidateQueries({ queryKey: ["skills"] })]
+          : []),
+      ]),
+  });
+}
+
+export function useRestoreVersion(agentId) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ versionId }) =>
+      (
+        await axios.post(
+          endpoints.agentDefinitions.restoreVersion(agentId, versionId),
+          {},
+        )
+      ).data,
+    onSuccess: () =>
+      Promise.all([
+        invalidateVersions(queryClient, agentId),
+        queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+        queryClient.invalidateQueries({ queryKey: ["skills"] }),
+      ]),
   });
 }
 
@@ -551,6 +669,8 @@ export function useBuildPreflight(agentId, versionId, { enabled = true } = {}) {
         })
       ).data,
     enabled: !!agentId && enabled,
+    staleTime: 0,
+    refetchOnMount: "always",
   });
 }
 
@@ -566,7 +686,11 @@ const nullOn404 = async (request) => {
   }
 };
 
-export function useCodeTree(agentId, versionId, { enabled = true } = {}) {
+export function useCodeTree(
+  agentId,
+  versionId,
+  { enabled = true, retry, errorHandled = false } = {},
+) {
   return useQuery({
     queryKey: ["agents", "code", "tree", agentId, versionId],
     queryFn: () =>
@@ -574,6 +698,8 @@ export function useCodeTree(agentId, versionId, { enabled = true } = {}) {
         axios.get(endpoints.agentDefinitions.codeTree(agentId, versionId)),
       ),
     enabled: !!agentId && !!versionId && enabled,
+    ...(retry !== undefined ? { retry } : {}),
+    ...(errorHandled ? { meta: { errorHandled: true } } : {}),
   });
 }
 

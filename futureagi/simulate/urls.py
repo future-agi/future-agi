@@ -1,4 +1,4 @@
-from django.urls import include, path
+from django.urls import include, path, re_path
 from rest_framework.routers import DefaultRouter
 
 from simulate.views.agent_fix import (
@@ -21,6 +21,11 @@ from simulate.views.chat_simulation import (
     TestExecutionChatBatchView,
 )
 from simulate.views.debug_analysis import TestExecutionDebugAnalysisView
+from simulate.views.harness_named_suites import HarnessNamedSuiteViewSet
+from simulate.views.harness_quality_review import (
+    HarnessScenarioQualityReviewBulkView,
+    HarnessScenarioQualityReviewView,
+)
 from simulate.views.harness_scenario_tags import HarnessScenarioTagViewSet
 from simulate.views.preview_pagination import (
     RunTestPreviewExecutionsView,
@@ -31,6 +36,24 @@ from simulate.views.prompt_simulation import (
     PromptSimulationDetailView,
     PromptSimulationListCreateView,
     PromptSimulationScenariosView,
+)
+from simulate.views.rl_front_door import (
+    CheckKeyView,
+    CreateSessionView,
+    CreateView,
+    DeleteSessionView,
+    DeleteView,
+    EpisodeRelayView,
+    ListEnvironmentsView,
+    PingView,
+    ReadyRlAccessView,
+    RlAccessView,
+    RunEpisodesView,
+    RunsView,
+    SessionsView,
+    SessionView,
+    SplitsView,
+    TasksView,
 )
 from simulate.views.run_test import (
     AddEvalConfigView,
@@ -146,6 +169,7 @@ from .views.agent_versions import (
     RemovedAgentVersionDeleteView,
 )
 from .views.alk_simulate_ingestion import ALKSimulateIngestionViewSet
+from .views.harness_benchmark import HarnessBenchmarkViewSet
 from .views.harness_environment import HarnessEnvironmentViewSet
 from .views.harness_github_webhook import HarnessGitHubWebhookView
 from .views.harness_job import HarnessJobViewSet
@@ -178,6 +202,7 @@ from .views.run_asks import (
     RunAskStopView,
     RunAsksView,
 )
+from .views.run_policy import SimulationRunPolicyView
 from .views.run_results_v3 import (
     CallExecutionV3DetailView,
     CallExecutionV3WorkersView,
@@ -188,9 +213,20 @@ from .views.run_results_v3 import (
     RunTracesV3View,
     RunTrialRoutesV3View,
 )
+from .views.sandbox_logs import (
+    AgentScanLogsView,
+    AgentVersionPreflightLogsView,
+    CallSandboxLogsV3View,
+    RunSandboxLogsV3View,
+)
 from .views.scenarios import EditScenarioPromptsView
 
 app_name = "simulate"
+
+# The Open Reward Standard routes. A stock client calls environment routes bare or under the
+# environment's name, with or without a trailing slash.
+_RL = r"^api/rl/v1/"
+_RL_ENV = r"(?:(?P<env_name>[^/]+)/)?"
 
 # Set up router for API endpoints
 router = DefaultRouter()
@@ -216,9 +252,17 @@ router.register(
     basename="harness-scenario-tags",
 )
 router.register(
+    r"harness-environments/(?P<environment_id>[^/.]+)/named-suites",
+    HarnessNamedSuiteViewSet,
+    basename="harness-named-suites",
+)
+router.register(
     r"harness-environments",
     HarnessEnvironmentViewSet,
     basename="harness-environment",
+)
+router.register(
+    r"harness-benchmarks", HarnessBenchmarkViewSet, basename="harness-benchmark"
 )
 router.register(r"harness-releases", HarnessReleaseViewSet, basename="harness-release")
 router.register(
@@ -247,7 +291,22 @@ router.register(
 )
 
 urlpatterns = [
+    path(
+        "api/harness-environments/<uuid:environment_id>/scenarios/quality-review/bulk/",
+        HarnessScenarioQualityReviewBulkView.as_view(),
+        name="harness-scenario-quality-review-bulk",
+    ),
+    path(
+        "api/harness-environments/<uuid:environment_id>/scenarios/<str:scenario_key>/quality-review/",
+        HarnessScenarioQualityReviewView.as_view(),
+        name="harness-scenario-quality-review",
+    ),
     path("api/", include(router.urls)),
+    path(
+        "api/run-policy/",
+        SimulationRunPolicyView.as_view(),
+        name="simulation-run-policy",
+    ),
     path(
         "api/agent-fix-engine/<uuid:pk>/v1/chat/completions",
         AgentFixModelView.as_view(),
@@ -297,6 +356,16 @@ urlpatterns = [
         "v3/test-executions/<uuid:test_execution_id>/export/",
         RunExportV3View.as_view(),
         name="v3-test-execution-export",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/sandbox-logs/",
+        RunSandboxLogsV3View.as_view(),
+        name="v3-test-execution-sandbox-logs",
+    ),
+    path(
+        "v3/call-executions/<uuid:call_execution_id>/sandbox-logs/",
+        CallSandboxLogsV3View.as_view(),
+        name="v3-call-execution-sandbox-logs",
     ),
     path(
         "v3/test-executions/<uuid:test_execution_id>/asks/",
@@ -367,6 +436,54 @@ urlpatterns = [
         "api/harness/ingress/<str:token>/<path:target_path>",
         HostedHarnessIngressProxyView.as_view(),
         name="hosted-harness-ingress-proxy-path",
+    ),
+    re_path(
+        _RL + r"list_environments/?$",
+        ListEnvironmentsView.as_view(),
+        name="rl-list-environments",
+    ),
+    re_path(
+        _RL + r"create_session/?$",
+        CreateSessionView.as_view(),
+        name="rl-create-session",
+    ),
+    re_path(_RL + r"ping/?$", PingView.as_view(), name="rl-ping"),
+    re_path(_RL + r"check_key/?$", CheckKeyView.as_view(), name="rl-check-key"),
+    re_path(_RL + r"runs/?$", RunsView.as_view(), name="rl-runs"),
+    re_path(
+        _RL + r"runs/(?P<run_id>[^/]+)/episodes/?$",
+        RunEpisodesView.as_view(),
+        name="rl-run-episodes",
+    ),
+    path(
+        "api/rl-access/<uuid:environment_id>/",
+        RlAccessView.as_view(),
+        name="rl-access",
+    ),
+    path(
+        "api/rl-access/ready/<uuid:suite_release_id>/",
+        ReadyRlAccessView.as_view(),
+        name="rl-access-ready",
+    ),
+    re_path(_RL + r"sessions/?$", SessionsView.as_view(), name="rl-sessions"),
+    re_path(
+        _RL + r"sessions/(?P<session_id>[^/]+)/?$",
+        SessionView.as_view(),
+        name="rl-session",
+    ),
+    re_path(_RL + r"create/?$", CreateView.as_view(), name="rl-create"),
+    re_path(_RL + r"delete/?$", DeleteView.as_view(), name="rl-delete"),
+    re_path(
+        _RL + r"delete_session/?$",
+        DeleteSessionView.as_view(),
+        name="rl-delete-session",
+    ),
+    re_path(_RL + _RL_ENV + r"splits/?$", SplitsView.as_view(), name="rl-splits"),
+    re_path(_RL + _RL_ENV + r"tasks/?$", TasksView.as_view(), name="rl-tasks"),
+    re_path(
+        _RL + _RL_ENV + r"(?P<route>tools|task_tools|prompt|call)/?$",
+        EpisodeRelayView.as_view(),
+        name="rl-episode",
     ),
     path(
         "api/harness/github/webhook/",
@@ -526,6 +643,11 @@ urlpatterns = [
         AgentScanDetailView.as_view(),
         name="agents-scan-detail",
     ),
+    path(
+        "agents/scan/<uuid:scan_id>/logs/",
+        AgentScanLogsView.as_view(),
+        name="agents-scan-logs",
+    ),
     path("agents/connect/", AgentConnectView.as_view(), name="agents-connect"),
     path("agents/connected/", ConnectedAgentView.as_view(), name="agents-connected"),
     path(
@@ -577,6 +699,11 @@ urlpatterns = [
         "agent-definitions/<uuid:agent_id>/versions/<uuid:version_id>/agent/",
         StoredAgentView.as_view(),
         name="agent-versions-stored-agent",
+    ),
+    path(
+        "agent-definitions/<uuid:agent_id>/versions/<uuid:version_id>/logs/",
+        AgentVersionPreflightLogsView.as_view(),
+        name="agent-version-preflight-logs",
     ),
     # Simulator Agent API endpoints
     path(
