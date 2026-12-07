@@ -292,6 +292,44 @@ async def test_evaluation_query_without_filters_binds_only_project_ids():
     assert "having" not in sql
 
 
+CREATED_AT_WINDOW = ["2026-01-01T10:00:00.000Z", "2026-01-01T12:00:00.000Z"]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "unbounded_filters",
+    [[], [_filter(None, "datetime", "between", CREATED_AT_WINDOW)]],
+    ids=["no-window", "window-without-column-id"],
+)
+async def test_evaluation_ctes_are_bounded_only_by_the_created_at_window(
+    unbounded_filters,
+):
+    run_name = _filter("run_name", "text", "contains", "checkout")
+    bounded = _charts_consumer(
+        [_filter("created_at", "datetime", "between", CREATED_AT_WINDOW), run_name]
+    )
+    unbounded = _charts_consumer([*unbounded_filters, run_name])
+
+    await bounded.send_evaluation_data()
+    await unbounded.send_evaluation_data()
+
+    sql, params = bounded.fetch_raw_data.await_args_list[0].args
+    plain_sql, plain_params = unbounded.fetch_raw_data.await_args_list[0].args
+    sql, plain_sql = " ".join(sql.split()), " ".join(plain_sql.split())
+    assert params == [*(["project-1", *CREATED_AT_WINDOW] * 5), "%checkout%"]
+    assert sql.count("%s") == len(params)
+    cte_bound = "WHERE project_id = %s AND created_at BETWEEN %s AND %s )"
+    span_bound = "WHERE os.project_id = %s AND os.created_at BETWEEN %s AND %s"
+    assert sql.count(cte_bound) == 3
+    assert sql.count(span_bound) == 2
+    # Without a created_at window the SQL is the same minus the bounds.
+    assert plain_params == [*(["project-1"] * 5), "%checkout%"]
+    stripped = sql.replace(" AND created_at BETWEEN %s AND %s", "")
+    stripped = stripped.replace(" AND os.created_at BETWEEN %s AND %s", "")
+    assert stripped == plain_sql
+
+
 @pytest.mark.unit
 @pytest.mark.asyncio
 async def test_selected_evaluation_name_is_read_from_the_project():

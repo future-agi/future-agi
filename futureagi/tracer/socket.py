@@ -13,7 +13,7 @@ from django.db import connection
 from sockets.consumer import DataConsumer
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.project import Project
-from tracer.utils.filters import FilterEngine
+from tracer.utils.filters import FilterEngine, normalize_filter_item
 from tracer.utils.workspace_scope import project_for_member
 
 # from tracer.models.observation_span import ObservationSpan
@@ -332,6 +332,26 @@ class GraphDataConsumer(DataConsumer):
             }
         )
 
+    def _created_at_window(self):
+        """Return the caller's created_at range, or None when none was sent.
+
+        Only a filter that FilterEngine also applies to the outer WHERE as
+        ``os.created_at BETWEEN`` counts, bound as the same strings.
+        """
+        for filter_item in self.filters or []:
+            normalized = normalize_filter_item(filter_item)
+            filter_config = normalized["filter_config"]
+            filter_value = filter_config.get("filter_value")
+            if (
+                normalized["column_id"] == "created_at"
+                and filter_config.get("filter_type") == "datetime"
+                and filter_config.get("filter_op") == "between"
+                and isinstance(filter_value, list)
+                and len(filter_value) == 2
+            ):
+                return [str(filter_value[0]), str(filter_value[1])]
+        return None
+
     async def send_evaluation_data(self):
         trunc_map = {
             "hour": "DATE_TRUNC('hour', os.created_at)",
@@ -339,6 +359,14 @@ class GraphDataConsumer(DataConsumer):
             "week": "DATE_TRUNC('week', os.created_at)",
             "month": "DATE_TRUNC('month', os.created_at)",
         }
+        # The CTEs read spans by project only. When the caller sent a
+        # created_at range, bound them by it too; the outer WHERE already
+        # applies the same range, so results do not change.
+        window = self._created_at_window()
+        span_bound = os_bound = ""
+        if window:
+            span_bound = "\n                AND created_at BETWEEN %s AND %s"
+            os_bound = "\n            AND os.created_at BETWEEN %s AND %s"
         query = f"""
             WITH eval_configs AS (
             SELECT DISTINCT custom_eval_config_id
@@ -346,7 +374,7 @@ class GraphDataConsumer(DataConsumer):
             WHERE observation_span_id IN (
                 SELECT id
                 FROM tracer_observation_span
-                WHERE project_id = %s
+                WHERE project_id = %s{span_bound}
             )
         ),
         eval_metrics AS (
@@ -365,7 +393,7 @@ class GraphDataConsumer(DataConsumer):
             WHERE observation_span_id IN (
                 SELECT id
                 FROM tracer_observation_span
-                WHERE project_id = %s
+                WHERE project_id = %s{span_bound}
             )
             AND (output_str IS NULL OR output_str != 'ERROR')
             GROUP BY observation_span_id, custom_eval_config_id
@@ -376,7 +404,7 @@ class GraphDataConsumer(DataConsumer):
             WHERE observation_span_id IN (
                 SELECT id
                 FROM tracer_observation_span
-                WHERE project_id = %s
+                WHERE project_id = %s{span_bound}
             )
             AND output_str_list IS NOT NULL
         ),
@@ -394,7 +422,7 @@ class GraphDataConsumer(DataConsumer):
             FROM tracer_eval_logger el
             JOIN tracer_observation_span os ON el.observation_span_id = os.id
             JOIN distinct_str_values dsv ON el.output_str_list @> jsonb_build_array(dsv.value)
-            WHERE os.project_id = %s
+            WHERE os.project_id = %s{os_bound}
             GROUP BY el.observation_span_id, el.custom_eval_config_id, dsv.value
         ),
         str_list_scores AS (
@@ -442,9 +470,11 @@ class GraphDataConsumer(DataConsumer):
         query += f"""
         GROUP BY timestamp, config_id, tcec.name{", id_trace" if self.graph == "trace" else ""}{", id_span" if self.graph == "span" else ""}{";" if not having else " " + having}"""
 
-        # Parameters follow placeholder order in the SQL text: the five
-        # project ids, then WHERE filter values, then HAVING values.
-        params = [self.project_id for _ in range(5)]
+        # Parameters follow placeholder order in the SQL text: each CTE's
+        # project id (and created_at range, when sent), the outer project id,
+        # then WHERE filter values, then HAVING values.
+        cte_params = [self.project_id, *(window or [])]
+        params = cte_params * 4 + [self.project_id]
         params += system_params + eval_params + having_params
         rows = await self.fetch_raw_data(query, params)
 
