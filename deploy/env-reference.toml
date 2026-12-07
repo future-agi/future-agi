@@ -1302,6 +1302,18 @@ matters in an image built with a PostHog key.
     setups = ["S", "D", "H"]
     text = "Microsoft sign-in: a multi-tenant Entra app registration (the `common` endpoint). Redirect URI: `<API URL>/saml2_auth/microsoft/callback/`. Helm: `auth.microsoft`."
 
+    [[part.section.row]]
+    keys = ["ADMIN_ENABLED"]
+    default = "`true`"
+    setups = ["S", "D", "H"]
+    text = "The Django admin at `/admin/`, where staff accounts open the support tools. `false` leaves its URLs unregistered, so every admin path answers 404. Blank means the default; any value other than true/false (or 1/0, yes/no, on/off) refuses to start."
+
+    [[part.section.row]]
+    keys = ["ADMIN_REQUIRE_2FA"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` asks every staff account for a code from its authenticator app after the password; the admin signs the session in only once the code is accepted. Sessions signed in before it was turned on are signed out on their next admin page, but until then they stay signed in on staff pages outside the admin. So when switching it on, end the existing sessions: `python manage.py clearsessions` removes only expired ones, so also empty the session store (the `django_session` table with the default database sessions). Set up the authenticator app for the account in the product first: staff without one are refused. Passkeys are not accepted for the admin. Repeated wrong codes count against the same attempt limits as the product's own two-factor login. Blank means the default; any value other than true/false (or 1/0, yes/no, on/off) refuses to start."
+
   [[part.section]]
   heading = "SAML sign-in boundaries"
   body = '''

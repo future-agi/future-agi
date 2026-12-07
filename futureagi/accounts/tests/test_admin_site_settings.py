@@ -1,0 +1,435 @@
+"""The admin site settings: ADMIN_ENABLED and ADMIN_REQUIRE_2FA.
+
+Users and authenticator secrets are created per test and are synthetic.
+"""
+
+import importlib
+import time
+import uuid
+from urllib.parse import parse_qs, urlsplit
+
+import pyotp
+import pytest
+from django.contrib import admin
+from django.contrib.auth import SESSION_KEY, get_user
+from django.http import HttpRequest
+from django.test import Client, override_settings
+from django.urls import NoReverseMatch, clear_url_caches, resolve, reverse
+
+from accounts.admin import (
+    BlockedKeyProxy,
+    CustomUserAdmin,
+    SOSLoginAdmin,
+    SOSLoginProxy,
+)
+from accounts.models.auth_token import AuthToken
+from accounts.models.organization import Organization
+from accounts.models.user import User
+from accounts.services.totp_service import confirm_totp_device, create_totp_device
+from accounts.services.two_factor_challenge import MAX_ATTEMPTS
+from tfc.admin_site import (
+    PENDING_SESSION_KEY,
+    PENDING_TTL_SECONDS,
+    SETUP_MESSAGE,
+    VERIFIED_SESSION_KEY,
+    TfcAdminSite,
+)
+
+PASSWORD = "synthetic-admin-pass-1"
+INDEX_URL = "/admin/"
+LOGIN_URL = "/admin/login/"
+LOGOUT_URL = "/admin/logout/"
+VERIFY_URL = "/admin/verify-code/"
+SOS_URL = "/admin/accounts/sosloginproxy/"
+CANDIDATE_CODES = tuple(str(digit) * 6 for digit in range(10))
+
+
+@pytest.fixture
+def admin_disabled():
+    """Serve the URLconf as built with ADMIN_ENABLED=False, then rebuild it."""
+    import tfc.urls
+
+    try:
+        with override_settings(ADMIN_ENABLED=False):
+            clear_url_caches()
+            importlib.reload(tfc.urls)
+            yield
+    finally:
+        # The setting is back to its value here, so the rebuilt URLconf
+        # serves the admin again for the tests that follow.
+        clear_url_caches()
+        importlib.reload(tfc.urls)
+
+
+@pytest.fixture
+def require_2fa(settings):
+    settings.ADMIN_REQUIRE_2FA = True
+
+
+def _make_user(organization, label, **flags):
+    return User.objects.create_user(
+        email=f"{label}-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password=PASSWORD,
+        name=label.title(),
+        organization=organization,
+        **flags,
+    )
+
+
+def _confirm_authenticator(user):
+    """Give ``user`` a confirmed authenticator app; returns its secret."""
+    _device, _uri, secret = create_totp_device(user)
+    assert confirm_totp_device(user, pyotp.TOTP(secret).now())
+    return secret
+
+
+@pytest.fixture
+def staff(db, organization):
+    return _make_user(organization, "admin-staff", is_staff=True)
+
+
+@pytest.fixture
+def staff_secret(staff):
+    return _confirm_authenticator(staff)
+
+
+@pytest.fixture
+def customer(db, organization):
+    return _make_user(organization, "customer", is_staff=False)
+
+
+def _password_login(client, user):
+    return client.post(
+        LOGIN_URL, {"username": user.email, "password": PASSWORD, "next": INDEX_URL}
+    )
+
+
+def _location(response):
+    """(path, next) of a redirect."""
+    parts = urlsplit(response["Location"])
+    return parts.path, parse_qs(parts.query).get("next", [None])[0]
+
+
+def _session_user(client):
+    """The user a session-authenticated view, in the admin or not, would see."""
+    request = HttpRequest()
+    request.session = client.session
+    return get_user(request)
+
+
+def _wrong_code(secret):
+    """A code that no nearby time step of ``secret`` produces."""
+    totp = pyotp.TOTP(secret)
+    now = time.time()
+    nearby = {totp.at(now + step * 30) for step in range(-2, 3)}
+    return next(code for code in CANDIDATE_CODES if code not in nearby)
+
+
+def _verify(client, secret, next_url=INDEX_URL):
+    return client.post(VERIFY_URL, {"code": pyotp.TOTP(secret).now(), "next": next_url})
+
+
+@pytest.mark.django_db
+class TestAdminEnabled:
+    def test_admin_login_is_served_by_default(self):
+        assert Client().get(LOGIN_URL).status_code == 200
+
+    def test_the_served_site_holds_the_apps_registrations(self):
+        registry = admin.site._registry
+
+        assert isinstance(admin.site, TfcAdminSite)
+        assert isinstance(registry[User], CustomUserAdmin)
+        assert isinstance(registry[SOSLoginProxy], SOSLoginAdmin)
+        for model in (Organization, AuthToken, BlockedKeyProxy):
+            assert model in registry
+        sites = {id(model_admin.admin_site) for model_admin in registry.values()}
+        assert len(sites) == 1
+        assert isinstance(registry[User].admin_site, TfcAdminSite)
+
+    def test_disabled_admin_answers_404_and_other_urls_still_resolve(
+        self, admin_disabled
+    ):
+        client = Client()
+
+        assert client.get(INDEX_URL).status_code == 404
+        assert client.get(LOGIN_URL).status_code == 404
+        with pytest.raises(NoReverseMatch):
+            reverse("admin:index")
+        assert resolve("/health/").url_name == "health-check"
+        assert reverse("health-check") == "/health/"
+
+
+@pytest.mark.django_db
+class TestSecondFactorOff:
+    def test_staff_reach_the_index_with_a_password_only(self, staff):
+        client = Client()
+
+        response = _password_login(client, staff)
+
+        assert response.status_code == 302
+        assert _location(response)[0] == INDEX_URL
+        assert client.session[SESSION_KEY] == str(staff.pk)
+        assert client.get(INDEX_URL).status_code == 200
+        assert client.get(SOS_URL).status_code == 200
+
+    def test_staff_with_an_authenticator_are_not_asked_for_a_code(
+        self, staff, staff_secret
+    ):
+        client = Client()
+
+        _password_login(client, staff)
+
+        assert client.get(INDEX_URL).status_code == 200
+
+    def test_the_verify_step_sends_staff_to_the_index(self, staff):
+        client = Client()
+        client.force_login(staff)
+
+        response = client.get(VERIFY_URL)
+
+        assert response.status_code == 302
+        assert _location(response)[0] == INDEX_URL
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("require_2fa")
+class TestSecondFactorOn:
+    def test_the_password_step_does_not_sign_the_session_in(self, staff, staff_secret):
+        client = Client()
+
+        response = _password_login(client, staff)
+
+        assert response.status_code == 302
+        assert _location(response) == (VERIFY_URL, INDEX_URL)
+        assert SESSION_KEY not in client.session
+        assert not _session_user(client).is_authenticated
+        assert client.session[PENDING_SESSION_KEY]["user_id"] == str(staff.pk)
+
+    def test_the_password_step_gives_the_session_a_new_key(self, staff, staff_secret):
+        client = Client()
+        session = client.session
+        session["earlier_value"] = "kept"
+        session.save()
+        key_before = session.session_key
+
+        _password_login(client, staff)
+
+        current = client.session
+        assert current.session_key != key_before
+        assert current[PENDING_SESSION_KEY]["user_id"] == str(staff.pk)
+        assert current["earlier_value"] == "kept"
+        assert not type(session)().exists(key_before)
+
+    def test_index_and_sos_page_wait_for_the_code(self, staff, staff_secret):
+        client = Client()
+        _password_login(client, staff)
+
+        for url in (INDEX_URL, SOS_URL):
+            response = client.get(url)
+            assert response.status_code == 302
+            assert _location(response) == (VERIFY_URL, url)
+        assert SESSION_KEY not in client.session
+
+    def test_wrong_code_is_refused_and_the_right_code_signs_in(
+        self, staff, staff_secret
+    ):
+        client = Client()
+        _password_login(client, staff)
+
+        page = client.get(VERIFY_URL, {"next": SOS_URL})
+        assert page.status_code == 200
+        assert 'name="code"' in page.content.decode()
+
+        refused = client.post(
+            VERIFY_URL, {"code": _wrong_code(staff_secret), "next": SOS_URL}
+        )
+        assert refused.status_code == 200
+        assert "Invalid code" in refused.content.decode()
+        assert SESSION_KEY not in client.session
+        assert VERIFIED_SESSION_KEY not in client.session
+        assert not _session_user(client).is_authenticated
+        assert _location(client.get(INDEX_URL)) == (VERIFY_URL, INDEX_URL)
+
+        key_before = client.session.session_key
+        accepted = _verify(client, staff_secret, next_url=SOS_URL)
+        assert accepted.status_code == 302
+        assert accepted["Location"] == SOS_URL
+        session = client.session
+        assert session.session_key != key_before
+        assert session[SESSION_KEY] == str(staff.pk)
+        assert session[VERIFIED_SESSION_KEY] == str(staff.pk)
+        assert PENDING_SESSION_KEY not in session
+        assert _session_user(client) == staff
+        assert client.get(INDEX_URL).status_code == 200
+        assert client.get(SOS_URL).status_code == 200
+
+    @pytest.mark.parametrize(
+        "next_url",
+        ["//evil.example/", "https://evil.example/", "/\\evil.example", VERIFY_URL],
+    )
+    def test_the_code_step_only_follows_a_local_next(
+        self, staff, staff_secret, next_url
+    ):
+        client = Client()
+        _password_login(client, staff)
+
+        page = client.get(VERIFY_URL, {"next": next_url})
+        assert f'name="next" value="{INDEX_URL}"' in page.content.decode()
+
+        response = _verify(client, staff_secret, next_url=next_url)
+
+        assert response.status_code == 302
+        assert response["Location"] == INDEX_URL
+
+    def test_the_pending_sign_in_expires(self, staff, staff_secret):
+        client = Client()
+        _password_login(client, staff)
+        session = client.session
+        pending = session[PENDING_SESSION_KEY]
+        pending["created_at"] = time.time() - PENDING_TTL_SECONDS - 1
+        session[PENDING_SESSION_KEY] = pending
+        session.save()
+
+        assert _location(client.get(INDEX_URL)) == (LOGIN_URL, INDEX_URL)
+        response = _verify(client, staff_secret)
+
+        assert _location(response) == (LOGIN_URL, INDEX_URL)
+        assert SESSION_KEY not in client.session
+        assert PENDING_SESSION_KEY not in client.session
+        assert not _session_user(client).is_authenticated
+
+    @pytest.mark.parametrize(
+        "change",
+        ["unknown_backend", "no_longer_staff", "no_longer_active"],
+    )
+    def test_a_pending_sign_in_that_no_longer_holds_is_refused(
+        self, staff, staff_secret, change
+    ):
+        client = Client()
+        _password_login(client, staff)
+        if change == "unknown_backend":
+            session = client.session
+            pending = session[PENDING_SESSION_KEY]
+            pending["backend"] = "accounts.tests.no_such_module.Backend"
+            session[PENDING_SESSION_KEY] = pending
+            session.save()
+        elif change == "no_longer_staff":
+            User.objects.filter(pk=staff.pk).update(is_staff=False)
+        else:
+            User.objects.filter(pk=staff.pk).update(is_active=False)
+
+        response = _verify(client, staff_secret)
+
+        assert _location(response) == (LOGIN_URL, INDEX_URL)
+        assert SESSION_KEY not in client.session
+        assert PENDING_SESSION_KEY not in client.session
+        assert not _session_user(client).is_authenticated
+
+    def test_logout_clears_the_sign_in(self, staff, staff_secret):
+        client = Client()
+        _password_login(client, staff)
+        assert _verify(client, staff_secret).status_code == 302
+        assert client.get(INDEX_URL).status_code == 200
+
+        client.post(LOGOUT_URL)
+
+        assert SESSION_KEY not in client.session
+        assert VERIFIED_SESSION_KEY not in client.session
+        assert _location(client.get(INDEX_URL)) == (LOGIN_URL, INDEX_URL)
+        _password_login(client, staff)
+        assert _location(client.get(INDEX_URL)) == (VERIFY_URL, INDEX_URL)
+
+    def test_a_marker_for_another_user_signs_the_session_out(self, staff, staff_secret):
+        client = Client()
+        _password_login(client, staff)
+        assert _verify(client, staff_secret).status_code == 302
+
+        session = client.session
+        session[VERIFIED_SESSION_KEY] = str(uuid.uuid4())
+        session.save()
+
+        assert _location(client.get(INDEX_URL)) == (LOGIN_URL, INDEX_URL)
+        assert SESSION_KEY not in client.session
+
+    def test_a_session_signed_in_without_the_code_is_signed_out(
+        self, staff, staff_secret
+    ):
+        # A session signed in while the setting was off.
+        client = Client()
+        client.force_login(staff)
+
+        response = client.get(INDEX_URL)
+
+        assert _location(response) == (LOGIN_URL, INDEX_URL)
+        assert SESSION_KEY not in client.session
+
+    def test_staff_can_leave_the_code_step(self, staff, staff_secret):
+        client = Client()
+        _password_login(client, staff)
+        assert PENDING_SESSION_KEY in client.session
+
+        response = client.post(LOGOUT_URL)
+
+        assert _location(response)[0] == LOGIN_URL
+        assert PENDING_SESSION_KEY not in client.session
+        assert _location(client.get(VERIFY_URL))[0] == LOGIN_URL
+
+    def test_too_many_wrong_codes_end_the_code_step(self, staff, staff_secret):
+        client = Client()
+        _password_login(client, staff)
+        assert client.get(VERIFY_URL).status_code == 200
+        wrong = _wrong_code(staff_secret)
+
+        for _ in range(MAX_ATTEMPTS):
+            assert client.post(VERIFY_URL, {"code": wrong}).status_code == 200
+        response = _verify(client, staff_secret)
+
+        assert _location(response) == (LOGIN_URL, INDEX_URL)
+        assert SESSION_KEY not in client.session
+        assert PENDING_SESSION_KEY not in client.session
+        assert VERIFIED_SESSION_KEY not in client.session
+
+    def test_staff_without_an_authenticator_get_the_setup_message(self, staff):
+        client = Client()
+
+        response = _password_login(client, staff)
+
+        assert response.status_code == 403
+        assert SETUP_MESSAGE in response.content.decode()
+        assert SESSION_KEY not in client.session
+        assert PENDING_SESSION_KEY not in client.session
+        assert not _session_user(client).is_authenticated
+        for url in (INDEX_URL, SOS_URL, VERIFY_URL):
+            assert _location(client.get(url))[0] == LOGIN_URL
+
+    def test_an_unconfirmed_authenticator_does_not_count(self, staff):
+        create_totp_device(staff)
+        client = Client()
+
+        response = _password_login(client, staff)
+
+        assert response.status_code == 403
+        assert SETUP_MESSAGE in response.content.decode()
+        assert SESSION_KEY not in client.session
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("required", [False, True])
+def test_non_staff_are_refused_in_both_modes(settings, customer, required):
+    settings.ADMIN_REQUIRE_2FA = required
+    _confirm_authenticator(customer)
+    client = Client()
+
+    response = _password_login(client, customer)
+
+    # The login form again, with its error.
+    assert response.status_code == 200
+    assert SESSION_KEY not in client.session
+    assert PENDING_SESSION_KEY not in client.session
+
+    client.force_login(customer)
+    assert _location(client.get(INDEX_URL)) == (LOGIN_URL, INDEX_URL)
+    assert _location(client.get(SOS_URL)) == (LOGIN_URL, SOS_URL)
+    assert client.get(LOGIN_URL).status_code == 200
+    expected = LOGIN_URL if required else INDEX_URL
+    assert _location(client.get(VERIFY_URL))[0] == expected

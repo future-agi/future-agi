@@ -1,4 +1,17 @@
 from django.apps import AppConfig
+from django.contrib.admin.apps import AdminConfig
+
+
+class TfcAdminConfig(AdminConfig):
+    """``django.contrib.admin``, serving the project's own admin site.
+
+    Listed in INSTALLED_APPS in place of ``django.contrib.admin``: same app
+    name, label and templates. ``admin.site`` becomes a ``TfcAdminSite``, so
+    every ``admin.site.register`` / ``@admin.register`` lands on the site the
+    URLconf serves.
+    """
+
+    default_site = "tfc.admin_site.TfcAdminSite"
 
 
 class TfcConfig(AppConfig):

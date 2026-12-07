@@ -96,7 +96,12 @@ urlpatterns = [
     # ===========================================
     # Application Routes
     # ===========================================
-    path("admin/", admin.site.urls),
+    # ADMIN_ENABLED=false leaves the admin unregistered: admin/ answers 404.
+    *(
+        [path("admin/", admin.site.urls)]
+        if getattr(settings, "ADMIN_ENABLED", True)
+        else []
+    ),
     path("accounts/", include("accounts.urls")),
     path("model-hub/", include("model_hub.urls")),
     path("simulate/", include("simulate.urls")),

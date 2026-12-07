@@ -247,7 +247,8 @@ CORS_ALLOW_HEADERS = (
 
 INSTALLED_APPS = [
     "channels",
-    "django.contrib.admin",
+    # django.contrib.admin, serving tfc.admin_site.TfcAdminSite.
+    "tfc.apps.TfcAdminConfig",
     "django.contrib.auth",
     "django.contrib.contenttypes",
     "django.contrib.sessions",
@@ -368,6 +369,34 @@ SWAGGER_SETTINGS = {
     "SECURITY_REQUIREMENTS": [{"X-Api-Key": []}, {"X-Secret-Key": []}],
     "USE_SESSION_AUTH": False,
 }
+
+
+def _env_switch(name: str, default: bool) -> bool:
+    """Read an on/off setting: unset or blank is ``default``.
+
+    Anything unreadable refuses to start rather than guessing which way a
+    typo was meant (the same rule as ``SAML_LOGIN_ENABLED``).
+    """
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    value = os.getenv(name, "").strip().lower()
+    if not value:
+        return default
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    if value in {"0", "false", "no", "off"}:
+        return False
+    raise ImproperlyConfigured(f"{name} must be true or false")
+
+
+# The Django admin at admin/. Off: its URLs are not registered, so every admin
+# path answers 404.
+ADMIN_ENABLED = _env_switch("ADMIN_ENABLED", True)
+# On: a staff user opens admin pages only after entering a code from the
+# authenticator app confirmed for their account in the product, once per
+# admin session (tfc/admin_site.py). Staff without one are refused.
+ADMIN_REQUIRE_2FA = _env_switch("ADMIN_REQUIRE_2FA", False)
 
 ROOT_URLCONF = "tfc.urls"
 
