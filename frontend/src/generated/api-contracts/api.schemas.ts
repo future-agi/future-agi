@@ -1965,6 +1965,7 @@ export interface GraphCreateApi {
 
 export interface TraceToGraphRequestApi {
   trace_id: string;
+  project_id?: string;
 }
 
 export interface TraceToGraphResultApi {
@@ -28158,6 +28159,7 @@ export interface AgentFixIssuePlanApi {
   linked_agent: AgentFixIssueLinkedAgentApi | null;
   agent_editable: boolean;
   diagnosis: AgentFixIssueDiagnosisApi | null;
+  rca_fix: string | null;
   fit_warnings: AgentFixIssueFitWarningApi[];
 }
 

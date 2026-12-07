@@ -2477,6 +2477,7 @@ export const AgentPlaygroundGraphsBulkDeleteBody = zod.object({
  */
 export const AgentPlaygroundGraphsFromTraceCreateBody = zod.object({
   trace_id: zod.string().uuid(),
+  project_id: zod.string().uuid().optional(),
 });
 
 /**
@@ -60969,6 +60970,7 @@ export const SimulateApiAgentFixIssuesPlanResponse = zod.object({
     }),
     zod.null(),
   ]),
+  rca_fix: zod.union([zod.string().min(1), zod.null()]),
   fit_warnings: zod.array(
     zod.object({
       code: zod.string().min(1),

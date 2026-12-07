@@ -326,28 +326,7 @@ async def record_hosted_harness_launch_failure(
     from simulate.models import CallExecution, HostedHarnessJob
     from simulate.services.hosted_harness import project_terminal_job_onto_run
 
-    def _record() -> HostedHarnessLaunchRecoveryOutput:
-        job = HostedHarnessJob.no_workspace_objects.get(id=input.job_id)
-        if job.state in {
-            HostedHarnessJob.State.COMPLETED,
-            HostedHarnessJob.State.FAILED,
-            HostedHarnessJob.State.CANCELED,
-        }:
-            return HostedHarnessLaunchRecoveryOutput(state=job.state)
-        # If a launch created an attempt, its provider cleanup belongs to the
-        # gateway's attempt protocol.  Do not turn an active call into a false
-        # terminal job just because the Temporal activity response was lost.
-        # An attempt whose sandbox is already verified gone (an earlier attempt of a
-        # re-run job) is not that call.
-        attempt = job.attempts.order_by("-attempt_number").first()
-        if (
-            attempt is not None
-            and attempt.provider_ref
-            and attempt.cleanup_verified_at is None
-        ):
-            return HostedHarnessLaunchRecoveryOutput(
-                state=job.state, attempt_id=str(attempt.id)
-            )
+    def _fail(job: HostedHarnessJob) -> HostedHarnessLaunchRecoveryOutput:
         job.state = HostedHarnessJob.State.FAILED
         job.current_stage = "failed"
         job.failure = {
@@ -357,41 +336,68 @@ async def record_hosted_harness_launch_failure(
             "message": (
                 f"The hosted run could not launch: {input.message}"
                 if input.message
-                else "The hosted run could not launch after its bounded retries; no call was attempted."
+                else "The hosted run could not launch after its bounded retries; "
+                "no call was attempted."
             ),
         }
         if input.code and not input.retryable:
             # A refusal reads in its own words, not as a stop to run again.
             job.failure["retryable"] = False
         job.terminal_at = timezone.now()
-        with transaction.atomic():
-            job.save(
-                update_fields=[
-                    "state",
-                    "current_stage",
-                    "failure",
-                    "terminal_at",
-                    "updated_at",
-                ]
-            )
-            # Keep the launch diagnostic on a person's open calls, independently
-            # of the retry guidance that the projection writes to ended_reason.
-            if job.test_execution_id and not (
-                (job.payload or {}).get("metadata") or {}
-            ).get("coding_agent_key_id"):
-                CallExecution.no_workspace_objects.filter(
-                    Q(error_message__isnull=True) | Q(error_message=""),
-                    test_execution_id=job.test_execution_id,
-                    status__in=(
-                        CallExecution.CallStatus.PENDING,
-                        CallExecution.CallStatus.REGISTERED,
-                        CallExecution.CallStatus.ONGOING,
-                    ),
-                ).update(error_message=job.failure["message"])
-            project_terminal_job_onto_run(job, job.terminal_at)
+        job.save(
+            update_fields=[
+                "state",
+                "current_stage",
+                "failure",
+                "terminal_at",
+                "updated_at",
+            ]
+        )
+        # Keep the launch diagnostic on a person's open calls, independently
+        # of the retry guidance that the projection writes to ended_reason.
+        metadata = (job.payload or {}).get("metadata") or {}
+        if job.test_execution_id and not metadata.get("coding_agent_key_id"):
+            CallExecution.no_workspace_objects.filter(
+                Q(error_message__isnull=True) | Q(error_message=""),
+                test_execution_id=job.test_execution_id,
+                status__in=(
+                    CallExecution.CallStatus.PENDING,
+                    CallExecution.CallStatus.REGISTERED,
+                    CallExecution.CallStatus.ONGOING,
+                ),
+            ).update(error_message=job.failure["message"])
+        project_terminal_job_onto_run(job, job.terminal_at)
         return HostedHarnessLaunchRecoveryOutput(state=job.state)
 
-    result: HostedHarnessLaunchRecoveryOutput = await _run_db(_record)
+    def _recover() -> HostedHarnessLaunchRecoveryOutput:
+        from simulate.services.hosted_harness_gateway import HostedHarnessGateway
+
+        with transaction.atomic():
+            job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+                id=input.job_id
+            )
+            if job.state in {
+                HostedHarnessJob.State.COMPLETED,
+                HostedHarnessJob.State.FAILED,
+                HostedHarnessJob.State.CANCELED,
+            }:
+                return HostedHarnessLaunchRecoveryOutput(state=job.state)
+            # A launch response can be lost with the sandbox still live. Let its
+            # attempt protocol finish cleanup before projecting a terminal state.
+            attempt = job.attempts.order_by("-attempt_number").first()
+            if attempt and attempt.provider_ref and attempt.cleanup_verified_at is None:
+                return HostedHarnessLaunchRecoveryOutput(
+                    state=job.state, attempt_id=str(attempt.id)
+                )
+            if job.cancel_requested_at is None:
+                return _fail(job)
+        # No live sandbox: finish the stop outside the row lock.
+        job = HostedHarnessGateway(require_provider=False).cancel(
+            job, reason=job.cancel_reason or "user_canceled"
+        )
+        return HostedHarnessLaunchRecoveryOutput(state=job.state)
+
+    result: HostedHarnessLaunchRecoveryOutput = await _run_db(_recover)
     return result
 
 
@@ -481,7 +487,12 @@ async def cancel_hosted_harness_attempt(
             done=exhausted,
             state="cleaning_up",
         )
-    return HostedHarnessPollOutput(done=True, state=state)
+    done = state in {
+        HostedHarnessJob.State.CANCELED,
+        HostedHarnessJob.State.COMPLETED,
+        HostedHarnessJob.State.FAILED,
+    }
+    return HostedHarnessPollOutput(done=done, state=state)
 
 
 @activity.defn(name="deferred_cancel_hosted_harness_attempt")
