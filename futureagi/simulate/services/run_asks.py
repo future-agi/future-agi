@@ -97,7 +97,7 @@ def _one_definition(
     execution: TestExecution,
     organization: Any,
     workspace_id: Any,
-    workspace_loader: Callable[[], Any] | None = None,
+    workspace_loader: Callable[[], Any],
 ) -> ask_engine.Definition:
     if one.get("configured_eval") is None:
         return ask_engine.typed_question(
@@ -122,15 +122,7 @@ def _one_definition(
         organization=organization,
         workspace_id=workspace_id,
     )
-    workspace = (
-        None
-        if eval_config is None
-        else (
-            workspace_loader()
-            if workspace_loader is not None
-            else ask_engine._workspace(workspace_id)
-        )
-    )
+    workspace = None if eval_config is None else workspace_loader()
     return ask_engine.configured_eval(
         key,
         template,

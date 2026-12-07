@@ -2499,6 +2499,14 @@ def _workspace_queries(captured) -> list[str]:
     ]
 
 
+def _organization_queries(captured) -> list[str]:
+    return [
+        q["sql"]
+        for q in captured.captured_queries
+        if 'FROM "accounts_organization"' in q["sql"]
+    ]
+
+
 @pytest.mark.django_db
 def test_configured_eval_without_eval_config_runs_zero_queries_when_version_provided(
     organization, workspace, user, stub_agent_eval
@@ -2606,6 +2614,7 @@ def test_question_definitions_skips_workspace_query_for_by_name_and_loads_once_f
     assert len(config_defs) == 3
     assert [d.model for d in config_defs] == ["gpt-4o", "gpt-4o", "gpt-4o"]
     assert len(_workspace_queries(config_queries)) == 1
+    assert len(_organization_queries(config_queries)) == 3
 
 
 @pytest.mark.django_db
@@ -2647,6 +2656,14 @@ def test_configured_template_skips_workspace_query_when_not_rebuilding_or_by_nam
             cfg_defn, organization, workspace.id, rebuild=False
         )
     assert _workspace_queries(no_rebuild_queries) == []
+
+    with CaptureQueriesContext(connection) as rebuild_queries:
+        ask_engine._configured_template(
+            cfg_defn, organization, workspace.id, rebuild=True
+        )
+    assert len(_workspace_queries(rebuild_queries)) == 1
+    assert len(_organization_queries(rebuild_queries)) == 1
+    assert len(rebuild_queries) <= 7
 
 
 @pytest.mark.django_db
