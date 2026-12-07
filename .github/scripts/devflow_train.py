@@ -30,8 +30,10 @@ One tick reads GitHub, plans, and (live mode only) acts:
    re-run finished, the rollup enqueues anyway with one alert comment. The
    train's own plan run never holds a rollup. A rollup whose required
    checks failed has its failed
-   jobs re-run once on the same head (a pass is recorded as passed on
-   retry); one the queue removed red is enqueued again once. After that it
+   jobs re-run once on the same head, whether the failure is infra or not
+   (the CI infra signatures only label the re-run `infra` or `flake`; a pass
+   is recorded as passed on retry); one the queue removed red is enqueued
+   again once. After that it
    splits in halves of any size (bisection must reach the red member), and
    a red single member leaves with train:red. A red single
    member whose failed job also fails on dev's newest finished push run is
@@ -186,9 +188,11 @@ CODEOWNERS_FILE = ".github/CODEOWNERS"
 # request that edits one (test_devflow_train.py pins the two lists equal).
 # The guard is not required, so the train holds such a pull request itself.
 RELEASE_PLEASE_FILES = ("CHANGELOG.md",)
-# Failures a retry can fix, shared with registry-retry.sh. Every failed job
-# of a red rollup must match one, or the rollup splits. Without the file on
-# dev, nothing counts as infra.
+# Failures a retry can fix, shared with registry-retry.sh. on_red re-runs the
+# failed jobs of a red rollup once whether they match one or not. The match
+# only labels that re-run: `infra` when every failed job matches, else
+# `flake` (the manifest's `retried`, and the passed-on-retry note). Without
+# the file on dev, nothing counts as infra.
 SIGNATURES_FILE = ".github/ci-infra-signatures.json"
 INFRA_CLASSES = {"rate_limit", "transient", "apt"}
 POSIX_CLASSES = {
