@@ -143,7 +143,9 @@ def _matching_config():
 
 
 @pytest.fixture
-def pinned_column(db, dataset, output_column, source_template, organization, workspace, user):
+def pinned_column(
+    db, dataset, output_column, source_template, organization, workspace, user
+):
     metric = UserEvalMetric.objects.create(
         name="Pinned Column Eval",
         organization=organization,
@@ -259,7 +261,9 @@ class TestSaveAsTemplateClearsPin:
         assert pinned_column.template_id != source_template.id
         assert pinned_column.pinned_version_id != old_pin_id
         assert pinned_column.pinned_version is not None
-        assert pinned_column.pinned_version.eval_template_id == pinned_column.template_id
+        assert (
+            pinned_column.pinned_version.eval_template_id == pinned_column.template_id
+        )
 
     @pytest.mark.parametrize(
         "config_payload, expect_new_pin",
