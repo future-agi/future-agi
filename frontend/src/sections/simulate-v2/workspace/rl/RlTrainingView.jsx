@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Children, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   Box,
@@ -127,7 +127,10 @@ function Step({ n, done, active, title, state, stateColor, action, children }) {
         </Typography>
         {action}
       </Stack>
-      {children && <Box sx={{ pl: 6.5, pr: 1.5, pb: 1.5 }}>{children}</Box>}
+      {/* toArray drops false/null, so a step with nothing to show adds no space. */}
+      {Children.toArray(children).length > 0 && (
+        <Box sx={{ pl: 6.5, pr: 1.5, pb: 1.5 }}>{children}</Box>
+      )}
     </Box>
   );
 }
@@ -696,8 +699,15 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
                       : "Needs an agent connected here · optional"
               }
               stateColor={vary?.warning ? "status.warning.fg" : undefined}
+              action={
+                locked && !base && !vary && !currentAgentVersion(envState) ? (
+                  <TextLink onClick={() => onGo("overview")}>
+                    Connect agent
+                  </TextLink>
+                ) : null
+              }
             >
-              {locked && (
+              {locked && (base || vary || currentAgentVersion(envState)) && (
                 <RlCheckStep
                   env={env}
                   envState={envState}

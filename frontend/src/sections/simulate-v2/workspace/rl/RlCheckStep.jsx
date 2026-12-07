@@ -31,10 +31,10 @@ export default function RlCheckStep({
   /* Both checks play the environment's own agent. With none connected (the
      agent runs on the trainer's side), say why instead of a blank line. */
   const noAgent = !currentAgentVersion(envState);
-  const NO_AGENT = "Needs an agent connected here · yours runs on your side";
   const vary = varyDoneOf(envState)
     ? varyTextOf(varyCheckOf(env, envState))
     : null;
+  const NO_AGENT = "Needs an agent connected here";
   return (
     <Box sx={{ mx: -1.5 }}>
       <KvRows

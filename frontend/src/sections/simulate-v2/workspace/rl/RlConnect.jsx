@@ -14,7 +14,6 @@ import Iconify from "src/components/iconify";
 import CodeBlock from "src/components/code-block";
 import { paths } from "src/routes/paths";
 import {
-  RL_ISOLATION,
   RL_REFUSALS,
   RL_SCALE,
   TOOL_FORMATS,
@@ -242,10 +241,10 @@ export default function RlConnect({
             sx={{ typography: "s3", color: "text.tertiary", mt: 0.5 }}
           >
             {shownKey
-              ? "Paste in a terminal where your trainer runs · your key is filled in"
+              ? "Your key is filled in"
               : live
-                ? "Paste in a terminal where your trainer runs · put your key where it says …"
-                : "Paste in a terminal where your trainer runs · create a key first"}
+                ? "Put your key where it says …"
+                : "Create a key first"}
           </Typography>
         </Box>
         <Box sx={{ borderTop: 1, borderColor: "divider" }}>
@@ -277,9 +276,17 @@ export default function RlConnect({
                           {`Or: ${other.label}`}
                         </TextLink>
                       ) : (
-                        <Box component="span" sx={{ color: "text.tertiary" }}>
-                          {` · ${other.label}: ${other.reason.toLowerCase()}`}
-                        </Box>
+                        <Tooltip
+                          arrow
+                          title={`${other.label}: ${other.reason.toLowerCase()}`}
+                        >
+                          <Box
+                            component="span"
+                            sx={{ color: "text.tertiary", ml: 1, cursor: "help" }}
+                          >
+                            · 1 more way
+                          </Box>
+                        </Tooltip>
                       ))}
                   </>
                 ),
@@ -302,26 +309,17 @@ export default function RlConnect({
               {
                 k: "Run and round",
                 v: (
-                  <Box sx={{ py: 0.5 }}>
-                    <Typography sx={{ typography: "s2" }}>
-                      Tag each attempt with run and round; that draws the
-                      learning curve
-                    </Typography>
-                    {[
-                      ["SDK", `run="<name>", step=<round>`],
-                      ["HTTP", "X-Training-Run / X-Training-Step headers"],
-                    ].map(([k, v]) => (
-                      <Typography
-                        key={k}
-                        sx={{ typography: "s3", color: "text.tertiary" }}
-                      >
-                        {`${k} · `}
-                        <Box component="span" sx={{ fontFamily: "monospace" }}>
-                          {v}
-                        </Box>
-                      </Typography>
-                    ))}
-                  </Box>
+                  <Tooltip
+                    arrow
+                    title="Draws the learning curve · HTTP: X-Training-Run / X-Training-Step"
+                  >
+                    <Box
+                      component="span"
+                      sx={{ fontFamily: "monospace", cursor: "help" }}
+                    >
+                      {`run="<name>", step=<round>`}
+                    </Box>
+                  </Tooltip>
                 ),
               },
               {
@@ -380,11 +378,14 @@ export default function RlConnect({
                 k: "Limits",
                 v: (
                   <>
-                    {`${RL_SCALE.limit} sessions at once per organisation`}
+                    {`${RL_SCALE.limit} sessions at once`}
                     {running > 0 && ` · ${running} running`}
                     {runs.length > 0 &&
                       ` · ${used.toLocaleString()} credits used`}
-                    <Tooltip arrow title={RL_ISOLATION}>
+                    <Tooltip
+                      arrow
+                      title={`Per organisation · ${RL_SCALE.idleMin} min idle or ${RL_SCALE.maxHours} h max · ${RL_SCALE.requestMb} MB per request`}
+                    >
                       <Box
                         component="span"
                         sx={{
@@ -396,16 +397,6 @@ export default function RlConnect({
                         · Isolated
                       </Box>
                     </Tooltip>
-                    <Box
-                      component="span"
-                      sx={{
-                        display: "block",
-                        typography: "s3",
-                        color: "text.tertiary",
-                      }}
-                    >
-                      {`Each session: starts within ${RL_SCALE.startMin} min · ends after ${RL_SCALE.idleMin} idle min or ${RL_SCALE.maxHours} h · ${RL_SCALE.requestMb} MB per request`}
-                    </Box>
                   </>
                 ),
               },

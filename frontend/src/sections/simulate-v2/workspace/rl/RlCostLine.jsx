@@ -28,7 +28,7 @@ export default function RlCostLine({ envState, patch, disabled, tasks }) {
     >
       <Tooltip
         arrow
-        title="Train tasks only: the test split is never trained on. Cancelled attempts are free."
+        title={`${cost.each} credits per attempt · train tasks only`}
       >
         <Box
           component="span"
@@ -42,7 +42,7 @@ export default function RlCostLine({ envState, patch, disabled, tasks }) {
         </Box>
       </Tooltip>
       <Box component="span" sx={{ color: "text.tertiary", ml: 0.75 }}>
-        {`· ${cost.tasks} train tasks ×`}
+        {`· ${cost.tasks} tasks ×`}
       </Box>
       <TextField
         size="small"
@@ -63,7 +63,7 @@ export default function RlCostLine({ envState, patch, disabled, tasks }) {
         }}
       />
       <Box component="span" sx={{ color: "text.tertiary" }}>
-        {`attempts × ${cost.each} credits each`}
+        attempts
       </Box>
     </Box>
   );

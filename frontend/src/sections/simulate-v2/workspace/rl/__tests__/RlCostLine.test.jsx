@@ -22,8 +22,8 @@ describe("cost of a training run", () => {
     const patch = vi.fn();
     render(<RlCostLine envState={envState} patch={patch} />);
     expect(screen.getByText("≈ 720 credits per run")).toBeInTheDocument();
-    expect(screen.getByText("· 3 train tasks ×")).toBeInTheDocument();
-    expect(screen.getByText("attempts × 12 credits each")).toBeInTheDocument();
+    expect(screen.getByText("· 3 tasks ×")).toBeInTheDocument();
+    expect(screen.getByText("attempts")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Attempts per task"), {
       target: { value: "10" },
     });
