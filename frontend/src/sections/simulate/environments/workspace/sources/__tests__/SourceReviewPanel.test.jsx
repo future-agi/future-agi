@@ -689,13 +689,15 @@ describe("Prebuild source review", () => {
     mount();
     fireEvent.click(await screen.findByRole("radio", { name: "Keep" }));
     fireEvent.click(screen.getByRole("button", { name: "Apply 1 fix" }));
-    expect(
-      await screen.findByText("Reading the sources again with your changes…"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: /Applying fixes/ }),
-    ).toBeDisabled();
-    expect(screen.queryByText("Reading sources…")).toBeNull();
+    await vi.waitFor(() => {
+      expect(
+        screen.getByText("Reading the sources again with your changes…"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: /Applying fixes/ }),
+      ).toBeDisabled();
+      expect(screen.queryByText("Reading sources…")).toBeNull();
+    });
   });
 
   it("groups empty columns and shows the identity suggestion next to its repair", async () => {
@@ -923,6 +925,99 @@ describe("Prebuild source review", () => {
       api.post.mock.calls[0][1].decisions.record_reviews[0].personal_data_mode,
     ).toBe("keep");
   });
+  it("recomputes personal data modes after reprepare and blocks accept until every flagged file has Keep or Replace", async () => {
+    const onAcceptable = vi.fn();
+    serverReview = repair;
+    api.post.mockImplementationOnce(async () => {
+      serverReview = {
+        ...repair,
+        state: "ready",
+        revision: 2,
+        draft_digest: "sha256:after-repair",
+        preview: {
+          ...preview,
+          draft_digest: "sha256:after-repair",
+          sources: [
+            {
+              ...preview.sources[0],
+              fields: [
+                { source_field: "order_id" },
+                { source_field: "email", personal_data_suspected: true },
+              ],
+            },
+          ],
+          proposals: {
+            field_mappings: [
+              {
+                source_id: "orders",
+                mapping: {
+                  source_field: "order_id",
+                  target_field: "order_id",
+                  is_stable_id: true,
+                },
+              },
+              {
+                source_id: "orders",
+                mapping: {
+                  source_field: "email",
+                  target_field: "email",
+                  personal_data: true,
+                },
+              },
+            ],
+          },
+        },
+      };
+      return { data: serverReview };
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <SourceReviewPanel
+          reviewId="review-1"
+          ownerId="job-1"
+          canEdit
+          defaultPersonalDataMode="none"
+          acceptLabel="Approve and build"
+          onAcceptable={onAcceptable}
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.mouseDown(
+      await screen.findByRole("combobox", { name: "Identify records by" }),
+    );
+    fireEvent.click(screen.getByRole("option", { name: "order_id" }));
+    fireEvent.keyDown(screen.getByRole("option", { name: "order_id" }), {
+      key: "Escape",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Apply 1 fix" }));
+    expect(
+      await screen.findByRole("radio", { name: "Keep" }),
+    ).toBeInTheDocument();
+    expect(onAcceptable.mock.calls.at(-1)[0]).toMatchObject({
+      state: "ready",
+      ready: false,
+      body: null,
+    });
+    fireEvent.click(screen.getByRole("radio", { name: "Keep" }));
+    expect(onAcceptable.mock.calls.at(-1)[0]).toMatchObject({
+      state: "ready",
+      ready: true,
+      body: {
+        decisions: {
+          record_reviews: [
+            expect.objectContaining({
+              source_id: "orders",
+              personal_data_mode: "keep",
+            }),
+          ],
+        },
+      },
+    });
+  });
+
   it("keeps clipped policy wording as a reference passage without a tick", async () => {
     const text = "The response must contain " + "X".repeat(1974);
     serverReview = {

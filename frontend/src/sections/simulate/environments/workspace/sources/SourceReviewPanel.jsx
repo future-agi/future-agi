@@ -31,6 +31,8 @@ import {
   checkableRuleIds,
   readableField,
   reviewItems,
+  SOURCE_DIAGNOSTIC_MESSAGES,
+  sourceAcceptanceErrorMessage,
 } from "./importSourceReview";
 import PersonalDataChoice from "./PersonalDataChoice";
 import { PERSONAL_CHOICES } from "./personalData";
@@ -46,21 +48,6 @@ import { suggestedRepair } from "./sourceRepairs";
 import SourceScenarioGeneration from "./SourceScenarioGeneration";
 import useSessionState from "./useSessionState";
 
-const diagnosticMessages = {
-  source_parse_failed:
-    "Some data could not be read. Check the file format and the rows shown above.",
-  source_no_extractable_text:
-    "This document has no readable text. Upload a text-based copy.",
-  source_parser_dependency_missing: "The document reader is unavailable.",
-  source_too_large: "This file exceeds the supported size.",
-  source_unsupported_type: "This file format is unsupported.",
-  source_content_flagged:
-    "Content review blocked this file. Check its contents before uploading again.",
-  source_privacy_unresolved:
-    "Personal data needs review before this file can be used.",
-  source_schema_ambiguous: "Choose the table to use for these records.",
-  source_schema_needs_repair: "Review the column types and row identifier.",
-};
 const unfinished = ["reading", "needs_repair", "ready", "accepting"];
 // What each personal data choice sends: a records mode, or a text reprepare field.
 const RECORD_MODES = {
@@ -245,15 +232,35 @@ function SourceReviewEditor({
     draftKey("visible"),
     true,
   );
-  const [personalDataModes, setPersonalDataModes] = useState(() =>
-    Object.fromEntries(
-      mappings
-        .filter(({ mapping }) => mapping.personal_data)
-        .map(({ source_id }) => [
-          source_id,
-          defaultPersonalDataMode || "synthetic_replace",
-        ]),
-    ),
+  const [personalDataModes, setPersonalDataModes] = useState({});
+  const defaultPersonalMode = defaultPersonalDataMode || "synthetic_replace";
+  const suspectedPersonalBySource = new Map(
+    sources
+      .filter(({ pin }) => pin?.role === "seed_records")
+      .map(({ pin, fields = [] }) => [
+        pin.source_id,
+        new Set(
+          fields
+            .filter((field) => field.personal_data_suspected)
+            .map((field) => field.source_field),
+        ),
+      ]),
+  );
+  const isPersonalMapping = (item) =>
+    Boolean(
+      item?.mapping?.personal_data ||
+        suspectedPersonalBySource
+          .get(item?.source_id)
+          ?.has(item?.mapping?.source_field),
+    );
+  const flaggedRecordSources = new Set(
+    mappings.filter(isPersonalMapping).map(({ source_id }) => source_id),
+  );
+  const resolvedPersonalDataModes = Object.fromEntries(
+    [...flaggedRecordSources].map((sid) => [
+      sid,
+      personalDataModes[sid] ?? defaultPersonalMode,
+    ]),
   );
   const pins = { reviewId: id, expected_revision: revision };
   const keyFor = (body) => {
@@ -336,9 +343,9 @@ function SourceReviewEditor({
     !missingIdentity.length &&
     !mappingIndexes.some(
       (index) =>
-        mappings[index].mapping.personal_data &&
+        isPersonalMapping(mappings[index]) &&
         !["keep", "synthetic_replace"].includes(
-          personalDataModes[mappings[index].source_id],
+          resolvedPersonalDataModes[mappings[index].source_id],
         ),
     ) &&
     !changingTable;
@@ -387,7 +394,7 @@ function SourceReviewEditor({
         validJoin(joins[index].relationship),
       ),
       testedAgent,
-      personalDataModes,
+      personalDataModes: resolvedPersonalDataModes,
     }),
   });
   const doAccept = () => {
@@ -503,11 +510,11 @@ function SourceReviewEditor({
     );
   };
   const renderPersonal = ({ id: itemId, sourceId: sid, title }) => {
-    const mode = personalDataModes[sid];
+    const mode = resolvedPersonalDataModes[sid];
     const selectedPersonal = mappings.filter(
       (m, i) =>
         m.source_id === sid &&
-        m.mapping.personal_data &&
+        isPersonalMapping(m) &&
         mappingIndexes.includes(i),
     );
     const privacyPages = [
@@ -629,7 +636,7 @@ function SourceReviewEditor({
       item.kind !== "personal" ||
       (privateText.has(item.sourceId)
         ? state === "needs_repair"
-        : state === "ready" && Boolean(personalDataModes[item.sourceId])),
+        : state === "ready" && Boolean(resolvedPersonalDataModes[item.sourceId])),
   );
   // Records files take the records group's place; their column controls carry the decision.
   const groups = groupProposals([
@@ -669,8 +676,7 @@ function SourceReviewEditor({
       )}
       {review.acceptance_error && ["ready", "needs_repair"].includes(state) && (
         <Alert severity="error">
-          {diagnosticMessages[review.acceptance_error] ||
-            "The sources could not be added. Try again."}
+          {sourceAcceptanceErrorMessage(review.acceptance_error)}
         </Alert>
       )}
       {state === "cancelled" && (
@@ -834,7 +840,7 @@ function SourceReviewEditor({
                 (s) => s.pin.source_id === item.span?.source_id,
               )?.filename;
               const message =
-                diagnosticMessages[item.code] ||
+                SOURCE_DIAGNOSTIC_MESSAGES[item.code] ||
                 item.message ||
                 "Review the file and prepare it again.";
               return name ? `${name} · ${message}` : message;
@@ -1033,7 +1039,7 @@ export default function SourceReviewPanel({
           setRereadBy(byButton ? reviewId : null);
           onApplying?.(byButton, review.revision);
         }}
-        key={`${review.id}:${review.revision}`}
+        key={`${review.id}:${review.revision}:${review.draft_digest || ""}:${review.state === "reading" ? 0 : 1}`}
         review={review}
         stale={stale}
         onAccepted={onAccepted}

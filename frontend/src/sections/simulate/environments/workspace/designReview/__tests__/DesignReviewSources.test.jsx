@@ -277,6 +277,17 @@ describe("DesignReviewStage with sources", () => {
     );
   });
 
+  it("shows the source acceptance refusal at the top when the design reopens", () => {
+    sourceReview = {
+      ...sourceReview,
+      acceptance_error: "source_privacy_unresolved",
+    };
+    render(<DesignReviewStage envId="e1" sources={sources} />);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Personal data needs review before this file can be used.",
+    );
+  });
+
   it("shows the same loading as a build without files while the design loads", () => {
     designLoading = true;
     render(<DesignReviewStage envId="e1" sources={sources} />);

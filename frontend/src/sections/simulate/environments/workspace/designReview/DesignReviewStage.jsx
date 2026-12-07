@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 import {
+  Alert,
   Box,
   Button,
   Stack,
@@ -37,6 +38,7 @@ import ReviewSection from "./ReviewSection";
 import ReviewLine from "./ReviewLine";
 import ReviewBrief, { ReviewBanner } from "./ReviewBrief";
 import ReviewSources from "./ReviewSources";
+import { sourceAcceptanceErrorMessage } from "../sources/importSourceReview";
 import ToolChip from "./ToolChip";
 import RuleEditor from "./RuleEditor";
 import RemovedList, { undoActionSx as actionSx } from "./RemovedList";
@@ -568,6 +570,12 @@ export default function DesignReviewStage({ envId, sources = null }) {
       </Stack>
 
       {blocker && <ReviewBanner {...blocker} />}
+
+      {sourceReview?.acceptance_error && (waiting || retryAccept) && (
+        <Alert severity="error" sx={{ mt: 2 }}>
+          {sourceAcceptanceErrorMessage(sourceReview.acceptance_error)}
+        </Alert>
+      )}
 
       <ReviewBrief
         brief={review.brief}
