@@ -1349,7 +1349,10 @@ def test_environments_carry_the_version_each_is_pinned_to(
         "id": str(version.id),
         "version_number": 1,
     }
-    assert rows[str(unpinned.id)]["agent_version"] is None
+    assert rows[str(unpinned.id)]["agent_version"] == {
+        "id": str(version.id),
+        "version_number": 1,
+    }
 
 
 @pytest.mark.django_db
