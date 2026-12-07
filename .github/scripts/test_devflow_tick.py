@@ -637,6 +637,17 @@ class RollupRuns(unittest.TestCase):
         prefixed = {n: [{**j, "name": "backend / " + j["name"]} for j in js] for n, js in jobs.items()}
         self.assertEqual(t.detect_breaker(t.queue_failures(queue, prefixed), NOW), [])
 
+    def test_the_inventory_job_red_with_a_hosted_rerun_is_not_a_base_signal(self):
+        # A preempted GCE shard is left out of the fold; its hosted rerun failing on the
+        # pull request's own bug is the shard failure (backend-ci.yml names it "... (hosted rerun)").
+        jobs = [{"name": name, "status": "completed", "conclusion": "failure",
+                 "completed_at": "2026-11-26T11:30:00Z"}
+                for name in ("pytest shard 4 (hosted rerun)", t.INVENTORY_JOB)]
+        issues = [rollup_issue(80, [1, 2]), rollup_issue(81, [3]), rollup_issue(82, [4, 5])]
+        runs = [rollup_run(1, 80), rollup_run(2, 81), rollup_run(3, 82)]
+        fails = t.rollup_failures(runs, {r["id"]: jobs for r in runs}, t.rollup_members(issues, TRAIN_APP))
+        self.assertEqual({f["job"] for f in fails}, {"backend / pytest shard 4 (hosted rerun)"})
+
     def test_the_inventory_job_red_on_its_own_still_counts(self):
         # No shard failed, so its failure is its own (shards disagree, a receipt is missing).
         jobs = [{"name": t.INVENTORY_JOB, "status": "completed", "conclusion": "failure",

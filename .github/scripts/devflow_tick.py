@@ -138,9 +138,10 @@ NOT_BASE_SIGNALS = frozenset({
 # The terminal inventory qualification checks every shard's receipt, so it also
 # fails ("unsuccessful producer") whenever one of its shards failed, and that
 # shard is counted itself. Counted only when no shard of its run failed: then
-# its failure is its own (shards disagree, or a receipt is missing).
+# its failure is its own (shards disagree, or a receipt is missing). A shard's
+# hosted rerun (a preempted GCE shard run again) is a shard too.
 INVENTORY_JOB = "Backend terminal inventory qualification"
-SHARD_JOB = re.compile(r" shard \d+$")
+SHARD_JOB = re.compile(r" shard \d+(?: \(hosted rerun\))?$")
 BREAKER_LABEL = "base-red"
 BREAKER_TITLE = "Base looks red: "
 VARIABLE_NAME = "APPROVAL_MODE_TIGHT"
