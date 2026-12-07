@@ -42,16 +42,17 @@ from simulate.models import (
     TestExecution,
 )
 from simulate.selectors.agent_environments import in_scope, listed_environment_jobs
+from simulate.selectors.run_cost import run_cost_detail
 from simulate.selectors.runs import user_runs
 from simulate.services.canonical_json import canonical_digest
 from simulate.services.hosted_harness_conversation import serialize_conversation
 from tfc.utils.api_errors import build_error_envelope
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable, Mapping
 
     from accounts.models import Workspace
-    from simulate.models import HarnessSuiteVersion
+    from simulate.models import HarnessAgentVersionRuntime, HarnessSuiteVersion
     from simulate.services.harness_actor_rules import ActorRecord
     from simulate.services.harness_scenario_lifecycle import (
         LifecycleView,
@@ -826,6 +827,7 @@ def serialize_job(
         job=job
     ).first()
     public_metadata = _metadata_for_read(job)
+    consumption = harness_consumption(job, turn_totals=turn_totals)
     return {
         "job": {
             "job_id": str(job.id),
@@ -882,7 +884,8 @@ def serialize_job(
         "scenarios": scenarios,
         "receipts": receipts,
         "runtime": runtime,
-        "consumption": harness_consumption(job, turn_totals=turn_totals),
+        "consumption": consumption,
+        "cost": run_cost_detail(job, consumption=consumption),
         "usage_limit": (job.payload.get("metadata") or {}).get("usage_limit"),
         "adjustments": list(
             (job.payload.get("metadata") or {}).get("adjustments") or []
@@ -1185,8 +1188,8 @@ _SOURCE_FIX_HINTS = {
 }
 
 
-def _check(check_id, label, status, detail, *, missing=(), fix=None):
-    return {
+def _check(check_id, label, status, detail, *, missing=(), fix=None, reason_code=""):
+    item = {
         "id": check_id,
         "label": label,
         "status": status,
@@ -1194,6 +1197,9 @@ def _check(check_id, label, status, detail, *, missing=(), fix=None):
         "missing": list(missing),
         "fix": fix,
     }
+    if reason_code:
+        item["reason_code"] = reason_code
+    return item
 
 
 def _probe_check(check_id, label, results, skipped_detail, fix_template):
@@ -1213,6 +1219,18 @@ def _probe_check(check_id, label, results, skipped_detail, fix_template):
             for alias in item.get("aliases") or []
         }
     )
+    non_retryable = [item for item in failed if not item.get("retryable")]
+    ordered_failed = non_retryable or failed
+    reason_code = next(
+        (
+            str(item.get("reason_code") or "")
+            for item in ordered_failed
+            if item.get("reason_code")
+        ),
+        "",
+    )
+    if not reason_code and not non_retryable:
+        reason_code = "unreachable"
     return _check(
         check_id,
         label,
@@ -1220,6 +1238,7 @@ def _probe_check(check_id, label, results, skipped_detail, fix_template):
         "; ".join(str(item.get("message") or "") for item in failed),
         missing=refused,
         fix=fix_template.format(aliases=", ".join(aliases)),
+        reason_code=reason_code,
     )
 
 
@@ -1402,6 +1421,39 @@ def _preflight_checks(
     return checks
 
 
+def _check_connected_agent_keys(
+    runtime: HarnessAgentVersionRuntime | None, checks: list[dict[str, Any]]
+) -> list[str]:
+    from simulate.services.harness_agent_versions import stored_rejections
+
+    rejected = stored_rejections(runtime)
+    if rejected:
+        checks.append(
+            _check(
+                "connected_agent_keys",
+                "Connected agent's keys",
+                "failed",
+                "the provider rejected "
+                + ", ".join(rejected)
+                + " stored on the connected agent",
+                missing=rejected,
+                fix="Paste new values; they are saved to the agent as a new version",
+            )
+        )
+    return rejected
+
+
+def _rejected_names(probe: list[Mapping[str, Any]], *more: Iterable[str]) -> list[str]:
+    return sorted(
+        {
+            str(alias)
+            for item in probe
+            if item.get("rejected")
+            for alias in item.get("aliases") or []
+        }.union(*more)
+    )
+
+
 def run_preflight_checks(
     organization, secret_payload, analysis=None, workspace_id=None
 ):
@@ -1498,6 +1550,8 @@ def _sandbox_preflight_body(payload, report):
         "state": "connected" if ready else "failed",
         "checks": checks,
         "credentials": credentials,
+        "rejected": [],
+        "credential_files": sorted({str(name) for name in required_files}),
         "parallelism_enabled": False,
         "effective_parallelism": payload["runtime"]["parallelism"],
         "resource_profile": None,
@@ -2630,10 +2684,14 @@ class HostedHarnessProvider:
                 request_digest=client_digest,
             )
             if replayed is None and connected_build:
-                from simulate.services.harness_agent_versions import values_gate
+                from simulate.services.harness_agent_versions import (
+                    refuse_rejected_values,
+                    values_gate,
+                )
 
                 # Before anything is spent; a replay answers with its job.
                 values_gate(connected_runtime)
+                refuse_rejected_values(connected_runtime)
             if replayed is None and versioning_enabled() and not connected_build:
                 from simulate.services.harness_agent_changes import (
                     validate_github_source,
@@ -2920,18 +2978,35 @@ class HostedHarnessProvider:
             _validate_known_hosted_egress(payload, base_url)
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
+        from simulate.services.harness_agent_versions import (
+            reused_agent_runtime,
+            version_definition_id,
+        )
         from simulate.services.hosted_harness import clamp_parallelism
 
+        connected_runtime = reused_agent_runtime(
+            getattr(request_organization(request), "id", None),
+            getattr(request_workspace(request), "id", None),
+            payload,
+        )
         payload = _with_reused_agent_names(
             getattr(request_organization(request), "id", None),
             getattr(request_workspace(request), "id", None),
             payload,
         )
         runtime = payload["runtime"]
-        checks, credentials, _probe, source_error, _analysis = run_preflight_checks(
+        checks, credentials, probe, source_error, analysis = run_preflight_checks(
             request_organization(request),
             payload,
             workspace_id=getattr(request_workspace(request), "id", None),
+        )
+        rejected = _rejected_names(
+            probe, _check_connected_agent_keys(connected_runtime, checks)
+        )
+        connected_agent_id = (
+            version_definition_id(connected_runtime)
+            if connected_runtime is not None
+            else None
         )
         failed = any(check["status"] == "failed" for check in checks)
         runtime_name, runtime_digest = sandbox_runtime_reference()
@@ -2972,9 +3047,16 @@ class HostedHarnessProvider:
         _, denied_at_2 = clamp_parallelism(2, parallel_digest)
         body = {
             "ready_to_submit": not failed,
+            **(
+                {"agent_definition_id": connected_agent_id}
+                if connected_agent_id
+                else {}
+            ),
             "state": "failed" if failed else "connected",
             "checks": checks,
             "credentials": credentials["report"],
+            "rejected": rejected,
+            "credential_files": sorted(str(name) for name in analysis[1]),
             "parallelism_enabled": not denied_at_2
             and parallel_capacity.parallelism > 1,
             "effective_parallelism": admitted,
@@ -3074,6 +3156,7 @@ class HostedHarnessProvider:
             VersionPicks,
             create_selected_harness_run,
             fail_unscheduled_run,
+            requeue_unscheduled_run,
         )
         from simulate.services.hosted_harness_ingress import _public_base_url
         from simulate.temporal.client import start_hosted_harness_gateway_workflow
@@ -3154,56 +3237,14 @@ class HostedHarnessProvider:
                 seed=request.validated_data.get("seed"),
                 picks=picks,
                 coding_agent_key_id=str(coder.id) if coder is not None else None,
+                max_credits=request.validated_data.get("max_credits"),
+                apply_policy=True,
             )
             retry_dispatch = False
-            if (
-                not created
-                and child.state == HostedHarnessJob.State.FAILED
-                and (child.failure or {}).get("code") == "scheduler_unavailable"
-            ):
-                with transaction.atomic():
-                    child = (
-                        HostedHarnessJob.no_workspace_objects.select_for_update().get(
-                            id=child.id
-                        )
-                    )
-                    if (
-                        child.state == HostedHarnessJob.State.FAILED
-                        and (child.failure or {}).get("code") == "scheduler_unavailable"
-                    ):
-                        now = timezone.now()
-                        child.state = HostedHarnessJob.State.QUEUED
-                        child.current_stage = "queued"
-                        child.completed_count = 0
-                        child.failed_count = 0
-                        child.uploaded_artifact_bytes = 0
-                        child.terminal_at = None
-                        child.failure = None
-                        child.content_updated_at = now
-                        child.save(
-                            update_fields=[
-                                "state",
-                                "current_stage",
-                                "completed_count",
-                                "failed_count",
-                                "uploaded_artifact_bytes",
-                                "terminal_at",
-                                "failure",
-                                "content_updated_at",
-                                "updated_at",
-                            ]
-                        )
-                        TestExecution.no_workspace_objects.filter(
-                            id=child.test_execution_id
-                        ).update(
-                            status=TestExecution.ExecutionStatus.PENDING,
-                            started_at=now,
-                            completed_at=None,
-                            completed_calls=0,
-                            failed_calls=0,
-                            error_reason=None,
-                        )
-                        retry_dispatch = True
+            if not created:
+                requeued = requeue_unscheduled_run(child)
+                if requeued is not None:
+                    child, retry_dispatch = requeued, True
 
             if created or retry_dispatch:
                 retry_cfg = child.payload["retry"]
@@ -3259,6 +3300,7 @@ class HostedHarnessProvider:
                 "total_calls": len(manifest),
                 "state": child.state,
                 "stage": child.current_stage,
+                "max_credits": child.max_credits,
                 # Readiness names the suite's cases, held-back ones included.
                 "selection": (
                     None
@@ -3613,6 +3655,15 @@ class HostedHarnessProvider:
             if environment_values
             else None
         )
+        from simulate.services.harness_usage import is_cloud_billing_active
+
+        inherited_max_credits: int | None = (
+            job.max_credits
+            if job.environment_id is not None
+            and job.max_credits is not None
+            and is_cloud_billing_active()
+            else None
+        )
         child, _ = create_selected_harness_run(
             environment,
             scenario_keys=scenario_keys,
@@ -3625,6 +3676,9 @@ class HostedHarnessProvider:
                 if credentials_agent is not None
                 else None
             ),
+            max_credits=inherited_max_credits,
+            apply_policy=True,
+            clamp_to_policy=True,
         )
 
         if environment_values and credentials_agent is None:

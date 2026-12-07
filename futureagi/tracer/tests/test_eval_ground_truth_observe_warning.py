@@ -105,6 +105,7 @@ def _run_span_eval(observation_span, custom_eval_config, eval_task_id=None):
         eval_task_id=eval_task_id,
         type=OBSERVE,
         run_params=dict(RUN_PARAMS),
+        project_id=observation_span.project_id,
     )
 
 
