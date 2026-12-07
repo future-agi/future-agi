@@ -55,6 +55,7 @@ class Command(BaseCommand):
         if suite.environment.digest != entry.get("environment") or suite.digest != entry.get("suite"):
             raise CommandError(
                 f"digest mismatch for {world!r}: db=({suite.environment.digest}, {suite.digest}) "
-                f"pinned=({entry.get('environment')}, {entry.get('suite')})"
+                f"pinned=({entry.get('environment')}, {entry.get('suite')}); "
+                "re-run seed_ready_environments or pass --pinned matching the registered release"
             )
         self.stdout.write(json.dumps(release_roster(suite), indent=2, sort_keys=True))
