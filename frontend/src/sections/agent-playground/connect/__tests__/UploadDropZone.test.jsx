@@ -223,4 +223,71 @@ describe("UploadDropZone", () => {
 
     expect(onScanned).not.toHaveBeenCalled();
   });
+
+  it("uploads a picked ZIP archive and hands over the scan", async () => {
+    mockUpload.mockResolvedValue({
+      source_id: "src-zip-1",
+      file_count: 4,
+      total_bytes: 120,
+    });
+    mockStartScan.mockImplementation((_source, { onSuccess }) =>
+      onSuccess({ id: "scan-zip-1" }),
+    );
+    const onScanned = vi.fn();
+    const { container } = render(<UploadDropZone onScanned={onScanned} />);
+    const zipInput = container.querySelector('input[type="file"][accept*=".zip"]');
+    const zipFile = new File(["PK"], "rides-platform.zip", {
+      type: "application/zip",
+    });
+
+    expect(screen.getByRole("button", { name: "Choose a ZIP" })).toBeEnabled();
+    fireEvent.change(zipInput, { target: { files: [zipFile] } });
+
+    await waitFor(() => expect(onScanned).toHaveBeenCalled());
+    expect(mockStartScan.mock.calls[0][0]).toEqual({
+      kind: "archive",
+      archive_artifact_id: "src-zip-1",
+    });
+    expect(onScanned).toHaveBeenCalledWith({
+      folder: {
+        name: "rides-platform.zip",
+        files: 4,
+        bytes: 120,
+        sourceId: "src-zip-1",
+      },
+      scanId: "scan-zip-1",
+    });
+  });
+
+  it("accepts a dropped ZIP archive", async () => {
+    mockUpload.mockResolvedValue({
+      source_id: "src-zip-2",
+      file_count: 2,
+      total_bytes: 64,
+    });
+    mockStartScan.mockImplementation((_source, { onSuccess }) =>
+      onSuccess({ id: "scan-zip-2" }),
+    );
+    const onScanned = vi.fn();
+    render(<UploadDropZone onScanned={onScanned} />);
+    const zone = screen.getByTestId("connect-upload-folder");
+    const zipFile = new File(["PK"], "agent.zip", { type: "application/zip" });
+
+    await act(async () => {
+      fireEvent.drop(zone, {
+        dataTransfer: { files: [zipFile], types: ["Files"] },
+      });
+    });
+
+    await waitFor(() => expect(onScanned).toHaveBeenCalled());
+    expect(onScanned).toHaveBeenCalledWith({
+      folder: {
+        name: "agent.zip",
+        files: 2,
+        bytes: 64,
+        sourceId: "src-zip-2",
+      },
+      scanId: "scan-zip-2",
+    });
+  });
 });
