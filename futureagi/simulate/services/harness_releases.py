@@ -1755,6 +1755,7 @@ def adaptation_payload(
         },
         "agent_version_id": str(agent_version.id),
         "parallelism": parallelism,
+        # The build re-stamps this reference after applying the connected version's final config.
         "agent": agent_reference(
             agent_version, connector, payload["agent"].get("config") or {}
         ),
