@@ -2,14 +2,18 @@
 
 A field is a plain name from the context, optionally followed by ``[key]``
 lookups into dict values (``{column[key]}`` for a JSON cell). Attribute access,
-positional fields, names or keys starting with ``_``, ``!`` conversions and
-fields nested in a format spec are refused when the template is rendered, so a
-saved template only ever reads the data it is given.
+positional fields, names or keys starting with ``_``, ``!`` conversions,
+fields nested in a format spec and widths or precisions of 1000 or more are
+refused when the template is rendered, so a saved template only ever reads the
+data it is given.
 """
 
+import re
 import string
 
 from _string import formatter_field_name_split
+
+_LONG_NUMBER = re.compile(r"\d{4,}")
 
 
 class TemplateFieldNotAllowed(ValueError):
@@ -29,6 +33,10 @@ class _NamedFieldFormatter(string.Formatter):
                 if conversion is not None:
                     raise TemplateFieldNotAllowed()
                 if spec and ("{" in spec or "}" in spec):
+                    raise TemplateFieldNotAllowed()
+                # A width or precision of 1000+ would let one render allocate
+                # an arbitrarily large string.
+                if spec and _LONG_NUMBER.search(spec):
                     raise TemplateFieldNotAllowed()
             yield literal, field, spec, conversion
 

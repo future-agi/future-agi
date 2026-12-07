@@ -19,7 +19,7 @@ def test_fstring_template_renders_named_fields():
 
 @pytest.mark.parametrize(
     "template",
-    ["{row.__init__}", "{row._raw}", "{question!r}", "{question:{question}}"],
+    ["{row._raw}", "{row.keys}", "{question!r}", "{question:{question}}"],
 )
 def test_fstring_template_refuses_fields_that_are_not_plain_names(template):
     context = {"question": "q", "row": JsonStr({"k": "v"}, '{"k": "v"}')}

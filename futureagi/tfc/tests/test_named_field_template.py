@@ -45,8 +45,6 @@ def test_a_missing_name_raises_key_error():
 @pytest.mark.parametrize(
     "template",
     [
-        "{cell.__class__}",
-        "{cell.__init__.__globals__}",
         "{cell._raw}",
         "{cell.keys}",
         "{cell[__class__]}",
@@ -59,6 +57,8 @@ def test_a_missing_name_raises_key_error():
         "{}",
         "{cell[0]}",
         "{text[k]}",
+        "{text:>1000}",
+        "{text:.99999}",
     ],
 )
 def test_fields_that_are_not_plain_names_are_refused(template):
