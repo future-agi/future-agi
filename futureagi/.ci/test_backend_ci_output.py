@@ -10,6 +10,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -36,6 +37,183 @@ class BackendOutputTest(unittest.TestCase):
         )
         self.assertIn("-ra", args)
         self.assertIn("--junitxml=junit-${{ matrix.group }}.xml", shard)
+
+
+# A fake `uv run pytest`. The first pass (it has --ci-failed-ids) writes
+# `failed` ids, or no file when `failed` is null, and exits `first`. The retry
+# writes `rows` terminal rows, all of them by default, and exits `retry`.
+FAKE_UV = """\
+import json, os, sys
+
+args = sys.argv[1:]
+assert args[:2] == ["run", "pytest"], args
+case = json.loads(os.environ["FAKE_UV_CASE"])
+with open(os.environ["FAKE_UV_LOG"], "a") as log:
+    log.write(json.dumps(args) + "\\n")
+opts = dict(a.split("=", 1) for a in args if a.startswith("--") and "=" in a)
+if "--ci-failed-ids" in opts:
+    if case["failed"] is not None:
+        with open(opts["--ci-failed-ids"], "w") as out:
+            out.writelines(f"t.py::test_{i}\\n" for i in range(case["failed"]))
+    sys.exit(case["first"])
+ids = open(next(a[1:] for a in args if a.startswith("@"))).read().splitlines()
+rows = case.get("rows", len(ids))
+if rows is not None:
+    with open(opts["--ci-terminal-ids"], "w") as out:
+        out.writelines(
+            json.dumps([f"k{i}", nodeid, [["call", "passed"]]]) + "\\n"
+            for i, nodeid in enumerate(ids[:rows])
+        )
+sys.exit(case["retry"])
+"""
+
+
+class ShardRetryTest(unittest.TestCase):
+    """Runs the Run shard step's own bash against a fake uv, git and sha256sum."""
+
+    # The step's only expressions, with the values of a hosted main shard.
+    EXPRESSIONS = {
+        "matrix.group": "1",
+        "matrix.suite == 'metrics' && 1500 || 600": "600",
+        "github.event_name == 'push' && github.ref == 'refs/heads/dev' && "
+        "'--store-durations' || ''": "",
+    }
+
+    @classmethod
+    def setUpClass(cls):
+        workflow = (ROOT / ".github/workflows/backend-ci.yml").read_text()
+        step = workflow.split("      - name: Run shard\n", 1)[1]
+        block = re.search(r"^        run: \|\n((?:(?:          .*)?\n)+)", step, re.M)
+        cls.script = re.sub(
+            r"\$\{\{ (.*?) \}\}",
+            lambda found: cls.EXPRESSIONS[found.group(1)],
+            textwrap.dedent(block.group(1)),
+        )
+
+    def run_step(self, **case):
+        temp = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        bin_dir, work, runner = temp / "bin", temp / "work", temp / "runner"
+        for path in (bin_dir, work, runner):
+            path.mkdir()
+        (bin_dir / "uv").write_text(f"#!{sys.executable} -I\n{FAKE_UV}")
+        (bin_dir / "git").write_text('#!/bin/sh\necho "$GITHUB_SHA"\n')
+        (bin_dir / "sha256sum").write_text("#!/bin/sh\necho '0  -'\n")
+        for stub in bin_dir.iterdir():
+            stub.chmod(0o755)
+        (runner / "backend-setup-start").write_text("0\n")
+        (work / "step.sh").write_text(self.script)
+        env = {
+            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            "FAKE_UV_CASE": json.dumps(case),
+            "FAKE_UV_LOG": str(temp / "uv.log"),
+            "RUNNER_TEMP": str(runner),
+            "GITHUB_STEP_SUMMARY": str(temp / "summary"),
+            "GITHUB_SHA": "c" * 40,
+            "GITHUB_RUN_ID": "1",
+            "GITHUB_RUN_ATTEMPT": "1",
+            "IS_INTERNAL_RUN": "false",
+            "TEMPORAL_TEST_SERVER": "temporal",
+            "PYTEST_MARKERS": "not e2e",
+            "SUITE": "main",
+            "GROUP": "1",
+            "SHARDS": "{}",
+            "SUITE_MARKERS": "not metrics",
+            "SUITE_SPLITS": "2",
+            "DB_KEY": "db",
+            "PYTHONPATH": ".ci",
+        }
+        # The runner's own shell: bash --noprofile --norc -eo pipefail {0}.
+        result = subprocess.run(
+            ["bash", "--noprofile", "--norc", "-eo", "pipefail", "step.sh"],
+            cwd=work,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        calls = [
+            json.loads(line) for line in (temp / "uv.log").read_text().splitlines()
+        ]
+        flaky = work / "flaky-tests-main-1.json"
+        summary = temp / "summary"
+        return (
+            result,
+            calls,
+            json.loads(flaky.read_text()) if flaky.exists() else None,
+            summary.read_text() if summary.exists() else "",
+        )
+
+    def test_a_first_pass_that_passes_is_not_retried(self):
+        result, calls, flaky, _ = self.run_step(first=0, failed=0, retry=0)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(calls), 1)
+        self.assertIsNone(flaky)
+
+    def test_failed_tests_that_pass_on_retry_pass_the_shard_and_are_recorded(self):
+        for failed in (1, 10):
+            with self.subTest(failed=failed):
+                result, calls, flaky, summary = self.run_step(
+                    first=1, failed=failed, retry=0
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                ids = [f"t.py::test_{i}" for i in range(failed)]
+                retry = calls[1]
+                self.assertEqual(len(calls), 2)
+                self.assertEqual(retry[retry.index("-n") + 1], "0")
+                self.assertNotIn("--splits", retry)
+                self.assertEqual(
+                    flaky,
+                    {
+                        "suite": "main",
+                        "group": 1,
+                        "sha": "c" * 40,
+                        "passed_on_retry": ids,
+                    },
+                )
+                self.assertIn(f"### Passed on retry (flaky): {failed}\n", summary)
+                self.assertIn("\n".join(ids), summary)
+
+    def test_the_shard_fails_unless_every_retried_test_passes(self):
+        cases = {
+            "the retry fails": {"first": 1, "failed": 2, "retry": 1},
+            "the retry selects fewer tests": {
+                "first": 1,
+                "failed": 2,
+                "retry": 0,
+                "rows": 1,
+            },
+            "the retry records nothing": {
+                "first": 1,
+                "failed": 2,
+                "retry": 0,
+                "rows": None,
+            },
+        }
+        for name, case in cases.items():
+            with self.subTest(name):
+                result, calls, flaky, summary = self.run_step(**case)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(len(calls), 2)
+                self.assertIsNone(flaky)
+                self.assertNotIn("Passed on retry", summary)
+
+    def test_only_a_finished_session_with_one_to_ten_failures_is_retried(self):
+        cases = {
+            # More failures are a break, not a flake.
+            "11 failures": ({"first": 1, "failed": 11, "retry": 0}, 1),
+            # The hang watchdog ends the process before the file is written.
+            "no failed-ids file": ({"first": 1, "failed": None, "retry": 0}, 1),
+            # Exit 1 with nothing failed (a collection error) has nothing to retry.
+            "no failed tests": ({"first": 1, "failed": 0, "retry": 0}, 1),
+            # Interrupted, internal or usage errors keep their own exit code.
+            "exit 2": ({"first": 2, "failed": 1, "retry": 0}, 2),
+        }
+        for name, (case, code) in cases.items():
+            with self.subTest(name):
+                result, calls, flaky, _ = self.run_step(**case)
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertEqual(len(calls), 1)
+                self.assertIsNone(flaky)
 
 
 class QueueRunnerTest(unittest.TestCase):
