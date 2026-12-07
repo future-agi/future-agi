@@ -198,7 +198,12 @@ harness/link-isolation.spec.ts	binding request	1	raw; app
 harness/link-isolation.spec.ts	send request.get '/e2e-monaco/bootstrap.js'	1	reviewed first-hop expression
 harness/link-isolation.spec.ts	send request.get '/e2e-monaco/vs/loader.js'	1	reviewed first-hop expression
 harness/mock-daytona.spec.ts	binding actor,request	1	backendRequestContext
+harness/mock-daytona.spec.ts	binding request	1	backendRequestContext
+harness/mock-daytona.spec.ts	send request.delete `${control}/${id}`	1	mock-daytona control only
 harness/mock-daytona.spec.ts	send request.get `${E2E.daytonaMockUrl}/calls`	1	reviewed first-hop expression
+harness/mock-daytona.spec.ts	send request.post `${E2E.daytonaMockUrl}/toolbox/${id}/process/session`	1	mock-daytona toolbox only
+harness/mock-daytona.spec.ts	send request.post `${toolbox}/files/bulk-upload`	1	mock-daytona toolbox only
+harness/mock-daytona.spec.ts	send request.post control	1	mock-daytona control only
 harness/mock-llm.spec.ts	factory req=request	1	gateway → mock-LLM
 harness/mock-llm.spec.ts	send req.post `${E2E.gatewayUrl}/v1/chat/completions`	1	reviewed first-hop expression
 harness/native-cdc.spec.ts	binding request,actor,probe	2	backendRequestContext
