@@ -63,3 +63,83 @@ def test_rl_run_tool_schemas(registry):
 
     episodes = registry.get("list_rl_run_episodes")
     assert episodes.request["parameters"]["path"] == ["run_id"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "name,arguments",
+    [
+        (
+            "create_rl_run",
+            {
+                "env_name": "retail@retail_base",
+                "policy": {"base_url": "https://example.invalid/v1", "api_key": "k"},
+                "trials": 1,
+            },
+        ),
+        ("list_rl_run_episodes", {"run_id": str(uuid4())}),
+    ],
+)
+def test_rl_tools_refuse_oauth_without_api_key(
+    registry, user, organization, workspace, name, arguments
+):
+    from mcp_server.api_executor import APIExecutionError, DjangoAPIExecutor, MCPRequestContext
+
+    executor = DjangoAPIExecutor()
+    oauth_context = MCPRequestContext(
+        user=user,
+        organization=organization,
+        workspace=workspace,
+        api_key=None,
+        oauth_scopes=frozenset({"simulation"}),
+    )
+    with pytest.raises(APIExecutionError) as exc_info:
+        executor.execute_sync(registry.get(name), arguments, oauth_context)
+    assert exc_info.value.status_code == 401
+
+
+@pytest.mark.django_db
+def test_rl_tools_execute_through_real_mcp_executor_with_api_key(
+    registry, user, organization, workspace
+):
+    from accounts.models import OrgApiKey
+    from mcp_server.api_executor import APIExecutionError, DjangoAPIExecutor, MCPRequestContext
+
+    key = OrgApiKey.objects.create(
+        name="RL MCP test key",
+        type="mcp",
+        user=user,
+        api_key=f"test-{uuid4()}",
+        secret_key=f"test-{uuid4()}",
+        organization=organization,
+        workspace=workspace,
+    )
+    keyed_context = MCPRequestContext(
+        user=user,
+        organization=organization,
+        workspace=workspace,
+        api_key=key,
+    )
+    executor = DjangoAPIExecutor()
+
+    # create_rl_run reaches RunsView -> validated_request -> rl_runs.start_run (404/422)
+    with pytest.raises(APIExecutionError) as create_exc:
+        executor.execute_sync(
+            registry.get("create_rl_run"),
+            {
+                "env_name": "missing@missing_base",
+                "policy": {"base_url": "https://example.invalid/v1", "api_key": "k"},
+                "trials": 1,
+            },
+            keyed_context,
+        )
+    assert create_exc.value.status_code == 404
+
+    # list_rl_run_episodes reaches RunEpisodesView -> rl_runs.run_of (404 run_not_found)
+    with pytest.raises(APIExecutionError) as episodes_exc:
+        executor.execute_sync(
+            registry.get("list_rl_run_episodes"),
+            {"run_id": str(uuid4())},
+            keyed_context,
+        )
+    assert episodes_exc.value.status_code == 404
