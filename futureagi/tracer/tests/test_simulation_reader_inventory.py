@@ -1169,11 +1169,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "run for the project ids the view passes in"
             ),
         ),
-        "_logical_session_message_values_sql": filed(
+        "_pointer_session_message_values_sql": filed(
             PROJECT_SET,
             why=(
-                "the same session message filter values over the logical text "
-                "while the trajectory store is readable, for the same project"
+                "the same session message filter values while the trajectory "
+                "store is readable: the logical text in a compacted scope, or "
+                "the guarded stored input where the item gate finds none, for "
+                "the same project"
             ),
         ),
     },
