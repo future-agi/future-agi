@@ -41,3 +41,27 @@ def record_skill_label_consequences() -> dict:
     # The job stops starting reads at its own time budget, inside the limit;
     # moves it did not reach stay due and lead the next run.
     return evaluate_due_consequences(batch_size=20)
+
+
+@temporal_activity(
+    name="purge_skills_webhook_events",
+    queue="tasks_l",
+    time_limit=120,
+    max_retries=0,
+)
+def purge_skills_webhook_events() -> dict:
+    # Its own schedule and budget: drains batches until caught up or the budget
+    # is spent, and reports whether eligible events remain.
+    from model_hub.services.skills_hub.events.delivery import purge_webhook_events
+
+    return purge_webhook_events(batch_size=500)
+
+
+@temporal_activity(
+    name="deliver_skills_webhooks", queue="tasks_l", time_limit=120, max_retries=0
+)
+def deliver_skills_webhooks() -> dict:
+    # Retries are driven by delivery rows and their backoff, not by Temporal.
+    from model_hub.services.skills_hub.events.delivery import deliver_due_webhooks
+
+    return deliver_due_webhooks(batch_size=10)

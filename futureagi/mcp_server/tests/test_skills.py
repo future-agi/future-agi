@@ -259,6 +259,22 @@ def test_skills_openapi_has_all_routes_and_errors():
         | workflow_paths
         | native_paths
     )
+    # Workspace-admin webhook endpoints and their recent deliveries.
+    webhook_operations = {
+        "/model-hub/skills/webhooks/": {"get", "post"},
+        "/model-hub/skills/webhooks/{endpoint_id}/": {"patch"},
+        "/model-hub/skills/webhooks/{endpoint_id}/deliveries/": {"get"},
+    }
+    webhook_paths = set(webhook_operations)
+    assert webhook_paths <= paths.keys()
+    assert webhook_paths.isdisjoint(
+        foundation_paths
+        | integration_paths
+        | authoring_paths
+        | workflow_paths
+        | native_paths
+        | runtime_paths
+    )
     legacy_paths = {
         path: item
         for path, item in paths.items()
@@ -269,6 +285,7 @@ def test_skills_openapi_has_all_routes_and_errors():
         | workflow_paths
         | native_paths
         | runtime_paths
+        | webhook_paths
     }
     # A8 adds the admin-only archived list, restore review and restore to the human (legacy) surface.
     archived_operations = {
@@ -283,13 +300,14 @@ def test_skills_openapi_has_all_routes_and_errors():
             legacy_paths[path]
         ) == allowed, path
     assert len(legacy_paths) == 50
-    assert len(paths) == 152
+    assert len(paths) == 155
     methods = {"get", "post", "put", "patch", "delete"}
     for path, allowed in (
         authoring_operations
         | workflow_operations
         | native_operations
         | runtime_operations
+        | webhook_operations
     ).items():
         assert methods.intersection(paths[path]) == allowed, path
     assert sum(map(len, authoring_operations.values())) == 39

@@ -75,6 +75,9 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     "/api/public/ingestion",
     # A single-span ingest request carries raw span content, before PII redaction.
     "/tracer/observation-span/create_otel_span/",
+    # Skills webhook settings: the destination URL can carry a receiver token,
+    # and a create response returns the one-time signing secret.
+    "/model-hub/skills/webhooks/",
 )
 
 

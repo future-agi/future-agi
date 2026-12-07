@@ -172,6 +172,44 @@ def test_env_values_in_a_request_body_are_not_captured(settings, path, body):
 
 
 @pytest.mark.parametrize(
+    "path",
+    [
+        "/model-hub/skills/webhooks/",
+        "/model-hub/skills/webhooks",
+        "/model-hub/skills/webhooks/6f1c2a9e-0000-4000-8000-000000000001/",
+    ],
+)
+def test_skills_webhook_settings_bodies_are_never_captured(settings, path):
+    """A create request carries a destination URL that can hold a receiver token,
+    and its 201 response carries the one-time signing secret. With every capture
+    option on, neither body reaches a span."""
+    settings.OTEL_CAPTURE_REQUEST_BODY = True
+    settings.OTEL_CAPTURE_RESPONSE_BODY = True
+    settings.OTEL_CAPTURE_RESPONSE_BODY_ON_ERROR = True
+    url_token = "SYNTHETIC_RECEIVER_URL_TOKEN"
+    secret = "whsec_SYNTHETIC_SIGNING_SECRET"
+    request = RequestFactory().post(
+        path,
+        data=json.dumps({"url": f"https://receiver.invalid/{url_token}?t={url_token}"}),
+        content_type="application/json",
+    )
+    request.user = MagicMock(is_authenticated=False)
+    response = JsonResponse(
+        {"result": {"endpoint": {"id": "e1"}, "secret": secret}}, status=201
+    )
+    span = MagicMock()
+    middleware = OTelContextMiddleware(lambda req: response)
+    middleware._capture_request(span, request)
+    middleware._capture_response(span, request, response, 3.0)
+    attributes = _attributes(span)
+    assert "http.request.body" not in attributes
+    assert "http.response.body" not in attributes
+    assert url_token not in str(attributes)
+    assert secret not in str(attributes)
+    assert attributes["http.status_code"] == 201
+
+
+@pytest.mark.parametrize(
     "path,captured",
     [
         (SINGLE_SPAN_INGEST, False),

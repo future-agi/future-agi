@@ -86,4 +86,9 @@ from .skills_hub_v12 import (
     HubSkillContextResolution,
     HubSkillContextSession,
 )
+from .skills_hub_webhooks import (
+    HubSkillWebhookDelivery,
+    HubSkillWebhookEndpoint,
+    HubSkillWebhookEvent,
+)
 from .tts_voices import TTSVoice

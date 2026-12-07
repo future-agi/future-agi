@@ -122,6 +122,7 @@ def contract(output=None, *, body=None, query=None, status=200, many=False, **kw
                 "plan_id",
                 "capture_id",
                 "source_id",
+                "endpoint_id",
             }:
                 parameters.append(
                     openapi.Parameter(
