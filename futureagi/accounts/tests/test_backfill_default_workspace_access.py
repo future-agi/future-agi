@@ -26,6 +26,7 @@ from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.services.workspace_membership import has_removed_workspace_membership
 from accounts.utils import lock_account_and_membership
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -1254,3 +1255,39 @@ def test_a_removal_after_the_count_is_skipped_at_write_time(
     assert counts[cmd.WRITTEN] == 0
     assert counts[cmd.CHANGED_SINCE_COUNT] == 1
     assert not _rows(default, member).exists()
+
+
+@pytest.mark.parametrize(
+    "remove",
+    [_removed_by_manage_team, _removed_with_delete_flag],
+    ids=lambda remove: remove.__name__,
+)
+def test_a_removal_in_another_organization_does_not_skip_this_one(tmp_path, remove):
+    before = _counts(_run())
+    organization, _owner, default = _organization()
+    elsewhere, other_owner, _other_default = _organization()
+    other_team = _team(elsewhere, other_owner)
+    member = _person(organization, OrganizationRoles.MEMBER, Level.MEMBER)
+    # The member was in a team of another organization, was removed from it,
+    # and has since left that organization. Nothing of theirs is in this one.
+    OrganizationMembership.no_workspace_objects.update_or_create(
+        user=member,
+        organization=elsewhere,
+        defaults={
+            "role": OrganizationRoles.MEMBER,
+            "level": Level.MEMBER,
+            "is_active": True,
+        },
+    )
+    remove(_join(member, other_team, OrganizationRoles.WORKSPACE_MEMBER), other_team)
+    _org_memberships(member, elsewhere).update(is_active=False)
+
+    assert has_removed_workspace_membership(member.id, elsewhere.id)
+    assert not has_removed_workspace_membership(member.id, organization.id)
+
+    after = _counts(_run())
+    _run("--apply", "--backup-file", _backup(tmp_path))
+
+    assert _delta(after, before, cmd.TO_ADD) == 1
+    assert _delta(after, before, cmd.EARLIER_REMOVAL) == 0
+    assert _rows(default, member).get().role == MEMBER_WS_ROLE
