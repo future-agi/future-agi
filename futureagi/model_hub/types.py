@@ -187,6 +187,7 @@ class EvalDetailResponse(BaseModel):
     created_by_name: str = ""
     version_count: int = 1
     current_version: str = "V1"
+    has_unsaved_changes: bool = False
     tags: list[str] = Field(default_factory=list)
     check_internet: bool = False
     error_localizer_enabled: bool = False
@@ -273,6 +274,7 @@ class PlaygroundEvalResponse(BaseModel):
     log_id: Optional[str] = None
     ground_truth_examples: Optional[list] = None
     warnings: Optional[list] = None
+    ran_working_copy: bool = False
 
 
 # =============================================================================
