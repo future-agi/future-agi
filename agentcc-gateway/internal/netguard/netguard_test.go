@@ -26,6 +26,7 @@ func TestCheck(t *testing.T) {
 		{"[::ffff:169.254.169.254]:80", true, true},
 		{"[fe80::1%lo0]:80", true, true},
 		{"100.100.100.200:80", true, true},
+		{"192.0.0.192:80", true, true},
 		{"168.63.129.16:80", true, true},
 		{"[fd00:ec2::254]:80", true, true},
 		{"[fd00:ec2::23]:80", true, true},

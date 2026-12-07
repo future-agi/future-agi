@@ -36,7 +36,8 @@ var (
 	forbiddenNets = mustParseCIDRs(
 		"0.0.0.0/8", "169.254.0.0/16", "224.0.0.0/4", "255.255.255.255/32",
 		"::/128", "fe80::/10", "ff00::/8",
-		"100.100.100.200/32", "fd00:ec2::/32", "fd00:c1::a9fe:a9fe/128", "fd20:ce::254/128",
+		"100.100.100.200/32", "192.0.0.192/32", "fd00:ec2::/32", "fd00:c1::a9fe:a9fe/128",
+		"fd20:ce::254/128",
 		"168.63.129.16/32",
 		// Local-use NAT64 (RFC 8215): where the IPv4 address sits varies by
 		// network, so the address it reaches cannot be told.
