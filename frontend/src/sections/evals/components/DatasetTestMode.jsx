@@ -693,6 +693,7 @@ const DatasetTestMode = React.forwardRef(
       compositeAdhocConfig = null,
       sourceColumns,
       extraColumns,
+      useWorkingCopy = false,
     },
     ref,
   ) => {
@@ -1269,6 +1270,7 @@ const DatasetTestMode = React.forwardRef(
           : await axios.post(endpoints.develop.eval.evalPlayground, {
               template_id: tid,
               ...(model ? { model } : {}),
+              ...(useWorkingCopy ? { use_working_copy: true } : {}),
               error_localizer: errorLocalizerEnabled,
               config: {
                 ...(runConfig ? { run_config: runConfig } : {}),
@@ -1352,6 +1354,7 @@ const DatasetTestMode = React.forwardRef(
       compositeAdhocConfig,
       model,
       executeCompositeAdhoc,
+      useWorkingCopy,
     ]);
 
     // Readiness: dataset selected + (all variables mapped OR a non-template
@@ -1973,6 +1976,7 @@ DatasetTestMode.propTypes = {
   extraColumns: PropTypes.array,
   isComposite: PropTypes.bool,
   compositeAdhocConfig: PropTypes.object,
+  useWorkingCopy: PropTypes.bool,
 };
 
 export default DatasetTestMode;

@@ -398,7 +398,9 @@ export function useContinueFixRun(fix) {
   const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
-    mutationFn: (opts) => continueFixRun(fix.id, opts),
+    mutationFn: (
+      /** @type {{ budgetCredits: number, notifyMe?: boolean }} */ opts,
+    ) => continueFixRun(fix.id, opts),
     onSuccess: () => refreshFix(queryClient, fix),
   });
 }
@@ -413,7 +415,8 @@ export function useRecheckFixRun(fix) {
   const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
-    mutationFn: (opts) => recheckFixRun(fix.id, opts),
+    mutationFn: (/** @type {{ notifyMe?: boolean } | undefined} */ opts) =>
+      recheckFixRun(fix.id, opts),
     onSuccess: () => refreshFix(queryClient, fix),
   });
 }
@@ -429,7 +432,9 @@ export function useSetFixRunDisposition(fix) {
   const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
-    mutationFn: (closedAs) => setFixRunDisposition(fix.id, closedAs),
+    mutationFn: (
+      /** @type {"superseded" | "dismissed" | null} */ closedAs,
+    ) => setFixRunDisposition(fix.id, closedAs),
     onSuccess: (updated) => {
       if (updated?.id) {
         queryClient.setQueryData(fixRunKey(updated.id), (prev) =>

@@ -2911,8 +2911,7 @@
             "anyOf": [
               {
                 "title": "Instructions",
-                "type": "string",
-                "minLength": 1
+                "type": "string"
               },
               {
                 "type": "null"
@@ -3155,6 +3154,11 @@
               }
             ]
           },
+          "is_draft": {
+            "title": "Is draft",
+            "type": "boolean",
+            "default": false
+          },
           "template_format": {
             "anyOf": [
               {
@@ -3215,6 +3219,7 @@
             "summary",
             "error_localizer_enabled",
             "publish",
+            "is_draft",
             "template_format"
           ]
         }

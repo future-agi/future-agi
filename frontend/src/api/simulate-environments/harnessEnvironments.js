@@ -35,6 +35,17 @@ const environmentEvaluationPath = (id, evalConfigId) =>
     { id, eval_config_id: evalConfigId },
   );
 
+/**
+ * Every filter is optional; one left out is not sent.
+ * @param {{
+ *   page?: number | null,
+ *   limit?: number | null,
+ *   search?: string | null,
+ *   status?: string | null,
+ *   agentType?: string | null,
+ *   agentDefinitionId?: string | null,
+ * }} [filters]
+ */
 export const listHarnessEnvironments = async ({
   page,
   limit,

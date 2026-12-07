@@ -274,6 +274,39 @@ def test_sampling_metadata_survives_real_result_write(project, custom_eval_confi
     assert entry.output_metadata["usage"]["total_tokens"] == 14
 
 
+def test_workspace_viewer_can_preview_but_not_create_eval_tasks(
+    project, custom_eval_config
+):
+    from accounts.tests.test_rbac_regressions import _viewer_client
+
+    project.trace_type = "observe"
+    project.save(update_fields=["trace_type"])
+    task = make_task(project, custom_eval_config)
+    client = _viewer_client(project.organization, project.workspace)
+    with (
+        patch("tracer.views.eval_sampling.preview_slot"),
+        patch(
+            "tracer.services.eval_tasks.sampling.service.stream_query", return_value=[]
+        ),
+    ):
+        response = client.post(
+            "/tracer/eval-task/sampling_preview/",
+            {
+                "task": str(task.pk),
+                "project": str(project.pk),
+                "sampling_policy": task.sampling_policy,
+                "evals": [str(custom_eval_config.pk)],
+            },
+            format="json",
+        )
+    assert response.status_code == 200
+    assert response.data["result"]["evaluator_count"] == 1
+
+    denied = client.post("/tracer/eval-task/", {}, format="json")
+    assert denied.status_code == 403
+    assert "Write access denied to this workspace" in str(denied.data)
+
+
 def test_preview_rejects_other_workspace_before_clickhouse(
     auth_client, project, user, custom_eval_config, monkeypatch
 ):

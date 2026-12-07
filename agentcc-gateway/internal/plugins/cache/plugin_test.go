@@ -210,6 +210,37 @@ func TestPlugin_PostResponseStores(t *testing.T) {
 	}
 }
 
+// A response served by another fallback model than the one bound at lookup
+// is not stored under the bound model's key; one served by it still is.
+func TestPlugin_PostResponseSkipsWhenFallbackModelReplaced(t *testing.T) {
+	p, store := newTestPlugin()
+	rc := models.AcquireRequestContext()
+	defer rc.Release()
+	rc.Request = makeReq("bound-upstream", "hello")
+	rc.Model = "requested"
+	rc.FallbackModel = "bound"
+	p.ProcessRequest(context.Background(), rc)
+
+	rc.FallbackModel = "other"
+	rc.Response = makeResp("served-by-other")
+	p.ProcessResponse(context.Background(), rc)
+	if store.Len() != 0 {
+		t.Fatal("response of another fallback model stored under the bound model's key")
+	}
+
+	rc2 := models.AcquireRequestContext()
+	defer rc2.Release()
+	rc2.Request = makeReq("bound-upstream", "hello")
+	rc2.Model = "requested"
+	rc2.FallbackModel = "bound"
+	p.ProcessRequest(context.Background(), rc2)
+	rc2.Response = makeResp("served-by-bound")
+	p.ProcessResponse(context.Background(), rc2)
+	if got, ok := store.Get(rc2.Metadata["cache_key"]); !ok || got.ID != "served-by-bound" {
+		t.Fatalf("bound fallback's own response not stored: ok=%t", ok)
+	}
+}
+
 func TestPlugin_PostResponseSkipsOnCacheHit(t *testing.T) {
 	p, store := newTestPlugin()
 
