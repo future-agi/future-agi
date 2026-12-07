@@ -47,6 +47,7 @@ from simulate.tasks.harness_agent_versions import (
     read_agent_for_design_review,
 )
 from simulate.tests.hosted_job_payloads import hosted_job_payload
+from simulate.tests.sandbox_reads import reading_exec
 from simulate.tests.test_harness_agent_creation import _body as _create_body
 from simulate.tests.test_harness_agent_creation import _job as _created
 from simulate.tests.test_harness_agent_creation import _post as _create
@@ -517,12 +518,11 @@ def test_a_build_that_did_not_use_its_approved_design_fails(organization, monkey
     job.save(update_fields=["payload"])
     authored = json.dumps({"agent": {"name": "the live agent"}}).encode()
 
-    def download(path, _timeout):
-        if path == "/work/authoring/contract.json":
-            return authored
-        raise FileNotFoundError(path)
-
-    sandbox = SimpleNamespace(fs=SimpleNamespace(download_file=download))
+    sandbox = SimpleNamespace(
+        process=SimpleNamespace(
+            exec=reading_exec({"/work/authoring/contract.json": authored})
+        )
+    )
 
     def inspect(current):
         HostedHarnessGateway._sync_authoring_progress(current, sandbox)
