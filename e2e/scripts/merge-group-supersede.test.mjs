@@ -26,7 +26,7 @@ const PER_COMMIT_OR_RUN = {
   'fi-collector-ci.yml':
     "fi-collector-ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('pr-{0}', github.event.pull_request.number) || github.event.merge_group.head_sha || format('run-{0}', github.run_id) }}",
   'frontend-develop.yml':
-    "frontend-develop-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.event.merge_group.head_sha || github.run_id }}",
+    "frontend-develop-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || github.event.merge_group.head_sha || github.run_id }}",
 };
 // No concurrency of their own: backend-queue-ci.yml calls backend-ci.yml, whose
 // group applies; skills-e2e-journeys.yml is called by e2e-ci.yml, inside its group.
