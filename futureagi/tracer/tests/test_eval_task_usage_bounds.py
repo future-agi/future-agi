@@ -134,6 +134,10 @@ class TestEvalTaskUsageQuerySerializer:
             # 366 local days in Los Angeles. The start is on daylight time and
             # the end on standard time, so the span is 366 days and one hour.
             ("2027-11-06T00:00:00-07:00", "2028-11-06T00:00:00-08:00"),
+            # Antarctica/Troll: 366 local days shortened by a two-hour spring forward.
+            ("2022-03-27T00:00:00+00:00", "2023-03-28T00:00:00+02:00"),
+            # Antarctica/Troll: 366 local days extended by a two-hour fall back.
+            ("2022-10-29T00:00:00+02:00", "2023-10-30T00:00:00+00:00"),
         ],
     )
     def test_accepts_a_366_day_half_open_pick(self, start_date, end_date):
@@ -147,12 +151,20 @@ class TestEvalTaskUsageQuerySerializer:
 
         assert serializer.is_valid(), serializer.errors
 
-    def test_rejects_a_367_day_pick(self):
+    @pytest.mark.parametrize(
+        "end_date",
+        [
+            "2029-01-01T02:00:00.000001Z",  # Just beyond the two-hour allowance.
+            "2029-01-01T03:00:00Z",  # 366 days and three hours.
+            "2029-01-02T00:00:00Z",  # 367 full days.
+        ],
+    )
+    def test_rejects_a_pick_beyond_the_dst_allowance(self, end_date):
         serializer = EvalTaskUsageQuerySerializer(
             data={
                 "eval_task_id": str(uuid4()),
                 "start_date": "2028-01-01T00:00:00Z",
-                "end_date": "2029-01-02T00:00:00Z",
+                "end_date": end_date,
             }
         )
 
@@ -333,10 +345,9 @@ def test_usage_chart_zero_fill_is_finite_and_preserves_aggregates():
 
 
 def test_usage_chart_fits_the_longest_accepted_range():
-    # The serializer accepts up to 366 days and 1 hour. Starting after 23:00
-    # UTC, that range touches 368 UTC days, so the daily chart needs 368 points.
+    # A 366-day, two-hour range starting late in the day touches 368 UTC dates.
     start = datetime(2027, 1, 1, 23, 30, tzinfo=UTC)
-    end = start + timedelta(days=366, hours=1)
+    end = start + timedelta(days=366, hours=2)
     serializer = EvalTaskUsageQuerySerializer(
         data={
             "eval_task_id": str(uuid4()),
