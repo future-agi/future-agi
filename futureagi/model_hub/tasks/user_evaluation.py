@@ -301,9 +301,17 @@ def process_single_evaluation(user_eval_metric):
         "dataset_id": str(user_eval_metric.dataset.id),
         "source": "dataset",
     }
-    version = EvalTemplateVersion.objects.resolve_for_metric(user_eval_metric)
+    from evaluations.engine.version_switch import (
+        build_from_version_enabled,
+        resolve_version_for_tracking,
+    )
+
+    version = resolve_version_for_tracking(
+        lambda: EvalTemplateVersion.objects.resolve_for_metric(user_eval_metric),
+        path="tasks.user_evaluation.process_single_evaluation",
+        eval_id=str(getattr(user_eval_metric, "id", "")),
+    )
     if version:
-        from evaluations.engine.version_switch import build_from_version_enabled
         from model_hub.services.eval_template_as_of import (
             validate_pinned_version_template,
         )

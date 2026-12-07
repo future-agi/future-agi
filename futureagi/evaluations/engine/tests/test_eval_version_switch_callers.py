@@ -269,9 +269,7 @@ def test_tracer_version_lookup_error_logged_when_off_and_raised_when_on(
             _fail_version_reads(),
             pytest.raises(OperationalError),
         ):
-            tracer_eval_module._prepare_tracer_eval_template(
-                template, organization=org
-            )
+            tracer_eval_module._prepare_tracer_eval_template(template, organization=org)
     else:
         source_config = {}
         with (

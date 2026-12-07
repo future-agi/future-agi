@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import uuid
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 from django.test import override_settings
@@ -624,7 +624,9 @@ def test_external_composite_pre_billing_model_check_judges_version_model_not_row
         "_log_and_deduct_cost_for_external_eval",
         lambda cfg, **kw: billed_parent.append(cfg.id),
     )
-    monkeypatch.setattr(external_eval_module, "_send_eval_result", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        external_eval_module, "_send_eval_result", lambda *a, **kw: None
+    )
 
     resolve_calls = []
     real_resolve = instance_module.resolve_version
@@ -815,9 +817,7 @@ def test_dataset_column_with_foreign_template_pin_fails_by_name_when_switch_on(
         {"model": "turing_small"},
     ],
 )
-def test_composite_link_own_model_beats_flagged_version_model(
-    monkeypatch, link_config
-):
+def test_composite_link_own_model_beats_flagged_version_model(monkeypatch, link_config):
     org, workspace, user = _make_org_ws_user("comp-link-win")
     parent = _make_composite_parent(org, workspace)
     child = EvalTemplate.no_workspace_objects.create(
@@ -1716,213 +1716,6 @@ def test_composite_execute_view_axis_validation_uses_resolved_version_copy(
 
 
 @pytest.mark.django_db
-def test_composite_soft_deleted_pin_switch_off_keeps_base_behavior(monkeypatch):
-    """With switch off, a soft-deleted child pin still drives overlay, model, threshold, and stamp."""
-    org, workspace, user = _make_org_ws_user("comp-delpin-off")
-    parent = _make_composite_parent(
-        org,
-        workspace,
-        aggregation_enabled=True,
-        aggregation_function="pass_rate",
-        pass_threshold=0.5,
-    )
-    child = EvalTemplate.no_workspace_objects.create(
-        name=f"child-delpin-off-{uuid.uuid4().hex[:8]}",
-        organization=org,
-        workspace=workspace,
-        owner=OwnerChoices.USER.value,
-        eval_type="llm",
-        config={
-            "eval_type_id": "CustomPromptEvaluator",
-            "output": "score",
-            "required_keys": ["input"],
-            "rule_prompt": "ROW {{input}}",
-            "model": "gpt-4o-mini",
-        },
-        criteria="ROW {{input}}",
-        model="gpt-4o-mini",
-        output_type_normalized="percentage",
-        pass_threshold=0.1,
-        visible_ui=True,
-    )
-    v_del = EvalTemplateVersion.objects.create_version(
-        eval_template=child,
-        config_snapshot={
-            "eval_type_id": "CustomPromptEvaluator",
-            "output": "score",
-            "required_keys": ["input"],
-            "rule_prompt": "DELETED PIN {{input}}",
-            "model": "turing_small",
-        },
-        criteria="DELETED PIN {{input}}",
-        model="turing_small",
-        output_type_normalized="percentage",
-        pass_threshold=0.9,
-        user=user,
-        organization=org,
-        workspace=workspace,
-        make_default=False,
-    )
-    EvalTemplateVersion.objects.create_version(
-        eval_template=child,
-        config_snapshot={
-            "eval_type_id": "CustomPromptEvaluator",
-            "output": "score",
-            "required_keys": ["input"],
-            "rule_prompt": "LIVE DEFAULT {{input}}",
-            "model": "turing_flash",
-        },
-        criteria="LIVE DEFAULT {{input}}",
-        model="turing_flash",
-        output_type_normalized="percentage",
-        pass_threshold=0.1,
-        user=user,
-        organization=org,
-        workspace=workspace,
-        make_default=True,
-    )
-    EvalTemplateVersion.all_objects.filter(pk=v_del.pk).update(deleted=True)
-    v_del.refresh_from_db()
-    assert v_del.deleted is True
-
-    link = CompositeEvalChild.objects.create(
-        parent=parent,
-        child=child,
-        pinned_version=v_del,
-        order=0,
-        weight=1.0,
-    )
-    link.pinned_version = v_del
-
-    captured_logs = []
-    created = _patch_eval_side_effects(monkeypatch, captured_logs, return_data=0.6)
-
-    with override_settings(**{SETTING_NAME: 0}):
-        outcome = execute_composite_children_sync(
-            parent=parent,
-            child_links=[link],
-            mapping={"input": "hello"},
-            config={},
-            org=org,
-            workspace=workspace,
-            model="gpt-4o",
-        )
-
-    assert outcome.child_results[0].status == "completed"
-    assert len(created) == 1
-    assert created[0].kwargs["rule_prompt"] == "DELETED PIN {{input}}"
-    assert created[0].kwargs["model"] == "turing_small"
-    # Threshold reads deleted pin (0.9): score 0.6 fails (< 0.9), whereas row/default (0.1) would pass.
-    assert outcome.child_results[0].score == 0.6
-    assert outcome.aggregate_score == 0.0
-    assert outcome.aggregate_pass is False
-    # Stamp records the handed-in deleted pin as at base.
-    assert len(captured_logs) == 1
-    assert captured_logs[0]["config"].get("version_id") == str(v_del.id)
-    assert captured_logs[0]["config"].get("version_number") == v_del.version_number
-
-
-@pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("enabled", [0, 1])
-def test_dataset_batch_rerun_version_lookup_error_logged_when_off_and_raised_when_on(
-    monkeypatch, enabled
-):
-    """Batch dataset rerun logs and continues without a stamp when off, and fails when on."""
-    from django.db import OperationalError
-    from structlog.testing import capture_logs
-
-    from model_hub.models.choices import CellStatus, SourceChoices, StatusType
-    from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
-    from model_hub.views import develop_dataset as dataset_views
-
-    org, workspace, _user = _make_org_ws_user("rerun-db-err")
-    dataset = Dataset.objects.create(
-        name="rerun-db-err-ds", organization=org, workspace=workspace
-    )
-    tpl = EvalTemplate.no_workspace_objects.create(
-        name=f"rerun-db-err-tpl-{uuid.uuid4().hex[:8]}",
-        organization=org,
-        workspace=workspace,
-        owner=OwnerChoices.USER.value,
-        eval_type="llm",
-        config={"eval_type_id": "CustomPromptEvaluator"},
-        criteria="ROW",
-        model="gpt-4o-mini",
-        visible_ui=True,
-    )
-    metric = UserEvalMetric.objects.create(
-        name="rerun-db-err-metric",
-        dataset=dataset,
-        organization=org,
-        workspace=workspace,
-        template=tpl,
-        config={"mapping": {}},
-        status=StatusType.RUNNING.value,
-    )
-    column = Column.objects.create(
-        name="rerun-db-err-col",
-        dataset=dataset,
-        source=SourceChoices.EVALUATION.value,
-        source_id=str(metric.id),
-        data_type="text",
-    )
-    row = Row.objects.create(dataset=dataset, order=0)
-    Cell.objects.create(
-        dataset=dataset,
-        row=row,
-        column=column,
-        value="",
-        status=CellStatus.RUNNING.value,
-    )
-
-    submitted_rows = []
-    monkeypatch.setattr(
-        dataset_views,
-        "_run_dataset_evaluation_row",
-        lambda metric_id, row_id, runner_args: submitted_rows.append(
-            (metric_id, row_id, dict(runner_args))
-        ),
-    )
-    monkeypatch.setattr(
-        "ee.usage.services.metering.check_usage",
-        lambda *a, **k: SimpleNamespace(allowed=True),
-        raising=False,
-    )
-    monkeypatch.setattr(dataset_views, "get_mixpanel_properties", lambda **k: {})
-    monkeypatch.setattr(dataset_views, "track_mixpanel_event", lambda *a, **k: None)
-
-    def _boom_resolve_for_metric(_metric):
-        raise OperationalError("synthetic version lookup outage")
-
-    monkeypatch.setattr(
-        EvalTemplateVersion.objects, "resolve_for_metric", _boom_resolve_for_metric
-    )
-
-    with override_settings(**{SETTING_NAME: enabled}), capture_logs() as records:
-        dataset_views.run_evaluation_task._original_func(
-            {
-                "metric_ids": [str(metric.id)],
-                "row_ids": [str(row.id)],
-            }
-        )
-
-    if enabled:
-        assert submitted_rows == []
-        metric.refresh_from_db()
-        assert metric.status == StatusType.FAILED.value
-    else:
-        assert len(submitted_rows) == 1
-        _mid, _rid, runner_args = submitted_rows[0]
-        assert "version_number" not in runner_args
-        assert "version_id" not in runner_args["source_configs"]
-        assert "version_number" not in runner_args["source_configs"]
-        assert any(
-            r.get("event") == "version_tracking_failed" and r.get("path")
-            for r in records
-        )
-
-
-@pytest.mark.django_db
 @pytest.mark.parametrize("enabled", [0, 1])
 def test_composite_adhoc_execute_view_axis_validation_uses_resolved_version_copy(
     auth_client, organization, workspace, user, monkeypatch, enabled
@@ -2148,6 +1941,14 @@ def test_composite_soft_deleted_pin_switch_off_keeps_base_behavior(monkeypatch):
 
     captured_logs = []
     created = _patch_eval_side_effects(monkeypatch, captured_logs, return_data=0.6)
+    seen_runtime_configs = []
+    real_run_eval_func = evals_module.run_eval_func
+
+    def spy_run_eval_func(runtime_config, *args, **kwargs):
+        seen_runtime_configs.append(dict(runtime_config))
+        return real_run_eval_func(runtime_config, *args, **kwargs)
+
+    monkeypatch.setattr(evals_module, "run_eval_func", spy_run_eval_func)
 
     with override_settings(**{SETTING_NAME: 0}):
         outcome = execute_composite_children_sync(
@@ -2162,7 +1963,9 @@ def test_composite_soft_deleted_pin_switch_off_keeps_base_behavior(monkeypatch):
 
     assert outcome.child_results[0].status == "completed"
     assert len(created) == 1
-    assert created[0].kwargs["rule_prompt"] == "DELETED PIN {{input}}"
+    assert len(seen_runtime_configs) == 1
+    assert seen_runtime_configs[0].get("criteria") == "DELETED PIN {{input}}"
+    assert seen_runtime_configs[0].get("rule_prompt") == "DELETED PIN {{input}}"
     assert created[0].kwargs["model"] == "turing_small"
     # Threshold reads deleted pin (0.9): score 0.6 fails (< 0.9), whereas row/default (0.1) would pass.
     assert outcome.child_results[0].score == 0.6

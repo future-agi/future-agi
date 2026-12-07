@@ -312,6 +312,23 @@ class TestVersionSwitchSettingAndHelper:
         assert matches[0]["state"] == expected_state
 
 
+def _resolve_import_from_module(node: ast.ImportFrom, rel_path: Path) -> str | None:
+    if node.level == 0:
+        return node.module
+    package_parts = (
+        list(rel_path.parent.parts)
+        if rel_path.name == "__init__.py"
+        else list(rel_path.with_suffix("").parts[:-1])
+    )
+    up = node.level - 1
+    if up > len(package_parts):
+        return None
+    base_parts = package_parts[: len(package_parts) - up] if up else package_parts
+    if node.module:
+        base_parts = [*base_parts, *node.module.split(".")]
+    return ".".join(base_parts)
+
+
 def _file_reads_setting_directly(text: str, rel_path: Path) -> bool:
     if SETTING_NAME in text:
         return True
@@ -326,11 +343,12 @@ def _file_reads_setting_directly(text: str, rel_path: Path) -> bool:
                 if alias.name == "evaluations.engine.version_switch":
                     vs_aliases.add(alias.asname or alias.name)
         elif isinstance(node, ast.ImportFrom):
-            if node.module == "evaluations.engine.version_switch":
+            resolved_module = _resolve_import_from_module(node, rel_path)
+            if resolved_module == "evaluations.engine.version_switch":
                 imported = {alias.name for alias in node.names}
                 if "SETTING_NAME" in imported or "*" in imported:
                     return True
-            elif node.module == "evaluations.engine":
+            elif resolved_module == "evaluations.engine":
                 for alias in node.names:
                     if alias.name == "version_switch":
                         vs_aliases.add(alias.asname or alias.name)
@@ -362,7 +380,20 @@ def _collect_protected_switch_free_paths(futureagi_root: Path) -> list[Path]:
         assert required_path.is_file(), (
             f"Expected drift report file to exist: {required_path}"
         )
-    return required_paths
+    alignment_patterns = (
+        "*eval_version_alignment*.py",
+        "*align_eval_versions*.py",
+    )
+    protected = list(required_paths)
+    seen = set(protected)
+    for pattern in alignment_patterns:
+        for matched in sorted(futureagi_root.rglob(pattern)):
+            if "tests" in matched.parts or matched.name.startswith("test_"):
+                continue
+            if matched not in seen:
+                protected.append(matched)
+                seen.add(matched)
+    return protected
 
 
 class TestVersionSwitchGuardHelpers:
@@ -647,6 +678,12 @@ class TestResolveVersionRepair:
             else:
                 captured_logs = []
                 _patch_run_eval_func_side_effects(monkeypatch, captured_logs)
+                monkeypatch.setattr(
+                    evals_module,
+                    "CustomPromptEvaluator",
+                    _CapturingEvaluator,
+                    raising=False,
+                )
                 monkeypatch.setattr(
                     "evaluations.engine.registry.get_eval_class",
                     lambda _eval_id: _CapturingEvaluator,
@@ -1178,7 +1215,9 @@ class TestEmptyVsFilledVersionModelEquivalence:
             "_get_typesafe_api_key",
             lambda *_a, **_kw: "org-typesafe-key-test",
         )
-        monkeypatch.setattr("tfc.capabilities.service.check_or_raise", lambda *_, **__: None)
+        monkeypatch.setattr(
+            "tfc.capabilities.service.check_or_raise", lambda *_, **__: None
+        )
 
         call_kwargs = {
             "organization_id": str(org.id),
@@ -1345,7 +1384,7 @@ class TestRunnerAndRunEvalFuncSwitch:
 
     @pytest.mark.parametrize("enabled", [0, 1])
     def test_dataset_runner_db_error_in_init_logged_when_off_and_raised_when_on(
-        self, enabled
+        self, monkeypatch, enabled
     ):
         org, workspace, _user, template, _v1 = _make_diverged_llm_template()
         dataset = Dataset.objects.create(
@@ -1360,10 +1399,18 @@ class TestRunnerAndRunEvalFuncSwitch:
             config={"mapping": {}},
         )
 
+        def _boom_resolve_for_metric(_metric):
+            raise OperationalError("synthetic version lookup outage")
+
+        monkeypatch.setattr(
+            EvalTemplateVersion.objects,
+            "resolve_for_metric",
+            _boom_resolve_for_metric,
+        )
+
         if enabled:
             with (
                 override_settings(**{SETTING_NAME: 1}),
-                _fail_version_reads(),
                 pytest.raises(OperationalError),
             ):
                 EvaluationRunner(
@@ -1372,7 +1419,6 @@ class TestRunnerAndRunEvalFuncSwitch:
         else:
             with (
                 override_settings(**{SETTING_NAME: 0}),
-                _fail_version_reads(),
                 capture_logs() as records,
             ):
                 runner = EvaluationRunner(

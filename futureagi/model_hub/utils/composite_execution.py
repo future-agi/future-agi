@@ -34,8 +34,14 @@ _UNSET = object()
 
 
 def _live_pinned_version(link: CompositeEvalChild):
+    from evaluations.engine.version_switch import build_from_version_enabled
+
     pinned = getattr(link, "pinned_version", None)
-    if pinned is not None and not getattr(pinned, "deleted", False):
+    if pinned is None:
+        return None
+    if not build_from_version_enabled():
+        return pinned
+    if not getattr(pinned, "deleted", False):
         return pinned
     return None
 
@@ -447,7 +453,6 @@ def execute_composite_children_sync(
     weights = resolve_child_weights(child_links, weight_overrides)
 
     resolved_children: dict[str, tuple[EvalTemplate, Any]] = {}
-    child_results: list[CompositeChildResult] = []
     for link in child_links:
         child_key = str(link.child_id)
         if prepared_children is not None and child_key in prepared_children:
@@ -455,6 +460,11 @@ def execute_composite_children_sync(
         else:
             effective_child, resolved_version = prepare_composite_child(link, org=org)
         resolved_children[child_key] = (effective_child, resolved_version)
+
+    child_results: list[CompositeChildResult] = []
+    for link in child_links:
+        child_key = str(link.child_id)
+        effective_child, resolved_version = resolved_children[child_key]
         child_results.append(
             _execute_child(
                 child_template=effective_child,
