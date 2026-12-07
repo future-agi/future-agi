@@ -937,6 +937,10 @@ class FalconLLMClient:
                     "max_tokens": max_tokens,
                     "temperature": temperature,
                 },
+                # Without this the managed transports apply their own read
+                # timeouts (30 s self-hosted, 300 s cloud) instead of the
+                # caller's.
+                timeout=timeout,
             )
             return response_content(response)
 

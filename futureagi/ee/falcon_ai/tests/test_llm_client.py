@@ -6,9 +6,15 @@ enough that tool-call arguments carrying long user prompts (for example
 truncated mid-string because the model ran out of output budget.
 """
 
+import contextlib
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
+import httpx
+import pytest
+
+from ee.falcon_ai.context_manager import ContextManager
 from ee.falcon_ai.llm_client import FalconLLMClient
 
 FALCON_ENV_KEYS = [
@@ -54,6 +60,114 @@ class ManagedTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, "summary")
         self.assertEqual(managed_call.call_args.args[0]["model"], "falcon_ai")
         direct_client.assert_not_called()
+
+
+# Compaction summaries ask for a 60 s read timeout; the managed transports
+# default to 30 s (self-hosted) and 300 s (cloud) when it is not forwarded.
+SUMMARY_READ_TIMEOUT = 60.0
+
+
+def _gateway_first_byte_after(seconds):
+    """Fake ``httpx.post``: answers if the read timeout outlasts ``seconds``."""
+    seen_timeouts = []
+
+    def fake_post(url, **kwargs):
+        seen_timeouts.append(kwargs["timeout"])
+        if kwargs["timeout"] < seconds:
+            raise httpx.ReadTimeout("simulated read timeout")
+        response = mock.MagicMock(status_code=200, headers={})
+        response.json.return_value = {"choices": [{"message": {"content": "summary"}}]}
+        return response
+
+    return fake_post, seen_timeouts
+
+
+@contextlib.contextmanager
+def _managed_route(route, fake_post):
+    cloud = route == "cloud"
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(
+            mock.patch(
+                "ee.usage.deployment.DeploymentMode.is_cloud", return_value=cloud
+            )
+        )
+        if cloud:
+            stack.enter_context(
+                mock.patch(
+                    "ee.usage.services.gateway_llm_client._get_setting",
+                    side_effect=lambda name, default="": {
+                        "AGENTCC_INTERNAL_API_KEY": "internal-key",
+                    }.get(name, default),
+                )
+            )
+        else:
+            stack.enter_context(
+                mock.patch(
+                    "ee.licensing.activation_client._require_service_token",
+                    return_value=SimpleNamespace(
+                        gateway_url="https://gateway.example",
+                        access_token="service-token",
+                    ),
+                )
+            )
+        stack.enter_context(mock.patch("httpx.post", side_effect=fake_post))
+        yield
+
+
+def _inline_sync_to_async(fn, **_kwargs):
+    async def _run(*args):
+        return fn(*args)
+
+    return _run
+
+
+async def _compact(route, gateway_delay):
+    fake_post, seen_timeouts = _gateway_first_byte_after(gateway_delay)
+    with mock.patch.dict("os.environ", _clear_env(), clear=True):
+        client = FalconLLMClient()
+    conversation = SimpleNamespace(id="conv-1", context_summary="", total_tokens=0)
+    history = [
+        {"role": "user" if i % 2 == 0 else "assistant", "content": f"message {i}"}
+        for i in range(20)
+    ]
+    manager = ContextManager()
+    with (
+        _managed_route(route, fake_post),
+        mock.patch(
+            "ee.falcon_ai.context_manager.database_sync_to_async",
+            new=_inline_sync_to_async,
+        ),
+        mock.patch.object(ContextManager, "_save_compaction") as save,
+    ):
+        _, compacted = await manager.compact_if_needed(conversation, history, client)
+    return history, compacted, conversation, save, seen_timeouts
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["cloud", "self_hosted"])
+async def test_managed_summary_uses_its_read_timeout_and_is_saved(route):
+    history, compacted, conversation, save, seen_timeouts = await _compact(
+        route, gateway_delay=40.0
+    )
+
+    assert seen_timeouts == [SUMMARY_READ_TIMEOUT]
+    assert conversation.context_summary == "summary"
+    save.assert_called_once()
+    assert save.call_args.args[:2] == ("conv-1", "summary")
+    assert compacted == history[-ContextManager.KEEP_RECENT_MESSAGES :]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["cloud", "self_hosted"])
+async def test_stalled_managed_summary_falls_back_after_its_read_timeout(route):
+    history, compacted, conversation, save, seen_timeouts = await _compact(
+        route, gateway_delay=90.0
+    )
+
+    assert seen_timeouts == [SUMMARY_READ_TIMEOUT]
+    assert conversation.context_summary == ""
+    save.assert_not_called()
+    assert compacted == history
 
 
 class MaxTokensDefaultTests(unittest.TestCase):
