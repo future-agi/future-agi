@@ -62,7 +62,7 @@ function PersonaLead({ label }) {
             placeItems: "center",
             flexShrink: 0,
             bgcolor: "status.discovery.bg",
-            color: "primary.main",
+            color: "status.discovery.fg",
             typography: "s3",
             fontWeight: 600,
           }}

@@ -18,6 +18,7 @@ import {
   within,
 } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { palette } from "src/theme/palette";
 import {
   applyLiveEventsToSnapshot,
   liveTrialEvidenceKey,
@@ -2166,4 +2167,45 @@ describe("CallPlayer waveform bar density parity", () => {
       ).toBeInTheDocument();
     },
   );
+
+  it("uses dark-mode status.discovery.solid for Agent waveform bars distinct from the playhead line", () => {
+    const darkPalette = palette("dark");
+    const darkTheme = createTheme({
+      palette: { ...darkPalette, mode: "dark" },
+    });
+
+    const { container } = render(
+      createElement(
+        ThemeProvider,
+        { theme: darkTheme },
+        createElement(CallPlayer, {
+          run: createVapiRun(),
+          trial: createRunningTrial({ call_execution_id: "call-dark-wave" }),
+          evidence: {
+            ...LIVE_VIEW_FIXTURES.trialEvidenceLive,
+            recording: null,
+          },
+          isLive: true,
+        }),
+      ),
+    );
+
+    const agentBar = container.querySelector(
+      `g[data-lane-role="${LIVE_TURN_ROLE.AGENT}"] rect[data-waveform-bar="true"]`,
+    );
+    const playheadLine = container.querySelector(
+      '[data-testid="call-playhead-line"]',
+    );
+    expect(agentBar).not.toBeNull();
+    expect(playheadLine).not.toBeNull();
+    expect(agentBar.getAttribute("fill")).toBe(
+      darkTheme.palette.status.discovery.solid,
+    );
+    expect(playheadLine.getAttribute("stroke")).toBe(
+      darkTheme.palette.text.primary,
+    );
+    expect(agentBar.getAttribute("fill")).not.toBe(
+      playheadLine.getAttribute("stroke"),
+    );
+  });
 });
