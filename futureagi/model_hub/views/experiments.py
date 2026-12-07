@@ -5532,6 +5532,8 @@ def _diff_and_update_evals(
                 new_config = _with_default_reason_column(entry["config"])
                 new_config["mapping"] = incoming_mapping
                 metric.name = entry["name"]
+                if str(metric.template_id) != str(entry["template_id"]):
+                    metric.pinned_version = None
                 metric.template_id = entry["template_id"]
                 metric.config = new_config
                 metric.model = entry.get("model", "")
