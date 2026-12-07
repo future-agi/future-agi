@@ -10,11 +10,12 @@ The runs themselves (estimate, start, summary, rows, export, control) are in
 ``tracer.views.instant_eval_scale``.
 """
 
+from collections import Counter
 from datetime import UTC
 from functools import wraps
 
 from django.core.cache import cache
-from django.db.models import F, Window
+from django.db.models import Exists, F, Max, OuterRef, Window
 from django.db.models.functions import RowNumber
 from rest_framework import serializers
 from rest_framework.permissions import IsAuthenticated
@@ -349,7 +350,9 @@ def _history_entries(tasks: list) -> list[tuple]:
             (str(c.id), (c.config or {}).get("instant_eval") or {})
             for c in asked_order(task, list(task.evals.all()))
         ]
-        metas = [(cid, m) for cid, m in metas if m.get("question")]
+        metas = [
+            (cid, m) for cid, m in metas if isinstance(m, dict) and m.get("question")
+        ]
         if not metas:
             continue
         unit = (
@@ -429,7 +432,8 @@ def _history_rows(page: list[tuple], billed: bool) -> list[dict]:
 # ─── Recent questions across projects (the Insights hub) ────────────────────
 RECENT_PER_PROJECT_MAX = 5
 RECENT_PROJECTS_MAX = 20
-# The runs of a project read for each question listed.
+# The runs of a project read first for each question listed. While a project
+# repeats its questions twice as many are read, up to as many as History reads.
 RECENT_SCAN_FACTOR = 4
 
 
@@ -450,6 +454,10 @@ class InstantEvalRecentQuerySerializer(serializers.Serializer):
 class InstantEvalRecentRunSerializer(InstantEvalRunSerializer):
     project_id = serializers.CharField()
     project_name = serializers.CharField(allow_blank=True)
+    # How the row's question (its run's first) is answered, and every label
+    # it was given, whether or not an answer has used it yet.
+    answer_type = serializers.ChoiceField(choices=["yes_no", "category"])
+    labels = serializers.ListField(child=serializers.CharField())
 
 
 class InstantEvalRecentResultSerializer(serializers.Serializer):
@@ -466,7 +474,8 @@ def insights_hub_gated(handler):
 
     Wraps ``validated_request`` from outside, so it runs after authentication
     and the licence check and before the query is validated or a project is
-    looked up.
+    looked up. A caller with no organization is refused at sign-in (403)
+    before the switch is asked.
     """
 
     @wraps(handler)
@@ -476,6 +485,95 @@ def insights_hub_gated(handler):
         return handler(self, request, *args, **kwargs)
 
     return gated
+
+
+def _answer_shape(meta: dict) -> tuple[str, list[str]]:
+    """How a question is answered and the labels it was given, as its run
+    page reads them (``instant_eval_run._question``)."""
+    answer_type = meta.get("answer_type") or "yes_no"
+    labels = meta.get("labels")
+    if not isinstance(labels, list) or not labels:
+        labels = ["Yes", "No"] if answer_type == "yes_no" else []
+    return (
+        "category" if answer_type == "category" else "yes_no",
+        [str(label) for label in labels],
+    )
+
+
+def _recent_tasks(project_ids: list):
+    """History's runs of these projects: a "Keep answering" task is not a run."""
+    return EvalTask.objects.filter(
+        project_id__in=project_ids,
+        deleted=False,
+        name__startswith=INSTANT_TASK_PREFIX,
+    ).exclude(run_type=RunType.CONTINUOUS)
+
+
+def _recent_projects(project_ids: list) -> list:
+    """Those of these projects with a run that asked a question, the one with
+    the newest such run first. Reads ids only."""
+    asked = EvalTask.evals.through.objects.filter(
+        evaltask_id=OuterRef("pk"),
+        customevalconfig__deleted=False,
+        customevalconfig__config__instant_eval__has_key="question",
+    )
+    newest = (
+        _recent_tasks(project_ids)
+        .filter(Exists(asked))
+        .values("project_id")
+        .annotate(newest=Max("created_at"))
+        .order_by("-newest", "-project_id")
+    )
+    return [row["project_id"] for row in newest]
+
+
+def _recent_entries(project_ids: list, per_project: int) -> dict:
+    """For each of these projects, the latest run of each of its newest
+    ``per_project`` questions, newest first. A run counts under the question
+    it asked first, the one its line shows and opens.
+
+    Reads a few runs of each project, then twice as many again while a
+    project has repeated its questions, up to as many as History reads.
+    """
+    found: dict = {pid: [] for pid in project_ids}
+    asked: dict = {pid: set() for pid in project_ids}
+    unfilled = set(project_ids)
+    low, high = 0, per_project * RECENT_SCAN_FACTOR
+    while unfilled and low < HISTORY_SCAN:
+        batch = list(
+            _recent_tasks(list(unfilled))
+            .annotate(
+                position=Window(
+                    RowNumber(),
+                    partition_by=F("project_id"),
+                    order_by=[F("created_at").desc(), F("id").desc()],
+                )
+            )
+            .filter(position__gt=low, position__lte=high)
+            .order_by("-created_at", "-id")
+            .prefetch_related("evals")
+        )
+        read = Counter(task.project_id for task in batch)
+        for task, unit, metas in _history_entries(batch):
+            # A question saved as anything but text is passed over.
+            texts = [
+                (cid, m)
+                for cid, m in metas
+                if isinstance(m["question"], str) and m["question"].strip()
+            ]
+            runs = found[task.project_id]
+            if not texts or len(runs) >= per_project:
+                continue
+            question = texts[0][1]["question"]
+            if question in asked[task.project_id]:
+                continue
+            asked[task.project_id].add(question)
+            runs.append((task, unit, texts))
+        for pid in list(unfilled):
+            if len(found[pid]) >= per_project or read[pid] < high - low:
+                unfilled.discard(pid)
+        low, high = high, min(high * 2, HISTORY_SCAN)
+    return found
 
 
 class InstantEvalRecentView(InstantEvalLicenseRequired, APIView):
@@ -491,6 +589,9 @@ class InstantEvalRecentView(InstantEvalLicenseRequired, APIView):
         """The latest Instant eval questions of each Observe project the caller
         can open, one run each, as History lists them, with their project."""
         params = request.validated_query_data
+        # The workspace the caller is in; without one there is nothing to list.
+        if getattr(request, "workspace", None) is None:
+            return self._gm.success_response({"runs": []})
         # The projects the project picker lists.
         projects = {
             p.id: p
@@ -498,46 +599,20 @@ class InstantEvalRecentView(InstantEvalLicenseRequired, APIView):
         }
         if not projects:
             return self._gm.success_response({"runs": []})
-        # History's runs, the newest few of each project: a "Keep answering"
-        # task is not a run. More than asked for, as a repeated question or a
-        # task with none is passed over.
-        tasks = (
-            EvalTask.objects.filter(
-                project_id__in=list(projects),
-                deleted=False,
-                name__startswith=INSTANT_TASK_PREFIX,
-            )
-            .exclude(run_type=RunType.CONTINUOUS)
-            .annotate(
-                position=Window(
-                    RowNumber(),
-                    partition_by=F("project_id"),
-                    order_by=[F("created_at").desc(), F("id").desc()],
-                )
-            )
-            .filter(position__lte=params["per_project"] * RECENT_SCAN_FACTOR)
-            .order_by("-created_at", "-id")
-            .prefetch_related("evals")
-        )
         # Projects in the order of their newest run, each with the latest run
-        # of each of its newest questions.
-        grouped: dict = {}
-        asked: set = set()
-        for entry in _history_entries(list(tasks)):
-            task, _, metas = entry
-            runs = grouped.setdefault(task.project_id, [])
-            key = (task.project_id, tuple(m["question"] for _, m in metas))
-            if key in asked or len(runs) >= params["per_project"]:
-                continue
-            asked.add(key)
-            runs.append(entry)
-        page = [
-            entry
-            for entries in list(grouped.values())[: params["projects"]]
-            for entry in entries
-        ]
+        # of each of its newest questions. Runs are read only for the projects
+        # listed; one whose runs turn out to list nothing gives way to the next.
+        listed: list = []
+        candidates = _recent_projects(list(projects))
+        while candidates and len(listed) < params["projects"]:
+            wanted = params["projects"] - len(listed)
+            chunk, candidates = candidates[:wanted], candidates[wanted:]
+            found = _recent_entries(chunk, params["per_project"])
+            listed += [found[pid] for pid in chunk if found[pid]]
+        page = [entry for entries in listed for entry in entries]
         rows = _history_rows(page, _billed())
-        for (task, _, _), row in zip(page, rows, strict=True):
+        for (task, _, metas), row in zip(page, rows, strict=True):
             row["project_id"] = str(task.project_id)
             row["project_name"] = projects[task.project_id].name or ""
+            row["answer_type"], row["labels"] = _answer_shape(metas[0][1])
         return self._gm.success_response({"runs": rows})
