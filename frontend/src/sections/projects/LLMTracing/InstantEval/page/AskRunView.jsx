@@ -1,5 +1,12 @@
 import Section from "src/components/section";
-import React, { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import React, {
+  Suspense,
+  lazy,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import PropTypes from "prop-types";
 import {
   Alert,
@@ -26,6 +33,7 @@ import TraceDetailDrawerV2 from "src/components/traceDetail/TraceDetailDrawerV2"
 import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { insightsReportLink } from "src/sections/projects/observeHandoff";
 import {
   VIEWER_CANT_RUN,
@@ -593,8 +601,11 @@ function SelectionBar({
   gridHint,
   notice,
   onClear,
+  hub = false,
 }) {
   const meta = unitMeta(unit);
+  // In the hub the bar reads as one line: "3 sessions · No: <question>".
+  const shownLabel = hub && label ? `· ${label}` : label;
   return (
     <Section
       variant="panel"
@@ -632,7 +643,7 @@ function SelectionBar({
         sx={{ flex: 1, minWidth: 0 }}
         title={label}
       >
-        {label}
+        {shownLabel}
       </Typography>
       {onFindPatterns && (
         <Button
@@ -698,6 +709,8 @@ SelectionBar.propTypes = {
   // Why a hand-off was refused (the selection is too big for it).
   notice: PropTypes.string,
   onClear: PropTypes.func.isRequired,
+  // Mounted in the Insights hub.
+  hub: PropTypes.bool,
 };
 
 /**
@@ -721,6 +734,9 @@ export default function AskRunView({
 }) {
   const navigate = useNavigate();
   const canRun = useCanStartRuns();
+  const { inHub } = useInsightsHub();
+  // The rows table, which a pattern's Show brings into view in the hub.
+  const rowsRef = useRef(null);
   const meta = unitMeta(unit);
   // What a run reads: a user question reads its users' sessions.
   const rowNoun = unit === "users" ? "sessions" : meta.plural;
@@ -829,6 +845,12 @@ export default function AskRunView({
     : focus.answer && question
       ? `${answerText(focus.answer)} · ${question.question}`
       : null;
+  // The selection bar's words: in the hub an answer in focus reads
+  // "No: <question>", after the count.
+  const barLabel =
+    inHub && !selection && focus.answer && question
+      ? `${answerText(focus.answer)}: ${question.question}`
+      : filterLabel;
   const clearFilter = () => {
     setSelection(null);
     setFocus((current) => ({ ...current, answer: null }));
@@ -1499,7 +1521,22 @@ export default function AskRunView({
               <AskTimeline {...chartProps} />
             </AskChartBoundary>
             <AskChartBoundary name="Patterns" resetKey={summary}>
-              <AskPatterns {...chartProps} />
+              <AskPatterns
+                {...chartProps}
+                onShowRows={
+                  inHub
+                    ? () =>
+                        rowsRef.current?.scrollIntoView?.({
+                          behavior: window.matchMedia?.(
+                            "(prefers-reduced-motion: reduce)",
+                          )?.matches
+                            ? "auto"
+                            : "smooth",
+                          block: "start",
+                        })
+                    : undefined
+                }
+              />
             </AskChartBoundary>
             {questions.length > 1 && (
               <AskChartBoundary name="Cross-question view" resetKey={summary}>
@@ -1528,6 +1565,12 @@ export default function AskRunView({
               />
             </AskChartBoundary>
             <AskRowsTable
+              sectionRef={inHub ? rowsRef : undefined}
+              resetKey={
+                inHub
+                  ? selection || `${focus.configId}|${focus.answer}`
+                  : undefined
+              }
               records={tableRows}
               questions={questions}
               unit={unit}
@@ -1563,9 +1606,12 @@ export default function AskRunView({
 
         {filterLabel && (tableTotal ?? 1) > 0 && (
           <SelectionBar
+            // While a hand-off reads the rows the label is a status, not
+            // "· <answer>".
+            hub={inHub && !handing}
             count={tableTotal}
             unit={unit}
-            label={handing ? "Reading the rows…" : filterLabel}
+            label={handing ? "Reading the rows…" : barLabel}
             onFindPatterns={findPatterns}
             patternsLocked={insightsDenied}
             gridLink={showSelectionInTraces}

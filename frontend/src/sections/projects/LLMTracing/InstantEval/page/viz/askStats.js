@@ -688,12 +688,15 @@ function focusOf(focus, questions) {
 /**
  * Patterns for the question in focus.
  *   {question, answer, labels, answered, matches, rate, tested, counted,
- *    patterns, isSample}
+ *    groupsChecked, unclear, patterns, isSample}
  * `answer` is the label tested, or null when every label of a category
  * question was (`labels`). `tested` is how many distinct comparisons were made
- * and `counted` how many the correction counted. Each pattern:
+ * and `counted` how many the correction counted. `groupsChecked` is how many
+ * groups were compared, and `unclear` how many of them have a big enough gap
+ * that could still be chance. Each pattern:
  * {key, label, dimension, text, where, when, filter, n, k, rate, restRate,
- *  delta, p, q}; `filter` selects the group's rows on the rows endpoint.
+ *  overallRate, delta, p, q}; `filter` selects the group's rows on the rows
+ *  endpoint, and `overallRate` is the label's share across the run.
  * Pass the server's `summary`, or `records` to build one.
  */
 export function findPatterns({
@@ -720,6 +723,8 @@ export function findPatterns({
     rate: null,
     tested: 0,
     counted: 0,
+    groupsChecked: 0,
+    unclear: 0,
     patterns: [],
     more: [],
     isSample,
@@ -866,6 +871,19 @@ export function findPatterns({
     t.q = qs[i];
   });
   let passing = tests.filter((t) => t.q < Q_MAX && passesEffect(t));
+  // The groups compared (one per group, whatever the labels tested), and
+  // those with a gap as big as a callout's that could still be chance: too
+  // few rows to tell, where a larger run would.
+  const groupsChecked = new Set(tests.map((t) => t.group.key)).size;
+  const significant = new Set(passing.map((t) => t.group.key));
+  const unclear = new Set(
+    tests
+      .filter(
+        (t) =>
+          t.q >= Q_MAX && passesEffect(t) && !significant.has(t.group.key),
+      )
+      .map((t) => t.group.key),
+  ).size;
 
   const sameLabel = (a, b) => a.label === b.label;
   // Within a partition, groups where the answer is more common imply the
@@ -1120,6 +1138,8 @@ export function findPatterns({
       k: t.k,
       rate: t.rate,
       restRate: t.restRate,
+      // The answer's share across the whole run.
+      overallRate: (run.byLabel.get(t.label) || 0) / total,
       delta: t.delta,
       p: t.p,
       q: t.q,
@@ -1128,7 +1148,28 @@ export function findPatterns({
   const patterns = shown.map(toPattern);
   // Everything else that passed, strongest first.
   const more = rest.map(toPattern);
-  return { ...base, tested: tests.length, counted, patterns, more };
+  return {
+    ...base,
+    tested: tests.length,
+    counted,
+    groupsChecked,
+    unclear,
+    patterns,
+    more,
+  };
+}
+
+/**
+ * The 95% margin of error of a group's share by chance alone, for a group of
+ * `n` rows and the answer's share across the run (`overall`):
+ * 1.96 × √(p(1 − p) / n), with p the overall share held within 1–99%. The
+ * group's own share is not used, so a group at 0% or 100% does not look
+ * surer than it is. A share (0.07 is ±7 points), or null for no rows.
+ */
+export function marginOfError(n, overall) {
+  if (!n || overall == null) return null;
+  const p = Math.min(0.99, Math.max(0.01, overall));
+  return 1.96 * Math.sqrt((p * (1 - p)) / n);
 }
 
 /**

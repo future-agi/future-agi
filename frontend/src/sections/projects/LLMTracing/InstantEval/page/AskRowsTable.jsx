@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -19,6 +19,7 @@ import { keyframes, useTheme } from "@mui/material/styles";
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
 import Iconify from "src/components/iconify";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { answerText, isFailure } from "../instantEvalAnswers";
 import { formatWhen, unitMeta } from "../instantEvalUnits";
 import { answerColor } from "../results/answerColors";
@@ -29,6 +30,10 @@ import { facetLine } from "./askFormat";
 const TABLE_MAX_ROWS = 1500;
 // More questions than this share one column.
 const MAX_ANSWER_COLUMNS = 3;
+// In the hub the table opens on a short first page, then grows by
+// MORE_ROWS a click; the server still sends its pages of 50 behind it.
+export const FIRST_ROWS = 10;
+export const MORE_ROWS = 25;
 
 const pulse = keyframes`
   0%, 100% { opacity: 0.35; }
@@ -185,6 +190,8 @@ export default function AskRowsTable({
   loadingMore,
   onLoadMore,
   onExport,
+  sectionRef,
+  resetKey,
 }) {
   const meta = unitMeta(unit);
   const isUser = unit === "users";
@@ -195,11 +202,38 @@ export default function AskRowsTable({
       ? `${count.toLocaleString()} of ${runTotal.toLocaleString()} ${meta.plural}`
       : `${count.toLocaleString()} ${count === 1 ? meta.noun : meta.plural}`;
   const full = records.length >= TABLE_MAX_ROWS;
+  const { inHub } = useInsightsHub();
+  // Hub only: how many rows are shown, back to the first page for each new
+  // selection (`resetKey`), in the same render.
+  const pageKey = resetKey ?? filterLabel;
+  const [shown, setShown] = useState({ key: pageKey, rows: FIRST_ROWS });
+  const visible = shown.key === pageKey ? shown.rows : FIRST_ROWS;
+  const limit = inHub ? Math.min(visible, TABLE_MAX_ROWS) : TABLE_MAX_ROWS;
+  const canShowMore =
+    inHub && limit < TABLE_MAX_ROWS && (limit < records.length || hasMore);
+  // "Show 25 more", or fewer when fewer are left.
+  const left =
+    (hasMore ? Math.max(count, records.length) : records.length) - limit;
+  const moreCount = Math.min(
+    MORE_ROWS,
+    TABLE_MAX_ROWS - limit,
+    left > 0 ? left : MORE_ROWS,
+  );
+  const showMore = () => {
+    const next = limit + MORE_ROWS;
+    setShown({ key: pageKey, rows: next });
+    // Past the rows loaded so far, read the server's next page.
+    if (next > records.length && hasMore) onLoadMore?.();
+  };
 
   return (
     // On the page with hairline rows, no card around it (design system ·
     // table container).
-    <Box component="section" aria-label={`${meta.title} asked about`}>
+    <Box
+      component="section"
+      ref={sectionRef}
+      aria-label={`${meta.title} asked about`}
+    >
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1.25 }}>
         <Typography variant="m3" component="h2" fontWeight={500}>
           {meta.title}
@@ -278,7 +312,7 @@ export default function AskRowsTable({
                   </TableCell>
                 </TableRow>
               ))}
-            {records.slice(0, TABLE_MAX_ROWS).map((record) => (
+            {records.slice(0, limit).map((record) => (
               <TableRow
                 key={record.id}
                 hover
@@ -375,7 +409,26 @@ export default function AskRowsTable({
           onClearFilters={filterLabel ? onClearFilter : undefined}
         />
       )}
-      {hasMore && !full && (
+      {canShowMore && (
+        <Box sx={{ px: 0.5, py: 1 }}>
+          <Button
+            size="small"
+            variant="outlined"
+            color="inherit"
+            disabled={loadingMore}
+            onClick={showMore}
+            title={`${Math.max(count, records.length).toLocaleString()} in all`}
+            startIcon={
+              loadingMore ? (
+                <CircularProgress size={14} color="inherit" />
+              ) : null
+            }
+          >
+            Show {moreCount} more
+          </Button>
+        </Box>
+      )}
+      {!inHub && hasMore && !full && (
         <Box sx={{ px: 0.5, py: 1 }}>
           <Button
             size="small"
@@ -393,7 +446,7 @@ export default function AskRowsTable({
           </Button>
         </Box>
       )}
-      {hasMore && full && (
+      {hasMore && full && limit >= TABLE_MAX_ROWS && (
         <Typography
           variant="caption"
           color="text.secondary"
@@ -429,4 +482,9 @@ AskRowsTable.propTypes = {
   loadingMore: PropTypes.bool,
   onLoadMore: PropTypes.func,
   onExport: PropTypes.func,
+  // The table's section, for the page to scroll to.
+  sectionRef: PropTypes.oneOfType([PropTypes.func, PropTypes.object]),
+  // In the hub, a new value shows the first 10 rows again (the selection);
+  // by default `filterLabel`.
+  resetKey: PropTypes.any,
 };

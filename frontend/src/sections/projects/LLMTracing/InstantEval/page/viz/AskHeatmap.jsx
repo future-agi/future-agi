@@ -9,7 +9,9 @@ import {
   Typography,
 } from "@mui/material";
 import { alpha, useTheme } from "@mui/material/styles";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { UNITS } from "src/sections/projects/observePopulation";
+import { seriesColor } from "src/theme/data-colors";
 import { formatCount, formatShare, isYesNo, resolveFocus } from "./askAnswers";
 import {
   LEVELS,
@@ -51,6 +53,10 @@ const COUNT_FITS = 20;
 // "100" in 10px figures.
 const TOTAL_FITS = 17;
 const EACH = "__each__";
+// The Colour menu's Count choice (in the hub): shade by rows, not an answer.
+const COUNT = "__count__";
+// Count shades in the palette's neutral series, never an answer's hue.
+const COUNT_SERIES = 7;
 // Small multiples: a panel's day labels, and how many panels share a row.
 const PANEL_DAYS = 44;
 const PANEL_MODELS = 96;
@@ -62,6 +68,18 @@ const hatch = (color) =>
   `repeating-linear-gradient(135deg, ${alpha(color, 0.6)} 0 1.5px, transparent 1.5px 4.5px)`;
 
 const pct = (share) => `${Math.round(share * 100)}%`;
+
+// "day and hour", "weekday and hour", "model and day": what a grid is by.
+const byWhatOf = (grid) =>
+  ({
+    weekdayHour: "weekday and hour",
+    modelDay: "model and day",
+  })[grid.pivot] ||
+  `day and ${grid.step === 1 ? "hour" : `${grid.step}-hour block`}`;
+
+/** A Count cell's ramp step: 0 for none, then 1 to LEVELS - 1 up to `peak`. */
+export const countLevel = (n, peak) =>
+  n > 0 ? shareLevel(n / Math.max(1, peak)) : 0;
 
 // The legend of a shading scale: 0% to its top, in the answer's own hue.
 function ScaleLegend({ ramp, peak, answer, extra }) {
@@ -169,12 +187,7 @@ function TimeGrid({ grid, question, answer, onSelect, unit, sample, running }) {
   const tickEvery = grid.step === 1 ? 3 : 1;
   const ticked = (c) =>
     grid.pivot === "modelDay" ? columns[c].tick : c % tickEvery === 0;
-  const byWhat =
-    {
-      weekdayHour: "weekday and hour",
-      modelDay: "model and day",
-    }[grid.pivot] ||
-    `day and ${grid.step === 1 ? "hour" : `${grid.step}-hour block`}`;
+  const byWhat = byWhatOf(grid);
 
   // One ink per ramp step, shared by the cells and the totals row, and only
   // for the cells that show a number.
@@ -362,6 +375,148 @@ TimeGrid.propTypes = {
   unit: PropTypes.string,
   sample: PropTypes.object,
   running: PropTypes.bool,
+};
+
+/**
+ * The same grid shaded by how many rows each cell has, whatever they
+ * answered: where the traffic is. Pale (few) to deep (the busiest cell), in
+ * a neutral hue so it never reads as an answer. Click a cell for its rows.
+ */
+function CountGrid({ grid, onSelect, unit, sample }) {
+  const theme = useTheme();
+  const box = useRef(null);
+  const width = useWidth(box);
+  const plural = rowsNoun(unit, sample, 2);
+  const ramp = answerRamp(
+    seriesColor(theme, COUNT_SERIES),
+    theme.palette.mode,
+  );
+  const { rows, columns, cells } = grid;
+  const stats = useMemo(() => {
+    const nAt = (row, col) => cells.get(`${row.key}|${col.key}`)?.n || 0;
+    const rowTotals = rows.map((row) =>
+      columns.reduce((sum, col) => sum + nAt(row, col), 0),
+    );
+    const colTotals = columns.map((col) =>
+      rows.reduce((sum, row) => sum + nAt(row, col), 0),
+    );
+    return {
+      rowTotals,
+      colTotals,
+      all: rowTotals.reduce((sum, n) => sum + n, 0),
+      peak: Math.max(1, ...[...cells.values()].map((cell) => cell.n)),
+      colPeak: Math.max(1, ...colTotals),
+    };
+  }, [rows, columns, cells]);
+  const cellW =
+    width && columns.length
+      ? (width - LABEL_COL - TOTAL_COL - columns.length * GRID_GAP) /
+        columns.length
+      : 0;
+  const cellH = rows.length <= 10 ? 20 : rows.length <= 20 ? 16 : 13;
+  const showCounts = cellW >= COUNT_FITS && cellH >= 16;
+  const tickEvery = grid.step === 1 ? 3 : 1;
+  const ticked = (c) =>
+    grid.pivot === "modelDay" ? columns[c].tick : c % tickEvery === 0;
+  const inkFor = useMemo(() => inkCache(theme), [theme]);
+  const paint = useMemo(
+    () => (r, c) => {
+      const cell = cells.get(`${rows[r].key}|${columns[c].key}`);
+      if (!cell?.n) return { fill: alpha(theme.palette.text.disabled, 0.08) };
+      const fill = ramp[countLevel(cell.n, stats.peak)];
+      const text = showCounts ? formatCount(cell.n) : null;
+      return { fill, text, ink: text ? inkFor(fill) : null };
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [cells, rows, columns, stats, showCounts, theme, inkFor],
+  );
+  const footer = useMemo(
+    () => ({
+      label:
+        {
+          weekdayHour: "All weeks",
+          modelDay: "All models",
+        }[grid.pivot] || "All days",
+      paint: (c) => {
+        const n = stats.colTotals[c];
+        if (!n) return { fill: alpha(theme.palette.text.disabled, 0.08) };
+        const fill = ramp[countLevel(n, stats.colPeak)];
+        const text = cellW >= TOTAL_FITS ? formatCount(n) : null;
+        return { fill, text, ink: text ? inkFor(fill) : null };
+      },
+      describe: (c) =>
+        `${columns[c].title}: ${formatCount(stats.colTotals[c])} ${plural}`,
+      rightText: formatCount(stats.all),
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [stats, columns, cellW, theme, inkFor, plural],
+  );
+  const describe = (r, c) => {
+    const cell = cells.get(`${rows[r].key}|${columns[c].key}`);
+    return `${rows[r].title} · ${columns[c].title}: ${formatCount(cell?.n || 0)} ${plural}`;
+  };
+  const title = `${plural[0].toUpperCase()}${plural.slice(1)}`;
+
+  return (
+    <Box ref={box}>
+      {cellW > 0 && (
+        <CellGrid
+          rowCount={rows.length}
+          colCount={columns.length}
+          cellW={cellW}
+          cellH={cellH}
+          gap={GRID_GAP}
+          radius={3}
+          labelW={LABEL_COL}
+          rightW={TOTAL_COL}
+          topH={16}
+          width={width}
+          paint={paint}
+          describe={describe}
+          onPick={(r, c) => {
+            const cell = cells.get(`${rows[r].key}|${columns[c].key}`);
+            if (cell?.n)
+              onSelect?.(cell.filter, `${rows[r].title} · ${columns[c].title}`);
+          }}
+          rowLabel={(r) => rows[r].label}
+          colLabel={(c) => (ticked(c) ? columns[c].label : "")}
+          colLabelAt="top"
+          rightText={(r) => formatCount(stats.rowTotals[r])}
+          footer={footer}
+          ariaLabel={`${title} by ${byWhatOf(grid)}, ${formatCount(stats.all)} in all`}
+        />
+      )}
+      <Stack
+        direction="row"
+        alignItems="center"
+        spacing={0.75}
+        useFlexGap
+        flexWrap="wrap"
+        sx={{ mt: 1.25 }}
+      >
+        <Typography variant="caption" color="text.disabled">
+          0
+        </Typography>
+        {ramp.slice(1).map((step) => (
+          <Box
+            key={step}
+            aria-hidden
+            sx={{ width: 14, height: 12, borderRadius: "2px", bgcolor: step }}
+          />
+        ))}
+        <Typography variant="caption" color="text.disabled">
+          → {formatCount(stats.peak)} {plural}
+        </Typography>
+      </Stack>
+    </Box>
+  );
+}
+
+CountGrid.propTypes = {
+  grid: PropTypes.object.isRequired,
+  onSelect: PropTypes.func,
+  unit: PropTypes.string,
+  sample: PropTypes.object,
 };
 
 // One answer's panel in the small multiples.
@@ -646,6 +801,18 @@ export default function AskHeatmap({
     defer: true,
   });
   const [pivotKey, setPivotKey] = useState("dayHour");
+  // In the hub the Colour menu also offers Count: kept here, never sent as a
+  // focus, so the table below is not filtered by it.
+  const { inHub } = useInsightsHub();
+  const [countMode, setCountMode] = useState(false);
+  // A new focus from elsewhere (the timeline legend, say) leaves Count, so
+  // the grid shows the answer just focused.
+  const focusKey = `${focus?.configId || ""}|${focus?.answer || ""}`;
+  const [countFocus, setCountFocus] = useState(focusKey);
+  if (countFocus !== focusKey) {
+    setCountFocus(focusKey);
+    if (countMode) setCountMode(false);
+  }
   // Redrawn for a new focus in a background render (see AskPatterns).
   const shownFocus = useDeferredValue(focus);
   const { question, answer, explicit } = resolveFocus(
@@ -676,7 +843,8 @@ export default function AskHeatmap({
     : "dayHour";
   const kind = PIVOTS.find((p) => p.value === pivot)?.kind;
   const category = question && !isYesNo(question);
-  const each = kind === "time" && category && !explicit;
+  const counting = inHub && countMode && kind === "time";
+  const each = kind === "time" && category && !explicit && !counting;
   const shown = each ? null : explicit ? answer : category ? null : "No";
   const grid = useMemo(
     () =>
@@ -708,8 +876,10 @@ export default function AskHeatmap({
   );
   if (!question) return null;
   const plural = (UNITS[unit] || UNITS.sessions).plural;
+  // Count needs rows, not answers.
   if (
     pivot === "dayHour" &&
+    !counting &&
     !grid.rows.some((row) =>
       grid.columns.some(
         (column) =>
@@ -749,9 +919,11 @@ export default function AskHeatmap({
   let caption;
   if (kind === "time") {
     const blocks = grid?.step > 1 ? ` · ${grid.step}-hour blocks` : "";
-    caption = each
-      ? `One grid per answer · darker where the answer is clearly more common than usual${blocks} · click a cell for its ${plural}`
-      : `Share of ${quoted(shown)} per cell${overallShare !== null ? `, ${formatShare(overallShare)} overall` : ""}${blocks} · click a cell for its ${plural}`;
+    caption = counting
+      ? `${plural[0].toUpperCase()}${plural.slice(1)} per cell${blocks} · click a cell for its ${plural}`
+      : each
+        ? `One grid per answer · darker where the answer is clearly more common than usual${blocks} · click a cell for its ${plural}`
+        : `Share of ${quoted(shown)} per cell${overallShare !== null ? `, ${formatShare(overallShare)} overall` : ""}${blocks} · click a cell for its ${plural}`;
   } else
     caption = `Answers to ${quoted(question.question)} for each ${PIVOTS.find(
       (p) => p.value === pivot,
@@ -768,6 +940,15 @@ export default function AskHeatmap({
         <Typography variant="body1" color="text.secondary">
           No {plural} to place yet.
         </Typography>
+      );
+    else if (counting)
+      body = (
+        <CountGrid
+          grid={grid}
+          onSelect={onSelect}
+          unit={unit}
+          sample={sample}
+        />
       );
     else if (each)
       body = (
@@ -836,18 +1017,27 @@ export default function AskHeatmap({
               select
               size="small"
               label="Colour"
-              value={shown || EACH}
-              onChange={(event) =>
+              value={counting ? COUNT : shown || EACH}
+              onChange={(event) => {
+                if (event.target.value === COUNT) {
+                  setCountMode(true);
+                  return;
+                }
+                setCountMode(false);
                 onFocus?.({
                   configId: question.configId,
                   answer:
                     event.target.value === EACH ? null : event.target.value,
-                })
-              }
+                });
+              }}
               sx={{ width: 168 }}
               SelectProps={{
                 renderValue: (value) =>
-                  value === EACH ? "Each answer" : `% ${quoted(value)}`,
+                  value === COUNT
+                    ? "Count"
+                    : value === EACH
+                      ? "Each answer"
+                      : `% ${quoted(value)}`,
               }}
             >
               {category && <MenuItem value={EACH}>Each answer</MenuItem>}
@@ -856,6 +1046,7 @@ export default function AskHeatmap({
                   % {quoted(label)}
                 </MenuItem>
               ))}
+              {inHub && <MenuItem value={COUNT}>Count</MenuItem>}
             </TextField>
           )}
         </>

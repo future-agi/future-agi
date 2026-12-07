@@ -1,0 +1,342 @@
+import React from "react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { MemoryRouter } from "react-router-dom";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import { palette } from "src/theme/palette";
+import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
+
+const http = vi.hoisted(() => ({ get: vi.fn() }));
+vi.mock("src/utils/axios", async (importOriginal) => ({
+  ...(await importOriginal()),
+  default: { get: http.get },
+}));
+vi.mock("src/components/iconify", () => ({ default: () => null }));
+vi.mock("src/components/traceDetail/TraceDetailDrawerV2", () => ({
+  default: () => null,
+}));
+vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useFeatureDenied: () => false,
+}));
+vi.mock("../../results/KeepAnswering", () => ({ default: () => null }));
+
+import AskRunView from "../AskRunView";
+import { FIRST_ROWS, MORE_ROWS } from "../AskRowsTable";
+import { ROWS_PAGE } from "../useAskRows";
+import { summarizeRecords } from "../viz/askSummary";
+import {
+  OUTAGE_COUNT,
+  QUESTIONS,
+  syntheticRun,
+} from "../viz/__tests__/fixtures/syntheticRun";
+
+const CONFIG = "config-1";
+const QUESTION = {
+  configId: CONFIG,
+  templateId: "template-1",
+  question: "Was the issue resolved?",
+  answerType: "yes_no",
+  labels: ["Yes", "No"],
+};
+const theme = createTheme({ palette: palette("light") });
+const HUB = { inHub: true, projectId: "project-1", setProject: () => {} };
+const row = (i, answer = "Yes") => ({
+  id: `s${i}`,
+  time: "2026-10-13T14:00:00Z",
+  label: `Session ${i}`,
+  excerpt: `Customer question ${i}`,
+  user_id: `user-${i}`,
+  facets: {},
+  answers: { [CONFIG]: { answer, confidence: 0.9, status: "completed" } },
+});
+const response = (rows, total, next = null) => ({
+  data: { result: { rows, total, next_cursor: next } },
+});
+const runOf = (extra = {}) => ({
+  taskId: "task-1",
+  status: "done",
+  questions: [QUESTION],
+  records: null,
+  summary: {
+    total: 60,
+    counts: { [CONFIG]: { Yes: 57, No: 3 } },
+    unsure: {},
+    groups: {},
+  },
+  unit: "sessions",
+  tz: "America/New_York",
+  window: ["2026-10-01T00:00:00Z", "2026-11-01T00:00:00Z"],
+  total: 60,
+  answered: 60,
+  failed: 0,
+  pending: 0,
+  notRead: 0,
+  sample: null,
+  control: vi.fn().mockResolvedValue({}),
+  refetch: vi.fn(),
+  ...extra,
+});
+
+// The run page as the Ask tab mounts it: inside the Insights hub (`hub`) or
+// on Observe.
+function renderRun(run, { hub = true } = {}) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const page = (
+    <QueryClientProvider client={client}>
+      <ThemeProvider theme={theme}>
+        <MemoryRouter>
+          <AskRunView projectId="project-1" run={run} unit={run.unit} />
+        </MemoryRouter>
+      </ThemeProvider>
+    </QueryClientProvider>
+  );
+  return render(
+    hub ? (
+      <InsightsHubContext.Provider value={HUB}>
+        {page}
+      </InsightsHubContext.Provider>
+    ) : (
+      page
+    ),
+  );
+}
+
+const table = () =>
+  screen.getByRole("region", { name: "Sessions asked about" });
+// Table rows, less the header.
+const shownRows = () => within(table()).getAllByRole("row").length - 1;
+
+beforeEach(() => {
+  http.get.mockReset();
+  globalThis.sessionStorage?.clear?.();
+});
+
+describe("the hub's answers table", () => {
+  // 60 rows: a server page of 50, then one of 10.
+  const serve = () =>
+    http.get.mockImplementation((url, { params }) => {
+      expect(params.page_size).toBe(ROWS_PAGE);
+      return Promise.resolve(
+        params.cursor === "page-2"
+          ? response(
+              Array.from({ length: 10 }, (_, i) => row(ROWS_PAGE + i)),
+              60,
+            )
+          : response(
+              Array.from({ length: ROWS_PAGE }, (_, i) => row(i)),
+              60,
+              "page-2",
+            ),
+      );
+    });
+  const pagesRead = () =>
+    http.get.mock.calls.filter(([, { params }]) => params.cursor).length;
+
+  it("shows 10 rows, then 25 more a click, reading the next page only when needed", async () => {
+    serve();
+    renderRun(runOf());
+    await waitFor(() => expect(shownRows()).toBe(FIRST_ROWS));
+    expect(
+      within(table()).queryByRole("button", { name: /50 of 60 shown/ }),
+    ).toBeNull();
+
+    fireEvent.click(
+      within(table()).getByRole("button", { name: `Show ${MORE_ROWS} more` }),
+    );
+    expect(shownRows()).toBe(FIRST_ROWS + MORE_ROWS);
+    // 35 of the 50 already read: no new page.
+    expect(pagesRead()).toBe(0);
+
+    fireEvent.click(
+      within(table()).getByRole("button", { name: `Show ${MORE_ROWS} more` }),
+    );
+    await waitFor(() => expect(shownRows()).toBe(60));
+    expect(pagesRead()).toBe(1);
+    expect(
+      within(table()).queryByRole("button", { name: /^Show \d+ more/ }),
+    ).toBeNull();
+  });
+
+  it("offers only the rows that are left", async () => {
+    http.get.mockResolvedValue(
+      response(Array.from({ length: 40 }, (_, i) => row(i)), 40),
+    );
+    renderRun(runOf());
+    await waitFor(() => expect(shownRows()).toBe(FIRST_ROWS));
+    fireEvent.click(
+      within(table()).getByRole("button", { name: `Show ${MORE_ROWS} more` }),
+    );
+    expect(shownRows()).toBe(FIRST_ROWS + MORE_ROWS);
+    fireEvent.click(
+      within(table()).getByRole("button", { name: "Show 5 more" }),
+    );
+    expect(shownRows()).toBe(40);
+  });
+
+  it("goes back to 10 rows for a new selection", async () => {
+    http.get.mockImplementation((url, { params }) =>
+      Promise.resolve(
+        params.answer === "No"
+          ? response(Array.from({ length: 30 }, (_, i) => row(i, "No")), 30)
+          : response(
+              Array.from({ length: ROWS_PAGE }, (_, i) => row(i)),
+              60,
+              "page-2",
+            ),
+      ),
+    );
+    renderRun(runOf());
+    await waitFor(() => expect(shownRows()).toBe(FIRST_ROWS));
+    fireEvent.click(
+      within(table()).getByRole("button", { name: `Show ${MORE_ROWS} more` }),
+    );
+    expect(shownRows()).toBe(FIRST_ROWS + MORE_ROWS);
+    fireEvent.click(screen.getByRole("button", { name: /^No 5% · 3$/ }));
+    await waitFor(() =>
+      expect(
+        within(table()).getByText("No · Was the issue resolved?"),
+      ).toBeInTheDocument(),
+    );
+    await waitFor(() => expect(shownRows()).toBe(FIRST_ROWS));
+  });
+
+  it("keeps the 50-row pages on Observe", async () => {
+    serve();
+    renderRun(runOf(), { hub: false });
+    await waitFor(() => expect(shownRows()).toBe(ROWS_PAGE));
+    expect(
+      within(table()).getByRole("button", {
+        name: "Show 10 more · 50 of 60 shown",
+      }),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("the hub's selection bar", () => {
+  const serveNo = () =>
+    http.get.mockImplementation((url, { params }) =>
+      Promise.resolve(
+        params.answer === "No"
+          ? response([row(1, "No"), row(2, "No"), row(3, "No")], 3)
+          : response([row(4), row(5)], 60),
+      ),
+    );
+
+  it("reads 'N sessions · <answer>: <question>'", async () => {
+    serveNo();
+    renderRun(runOf());
+    fireEvent.click(screen.getByRole("button", { name: /^No 5% · 3$/ }));
+    const bar = await screen.findByRole("region", { name: "Selected rows" });
+    await waitFor(() =>
+      expect(within(bar).getByText("3 sessions")).toBeInTheDocument(),
+    );
+    expect(
+      within(bar).getByText("· No: Was the issue resolved?"),
+    ).toBeInTheDocument();
+    // The table's filter chip names the selection as before.
+    expect(
+      within(table()).getByText("No · Was the issue resolved?"),
+    ).toBeInTheDocument();
+  });
+
+  it("counts in the run's unit", async () => {
+    serveNo();
+    renderRun(runOf({ unit: "traces" }));
+    fireEvent.click(screen.getByRole("button", { name: /^No 5% · 3$/ }));
+    const bar = await screen.findByRole("region", { name: "Selected rows" });
+    await waitFor(() =>
+      expect(within(bar).getByText("3 traces")).toBeInTheDocument(),
+    );
+    expect(
+      within(bar).getByText("· No: Was the issue resolved?"),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the Observe wording", async () => {
+    serveNo();
+    renderRun(runOf(), { hub: false });
+    fireEvent.click(screen.getByRole("button", { name: /^No 5% · 3$/ }));
+    const bar = await screen.findByRole("region", { name: "Selected rows" });
+    expect(
+      within(bar).getByText("No · Was the issue resolved?"),
+    ).toBeInTheDocument();
+    expect(within(bar).queryByText(/^· /)).toBeNull();
+  });
+});
+
+describe("a pattern's Show in the hub", () => {
+  // jsdom has no scrolling: record the calls.
+  const scroll = vi.fn();
+  const original = Element.prototype.scrollIntoView;
+  beforeAll(() => {
+    // The charts stop a window at "now": the synthetic run's evening.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 9, 15, 18, 30));
+    Element.prototype.scrollIntoView = scroll;
+  });
+  afterEach(() => scroll.mockClear());
+  afterAll(() => {
+    vi.useRealTimers();
+    Element.prototype.scrollIntoView = original;
+  });
+
+  const patternRun = () => {
+    const synthetic = syntheticRun();
+    const summary = summarizeRecords({
+      records: synthetic.records,
+      questions: QUESTIONS,
+      window: synthetic.window,
+      unit: "sessions",
+    });
+    const n = synthetic.records.length;
+    return runOf({
+      questions: QUESTIONS,
+      records: synthetic.records,
+      summary,
+      window: synthetic.window,
+      total: n,
+      answered: n,
+    });
+  };
+  const showOutage = () => {
+    const patterns = screen.getByRole("region", { name: "Patterns" });
+    const item = within(patterns).getByText(/2–5 PM/).closest("li");
+    fireEvent.click(
+      within(item).getByRole("button", { name: `Show ${OUTAGE_COUNT}` }),
+    );
+  };
+
+  it("scrolls to the answers table", () => {
+    http.get.mockResolvedValue(response([], 0));
+    renderRun(patternRun());
+    showOutage();
+    expect(scroll).toHaveBeenCalledTimes(1);
+    expect(scroll.mock.contexts[0]).toBe(table());
+  });
+
+  it("does not scroll on Observe", () => {
+    http.get.mockResolvedValue(response([], 0));
+    renderRun(patternRun(), { hub: false });
+    showOutage();
+    expect(scroll).not.toHaveBeenCalled();
+  });
+});
