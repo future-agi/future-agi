@@ -42,8 +42,8 @@ def _run_single_evaluation_sync(evaluation_id: str) -> dict:
             "user", "eval_template", "workspace", "organization"
         ).get(id=evaluation_id)
 
-        # A settled run is never graded (or charged) again, e.g. on a retry
-        # after the result was saved, or once its start was recorded failed.
+        # Skip a run that is already settled (e.g. a retry after the result
+        # was saved). This is a read-then-act check, not an atomic claim.
         if evaluation.status in (StatusChoices.COMPLETED, StatusChoices.FAILED):
             settled, evaluation = evaluation.status, None  # nothing to save
             return {"evaluation_id": evaluation_id, "status": settled}

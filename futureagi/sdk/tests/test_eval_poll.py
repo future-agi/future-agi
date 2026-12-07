@@ -1,8 +1,7 @@
 """Polling GET /sdk/api/v1/new-eval/ for an async SDK evaluation.
 
 An unfinished run costs one narrow read per poll. A settled run returns its
-whole result, with a typed ``error_code`` when it failed for a known reason,
-and a run that could not be started ends as failed instead of staying pending.
+whole result, with a typed ``error_code`` when it failed for a known reason.
 """
 
 from contextlib import contextmanager
