@@ -89,26 +89,46 @@ describe("when the session can't be written", () => {
   });
 });
 
-// A launch with no answer that did start shows in the run's list as an ask
-// that wasn't there when it was sent: then nothing is in doubt any more.
+// A launch with no answer that did start shows in the run's list, newest
+// first, as an ask ahead of those listed when it was sent: then nothing is in
+// doubt any more.
 describe("settleListed", () => {
-  it("drops the run's keys and its doubt once an ask not listed before appears", () => {
+  it("drops the run's keys and its doubt once a newer ask is listed, and names it", () => {
     const key = launchKeyOf("listed-run-1", '{"q":1}');
     markUnanswered("listed-run-1");
     noteListed("listed-run-1", ["ask-a"]);
 
-    expect(settleListed("listed-run-1", ["ask-a"])).toBe(false);
+    expect(settleListed("listed-run-1", ["ask-a"])).toBeNull();
     expect(unansweredOn("listed-run-1")).toBe(true);
     expect(launchKeyOf("listed-run-1", '{"q":1}')).toBe(key);
 
-    expect(settleListed("listed-run-1", ["ask-new", "ask-a"])).toBe(true);
+    expect(settleListed("listed-run-1", ["ask-new", "ask-a"])).toBe("ask-new");
     expect(unansweredOn("listed-run-1")).toBe(false);
     expect(launchKeyOf("listed-run-1", '{"q":1}')).not.toBe(key);
   });
 
+  it("takes the first ask listed on a run that listed none when the launch was lost", () => {
+    markUnanswered("listed-run-3");
+    noteListed("listed-run-3", []);
+    expect(settleListed("listed-run-3", ["ask-new"])).toBe("ask-new");
+    expect(unansweredOn("listed-run-3")).toBe(false);
+  });
+
+  it("settles nothing on older asks: a page loaded with Show older lists them behind the noted ones", () => {
+    const key = launchKeyOf("listed-run-4", '{"q":1}');
+    markUnanswered("listed-run-4");
+    noteListed("listed-run-4", ["ask-b", "ask-a"]);
+
+    expect(
+      settleListed("listed-run-4", ["ask-b", "ask-a", "ask-older"]),
+    ).toBeNull();
+    expect(unansweredOn("listed-run-4")).toBe(true);
+    expect(launchKeyOf("listed-run-4", '{"q":1}')).toBe(key);
+  });
+
   it("settles nothing for a run whose list was never noted", () => {
     markUnanswered("listed-run-2");
-    expect(settleListed("listed-run-2", ["ask-new"])).toBe(false);
+    expect(settleListed("listed-run-2", ["ask-new"])).toBeNull();
     expect(unansweredOn("listed-run-2")).toBe(true);
   });
 });

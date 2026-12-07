@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen, waitFor } from "src/utils/test-utils";
+import { act, render, screen, waitFor, within } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
@@ -43,6 +43,13 @@ const STARTED = {
   requested: 3,
   created_at: "2026-12-07T10:00:00Z",
   questions: [{ name: "Was the caller upset?" }],
+};
+const EARLIER = {
+  id: "ask-earlier",
+  status: "done",
+  requested: 3,
+  created_at: "2026-12-07T09:00:00Z",
+  questions: [{ name: "Did the caller say goodbye?" }],
 };
 const asksOf = (results) => ({
   data: { pages: [{ results }] },
@@ -102,5 +109,42 @@ describe("EvaluateTab", () => {
     listed.mockReturnValue(asksOf([STARTED]));
     act(() => rerenderTab());
     await waitFor(() => expect(unansweredOn("tab-run-1")).toBe(false));
+  });
+
+  it("opens the ask a lost launch started once it is listed, so a press can't start a second", async () => {
+    launchAsk.mockRejectedValueOnce({ message: "Network Error" });
+    listed.mockReturnValue(asksOf([EARLIER]));
+    const user = userEvent.setup();
+    const { rerenderTab } = renderTab("tab-run-2");
+
+    await user.click(screen.getByRole("button", { name: "New" }));
+    await user.type(
+      screen.getByRole("textbox", { name: "Question 1" }),
+      "Was the caller upset?",
+    );
+    const evaluate = () => screen.getByRole("button", { name: /^Evaluate/ });
+    await waitFor(() => expect(evaluate()).toBeEnabled(), SLOW);
+    await user.click(evaluate());
+    expect(await screen.findByTestId("ask-error", {}, SLOW)).toHaveTextContent(
+      /may have started/,
+    );
+
+    // The refetch lists the started ask ahead of the earlier one.
+    listed.mockReturnValue(asksOf([STARTED, EARLIER]));
+    act(() => rerenderTab());
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: /^Evaluate/ }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(screen.queryByText(/may have started/)).not.toBeInTheDocument();
+    const [started, earlier] = within(
+      screen.getByTestId("evaluate-results"),
+    ).getAllByRole("button");
+    expect(started).toHaveAttribute("aria-current", "true");
+    expect(earlier).not.toHaveAttribute("aria-current");
+    expect(launchAsk).toHaveBeenCalledTimes(1);
+    expect(unansweredOn("tab-run-2")).toBe(false);
   });
 });

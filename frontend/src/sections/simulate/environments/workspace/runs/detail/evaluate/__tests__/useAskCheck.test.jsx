@@ -167,6 +167,8 @@ describe("useAskCheck", () => {
       settleListed("hook-run-8", ["ask-started"]);
     });
     expect(result.current.unanswered).toBe(false);
+    // Its key is gone: nothing on screen may still say a press resends it.
+    expect(result.current.notice).toBeNull();
   });
 
   it("keeps the key when a launch is refused as out of date, and checks again", async () => {
