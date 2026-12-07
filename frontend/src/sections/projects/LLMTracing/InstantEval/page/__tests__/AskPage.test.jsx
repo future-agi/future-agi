@@ -217,6 +217,21 @@ import {
   windowItem,
 } from "src/sections/projects/observeScope";
 
+// Preset windows read the clock and start on a whole UTC hour. Suites that
+// compare one with the page's own start the clock at this instant; Date
+// still advances, so the page's polling and throttling keep real pace. No
+// zone has a local midnight between 14:37 and 15:00 UTC.
+const NOW = new Date(Date.UTC(2026, 10, 20, 14, 37, 12));
+const startClockAtNow = () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+};
+
 const PROJECT = "p1";
 const CONFIG = "config-1";
 const QUESTION = "Did the agent resolve the customer's issue?";
@@ -2127,6 +2142,7 @@ describe("a cancelled run, and controls the server refuses", () => {
 });
 
 describe("a new question's date and filters", () => {
+  startClockAtNow();
   const STATUS = {
     column_id: "status",
     filter_config: {
@@ -2139,7 +2155,7 @@ describe("a new question's date and filters", () => {
   const viewOf = (unit, filters, dateOption = "7D") =>
     viewSeed({
       unit,
-      filters: [windowItem(presetWindow(dateOption)), ...filters],
+      filters: [windowItem(presetWindow(dateOption, NOW)), ...filters],
       dateFilter: { dateOption },
     });
 
@@ -2154,7 +2170,7 @@ describe("a new question's date and filters", () => {
     expect(fakes.estimate).toHaveBeenLastCalledWith(
       expect.objectContaining({
         unit: "sessions",
-        filters: [STATUS, windowItem(presetWindow("7D"))],
+        filters: [STATUS, windowItem(presetWindow("7D", NOW))],
         datePreset: "7D",
         label: "Past 7D · 1 filter",
       }),
@@ -2174,7 +2190,7 @@ describe("a new question's date and filters", () => {
     expect(
       await screen.findByText(/40 sessions in the Sessions view/),
     ).toBeInTheDocument();
-    const month = [STATUS, windowItem(presetWindow("30D"))];
+    const month = [STATUS, windowItem(presetWindow("30D", NOW))];
     expect(fakes.estimate).toHaveBeenLastCalledWith(
       expect.objectContaining({ filters: month }),
     );
@@ -2301,7 +2317,7 @@ describe("a new question's date and filters", () => {
       expect(fakes.estimate).toHaveBeenLastCalledWith(
         expect.objectContaining({
           unit: "sessions",
-          filters: [windowItem(presetWindow("30D"))],
+          filters: [windowItem(presetWindow("30D", NOW))],
         }),
       ),
     );
@@ -2426,6 +2442,7 @@ describe("a question asked here, once its run is done", () => {
 });
 
 describe("running a question again", () => {
+  startClockAtNow();
   const STATUS = {
     column_id: "status",
     filter_config: {
@@ -2471,7 +2488,7 @@ describe("running a question again", () => {
     await runAgain();
     expect(fakes.startAskRun).toHaveBeenCalledWith(
       expect.objectContaining({
-        filters: [STATUS, windowItem(presetWindow("7D"))],
+        filters: [STATUS, windowItem(presetWindow("7D", NOW))],
         datePreset: "7D",
         label: "Past 7D · 1 filter",
         sampleSize: 1000,
