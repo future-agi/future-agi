@@ -38,6 +38,7 @@ from accounts.utils import (
     lock_account_and_membership,
     resolve_org,
     resolve_org_role,
+    workspace_invite_has_deactivated_account,
 )
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -212,6 +213,9 @@ class WorkspaceManagementView(APIView):
             )
 
         try:
+            if workspace_invite_has_deactivated_account(emails):
+                return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
+
             # Create new workspace
             workspace = Workspace.objects.create(
                 name=workspace_name,
