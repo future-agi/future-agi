@@ -25,7 +25,9 @@ def accept_pending_invites(user, *, idp_verified_email=None, organization=None):
     finishing 2FA or a passkey, a Microsoft sign-in, or loading orgs in an
     already-open session passes none and accepts nothing: the invite stays
     pending, and the invitee accepts through the link mailed to the address.
-    A first membership in another org stays inactive until then.
+    A first membership in another org stays inactive until then. A Google,
+    GitHub or SAML sign-in accepts nothing either while the account has a
+    second factor enrolled, as none asks for it (``session_may_accept_invite``).
 
     The invites are those to the account's address, one per organization at
     most (``pending_invites_for_address``): the exact address first, a
@@ -55,6 +57,11 @@ def accept_pending_invites(user, *, idp_verified_email=None, organization=None):
         sign_in_accepts_invite_of,
         sign_in_proves_mailbox,
     )
+
+    # An identity provider's sign-in is one step: with a factor enrolled, the
+    # invite waits for an accept after it (``session_may_accept_invite``).
+    if idp_verified_email and user.has_2fa_enabled:
+        return
 
     pending_invites = pending_invites_for_address(user.email, organization=organization)
     for pending in pending_invites:

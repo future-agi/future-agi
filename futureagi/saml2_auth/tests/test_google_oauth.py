@@ -449,6 +449,33 @@ def test_a_google_verified_sign_in_accepts_the_invite_to_its_address(
 
 
 @pytest.mark.django_db
+def test_a_google_sign_in_with_a_second_factor_leaves_the_invite_pending(
+    identity_server, google_user
+):
+    """The same verified sign-in, by an account with a second factor
+    enrolled: the sign-in asks for no factor, so it still signs in but
+    accepts nothing. The invite stays pending and its row off, for an
+    accept after the factor (``session_may_accept_invite``)."""
+    from accounts.models.organization_invite import InviteStatus
+    from accounts.models.totp_device import UserTOTPDevice
+
+    UserTOTPDevice.objects.create(
+        user=google_user, confirmed=True, secret_encrypted="synthetic-totp-fixture"
+    )
+    row, invite = _pending_invite_elsewhere(google_user)
+    before = AuthToken.objects.filter(user=google_user).count()
+
+    _, response = _callback()
+
+    _assert_signed_in(response, google_user, before)
+    row.refresh_from_db()
+    invite.refresh_from_db()
+    assert row.is_active is False
+    assert invite.status == InviteStatus.PENDING
+    assert invite.accepted_by_id is None
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize("case", list(UNVERIFIED_EMAIL))
 def test_a_google_sign_in_without_a_verified_email_leaves_the_invite_pending(
     identity_server, google_user, case

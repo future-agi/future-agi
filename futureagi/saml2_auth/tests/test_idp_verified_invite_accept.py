@@ -24,6 +24,9 @@ from accounts.models.auth_token import (
 from accounts.models.organization import Organization
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.totp_device import UserTOTPDevice
+from accounts.models.user import User
+from accounts.models.webauthn_credential import WebAuthnCredential
 from saml2_auth.models import MicrosoftIdentityLink
 from saml2_auth.services import accept_invites_for_saml_sign_in
 from tfc.constants.levels import Level
@@ -80,6 +83,22 @@ def _assert_pending(row, invite):
     assert invite.accepted_by_id is None
 
 
+def _enrol_second_factor(user, factor):
+    """A confirmed TOTP device, or one passkey, on ``user`` (synthetic)."""
+    if factor == "totp":
+        UserTOTPDevice.objects.create(
+            user=user, confirmed=True, secret_encrypted="synthetic-totp-fixture"
+        )
+    else:
+        WebAuthnCredential.objects.create(
+            user=user,
+            name="Synthetic key",
+            credential_id="synthetic-credential-id",
+            public_key="synthetic-public-key",
+        )
+    assert User.objects.get(pk=user.pk).has_2fa_enabled
+
+
 def _session_origin_of(response, user):
     """The ``auth_origin`` stored for the session the callback issued to
     ``user`` (its one access token)."""
@@ -127,6 +146,28 @@ def test_a_github_primary_verified_address_accepts_the_invite(monkeypatch, user)
 
     assert _session_origin_of(response, user) == AUTH_ORIGIN_GITHUB
     _assert_accepted(row, invite, user)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("factor", ["totp", "passkey"])
+def test_a_github_sign_in_with_a_second_factor_leaves_the_invite_pending(
+    monkeypatch, user, factor
+):
+    """The same primary, verified address, by an account with a second
+    factor enrolled: the sign-in asks for no factor, so it accepts nothing.
+    The invite stays pending and its row off, for an accept after the
+    factor (``session_may_accept_invite``)."""
+    _enrol_second_factor(user, factor)
+    row, invite = _pending_invite_elsewhere(user)
+
+    response = _github_callback(
+        monkeypatch,
+        user.email,
+        [{"email": user.email, "primary": True, "verified": True}],
+    )
+
+    assert _session_origin_of(response, user) == AUTH_ORIGIN_GITHUB
+    _assert_pending(row, invite)
 
 
 @pytest.mark.django_db
@@ -239,6 +280,24 @@ def test_a_saml_email_assertion_accepts_only_its_own_organizations_invite(user):
 
     _assert_accepted(own_row, own_invite, user)
     _assert_pending(other_row, other_invite)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("factor", ["totp", "passkey"])
+def test_a_saml_sign_in_with_a_second_factor_leaves_the_invite_pending(user, factor):
+    """The provider of the invite's own organization asserts the account's
+    address, for an account with a second factor enrolled: SAML asks for no
+    factor, so it accepts nothing. The invite stays pending and its row
+    off, for an accept after the factor (``session_may_accept_invite``).
+    The account is read fresh, as the sign-in resolves it."""
+    _enrol_second_factor(user, factor)
+    row, invite = _pending_invite_elsewhere(user)
+
+    accept_invites_for_saml_sign_in(
+        User.objects.get(pk=user.pk), {"email": [user.email]}, invite.organization
+    )
+
+    _assert_pending(row, invite)
 
 
 @pytest.mark.django_db
