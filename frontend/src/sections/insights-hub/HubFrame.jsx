@@ -16,8 +16,13 @@ import {
   Typography,
 } from "@mui/material";
 import { visuallyHidden } from "@mui/utils";
-import { Link as RouterLink, useNavigate } from "react-router-dom";
+import {
+  Link as RouterLink,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
 import PageHeader from "src/components/page-header";
+import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 import FixedTab from "src/components/observe-tabs/FixedTab";
 import Iconify from "src/components/iconify";
 import CustomPopover, { usePopover } from "src/components/custom-popover";
@@ -68,8 +73,9 @@ const HAND_OFFS = [
   [HUB_TABS.TOPICS, HUB_TABS.REPORTS, "Explain a topic"],
 ];
 
-function FitTab({ tab, projectId, isActive, onPick }) {
+function FitTab({ tab, projectId, isActive, locked = false, onPick }) {
   const { label, icon } = TAB_META[tab];
+  const { pathname, search, hash } = useLocation();
   const disabled = !projectId;
   const sx = {
     flex: 1,
@@ -121,9 +127,17 @@ function FitTab({ tab, projectId, isActive, onPick }) {
         <Typography
           variant="s3"
           component="span"
-          sx={{ display: "block", fontWeight: 500, color: "text.tertiary" }}
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 0.5,
+            fontWeight: 500,
+            color: "text.tertiary",
+          }}
         >
           {label}
+          {/* As on the tab row: the link still opens, onto the upgrade gate. */}
+          {locked && <EnterpriseMark compact />}
         </Typography>
         {TAB_NOTE[tab] && (
           <Typography
@@ -137,7 +151,9 @@ function FitTab({ tab, projectId, isActive, onPick }) {
       </Box>
     </>
   );
-  const name = `${label}, ${TAB_QUESTION[tab]}`;
+  const name = `${label}, ${TAB_QUESTION[tab]}${
+    locked ? ", Enterprise feature" : ""
+  }`;
 
   // The pick-a-project page has no project to open a tab for.
   if (disabled) {
@@ -167,7 +183,9 @@ function FitTab({ tab, projectId, isActive, onPick }) {
   return (
     <ButtonBase
       component={RouterLink}
-      to={hubPath(projectId, tab)}
+      // The open tab's link is the page as it stands (its report or run), so
+      // copying it or opening it in a new tab keeps them.
+      to={isActive ? { pathname, search, hash } : hubPath(projectId, tab)}
       aria-label={name}
       aria-current={isActive ? "page" : undefined}
       onClick={(event) => {
@@ -200,10 +218,11 @@ FitTab.propTypes = {
   tab: PropTypes.oneOf(Object.values(HUB_TABS)).isRequired,
   projectId: PropTypes.string,
   isActive: PropTypes.bool.isRequired,
+  locked: PropTypes.bool,
   onPick: PropTypes.func.isRequired,
 };
 
-function HubFit({ projectId, activeTab, tabs, onPick }) {
+function HubFit({ projectId, activeTab, tabs, denied, onPick }) {
   const popover = usePopover();
   const titleId = useId();
   const dialogId = useId();
@@ -235,8 +254,17 @@ function HubFit({ projectId, activeTab, tabs, onPick }) {
         arrow="top-left"
         hiddenArrow
         sx={{ p: 1.5, width: 400 }}
+        // The paper is what takes focus on open, so it is the named dialog.
+        slotProps={{
+          paper: {
+            role: "dialog",
+            id: dialogId,
+            "aria-labelledby": titleId,
+            "aria-modal": true,
+          },
+        }}
       >
-        <Box role="dialog" id={dialogId} aria-labelledby={titleId}>
+        <Box>
           <Typography
             id={titleId}
             variant="m3"
@@ -265,6 +293,7 @@ function HubFit({ projectId, activeTab, tabs, onPick }) {
                   tab={tab}
                   projectId={projectId}
                   isActive={tab === activeTab}
+                  locked={Boolean(denied[TAB_META[tab].feature])}
                   onPick={pick}
                 />
               </React.Fragment>
@@ -342,6 +371,7 @@ HubFit.propTypes = {
   activeTab: PropTypes.oneOf(Object.values(HUB_TABS)).isRequired,
   tabs: PropTypes.arrayOf(PropTypes.oneOf(Object.values(HUB_TABS)))
     .isRequired,
+  denied: PropTypes.objectOf(PropTypes.bool).isRequired,
   onPick: PropTypes.func.isRequired,
 };
 
@@ -458,6 +488,7 @@ export default function HubFrame({
                   projectId={projectId}
                   activeTab={activeTab}
                   tabs={tabs}
+                  denied={denied}
                   onPick={handleTab}
                 />
               ) : undefined

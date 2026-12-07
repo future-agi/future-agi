@@ -56,6 +56,20 @@ vi.mock("src/contexts/WorkspaceContext", () => ({
 vi.mock("src/components/loading-screen", () => ({
   LoadingScreen: () => <div>loading</div>,
 }));
+// Records each tooltip's title, then renders the real tooltip: the header's
+// ⓘ is an icon jsdom does not draw, so hovering it is not a reliable check.
+const tooltipSpy = vi.hoisted(() => vi.fn());
+vi.mock("@mui/material", async (importOriginal) => {
+  const actual = await importOriginal();
+  const { createElement, forwardRef } = await import("react");
+  return {
+    ...actual,
+    Tooltip: forwardRef(function Tooltip(props, ref) {
+      tooltipSpy(props.title);
+      return createElement(actual.Tooltip, { ...props, ref });
+    }),
+  };
+});
 
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { CAPABILITY } from "src/hooks/useCapabilities";
@@ -485,9 +499,14 @@ describe("the hub's How they fit together popover", () => {
     setTopicsTabOverride(null);
   });
 
-  it("has no popover button while the topicsTab flag is off", () => {
+  it("keeps the Ask and Reports tooltip, with no popover button, while the topicsTab flag is off", () => {
+    setTopicsTabOverride(false);
+    tooltipSpy.mockClear();
     renderHub("/dashboard/insights/p1/reports");
     expect(screen.queryByRole("button", { name: NAME })).toBeNull();
+    expect(tooltipSpy).toHaveBeenCalledWith(
+      "Ask answers one question for every row. Reports find patterns in a sample.",
+    );
   });
 
   it("opens on click with a link to each tab and the hand-offs", () => {
@@ -545,13 +564,93 @@ describe("the hub's How they fit together popover", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  it("opens from the keyboard, closes on Escape and returns focus", async () => {
+  it("links the open tab to the page as it stands, report and all", () => {
+    setTopicsTabOverride(true);
+    renderHub("/dashboard/insights/p1/reports?report=r1#summary");
+    fireEvent.click(infoButton());
+    expect(linksIn(fit())).toEqual([
+      ["Topics, What's happening?", "/dashboard/insights/p1/topics"],
+      ["Ask, Is this happening?", "/dashboard/insights/p1/ask"],
+      [
+        "Reports, Why is it happening?",
+        "/dashboard/insights/p1/reports?report=r1#summary",
+      ],
+    ]);
+  });
+
+  it("marks a link whose feature the organization does not have", () => {
+    setTopicsTabOverride(true);
+    state.denied = new Set([CAPABILITY.INSIGHTS]);
+    renderHub("/dashboard/insights/p1/ask");
+    fireEvent.click(infoButton());
+    const dialog = fit();
+    const reports = within(dialog).getByRole("link", {
+      name: "Reports, Why is it happening?, Enterprise feature",
+    });
+    // Still a link, as the marked tab is still a tab: it opens onto the gate.
+    expect(reports).toHaveAttribute("href", "/dashboard/insights/p1/reports");
+    expect(
+      within(reports).getByRole("img", { name: "Enterprise feature" }),
+    ).toBeInTheDocument();
+    const ask = within(dialog).getByRole("link", {
+      name: "Ask, Is this happening?",
+    });
+    expect(
+      within(ask).queryByRole("img", { name: "Enterprise feature" }),
+    ).toBeNull();
+  });
+
+  it.each([
+    ["Cmd", { metaKey: true }],
+    ["Ctrl", { ctrlKey: true }],
+    ["Shift", { shiftKey: true }],
+  ])("leaves a %s-click on a link to the browser", (_label, init) => {
+    setTopicsTabOverride(true);
+    renderHub("/dashboard/insights/p1/ask");
+    fireEvent.click(infoButton());
+    vi.mocked(trackEvent).mockClear();
+    const link = within(fit()).getByRole("link", { name: /^Reports/ });
+    // Read last, then cancelled, so jsdom does not try to follow the link.
+    let prevented;
+    const record = (event) => {
+      prevented = event.defaultPrevented;
+      event.preventDefault();
+    };
+    window.addEventListener("click", record);
+    try {
+      fireEvent.click(link, init);
+    } finally {
+      window.removeEventListener("click", record);
+    }
+    expect(prevented).toBe(false);
+    expect(location()).toBe("/dashboard/insights/p1/ask");
+    expect(fit()).toBeInTheDocument();
+    expect(eventCalls(Events.insightsHubTabChanged)).toEqual([]);
+  });
+
+  it("opens from the keyboard, holds focus inside, closes on Escape and returns focus", async () => {
     setTopicsTabOverride(true);
     const user = userEvent.setup();
     renderHub("/dashboard/insights/p1/reports");
-    infoButton().focus();
+    await user.tab();
+    expect(infoButton()).toHaveFocus();
     await user.keyboard("{Enter}");
-    expect(fit()).toBeInTheDocument();
+    const dialog = fit();
+    await waitFor(() =>
+      expect(dialog).toContainElement(document.activeElement),
+    );
+
+    // Tab and Shift+Tab wrap between the first and the last link.
+    const links = within(dialog).getAllByRole("link");
+    const first = links[0];
+    const last = links[links.length - 1];
+    await user.tab();
+    expect(first).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(last).toHaveFocus();
+    await user.tab();
+    expect(first).toHaveFocus();
+    expect(dialog).toContainElement(document.activeElement);
 
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

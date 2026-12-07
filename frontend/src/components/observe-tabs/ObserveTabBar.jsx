@@ -137,6 +137,22 @@ export function typingInto(element) {
   );
 }
 
+// A dialog, menu or popover that holds focus (e.g. Save view) owns the keys
+// pressed in it: leaving the page would drop what is open there.
+const OVERLAY_SELECTOR = [
+  '[role="dialog"]',
+  '[role="alertdialog"]',
+  '[role="menu"]',
+  '[role="listbox"]',
+  '[aria-modal="true"]',
+  ".MuiPopover-root",
+  ".MuiModal-root",
+].join(", ");
+function insideOverlay(element) {
+  if (!element || typeof element !== "object") return false;
+  return Boolean(element.closest?.(OVERLAY_SELECTOR));
+}
+
 const HUB_TAB_LABELS = {
   [HUB_TABS.TOPICS]: "Topics",
   [HUB_TABS.ASK]: "Ask",
@@ -334,6 +350,10 @@ const ObserveTabBar = ({
         return;
       }
       if (e.key === "t" || e.key === "T") {
+        // A held key's repeats and an IME composition are not a fresh press.
+        if (e.repeat || e.isComposing || e.keyCode === 229) return;
+        if (insideOverlay(e.target) || insideOverlay(document.activeElement))
+          return;
         if (topicsShortcut) navigate(hubPath(projectId, HUB_TABS.TOPICS));
         return;
       }

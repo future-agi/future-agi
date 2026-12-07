@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
+  act,
   render,
   screen,
   fireEvent,
@@ -8,6 +9,7 @@ import {
   cleanup,
 } from "src/utils/test-utils";
 import React from "react";
+import { Route, Routes } from "react-router-dom";
 import ObserveTabBar, { typingInto } from "../ObserveTabBar";
 import { ObserveHeaderContext } from "src/sections/project/context/ObserveHeaderContext";
 import { setInsightsHubOverride } from "src/sections/insights-hub/insightsHubFlag";
@@ -42,12 +44,24 @@ const renderWithCtx = ({
   projectName,
   canSaveView,
   onTabChange = () => {},
+  // Mount the bar on "/" only, as Observe's route does, so leaving unmounts it.
+  routed = false,
 } = {}) => {
   // resolveTabType reads selectedTab from the URL (not getTabType).
   window.history.pushState(
     {},
     "Test page",
     selectedTab ? `/?selectedTab=${selectedTab}` : "/",
+  );
+  const bar = (
+    <ObserveTabBar
+      projectId="p1"
+      activeTab={activeTab}
+      onTabChange={onTabChange}
+      projectSource={projectSource}
+      projectName={projectName}
+      canSaveView={canSaveView}
+    />
   );
   return render(
     <ObserveHeaderContext.Provider
@@ -60,14 +74,14 @@ const renderWithCtx = ({
         getViewConfig,
       }}
     >
-      <ObserveTabBar
-        projectId="p1"
-        activeTab={activeTab}
-        onTabChange={onTabChange}
-        projectSource={projectSource}
-        projectName={projectName}
-        canSaveView={canSaveView}
-      />
+      {routed ? (
+        <Routes>
+          <Route path="/" element={bar} />
+          <Route path="*" element={<div>Another page</div>} />
+        </Routes>
+      ) : (
+        bar
+      )}
     </ObserveHeaderContext.Provider>,
   );
 };
@@ -528,6 +542,8 @@ describe("ObserveTabBar — Insights hub tooltip and T shortcut", () => {
     ["an input", "<input />"],
     ["a textarea", "<textarea></textarea>"],
     ["an editable element", '<div contenteditable="true" tabindex="0"></div>'],
+    ["a select", "<select><option>One</option></select>"],
+    ["a textbox role", '<div role="textbox" tabindex="0"></div>'],
   ])("does not take T typed into %s", (_label, html) => {
     setInsightsHubOverride(true);
     setTopicsTabOverride(true);
@@ -543,6 +559,76 @@ describe("ObserveTabBar — Insights hub tooltip and T shortcut", () => {
     } finally {
       host.remove();
     }
+  });
+
+  // Each is followed by a plain T on the same target, which does open Topics.
+  it.each([
+    ["a held key's repeat", { repeat: true }],
+    ["an IME composition", { isComposing: true }],
+    ["an IME composition reported as key code 229", { keyCode: 229 }],
+    ["Ctrl+T", { ctrlKey: true }],
+    ["Cmd+T", { metaKey: true }],
+    ["Alt+T", { altKey: true }],
+  ])("does not take %s as T", (_label, init) => {
+    setInsightsHubOverride(true);
+    setTopicsTabOverride(true);
+    const onTabChange = vi.fn();
+    renderWithCtx({ onTabChange });
+    fireEvent.keyDown(document.body, { key: "t", ...init });
+    expect(window.location.pathname).toBe("/");
+    fireEvent.keyDown(document.body, { key: "t" });
+    expect(window.location.pathname).toBe("/dashboard/insights/p1/topics");
+    expect(onTabChange).not.toHaveBeenCalled();
+  });
+
+  it("does not take T while the Save view popover holds focus", async () => {
+    setInsightsHubOverride(true);
+    setTopicsTabOverride(true);
+    renderWithCtx();
+    // Focused first, so closing the popover hands focus back to it.
+    document.querySelector("[data-create-view-btn]").focus();
+    clickCreateViewButton();
+    const input = await screen.findByRole("textbox");
+    const popover = input.closest(".MuiPopover-root");
+    expect(popover).not.toBeNull();
+    fireEvent.change(input, { target: { value: "Draft view" } });
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    cancel.focus();
+    press("t", cancel);
+    expect(window.location.pathname).toBe("/");
+    expect(screen.getByRole("textbox")).toHaveValue("Draft view");
+
+    // Closed, the popover no longer holds T.
+    fireEvent.click(cancel);
+    await waitFor(() => expect(popover).not.toBeInTheDocument());
+    press("t");
+    expect(window.location.pathname).toBe("/dashboard/insights/p1/topics");
+  });
+
+  it("stops taking T when a flag turns off while it is mounted", () => {
+    setInsightsHubOverride(true);
+    setTopicsTabOverride(true);
+    renderWithCtx();
+    act(() => setTopicsTabOverride(false));
+    const entries = window.history.length;
+    press("t");
+    expect(window.location.pathname).toBe("/");
+    expect(window.history.length).toBe(entries);
+  });
+
+  it("takes T no more once it has left Observe", () => {
+    setInsightsHubOverride(true);
+    setTopicsTabOverride(true);
+    renderWithCtx({ routed: true });
+    press("t");
+    expect(window.location.pathname).toBe("/dashboard/insights/p1/topics");
+    // The bar unmounted with Observe's route.
+    expect(screen.getByText("Another page")).toBeInTheDocument();
+    expect(document.querySelector("[data-insights-hub-link]")).toBeNull();
+    const entries = window.history.length;
+    press("t");
+    expect(window.location.pathname).toBe("/dashboard/insights/p1/topics");
+    expect(window.history.length).toBe(entries);
   });
 
   it("leaves A on the Insights tab", () => {
