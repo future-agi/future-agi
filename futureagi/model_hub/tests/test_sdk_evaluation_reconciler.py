@@ -9,6 +9,18 @@ from django.utils import timezone
 from model_hub.tasks import sdk_evaluation_reconciler as reconciler
 
 
+@pytest.fixture(autouse=True)
+def _keep_test_connection():
+    """The activity closes old DB connections on entry and exit, as a worker
+    must. Inside the test transaction that closes the test's own connection,
+    so every later query fails with 'the connection is closed'."""
+    with (
+        patch("tfc.temporal.drop_in.decorator.close_old_connections"),
+        patch.object(reconciler, "close_old_connections"),
+    ):
+        yield
+
+
 @pytest.fixture
 def eval_template(db):
     from model_hub.models.evals_metric import EvalTemplate
@@ -34,9 +46,7 @@ def _make_evaluation(user, organization, eval_template, status, age):
         input_data={"input": "x"},
         status=status,
     )
-    Evaluation.objects.filter(id=evaluation.id).update(
-        created_at=timezone.now() - age
-    )
+    Evaluation.objects.filter(id=evaluation.id).update(created_at=timezone.now() - age)
     return evaluation
 
 
@@ -63,7 +73,11 @@ class TestReconcilePendingEvaluations:
         from model_hub.models.evaluation import StatusChoices
 
         fresh = _make_evaluation(
-            user, organization, eval_template, StatusChoices.PENDING, timedelta(minutes=1)
+            user,
+            organization,
+            eval_template,
+            StatusChoices.PENDING,
+            timedelta(minutes=1),
         )
         processing = _make_evaluation(
             user,
@@ -128,10 +142,10 @@ class TestReconcilePendingEvaluations:
         from model_hub.models.evaluation import Evaluation, StatusChoices
 
         row_ws = Workspace.objects.create(
-            name="row-ws", organization=organization, is_default=False
+            name="row-ws", organization=organization, is_default=False, created_by=user
         )
         other_ws = Workspace.objects.create(
-            name="ctx-ws", organization=organization, is_default=False
+            name="ctx-ws", organization=organization, is_default=False, created_by=user
         )
         old = _make_evaluation(
             user, organization, eval_template, StatusChoices.PENDING, timedelta(hours=1)
@@ -140,9 +154,7 @@ class TestReconcilePendingEvaluations:
 
         with (
             patch.object(reconciler, "_workflow_state", return_value="absent"),
-            patch(
-                "tfc.utils.base_model.get_current_workspace", return_value=other_ws
-            ),
+            patch("tfc.utils.base_model.get_current_workspace", return_value=other_ws),
         ):
             reconciler.reconcile_pending_evaluations()
 

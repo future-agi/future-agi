@@ -880,9 +880,7 @@ class TestStandaloneEvalV2API:
                 "tfc.temporal.evaluations.start_evaluation_workflow",
                 side_effect=TimeoutError("start timed out after acceptance"),
             ),
-            patch(
-                "sdk.utils.async_evaluations.workflow_state", return_value="running"
-            ),
+            patch("sdk.utils.async_evaluations.workflow_state", return_value="running"),
             django_capture_on_commit_callbacks(execute=True),
         ):
             response = self._post_async_eval(auth_client, function_param_eval_template)
@@ -915,7 +913,12 @@ class TestStandaloneEvalV2API:
 
         assert result["status"] == StatusChoices.COMPLETED
         charged.assert_called_once()
-        assert Evaluation.objects.filter(eval_template=function_param_eval_template).count() == 1
+        assert (
+            Evaluation.objects.filter(
+                eval_template=function_param_eval_template
+            ).count()
+            == 1
+        )
         evaluation = Evaluation.objects.get(id=eval_id)
         assert evaluation.status == StatusChoices.COMPLETED
         assert not evaluation.error_message
@@ -997,10 +1000,10 @@ class TestStandaloneEvalV2API:
         from sdk.utils.async_evaluations import _start_evaluation_workflow_safely
 
         row_ws = Workspace.objects.create(
-            name="row-ws", organization=organization, is_default=False
+            name="row-ws", organization=organization, is_default=False, created_by=user
         )
         other_ws = Workspace.objects.create(
-            name="ctx-ws", organization=organization, is_default=False
+            name="ctx-ws", organization=organization, is_default=False, created_by=user
         )
         evaluation = Evaluation.no_workspace_objects.create(
             user=user,
@@ -1015,9 +1018,7 @@ class TestStandaloneEvalV2API:
                 side_effect=RuntimeError("down"),
             ),
             patch("sdk.utils.async_evaluations.workflow_state", return_value="absent"),
-            patch(
-                "tfc.utils.base_model.get_current_workspace", return_value=other_ws
-            ),
+            patch("tfc.utils.base_model.get_current_workspace", return_value=other_ws),
         ):
             _start_evaluation_workflow_safely(str(evaluation.id))
 

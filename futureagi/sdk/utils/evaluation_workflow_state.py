@@ -26,7 +26,7 @@ def workflow_state(evaluation_id: str) -> str:
             if e.status == RPCStatusCode.NOT_FOUND:
                 return ABSENT
             return UNKNOWN
-        except Exception:
+        except Exception:  # noqa: BLE001 - Temporal client boundary; any error is UNKNOWN
             return UNKNOWN
         if description.status is not None and description.status.name == "RUNNING":
             return RUNNING
@@ -34,5 +34,5 @@ def workflow_state(evaluation_id: str) -> str:
 
     try:
         return _run_async_in_sync_context(_describe)
-    except Exception:
+    except Exception:  # noqa: BLE001 - sync bridge boundary; a failed lookup is UNKNOWN
         return UNKNOWN

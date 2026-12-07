@@ -32,10 +32,12 @@ def _start_evaluation_workflow_safely(evaluation_id: str) -> None:
         from tfc.temporal.evaluations import start_evaluation_workflow
 
         start_evaluation_workflow(evaluation_id=evaluation_id)
-        logger.info(f"Started evaluation workflow for {evaluation_id}")
+        logger.info("evaluation_workflow_started", evaluation_id=evaluation_id)
     except Exception as e:
         logger.exception(
-            f"Failed to start evaluation workflow for {evaluation_id}: {e}"
+            "evaluation_workflow_start_failed",
+            evaluation_id=evaluation_id,
+            error=str(e),
         )
         # Don't fail the API call. The start may have raised after Temporal
         # accepted it (e.g. a timeout), in which case the workflow will still
@@ -65,7 +67,7 @@ def _start_evaluation_workflow_safely(evaluation_id: str) -> None:
             )
         except Exception:
             logger.exception(
-                f"Failed to mark evaluation {evaluation_id} as failed after start error"
+                "evaluation_mark_failed_after_start_error", evaluation_id=evaluation_id
             )
 
 

@@ -333,9 +333,9 @@ class TestCICDEvaluationsStartAfterCommit:
         started = {c.kwargs["evaluation_id"] for c in mock_start.call_args_list}
         assert started == {
             str(pk)
-            for pk in Evaluation.objects.filter(eval_template=eval_template).values_list(
-                "id", flat=True
-            )
+            for pk in Evaluation.objects.filter(
+                eval_template=eval_template
+            ).values_list("id", flat=True)
         }
 
     def test_start_failure_marks_rows_failed_and_request_succeeds(
