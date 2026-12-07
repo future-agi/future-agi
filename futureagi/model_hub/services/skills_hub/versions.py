@@ -208,8 +208,7 @@ def _require_expected_head(
     latest_version = head.number if head is not None else None
     latest_digest = head.digest if head is not None else None
     version_moved = (
-        expected_head_version is not MISSING
-        and expected_head_version != latest_version
+        expected_head_version is not MISSING and expected_head_version != latest_version
     )
     digest_moved = (
         expected_head_digest is not MISSING and expected_head_digest != latest_digest

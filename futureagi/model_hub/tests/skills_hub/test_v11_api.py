@@ -937,9 +937,10 @@ def test_push_contract_documents_head_conflict_and_dry_run():
     request = document["definitions"]["SkillsHubPushRequest"]["properties"]
     assert {"expected_head_version", "expected_head_digest", "dry_run"} <= set(request)
     assert request["dry_run"]["type"] == "boolean"
-    assert "ignored_paths" not in document["definitions"]["SkillsHubPushResult"][
-        "properties"
-    ]
+    assert (
+        "ignored_paths"
+        not in document["definitions"]["SkillsHubPushResult"]["properties"]
+    )
     operation = document["paths"][route]["post"]
     assert (
         operation["responses"]["201"]["schema"]["$ref"]

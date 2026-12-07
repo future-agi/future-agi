@@ -857,9 +857,7 @@ def test_push_dry_run_for_existing_skill_writes_nothing(
     assert unchanged["action"] == "unchanged" and unchanged["next_version"] is None
     assert unchanged["tags"] == ["help"]
     assert unchanged["changes"]["unchanged"] == 1
-    detail = stale(
-        post_dry_run(client, {"files": changed, "expected_head_version": 2})
-    )
+    detail = stale(post_dry_run(client, {"files": changed, "expected_head_version": 2}))
     assert detail["latest_version"] == 1 and detail["latest_digest"] == head["digest"]
     failed = post_dry_run(client, {"files": []})
     assert failed.status_code == 422 and failed.data["code"] == "checks_failed"
