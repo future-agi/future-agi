@@ -219,7 +219,7 @@ func (h *otlpHandler) exportStream(stream grpc.ServerStream) error {
 		return s.rejectGRPC(rejectStreams)
 	}
 	if check, ok := s.checkUsage(ctx); !ok {
-		return s.rejectGRPC(quotaRejection(check.Reason))
+		return s.rejectGRPC(usageRejection(check))
 	}
 	if s.heap.overLimit(time.Now()) {
 		return s.rejectGRPC(rejectHeap)

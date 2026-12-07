@@ -295,7 +295,10 @@ previously accepted batch still fits, nor acceptance of burst-delivery loss.
 
 Quota refusals are HTTP 429 without Retry-After and gRPC RESOURCE_EXHAUSTED
 without RetryInfo. The Go SDK and Collector otlp exporter do not retry that
-gRPC status; some other SDKs do. Temporary project resolution failures are
+gRPC status; some other SDKs do. When Redis is configured but the quota check
+gets no answer from it, the request is not admitted unchecked: it is refused
+with 503 + Retry-After: 1 / UNAVAILABLE (counted as `quota_unavailable`), and
+exporters retry it. Temporary project resolution failures are
 503 + Retry-After: 1 / UNAVAILABLE and are not negatively cached. This includes
 an authentication-cache entry expired, evicted or replaced before or during
 project lookup/create, even a same-workspace replacement. The old lookup cannot merge

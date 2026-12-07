@@ -109,6 +109,9 @@ func TestCheckUsageFreeTierAtLimit(t *testing.T) {
 	if r.ErrorCode != "FREE_TIER_LIMIT" {
 		t.Errorf("error_code = %q, want FREE_TIER_LIMIT", r.ErrorCode)
 	}
+	if r.Unavailable {
+		t.Error("a used-up quota must not read as an unavailable quota backend")
+	}
 }
 
 func TestCheckUsageFreeTierExactBoundary(t *testing.T) {
@@ -327,8 +330,86 @@ func TestCheckUsageLoadsTheScriptWhenStartedWithoutRedis(t *testing.T) {
 	rdb.Set(ctx, "plan:"+orgID, "free", time.Minute)
 	rdb.Set(ctx, usageKey, "50000", time.Minute)
 
-	if r := m.CheckUsage(ctx, orgID, "tracing_event", 1); r.Allowed {
-		t.Fatal("the script must be loaded by the first quota check")
+	// FREE_TIER_LIMIT, not QUOTA_UNAVAILABLE: the script ran.
+	if r := m.CheckUsage(ctx, orgID, "tracing_event", 1); r.Allowed || r.ErrorCode != "FREE_TIER_LIMIT" {
+		t.Fatalf("the script must be loaded by the first quota check: got %+v", r)
+	}
+}
+
+// The quota Redis does not answer: every check is refused as unavailable,
+// whatever the org's plan, and allowed again once Redis answers.
+func TestCheckUsageRefusesWhileRedisIsDown(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { rdb.Close() })
+	m := NewMetering(rdb, nil, slog.Default())
+	ctx := context.Background()
+
+	orgs := []string{"test-org-down-free", "test-org-down-paid"}
+	rdb.Set(ctx, "plan:"+orgs[0], "free", time.Minute)
+	rdb.Set(ctx, "plan:"+orgs[1], "enterprise", time.Minute)
+
+	mr.SetError("ERR test outage")
+	for _, orgID := range orgs {
+		r := m.CheckUsage(ctx, orgID, "tracing_event", 1)
+		if r.Allowed || !r.Unavailable || r.ErrorCode != "QUOTA_UNAVAILABLE" {
+			t.Fatalf("%s with Redis down: got %+v, want QUOTA_UNAVAILABLE", orgID, r)
+		}
+		if r.Dimension != "tracing_events" {
+			t.Errorf("dimension = %q, want tracing_events", r.Dimension)
+		}
+	}
+
+	mr.SetError("")
+	for _, orgID := range orgs {
+		if r := m.CheckUsage(ctx, orgID, "tracing_event", 1); !r.Allowed || r.Unavailable {
+			t.Fatalf("%s once Redis answers: got %+v, want allowed", orgID, r)
+		}
+	}
+}
+
+// The quota script fails (here: the usage key holds a hash). The free-tier
+// check has no answer, so the action is refused, not allowed unchecked.
+func TestCheckUsageRefusesWhenTheQuotaScriptFails(t *testing.T) {
+	m := newTestMetering(t)
+	ctx := context.Background()
+
+	orgID := "test-org-script-error"
+	usageKey := "usage:" + orgID + ":tracing_events:" + time.Now().UTC().Format("2006-01")
+	m.rdb.Set(ctx, "plan:"+orgID, "free", time.Minute)
+	m.rdb.HSet(ctx, usageKey, "count", "1")
+
+	r := m.CheckUsage(ctx, orgID, "tracing_event", 1)
+	if r.Allowed || !r.Unavailable || r.ErrorCode != "QUOTA_UNAVAILABLE" {
+		t.Fatalf("quota script error: got %+v, want QUOTA_UNAVAILABLE", r)
+	}
+
+	m.rdb.Del(ctx, usageKey)
+	if r := m.CheckUsage(ctx, orgID, "tracing_event", 1); !r.Allowed || r.Unavailable {
+		t.Fatalf("quota script answers again: got %+v, want allowed", r)
+	}
+}
+
+// The budget pause flag cannot be read (here: the key holds a hash). A paid
+// plan skips the free-tier script, so this read alone decides: the action is
+// refused, not allowed unchecked.
+func TestCheckUsageRefusesWhenThePauseFlagCannotBeRead(t *testing.T) {
+	m := newTestMetering(t)
+	ctx := context.Background()
+
+	orgID := "test-org-pause-error"
+	pauseKey := "pause:" + orgID + ":tracing_events"
+	m.rdb.Set(ctx, "plan:"+orgID, "enterprise", time.Minute)
+	m.rdb.HSet(ctx, pauseKey, "paused", "1")
+
+	r := m.CheckUsage(ctx, orgID, "tracing_event", 1)
+	if r.Allowed || !r.Unavailable || r.ErrorCode != "QUOTA_UNAVAILABLE" {
+		t.Fatalf("pause flag read error: got %+v, want QUOTA_UNAVAILABLE", r)
+	}
+
+	m.rdb.Del(ctx, pauseKey)
+	if r := m.CheckUsage(ctx, orgID, "tracing_event", 1); !r.Allowed || r.Unavailable {
+		t.Fatalf("no pause flag: got %+v, want allowed", r)
 	}
 }
 

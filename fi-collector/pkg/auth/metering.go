@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -45,6 +46,21 @@ type CheckResult struct {
 	Reason    string
 	ErrorCode string
 	Dimension string
+	// Unavailable: the quota backend did not answer, so the action is not
+	// allowed. The caller asks for a retry instead of reporting a used-up quota.
+	Unavailable bool
+}
+
+// quotaUnavailable is the result when the quota backend cannot answer. The
+// action is never admitted unchecked.
+func quotaUnavailable(dimension string) CheckResult {
+	return CheckResult{
+		Allowed:     false,
+		Unavailable: true,
+		ErrorCode:   "QUOTA_UNAVAILABLE",
+		Reason:      "quota check temporarily unavailable",
+		Dimension:   dimension,
+	}
 }
 
 // Metering enforces pre-check quota limits before ingestion.
@@ -71,8 +87,10 @@ func NewMetering(rdb *redis.Client, pgRead *pgxpool.Pool, log *slog.Logger) *Met
 	return &Metering{rdb: rdb, pg: pgRead, log: log}
 }
 
-// CheckUsage checks if an org can perform a billable action.
-// Fail-open: returns Allowed=true on any error.
+// CheckUsage checks if an org can perform a billable action. A nil Metering
+// (no Redis configured) and an unknown event type allow it. When the quota
+// backend cannot answer (the quota script or the pause flag read fails), the
+// action is refused with Unavailable set, until the backend answers again.
 func (m *Metering) CheckUsage(ctx context.Context, orgID, eventType string, amount int64) CheckResult {
 	if m == nil {
 		return CheckResult{Allowed: true}
@@ -100,8 +118,8 @@ func (m *Metering) CheckUsage(ctx context.Context, orgID, eventType string, amou
 				fmt.Sprintf("%d", amount),
 			).Int64()
 			if err != nil {
-				m.log.Warn("quota check lua failed, allowing", "err", err, "org", orgID)
-				return CheckResult{Allowed: true, Dimension: dimension}
+				m.log.Warn("quota check lua failed, refusing", "err", err, "org", orgID)
+				return quotaUnavailable(dimension)
 			}
 			if result == -1 {
 				return CheckResult{
@@ -114,9 +132,14 @@ func (m *Metering) CheckUsage(ctx context.Context, orgID, eventType string, amou
 		}
 	}
 
-	// Check budget pause flag
+	// Check budget pause flag. No key (redis.Nil) means not paused; any other
+	// error leaves the flag unknown, so the action is refused.
 	pauseKey := fmt.Sprintf("pause:%s:%s", orgID, dimension)
 	paused, err := m.rdb.Get(ctx, pauseKey).Result()
+	if err != nil && !errors.Is(err, redis.Nil) {
+		m.log.Warn("budget pause check failed, refusing", "err", err, "org", orgID)
+		return quotaUnavailable(dimension)
+	}
 	if err == nil && paused != "" {
 		return CheckResult{
 			Allowed:   false,
