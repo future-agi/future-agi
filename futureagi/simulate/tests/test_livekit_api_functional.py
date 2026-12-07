@@ -10,11 +10,11 @@ from django.test import override_settings
 from model_hub.models.choices import StatusType
 
 from simulate.models import AgentDefinition, RunTest, Scenarios
+from simulate.models.simulation_phone_number import SimulationPhoneNumber
 from simulate.models.test_execution import (
     CallExecution,
     TestExecution as SimulationTestExecution,
 )
-from simulate.models.simulation_phone_number import SimulationPhoneNumber
 from simulate.repositories import CallExecutionRepository, PhoneNumberRepository
 from simulate.services.voice_call_tokens import mint_call_token, verify_call_token
 from tracer.models.observability_provider import ProviderChoices
