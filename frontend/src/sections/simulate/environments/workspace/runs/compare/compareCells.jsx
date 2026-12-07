@@ -1,10 +1,8 @@
 import PropTypes from "prop-types";
-import { Box, Stack, TableCell, Typography } from "@mui/material";
+import { Box, Stack, TableCell, Typography, alpha } from "@mui/material";
 import { visuallyHidden } from "@mui/utils";
 
-import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
-import StatusBadge from "src/components/status-badge/StatusBadge";
 import { runColor, runColorValue } from "../runs.constants";
 import { bodyCellSx, runOutcome } from "../detail/trace/traceTable.constants";
 import { SubGoalVerdicts } from "../detail/trace/traceRowCells";
@@ -39,6 +37,38 @@ RunDot.propTypes = {
   colorIndex: PropTypes.number,
 };
 
+// A run's number in its colour, as the design's run headers show it.
+export function RunBadge({ ordinal, colorIndex }) {
+  return (
+    <Box
+      component="span"
+      sx={(theme) => ({
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        minWidth: 20,
+        height: 20,
+        px: 0.5,
+        borderRadius: 0.75,
+        flexShrink: 0,
+        typography: "s3",
+        fontWeight: "fontWeightSemiBold",
+        color: compareRunColor({ ordinal, colorIndex }),
+        bgcolor: alpha(
+          compareRunColorValue(theme, { ordinal, colorIndex }),
+          0.14,
+        ),
+      })}
+    >
+      {ordinal}
+    </Box>
+  );
+}
+RunBadge.propTypes = {
+  ordinal: PropTypes.number,
+  colorIndex: PropTypes.number,
+};
+
 const TONE = { true: "status.success.fg", false: "status.danger.fg" };
 
 // A change against the baseline: an arrow the way it moved, green when that's
@@ -61,21 +91,17 @@ export function DiffArrow({ change }) {
       <Box component="span" sx={visuallyHidden}>
         {COMPARE_COPY.diffSpoken(change)}
       </Box>
-      <Iconify
-        icon={change.up ? "solar:arrow-up-linear" : "solar:arrow-down-linear"}
-        width={12}
-        aria-hidden
-      />
       <Typography
         component="span"
         aria-hidden
         sx={{
-          typography: "s3",
-          fontWeight: 500,
+          typography: "s2",
+          fontWeight: "fontWeightSemiBold",
           fontVariantNumeric: "tabular-nums",
+          whiteSpace: "nowrap",
         }}
       >
-        {change.text}
+        {`${change.up ? "▲" : "▼"}${change.text}`}
       </Typography>
     </Stack>
   );
@@ -89,23 +115,31 @@ DiffArrow.propTypes = {
   }),
 };
 
-// The compare-only Status column: the call's verdict, what the baseline's was
-// when it differs, and its sub-goals met, listed on hover.
-export function CompareStatusCell({ task, diff = null, marker = null }) {
+// A run's call on a compare line: its outcome in its colour, what the
+// baseline's was when it differs, and its sub-goals met, listed on hover.
+export function CompareStatusCell({ task, diff = null }) {
   const outcome = runOutcome(task.status);
+  // A failed call says why, when it knows.
+  const text =
+    outcome.role === "danger" && task.outcomeReason
+      ? task.outcomeReason
+      : outcome.label;
   const goals = task.subGoalResults ?? [];
   const met = goals.filter((g) => g.passed === true).length;
   return (
     <TableCell sx={bodyCellSx}>
       <Stack direction="row" spacing={1} alignItems="flex-start">
-        {marker}
         <Stack spacing={0.5} alignItems="flex-start">
-          <StatusBadge
-            status={task.status}
-            label={outcome.label}
-            role={outcome.role}
-            variant="dot"
-          />
+          <Typography
+            title={text}
+            sx={{
+              typography: "s2",
+              color: outcome.color,
+              fontWeight: "fontWeightMedium",
+            }}
+          >
+            {text}
+          </Typography>
           {diff?.was && (
             <Typography sx={{ typography: "s3", color: "text.secondary" }}>
               {COMPARE_COPY.was(diff.was)}
@@ -123,6 +157,7 @@ export function CompareStatusCell({ task, diff = null, marker = null }) {
                   // Focusable, so the list opens from the keyboard too.
                   tabIndex={0}
                   sx={{
+                    whiteSpace: "nowrap",
                     typography: "s3",
                     color: "text.secondary",
                     textDecoration: "underline dotted",
@@ -144,5 +179,4 @@ export function CompareStatusCell({ task, diff = null, marker = null }) {
 CompareStatusCell.propTypes = {
   task: PropTypes.object.isRequired,
   diff: PropTypes.object,
-  marker: PropTypes.node,
 };

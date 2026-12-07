@@ -13,11 +13,10 @@ from simulate.services.run_reliability_v3 import (
 
 def _reliability(calls, trials):
     queryset = MagicMock()
-    queryset.order_by.return_value.values_list.return_value.iterator.return_value = (
-        iter(
-            (f"call-{index}", key, label, outcome)
-            for index, (key, label, outcome) in enumerate(calls)
-        )
+    rows = queryset.order_by.return_value.annotate.return_value.values_list
+    rows.return_value.iterator.return_value = iter(
+        (f"call-{index}", key, label, outcome, None, True)
+        for index, (key, label, outcome) in enumerate(calls)
     )
     return build_reliability(queryset, trials=trials)
 
@@ -102,9 +101,21 @@ def test_pass_hat_metrics_leave_inconclusive_trials_out():
     assert result["pass_rate_interval"] is None
     rows = {row["scenario_key"]: row for row in result["rows"]}
     assert (rows["pass-error"]["passed"], rows["pass-error"]["evaluated"]) == (2, 2)
-    assert rows["pass-error"]["verdict"] == "passed"
-    assert rows["all-error"]["verdict"] == "not_evaluated"
-    assert sorted(rows["two-of-three"]["call_ids"]) == ["call-3", "call-4", "call-5"]
+    # An errored trial next to passes is not a pass: the scenario is flaky.
+    assert rows["pass-error"]["verdict"] == "flaky"
+    assert rows["all-error"]["verdict"] == "not_scored"
+    assert [one["call_execution_id"] for one in rows["two-of-three"]["trials"]] == [
+        "call-3",
+        "call-4",
+        "call-5",
+    ]
+    assert (
+        result["consistent_pass"],
+        result["flaky"],
+        result["scenarios_failed"],
+        result["not_scored"],
+    ) == (1, 2, 0, 1)
+    assert result["scenario_pass_rate"] == 33.33
 
 
 @pytest.mark.parametrize(

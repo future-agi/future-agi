@@ -123,8 +123,10 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             return
         msg_type = content.get("type")
 
-        # Rate limiting — only for actionable message types, not ping/reconnect
-        if msg_type in ("chat", "feedback", "stop"):
+        # Always allow cancellation, but count stops that have nothing to cancel.
+        if msg_type in ("chat", "feedback") or (
+            msg_type == "stop" and (self._agent_task is None or self._agent_task.done())
+        ):
             now = time.time()
             self._message_timestamps = [
                 t for t in self._message_timestamps if now - t < self._rate_window
@@ -342,13 +344,17 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         task = asyncio.create_task(coroutine)
         self._agent_task = task
         self._agent_runs.add(task)
-        task.add_done_callback(self._agent_runs.discard)
+        task.add_done_callback(self._agent_run_finished)
         return task
+
+    def _agent_run_finished(self, task):
+        self._agent_runs.discard(task)
+        if self._agent_task is task:
+            self._agent_task = None
 
     async def _handle_stop(self):
         if self._agent_task and not self._agent_task.done():
             await self._cancel_agent_task()
-            self._agent_task = None
             await self.send_json({"type": "stopped"})
 
     @staticmethod
@@ -549,6 +555,16 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             await self.send_json(event)
             await database_sync_to_async(stream_buffer.append_event)(event)
 
+        async def live_only_send(event):
+            """Send to this WebSocket only; never buffered for replay."""
+            if (
+                isinstance(event, dict)
+                and "data" in event
+                and isinstance(event["data"], dict)
+            ):
+                event["data"]["conversation_id"] = str(conversation_id)
+            await self.send_json(event)
+
         agent = None
         try:
             # Build ToolContext
@@ -627,7 +643,8 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 await database_sync_to_async(stream_buffer.set_status)("error")
                 return
 
-            # Run agent with buffered_send so events go to both WS and Redis
+            # Run agent with buffered_send so events go to both WS and Redis.
+            # One-time tool output (a new credential) goes to this socket only.
             result = await agent.run(
                 user_message=agent_message,
                 history_messages=history,
@@ -636,6 +653,7 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 context_info=context_info or {},
                 file_images=file_images or [],
                 skill=skill,
+                one_time_callback=live_only_send,
             )
 
             # Save assistant message to DB (includes mode update in same transaction)
@@ -682,7 +700,6 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
 
             # Mark stream as done in Redis (sets TTL for cleanup)
             await database_sync_to_async(stream_buffer.cleanup_after_done)()
-            self._agent_task = None
 
             # The workspace check refused a tool call, which ended the reply.
             # Close with 4003, as for a chat message in that workspace.
@@ -719,7 +736,6 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                         getattr(agent.llm_client, "_gateway_cost", 0),
                     )
             await database_sync_to_async(stream_buffer.set_status)("cancelled")
-            self._agent_task = None
             return
         except Exception as e:
             logger.exception("falcon_ai_agent_error", error=str(e))
@@ -736,7 +752,6 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 )
             except Exception:
                 pass
-            self._agent_task = None
 
     async def disconnect(self, close_code):
         self._guard.stop()

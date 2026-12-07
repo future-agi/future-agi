@@ -314,6 +314,8 @@ const TurnRow = React.forwardRef(
       onCopy,
       onAnnotate,
       showTemporalMetadata,
+      errorLineId,
+      onOpenLogLine,
     },
     ref,
   ) => {
@@ -500,6 +502,24 @@ const TurnRow = React.forwardRef(
             <CellMarkdown spacing={0} text={turn.content} />
           )}
         </Box>
+        {errorLineId && onOpenLogLine && (
+          <ButtonBase
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenLogLine(errorLineId);
+            }}
+            sx={{
+              mt: 0.5,
+              gap: 0.5,
+              color: "status.danger.fg",
+              typography: "s3",
+              "&:hover": { textDecoration: "underline" },
+            }}
+          >
+            <Iconify icon="solar:danger-triangle-linear" width={12} />
+            Error in log
+          </ButtonBase>
+        )}
       </Box>
     );
   },
@@ -516,6 +536,8 @@ TurnRow.propTypes = {
   onCopy: PropTypes.func,
   onAnnotate: PropTypes.func,
   showTemporalMetadata: PropTypes.bool,
+  errorLineId: PropTypes.string,
+  onOpenLogLine: PropTypes.func,
 };
 
 // Memoized wrapper — with ~40 turns and a 60Hz currentTime poll, the list
@@ -531,6 +553,8 @@ const MemoTurnRow = React.memo(TurnRow, (prev, next) => {
   if (prev.onSeek !== next.onSeek) return false;
   if (prev.onCopy !== next.onCopy) return false;
   if (prev.onAnnotate !== next.onAnnotate) return false;
+  if (prev.errorLineId !== next.errorLineId) return false;
+  if (prev.onOpenLogLine !== next.onOpenLogLine) return false;
   return true;
 });
 
@@ -608,6 +632,8 @@ const TranscriptView = ({
   // intervals. Disabling temporal features prevents those weights from being
   // rendered as seconds or interpreted as voice interruptions.
   enableTemporalFeatures = true,
+  errorTurns = null,
+  onOpenLogLine = null,
 }) => {
   const colors = useSpeakerColors();
 
@@ -623,10 +649,13 @@ const TranscriptView = ({
   // user clicks a row, clicks "Follow playback", or jumps via the timeline.
   const [autoScroll, setAutoScroll] = useState(true);
 
-  const turns = useMemo(
-    () => enrichTurns(transcript, { enableTemporalFeatures }),
-    [transcript, enableTemporalFeatures],
-  );
+  const turns = useMemo(() => {
+    let agentTurnIdx = 0;
+    return enrichTurns(transcript, { enableTemporalFeatures }).map((t) => {
+      const isAgent = t.role === "assistant" || t.role === "agent";
+      return { ...t, agentTurnIdx: isAgent ? agentTurnIdx++ : -1 };
+    });
+  }, [transcript, enableTemporalFeatures]);
 
   const totals = useMemo(() => computeTotals(turns), [turns]);
   const filters = participants.length
@@ -1023,6 +1052,12 @@ const TranscriptView = ({
                 onCopy={handleCopyTurn}
                 onAnnotate={onAnnotate}
                 showTemporalMetadata={enableTemporalFeatures}
+                errorLineId={
+                  turn.agentTurnIdx >= 0
+                    ? errorTurns?.[turn.agentTurnIdx]
+                    : undefined
+                }
+                onOpenLogLine={onOpenLogLine}
               />
             </React.Fragment>
           ))
@@ -1087,6 +1122,8 @@ TranscriptView.propTypes = {
   hideSilenceMarkers: PropTypes.bool,
   enableTemporalFeatures: PropTypes.bool,
   embedded: PropTypes.bool,
+  errorTurns: PropTypes.object,
+  onOpenLogLine: PropTypes.func,
 };
 
 export default TranscriptView;
