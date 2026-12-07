@@ -95,12 +95,15 @@ RETURNING l.id
 
 
 def _ensure_default_version(template):
-    """Return the template's default version, creating v1 if none exists."""
+    """Return the template's default version, creating v1 for non-composites."""
     from model_hub.models.evals_metric import EvalTemplateVersion
+    from model_hub.services.eval_template_as_of import COMPOSITE
 
     version = EvalTemplateVersion.objects.get_default(template)
     if version:
         return version
+    if template.template_type == COMPOSITE:
+        return None
     try:
         return EvalTemplateVersion.objects.create_version(
             eval_template=template,
@@ -126,6 +129,7 @@ def _build_version_mapping(
 ) -> dict:
     """Map template id (str) -> (version_id, version_number), creating missing v1s."""
     from model_hub.models.evals_metric import EvalTemplate
+    from model_hub.services.eval_template_as_of import COMPOSITE
 
     emit = emit or (lambda _msg: None)
     templates = EvalTemplate.objects.filter(deleted=False, owner="user")
@@ -134,6 +138,7 @@ def _build_version_mapping(
 
     mapping = {}
     v1_created = 0
+    v1_skipped = 0
     v1_failed = 0
     for template in templates.iterator():
         version = _ensure_default_version(template)
@@ -141,6 +146,12 @@ def _build_version_mapping(
             mapping[str(template.id)] = (str(version.id), version.version_number)
             if version.version_number == 1:
                 v1_created += 1
+        elif template.template_type == COMPOSITE:
+            v1_skipped += 1
+            emit(
+                f"  skipped (composite, no version) for template {template.id} "
+                f"— its rows will NOT be stamped"
+            )
         else:
             v1_failed += 1
             emit(
@@ -150,6 +161,8 @@ def _build_version_mapping(
 
     if v1_created:
         emit(f"  v1 versions created: {v1_created}")
+    if v1_skipped:
+        emit(f"  skipped (composite, no version): {v1_skipped}")
     if v1_failed:
         emit(f"  WARNING: v1 creation failed for {v1_failed} templates")
     return mapping
