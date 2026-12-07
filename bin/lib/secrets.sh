@@ -76,10 +76,15 @@ write_secrets() { # fresh (0|1), distributed (0|1), project
       fill_secret "$var" gen_secret
     done
     # S3_SECRET_KEY must match MINIO_ROOT_PASSWORD (S3 client speaks to MinIO).
-    if grep -Eq "^S3_SECRET_KEY=CHANGEME-" .env; then
+    # Read and written as Compose reads them, so any password survives.
+    if [[ "$(env_value S3_SECRET_KEY "")" == CHANGEME-* ]]; then
       minio_pwd=$(env_value MINIO_ROOT_PASSWORD "")
-      sed_inplace -E "s|^S3_SECRET_KEY=CHANGEME-.*|S3_SECRET_KEY=${minio_pwd}|" .env
-      ok "Aligned S3_SECRET_KEY with MINIO_ROOT_PASSWORD"
+      set_env_var S3_SECRET_KEY "$minio_pwd"
+      if [[ "$(env_value S3_SECRET_KEY "")" == "$minio_pwd" ]]; then
+        ok "Aligned S3_SECRET_KEY with MINIO_ROOT_PASSWORD"
+      else
+        warn "S3_SECRET_KEY in .env does not read back as MINIO_ROOT_PASSWORD. Set it to the same value by hand."
+      fi
     fi
   else
     for var in "${INSTALL_SECRETS[@]}"; do

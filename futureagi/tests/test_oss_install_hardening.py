@@ -3375,3 +3375,369 @@ class TestInstallersReadThePinFromTheResolvedCollectorImage:
             assert _lines(state / "compose_calls.log") == ["build", "up"]
         if from_source:
             assert _env_values(repo)["FI_COLLECTOR_VERSION"] == "local"
+
+
+# .env as Docker Compose reads it: env_value (bin/lib/env.sh) and Get-EnvValue
+# (bin/lib/env.ps1) against one table, then the writers' round trip.
+NBSP = chr(0xA0)
+
+# (id, the .env file's bytes or None for no .env, the value of KEY)
+DOTENV_READ_CASES = [
+    ("no-env-file", None, ""),
+    ("space-hash-comment", b"KEY=a # c\n", "a"),
+    ("hash-without-space", b"KEY=a#b\n", "a#b"),
+    ("tab-before-hash", b"KEY=a\t# c\n", "a\t# c"),
+    ("padded", b"KEY=   padded   \n", "padded"),
+    (
+        "unicode-space-padded",
+        f"KEY={NBSP}x y{NBSP}{chr(0x2003)}{chr(0x3000)}{chr(0x85)}\n".encode(),
+        "x y",
+    ),
+    ("double-quoted", b'KEY="double"\n', "double"),
+    ("single-quoted", b"KEY='single'\n", "single"),
+    ("hash-in-double-quotes", b'KEY="a # b"\n', "a # b"),
+    ("hash-in-single-quotes", b"KEY='a # b' # comment\n", "a # b"),
+    ("empty-double-quotes", b'KEY=""\n', ""),
+    ("escaped-double-quote", b'KEY="say \\"hi\\""\n', 'say "hi"'),
+    ("double-quote-escapes", b'KEY="a\\\\b\\$c\\td\\qe"\n', "a\\b$c\td\\qe"),
+    ("single-quotes-literal", b"KEY='back\\slash $HOME'\n", "back\\slash $HOME"),
+    # Compose interpolates this; the installers return it as written.
+    ("dollar-as-written", b"KEY=$HOME/x\n", "$HOME/x"),
+    ("export", b"export KEY=exported\n", "exported"),
+    ("leading-blanks", b"  \tKEY=indented\n", "indented"),
+    ("blanks-around-equals", b"KEY \t=  spaced\n", "spaced"),
+    ("crlf", b"KEY=crlf\r\nOTHER=x\r\n", "crlf"),
+    ("crlf-quoted", b'KEY="quoted"\r\n', "quoted"),
+    ("bom-on-line-one", b"\xef\xbb\xbfKEY=bom\nOTHER=x\n", "bom"),
+    ("last-line-wins", b"KEY=first\nOTHER=x\nKEY=second\n", "second"),
+    ("export-line-wins", b"KEY=first\nexport KEY=second\n", "second"),
+    ("no-final-newline", b"OTHER=x\nKEY=last", "last"),
+    (
+        "non-matches",
+        b"KEYS=a\nkey=b\n#KEY=c\n# KEY=d\nOTHER_KEY=e\nKEY_2=f\n",
+        "",
+    ),
+]
+
+# Values set_env_var and Set-EnvValue get, each with the line they write.
+DOTENV_WRITE_CASES = [
+    ("plain", "KEY=plain"),
+    ("has # hash", "KEY='has # hash'"),
+    (" padded ", "KEY=' padded '"),
+    ("it's", 'KEY="it\'s"'),
+    ('say "hi"', "KEY='say \"hi\"'"),
+    ("back\\slash", "KEY='back\\slash'"),
+    ("dollar$sign", "KEY='dollar$sign'"),
+    (f"{NBSP}nbsp{NBSP}", f"KEY='{NBSP}nbsp{NBSP}'"),
+    ("#leading", "KEY='#leading'"),
+    ("ends in \\", 'KEY="ends in \\\\"'),
+    ('it\'s $5 "each"', 'KEY="it\'s \\$5 \\"each\\""'),
+    ("", "KEY="),
+]
+DOTENV_BEFORE_WRITE = b"OTHER=1\nKEY=a\n  KEY=b\nexport KEY=c\nLAST=2\n"
+
+# KEY's value in each directory given, NUL-terminated.
+DOTENV_BASH_READ = r"""set -Eeuo pipefail
+trap 'echo "failed at line $LINENO" >&2; exit 97' ERR
+source "$1"
+shift
+for dir in "$@"; do
+  cd "$dir"
+  env_value KEY
+  printf '\0'
+done
+"""
+
+# Sets KEY to $FAGI_VALUE_<n> in the n-th directory, then reads it back.
+DOTENV_BASH_WRITE = r"""set -Eeuo pipefail
+trap 'echo "failed at line $LINENO" >&2; exit 97' ERR
+source "$1"
+shift
+i=0
+for dir in "$@"; do
+  name="FAGI_VALUE_$i"
+  cd "$dir"
+  set_env_var KEY "${!name}"
+  env_value KEY
+  printf '\0'
+  i=$((i + 1))
+done
+"""
+
+# Each key's value in the current directory, NUL-terminated.
+DOTENV_BASH_KEYS = r"""set -Eeuo pipefail
+source "$1"
+shift
+for key in "$@"; do
+  env_value "$key"
+  printf '\0'
+done
+"""
+
+DOTENV_POWER_SHELL_READ = "\n".join(
+    [
+        "$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 3.0",
+        f". '{INSTALL_LIB / 'env.ps1'}'",
+        '$values = @(foreach ($dir in ($env:FAGI_DIRS -split "`n")) {',
+        "  Set-Location -LiteralPath $dir",
+        "  [Environment]::CurrentDirectory = $dir",
+        "  [string](Get-EnvValue 'KEY')",
+        "})",
+        "ConvertTo-Json -InputObject $values -Compress -EscapeHandling EscapeNonAscii",
+    ]
+)
+
+DOTENV_POWER_SHELL_WRITE = "\n".join(
+    [
+        "$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 3.0",
+        f". '{INSTALL_LIB / 'env.ps1'}'",
+        "$i = 0",
+        '$values = @(foreach ($dir in ($env:FAGI_DIRS -split "`n")) {',
+        "  Set-Location -LiteralPath $dir",
+        "  [Environment]::CurrentDirectory = $dir",
+        "  Set-EnvValue 'KEY' ([Environment]::GetEnvironmentVariable(\"FAGI_VALUE_$i\"))",
+        "  [string](Get-EnvValue 'KEY')",
+        "  $i++",
+        "})",
+        "ConvertTo-Json -InputObject $values -Compress -EscapeHandling EscapeNonAscii",
+    ]
+)
+
+
+def _dotenv_harness(
+    shell: str,
+    script: str,
+    directories: list[Path],
+    values: dict[str, str] | None = None,
+    locale: str = "C",
+) -> list[str]:
+    """Run a DOTENV_* script over DIRECTORIES; what it printed for each one."""
+    environment = {
+        "PATH": os.environ["PATH"],
+        "HOME": str(directories[0].parent),
+        **(values or {}),
+    }
+    if shell == "bash":
+        environment["LC_ALL"] = locale
+        command = ["bash", "-c", script, "-", str(INSTALL_LIB / "env.sh")]
+        command += [str(directory) for directory in directories]
+        result = subprocess.run(
+            command,
+            env=environment,
+            check=False,
+            capture_output=True,
+            timeout=120,
+        )
+        assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
+        return [item.decode("utf-8") for item in result.stdout.split(b"\0")[:-1]]
+    environment["FAGI_DIRS"] = "\n".join(str(directory) for directory in directories)
+    result = subprocess.run(
+        ["pwsh", "-NoProfile", "-Command", script],
+        env=environment,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def _bash_env_values(directory: Path, *keys: str) -> list[str]:
+    """env_value of each key, read from DIRECTORY's .env."""
+    command = ["bash", "-c", DOTENV_BASH_KEYS, "-", str(INSTALL_LIB / "env.sh")]
+    result = subprocess.run(
+        [*command, *keys],
+        cwd=directory,
+        env={"PATH": os.environ["PATH"], "LC_ALL": "C"},
+        check=False,
+        capture_output=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
+    return [item.decode("utf-8") for item in result.stdout.split(b"\0")[:-1]]
+
+
+@pytest.mark.parametrize(
+    ("shell", "locale"),
+    [("bash", "C"), ("bash", "C.UTF-8"), ("pwsh", "")],
+    ids=["bash-C", "bash-C.UTF-8", "pwsh"],
+)
+def test_installers_read_dotenv_values_as_compose_does(
+    tmp_path: Path, shell: str, locale: str
+) -> None:
+    if shell == "pwsh" and shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+    directories = []
+    for case_id, content, _ in DOTENV_READ_CASES:
+        directory = tmp_path / case_id
+        directory.mkdir()
+        if content is not None:
+            (directory / ".env").write_bytes(content)
+        directories.append(directory)
+    script = DOTENV_BASH_READ if shell == "bash" else DOTENV_POWER_SHELL_READ
+
+    values = _dotenv_harness(shell, script, directories, locale=locale)
+
+    expected = {case_id: value for case_id, _, value in DOTENV_READ_CASES}
+    assert dict(zip(expected, values, strict=True)) == expected
+
+
+@pytest.mark.parametrize("shell", ["bash", "pwsh"])
+def test_installers_write_one_dotenv_line_that_reads_back_as_the_value(
+    tmp_path: Path, shell: str
+) -> None:
+    if shell == "pwsh" and shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+    directories = []
+    for index in range(len(DOTENV_WRITE_CASES)):
+        directory = tmp_path / f"value-{index}"
+        directory.mkdir()
+        # Compose would read KEY from the last of these three lines.
+        (directory / ".env").write_bytes(DOTENV_BEFORE_WRITE)
+        directories.append(directory)
+    values = {
+        f"FAGI_VALUE_{index}": value
+        for index, (value, _) in enumerate(DOTENV_WRITE_CASES)
+    }
+    script = DOTENV_BASH_WRITE if shell == "bash" else DOTENV_POWER_SHELL_WRITE
+
+    read_back = _dotenv_harness(shell, script, directories, values)
+
+    assert read_back == [value for value, _ in DOTENV_WRITE_CASES]
+    for directory, (_, line) in zip(directories, DOTENV_WRITE_CASES, strict=True):
+        written = (directory / ".env").read_text(encoding="utf-8").split("\n")
+        assert written == ["OTHER=1", line, "LAST=2", ""]
+
+
+MINIO_PASSWORD = 'pa ss # x"y'
+MINIO_DOTENV = (
+    "MINIO_ROOT_PASSWORD='pa ss # x\"y'\nS3_SECRET_KEY=CHANGEME-set-by-bin-install\n"
+)
+
+
+def test_s3_secret_key_takes_a_minio_password_with_spaces_quotes_and_a_hash(
+    tmp_path: Path,
+) -> None:
+    script, environment, _ = _installer_sandbox(tmp_path, CI="1")
+    repo = script.parents[1]
+    (repo / ".env.example").write_text(
+        SANDBOX_ENV_EXAMPLE + MINIO_DOTENV, encoding="utf-8"
+    )
+
+    code, stdout, stderr = _run_installer(script, environment, "--no-up")
+
+    assert code == 0, stderr
+    assert "Aligned S3_SECRET_KEY with MINIO_ROOT_PASSWORD" in stdout
+    assert _bash_env_values(repo, "MINIO_ROOT_PASSWORD", "S3_SECRET_KEY") == [
+        MINIO_PASSWORD,
+        MINIO_PASSWORD,
+    ]
+    assert MINIO_PASSWORD not in stdout + stderr
+
+
+def test_power_shell_installer_aligns_the_same_minio_password(
+    tmp_path: Path,
+) -> None:
+    if shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+    (tmp_path / ".env").write_text(MINIO_DOTENV, encoding="utf-8")
+
+    result = _power_shell_write_secrets(tmp_path, True, "")
+
+    assert result.returncode == 0, result.stderr
+    assert "Aligned S3_SECRET_KEY with MINIO_ROOT_PASSWORD" in result.stdout
+    assert _bash_env_values(tmp_path, "MINIO_ROOT_PASSWORD", "S3_SECRET_KEY") == [
+        MINIO_PASSWORD,
+        MINIO_PASSWORD,
+    ]
+    assert MINIO_PASSWORD not in result.stdout + result.stderr
+
+
+# Keys .env already holds the way Compose reads them, which the example must
+# not add again further down.
+MERGE_EXAMPLE = (
+    "BACKEND_PORT=8000\n"
+    "SECRET_KEY=CHANGEME-example\n"
+    "PG_PASSWORD=CHANGEME-example\n"
+    "NEW_KEY=added\n"
+)
+MERGE_DOTENV_LINES = [
+    "BACKEND_PORT=8000",
+    "export SECRET_KEY=kept-secret",
+    "  PG_PASSWORD = 'kept # pg'",
+]
+
+
+def test_the_example_merge_never_adds_a_key_dotenv_sets_another_way(
+    tmp_path: Path,
+) -> None:
+    script, environment, _ = _installer_sandbox(
+        tmp_path,
+        CI="1",
+        FAGI_STUB_VOLUMES="futureagi_app-data futureagi_postgres-data",
+    )
+    repo = script.parents[1]
+    (repo / ".env.example").write_text(
+        SANDBOX_ENV_EXAMPLE + MERGE_EXAMPLE, encoding="utf-8"
+    )
+    # A BOM before the first key, as some Windows editors save it.
+    dotenv = SANDBOX_ENV_EXAMPLE + "\n".join(MERGE_DOTENV_LINES[1:]) + "\n"
+    (repo / ".env").write_bytes(b"\xef\xbb\xbf" + dotenv.encode())
+
+    code, _, stderr = _run_installer(script, environment, "--no-up")
+
+    assert code == 0, stderr
+    lines = (repo / ".env").read_text(encoding="utf-8").split("\n")
+    assert "NEW_KEY=added" in lines
+    backend_port_lines = [line for line in lines if "BACKEND_PORT" in line]
+    assert backend_port_lines == [chr(0xFEFF) + "BACKEND_PORT=8000"]
+    assert not [line for line in lines if line.startswith(("SECRET_KEY", "PG_PASS"))]
+    assert _bash_env_values(repo, "SECRET_KEY", "PG_PASSWORD") == [
+        "kept-secret",
+        "kept # pg",
+    ]
+    assert (
+        "Existing install: MINIO_ROOT_PASSWORD AGENTCC_INTERNAL_API_KEY "
+        "AGENTCC_ADMIN_TOKEN CH_PASSWORD still use the defaults"
+    ) in stderr
+
+
+def test_power_shell_example_merge_never_adds_a_key_dotenv_sets_another_way(
+    tmp_path: Path,
+) -> None:
+    if shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+    (tmp_path / ".env.example").write_text(MERGE_EXAMPLE, encoding="utf-8")
+    (tmp_path / ".env").write_bytes(
+        b"\xef\xbb\xbf" + ("\n".join(MERGE_DOTENV_LINES) + "\n").encode()
+    )
+    script = "\n".join(
+        [
+            "$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 3.0",
+            f". '{INSTALL_LIB / 'env.ps1'}'",
+            "function Step { param($m) }",
+            "function Ok { param($m) Write-Output $m }",
+            "function Die { param($m) Write-Output $m; exit 1 }",
+            _power_shell_section(_read(INSTALL_PS1), ".env"),
+        ]
+    )
+
+    result = subprocess.run(
+        ["pwsh", "-NoProfile", "-Command", script],
+        cwd=tmp_path,
+        env={"PATH": os.environ["PATH"], "HOME": str(tmp_path)},
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "added 1 new key(s)" in result.stdout
+    # Rewritten without the BOM, as every .env install.ps1 writes.
+    assert (tmp_path / ".env").read_text(encoding="utf-8").split("\n") == [
+        *MERGE_DOTENV_LINES,
+        "NEW_KEY=added",
+        "",
+    ]

@@ -285,7 +285,7 @@ if [[ -t 1 ]]; then
   printf "${BOLD}${BLUE}  ╭───────────────────────────────────────────╮${RESET}\n"
   printf "${BOLD}${BLUE}  │${RESET}   ${BOLD}Future AGI${RESET} ${DIM}·${RESET} ${DIM}self-hosted installer${RESET}      ${BOLD}${BLUE}│${RESET}\n"
   printf "${BOLD}${BLUE}  ╰───────────────────────────────────────────╯${RESET}\n"
-  if [[ "$DISTRIBUTED" -eq 1 ]] || grep -Eqs '^COMPOSE_FILE=.*docker-compose\.distributed\.yml' .env; then
+  if [[ "$DISTRIBUTED" -eq 1 || "$(env_value COMPOSE_FILE "")" == *docker-compose.distributed.yml* ]]; then
     printf "  ${DIM}mode: Distributed · one container per service${RESET}\n"
   else
     printf "  ${DIM}mode: Standalone · pass --distributed for one container per service${RESET}\n"
@@ -337,13 +337,14 @@ if [[ ! -f .env ]]; then
   ok "Created .env from .env.example"
 else
   # Merge any new keys added to .env.example since the user's last install,
-  # without overwriting existing values. awk pattern from Coolify install.sh.
+  # without overwriting existing values. A key counts as present when Compose
+  # would read it from .env (an indented or `export KEY=` line too), so the
+  # example's line never lands after it and wins.
   before=$(wc -l <.env | tr -d ' ')
   # Keep secrets private during merging and after atomic replacement. mktemp
   # also avoids following a pre-existing .env.tmp symlink.
   env_tmp=$(mktemp .env.tmp.XXXXXX)
-  if ! awk -F= 'NR==FNR{seen[$1]=1; print; next} !($1 in seen) && /^[A-Z]/ {print}' \
-    .env .env.example > "$env_tmp"; then
+  if ! env_with_example_keys > "$env_tmp"; then
     rm -f -- "$env_tmp"
     die "Could not merge .env.example; existing .env preserved"
   fi
@@ -464,7 +465,7 @@ done
 WIPE_VOLS=0
 if (( WIPE_VOLUMES_FLAG == 1 && ${#STALE_VOLS[@]} > 0 )); then
   WIPE_VOLS=1
-elif (( ${#STALE_VOLS[@]} > 0 )) && grep -Eq "^(PG_PASSWORD|MINIO_ROOT_PASSWORD)=CHANGEME-" .env; then
+elif (( ${#STALE_VOLS[@]} > 0 )) && [[ "$(env_value PG_PASSWORD "")" == CHANGEME-* || "$(env_value MINIO_ROOT_PASSWORD "")" == CHANGEME-* ]]; then
   warn "Detected ${#STALE_VOLS[@]} existing project volume(s) — likely from a prior install:"
   for v in "${STALE_VOLS[@]}"; do say "    • $v"; done
   say ""

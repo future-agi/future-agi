@@ -121,7 +121,7 @@ Write-Host ""
 Write-Host "  +-------------------------------------------+" -ForegroundColor Blue
 Write-Host "  |   Future AGI . self-hosted installer       |" -ForegroundColor Blue
 Write-Host "  +-------------------------------------------+" -ForegroundColor Blue
-$recordedDistributed = (Test-Path '.env') -and [bool](Select-String -Path '.env' -Pattern '^COMPOSE_FILE=.*docker-compose\.distributed\.yml' -Quiet)
+$recordedDistributed = (Get-EnvValue 'COMPOSE_FILE') -like '*docker-compose.distributed.yml*'
 if ($Distributed -or $recordedDistributed) {
   Write-Host "  mode: Distributed . one container per service" -ForegroundColor DarkGray
 } else {
@@ -173,15 +173,19 @@ if (-not (Test-Path '.env')) {
   Write-EnvLines (Read-EnvLines)  # rewrite without any inherited BOM
   Ok "Created .env from .env.example"
 } else {
-  $existingLines = Read-EnvLines
-  $existingKeys = @{}
+  # A key counts as present when Compose would read it from .env (an indented
+  # or `export KEY=` line too), so the example's line never lands after it
+  # and wins.
+  $existingLines = @(Read-EnvLines)
+  $existingKeys = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
   foreach ($line in $existingLines) {
-    if ($line -match '^([A-Z][A-Z0-9_]*)=') { $existingKeys[$matches[1]] = $true }
+    $assignment = Split-EnvLine $line
+    if ($null -ne $assignment) { [void]$existingKeys.Add($assignment.Key) }
   }
   $added = 0
   $newLines = @() + $existingLines
   foreach ($line in [System.IO.File]::ReadAllLines('.env.example')) {
-    if ($line -match '^([A-Z][A-Z0-9_]*)=' -and -not $existingKeys.ContainsKey($matches[1])) {
+    if ($line -match '^([A-Z][A-Z0-9_]*)=' -and -not $existingKeys.Contains($matches[1])) {
       $newLines += $line
       $added++
     }

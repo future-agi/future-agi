@@ -62,12 +62,17 @@ function Write-Secrets {
         Ok "Generated $var"
       }
     }
-    # S3 client speaks to MinIO; the secret must match.
+    # S3 client speaks to MinIO; the secret must match. Read and written as
+    # Compose reads them, so any password survives.
     if (Test-Placeholder 'S3_SECRET_KEY') {
       $minio = Get-EnvValue 'MINIO_ROOT_PASSWORD'
       if ($minio) {
         Set-EnvValue 'S3_SECRET_KEY' $minio
-        Ok "Aligned S3_SECRET_KEY with MINIO_ROOT_PASSWORD"
+        if ((Get-EnvValue 'S3_SECRET_KEY') -ceq $minio) {
+          Ok "Aligned S3_SECRET_KEY with MINIO_ROOT_PASSWORD"
+        } else {
+          Warn "S3_SECRET_KEY in .env does not read back as MINIO_ROOT_PASSWORD. Set it to the same value by hand."
+        }
       }
     }
   } else {
