@@ -11,6 +11,7 @@ from model_hub.models.skills_hub import HubSkill
 from model_hub.models.skills_hub_v12 import HubSkillContextOperation
 from model_hub.selectors.skills_hub_v12 import get_resource, resources_for_scope
 from model_hub.services.skills_hub.errors import SkillsHubError
+from model_hub.services.skills_hub.events.producers import enqueue_restored
 from model_hub.services.skills_hub.v11.types import SkillPrincipal
 from model_hub.services.skills_hub.v12.credentials import canonical_digest
 from model_hub.services.skills_hub.v12.safety import require_safety_admin
@@ -202,6 +203,8 @@ def unarchive_resource(
                     "updated_at",
                 ]
             )
+            # A replay returned above; only the first recovery is announced.
+            enqueue_restored(skill=skill, operation=operation)
             result = _summary(skill)
             HubSkillContextOperation.objects.filter(pk=operation.pk).update(
                 result_resource_id=skill.pk,

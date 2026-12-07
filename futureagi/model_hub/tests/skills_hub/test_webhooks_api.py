@@ -19,7 +19,10 @@ from model_hub.models.skills_hub_webhooks import (
     HubSkillWebhookDelivery,
     HubSkillWebhookEndpoint,
 )
-from model_hub.services.skills_hub.events.outbox import MAX_ENDPOINTS_PER_WORKSPACE
+from model_hub.services.skills_hub.events.outbox import (
+    EVENT_TYPES,
+    MAX_ENDPOINTS_PER_WORKSPACE,
+)
 from model_hub.services.skills_hub.events.signing import decrypt_secret, decrypt_url
 from model_hub.services.skills_hub.labels import set_label
 from model_hub.tests.skills_hub.webhook_support import (
@@ -168,6 +171,10 @@ def test_admin_creates_lists_and_sees_secret_once(admin):
         ({"url": "ftp://receiver.invalid/x"}, "invalid_webhook_url"),
         ({"url": URL, "event_types": ["skill.unknown"]}, "invalid_webhook_events"),
         ({"url": URL, "event_types": []}, "invalid_webhook_events"),
+        (
+            {"url": URL, "event_types": ["skill.archived", "skill.archived"]},
+            "invalid_webhook_events",
+        ),
     ],
 )
 def test_create_rejects_bad_input_without_storing(admin, body, code):
@@ -176,6 +183,30 @@ def test_create_rejects_bad_input_without_storing(admin, body, code):
     assert response.data["code"] == code
     assert "pass" not in str(response.data)
     assert not HubSkillWebhookEndpoint.objects.exists()
+
+
+def test_create_without_event_types_subscribes_to_label_moves_only(admin):
+    """Not choosing never opts an endpoint into types added later."""
+    created = create(admin, {"url": URL})
+    assert created.status_code == 201, created.data
+    assert created.data["result"]["endpoint"]["event_types"] == ["skill.label.moved"]
+    assert HubSkillWebhookEndpoint.objects.get().event_types == ["skill.label.moved"]
+
+
+@pytest.mark.parametrize("event_type", sorted(EVENT_TYPES))
+def test_create_accepts_each_supported_type(admin, event_type):
+    created = create(admin, {"url": URL, "event_types": [event_type]})
+    assert created.status_code == 201, created.data
+    assert created.data["result"]["endpoint"]["event_types"] == [event_type]
+    assert HubSkillWebhookEndpoint.objects.get().event_types == [event_type]
+
+
+def test_create_stores_chosen_types_sorted(admin):
+    chosen = sorted(EVENT_TYPES, reverse=True)
+    created = create(admin, {"url": URL, "event_types": chosen})
+    assert created.status_code == 201, created.data
+    assert created.data["result"]["endpoint"]["event_types"] == sorted(EVENT_TYPES)
+    assert HubSkillWebhookEndpoint.objects.get().event_types == sorted(EVENT_TYPES)
 
 
 @pytest.mark.parametrize("address", ["127.0.0.1", "10.0.0.7", "169.254.169.254"])

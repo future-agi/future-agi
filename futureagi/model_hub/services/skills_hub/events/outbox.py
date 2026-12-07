@@ -5,9 +5,11 @@ domain change. Event and delivery rows commit or roll back with that change, so
 a rolled-back change never reaches a receiver. Network delivery happens later,
 outside any transaction, in ``events.delivery``.
 
-Later producers (version create, release-request submit/decide/execute, archive
-and restore) add their type to ``EVENT_TYPES`` and supply their own payload
-builder with a ``source_id`` that is unique per event type.
+Each producer has its own type in ``EVENT_TYPES``, its own payload builder and
+a ``source_id`` that is unique per event type: the label event here, and the
+version, release packet, decision, archive and restore producers in
+``events.producers``. An endpoint receives only the types it subscribes to;
+endpoints that do not choose get ``DEFAULT_EVENT_TYPES``.
 """
 
 from __future__ import annotations
@@ -32,7 +34,26 @@ from model_hub.models.skills_hub_webhooks import (
 from tfc.routers import force_primary
 
 LABEL_MOVED = "skill.label.moved"
-EVENT_TYPES: frozenset[str] = frozenset({LABEL_MOVED})
+VERSION_CREATED = "skill.version.created"
+RELEASE_REQUEST_SUBMITTED = "skill.release_request.submitted"
+RELEASE_REQUEST_DECIDED = "skill.release_request.decided"
+RELEASE_REQUEST_EXECUTED = "skill.release_request.executed"
+ARCHIVED = "skill.archived"
+RESTORED = "skill.restored"
+EVENT_TYPES: frozenset[str] = frozenset(
+    {
+        LABEL_MOVED,
+        VERSION_CREATED,
+        RELEASE_REQUEST_SUBMITTED,
+        RELEASE_REQUEST_DECIDED,
+        RELEASE_REQUEST_EXECUTED,
+        ARCHIVED,
+        RESTORED,
+    }
+)
+# What an endpoint subscribes to when it does not choose. Endpoints created
+# before the other types existed stored exactly this list.
+DEFAULT_EVENT_TYPES: tuple[str, ...] = (LABEL_MOVED,)
 SCHEMA_VERSION = 1
 # Matches the per-workspace endpoint cap enforced by the settings service.
 MAX_ENDPOINTS_PER_WORKSPACE = 10
@@ -76,6 +97,9 @@ def enqueue_skill_event(
     """
     if event_type not in EVENT_TYPES:
         raise ValueError("Unknown Skills webhook event type.")
+    if organization_id is None or workspace_id is None:
+        # An event always belongs to one workspace; no scope means no endpoints.
+        raise ValueError("Skills webhook events need an organization and workspace.")
     if not transaction.get_connection().in_atomic_block:
         # Outside a transaction the event could commit without its change.
         raise RuntimeError("Skills webhook events must be enqueued in a transaction.")

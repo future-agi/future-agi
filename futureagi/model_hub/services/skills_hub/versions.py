@@ -23,6 +23,10 @@ from model_hub.services.skills_hub.checks import (
     run_checks,
 )
 from model_hub.services.skills_hub.errors import SkillsHubError
+from model_hub.services.skills_hub.events.producers import (
+    enqueue_archived,
+    enqueue_version_created,
+)
 from model_hub.services.skills_hub.labels import _set_label_locked, _validate_name
 from model_hub.services.skills_hub.limits import (
     MAX_DESCRIPTION,
@@ -314,6 +318,9 @@ def persist_immutable_version_locked(
             "updated_at",
         ]
     )
+    # Every publication path reaches this one writer; a deduplicated publish
+    # returned above and announces nothing.
+    enqueue_version_created(skill=skill, version=version, previous=latest)
     return version, False
 
 
@@ -607,3 +614,4 @@ def archive_skill(
     skill.deleted_at = timezone.now()
     skill.updated_by = actor.user
     skill.save(update_fields=["deleted", "deleted_at", "updated_by", "updated_at"])
+    enqueue_archived(skill=skill)

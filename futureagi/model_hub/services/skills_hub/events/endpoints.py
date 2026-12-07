@@ -30,6 +30,7 @@ from model_hub.selectors.skills_hub_webhooks import (
 )
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.events.outbox import (
+    DEFAULT_EVENT_TYPES,
     EVENT_TYPES,
     MAX_ENDPOINTS_PER_WORKSPACE,
 )
@@ -135,8 +136,10 @@ def _invalid_url() -> SkillsHubError:
 
 
 def _event_types(value: object) -> list[str]:
+    # Not choosing keeps the original subscription: a new type is never sent to
+    # an endpoint whose owner did not ask for it.
     if value is None:
-        return sorted(EVENT_TYPES)
+        return sorted(DEFAULT_EVENT_TYPES)
     if (
         not isinstance(value, list)
         or not value

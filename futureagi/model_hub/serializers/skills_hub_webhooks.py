@@ -3,7 +3,10 @@
 from rest_framework import serializers as s
 
 from model_hub.serializers.skills_hub_v11 import Boolean, HubV11Serializer, Integer
-from model_hub.services.skills_hub.events.outbox import EVENT_TYPES
+from model_hub.services.skills_hub.events.outbox import (
+    DEFAULT_EVENT_TYPES,
+    EVENT_TYPES,
+)
 
 DELIVERY_STATUSES = ["pending", "in_flight", "succeeded", "failed", "cancelled"]
 ERROR_CODES = [
@@ -40,7 +43,12 @@ class WebhookEndpointInput(WebhookSerializer):
         child=s.CharField(max_length=64),
         required=False,
         max_length=len(EVENT_TYPES) + 4,
-        help_text="Defaults to every supported type: " + ", ".join(sorted(EVENT_TYPES)),
+        help_text=(
+            "Defaults to "
+            + ", ".join(DEFAULT_EVENT_TYPES)
+            + ". Supported: "
+            + ", ".join(sorted(EVENT_TYPES))
+        ),
     )
 
 
