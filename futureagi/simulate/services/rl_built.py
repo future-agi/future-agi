@@ -114,6 +114,37 @@ def not_built() -> HostedHarnessError:
     )
 
 
+def cua_rl_refusal(job: Any) -> HostedHarnessError | None:
+    """Refuse RL serving when ``job`` targets live websites or failed CUA certification.
+
+    Applies to every RL lock (both release-backed and built-from-agent); eval runs never call this.
+    """
+    from simulate.services.browser_surface import (
+        has_live_sites,
+        is_cua_certification_passed,
+    )
+    from simulate.services.hosted_harness import (
+        authored_contract_data,
+        stage_output_data,
+    )
+
+    contract = authored_contract_data(job)
+    if has_live_sites(getattr(job, "payload", None), contract, is_payload=True):
+        return HostedHarnessError(
+            "environment_live_site",
+            "This environment targets live websites; it can run evals but cannot be served for RL.",
+            status_code=409,
+        )
+    cert = stage_output_data(job, "cua_certification")
+    if isinstance(cert, Mapping) and not is_cua_certification_passed(cert):
+        return HostedHarnessError(
+            "environment_cua_uncertified",
+            "This environment failed CUA certification; it can run evals but cannot be served for RL.",
+            status_code=409,
+        )
+    return None
+
+
 def refusal(lock: HarnessLockedVersion) -> HostedHarnessError | None:
     """Why a lock of an authored environment cannot be played, or None when it can. The
     refusal of a storage outage is ``retryable``: the lock may be fine."""
@@ -140,31 +171,7 @@ def refusal(lock: HarnessLockedVersion) -> HostedHarnessError | None:
             "This environment runs as a compose app, which has no world a trainer can play on.",
             status_code=422,
         )
-    from simulate.services.browser_surface import (
-        has_live_sites,
-        is_cua_certification_passed,
-    )
-    from simulate.services.hosted_harness import (
-        authored_contract_data,
-        stage_output_data,
-    )
-
-    job = lock.environment
-    contract = authored_contract_data(job)
-    if has_live_sites(job.payload, contract, is_payload=True):
-        return HostedHarnessError(
-            "environment_live_site",
-            "This environment targets live websites; it can run evals but cannot be served for RL.",
-            status_code=409,
-        )
-    cert = stage_output_data(job, "cua_certification")
-    if isinstance(cert, Mapping) and not is_cua_certification_passed(cert):
-        return HostedHarnessError(
-            "environment_cua_uncertified",
-            "This environment failed CUA certification; it can run evals but cannot be served for RL.",
-            status_code=409,
-        )
-    return None
+    return cua_rl_refusal(lock.environment)
 
 
 def _agent_runtime(job) -> Any | None:

@@ -453,12 +453,21 @@ def list_environments(request) -> list[str]:
     """The ORS names of every environment the caller may train on: its own locked ones, those
     built from its agents and the ready ones from the catalogue. A built name two environments
     share is listed once and refused when used (``environment_ambiguous``)."""
-    own = {
-        *_named_releases(request)
-        .filter(
-            digest__in=_published_locks(request).values("environment_version__hash")
+    published_hashes = {
+        lock.environment_version.hash
+        for lock in _published_locks(request).select_related(
+            "environment", "environment_version"
         )
-        .values_list("name", flat=True),
+        if rl_built.cua_rl_refusal(lock.environment) is None
+    }
+    own = {
+        *(
+            _named_releases(request)
+            .filter(digest__in=published_hashes)
+            .values_list("name", flat=True)
+            if published_hashes
+            else ()
+        ),
         *(served_name(lock) for lock in _built_locks(request) if _listed(lock)),
     }
     ready = (
@@ -543,6 +552,7 @@ def _was_unlocked(request, env_name: str) -> bool:
 def _own_playable(request, env_name: str | None) -> Playable:
     lock = (
         _published_locks(request)
+        .select_related("environment")
         .filter(
             environment_version__hash__in=_named_releases(request)
             .filter(name=env_name)
@@ -552,13 +562,12 @@ def _own_playable(request, env_name: str | None) -> Playable:
         if env_name
         else None
     )
-    playable = (
-        Playable.of(lock)
-        if lock is not None
-        else _built_playable(request, env_name)
-        if env_name
-        else None
-    )
+    if lock is not None:
+        if (why := rl_built.cua_rl_refusal(lock.environment)) is not None:
+            raise why
+        playable: Playable | None = Playable.of(lock)
+    else:
+        playable = _built_playable(request, env_name) if env_name else None
     if playable is None or not playable.servable:
         raise _refuse(
             "environment_not_found",
@@ -1913,7 +1922,7 @@ def rl_access(
         return body
     playable = Playable.of(lock)
     splits = list(playable.roster.values())
-    served = playable.servable
+    served = playable.servable and rl_built.cua_rl_refusal(environment) is None
     body["lock"] = {
         "label": lock.label,
         "train_tasks": splits.count("train"),

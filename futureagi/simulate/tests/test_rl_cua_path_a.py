@@ -487,6 +487,65 @@ def test_rl_built_refusal_blocks_uncertified_and_live_site_and_allows_certified(
         assert live.status_code == 409
 
 
+def test_own_playable_refuses_release_backed_live_site_and_uncertified_locks() -> None:
+    from simulate.services import rl_sessions
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    def _run_own_playable(env_payload: dict, stage_outputs: list[dict]) -> None:
+        release_lock = SimpleNamespace(
+            id="rel-lock-1",
+            environment=SimpleNamespace(
+                payload=env_payload, stage_outputs=stage_outputs
+            ),
+        )
+        published_qs = MagicMock()
+        published_qs.select_related.return_value.filter.return_value.first.return_value = release_lock
+        named_qs = MagicMock()
+        named_qs.filter.return_value.values.return_value = ["digest-1"]
+        with (
+            patch.object(rl_sessions, "_published_locks", return_value=published_qs),
+            patch.object(rl_sessions, "_named_releases", return_value=named_qs),
+        ):
+            rl_sessions._own_playable(SimpleNamespace(), "live-shop")
+
+    with pytest.raises(HostedHarnessError) as live_exc:
+        _run_own_playable(
+            {"browser": {"allowed_sites": ["live.example.com"]}, "metadata": {}},
+            [],
+        )
+    assert live_exc.value.code == "environment_live_site"
+    assert live_exc.value.status_code == 409
+
+    with pytest.raises(HostedHarnessError) as uncert_exc:
+        _run_own_playable(
+            {
+                "metadata": {
+                    "simulated_sites": [
+                        {"name": "Shop", "host": "shop.acme.test", "pages": 2}
+                    ]
+                }
+            },
+            [
+                {
+                    "kind": "cua_certification",
+                    "data": {
+                        "schema_version": "alk.cua-certification.v1",
+                        "certified": False,
+                        "checks": [
+                            {
+                                "name": "reset_idempotency",
+                                "status": "failed",
+                                "passed": False,
+                            }
+                        ],
+                    },
+                }
+            ],
+        )
+    assert uncert_exc.value.code == "environment_cua_uncertified"
+    assert uncert_exc.value.status_code == 409
+
+
 def test_rl_sessions_record_call_stores_visual_digest_pointers_without_image_bytes() -> (
     None
 ):
