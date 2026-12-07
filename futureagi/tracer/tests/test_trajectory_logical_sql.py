@@ -911,9 +911,7 @@ def test_session_list_message_aggregates_not_ready_are_the_dev_sql(
         assert "throwIf" not in sql, name
     assert "argMin(input, start_time) AS first_message" in statements["build"]
     assert "argMax(input, start_time) AS last_message" in statements["build"]
-    assert (
-        "argMax(tuple(input), _version).1 AS latest_input" in statements["candidate"]
-    )
+    assert "argMax(tuple(input), _version).1 AS latest_input" in statements["candidate"]
     if filters:
         for name in ("count", "ids"):
             assert "argMin(input, start_time) AS first_message" in statements[name]

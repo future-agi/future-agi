@@ -475,9 +475,7 @@ def _message_text_filter(column="first_message", value="needle-early"):
 
 
 @pytest.mark.parametrize("position", ["first", "last"])
-def test_session_message_picker_fails_on_a_compacted_root_the_gate_missed(
-    ch, position
-):
+def test_session_message_picker_fails_on_a_compacted_root_the_gate_missed(ch, position):
     from tracer.services.clickhouse.filter_value_reads import (
         read_session_message_filter_values,
     )
