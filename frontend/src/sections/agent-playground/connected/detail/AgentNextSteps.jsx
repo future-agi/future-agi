@@ -28,7 +28,6 @@ import { agentDetailPath } from "./agentDetailTabs";
 import {
   MOVE_PROJECT_WARNING,
   isCodeAgentKind,
-  isEndpointOrPhoneAgent,
   isHostedPollingSource,
   observeSlugOf,
   parseProjectLinkConflict,
@@ -110,7 +109,7 @@ export function ConnectTracesDrawer({
             setConflict(parsed);
             return;
           }
-          enqueueSnackbar(errorMessage(e) || "Couldn't link that project", {
+          enqueueSnackbar(errorMessage(e, "Couldn't link that project"), {
             variant: "error",
           });
         },
@@ -413,22 +412,19 @@ export default function AgentNextSteps({ agent }) {
 
   const isCode = isCodeAgentKind(agent.agentKind, agent.source);
   const isHosted = isHostedPollingSource(agent.source, agent.provider);
-  const isEndpointOrPhone = isEndpointOrPhoneAgent(
-    agent.agentKind,
-    agent.source,
-    agent.provider,
-  );
+  const isPhone = agent.source === "phone";
   const project = agent.observeProject ?? null;
-  const noProject = !project;
+  const noProject = !project && !isPhone;
   const waitingForFirstTrace =
     Boolean(project) && !isHosted && project.hasTraces === false;
   const hostedObsOff =
     Boolean(project) && isHosted && !agent.observabilityEnabled;
   const tracesDone =
-    Boolean(project) &&
-    (isHosted
-      ? Boolean(agent.observabilityEnabled)
-      : project.hasTraces !== false);
+    isPhone ||
+    (Boolean(project) &&
+      (isHosted
+        ? Boolean(agent.observabilityEnabled)
+        : project.hasTraces !== false));
   const provider = agent.source ?? agent.provider;
   const envs = environments.data ?? [];
   const envDone = agent.environmentCount > 0;
@@ -441,7 +437,9 @@ export default function AgentNextSteps({ agent }) {
   useEffect(() => {
     if (!setupRequested) return;
     setHidden(false);
-    if (!project) {
+    if (isPhone) {
+      setPanelMode(null);
+    } else if (!project) {
       setPanelMode("link");
     } else if (!isHosted) {
       setPanelMode("setup");
@@ -449,7 +447,14 @@ export default function AgentNextSteps({ agent }) {
     const next = new URLSearchParams(searchParams);
     next.delete("setup");
     setSearchParams(next, { replace: true });
-  }, [setupRequested, project, isHosted, searchParams, setSearchParams]);
+  }, [
+    setupRequested,
+    project,
+    isHosted,
+    isPhone,
+    searchParams,
+    setSearchParams,
+  ]);
 
   const hideCard = () => {
     setHidden(true);
@@ -482,7 +487,7 @@ export default function AgentNextSteps({ agent }) {
   }
 
   const fail = (fallback) => (e) =>
-    enqueueSnackbar(errorMessage(e) || fallback, { variant: "error" });
+    enqueueSnackbar(errorMessage(e, fallback), { variant: "error" });
 
   const confirm = () => {
     const done = () => setConfirming(null);
@@ -537,15 +542,13 @@ export default function AgentNextSteps({ agent }) {
 
   const panelOpen = panelMode !== null;
 
-  let traces;
-  if (noProject) {
-    const phoneBody =
-      isEndpointOrPhone && agent.source === "phone"
-        ? "No tracing project yet. Link the project its call traces already land in, or create one."
-        : "No tracing project yet. Link the project its traces land in, or create one.";
+  let traces = null;
+  if (isPhone) {
+    traces = null;
+  } else if (noProject) {
     traces = {
       title: "Get its traces",
-      body: phoneBody,
+      body: "No tracing project yet. Link the project its traces land in, or create one.",
       unlocks:
         "Error Feed finds issues in real calls, and Epoch can repair them.",
       action: panelOpen
@@ -677,7 +680,7 @@ export default function AgentNextSteps({ agent }) {
 
   // One primary button for the whole card: the first undone step with an action.
   const primaryStep =
-    !tracesDone && traces.action ? "traces" : !envDone ? "environment" : null;
+    !tracesDone && traces?.action ? "traces" : !envDone ? "environment" : null;
 
   const environment = envDone
     ? {
@@ -731,7 +734,7 @@ export default function AgentNextSteps({ agent }) {
         <Typography sx={{ typography: "m3", fontWeight: 500 }}>
           Next steps
         </Typography>
-        {!(tracesDone && envDone) && (
+        {!isPhone && !(tracesDone && envDone) && (
           <Typography
             noWrap
             sx={{
@@ -744,7 +747,7 @@ export default function AgentNextSteps({ agent }) {
             Do either first; the other is here when you need it.
           </Typography>
         )}
-        {tracesDone && envDone && <Box sx={{ flex: 1 }} />}
+        {(isPhone || (tracesDone && envDone)) && <Box sx={{ flex: 1 }} />}
         {!noProject && (
           <Button
             size="small"
@@ -819,7 +822,7 @@ export default function AgentNextSteps({ agent }) {
       <Box
         sx={{
           display: "grid",
-          gridTemplateColumns: { xs: "1fr", md: "1fr 1fr" },
+          gridTemplateColumns: { xs: "1fr", md: isPhone ? "1fr" : "1fr 1fr" },
           "& > *": {
             borderColor: "divider",
             borderStyle: "solid",
@@ -831,13 +834,15 @@ export default function AgentNextSteps({ agent }) {
           },
         }}
       >
-        <PathCell
-          eyebrow="From real calls"
-          done={tracesDone}
-          primary={primaryStep === "traces"}
-          testId="next-step-traces"
-          {...traces}
-        />
+        {traces && (
+          <PathCell
+            eyebrow="From real calls"
+            done={tracesDone}
+            primary={primaryStep === "traces"}
+            testId="next-step-traces"
+            {...traces}
+          />
+        )}
         <PathCell
           eyebrow="In simulation"
           done={envDone}
@@ -846,7 +851,7 @@ export default function AgentNextSteps({ agent }) {
         />
       </Box>
 
-      {panelOpen && (
+      {panelOpen && !isPhone && (
         <LinkTracingProjectPanel
           agent={agent}
           mode={panelMode}

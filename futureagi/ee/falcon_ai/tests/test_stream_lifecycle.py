@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import uuid
 from contextlib import aclosing
 from types import SimpleNamespace
 
@@ -13,6 +14,7 @@ from ee.falcon_ai import views_quick_analysis
 from ee.falcon_ai.llm_client import FalconLLMClient
 from ee.licensing import activation_client, managed_ai
 from ee.usage.deployment import DeploymentMode
+from ee.usage.schemas.events import CheckResult
 
 CONTENT = {"choices": [{"delta": {"content": "Analysis"}, "finish_reason": None}]}
 STOP = {"choices": [{"delta": {}, "finish_reason": "stop"}]}
@@ -94,6 +96,25 @@ def managed_transport(monkeypatch, request):
     return body, clients
 
 
+@pytest.fixture
+def falcon_allowed(monkeypatch):
+    """The organization's plan includes Falcon AI and it has credit left.
+
+    test_quick_analysis_access covers the plan and credit checks; the view
+    tests here cover the managed transport behind them.
+    """
+    monkeypatch.setattr(
+        views_quick_analysis,
+        "check_ee_feature",
+        lambda *_, **__: None,
+    )
+    monkeypatch.setattr(
+        views_quick_analysis,
+        "check_usage",
+        lambda org_id, event_type: CheckResult(allowed=True),
+    )
+
+
 def assert_closed(body, clients):
     assert body.closed, "response must close before returning to the consumer"
     assert clients and all(client.is_closed for client in clients)
@@ -127,7 +148,7 @@ def test_quick_analysis_drains_metadata_before_loop_shutdown(
     ids=["rate-limited", "service-error"],
 )
 def test_quick_analysis_reports_managed_rate_limit_with_retry_after(
-    managed_transport, upstream, expected, retry_after
+    managed_transport, falcon_allowed, upstream, expected, retry_after
 ):
     body, _ = managed_transport
     body.status = upstream
@@ -136,6 +157,7 @@ def test_quick_analysis_reports_managed_rate_limit_with_retry_after(
         "/quick-analysis/", {"prompt": "Summarize this trace."}, format="json"
     )
     force_authenticate(request, user=SimpleNamespace(is_authenticated=True))
+    request.organization = SimpleNamespace(id=uuid.uuid4())
 
     response = views_quick_analysis.QuickAnalysisView.as_view()(request)
 
@@ -232,7 +254,7 @@ def test_quick_analysis_deadline_cancels_stalled_trailing_stream(
     ids=["terminator-only", "metadata-only", "whitespace-only"],
 )
 def test_quick_analysis_endpoint_fails_when_stream_has_no_text(
-    auth_client, managed_transport, events
+    auth_client, managed_transport, falcon_allowed, events
 ):
     body, clients = managed_transport
     body.events = events
@@ -249,7 +271,7 @@ def test_quick_analysis_endpoint_fails_when_stream_has_no_text(
 @pytest.mark.django_db
 @pytest.mark.parametrize("managed_transport", [True], ids=["cloud"], indirect=True)
 def test_quick_analysis_endpoint_returns_text_followed_by_metadata(
-    auth_client, managed_transport
+    auth_client, managed_transport, falcon_allowed
 ):
     body, clients = managed_transport
     body.events = [CONTENT, METADATA]
