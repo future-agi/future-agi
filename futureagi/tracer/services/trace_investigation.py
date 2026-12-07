@@ -521,7 +521,7 @@ def _trace_claim_read_state(now: datetime) -> TrajectoryReadState | None:
     resolved: every trace claim then waits for a later pass."""
     try:
         return trajectory_sql.trajectory_read_state()
-    except Exception:
+    except Exception:  # noqa: BLE001 - any failure holds every trace claim
         _log_trace_claim_hold(
             "", "trace_investigation_claims_held_read_state_unavailable", now
         )
@@ -566,7 +566,7 @@ def _trace_claims_held(
         held = trajectory_sql.scope_has_compacted_content(
             [project_id], state=state, probe=probe
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - any failure holds the project
         failures.append("scope_helper")
         held = True
     if held:
