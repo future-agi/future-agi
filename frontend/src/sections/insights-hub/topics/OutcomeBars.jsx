@@ -1,8 +1,13 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { Box } from "@mui/material";
+import { Box, ButtonBase, Stack, Tooltip, Typography } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
-import { Legend, StackedBar } from "src/sections/projects/Insights/parts";
+import CustomPopover, { usePopover } from "src/components/custom-popover";
+import {
+  Legend,
+  StackedBar,
+  Swatch,
+} from "src/sections/projects/Insights/parts";
 
 // A topic's sessions as one bar: its length is the sessions, its fill the
 // outcomes. A lens that records no outcomes draws a plain bar.
@@ -13,6 +18,15 @@ const OUTCOMES = [
   ["escalated", "Escalated", (s) => s.warning.solid],
   ["unresolved", "Unresolved", (s) => s.danger.solid],
 ];
+
+// One line per colour in "What the colours mean", in the bar's order.
+const MEANING = {
+  resolved: "Got what they came for",
+  partial: "Got part of it",
+  escalated: "Handed to a person",
+  unresolved: "Left without it, or gave up",
+  rest: "The report could not tell",
+};
 
 function segments(theme, topic) {
   const { status } = theme.palette;
@@ -32,9 +46,15 @@ function segments(theme, topic) {
   return parts.map((p) => ({ ...p, share: p.count / (topic.sessions || 1) }));
 }
 
-/** The outcomes of all topics, one swatch and share each. */
+const LEGEND_LABEL = "What the colours mean";
+
+/**
+ * The outcomes of all topics, one swatch and share each. Clicking it opens
+ * what each colour means. A lens with no outcomes shows no legend.
+ */
 export function OutcomeLegend({ topics }) {
   const theme = useTheme();
+  const popover = usePopover();
   const total = { sessions: 0, outcomes: {} };
   topics.forEach((topic) => {
     total.sessions += topic.sessions;
@@ -43,16 +63,94 @@ export function OutcomeLegend({ topics }) {
         (total.outcomes[id] ?? 0) + (topic.outcomes?.[id] ?? 0);
     });
   });
-  return <Legend dense segments={segments(theme, total).slice(0, 4)} />;
+  const parts = segments(theme, total);
+  const outcomes = parts.slice(0, 4);
+  if (!outcomes.some((p) => p.count > 0)) return null;
+  return (
+    <>
+      <Tooltip title={LEGEND_LABEL} arrow>
+        <ButtonBase
+          aria-label={LEGEND_LABEL}
+          aria-expanded={Boolean(popover.open)}
+          onClick={popover.onOpen}
+          sx={{
+            borderRadius: "4px",
+            px: 0.5,
+            py: 0.25,
+            "&.Mui-focusVisible": {
+              outline: (t) => `2px solid ${t.palette.border.focus}`,
+              outlineOffset: 2,
+            },
+          }}
+        >
+          <Legend dense segments={outcomes} />
+        </ButtonBase>
+      </Tooltip>
+      <CustomPopover
+        open={popover.open}
+        onClose={popover.onClose}
+        arrow="top-right"
+      >
+        <Stack spacing={1} sx={{ p: 1.5, width: 260 }}>
+          <Typography variant="m3">{LEGEND_LABEL}</Typography>
+          {parts.map((part) => (
+            <Stack
+              key={part.id}
+              direction="row"
+              spacing={1}
+              alignItems="center"
+            >
+              <Swatch color={part.color} />
+              <Typography variant="s1" sx={{ fontWeight: 500 }}>
+                {part.name}
+              </Typography>
+              <Typography variant="s1" color="text.secondary">
+                {MEANING[part.id]}
+              </Typography>
+            </Stack>
+          ))}
+        </Stack>
+      </CustomPopover>
+    </>
+  );
 }
 
 OutcomeLegend.propTypes = { topics: PropTypes.array.isRequired };
 
-export default function OutcomeBar({ topic, max }) {
+// A click that opens a new tab or window is left to the row's link.
+const isPlainClick = (event) =>
+  event &&
+  event.button === 0 &&
+  !event.metaKey &&
+  !event.ctrlKey &&
+  !event.shiftKey &&
+  !event.altKey;
+
+/**
+ * Hovering a segment reads "Topic · Outcome · N sessions (x%)"; clicking one
+ * calls `onOpen(topic)` in place of the surrounding row link.
+ */
+export default function OutcomeBar({ topic, max, onOpen }) {
   const theme = useTheme();
+  // A plain bar has one segment, so the topic name is its label.
+  const plain = !topic.outcomes;
+  const parts = segments(theme, topic).map((part) =>
+    plain && part.id === "rest" ? { ...part, name: topic.name } : part,
+  );
+  const handleSegmentClick = (_, event) => {
+    if (!isPlainClick(event)) return;
+    event.preventDefault();
+    onOpen(topic);
+  };
   return (
     <Box sx={{ width: `${(100 * topic.sessions) / max}%`, minWidth: 8 }}>
-      <StackedBar height={10} segments={segments(theme, topic)} />
+      <StackedBar
+        height={10}
+        segments={parts}
+        tooltipPrefix={plain ? undefined : topic.name}
+        unit="sessions"
+        onSegmentClick={onOpen ? handleSegmentClick : undefined}
+      />
     </Box>
   );
 }
@@ -60,4 +158,5 @@ export default function OutcomeBar({ topic, max }) {
 OutcomeBar.propTypes = {
   topic: PropTypes.object.isRequired,
   max: PropTypes.number.isRequired,
+  onOpen: PropTypes.func,
 };

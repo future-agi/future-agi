@@ -1,6 +1,6 @@
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useParams } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
@@ -18,7 +18,9 @@ vi.mock("../topicsApi", () => ({
   },
 }));
 
+import OutcomeBar from "../OutcomeBars";
 import TopicsOverview from "../TopicsOverview";
+import { trendValues } from "../TopicTrend";
 
 const run = runFixture.result;
 const config = configsFixture.result.configs.find(
@@ -26,6 +28,12 @@ const config = configsFixture.result.configs.find(
 );
 const theme = createTheme({ palette: palette("light"), typography });
 const HUB = "/dashboard/insights";
+const FIRST = /^Unverified Claims and Fabricated Facts/;
+
+function TopicProbe() {
+  const { lens, topicId } = useParams();
+  return <p>{`Topic ${lens}/${topicId}`}</p>;
+}
 
 const renderAt = (search = "") =>
   render(
@@ -36,10 +44,39 @@ const renderAt = (search = "") =>
             path={`${HUB}/:observeId/topics`}
             element={<TopicsOverview />}
           />
+          <Route
+            path={`${HUB}/:observeId/topics/:lens/:topicId`}
+            element={<TopicProbe />}
+          />
         </Routes>
       </MemoryRouter>
     </ThemeProvider>,
   );
+
+// The stacked bar in a topic's row; the trend line is hidden from it.
+const barOf = (name) =>
+  within(screen.getByRole("link", { name })).getByRole("img");
+
+// A run whose changes mark the first topic new since the last report.
+const freshRun = {
+  ...run,
+  result: {
+    ...run.result,
+    changes: {
+      ...run.result.changes,
+      categories: [{ category_id: "a55e9078defc", is_new: true }],
+    },
+  },
+};
+
+const billing = (stats) =>
+  topicsOverview("want", config, {
+    ...run,
+    result: {
+      totals: { count: 4 },
+      categories: [{ id: "x", name: "Billing", level: 1, stats }],
+    },
+  });
 
 // Every text node, space-joined, as innerText would read the page.
 const pageText = (root) => {
@@ -105,6 +142,183 @@ describe("TopicsOverview", () => {
     );
   });
 
+  it("shows each topic's share and its trend from the daily counts", () => {
+    const { container } = renderAt("?lens=short");
+    expect(screen.getByText("Share")).toBeInTheDocument();
+    expect(screen.getByText("Trend")).toBeInTheDocument();
+    const row = screen.getByRole("link", { name: FIRST });
+    expect(within(row).getByText("41%")).toBeInTheDocument();
+    expect(
+      container.querySelectorAll('[data-testid="topic-trend"]'),
+    ).toHaveLength(3);
+    // No topic in this run is new.
+    expect(screen.queryByText("New")).toBeNull();
+  });
+
+  it("draws no trend for a report without daily counts", () => {
+    state.query = query({
+      source: { config, run },
+      overview: billing({ count: 4, share: 1 }),
+    });
+    const { container } = renderAt("?lens=want");
+    expect(screen.getByText("100%")).toBeInTheDocument();
+    expect(screen.queryByText("Trend")).toBeNull();
+    expect(
+      container.querySelectorAll('[data-testid="topic-trend"]'),
+    ).toHaveLength(0);
+  });
+
+  it("fills days with no sessions and keeps the last 14 days", () => {
+    expect(
+      trendValues([
+        { date: "2026-10-09", value: 4 },
+        { date: "2026-10-12", value: 2 },
+      ]),
+    ).toEqual([4, 0, 0, 2]);
+    const days = Array.from({ length: 20 }, (_, i) => ({
+      date: `2026-10-${String(i + 1).padStart(2, "0")}`,
+      value: i + 1,
+    }));
+    expect(trendValues(days)).toEqual(
+      Array.from({ length: 14 }, (_, i) => i + 7),
+    );
+    expect(trendValues([{ date: "2026-10-09", value: 4 }])).toHaveLength(1);
+    expect(trendValues(undefined)).toEqual([]);
+    // A stray early day still gives 14 values, not every day since.
+    expect(
+      trendValues([
+        { date: "0001-01-01", value: 1 },
+        { date: "2026-10-15", value: 2 },
+      ]),
+    ).toEqual([...Array(13).fill(0), 2]);
+  });
+
+  it("draws every topic over the report's days, quiet days as 0", () => {
+    const { topics } = topicsOverview("want", config, {
+      ...run,
+      result: {
+        totals: {
+          count: 7,
+          daily: {
+            "2026-10-09": 3,
+            "2026-10-12": 1,
+            "2026-10-13": 2,
+            "2026-10-15": 1,
+          },
+        },
+        categories: [
+          {
+            id: "x",
+            name: "Billing",
+            level: 1,
+            stats: { count: 4, daily: { "2026-10-09": 3, "2026-10-12": 1 } },
+          },
+          {
+            id: "y",
+            name: "Login",
+            level: 1,
+            stats: { count: 2, daily: { "2026-10-13": 2 } },
+          },
+          {
+            id: "z",
+            name: "Refunds",
+            level: 1,
+            stats: { count: 1, daily: { "2026-10-15": 1 } },
+          },
+        ],
+      },
+    });
+    const [ended, oneDay, last] = topics.map((t) => trendValues(t.sparkline));
+    // Its last sessions came before the report's last day.
+    expect(ended).toEqual([3, 0, 0, 1, 0, 0, 0]);
+    // Seen on one day only, it still draws.
+    expect(oneDay).toEqual([0, 0, 0, 0, 2, 0, 0]);
+    expect(last).toEqual([0, 0, 0, 0, 0, 0, 1]);
+  });
+
+  it("marks a topic that is new since the last report", async () => {
+    state.query = query({
+      source: { config, run: freshRun },
+      overview: topicsOverview("short", config, freshRun),
+    });
+    renderAt("?lens=short");
+    expect(screen.getAllByText("New")).toHaveLength(1);
+    const row = screen.getByRole("link", { name: FIRST });
+    fireEvent.mouseOver(within(row).getByText("New"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "New since the last report",
+    );
+  });
+
+  it("names the topic, the outcome and the sessions on a segment", async () => {
+    renderAt("?lens=short");
+    fireEvent.mouseOver(barOf(FIRST).firstChild);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Unverified Claims and Fabricated Facts · Resolved · 16 sessions (53%)",
+    );
+  });
+
+  it("names the topic once on a bar with no outcomes", async () => {
+    state.query = query({
+      source: { config, run },
+      overview: billing({ count: 4 }),
+    });
+    renderAt("?lens=want");
+    fireEvent.mouseOver(barOf(/^Billing/).firstChild);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Billing · 4 sessions (100%)",
+    );
+  });
+
+  it("opens the topic page from a segment, in place of the row link", () => {
+    renderAt("?lens=short");
+    // false: the segment handled the click, so the row link did not too.
+    expect(fireEvent.click(barOf(FIRST).firstChild)).toBe(false);
+    expect(screen.getByText("Topic short/a55e9078defc")).toBeInTheDocument();
+  });
+
+  it("leaves a modified click on a segment to the row link", () => {
+    renderAt("?lens=short");
+    const segment = barOf(FIRST).firstChild;
+    expect(fireEvent.click(segment, { metaKey: true })).toBe(true);
+    expect(screen.queryByText(/^Topic short/)).toBeNull();
+  });
+
+  it("calls onOpen from a plain segment click, outside any link", () => {
+    const onOpen = vi.fn();
+    const [topic] = topicsOverview("short", config, run).topics;
+    render(
+      <ThemeProvider theme={theme}>
+        <OutcomeBar topic={topic} max={topic.sessions} onOpen={onOpen} />
+      </ThemeProvider>,
+    );
+    const segment = screen.getByRole("img").firstChild;
+    fireEvent.click(segment, { metaKey: true });
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(fireEvent.click(segment)).toBe(false);
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(onOpen).toHaveBeenCalledWith(topic);
+  });
+
+  it("explains each colour from the legend, keeping the sample label", async () => {
+    renderAt("?lens=short");
+    fireEvent.click(
+      screen.getByRole("button", { name: "What the colours mean" }),
+    );
+    expect(
+      await screen.findByText("Got what they came for"),
+    ).toBeInTheDocument();
+    [
+      "Got part of it",
+      "Handed to a person",
+      "Left without it, or gave up",
+      "The report could not tell",
+    ].forEach((line) => expect(screen.getByText(line)).toBeInTheDocument());
+    expect(
+      screen.getByText(/^From report · sample of 108 · as of /),
+    ).toBeInTheDocument();
+  });
+
   it("keeps to the text budget: labels and numbers, no sentences", () => {
     const { container } = renderAt("?lens=short");
     const words = pageText(container)
@@ -143,6 +357,9 @@ describe("TopicsOverview", () => {
     renderAt("?lens=want");
     expect(screen.getByText("Billing")).toBeInTheDocument();
     expect(screen.queryAllByText("Resolved")).toHaveLength(0);
+    expect(
+      screen.queryByRole("button", { name: "What the colours mean" }),
+    ).toBeNull();
   });
 
   it("opens the first lens with a finished report, and switches in the URL", () => {
@@ -222,5 +439,15 @@ describe("TopicsOverview", () => {
   ])("previews the %s state", (preview, check) => {
     renderAt(`?lens=short&state=${preview}`);
     check();
+  });
+
+  it.each([
+    ["the overview", "", /^From report · sample of 108 · as of /],
+    ["loading", "&state=loading", "From report · loading sample"],
+    ["an error", "&state=error", "From report · no sample yet"],
+    ["an empty lens", "&state=empty", "From report · no sample yet"],
+  ])("shows the sample label on %s", (_, search, label) => {
+    renderAt(`?lens=short${search}`);
+    expect(screen.getByText(label)).toBeVisible();
   });
 });

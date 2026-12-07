@@ -2,6 +2,7 @@ import React from "react";
 import PropTypes from "prop-types";
 import {
   Link as RouterLink,
+  useNavigate,
   useParams,
   useSearchParams,
 } from "react-router-dom";
@@ -23,8 +24,10 @@ import {
   formatCount,
   formatPercent,
 } from "src/sections/projects/Insights/insightsFormat";
+import { ToneChip } from "src/sections/projects/Insights/parts";
 import { HUB_TABS, hubPath } from "../insightsHubLinks";
 import OutcomeBar, { OutcomeLegend } from "./OutcomeBars";
+import TopicTrend, { hasTrend } from "./TopicTrend";
 import { useTopicSources, useTopicsOverview } from "./topicsApi";
 import { TOPIC_LENSES, sampleText, topicLens } from "./topicsFromInsights";
 
@@ -33,15 +36,52 @@ import { TOPIC_LENSES, sampleText, topicLens } from "./topicsFromInsights";
 // state. With no ?lens it opens the first lens that has a finished report.
 // ?state=loading|error|empty previews those states.
 
-const COLUMNS = "minmax(160px, 2fr) 72px minmax(120px, 3fr)";
-const row = (measured) => ({
+// Topic, sessions, bar and share; then the resolution rate when the lens
+// records outcomes, and the trend when the report has daily counts.
+const columns = ({ measured, trended }) =>
+  [
+    "minmax(160px, 2fr)",
+    "72px",
+    "minmax(120px, 3fr)",
+    "56px",
+    measured && "64px",
+    trended && "64px",
+  ]
+    .filter(Boolean)
+    .join(" ");
+const row = (layout) => ({
   display: "grid",
-  gridTemplateColumns: measured ? `${COLUMNS} 64px` : COLUMNS,
+  gridTemplateColumns: columns(layout),
   alignItems: "center",
   columnGap: 2,
   py: 1,
 });
 const NUMBER = { textAlign: "right", fontVariantNumeric: "tabular-nums" };
+
+/** A topic's name, with a New chip when it is new since the last report. */
+function TopicName({ topic }) {
+  return (
+    <Stack
+      direction="row"
+      spacing={1}
+      alignItems="center"
+      sx={{ minWidth: 0 }}
+    >
+      <Typography variant="m3" noWrap>
+        {topic.name}
+      </Typography>
+      {topic.chips?.includes("new") && (
+        <ToneChip
+          label="New"
+          title="New since the last report"
+          sx={{ flexShrink: 0 }}
+        />
+      )}
+    </Stack>
+  );
+}
+
+TopicName.propTypes = { topic: PropTypes.object.isRequired };
 
 const reportsPath = (projectId, query) =>
   `${hubPath(projectId, HUB_TABS.REPORTS)}?${new URLSearchParams(query)}`;
@@ -134,6 +174,7 @@ NoTopics.propTypes = {
 
 export default function TopicsOverview() {
   const { observeId } = useParams();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const preview = searchParams.get("state");
   const { sources } = useTopicSources(observeId);
@@ -147,6 +188,9 @@ export default function TopicsOverview() {
   const max = Math.max(1, ...topics.map((t) => t.sessions));
   // A lens with no outcomes has no resolution rate to show.
   const measured = topics.some((t) => t.measure.value != null);
+  const layout = { measured, trended: topics.some(hasTrend) };
+  const topicPath = (topic) =>
+    paths.dashboard.insightsHub.topic(observeId, lens.id, topic.id);
   const loading = preview === "loading" || (!preview && query.isLoading);
 
   let body;
@@ -172,21 +216,24 @@ export default function TopicsOverview() {
         actions={<OutcomeLegend topics={topics} />}
       >
         <Box
-          sx={{ ...row(measured), color: "text.secondary", typography: "s1" }}
+          sx={{ ...row(layout), color: "text.secondary", typography: "s1" }}
         >
           <span>Topic</span>
           <Box sx={NUMBER}>Sessions</Box>
           <span />
+          <Box sx={NUMBER}>Share</Box>
           {measured && <Box sx={NUMBER}>Resolved</Box>}
+          {layout.trended && <span>Trend</span>}
         </Box>
-        {/* A row opens its topic page, which sends topics_topic_opened. */}
+        {/* A row, or a segment of its bar, opens its topic page, which sends
+            topics_topic_opened. */}
         {topics.map((topic) => (
           <Box
             key={topic.id}
             component={RouterLink}
-            to={paths.dashboard.insightsHub.topic(observeId, lens.id, topic.id)}
+            to={topicPath(topic)}
             sx={{
-              ...row(measured),
+              ...row(layout),
               borderTop: "1px solid",
               borderColor: "divider",
               color: "text.primary",
@@ -194,18 +241,24 @@ export default function TopicsOverview() {
               "&:hover": { bgcolor: "action.hover" },
             }}
           >
-            <Typography variant="m3" noWrap>
-              {topic.name}
-            </Typography>
+            <TopicName topic={topic} />
             <Typography variant="m3" sx={NUMBER}>
               {formatCount(topic.sessions)}
             </Typography>
-            <OutcomeBar topic={topic} max={max} />
+            <OutcomeBar
+              topic={topic}
+              max={max}
+              onOpen={(t) => navigate(topicPath(t))}
+            />
+            <Typography variant="m3" sx={NUMBER}>
+              {formatPercent(topic.share)}
+            </Typography>
             {measured && (
               <Typography variant="m3" sx={NUMBER}>
                 {formatPercent(topic.measure.value)}
               </Typography>
             )}
+            {layout.trended && <TopicTrend sparkline={topic.sparkline} />}
           </Box>
         ))}
         {!topics.length && (
@@ -221,7 +274,16 @@ export default function TopicsOverview() {
   if (overview) {
     label = <SampleLabel projectId={observeId} sample={overview.sample} />;
   } else if (loading) {
-    label = <Skeleton variant="text" width={220} />;
+    // Still a sample while the report loads, never all sessions.
+    label = (
+      <Typography
+        variant="s1"
+        color="text.secondary"
+        sx={{ whiteSpace: "nowrap" }}
+      >
+        From report · loading sample
+      </Typography>
+    );
   } else {
     label = (
       <NoSampleLabel

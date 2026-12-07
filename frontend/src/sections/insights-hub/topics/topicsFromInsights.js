@@ -98,7 +98,24 @@ const newIds = (run) =>
       .map((c) => c.category_id),
   );
 
-function toTopic(category, isNew) {
+// Every day the report has counts for, oldest first, so all topics share one
+// time range and a quiet day reads as 0.
+const reportDays = (totals, categories) =>
+  [
+    ...new Set(
+      [totals, ...categories.map((c) => c.stats)].flatMap((stats) =>
+        Object.keys(stats?.daily ?? {}),
+      ),
+    ),
+  ].sort();
+
+// A topic with no daily counts keeps an empty series.
+const sparklineOf = (daily, days) =>
+  Object.keys(daily ?? {}).length
+    ? days.map((date) => ({ date, value: daily[date] ?? 0 }))
+    : [];
+
+function toTopic(category, isNew, days) {
   const stats = category.stats ?? {};
   const outcomes = outcomesOf(stats);
   return {
@@ -117,9 +134,7 @@ function toTopic(category, isNew) {
       delta: null,
       q: null,
     },
-    sparkline: Object.entries(stats.daily ?? {})
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([date, value]) => ({ date, value })),
+    sparkline: sparklineOf(stats.daily, days),
     chips: isNew ? ["new"] : [],
     has_children: Boolean(category.has_children),
   };
@@ -134,6 +149,8 @@ export function topicsOverview(lensId, config, run) {
   const totals = run.result?.totals ?? {};
   const sessions = totals.count ?? run.analysed_count ?? 0;
   const fresh = newIds(run);
+  const listed = tops.filter((c) => !isMutedCategory(c));
+  const days = reportDays(totals, listed);
   return {
     lens: lensId,
     taxonomy_version: null,
@@ -145,9 +162,8 @@ export function topicsOverview(lensId, config, run) {
       unit: "pct",
       higher_is_better: true,
     },
-    topics: tops
-      .filter((c) => !isMutedCategory(c))
-      .map((c) => toTopic(c, fresh.has(c.id)))
+    topics: listed
+      .map((c) => toTopic(c, fresh.has(c.id), days))
       .sort((a, b) => b.sessions - a.sessions),
     other: {
       sessions: tops
