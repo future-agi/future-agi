@@ -39,10 +39,35 @@ export const RUN_AGAIN_COPY = Object.freeze({
 });
 
 export const RETRY_INTERRUPTED_COPY = Object.freeze({
-  title: (count) =>
-    count != null ? `Retry ${count} interrupted?` : "Retry interrupted trials?",
+  title: (
+    count,
+    { interruptedCount = null, notStartedCount = null } = {},
+  ) => {
+    const hasValidBreakdown =
+      typeof interruptedCount === "number" &&
+      typeof notStartedCount === "number" &&
+      interruptedCount >= 0 &&
+      notStartedCount >= 0 &&
+      interruptedCount + notStartedCount > 0 &&
+      (count == null || interruptedCount + notStartedCount === count);
+    if (hasValidBreakdown) {
+      if (interruptedCount > 0 && notStartedCount > 0) {
+        const total = interruptedCount + notStartedCount;
+        return `Retry ${total} unfinished (${interruptedCount} interrupted, ${notStartedCount} not started)?`;
+      }
+      if (interruptedCount > 0) {
+        return `Retry ${interruptedCount} interrupted?`;
+      }
+      return `Retry ${notStartedCount} not started?`;
+    }
+    return count != null
+      ? `Retry ${count} unfinished?`
+      : "Retry unfinished trials?";
+  },
   leadWithFinished: (finishedCount) =>
-    `These restart from their seed. The ${finishedCount} that finished aren't charged again.`,
+    finishedCount === 1
+      ? "These restart from their seed. The 1 that finished isn't charged again."
+      : `These restart from their seed. The ${finishedCount} that finished aren't charged again.`,
   leadWithoutFinished: "These restart from their seed.",
   trialLabel: (scenarioName, trialIndex) =>
     `${scenarioName} · Trial ${trialIndex}`,

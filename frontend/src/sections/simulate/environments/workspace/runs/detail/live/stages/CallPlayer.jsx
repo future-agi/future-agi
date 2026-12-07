@@ -10,6 +10,7 @@ import {
 import { QueryClientContext } from "@tanstack/react-query";
 import { alpha, useTheme } from "@mui/material/styles";
 import {
+  Alert,
   Box,
   Button,
   Collapse,
@@ -165,7 +166,7 @@ function InlineToolCallRow({ toolCall }) {
     ? "status.danger.fg"
     : isPending
       ? "status.info.fg"
-      : "primary.main";
+      : "status.discovery.fg";
 
   return (
     <Box
@@ -320,7 +321,6 @@ InlineToolCallRow.propTypes = {
 };
 
 function TranscriptBubble({ turn, speakerName, highlighted, bubbleRef }) {
-  const theme = useTheme();
   const isAgent = turn.role === LIVE_TURN_ROLE.AGENT;
   const isWorker = turn.role === LIVE_TURN_ROLE.WORKER;
   const isSystem = turn.role === LIVE_TURN_ROLE.SYSTEM;
@@ -352,7 +352,7 @@ function TranscriptBubble({ turn, speakerName, highlighted, bubbleRef }) {
                 ? "status.danger.border"
                 : "border.selected"
               : alignRight
-                ? alpha(theme.palette.primary.main, 0.3)
+                ? "status.discovery.border"
                 : "divider",
           bgcolor: isSystem
             ? "background.neutral"
@@ -372,7 +372,7 @@ function TranscriptBubble({ turn, speakerName, highlighted, bubbleRef }) {
             sx={{
               typography: "s3",
               fontWeight: 600,
-              color: alignRight ? "primary.main" : "text.secondary",
+              color: alignRight ? "status.discovery.fg" : "text.secondary",
             }}
           >
             {speakerName}
@@ -422,7 +422,7 @@ function TranscriptBubble({ turn, speakerName, highlighted, bubbleRef }) {
             direction="row"
             alignItems="center"
             spacing={0.5}
-            sx={{ mb: 0.5, color: "primary.main" }}
+            sx={{ mb: 0.5, color: "status.discovery.fg" }}
           >
             <Iconify icon="solar:transfer-horizontal-linear" width={13} />
             <Typography
@@ -525,6 +525,9 @@ export default function CallPlayer({
   serverNow = null,
   fallbackNote = null,
   isLoading = false,
+  isFetching = false,
+  isEvidenceError = false,
+  onRetryEvidence = null,
   embedded = false,
   after = null,
   participants = null,
@@ -739,7 +742,10 @@ export default function CallPlayer({
     isListenCapabilityExpiredAt(rawListenExpiresAt, estimatedServerNowMs);
 
   const canKeepListenSession = Boolean(
-    isCallLive && !isRunTerminal && listenConfig?.available,
+    isCallLive &&
+      !isRunTerminal &&
+      run?.listen_live?.supported !== false &&
+      listenConfig?.available,
   );
   const canStartListenLive = Boolean(
     canKeepListenSession && !isListenExpired && activeListenMode !== null,
@@ -1040,26 +1046,35 @@ export default function CallPlayer({
     run?.agent?.provider || run?.agent?.connector || null,
   );
 
+  const agentColor =
+    theme.palette.status?.discovery?.solid ?? theme.palette.primary.main;
+  const infoColor = theme.palette.status?.info?.fg ?? theme.palette.info.main;
+  const dangerColor =
+    theme.palette.status?.danger?.fg ?? theme.palette.error.main;
+  const warnColor =
+    theme.palette.status?.warning?.solid ?? theme.palette.warning.main;
+  const laneBackdropAlpha = theme.palette.mode === "dark" ? 0.12 : 0.05;
+
   const laneColors = useMemo(
     () => ({
-      [LIVE_TURN_ROLE.AGENT]: theme.palette.primary.main,
+      [LIVE_TURN_ROLE.AGENT]: agentColor,
       [LIVE_TURN_ROLE.CALLER]: alpha(theme.palette.text.secondary, 0.75),
-      [LIVE_TURN_ROLE.WORKER]: alpha(theme.palette.primary.main, 0.55),
-      [LIVE_TURN_ROLE.SYSTEM]: alpha(theme.palette.info.main, 0.75),
+      [LIVE_TURN_ROLE.WORKER]: alpha(agentColor, 0.65),
+      [LIVE_TURN_ROLE.SYSTEM]: alpha(infoColor, 0.85),
     }),
-    [theme],
+    [agentColor, infoColor, theme.palette.text.secondary],
   );
 
   const markerColors = useMemo(
     () => ({
-      [CALL_MARKER_KIND.FLAG]: theme.palette.error.main,
-      [CALL_MARKER_KIND.CUTIN]: theme.palette.warning.main,
-      [CALL_MARKER_KIND.PAUSE]: theme.palette.warning.main,
-      [CALL_MARKER_KIND.TOOL]: theme.palette.primary.main,
-      [CALL_MARKER_KIND.HANDOFF]: theme.palette.primary.main,
+      [CALL_MARKER_KIND.FLAG]: dangerColor,
+      [CALL_MARKER_KIND.CUTIN]: warnColor,
+      [CALL_MARKER_KIND.PAUSE]: warnColor,
+      [CALL_MARKER_KIND.TOOL]: agentColor,
+      [CALL_MARKER_KIND.HANDOFF]: agentColor,
       [CALL_MARKER_KIND.RETURN]: theme.palette.text.secondary,
     }),
-    [theme],
+    [agentColor, dangerColor, theme.palette.text.secondary, warnColor],
   );
 
   const callerLaneLabel =
@@ -1075,12 +1090,12 @@ export default function CallPlayer({
       return [
         {
           url: recording.customer_url,
-          color: theme.palette.info.main,
+          color: infoColor,
           name: callerLaneLabel,
         },
         {
           url: recording.assistant_url,
-          color: theme.palette.primary.main,
+          color: agentColor,
           name: agentLaneLabel,
         },
       ].filter((track) => Boolean(track.url));
@@ -1093,13 +1108,13 @@ export default function CallPlayer({
       return [
         {
           url: stereoCustomerUrl,
-          color: theme.palette.info.main,
+          color: infoColor,
           name: callerLaneLabel,
           peaks: customerPeaks,
         },
         {
           url: stereoAssistantUrl,
-          color: theme.palette.primary.main,
+          color: agentColor,
           name: agentLaneLabel,
           peaks: assistantPeaks,
         },
@@ -1110,7 +1125,7 @@ export default function CallPlayer({
       return [
         {
           url: fallbackUrl,
-          color: theme.palette.primary.main,
+          color: agentColor,
           name: CALL_PLAYER_COPY.recordingTrackCombined,
         },
       ];
@@ -1126,8 +1141,8 @@ export default function CallPlayer({
     stereoAssistantUrl,
     customerPeaks,
     assistantPeaks,
-    theme.palette.info.main,
-    theme.palette.primary.main,
+    infoColor,
+    agentColor,
     callerLaneLabel,
     agentLaneLabel,
   ]);
@@ -1608,7 +1623,7 @@ export default function CallPlayer({
                     width={CALL_TIMELINE_LAYOUT.VIEWBOX_WIDTH}
                     height={lane.height}
                     rx="4"
-                    fill={alpha(theme.palette.text.secondary, 0.05)}
+                    fill={alpha(theme.palette.text.secondary, laneBackdropAlpha)}
                   />
                   {lane.worker.start != null && lane.worker.end != null && (
                     <rect
@@ -1621,9 +1636,7 @@ export default function CallPlayer({
                       height={CALL_TIMELINE_LAYOUT.WORKER_BAR_HEIGHT}
                       rx="4"
                       fill={alpha(
-                        lane.worker.hasError
-                          ? theme.palette.error.main
-                          : theme.palette.primary.main,
+                        lane.worker.hasError ? dangerColor : agentColor,
                         lane.worker.hasError ? 0.24 : 0.3,
                       )}
                     />
@@ -1634,11 +1647,7 @@ export default function CallPlayer({
                       cx={toX(tick.at)}
                       cy={lane.cy}
                       r="3.5"
-                      fill={
-                        tick.isError
-                          ? theme.palette.error.main
-                          : theme.palette.primary.main
-                      }
+                      fill={tick.isError ? dangerColor : agentColor}
                     >
                       <title>{tick.label}</title>
                     </circle>
@@ -1666,11 +1675,11 @@ export default function CallPlayer({
                     rx="4"
                     fill={alpha(
                       lane.role === LIVE_TURN_ROLE.AGENT
-                        ? theme.palette.primary.main
+                        ? agentColor
                         : lane.role === LIVE_TURN_ROLE.SYSTEM
-                          ? theme.palette.info.main
+                          ? infoColor
                           : theme.palette.text.secondary,
-                      0.05,
+                      laneBackdropAlpha,
                     )}
                   />
                   {timeline.turns
@@ -1720,7 +1729,7 @@ export default function CallPlayer({
                             rx="1"
                             fill={
                               turn.hasError
-                                ? theme.palette.error.main
+                                ? dangerColor
                                 : laneColors[lane.role]
                             }
                             opacity={turn.hasError ? 0.95 : 0.85}
@@ -1947,9 +1956,15 @@ export default function CallPlayer({
             sx={{ typography: "s1", flex: 1, minWidth: 0 }}
             noWrap={!showTranscript}
           >
-            {isLoading && timeline.turns.length === 0 ? (
+            {(isLoading || isFetching) &&
+            !evidence &&
+            timeline.turns.length === 0 ? (
               <Box component="span" sx={{ color: "text.tertiary" }}>
                 {CALL_PLAYER_COPY.loadingEvidence}
+              </Box>
+            ) : isEvidenceError && timeline.turns.length === 0 ? (
+              <Box component="span" sx={{ color: "status.danger.fg" }}>
+                {CALL_PLAYER_COPY.evidenceErrorTitle}
               </Box>
             ) : activeTurn ? (
               <>
@@ -1960,7 +1975,7 @@ export default function CallPlayer({
                     color:
                       activeTurn.role === LIVE_TURN_ROLE.AGENT ||
                       activeTurn.role === LIVE_TURN_ROLE.WORKER
-                        ? "primary.main"
+                        ? "status.discovery.fg"
                         : "text.secondary",
                     mr: 1,
                   }}
@@ -2004,7 +2019,36 @@ export default function CallPlayer({
           onScroll={handleBodyScroll}
           sx={{ flex: 1, overflow: "auto" }}
         >
-          {showTranscript ? (
+          {isEvidenceError && !isLoading && timeline.turns.length === 0 ? (
+            <Box data-testid="call-evidence-error" sx={{ p: 2.5 }}>
+              <Alert severity="error">
+                <Stack spacing={1} alignItems="flex-start">
+                  <Box>
+                    <Typography sx={{ typography: "s2", fontWeight: 600 }}>
+                      {CALL_PLAYER_COPY.evidenceErrorTitle}
+                    </Typography>
+                    <Typography sx={{ typography: "s3", mt: 0.25 }}>
+                      {CALL_PLAYER_COPY.evidenceErrorBody}
+                    </Typography>
+                  </Box>
+                  {onRetryEvidence && (
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      color="inherit"
+                      disabled={isFetching}
+                      onClick={onRetryEvidence}
+                      data-testid="call-evidence-retry"
+                    >
+                      {isFetching
+                        ? CALL_PLAYER_COPY.retryingLabel
+                        : CALL_PLAYER_COPY.retryLabel}
+                    </Button>
+                  )}
+                </Stack>
+              </Alert>
+            </Box>
+          ) : showTranscript ? (
             <Box data-testid="call-transcript-panel" sx={{ p: 2.5 }}>
               {timeline.turns.length === 0 ? (
                 <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
@@ -2168,6 +2212,9 @@ CallPlayer.propTypes = {
   isFallback: PropTypes.bool,
   fallbackNote: PropTypes.string,
   isLoading: PropTypes.bool,
+  isFetching: PropTypes.bool,
+  isEvidenceError: PropTypes.bool,
+  onRetryEvidence: PropTypes.func,
   embedded: PropTypes.bool,
   after: PropTypes.node,
   participants: PropTypes.arrayOf(PropTypes.object),

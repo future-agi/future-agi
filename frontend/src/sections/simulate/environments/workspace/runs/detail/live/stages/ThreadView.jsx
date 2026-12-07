@@ -62,7 +62,7 @@ function PersonaLead({ label }) {
             placeItems: "center",
             flexShrink: 0,
             bgcolor: "status.discovery.bg",
-            color: "primary.main",
+            color: "status.discovery.fg",
             typography: "s3",
             fontWeight: 600,
           }}
@@ -89,6 +89,7 @@ function ThreadHeader({
   onNextFlag,
   statusBadgeMeta,
   isLoading = false,
+  isError = false,
 }) {
   return (
     <Stack
@@ -107,18 +108,20 @@ function ThreadHeader({
       <Box sx={{ minWidth: 0 }}>
         <PersonaLead label={leadLabel} />
       </Box>
-      <Typography
-        sx={{
-          typography: "s3",
-          color: "text.tertiary",
-          fontVariantNumeric: "tabular-nums",
-          flexShrink: 0,
-        }}
-      >
-        {isLoading
-          ? THREAD_VIEW_COPY.loadingLabel
-          : THREAD_VIEW_COPY.turnCount(turnCount, toolCount)}
-      </Typography>
+      {!isError && (
+        <Typography
+          sx={{
+            typography: "s3",
+            color: "text.tertiary",
+            fontVariantNumeric: "tabular-nums",
+            flexShrink: 0,
+          }}
+        >
+          {isLoading
+            ? THREAD_VIEW_COPY.loadingLabel
+            : THREAD_VIEW_COPY.turnCount(turnCount, toolCount)}
+        </Typography>
+      )}
       {flagCount > 0 && (
         <StatusBadge
           role="danger"
@@ -165,6 +168,45 @@ ThreadHeader.propTypes = {
     label: PropTypes.string.isRequired,
   }),
   isLoading: PropTypes.bool,
+  isError: PropTypes.bool,
+};
+
+function ThreadEvidenceErrorState({ isFetching = false, onRetry = null }) {
+  return (
+    <Box data-testid="thread-evidence-error" sx={{ p: 2.5 }}>
+      <Alert severity="error">
+        <Stack spacing={1} alignItems="flex-start">
+          <Box>
+            <Typography sx={{ typography: "s2", fontWeight: 600 }}>
+              {THREAD_VIEW_COPY.evidenceErrorTitle}
+            </Typography>
+            <Typography sx={{ typography: "s3", mt: 0.25 }}>
+              {THREAD_VIEW_COPY.evidenceErrorBody}
+            </Typography>
+          </Box>
+          {onRetry && (
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              disabled={isFetching}
+              onClick={onRetry}
+              data-testid="thread-evidence-retry"
+            >
+              {isFetching
+                ? THREAD_VIEW_COPY.retryingLabel
+                : THREAD_VIEW_COPY.retryLabel}
+            </Button>
+          )}
+        </Stack>
+      </Alert>
+    </Box>
+  );
+}
+
+ThreadEvidenceErrorState.propTypes = {
+  isFetching: PropTypes.bool,
+  onRetry: PropTypes.func,
 };
 
 function ThreadLoadingState() {
@@ -254,6 +296,8 @@ export function ThreadView({
   isLive = undefined,
   isLoading = false,
   isFetching = false,
+  isEvidenceError = false,
+  onRetryEvidence = null,
   isFallback = false,
   fallbackNote = null,
   participants = null,
@@ -298,7 +342,12 @@ export function ThreadView({
     [evidence?.turns],
   );
   const isEvidencePending = Boolean(
-    (isLoading || isFetching) && !evidence && orderedTurns.length === 0,
+    !evidence &&
+      orderedTurns.length === 0 &&
+      (isLoading || (trial && !isEvidenceError)),
+  );
+  const showEvidenceError = Boolean(
+    isEvidenceError && !isEvidencePending && orderedTurns.length === 0,
   );
   const visibleTurns = useMemo(() => {
     if (!activeParticipantId || !participantsModel.shouldShow) {
@@ -513,6 +562,7 @@ export function ThreadView({
         onNextFlag={handleNextFlag}
         statusBadgeMeta={statusBadgeMeta}
         isLoading={isEvidencePending}
+        isError={showEvidenceError}
       />
 
       {shouldRenderLocalStrip && (
@@ -582,6 +632,11 @@ export function ThreadView({
       >
         {isEvidencePending ? (
           <ThreadLoadingState />
+        ) : showEvidenceError ? (
+          <ThreadEvidenceErrorState
+            isFetching={isFetching}
+            onRetry={onRetryEvidence}
+          />
         ) : (
           <ChatTranscriptPane
             turns={transcriptTurns}
@@ -667,6 +722,8 @@ ThreadView.propTypes = {
   isLive: PropTypes.bool,
   isLoading: PropTypes.bool,
   isFetching: PropTypes.bool,
+  isEvidenceError: PropTypes.bool,
+  onRetryEvidence: PropTypes.func,
   isFallback: PropTypes.bool,
   fallbackNote: PropTypes.string,
   participants: PropTypes.arrayOf(PropTypes.object),

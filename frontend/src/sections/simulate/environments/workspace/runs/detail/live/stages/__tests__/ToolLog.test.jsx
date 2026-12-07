@@ -785,4 +785,29 @@ describe("ToolLog component", () => {
     rerender(<ToolLog trial={MCP_TRIAL} evidence={makeEvidence(3)} isLive />);
     expect(scrollToSpy).toHaveBeenCalledTimes(1);
   });
+
+  it("renders an error alert with retry button instead of empty copy when evidence fails with nothing cached", () => {
+    const onRetryEvidence = vi.fn();
+
+    render(
+      <ToolLog
+        trial={MCP_TRIAL}
+        evidence={null}
+        isLive={false}
+        isLoading={false}
+        isFetching={false}
+        isEvidenceError
+        onRetryEvidence={onRetryEvidence}
+      />,
+    );
+
+    expect(screen.getByTestId("tool-log-evidence-error")).toBeInTheDocument();
+    expect(
+      screen.getByText("Couldn't load tool calls"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("No tool calls recorded.")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(onRetryEvidence).toHaveBeenCalledTimes(1);
+  });
 });

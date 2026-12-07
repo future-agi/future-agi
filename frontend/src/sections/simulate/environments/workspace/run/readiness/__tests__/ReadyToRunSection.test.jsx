@@ -733,4 +733,37 @@ describe("ReadyToRunSection", () => {
     );
     expect(screen.getByText(/One-turn messages: Untested/)).toBeInTheDocument();
   });
+
+  it("never renders Ready to run while validating when selection.running is 0 or blockers exist", () => {
+    report = {
+      computed_at: "2026-12-05T00:00:00Z",
+      validation: { state: "validating" },
+      areas: [],
+      rows: [],
+      grading: { total: 4, gradable: 4, not_gradable: 0 },
+    };
+
+    const { rerender } = render(
+      <Section
+        selection={{
+          running: 0,
+          requested: 4,
+          held_back: { count: 4 },
+        }}
+      />,
+    );
+
+    const readyCard = screen.getByTestId("ready-to-run");
+    expect(readyCard).toHaveTextContent("Can't start");
+    expect(readyCard).toHaveTextContent("Checking these versions together…");
+    expect(readyCard).not.toHaveTextContent("Ready to run");
+
+    report = {
+      ...blockedReport("pair"),
+      validation: { state: "validating" },
+    };
+    rerender(<Section selection={{ running: 2, requested: 4 }} />);
+    expect(readyCard).toHaveTextContent("Can't start");
+    expect(readyCard).not.toHaveTextContent("Ready to run");
+  });
 });

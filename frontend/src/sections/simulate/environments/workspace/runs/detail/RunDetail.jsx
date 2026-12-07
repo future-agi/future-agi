@@ -629,6 +629,16 @@ export default function RunDetail({
               scenarioIds={identity?.scenarioIds}
               statsFailed={stats?.failed}
               resume={resumeState}
+              interruptedCount={
+                liveRunMatchesCurrent
+                  ? liveRun.run.counts?.interrupted ?? null
+                  : null
+              }
+              notStartedCount={
+                liveRunMatchesCurrent
+                  ? liveRun.run.counts?.not_started ?? null
+                  : null
+              }
               onReevaluate={
                 backed
                   ? () => {

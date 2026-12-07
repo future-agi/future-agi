@@ -32,6 +32,8 @@ import {
  * @property {boolean} [isLive]
  * @property {boolean} [isLoading]
  * @property {boolean} [isFetching]
+ * @property {boolean} [isEvidenceError]
+ * @property {(() => void) | null} [onRetryEvidence]
  * @property {string | null} [serverNow]
  * @property {boolean} [isFallback]
  * @property {string | null} [fallbackNote]

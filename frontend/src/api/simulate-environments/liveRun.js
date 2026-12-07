@@ -6,6 +6,7 @@ import axios from "src/utils/axios";
 import logger from "src/utils/logger";
 import {
   FINAL_LIVE_TRIAL_STATES,
+  LIVE_AGENT_STAGE_TYPE,
   LIVE_EVAL_STATUS,
   LIVE_EVENTS_DEFAULT_LIMIT,
   LIVE_EVENTS_MAX_PAGES,
@@ -15,10 +16,12 @@ import {
   LIVE_TRIAL_STATE,
   LIVE_TRIAL_VERDICT,
   LIVE_VIEW_EVENT_TYPE,
+  VOICE_NON_AGENT_TURN_ROLES,
   isTerminalLiveRunStatus,
 } from "./liveRun.constants";
 
 export {
+  LIVE_AGENT_STAGE_TYPE,
   LIVE_EVAL_STATUS,
   LIVE_EVENTS_DEFAULT_LIMIT,
   LIVE_EVENTS_MAX_PAGES,
@@ -28,9 +31,11 @@ export {
   LIVE_SOCKET_STATUS,
   LIVE_TRIAL_STATE,
   LIVE_TRIAL_VERDICT,
+  LIVE_TURN_ROLE,
   LIVE_VIEW_EVENT_TYPE,
   LIVE_WS_FRAME_TYPE,
   TERMINAL_LIVE_RUN_STATUSES,
+  VOICE_NON_AGENT_TURN_ROLES,
   isTerminalLiveRunStatus,
 } from "./liveRun.constants";
 
@@ -40,6 +45,8 @@ const EMPTY_LIST = Object.freeze([]);
 const MAX_BUFFERED_WS_EVENTS = 500;
 
 const trialRetryEpochByClient = new WeakMap();
+const trialEvidenceEpochByClient = new WeakMap();
+const trialSeenTurnIndicesByTrial = new WeakMap();
 
 function trialRetryEpochKey(executionId, callExecutionId) {
   return `${executionId}:${callExecutionId}`;
@@ -63,6 +70,80 @@ function bumpTrialRetryEpoch(queryClient, executionId, callExecutionId) {
   const nextEpoch = (epochs.get(key) ?? 0) + 1;
   epochs.set(key, nextEpoch);
   return nextEpoch;
+}
+
+function getTrialEvidenceEpoch(queryClient, executionId, callExecutionId) {
+  return (
+    trialEvidenceEpochByClient
+      .get(queryClient)
+      ?.get(trialRetryEpochKey(executionId, callExecutionId)) ?? 0
+  );
+}
+
+function setTrialEvidenceEpoch(
+  queryClient,
+  executionId,
+  callExecutionId,
+  epoch,
+) {
+  let epochs = trialEvidenceEpochByClient.get(queryClient);
+  if (!epochs) {
+    epochs = new Map();
+    trialEvidenceEpochByClient.set(queryClient, epochs);
+  }
+  epochs.set(trialRetryEpochKey(executionId, callExecutionId), epoch);
+}
+
+function isVoiceCallRun(run) {
+  return run?.agent?.type_stage === LIVE_AGENT_STAGE_TYPE.CALL;
+}
+
+function shouldCountTurnForRun(run, role) {
+  if (!isVoiceCallRun(run)) return true;
+  const normalizedRole =
+    typeof role === "string" ? role.trim().toLowerCase() : "";
+  return !VOICE_NON_AGENT_TURN_ROLES.has(normalizedRole);
+}
+
+export function countTrialTurnsForRun(run, turns) {
+  if (!Array.isArray(turns) || turns.length === 0) return 0;
+  const distinctIndices = new Set();
+  let fallbackCount = 0;
+  for (const turn of turns) {
+    if (!turn || !shouldCountTurnForRun(run, turn.role)) continue;
+    if (
+      typeof turn.turn === "number" &&
+      Number.isInteger(turn.turn) &&
+      turn.turn >= 0
+    ) {
+      distinctIndices.add(turn.turn);
+    } else {
+      fallbackCount += 1;
+    }
+  }
+  return distinctIndices.size + fallbackCount;
+}
+
+function getTrialSeenTurnIndices(trial, externalSeenTurns = null) {
+  const existing = trialSeenTurnIndicesByTrial.get(trial);
+  if (existing) return existing;
+  const initialCount =
+    typeof trial?.turn_count === "number" &&
+    Number.isFinite(trial.turn_count) &&
+    trial.turn_count > 0
+      ? Math.floor(trial.turn_count)
+      : 0;
+  if (
+    externalSeenTurns instanceof Set &&
+    externalSeenTurns.size === initialCount
+  ) {
+    return externalSeenTurns;
+  }
+  const seeded = new Set();
+  for (let index = 0; index < initialCount; index += 1) {
+    seeded.add(index);
+  }
+  return seeded;
 }
 
 export const liveRunSnapshotPath = (executionId) =>
@@ -337,6 +418,7 @@ function shouldReplaceCachedTrialTurns({
   freshEvidence,
   currentEvidence,
   snapshotTrial,
+  snapshotRun,
   pollFallback,
 }) {
   if (pollFallback) return true;
@@ -364,7 +446,8 @@ function shouldReplaceCachedTrialTurns({
   if (
     typeof snapshotTrial?.turn_count === "number" &&
     Array.isArray(currentEvidence?.turns) &&
-    snapshotTrial.turn_count < currentEvidence.turns.length
+    snapshotTrial.turn_count <
+      countTrialTurnsForRun(snapshotRun, currentEvidence.turns)
   ) {
     return true;
   }
@@ -407,7 +490,7 @@ function isSameListenLive(left, right) {
 export function applyLiveEventsToSnapshot(
   snapshot,
   events,
-  { lastAppliedSeq = null, cursor = null } = {},
+  { lastAppliedSeq = null, cursor = null, seenTurnsByScenario = null } = {},
 ) {
   if (!snapshot) return snapshot;
 
@@ -424,7 +507,6 @@ export function applyLiveEventsToSnapshot(
     return cursorChanged ? { ...snapshot, cursor: nextCursor } : snapshot;
   }
 
-  let nextServerNow = snapshot.server_now;
   let nextRun = snapshot.run;
   let runChanged = false;
   const nextTrials = snapshot.trials.map((trial) => trial);
@@ -434,7 +516,6 @@ export function applyLiveEventsToSnapshot(
   });
 
   let trialsChanged = false;
-  const seenTurnsByScenario = new Map();
 
   const patchRun = (patch) => {
     if (!runChanged) {
@@ -450,8 +531,17 @@ export function applyLiveEventsToSnapshot(
     if (trialIndex === undefined) return;
     const currentTrial = nextTrials[trialIndex];
     if (isTrialFinalized(currentTrial)) return;
-    const updatedTrial = updater(currentTrial);
+    let nextSeenTurns = null;
+    const setNextSeenTurns = (seenTurns) => {
+      nextSeenTurns = seenTurns;
+    };
+    const updatedTrial = updater(currentTrial, setNextSeenTurns);
     if (updatedTrial !== currentTrial) {
+      const trackedSeenTurns =
+        nextSeenTurns ?? trialSeenTurnIndicesByTrial.get(currentTrial);
+      if (trackedSeenTurns) {
+        trialSeenTurnIndicesByTrial.set(updatedTrial, trackedSeenTurns);
+      }
       nextTrials[trialIndex] = updatedTrial;
       trialsChanged = true;
     }
@@ -472,7 +562,6 @@ export function applyLiveEventsToSnapshot(
       if (updatedLastEventAt !== nextRun.last_event_at) {
         patchRun({ last_event_at: updatedLastEventAt });
       }
-      nextServerNow = maxIsoTimestamp(nextServerNow, event.at);
     }
 
     const payload =
@@ -520,11 +609,9 @@ export function applyLiveEventsToSnapshot(
 
       case LIVE_VIEW_EVENT_TYPE.SCENARIO_RETRIED: {
         promoteQueuedRunToRunning();
-        if (scenarioKey) {
-          seenTurnsByScenario.delete(scenarioKey);
-        }
-        updateTrial(scenarioKey, (trial) => {
+        updateTrial(scenarioKey, (trial, setNextSeenTurns) => {
           const nextStartedAt = trial.started_at ?? event.at ?? null;
+          setNextSeenTurns(new Set());
           if (
             trial.state === LIVE_TRIAL_STATE.RUNNING &&
             trial.started_at === nextStartedAt &&
@@ -562,16 +649,9 @@ export function applyLiveEventsToSnapshot(
           typeof turnIndex === "number" &&
           Number.isInteger(turnIndex) &&
           turnIndex >= 0;
-        if (scenarioKey && hasValidTurn) {
-          let scenarioSeenTurns = seenTurnsByScenario.get(scenarioKey);
-          if (!scenarioSeenTurns) {
-            scenarioSeenTurns = new Set();
-            seenTurnsByScenario.set(scenarioKey, scenarioSeenTurns);
-          }
-          if (scenarioSeenTurns.has(turnIndex)) break;
-          scenarioSeenTurns.add(turnIndex);
-        }
-        updateTrial(scenarioKey, (trial) => {
+        const countsTowardTurnCount =
+          hasValidTurn && shouldCountTurnForRun(nextRun, payload?.role);
+        updateTrial(scenarioKey, (trial, setNextSeenTurns) => {
           const nextState =
             trial.state === LIVE_TRIAL_STATE.QUEUED
               ? LIVE_TRIAL_STATE.RUNNING
@@ -580,9 +660,19 @@ export function applyLiveEventsToSnapshot(
             nextState === LIVE_TRIAL_STATE.RUNNING
               ? trial.started_at ?? event.at ?? null
               : trial.started_at;
-          const nextTurnCount = hasValidTurn
-            ? Math.max(trial.turn_count, turnIndex + 1)
-            : trial.turn_count;
+          let nextTurnCount = trial.turn_count;
+          if (countsTowardTurnCount) {
+            const currentSeenTurns = getTrialSeenTurnIndices(
+              trial,
+              seenTurnsByScenario?.get(scenarioKey) ?? null,
+            );
+            if (!currentSeenTurns.has(turnIndex)) {
+              const nextSeenTurns = new Set(currentSeenTurns);
+              nextSeenTurns.add(turnIndex);
+              setNextSeenTurns(nextSeenTurns);
+              nextTurnCount = nextSeenTurns.size;
+            }
+          }
           if (
             nextState === trial.state &&
             nextStartedAt === trial.started_at &&
@@ -621,7 +711,7 @@ export function applyLiveEventsToSnapshot(
             provider: payload.provider,
             status_code: payload.status_code,
             retry_after_s: payload.retry_after_s,
-            since: event.at ?? nextRun.last_event_at ?? nextServerNow,
+            since: event.at ?? nextRun.last_event_at ?? snapshot.server_now,
           };
           if (!isSamePause(nextRun.pause, nextPause)) {
             patchRun({ pause: nextPause });
@@ -687,15 +777,13 @@ export function applyLiveEventsToSnapshot(
     });
   }
 
-  const serverNowChanged = nextServerNow !== snapshot.server_now;
-  if (!cursorChanged && !serverNowChanged && !runChanged && !trialsChanged) {
+  if (!cursorChanged && !runChanged && !trialsChanged) {
     return snapshot;
   }
 
   return {
     ...snapshot,
     cursor: nextCursor,
-    server_now: nextServerNow,
     run: nextRun,
     trials: trialsChanged ? nextTrials : snapshot.trials,
   };
@@ -1017,6 +1105,7 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
   const inFlightSnapshotsRef = useRef(new Map());
   const unconfirmedWsEventsRef = useRef([]);
   const bufferedSocketEventsRef = useRef([]);
+  const seenTurnsByScenarioRef = useRef(new Map());
   const baselineEstablishedRef = useRef(false);
   const wasTerminalRef = useRef(false);
   const activeStreamRef = useRef(false);
@@ -1037,6 +1126,7 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
     inFlightSnapshotsRef.current.clear();
     unconfirmedWsEventsRef.current = [];
     bufferedSocketEventsRef.current = [];
+    seenTurnsByScenarioRef.current.clear();
     baselineEstablishedRef.current = false;
     wasTerminalRef.current = false;
     if (catchUpAbortRef.current) {
@@ -1129,8 +1219,23 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
           ? applyLiveEventsToSnapshot(freshSnapshot, replayable, {
               lastAppliedSeq: null,
               cursor: resolvedCursor || null,
+              seenTurnsByScenario: seenTurnsByScenarioRef.current,
             })
           : freshSnapshot;
+
+      for (const trial of reconciledSnapshot.trials ?? EMPTY_TRIALS) {
+        const tracked = trialSeenTurnIndicesByTrial.get(trial);
+        if (tracked) {
+          seenTurnsByScenarioRef.current.set(trial.scenario_key, tracked);
+        } else {
+          const existingTracked = seenTurnsByScenarioRef.current.get(
+            trial.scenario_key,
+          );
+          if (existingTracked && existingTracked.size !== trial.turn_count) {
+            seenTurnsByScenarioRef.current.delete(trial.scenario_key);
+          }
+        }
+      }
 
       if (typeof reconciledSnapshot.cursor === "string") {
         cursorRef.current = reconciledSnapshot.cursor;
@@ -1152,11 +1257,8 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
             Boolean(previousTrial.started_at) &&
             Boolean(nextTrial.started_at) &&
             previousTrial.started_at !== nextTrial.started_at;
-          const turnCountDropped =
-            typeof previousTrial.turn_count === "number" &&
-            typeof nextTrial.turn_count === "number" &&
-            nextTrial.turn_count < previousTrial.turn_count;
-          if (startedAtChanged || turnCountDropped) {
+          if (startedAtChanged) {
+            seenTurnsByScenarioRef.current.delete(nextTrial.scenario_key);
             bumpTrialRetryEpoch(
               queryClient,
               executionId,
@@ -1166,13 +1268,12 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
               executionId,
               nextTrial.call_execution_id,
             );
-            const cachedTrial = queryClient.getQueryData(trialKey);
-            if (cachedTrial && !cachedTrial.final) {
-              queryClient.setQueryData(trialKey, {
-                ...cachedTrial,
-                turns: [],
-              });
+            if (
+              queryClient.getQueryState(trialKey)?.fetchStatus === "fetching"
+            ) {
+              queryClient.cancelQueries({ queryKey: trialKey });
             }
+            queryClient.invalidateQueries({ queryKey: trialKey });
           }
         }
       }
@@ -1281,9 +1382,16 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
           {
             lastAppliedSeq: previousLastSeq,
             cursor: hasCursor ? authoritativeCursor : null,
+            seenTurnsByScenario: seenTurnsByScenarioRef.current,
           },
         );
         if (updatedSnapshot !== currentSnapshot) {
+          for (const trial of updatedSnapshot.trials ?? EMPTY_TRIALS) {
+            const tracked = trialSeenTurnIndicesByTrial.get(trial);
+            if (tracked) {
+              seenTurnsByScenarioRef.current.set(trial.scenario_key, tracked);
+            }
+          }
           queryClient.setQueryData(snapshotCacheKey, updatedSnapshot);
         }
       }
@@ -1391,12 +1499,35 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
       for (const [callExecutionId, trial] of touchedTrials.entries()) {
         const trialKey = liveTrialEvidenceKey(executionId, callExecutionId);
         if (queryClient.getQueryData(trialKey)) {
-          queryClient.setQueryData(trialKey, (previousEvidence) =>
-            applyLiveEventsToTrial(
-              previousEvidence,
+          const currentEpoch = getTrialRetryEpoch(
+            queryClient,
+            executionId,
+            callExecutionId,
+          );
+          const cachedEpoch = getTrialEvidenceEpoch(
+            queryClient,
+            executionId,
+            callExecutionId,
+          );
+          queryClient.setQueryData(trialKey, (previousEvidence) => {
+            const baseEvidence =
+              previousEvidence &&
+              !previousEvidence.final &&
+              cachedEpoch < currentEpoch &&
+              !retriedTrials.has(callExecutionId)
+                ? { ...previousEvidence, turns: [] }
+                : previousEvidence;
+            return applyLiveEventsToTrial(
+              baseEvidence,
               unseenEvents,
               trial.scenario_key,
-            ),
+            );
+          });
+          setTrialEvidenceEpoch(
+            queryClient,
+            executionId,
+            callExecutionId,
+            currentEpoch,
           );
         }
       }
@@ -1815,6 +1946,7 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
       inFlightSnapshotsRef.current.clear();
       unconfirmedWsEventsRef.current = [];
       bufferedSocketEventsRef.current = [];
+      seenTurnsByScenarioRef.current.clear();
       baselineEstablishedRef.current = false;
       catchUpInFlightRef.current = false;
       catchUpQueuedRef.current = {
@@ -1888,14 +2020,33 @@ export function useLiveTrialEvidence(
         liveTrialEvidenceKey(executionId, callExecutionId),
       );
       if (currentEpoch !== startEpoch) {
-        if (currentEvidence) {
+        if (
+          currentEvidence &&
+          getTrialEvidenceEpoch(queryClient, executionId, callExecutionId) ===
+            currentEpoch
+        ) {
           return currentEvidence;
         }
-        return fetchLiveTrialEvidence(executionId, callExecutionId, {
-          signal,
-        });
+        const retriedEvidence = await fetchLiveTrialEvidence(
+          executionId,
+          callExecutionId,
+          { signal },
+        );
+        setTrialEvidenceEpoch(
+          queryClient,
+          executionId,
+          callExecutionId,
+          currentEpoch,
+        );
+        return retriedEvidence;
       }
       if (freshEvidence.final) {
+        setTrialEvidenceEpoch(
+          queryClient,
+          executionId,
+          callExecutionId,
+          startEpoch,
+        );
         return freshEvidence;
       }
       const currentSnapshot = queryClient.getQueryData(liveRunKey(executionId));
@@ -1903,7 +2054,11 @@ export function useLiveTrialEvidence(
         currentSnapshot?.trials?.find(
           (trial) => trial.call_execution_id === callExecutionId,
         ) ?? null;
+      const isSameRetryEpoch =
+        getTrialEvidenceEpoch(queryClient, executionId, callExecutionId) ===
+        startEpoch;
       if (
+        isSameRetryEpoch &&
         currentEvidence &&
         !currentEvidence.final &&
         Array.isArray(currentEvidence.turns) &&
@@ -1912,11 +2067,28 @@ export function useLiveTrialEvidence(
           freshEvidence,
           currentEvidence,
           snapshotTrial,
+          snapshotRun: currentSnapshot?.run ?? null,
           pollFallback: pollFallbackRef.current,
         })
       ) {
-        return mergeLiveTrialTurns(freshEvidence, currentEvidence.turns);
+        const mergedEvidence = mergeLiveTrialTurns(
+          freshEvidence,
+          currentEvidence.turns,
+        );
+        setTrialEvidenceEpoch(
+          queryClient,
+          executionId,
+          callExecutionId,
+          startEpoch,
+        );
+        return mergedEvidence;
       }
+      setTrialEvidenceEpoch(
+        queryClient,
+        executionId,
+        callExecutionId,
+        startEpoch,
+      );
       return freshEvidence;
     },
     enabled: Boolean(executionId) && Boolean(callExecutionId) && enabled,

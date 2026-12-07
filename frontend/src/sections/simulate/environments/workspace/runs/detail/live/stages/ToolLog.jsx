@@ -7,7 +7,7 @@ import {
   useState,
 } from "react";
 import PropTypes from "prop-types";
-import { Box, Button, Stack, Typography, keyframes } from "@mui/material";
+import { Alert, Box, Button, Stack, Typography, keyframes } from "@mui/material";
 
 import Iconify from "src/components/iconify";
 import { FINAL_LIVE_TRIAL_STATES } from "src/api/simulate-environments/liveRun.constants";
@@ -113,6 +113,8 @@ export default function ToolLog({
   isLive = false,
   isLoading = false,
   isFetching = false,
+  isEvidenceError = false,
+  onRetryEvidence = null,
 }) {
   const idPrefix = useId();
   const scrollContainerRef = useRef(null);
@@ -213,6 +215,9 @@ export default function ToolLog({
 
   const isEvidencePending = Boolean(
     (isLoading || isFetching) && !evidence && rows.length === 0,
+  );
+  const showEvidenceError = Boolean(
+    isEvidenceError && !isEvidencePending && rows.length === 0,
   );
   const emptyMessage = isEvidencePending
     ? TOOL_LOG_COPY.emptyState.loading
@@ -378,13 +383,44 @@ export default function ToolLog({
             <Box component="span" />
           </Box>
 
-          {visibleRows.length === 0 && (
-            <Typography
-              data-testid="tool-log-empty-state"
-              sx={{ typography: "s3", color: "text.tertiary", p: 1.75 }}
-            >
-              {emptyMessage}
-            </Typography>
+          {showEvidenceError ? (
+            <Box data-testid="tool-log-evidence-error" sx={{ p: 1.75 }}>
+              <Alert severity="error">
+                <Stack spacing={1} alignItems="flex-start">
+                  <Box>
+                    <Typography sx={{ typography: "s2", fontWeight: 600 }}>
+                      {TOOL_LOG_COPY.evidenceErrorTitle}
+                    </Typography>
+                    <Typography sx={{ typography: "s3", mt: 0.25 }}>
+                      {TOOL_LOG_COPY.evidenceErrorBody}
+                    </Typography>
+                  </Box>
+                  {onRetryEvidence && (
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      color="inherit"
+                      disabled={isFetching}
+                      onClick={onRetryEvidence}
+                      data-testid="tool-log-evidence-retry"
+                    >
+                      {isFetching
+                        ? TOOL_LOG_COPY.retryingLabel
+                        : TOOL_LOG_COPY.retryLabel}
+                    </Button>
+                  )}
+                </Stack>
+              </Alert>
+            </Box>
+          ) : (
+            visibleRows.length === 0 && (
+              <Typography
+                data-testid="tool-log-empty-state"
+                sx={{ typography: "s3", color: "text.tertiary", p: 1.75 }}
+              >
+                {emptyMessage}
+              </Typography>
+            )
           )}
 
           {visibleRows.map((row) => {
@@ -575,6 +611,8 @@ ToolLog.propTypes = {
   isLive: PropTypes.bool,
   isLoading: PropTypes.bool,
   isFetching: PropTypes.bool,
+  isEvidenceError: PropTypes.bool,
+  onRetryEvidence: PropTypes.func,
   isFallback: PropTypes.bool,
   fallbackNote: PropTypes.string,
 };
