@@ -271,6 +271,7 @@ INSTALLED_APPS = [
     "simulate",
     "agent_playground.apps.AgentPlaygroundConfig",
     "integrations",
+    "workspace_config.apps.WorkspaceConfigConfig",
     # AI tools shared layer (MCP + AI Assistant)
     "ai_tools",
     # MCP Server (protocol layer for external AI clients)
@@ -1292,6 +1293,48 @@ HARNESS_VERSIONING_ENABLED = os.getenv("HARNESS_VERSIONING_ENABLED", "").lower()
     "true",
     "yes",
 )
+
+
+def _rl_admissions_open() -> bool:
+    """RL front door kill switch: off refuses new trainer sessions, first episodes and runs,
+    while sessions already running finish (a drain). On unless explicitly switched off;
+    anything unreadable refuses to start rather than guessing which way a typo was meant."""
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    value = os.getenv("RL_ADMISSIONS_OPEN", "").strip().lower()
+    if value in {"", "1", "true", "yes", "on"}:
+        return True
+    if value in {"0", "false", "no", "off"}:
+        return False
+    raise ImproperlyConfigured("RL_ADMISSIONS_OPEN must be true or false")
+
+
+RL_ADMISSIONS_OPEN = _rl_admissions_open()
+
+
+def _rl_max_live_sandboxes() -> int:
+    """Sandboxes one organization's trainers may hold at once: a positive whole number, 20
+    when unset. Zero, a negative number or a typo refuses to start, as 0 would refuse every
+    session with a message that the places are in use."""
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    value = os.getenv("RL_MAX_LIVE_SANDBOXES", "").strip()
+    if not value:
+        return 20
+    try:
+        cap = int(value)
+    except ValueError:
+        cap = 0
+    if cap < 1:
+        raise ImproperlyConfigured(
+            f"RL_MAX_LIVE_SANDBOXES must be a positive whole number, not {value!r}"
+        )
+    return cap
+
+
+RL_MAX_LIVE_SANDBOXES = _rl_max_live_sandboxes()
 # Validate before Save on every draft save where validation is available, not only once a change was decided: the
 # Save bar validates the drafts, then saves the validated versions. Set to false to let an undecided draft save as is.
 HARNESS_REQUIRE_VALIDATE_BEFORE_SAVE = os.getenv(
@@ -1376,6 +1419,13 @@ HARNESS_HOSTED_DESIGN_REVIEW_ENABLED = os.getenv(
 ).lower() in ("1", "true", "yes")
 HARNESS_EVAL_SUGGESTIONS_ENABLED = os.getenv(
     "HARNESS_EVAL_SUGGESTIONS_ENABLED", ""
+).lower() in ("1", "true", "yes")
+# Pauses hosted harness phone, Vapi and Retell voice environments and their runs: on,
+# creation, page and API runs, reruns and resumes are refused before anything is reset,
+# and every launch is refused, so runs started another way end failed with no call.
+# Chat and LiveKit agents still run; classic Run Test voice calls are not covered.
+HARNESS_PLATFORM_TELEPHONY_PAUSED = os.getenv(
+    "HARNESS_PLATFORM_TELEPHONY_PAUSED", ""
 ).lower() in ("1", "true", "yes")
 # How long one reading of an agent, or one scan for the agents in a source, may run.
 ALK_HOSTED_READING_TIMEOUT = int(os.getenv("ALK_HOSTED_READING_TIMEOUT", "2400"))
@@ -1678,6 +1728,9 @@ GITHUB_OAUTH_URL = "https://github.com/login/oauth"
 GOOGLE_USERINFO_API = "https://www.googleapis.com/oauth2/v1/userinfo"
 GOOGLE_OAUTH_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
 MICROSOFT_OAUTH_URL = "https://login.microsoftonline.com/common/oauth2/v2.0"
+MICROSOFT_OAUTH_JWKS_URL = (
+    "https://login.microsoftonline.com/common/discovery/v2.0/keys"
+)
 MICROSOFT_GRAPH_API = "https://graph.microsoft.com/v1.0"
 
 
@@ -1725,6 +1778,9 @@ RECAPTCHA_HOSTNAMES = tuple(
 SIGNUP_MAX_PER_IP_PER_DAY = int(os.getenv("SIGNUP_MAX_PER_IP_PER_DAY", "3") or "3")
 SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY = int(
     os.getenv("SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY", "5") or "5"
+)
+SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY = int(
+    os.getenv("SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY", "500") or "500"
 )
 
 # Lets an organization turn back on an account turned off before deactivation

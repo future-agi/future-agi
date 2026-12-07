@@ -210,11 +210,13 @@ CRON_PERIOD_SECONDS = 300
 FAULT_SEAM = 'post-migration-stop-v1'  # Defined ONLY in deploy/tests, never in shipped runtime.
 
 
-def acceptance_policy(rows, *, source_boot_seconds=None):
+def acceptance_policy(rows, *, mode, source_boot_seconds=None):
     """Size CI timeouts from real signed rehearsal measurements, never fixtures.
 
     Runtime host-size admission remains mandatory; these are configured ceilings,
     not a replacement estimate or permission to exceed the job's wall clock.
+    `mode` is required: it selects the stability period (stability_seconds), so
+    a caller that forgets it fails instead of silently getting another mode's.
     """
     from dataclasses import replace
     from fractions import Fraction
@@ -262,7 +264,7 @@ def acceptance_policy(rows, *, source_boot_seconds=None):
         wait_timeout_seconds=startup, recovery_startup_timeout_seconds=startup,
         migration_timeout_seconds=migration, backup_timeout_seconds=transfer('backup_measurement'),
         restore_timeout_seconds=transfer('restore_measurement'), check_interval_seconds=CRON_PERIOD_SECONDS,
-        pull_timeout_seconds=300, stability_period_seconds=STABILITY_SECONDS)
+        pull_timeout_seconds=300, stability_period_seconds=stability_seconds(mode))
     # required_tick_budget covers pull plus the cold forward/recovery reserves
     # only. Every healthy-source observation before apply's pre-stop gate also
     # runs on the tick clock, each bounded by the installed probe timeout plus
@@ -294,11 +296,31 @@ def pending_migration_names(measurements):
 # Used only to reserve acceptance time BEFORE A exists; once A boots, the job's
 # own measurement sizes every updater policy (acceptance_policy above).
 MEASURED_FIRST_BOOT_SECONDS = 314
+# Healthy-source stability period the installed scheduler waits out on every
+# observation. The upgrade (latest-stable to PR, cold restore) legs keep 180 s.
 STABILITY_SECONDS = 180
+# The a-b-c one-opt-in acceptance waits out 120 s: still longer than the setup
+# probe timeout below, so each real observation outlasts the verification
+# window that apply renews, and still twice the shipped 60 s default. It runs
+# about twenty observations, so this saves about twenty minutes per run.
+ABC_STABILITY_SECONDS = 120
 # Host logical growth per volume role the acceptance backup/restore ceilings allow.
 HOST_GROWTH_ALLOWANCE = 3
 # enrollment.configuration installs this probe timeout for every setup.
 SETUP_PROBE_TIMEOUT_SECONDS = 90
+if not ABC_STABILITY_SECONDS > SETUP_PROBE_TIMEOUT_SECONDS:
+    raise RuntimeError('the a-b-c stability period must outlast the setup probe timeout')
+
+
+def stability_seconds(mode):
+    """Stability period the acceptance installs for `mode`; unknown modes refuse."""
+    if mode == 'a-b-c':
+        return ABC_STABILITY_SECONDS
+    if mode == 'upgrade':
+        return STABILITY_SECONDS
+    raise ValueError('unknown acceptance mode')
+
+
 # Healthy-source StandaloneStateObserver passes before the pre-stop cold gate:
 # select, the before_recovery guard (two facts), apply's repeated guard (two)
 # and the before_backup guard (two). Fresh setup runs four: two enrollment
@@ -337,9 +359,10 @@ def acceptance_reserve_seconds(mode, scenarios=None):
     """
     # Each fresh A also needs setup; each update its pre-stop source passes.
     # Only their full stability periods are certain, which keeps this a LOWER bound.
-    boot = 2*MEASURED_FIRST_BOOT_SECONDS+60 + SETUP_SOURCE_OBSERVATIONS*STABILITY_SECONDS
-    update = (2*CRON_PERIOD_SECONDS+60 + 2*MEASURED_FIRST_BOOT_SECONDS+60 + STABILITY_SECONDS
-              + PRE_COLD_SOURCE_OBSERVATIONS*STABILITY_SECONDS)
+    stability = stability_seconds(mode)
+    boot = 2*MEASURED_FIRST_BOOT_SECONDS+60 + SETUP_SOURCE_OBSERVATIONS*stability
+    update = (2*CRON_PERIOD_SECONDS+60 + 2*MEASURED_FIRST_BOOT_SECONDS+60 + stability
+              + PRE_COLD_SOURCE_OBSERVATIONS*stability)
     forward = boot + update
     restore = boot + update + 2*MEASURED_FIRST_BOOT_SECONDS+60 + 2*CRON_PERIOD_SECONDS+60
     if mode == 'a-b-c':
@@ -1512,6 +1535,7 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
                  'scripts/update_rehearsal_usage_reference.py',
                  'scripts/update_rehearsal_investigation_reference.py',
                  'scripts/update_rehearsal_call_snapshot_reference.py',
+                 'scripts/update_rehearsal_test_execution_reference.py',
                  'scripts/generate_update_manifest.py', 'deploy/standalone/bin/start',
                  'deploy/standalone/bin/bootstrap.py', 'deploy/standalone/nginx.conf',
                  # Read at runtime by deploy/update/contracts.py; older retained
@@ -1611,8 +1635,19 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
         return self.model
 
     def containers(self) -> list:
+        # Compose can remove a container (a one-off run, a recreate) between the
+        # listing and the inspect. Inspect each id on its own and skip one that is
+        # no longer listed; an id that is still there must inspect cleanly.
         ids = self.docker("ps", "-aq", "--filter", "label=com.docker.compose.project=" + self.project).stdout.split()
-        return json.loads(self.docker("inspect", *[s.decode() for s in ids]).stdout) if ids else []
+        rows = []
+        for container in (s.decode() for s in ids):
+            inspected = self.docker("inspect", container, check=False)
+            if inspected.returncode == 0:
+                rows.extend(json.loads(inspected.stdout))
+                continue
+            if self.docker("ps", "-aq", "--no-trunc", "--filter", "id=" + container).stdout.split():
+                rows.extend(json.loads(self.docker("inspect", container).stdout))
+        return rows
 
     def service_id(self, service: str) -> str:
         matches = [c["Id"] for c in self.containers()

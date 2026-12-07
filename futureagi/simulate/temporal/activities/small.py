@@ -11,6 +11,8 @@ connection pool exhaustion when using PgBouncer. Without this, connections
 accumulate and hit PgBouncer's pool limit (~20 by default).
 """
 
+from uuid import UUID
+
 from django.db import close_old_connections
 from temporalio import activity
 
@@ -31,6 +33,7 @@ from simulate.utils.processing_outcomes import (
     build_skipped_eval_output_payload,
     set_processing_skip_metadata,
 )
+from simulate.utils.verdicts import store_eval_row
 
 
 @activity.defn(name="update_call_status")
@@ -39,8 +42,8 @@ async def update_call_status(input: UpdateCallStatusInput) -> None:
     Update CallExecution status in database.
 
     Updates intermediate workflow progress (REGISTERED, ONGOING, etc.).
-    CreateCallExecution status is NOT updated here - it stays ONGOING until
-    persist_call_result updates it to final status (COMPLETED/FAILED/CANCELLED).
+    Result persistence normally finalizes CreateCallExecution. If that step failed,
+    mark the linked row failed here without repeating any provider writes.
 
     If test_execution_id is provided and status is REGISTERED, also updates
     TestExecution status from PENDING to RUNNING (first slot allocated).
@@ -56,9 +59,29 @@ async def update_call_status(input: UpdateCallStatusInput) -> None:
 
         from simulate.models.test_execution import TestExecution
 
-        call = await CallExecution.objects.aget(id=input.call_id)
+        try:
+            call_id = UUID(input.call_id)
+        except ValueError as exc:
+            raise ValueError("call_id must be a valid UUID") from exc
+
+        call = await CallExecution.objects.aget(id=call_id)
         call.status = input.status
-        await call.asave(update_fields=["status"])
+        update_fields = ["status"]
+        if (
+            input.status == CallExecution.CallStatus.FAILED
+            and input.result_storage_error
+        ):
+            from django.utils import timezone
+
+            from simulate.models.run_test import CreateCallExecution
+
+            call.ended_reason = input.result_storage_error
+            call.ended_at = call.ended_at or timezone.now()
+            update_fields.extend(["ended_reason", "ended_at"])
+            await CreateCallExecution.objects.filter(call_execution_id=call_id).aupdate(
+                status=CreateCallExecution.CallStatus.FAILED
+            )
+        await call.asave(update_fields=update_fields)
 
         activity.logger.info(f"Updated call status: {input.call_id} -> {input.status}")
 
@@ -112,10 +135,10 @@ async def update_call_status(input: UpdateCallStatusInput) -> None:
                     f"(all calls are analyzing or complete)"
                 )
 
-    except CallExecution.DoesNotExist:
+    except CallExecution.DoesNotExist as err:
         activity.logger.error(f"Call not found: {input.call_id}")
         activity.logger.exception(f"Call not found: {input.call_id}")
-        raise Exception(f"Call not found: {input.call_id}")
+        raise Exception(f"Call not found: {input.call_id}") from err
 
     except Exception as e:
         activity.logger.error(f"Failed to update call status: {str(e)}")
@@ -166,11 +189,14 @@ async def persist_processing_skip_state(input: PersistProcessingSkipStateInput) 
             ).values("id", "name")
 
             async for eval_config in eval_configs:
-                eval_outputs[str(eval_config["id"])] = (
+                # A skipped row never replaces a harness result.
+                store_eval_row(
+                    eval_outputs,
+                    str(eval_config["id"]),
                     build_skipped_eval_output_payload(
                         eval_name=eval_config["name"],
                         reason=skip_reason,
-                    )
+                    ),
                 )
 
             call.eval_outputs = eval_outputs
@@ -184,9 +210,9 @@ async def persist_processing_skip_state(input: PersistProcessingSkipStateInput) 
             call.call_metadata = call_metadata
             await call.asave(update_fields=list(set(update_fields)))
 
-    except CallExecution.DoesNotExist:
+    except CallExecution.DoesNotExist as err:
         activity.logger.error(f"Call not found while setting outcomes: {input.call_id}")
-        raise Exception(f"Call not found: {input.call_id}")
+        raise Exception(f"Call not found: {input.call_id}") from err
     except Exception as e:
         activity.logger.error(f"Failed to set call processing outcomes: {str(e)}")
         activity.logger.exception(f"Failed to set call processing outcomes: {str(e)}")
@@ -217,16 +243,55 @@ async def check_call_balance(input: CheckBalanceInput) -> CheckBalanceOutput:
             check_usage = None
 
         # Check voice_call limit (covers both voice and text — both are sim calls)
-        result = await sync_to_async(check_usage)(input.org_id, "voice_call")
+        if check_usage is not None:
+            result = await sync_to_async(check_usage)(input.org_id, "voice_call")
 
-        if not result.allowed:
-            activity.logger.warning(
-                f"Call blocked for org {input.org_id}: {result.reason}"
+            if not result.allowed:
+                activity.logger.warning(
+                    f"Call blocked for org {input.org_id}: {result.reason}"
+                )
+                if input.test_execution_id or input.call_id:
+                    from simulate.services.harness_usage import (
+                        record_native_org_usage_refusal,
+                    )
+
+                    try:
+                        await sync_to_async(record_native_org_usage_refusal)(
+                            input.test_execution_id,
+                            call_id=input.call_id,
+                            error_code=getattr(result, "error_code", None),
+                            reason=result.reason or "Usage limit exceeded",
+                        )
+                    except Exception:  # noqa: BLE001 - recording refusal metadata must not mask the org limit refusal
+                        activity.logger.exception(
+                            "Failed to record native org usage refusal for execution=%s call=%s",
+                            input.test_execution_id,
+                            input.call_id,
+                        )
+                return CheckBalanceOutput(
+                    sufficient=False,
+                    error=result.reason or "Usage limit exceeded",
+                    error_code=getattr(result, "error_code", None),
+                )
+
+        if input.test_execution_id:
+            from simulate.services.harness_usage import check_native_run_usage
+
+            run_decision = await sync_to_async(check_native_run_usage)(
+                input.test_execution_id, call_id=input.call_id
             )
-            return CheckBalanceOutput(
-                sufficient=False,
-                error=result.reason or "Usage limit exceeded",
-            )
+            if not run_decision.get("allowed", True):
+                activity.logger.warning(
+                    "Call blocked by native run limit for test_execution=%s: %s",
+                    input.test_execution_id,
+                    run_decision.get("reason"),
+                )
+                return CheckBalanceOutput(
+                    sufficient=False,
+                    error=run_decision.get("reason")
+                    or "This run reached its credit limit.",
+                    error_code=run_decision.get("error_code"),
+                )
 
         return CheckBalanceOutput(sufficient=True)
 

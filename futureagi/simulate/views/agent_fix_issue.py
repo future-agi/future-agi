@@ -20,6 +20,7 @@ from simulate.selectors.agent_fix_issue import (
     issue_fit_warnings,
     issue_job_view,
     issue_mechanism,
+    issue_rca,
     issue_sample,
     issue_scenarios,
     issue_scenarios_max,
@@ -233,6 +234,9 @@ class AgentFixIssueJobViewSet(viewsets.ViewSet):
                 else bool(linked_agent and linked_agent["editable"])
             ),
             "diagnosis": issue_diagnosis(issue, mechanism=mechanism),
+            # The root-cause analysis's proposed fix only: its synthesis reaches the
+            # epoch's request at launch, never the browser.
+            "rca_fix": issue_rca(issue)["fix"],
             "fit_warnings": issue_fit_warnings(
                 issue, environment, sample, mechanism=mechanism
             ),
@@ -345,6 +349,7 @@ class AgentFixIssueJobViewSet(viewsets.ViewSet):
             cost_margin_pct=data.get("cost_margin_pct"),
             cost_limit_usd=data.get("cost_limit_usd"),
             diagnosis_override=data.get("diagnosis_override"),
+            notify_user_ids=([str(request.user.id)] if data.get("notify_me") else []),
         )
         traces = self._asked(request, job)
         run_issue_job(job, case_ids=case_ids, launch=launch, user=request.user)

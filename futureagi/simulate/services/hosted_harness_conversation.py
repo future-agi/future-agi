@@ -2400,7 +2400,12 @@ def conversation_runs(
                 for run in page
             ]
         }
-    run = runs.filter(id=run_id).first()
+    try:
+        run_pk = uuid.UUID(str(run_id))
+    except ValueError:
+        run = None
+    else:
+        run = runs.filter(id=run_pk).first()
     if run is None:
         return {"error": "no Run with that id belongs to this environment"}
     receipt_of_deleted_call = Q(execution__call_execution__deleted=True) | Q(
@@ -2498,6 +2503,7 @@ def start_conversation_run(
         scenario_keys=[rows[number] for number in wanted],
         trials=trials,
         idempotency_key=f"conversation:{conversation.id}:{operation_id or uuid.uuid4().hex}",
+        apply_policy=True,
     )
     # The workflow id is the run's, so a retry after a lost response or a failed dispatch
     # reaches the same workflow rather than starting a second one.

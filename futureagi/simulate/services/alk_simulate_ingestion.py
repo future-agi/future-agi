@@ -100,6 +100,12 @@ _RESERVED_CALL_METADATA_KEYS = frozenset(
         "alk_result_digest",
         "alk_artifact_manifest_digest",
         "alk_recording_artifacts",
+        # Server-owned benchmark grading verdicts and artifacts — callers must
+        # never forge official benchmark scores via call_metadata.
+        "benchmark_grader",
+        "benchmark_verdict",
+        "benchmark_trial_artifacts",
+        "hosted_harness_receipt",
     }
 )
 
@@ -167,6 +173,57 @@ class ALKSimulateNothingToCreateError(ALKSimulateIngestionError):
     """All scenarios and dataset rows for this test execution are already batched."""
 
 
+class ALKSimulateFinishedCallError(ALKSimulateIngestionError):
+    """An SDK write reached a call that has already finished."""
+
+
+FINISHED_CALL_WRITE_REFUSAL = "This call has finished and takes no further results"
+
+# A call in one of these states has finished and takes no further SDK writes.
+# ANALYZING is a chat whose conversation has ended and is being scored.
+TERMINAL_CALL_STATUSES = frozenset(
+    {
+        CallExecution.CallStatus.COMPLETED,
+        CallExecution.CallStatus.FAILED,
+        CallExecution.CallStatus.CANCELLED,
+        CallExecution.CallStatus.ANALYZING,
+    }
+)
+
+
+def is_terminal_call(call_execution: CallExecution) -> bool:
+    return call_execution.status in TERMINAL_CALL_STATUSES
+
+
+def is_sealed_result_retry(
+    call_execution: CallExecution, payload: dict[str, Any]
+) -> bool:
+    """Whether this result repeats the one the call already holds: a stored
+    result digest exists and the incoming digest equals it. A call with no
+    stored digest has no result a retry could repeat."""
+    stored = (call_execution.call_metadata or {}).get("alk_result_digest")
+    return bool(stored) and stored == payload.get("result_digest")
+
+
+def sealed_retry_outcome(call_execution: CallExecution) -> IngestionResult:
+    """The answer to a retry of a finished call's result, which writes nothing
+    to the call and charges and dispatches nothing. It does run the parent's
+    roll-up again, which only moves a run still in transport whose calls have
+    all finished, so a roll-up that failed after the first result is repaired."""
+    try:
+        _roll_up_external_execution(call_execution.test_execution_id)
+    except Exception:
+        logger.exception(
+            "alk_sealed_retry_roll_up_failed",
+            call_execution_id=str(call_execution.id),
+        )
+    return IngestionResult(
+        call_execution_id=str(call_execution.id),
+        status="ingested",
+        eval_dispatched=False,
+    )
+
+
 _ALK_RECORDING_PREFIX = "alk-sim/recordings"
 _CONTENT_TYPE_BY_EXT = {
     "wav": "audio/wav",
@@ -190,6 +247,7 @@ def store_alk_recording(
     filename: str | None = None,
     expected_sha256: str | None = None,
     kind: str = "combined",
+    refuse_finished: bool = False,
 ) -> RecordingUploadResult:
     """Persist an ALK-supplied recording to the shared upload bucket.
 
@@ -198,6 +256,9 @@ def store_alk_recording(
     ``ensure_bucket``/``bucket_exists``, which needs list-bucket permission
     the prod HMAC credentials do not grant. Bucket lifecycle here is owned
     by infra (Terraform / Helm); this path only writes objects into it.
+
+    With ``refuse_finished`` (an SDK caller), a call that has finished takes
+    no recording; that is checked under the row lock, before storage.
     """
     if call_execution.simulation_call_type != CallExecution.SimulationCallType.VOICE:
         raise ALKSimulateInvalidCallTypeError(
@@ -230,10 +291,14 @@ def store_alk_recording(
         existing_key = existing_artifact.get("object_key")
         existing_url = existing_artifact.get("recording_url")
         if existing_digest == digest and existing_key and existing_url:
+            # The same bytes again (an SDK reconciling a lost response): the
+            # stored link, with nothing written, even once the call has finished.
             return RecordingUploadResult(
                 recording_url=existing_url,
                 object_key=existing_key,
             )
+        if refuse_finished and is_terminal_call(call_execution):
+            raise ALKSimulateFinishedCallError(FINISHED_CALL_WRITE_REFUSAL)
 
         ext = _extension_from_filename(filename)
         content_type = _CONTENT_TYPE_BY_EXT.get(ext, "application/octet-stream")
@@ -300,11 +365,13 @@ def _provision_agent_definition(
         else AgentDefinition.AgentTypeChoices.TEXT
     )
     if agent_definition_id:
+        from simulate.services.voice_binding import workspace_scope_q
+
         try:
             agent_definition = AgentDefinition.no_workspace_objects.get(
+                workspace_scope_q(workspace, organization.id),
                 id=agent_definition_id,
                 organization=organization,
-                workspace=workspace,
                 deleted=False,
             )
         except AgentDefinition.DoesNotExist as exc:
@@ -353,7 +420,9 @@ def provision_alk_sim_run_test(
       every conversation case is one datapoint.
 
     ``agent_definition`` is one the caller has already authorised and checked the
-    modality of; ``agent_definition_id`` is resolved in exactly this workspace.
+    modality of; ``agent_definition_id`` is resolved in this workspace's
+    ``workspace_scope_q``, so the default workspace also finds the organization's
+    agents saved with no workspace.
 
     ``enable_tool_evaluation`` starts the run test with the tool-call judge on.
     Defaults to off, since it costs an extra judge per call. A v3 environment
@@ -940,11 +1009,18 @@ def ingest_alk_sim_result(
     call_execution: CallExecution,
     organization,
     payload: dict[str, Any],
+    *,
+    refuse_finished: bool = False,
 ) -> IngestionResult:
     """Apply a finished LiveKit result to a CallExecution.
 
     Idempotent for evaluation dispatch: a second call updates fields but does
     not dispatch a second evaluation (guarded by `call_metadata['eval_started']`).
+
+    With ``refuse_finished`` (an SDK caller), a call that has finished takes
+    only a retry of the result it holds (see ``is_sealed_result_retry``), and
+    that retry writes, charges and dispatches nothing; any other result is
+    refused. Checked under the row lock, before the digest claim.
     """
     from simulate.services.harness_evals import _tool_evaluation_on
 
@@ -960,8 +1036,47 @@ def ingest_alk_sim_result(
         call_execution = CallExecution.objects.select_for_update().get(
             id=call_execution.id
         )
+        # The caller's own check read an unlocked row; a concurrent first
+        # result may have finished the call since, so decide again here.
+        if refuse_finished and is_terminal_call(call_execution):
+            if not is_sealed_result_retry(call_execution, payload):
+                raise ALKSimulateFinishedCallError(FINISHED_CALL_WRITE_REFUSAL)
+            return sealed_retry_outcome(call_execution)
         _claim_result_digest(call_execution, payload)
         _apply_payload(call_execution, payload)
+
+    from simulate.models import HostedHarnessJob
+    from simulate.services.public_benchmarks import (
+        grade_benchmark_trial,
+        is_public_benchmark_environment,
+    )
+
+    harness_run = (
+        HostedHarnessJob.no_workspace_objects.filter(
+            test_execution_id=call_execution.test_execution_id,
+            deleted=False,
+        )
+        .select_related("environment")
+        .first()
+    )
+    if harness_run is not None:
+        benchmark_env = harness_run.environment or harness_run
+        if is_public_benchmark_environment(benchmark_env):
+            benchmark_artifacts = (
+                payload.get("benchmark_artifacts")
+                if isinstance(payload.get("benchmark_artifacts"), dict)
+                else (
+                    payload.get("benchmark_trial_artifacts")
+                    if isinstance(payload.get("benchmark_trial_artifacts"), dict)
+                    else None
+                )
+            )
+            grade_benchmark_trial(
+                benchmark_env,
+                call_execution,
+                artifacts=benchmark_artifacts,
+                trusted_runner_receipt=False,
+            )
 
     eval_dispatched = False
     if call_execution.status == CallExecution.CallStatus.COMPLETED:
@@ -1212,8 +1327,11 @@ def _pinned_agent_prompt(test_execution: TestExecution) -> str:
 
     version = test_execution.agent_version
     job_id = (test_execution.execution_metadata or {}).get("harness_job_id")
+    # Only a job of the run's organization is read; any other is no job.
     payload = (
-        HostedHarnessJob._base_manager.filter(id=job_id)
+        HostedHarnessJob._base_manager.filter(
+            id=job_id, organization_id=test_execution.run_test.organization_id
+        )
         .values_list("payload", flat=True)
         .first()
         if job_id
