@@ -94,6 +94,17 @@ const BY_REF = {
   cancel: "${{ github.event_name == 'pull_request' }}",
   group: /github\.ref\b/,
 };
+// E2E CI also cancels a superseded run of a push to dev (one group, "dev-push").
+const E2E_BY_REF = {
+  cancel: "${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}",
+  group: BY_REF.group,
+};
+// A re-run (attempt 2 or later) of a pull request run never cancels. The
+// ready_for_review run is attempt 1, so it still cancels a draft's run.
+const FRONTEND_BY_REF = {
+  cancel: "${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}",
+  group: BY_REF.group,
+};
 const BY_PR = {
   cancel:
     "${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.run_attempt == '1' }}",
@@ -124,12 +135,20 @@ const WORKFLOWS = {
       collection: ["test", "needs.test.result != 'skipped'"],
       "terminal-parity": ["test", "needs.test.result != 'skipped'"],
       "candidate-receipt": ["backend-tests", "needs.backend-tests.result == 'success'"],
+      // The GCE shard run exists for merge groups only; its results and reruns wait on it.
+      "gce-result": ["gce", "needs.gce.result == 'success'"],
+      "gce-rerun": ["gce", "needs.gce.result == 'success'"],
     },
-    elsewhere: { timings: "github.event_name == 'push'" },
+    elsewhere: {
+      timings: "github.event_name == 'push'",
+      "queue-pool": "github.event_name == 'merge_group'",
+      gce: "github.event_name == 'merge_group'",
+      "gce-records": "github.event_name == 'merge_group'",
+    },
   },
   "e2e-ci.yml": {
     types: TYPES,
-    concurrency: BY_REF,
+    concurrency: E2E_BY_REF,
     notice: true,
     gate: ["e2e-tests", "E2E Tests Pass"],
     heavy: [
@@ -149,11 +168,12 @@ const WORKFLOWS = {
     derived: {
       "candidate-receipt": ["e2e-tests", "needs.e2e-tests.result == 'success'"],
     },
-    elsewhere: {},
+    // queue-pool only picks the merge queue's runner pool.
+    elsewhere: { "queue-pool": "github.event_name == 'merge_group'" },
   },
   "frontend-develop.yml": {
     types: TYPES,
-    concurrency: BY_REF,
+    concurrency: FRONTEND_BY_REF,
     notice: true,
     gate: ["frontend-develop-pass", "Frontend Develop Pass"],
     heavy: ["quality-and-tests", "build-check"],
@@ -345,7 +365,7 @@ test("the ready_for_review run replaces a draft's run or waits for it", () => {
   // Each workflow's own cancel-in-progress, not this file's constants.
   for (const [file, spec] of Object.entries(WORKFLOWS)) {
     const cancel = load(file).concurrency["cancel-in-progress"];
-    if (spec.concurrency === BY_REF) {
+    if (spec.concurrency !== BY_PR) {
       // The newer run cancels the draft's run still in progress.
       assert.equal(evaluate(cancel, run("ready_for_review")), true, file);
     } else {
@@ -474,8 +494,20 @@ test("Backend Tests Pass fails when the plan selected suites that were skipped",
   const needs = (backend) => ({
     changes: {
       result: "success",
-      outputs: { backend, metrics: backend, update_safety: "false", executor_base: "false", internal: "false" },
+      outputs: {
+        backend,
+        metrics: backend,
+        update_safety: "false",
+        executor_base: "false",
+        internal: "false",
+        // The shard plan: one planned shard when the backend suite is selected.
+        shards: JSON.stringify({ include: backend === "true" ? [{ suite: "pytest", group: 1 }] : [] }),
+      },
     },
+    // The GCE shard run and its results exist for merge groups only.
+    gce: { result: "skipped" },
+    "gce-result": { result: "skipped" },
+    "gce-rerun": { result: "skipped" },
     "policy-self-test": { result: "success" },
     "update-safety": ran(backend),
     "code-executor-base-pin": { result: "skipped" },
@@ -491,8 +523,9 @@ test("Backend Tests Pass fails when the plan selected suites that were skipped",
       encoding: "utf8",
       env: { ...process.env, NEEDS: JSON.stringify(needs(backend)) },
     }).status;
-  // Selected, then skipped by the draft condition: fails.
-  assert.notEqual(run("true"), 0);
+  // Selected, then skipped by the draft condition: the verdict is false (jq -e
+  // exits 1; an exit of 5 would mean the fixture broke the program).
+  assert.equal(run("true"), 1);
   // Nothing selected: the skips are the plan's, and this step passes as
   // before (on a draft the draft step still fails the gate).
   assert.equal(run("false"), 0);

@@ -19,7 +19,7 @@ on:
       - ".github/PULL_REQUEST_TEMPLATE.md"
       - "api_contracts/host-update/**"
       - ".github/workflows/backend-ci.yml"
-      # Read by the backend shard runner pin (scripts/backend-shard-runner.test.mjs).
+      # Runner selection and shard action inputs (merge-queue-runners.test.mjs and backend-shard-runner.test.mjs).
       - ".github/workflows/backend-queue-ci.yml"
       - ".github/actions/backend-test-packages/action.yml"
       - ".github/actions/backend-test-packages/environment/action.yml"
@@ -31,9 +31,14 @@ on:
       - "frontend/scripts/generate-*.mjs"
       - ".github/workflows/frontend-develop.yml"
       - ".github/workflows/python-lint.yml"
+      - ".github/workflows/python-types.yml"
+      - ".github/workflows/skills-e2e-journeys.yml"
       - ".github/workflows/retarget-proof.yml"
       - ".github/workflows/admission.yml"
       - ".github/scripts/ci_base_gate.py"
+      # The queue runner pool fork check (merge-queue-runners.test.mjs runs its tests).
+      - ".github/scripts/merge_group_forks.py"
+      - ".github/scripts/test_merge_group_forks.py"
       # The draft-skip pins (e2e/scripts/draft-skip.test.mjs) read these too.
       - ".github/workflows/update-ci.yml"
       - ".github/workflows/standalone-ci.yml"
@@ -78,9 +83,13 @@ on:
       - "frontend/scripts/generate-*.mjs"
       - ".github/workflows/frontend-develop.yml"
       - ".github/workflows/python-lint.yml"
+      - ".github/workflows/python-types.yml"
+      - ".github/workflows/skills-e2e-journeys.yml"
       - ".github/workflows/retarget-proof.yml"
       - ".github/workflows/admission.yml"
       - ".github/scripts/ci_base_gate.py"
+      - ".github/scripts/merge_group_forks.py"
+      - ".github/scripts/test_merge_group_forks.py"
       - ".github/workflows/update-ci.yml"
       - ".github/workflows/standalone-ci.yml"
       - ".github/workflows/update-rehearsal-milestones.yml"

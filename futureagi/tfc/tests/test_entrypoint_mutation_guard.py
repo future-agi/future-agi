@@ -231,6 +231,7 @@ def test_entrypoint_mutation_free_setup_and_schedule_registration_are_guarded():
         "create_cache_table",
         "run_migrations",
         "seed_system_evals",
+        "seed_system_personas",
         "seed_ready_environments",
     ):
         assert mutation not in startup_block[mutation_free_branch:mutating_branch]
@@ -262,7 +263,14 @@ def test_entrypoint_exposes_one_shot_bootstrap_service():
         in source
     )
     assert "python manage.py seed_system_evals" in source
+    assert "python manage.py seed_system_personas" in source
     assert "python manage.py seed_ready_environments" in source
+    # Personas come after evals and before the advisory ready environments.
+    assert (
+        source.index("python manage.py seed_system_evals")
+        < source.index("python manage.py seed_system_personas")
+        < source.index("python manage.py seed_ready_environments")
+    )
 
 
 def test_entrypoint_mutation_free_backend_still_collects_static_assets():
