@@ -120,6 +120,9 @@ def test_agentcc_gateway_and_webhook_endpoints_have_response_contracts():
         ("POST", "/agentcc/gateways/{id}/update-config/"): ("GatewayMutationResponse"),
         ("GET", "/agentcc/gateways/{id}/mcp-tools/"): ("AgentccListResultResponse"),
         ("GET", "/agentcc/gateways/{id}/mcp-status/"): ("GatewayMCPStatusResponse"),
+        ("POST", "/agentcc/gateways/{id}/update-mcp-server/"): (
+            "GatewayMCPServerUpdateResponse"
+        ),
         ("GET", "/agentcc/guardrail-configs/pii-entities/"): ("PIIEntitiesResponse"),
         ("GET", "/agentcc/guardrail-configs/topics/"): "TopicCategoriesResponse",
         ("POST", "/agentcc/guardrail-configs/validate-cel/"): ("ValidateCELResponse"),

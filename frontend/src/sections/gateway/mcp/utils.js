@@ -3,7 +3,8 @@ export function getMCPServerId(server) {
 }
 
 export function getMCPServerToolCount(server) {
-  return Number(server?.tool_count ?? server?.toolCount ?? server?.tools ?? 0);
+  const count = server?.tool_count ?? server?.toolCount ?? server?.tools;
+  return count == null ? null : Number(count);
 }
 
 export function getMCPServerStatusLabel(server) {
