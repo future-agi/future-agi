@@ -85,6 +85,7 @@ from analytics.utils import (
     track_mixpanel_event,
 )
 from saml2_auth.models import SAMLMetadataModel
+from tfc.constants.email import SHARED_MAIL_PROVIDER_DOMAINS
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.ee_gating import is_oss
@@ -342,6 +343,11 @@ def _reserve_signup_slots(request, email):
     client_ip, routable = get_client_ip(request)
     domain = _signup_email_domain(email)
     ip_limit = getattr(settings, "SIGNUP_MAX_PER_IP_PER_DAY", 3)
+    domain_limit = (
+        settings.SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY
+        if domain in SHARED_MAIL_PROVIDER_DOMAINS
+        else getattr(settings, "SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY", 5)
+    )
     # A private address (10/8, 172.16/12, 192.168/16) is what resolution falls
     # back to when it ends on a proxy inside the deployment, such as the
     # ingress pod. Counting it would put every sign-up in one bucket.
@@ -366,7 +372,7 @@ def _reserve_signup_slots(request, email):
         (
             "domain",
             f"signup_created_domain_{domain}",
-            getattr(settings, "SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY", 5),
+            domain_limit,
             "SIGNUP_DOMAIN_RATE_LIMITED",
         ),
     )
@@ -1214,9 +1220,13 @@ def accept_invitation_mail(request, uidb64, token):
                 try:
                     invite.accept(user)
                 except ValueError:
-                    invite.status = InviteStatus.EXPIRED
-                    invite.save(update_fields=["status"])
-                    _activate_memberships(user)
+                    # accept() re-reads the invite under its lock. Only one
+                    # still pending has expired; a cancel or another accept
+                    # committed meanwhile keeps its status and grants nothing.
+                    if invite.status == InviteStatus.PENDING:
+                        invite.status = InviteStatus.EXPIRED
+                        invite.save(update_fields=["status"])
+                        _activate_memberships(user)
             else:
                 _activate_memberships(user)
 

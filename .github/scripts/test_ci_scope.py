@@ -1099,6 +1099,9 @@ class CandidateScope(unittest.TestCase):
         verdict = aggregate.split("          jq -e '\n", 1)[1].split(
             '          \' <<<"$NEEDS"', 1
         )[0]
+        shards = json.dumps(
+            {"include": [{"suite": "main", "name": "pytest", "group": n} for n in (1, 2)]}
+        )
         required = {
             "changes": {
                 "result": "success",
@@ -1108,11 +1111,18 @@ class CandidateScope(unittest.TestCase):
                     "update_safety": "false",
                     "executor_base": "false",
                     "internal": "true",
+                    "shards": shards,
                 },
             },
             "policy-self-test": {"result": "success"},
             "update-safety": {"result": "success"},
             "code-executor-base-pin": {"result": "skipped"},
+            # Shards ran hosted (test); the GCE watchdog, its result reader
+            # and the hosted rerun of preempted GCE shards were skipped
+            # (routing off).
+            "gce": {"result": "skipped"},
+            "gce-result": {"result": "skipped"},
+            "gce-rerun": {"result": "skipped"},
         }
         for job in (
             "plan",
@@ -1157,6 +1167,68 @@ class CandidateScope(unittest.TestCase):
                 self.assertFalse(
                     accepts({**required, job: {**expected, "result": wrong}})
                 )
+        # The same verdict when the shards ran on the GCE pool: the watchdog
+        # chose gce and the GCE run reports every planned shard successful.
+        watchdog = {"result": "success", "outputs": {"leg": "gce", "run_id": "200", "run_attempt": "1"}}
+        every = json.dumps({"main/1": "success", "main/2": "success"})
+        gce = {
+            **required,
+            "test": {"result": "skipped"},
+            "gce": watchdog,
+            "gce-result": {"result": "success", "outputs": {"shards": every}},
+        }
+        with self.subTest(case="shards on the GCE pool"):
+            self.assertTrue(accepts(gce))
+        for wrong in ("failure", "cancelled", "skipped"):
+            with self.subTest(gce_result=wrong):
+                self.assertFalse(accepts({**gce, "gce-result": {"result": wrong, "outputs": {}}}))
+                self.assertFalse(accepts({**gce, "gce": {"result": wrong, "outputs": {}}}))
+        for shard in ("failure", "running", "none"):
+            with self.subTest(gce_shard=shard):
+                one = json.dumps({"main/1": "success", "main/2": shard})
+                self.assertFalse(accepts({**gce, "gce-result": {"result": "success", "outputs": {"shards": one}}}))
+        with self.subTest(case="both shard legs ran"):
+            self.assertFalse(accepts({**gce, "test": {"result": "success"}}))
+        with self.subTest(case="neither leg ran"):
+            self.assertFalse(accepts({**required, "test": {"result": "skipped"}}))
+        # Fallback to hosted: the GCE run is read to the end and must show no
+        # shard verdict of its own.
+        fallback = {
+            **required,
+            "gce": {"result": "success", "outputs": {"leg": "hosted", "run_id": "200", "run_attempt": "1"}},
+            "gce-result": {"result": "success", "outputs": {"shards": json.dumps({"main/1": "none", "main/2": "none"})}},
+        }
+        with self.subTest(case="fallback to hosted"):
+            self.assertTrue(accepts(fallback))
+        with self.subTest(case="fallback after a GCE shard concluded"):
+            ran = json.dumps({"main/1": "none", "main/2": "success"})
+            self.assertFalse(accepts({**fallback, "gce-result": {"result": "success", "outputs": {"shards": ran}}}))
+        # Spot preemption: a GCE shard whose runner was proven lost passes
+        # only through its hosted rerun (gce-rerun), which lists exactly the
+        # preempted shards. test_gce_route.py VerdictTest runs the same
+        # verdict on the result reader's own outputs.
+        lost = json.dumps({"main/1": "success", "main/2": "preempted"})
+        again = json.dumps({"include": [{"suite": "main", "name": "pytest", "group": 2}]})
+        preempted = {
+            **gce,
+            "gce-result": {"result": "success", "outputs": {"shards": lost, "rerun": again}},
+            "gce-rerun": {"result": "success"},
+        }
+        with self.subTest(case="preempted, then the hosted rerun passed"):
+            self.assertTrue(accepts(preempted))
+        for wrong in ("failure", "cancelled", "skipped"):
+            with self.subTest(case="preempted, rerun", rerun=wrong):
+                self.assertFalse(accepts({**preempted, "gce-rerun": {"result": wrong}}))
+        other = json.dumps({"include": [{"suite": "main", "name": "pytest", "group": 1}]})
+        for rerun in ("", other, "{", json.dumps({"include": "x"})):
+            with self.subTest(case="rerun not exactly the preempted shards", rerun=rerun):
+                self.assertFalse(accepts({**preempted, "gce-result": {
+                    "result": "success", "outputs": {"shards": lost, "rerun": rerun}}}))
+        with self.subTest(case="a rerun without a preempted shard"):
+            self.assertFalse(accepts({**gce, "gce-rerun": {"result": "success"}}))
+        with self.subTest(case="a preempted shard after a fallback counts as a second leg"):
+            self.assertFalse(accepts({**fallback, "gce-result": {"result": "success", "outputs": {
+                "shards": json.dumps({"main/1": "none", "main/2": "preempted"})}}}))
         changes = required["changes"]
         for flag in changes["outputs"]:
             with self.subTest(invalid_flag=flag):
@@ -1263,7 +1335,10 @@ class CandidateScope(unittest.TestCase):
         self.assertIn(
             "IS_INTERNAL_RUN: ${{ needs.changes.outputs.internal }}", workflow
         )
-        self.assertEqual(workflow.count("env: *backend_database_env"), 3)
+        # test, migrated-database, extended-overlay, and gce-rerun (which
+        # runs the test job's own steps, by alias, for a preempted GCE shard:
+        # its EE checkout step is that same guarded step).
+        self.assertEqual(workflow.count("env: *backend_database_env"), 4)
 
     def test_loader_uses_base_policy_and_bootstraps_conservatively(self):
         driver = bootstrap("backend-ci.yml")

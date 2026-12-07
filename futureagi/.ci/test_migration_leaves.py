@@ -491,12 +491,13 @@ class WorkflowTest(unittest.TestCase):
         )
         # Every shard and the other heavy jobs wait for plan.
         # Jobs that may run on queue runners also read the pool choice
-        # (queue-pool; hosted unless opted in).
+        # (queue-pool; hosted unless opted in). The shards also wait for
+        # the GCE watchdog (gce).
         for job, needs in (
             ("saml-multiworker", "needs: [changes, plan, queue-pool]\n"),
             ("migrated-database", "needs: [changes, plan]\n"),
             ("agentic-eval", "needs: [changes, plan, queue-pool]\n"),
-            ("test", "needs: [changes, plan, shard-runner, queue-pool]\n"),
+            ("test", "needs: [changes, plan, shard-runner, queue-pool, gce]\n"),
         ):
             self.assertIn(needs, self.job("backend-ci.yml", job))
         # Django's own check is still there, and the final check still needs it.
