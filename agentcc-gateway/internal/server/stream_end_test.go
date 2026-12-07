@@ -940,6 +940,50 @@ func TestStreamCutShortIsPricedFromItsOutput(t *testing.T) {
 	}
 }
 
+func TestAnthropicStreamCacheAccounting(t *testing.T) {
+	chat := streamRoute{"anthropic chat", chatRoute.path, strings.Replace(chatRoute.body, "gpt-4o", "claude-sonnet-5-5", 1)}
+	for _, tc := range []struct {
+		name        string
+		route       streamRoute
+		interrupted bool
+	}{
+		{"native late counts", nativeRoute, false},
+		{"chat late counts", chat, false},
+		{"chat cut before final usage", chat, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if !strings.HasSuffix(r.URL.Path, "/messages") {
+					io.WriteString(w, `{"data":[]}`)
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				reads := 0
+				text := strings.Repeat("x", 17<<10)
+				if tc.interrupted {
+					reads, text = 900, "hello there"
+				}
+				fmt.Fprintf(w, "event: message_start\ndata: "+`{"type":"message_start","message":{"id":"msg_1","model":"claude-sonnet-5-5","usage":{"input_tokens":10,"cache_read_input_tokens":%d,"output_tokens":1}}}`+"\n\n", reads)
+				fmt.Fprintf(w, "event: content_block_delta\ndata: "+`{"type":"content_block_delta","delta":{"type":"text_delta","text":%q}}`+"\n\n", text)
+				if !tc.interrupted {
+					io.WriteString(w, "event: message_delta\ndata: "+`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"cache_read_input_tokens":900,"cache_creation_input_tokens":100,"output_tokens":5}}`+"\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+				}
+			}))
+			defer upstream.Close()
+			capture := &capturePlugin{}
+			postStream(t, streamingGateway(t, upstream.URL, capture), tc.route, nil)
+			prompt, output := 1010, 5
+			if tc.interrupted {
+				prompt, output = 910, 3 // reported prompt; estimate only "hello there"
+			}
+			u := capture.usage.Load()
+			if u == nil || u.PromptTokens != prompt || u.CompletionTokens != output || u.TotalTokens != prompt+output || u.CachedTokens() != 900 || capture.estimated.Load() != tc.interrupted {
+				t.Fatalf("accounted usage=%+v estimated=%t", u, capture.estimated.Load())
+			}
+		})
+	}
+}
+
 func TestStreamedCharsCountsEachDialectsDeltas(t *testing.T) {
 	var n streamedChars
 	n.addEvent([]byte(`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"abc"}}`))

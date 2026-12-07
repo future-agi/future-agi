@@ -8,9 +8,12 @@ import (
 )
 
 type liteLLMEntry struct {
+	above200kRates
 	InputCostPerToken               float64  `json:"input_cost_per_token"`
 	OutputCostPerToken              float64  `json:"output_cost_per_token"`
-	CacheReadInputTokenCost         float64  `json:"cache_read_input_token_cost"`
+	CacheReadInputTokenCost         *float64 `json:"cache_read_input_token_cost"`
+	CacheWriteInputTokenCost        *float64 `json:"cache_creation_input_token_cost"`
+	HourWriteInputTokenCost         *float64 `json:"cache_creation_input_token_cost_above_1hr"`
 	InputCostPerTokenBatches        float64  `json:"input_cost_per_token_batches"`
 	OutputCostPerTokenBatches       float64  `json:"output_cost_per_token_batches"`
 	OutputCostPerImage              float64  `json:"output_cost_per_image"`
@@ -108,7 +111,11 @@ func loadLiteLLM(data []byte, strict bool, zero priceDeclarations) (map[string]*
 			Pricing: PricingInfo{
 				InputPerToken:       entry.InputCostPerToken,
 				OutputPerToken:      entry.OutputCostPerToken,
-				CachedInputPerToken: entry.CacheReadInputTokenCost,
+				CachedInputPerToken: rateOr(entry.CacheReadInputTokenCost, 0),
+				cachedInputSet:      entry.CacheReadInputTokenCost != nil,
+				writeRate:           entry.CacheWriteInputTokenCost,
+				hourWriteRate:       entry.HourWriteInputTokenCost,
+				above200k:           entry.above200kRates,
 				BatchInputPerToken:  entry.InputCostPerTokenBatches,
 				BatchOutputPerToken: entry.OutputCostPerTokenBatches,
 				OutputPerImage:      entry.OutputCostPerImage,
@@ -201,7 +208,9 @@ func normalizeProvider(p string) string {
 // rates are e's rate fields: every price the gateway reads from an entry.
 func (e *liteLLMEntry) rates() []*float64 {
 	return []*float64{
-		&e.InputCostPerToken, &e.OutputCostPerToken, &e.CacheReadInputTokenCost,
+		&e.InputCostPerToken, &e.OutputCostPerToken, e.CacheReadInputTokenCost,
+		e.CacheWriteInputTokenCost, e.HourWriteInputTokenCost,
+		e.Input, e.Output, e.Read, e.Write, e.HourWrite,
 		&e.InputCostPerTokenBatches, &e.OutputCostPerTokenBatches,
 		&e.OutputCostPerImage, &e.InputCostPerImage, &e.InputCostPerSecond,
 		&e.InputCostPerCharacter, &e.InputCostPerQuery, &e.OCRCostPerPage,
@@ -214,7 +223,7 @@ func (e *liteLLMEntry) rates() []*float64 {
 // A rate that is absent is 0 and fine; an explicit 0 is a free price.
 func badRate(e liteLLMEntry) bool {
 	for _, r := range e.rates() {
-		if *r < 0 || math.IsNaN(*r) || math.IsInf(*r, 0) {
+		if r != nil && (*r < 0 || math.IsNaN(*r) || math.IsInf(*r, 0)) {
 			return true
 		}
 	}
@@ -225,16 +234,17 @@ func badRate(e liteLLMEntry) bool {
 // explicit 0 counts; an absent or null rate does not.
 func statesRate(raw json.RawMessage) bool {
 	var probe liteLLMEntry
-	rates := probe.rates()
-	// JSON has no NaN, so a rate still NaN after decoding was not stated.
-	for _, r := range rates {
-		*r = math.NaN()
+	// JSON has no NaN, so a scalar rate still NaN after decoding was not stated.
+	for _, r := range probe.rates() {
+		if r != nil {
+			*r = math.NaN()
+		}
 	}
 	if json.Unmarshal(raw, &probe) != nil {
 		return false
 	}
-	for _, r := range rates {
-		if !math.IsNaN(*r) {
+	for _, r := range probe.rates() {
+		if r != nil && !math.IsNaN(*r) {
 			return true
 		}
 	}

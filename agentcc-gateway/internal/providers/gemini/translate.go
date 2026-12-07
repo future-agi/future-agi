@@ -969,20 +969,25 @@ func translateResponse(resp *geminiResponse, model string) *models.ChatCompletio
 		}
 	}
 
-	if resp.UsageMetadata != nil {
-		result.Usage = &models.Usage{
-			PromptTokens:     resp.UsageMetadata.PromptTokenCount,
-			CompletionTokens: resp.UsageMetadata.CandidatesTokenCount + resp.UsageMetadata.ThoughtsTokenCount,
-			TotalTokens:      resp.UsageMetadata.TotalTokenCount,
-		}
-		if cached := resp.UsageMetadata.CachedContentTokenCount; cached != nil {
-			details, _ := json.Marshal(map[string]int{"cached_tokens": *cached})
-			raw := json.RawMessage(details)
-			result.Usage.PromptTokensDetails = &raw
-		}
-	}
-
+	result.Usage = resp.UsageMetadata.canonical()
 	return result
+}
+
+func (u *geminiUsageMetadata) canonical() *models.Usage {
+	if u == nil {
+		return nil
+	}
+	usage := &models.Usage{
+		PromptTokens:     u.PromptTokenCount,
+		CompletionTokens: u.CandidatesTokenCount + u.ThoughtsTokenCount,
+		TotalTokens:      u.TotalTokenCount,
+	}
+	if cached := u.CachedContentTokenCount; cached != nil {
+		details, _ := json.Marshal(map[string]int{"cached_tokens": *cached})
+		raw := json.RawMessage(details)
+		usage.PromptTokensDetails = &raw
+	}
+	return usage
 }
 
 func mapRoleToGemini(role string) string {

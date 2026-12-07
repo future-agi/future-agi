@@ -397,7 +397,8 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 // because that is what the cost plugin prices from; it carries usage only, not
 // a translation of the response.
 func applyAnthropicUsage(rc *models.RequestContext, respBody []byte) {
-	inputTokens, outputTokens, cachedTokens := anthropicfmt.ExtractUsage(respBody)
+	u := anthropicfmt.ExtractUsage(respBody)
+	inputTokens, outputTokens := u.PromptTokens, u.CompletionTokens
 	if inputTokens > 0 {
 		rc.Metadata["input_tokens"] = strconv.Itoa(inputTokens)
 	}
@@ -416,12 +417,7 @@ func applyAnthropicUsage(rc *models.RequestContext, respBody []byte) {
 	}
 	rc.Response = &models.ChatCompletionResponse{
 		Model: model,
-		Usage: &models.Usage{
-			PromptTokens:        inputTokens,
-			CompletionTokens:    outputTokens,
-			TotalTokens:         inputTokens + outputTokens,
-			PromptTokensDetails: models.CachedTokensDetails(cachedTokens),
-		},
+		Usage: u,
 	}
 }
 
@@ -530,7 +526,9 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	events := streaming.NewEventReader(stream)
 	for {
 		ev, readErr := events.Next()
-		usage.Write(ev.Raw)
+		if ev.Name == "message_start" || ev.Name == "message_delta" || ev.Name == "" {
+			usage.Observe(ev.Data())
+		}
 		if ev.Name == "content_block_delta" {
 			streamed.addEvent(ev.Data())
 		}
@@ -584,11 +582,14 @@ func applyAnthropicStreamUsage(rc *models.RequestContext, usage *anthropicfmt.St
 	if model := usage.Model(); model != "" {
 		rc.ResolvedModel = model
 	}
-	inputTokens, outputTokens, cachedTokens, ok := usage.Usage()
+	u, ok := usage.Usage()
 	if streamed > 0 && !usage.Finished() {
-		outputTokens = estimatedStreamUsage(rc, inputTokens, streamed).CompletionTokens
+		u.CompletionTokens = estimatedTokens(int(streamed))
+		u.TotalTokens = u.PromptTokens + u.CompletionTokens
+		rc.Metadata[usageEstimatedKey] = "true"
 		ok = true
 	}
+	inputTokens, outputTokens := u.PromptTokens, u.CompletionTokens
 	if !ok {
 		// Leave rc.Response nil so the cost plugin skips it — a gap is honest
 		// where a zero is not.
@@ -606,12 +607,7 @@ func applyAnthropicStreamUsage(rc *models.RequestContext, usage *anthropicfmt.St
 	}
 	rc.Response = &models.ChatCompletionResponse{
 		Model: model,
-		Usage: &models.Usage{
-			PromptTokens:        inputTokens,
-			CompletionTokens:    outputTokens,
-			TotalTokens:         inputTokens + outputTokens,
-			PromptTokensDetails: models.CachedTokensDetails(cachedTokens),
-		},
+		Usage: u,
 	}
 }
 

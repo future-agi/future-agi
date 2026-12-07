@@ -6,19 +6,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // streamState tracks accumulated state across stream events.
 type streamState struct {
-	messageID   string
-	model       string
-	inputTokens int
-	created     int64
-
-	// Prompt-cache writes and reads, which inputTokens leaves out.
-	cacheCreationTokens int
-	cacheReadTokens     int
+	messageID string
+	model     string
+	usage     anthropicUsage
+	created   int64
 
 	// toolCallIndex tracks the current tool call index for streaming tool calls.
 	// Each content_block_start of type "tool_use" increments this.
@@ -36,19 +33,19 @@ func newStreamState() *streamState {
 
 // Anthropic stream event types.
 type streamEvent struct {
-	Type    string          `json:"type"`
-	Message json.RawMessage `json:"message,omitempty"`
-	Index   int             `json:"index,omitempty"`
-	Delta   json.RawMessage `json:"delta,omitempty"`
-	Usage   *anthropicUsage `json:"usage,omitempty"`
+	Type    string                    `json:"type"`
+	Message json.RawMessage           `json:"message,omitempty"`
+	Index   int                       `json:"index,omitempty"`
+	Delta   json.RawMessage           `json:"delta,omitempty"`
+	Usage   *anthropicfmt.UsageUpdate `json:"usage,omitempty"`
 
 	ContentBlock json.RawMessage `json:"content_block,omitempty"`
 }
 
 type messageStartData struct {
-	ID    string         `json:"id"`
-	Model string         `json:"model"`
-	Usage anthropicUsage `json:"usage"`
+	ID    string                   `json:"id"`
+	Model string                   `json:"model"`
+	Usage anthropicfmt.UsageUpdate `json:"usage"`
 }
 
 type textDelta struct {
@@ -120,9 +117,7 @@ func (s *streamState) handleMessageStart(event streamEvent) (*models.StreamChunk
 
 	s.messageID = msg.ID
 	s.model = msg.Model
-	s.inputTokens = msg.Usage.InputTokens
-	s.cacheCreationTokens = msg.Usage.CacheCreationInputTokens
-	s.cacheReadTokens = msg.Usage.CacheReadInputTokens
+	msg.Usage.Apply(&s.usage)
 
 	role := "assistant"
 	chunk := &models.StreamChunk{
@@ -138,6 +133,9 @@ func (s *streamState) handleMessageStart(event streamEvent) (*models.StreamChunk
 				},
 			},
 		},
+	}
+	if msg.Usage.HasInput() {
+		chunk.ProvisionalUsage = s.usage.Canonical()
 	}
 	return chunk, false, nil
 }
@@ -290,23 +288,11 @@ func (s *streamState) handleMessageDelta(event streamEvent) (*models.StreamChunk
 
 	// Include usage if available.
 	if event.Usage != nil {
-		// Compatible providers can defer the input count until message_delta.
-		// Native streams report it in message_start and omit it here.
-		if event.Usage.InputTokens > 0 {
-			s.inputTokens = event.Usage.InputTokens
-		}
-		if event.Usage.CacheCreationInputTokens > 0 {
-			s.cacheCreationTokens = event.Usage.CacheCreationInputTokens
-		}
-		if event.Usage.CacheReadInputTokens > 0 {
-			s.cacheReadTokens = event.Usage.CacheReadInputTokens
-		}
-		prompt := s.inputTokens + s.cacheCreationTokens + s.cacheReadTokens
-		chunk.Usage = &models.Usage{
-			PromptTokens:        prompt,
-			CompletionTokens:    event.Usage.OutputTokens,
-			TotalTokens:         prompt + event.Usage.OutputTokens,
-			PromptTokensDetails: models.CachedTokensDetails(s.cacheReadTokens),
+		event.Usage.Apply(&s.usage)
+		if event.Usage.OutputTokens != nil {
+			chunk.Usage = s.usage.Canonical()
+		} else if event.Usage.HasInput() {
+			chunk.ProvisionalUsage = s.usage.Canonical()
 		}
 	}
 

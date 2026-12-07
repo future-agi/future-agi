@@ -7,7 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/plugins/cost"
 )
 
 // ---------------------------------------------------------------------------
@@ -950,8 +952,8 @@ func TestStreamParse_MessageStart(t *testing.T) {
 	if state.messageID != "msg_stream1" {
 		t.Errorf("state messageID = %q, want %q", state.messageID, "msg_stream1")
 	}
-	if state.inputTokens != 25 {
-		t.Errorf("state inputTokens = %d, want 25", state.inputTokens)
+	if state.usage.InputTokens != 25 {
+		t.Errorf("state inputTokens = %d, want 25", state.usage.InputTokens)
 	}
 }
 
@@ -1009,7 +1011,7 @@ func TestStreamParse_ContentBlockDelta_InputJSONDelta(t *testing.T) {
 }
 
 func TestStreamParse_MessageDelta_StopReason(t *testing.T) {
-	state := &streamState{messageID: "msg_3", model: "claude-3", inputTokens: 10}
+	state := &streamState{messageID: "msg_3", model: "claude-3", usage: anthropicUsage{InputTokens: 10}}
 	data := `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":20}}`
 
 	chunk, done, err := state.parseSSELine("message_delta", data)
@@ -1044,7 +1046,7 @@ func TestStreamParse_MessageDelta_StopReason(t *testing.T) {
 }
 
 func TestStreamParse_MessageDelta_ToolUseStopReason(t *testing.T) {
-	state := &streamState{messageID: "msg_4", model: "claude-3", inputTokens: 5}
+	state := &streamState{messageID: "msg_4", model: "claude-3", usage: anthropicUsage{InputTokens: 5}}
 	data := `{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":15}}`
 
 	chunk, done, err := state.parseSSELine("message_delta", data)
@@ -1976,6 +1978,23 @@ func TestTranslateResponse_CountsPromptCache(t *testing.T) {
 	}
 	if out.Usage.PromptTokensDetails == nil || string(*out.Usage.PromptTokensDetails) != `{"cached_tokens":900}` {
 		t.Errorf("prompt_tokens_details = %v, want the 900 cache reads", out.Usage.PromptTokensDetails)
+	}
+
+	db := modeldb.New(modeldb.BundledModels, nil)
+	plugin := cost.New(true, func() *modeldb.ModelDB { return db }, nil, nil)
+	for _, tc := range []struct{ lifetime, want string }{
+		{"5m", "0.000750"}, {"1h", "0.000975"},
+	} {
+		wire := strings.Replace(body, `"output_tokens":5`, `"output_tokens":5,"cache_creation":{"ephemeral_`+tc.lifetime+`_input_tokens":100}`, 1)
+		var response anthropicResponse
+		if err := json.Unmarshal([]byte(wire), &response); err != nil {
+			t.Fatal(err)
+		}
+		rc := &models.RequestContext{Model: resp.Model, Response: translateResponse(&response), Metadata: map[string]string{}}
+		plugin.ProcessResponse(t.Context(), rc)
+		if got := rc.Metadata["cost"]; got != tc.want {
+			t.Errorf("%s writes: cost=%s, want %s", tc.lifetime, got, tc.want)
+		}
 	}
 
 	plain := translateResponse(&anthropicResponse{Usage: anthropicUsage{InputTokens: 10, OutputTokens: 5}})

@@ -8,6 +8,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -24,7 +25,7 @@ type eventStreamMessage struct {
 type bedrockStreamState struct {
 	messageID                 string
 	model                     string
-	inputTokens               int
+	usage                     bedrockUsage
 	created                   int64
 	toolCallIndex             int
 	blockIndexToToolCallIndex map[int]int
@@ -189,11 +190,11 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 	// The payload for Bedrock Claude streaming is the Anthropic event JSON.
 	// Parse it as a stream event.
 	var event struct {
-		Type    string          `json:"type"`
-		Message json.RawMessage `json:"message,omitempty"`
-		Delta   json.RawMessage `json:"delta,omitempty"`
-		Index   int             `json:"index,omitempty"`
-		Usage   *bedrockUsage   `json:"usage,omitempty"`
+		Type    string                    `json:"type"`
+		Message json.RawMessage           `json:"message,omitempty"`
+		Delta   json.RawMessage           `json:"delta,omitempty"`
+		Index   int                       `json:"index,omitempty"`
+		Usage   *anthropicfmt.UsageUpdate `json:"usage,omitempty"`
 	}
 
 	if err := json.Unmarshal(msg.Payload, &event); err != nil {
@@ -214,7 +215,7 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 		if msgStart.Model != "" {
 			s.model = msgStart.Model
 		}
-		s.inputTokens = msgStart.Usage.InputTokens
+		s.usage = msgStart.Usage
 
 		role := "assistant"
 		return &models.StreamChunk{
@@ -333,11 +334,8 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 			},
 		}
 		if event.Usage != nil {
-			chunk.Usage = &models.Usage{
-				PromptTokens:     s.inputTokens,
-				CompletionTokens: event.Usage.OutputTokens,
-				TotalTokens:      s.inputTokens + event.Usage.OutputTokens,
-			}
+			event.Usage.Apply(&s.usage)
+			chunk.Usage = s.usage.Canonical()
 		}
 		return chunk, false, nil
 

@@ -1441,8 +1441,33 @@ func TestParseStreamPayload_MessageStart(t *testing.T) {
 	if state.messageID != "msg_123" {
 		t.Errorf("state messageID = %q, want %q", state.messageID, "msg_123")
 	}
-	if state.inputTokens != 10 {
-		t.Errorf("state inputTokens = %d, want 10", state.inputTokens)
+	if state.usage.InputTokens != 10 {
+		t.Errorf("state inputTokens = %d, want 10", state.usage.InputTokens)
+	}
+}
+
+func TestInvokePromptCacheUsage(t *testing.T) {
+	const usage = `{"input_tokens":10,"cache_read_input_tokens":2000,"output_tokens":5}`
+	var resp bedrockResponse
+	if err := json.Unmarshal([]byte(`{"usage":`+usage+`}`), &resp); err != nil {
+		t.Fatal(err)
+	}
+	state := newBedrockStreamState("claude")
+	var last *models.StreamChunk
+	for _, data := range []string{
+		`{"type":"message_start","message":{"usage":` + usage + `}}`,
+		`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":5}}`,
+	} {
+		var err error
+		last, _, err = state.parseStreamPayload(&eventStreamMessage{Headers: map[string]string{":message-type": "event"}, Payload: []byte(data)})
+		if err != nil || last == nil {
+			t.Fatalf("stream chunk=%v err=%v", last, err)
+		}
+	}
+	for _, u := range []*models.Usage{translateResponse(&resp).Usage, last.Usage} {
+		if u == nil || u.PromptTokens != 2010 || u.CachedTokens() != 2000 || u.TotalTokens != 2015 {
+			t.Fatalf("Invoke usage=%+v, want 2010 prompt including 2000 reads and 5 output", u)
+		}
 	}
 }
 
@@ -1575,7 +1600,7 @@ func TestParseStreamPayload_ContentBlockDeltaInputJSONDelta(t *testing.T) {
 func TestParseStreamPayload_MessageDelta(t *testing.T) {
 	state := newBedrockStreamState("claude-3-sonnet")
 	state.messageID = "msg_123"
-	state.inputTokens = 10
+	state.usage.InputTokens = 10
 
 	msg := &eventStreamMessage{
 		Headers: map[string]string{":message-type": "event"},

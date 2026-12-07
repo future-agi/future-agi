@@ -86,6 +86,10 @@ type Usage struct {
 	TotalTokens             int              `json:"total_tokens"`
 	PromptTokensDetails     *json.RawMessage `json:"prompt_tokens_details,omitempty"`
 	CompletionTokensDetails *json.RawMessage `json:"completion_tokens_details,omitempty"`
+	// CacheCreationInputTokens is the write subset of PromptTokens. CacheCreation
+	// breaks that subset down by lifetime when the upstream reports it.
+	CacheCreationInputTokens int            `json:"cache_creation_input_tokens,omitempty"`
+	CacheCreation            *CacheCreation `json:"cache_creation,omitempty"`
 	// ServerToolUse counts provider-executed tool calls, which are billed per
 	// call on top of tokens.  A response that reports tokens alone understates
 	// what the request cost.
@@ -94,6 +98,11 @@ type Usage struct {
 	// Extra carries a provider's own counters, such as Perplexity's
 	// citation_tokens and num_search_queries. See passthrough.go.
 	Extra map[string]json.RawMessage `json:"-"`
+}
+
+type CacheCreation struct {
+	FiveMinuteTokens int `json:"ephemeral_5m_input_tokens"`
+	OneHourTokens    int `json:"ephemeral_1h_input_tokens"`
 }
 
 // UnmarshalJSON normalizes input/output token aliases while preserving provider extras.
@@ -144,13 +153,20 @@ func (u Usage) MarshalJSON() ([]byte, error) {
 // CachedTokens is prompt_tokens_details.cached_tokens: the part of
 // PromptTokens read from the provider's prompt cache, or 0 if not reported.
 func (u *Usage) CachedTokens() int {
-	if u == nil || u.PromptTokensDetails == nil {
+	if u == nil {
+		return 0
+	}
+	raw := u.Extra["input_tokens_details"] // Responses API spelling
+	if u.PromptTokensDetails != nil {
+		raw = *u.PromptTokensDetails
+	}
+	if len(raw) == 0 {
 		return 0
 	}
 	var details struct {
 		CachedTokens int `json:"cached_tokens"`
 	}
-	if json.Unmarshal(*u.PromptTokensDetails, &details) != nil {
+	if json.Unmarshal(raw, &details) != nil {
 		return 0
 	}
 	return details.CachedTokens
@@ -186,6 +202,10 @@ type StreamChunk struct {
 	// that sends its citations on the last chunk rather than in a whole
 	// response needs this to reach a streaming caller. See passthrough.go.
 	Extra map[string]json.RawMessage `json:"-"`
+
+	// ProvisionalUsage carries reported prompt counts for accounting if the
+	// stream ends before final usage. It is not a client-visible usage chunk.
+	ProvisionalUsage *Usage `json:"-"`
 
 	// Acknowledgement marks a chunk sent on the upstream's acknowledgement,
 	// before any output: the Responses route's response.created. It is sent

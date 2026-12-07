@@ -1936,7 +1936,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 
 	// Track the last usage from stream chunks so we can populate rc.Response
 	// after the stream completes (providers send usage in the final chunk).
-	var lastUsage *models.Usage
+	var lastUsage, provisional *models.Usage
 	var streamed streamedChars
 	var streamID string
 	var streamCreated int64
@@ -1948,7 +1948,13 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	// a background context so post-plugins run even after client disconnect.
 	finalizeStream := func(detach bool) *models.StreamChunk {
 		usage := lastUsage
-		if usage == nil && streamed > 0 {
+		if usage == nil && provisional != nil {
+			partial := *provisional
+			partial.CompletionTokens = estimatedTokens(int(streamed))
+			partial.TotalTokens = partial.PromptTokens + partial.CompletionTokens
+			rc.Metadata[usageEstimatedKey] = "true"
+			usage = &partial
+		} else if usage == nil && streamed > 0 {
 			usage = estimatedStreamUsage(rc, chatPromptTokens(rc.Request), streamed)
 		}
 		rc.Response = &models.ChatCompletionResponse{
@@ -2001,6 +2007,9 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 			}
 			if len(chunk.Choices) > 0 && rc.ResolvedModel == "" {
 				rc.ResolvedModel = chunk.Model
+			}
+			if chunk.ProvisionalUsage != nil {
+				provisional = chunk.ProvisionalUsage
 			}
 			if chunk.Usage != nil {
 				lastUsage = chunk.Usage
@@ -2085,6 +2094,9 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 			}
 			if len(chunk.Choices) > 0 && rc.ResolvedModel == "" {
 				rc.ResolvedModel = chunk.Model
+			}
+			if chunk.ProvisionalUsage != nil {
+				provisional = chunk.ProvisionalUsage
 			}
 			if chunk.Usage != nil {
 				lastUsage = chunk.Usage

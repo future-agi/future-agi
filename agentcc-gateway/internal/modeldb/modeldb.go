@@ -467,12 +467,16 @@ func mergeOverride(m *ModelInfo, ov ModelOverride) {
 	if p := ov.Pricing; p != nil {
 		if p.InputPerToken != nil {
 			m.Pricing.InputPerToken = *p.InputPerToken
+			m.Pricing.above200k.Input = nil
 		}
 		if p.OutputPerToken != nil {
 			m.Pricing.OutputPerToken = *p.OutputPerToken
+			m.Pricing.above200k.Output = nil
 		}
 		if p.CachedInputPerToken != nil {
 			m.Pricing.CachedInputPerToken = *p.CachedInputPerToken
+			m.Pricing.cachedInputSet = true
+			m.Pricing.above200k.Read = nil
 		}
 		if p.BatchInputPerToken != nil {
 			m.Pricing.BatchInputPerToken = *p.BatchInputPerToken

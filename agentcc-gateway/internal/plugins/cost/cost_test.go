@@ -3,6 +3,7 @@ package cost
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -274,6 +275,36 @@ func TestProcessResponse_ResolvedModelPreferred(t *testing.T) {
 	}
 }
 
+func TestGatewayReplayDoesNotRepriceStoredCacheReads(t *testing.T) {
+	const model = "gpt-4o-mini"
+	store := tenant.NewStore()
+	store.Set("org", &tenant.OrgConfig{CostTracking: &tenant.CostTrackingConfig{
+		Enabled: true, CustomPricing: map[string]*tenant.CustomPricing{model: {InputPerMTok: 1, OutputPerMTok: 2}},
+	}})
+	db := testDB()
+	engine := pipeline.NewEngine(New(true, func() *modeldb.ModelDB { return db }, store, nil))
+	for _, org := range []string{"", "org"} {
+		for _, status := range []string{"hit_exact", "hit_semantic"} {
+			rc := newRC(model, 1000, 500)
+			rc.Response.Usage.PromptTokensDetails = models.CachedTokensDetails(800)
+			rc.Flags.ShortCircuited, rc.Flags.CacheHit = true, true
+			rc.Metadata["cache_status"] = status
+			rc.Metadata[tenant.MetadataKeyOrgID] = org
+			engine.RunPostPlugins(t.Context(), rc)
+			want := "" // exact replay skips the cost plugin
+			if status == "hit_semantic" {
+				want = "0.000450"
+				if org != "" {
+					want = "0.002000"
+				}
+			}
+			if got := rc.Metadata["cost"]; got != want {
+				t.Errorf("org=%q status=%s cost=%q want %q", org, status, got, want)
+			}
+		}
+	}
+}
+
 func TestProcessResponse_CachedCost(t *testing.T) {
 	t.Parallel()
 	p := testPlugin()
@@ -501,6 +532,97 @@ func TestCostPlugin_DecisionOrgCustomPricing(t *testing.T) {
 	}
 }
 
+func TestCacheReadPricePresence(t *testing.T) {
+	const free = "coralbricks/glm-5.3-fast"
+	zero, input := 0.0, 1.12e-6
+	db := modeldb.New(modeldb.BundledModels, map[string]modeldb.ModelOverride{
+		"no-read-rate": {Pricing: &modeldb.PricingOverride{InputPerToken: &input}},
+		"free-reads":   {Pricing: &modeldb.PricingOverride{InputPerToken: &input, CachedInputPerToken: &zero}},
+	})
+	for _, tc := range []struct {
+		model, global, org string
+		reads              int
+	}{
+		{free, "0.000224", "0.000400", 800},
+		{free, "0.000000", "0.000000", 1000},
+		{"no-read-rate", "0.001120", "0.002000", 800},
+		{"free-reads", "0.000224", "0.000400", 800},
+	} {
+		store := tenant.NewStore()
+		store.Set("org", &tenant.OrgConfig{CostTracking: &tenant.CostTrackingConfig{
+			Enabled: true, CustomPricing: map[string]*tenant.CustomPricing{tc.model: {InputPerMTok: 2}},
+		}})
+		p := New(true, func() *modeldb.ModelDB { return db }, store, nil)
+		for _, org := range []bool{false, true} {
+			rc := newRC(tc.model, 1000, 0)
+			rc.Response.Usage.PromptTokensDetails = models.CachedTokensDetails(tc.reads)
+			want, source := tc.global, CostSourceCatalogue
+			if org {
+				rc.Metadata[tenant.MetadataKeyOrgID] = "org"
+				want, source = tc.org, CostSourceOrgCustom
+			}
+			p.ProcessResponse(t.Context(), rc)
+			if rc.Metadata["cost"] != want || rc.Metadata["cost_source"] != source {
+				t.Errorf("%s %d reads: got %v, want %s %s", tc.model, tc.reads, rc.Metadata, want, source)
+			}
+		}
+	}
+}
+
+func TestCacheWriteRatePresenceAndMixedLifetimes(t *testing.T) {
+	input := 1e-6
+	db := modeldb.New(modeldb.BundledModels, map[string]modeldb.ModelOverride{
+		"no-write-rate": {Pricing: &modeldb.PricingOverride{InputPerToken: &input}},
+	})
+	for _, tc := range []struct{ model, global, org string }{
+		// Half of the 10k writes are at each lifetime; the org pays twice the input rate.
+		{"claude-haiku-4-5-20251001", "0.016250", "0.032500"},
+		{"deepseek/deepseek-chat", "0.000000", "0.000000"}, // explicit free creation
+		{"no-write-rate", "0.010000", "0.020000"},
+	} {
+		store := tenant.NewStore()
+		store.Set("org", &tenant.OrgConfig{CostTracking: &tenant.CostTrackingConfig{
+			Enabled: true, CustomPricing: map[string]*tenant.CustomPricing{tc.model: {InputPerMTok: 2}},
+		}})
+		p := New(true, func() *modeldb.ModelDB { return db }, store, nil)
+		for _, org := range []bool{false, true} {
+			rc := newRC(tc.model, 10000, 0)
+			const wire = `{"prompt_tokens":10000,"cache_creation_input_tokens":10000,"cache_creation":{"ephemeral_5m_input_tokens":5000,"ephemeral_1h_input_tokens":5000}}`
+			if err := json.Unmarshal([]byte(wire), rc.Response.Usage); err != nil {
+				t.Fatal(err)
+			}
+			want := tc.global
+			if org {
+				rc.Metadata[tenant.MetadataKeyOrgID], want = "org", tc.org
+			}
+			p.ProcessResponse(t.Context(), rc)
+			if got := rc.Metadata["cost"]; got != want {
+				t.Errorf("%s org=%t cost=%q, want %q", tc.model, org, got, want)
+			}
+		}
+	}
+}
+
+func TestLongContextPromptCacheTier(t *testing.T) {
+	db := modeldb.New(modeldb.BundledModels, nil)
+	p := New(true, func() *modeldb.ModelDB { return db }, nil, nil)
+	for _, tc := range []struct {
+		prompt, reads int
+		want          string
+	}{
+		// One ordinary token and two output tokens, the rest are reads.
+		{200000, 199999, "0.060033"}, // base: 3 + 199999 * .30 + 2 * 15 microdollars
+		{200001, 200000, "0.120051"}, // long: 6 + 200000 * .60 + 2 * 22.5
+	} {
+		rc := newRC("claude-sonnet-4-20250514", tc.prompt, 2)
+		rc.Response.Usage.PromptTokensDetails = models.CachedTokensDetails(tc.reads)
+		p.ProcessResponse(t.Context(), rc)
+		if got := rc.Metadata["cost"]; got != tc.want {
+			t.Errorf("%d prompt tokens: cost=%s, want %s", tc.prompt, got, tc.want)
+		}
+	}
+}
+
 // Org custom pricing bills prompt-cache reads at the org input rate scaled by
 // the catalogue's cached/input ratio.
 func TestCostPlugin_OrgCustomPricingPromptCacheReads(t *testing.T) {
@@ -516,7 +638,14 @@ func TestCostPlugin_OrgCustomPricingPromptCacheReads(t *testing.T) {
 	rc.Response.Usage.PromptTokensDetails = models.CachedTokensDetails(800)
 	rc.Metadata[tenant.MetadataKeyOrgID] = "org-1"
 	p.ProcessResponse(context.Background(), rc)
-	// 1000 * 1.0/1e6 + 500 * 2.0/1e6 - 800 * 1.0/1e6 * (1 - 0.075/0.15).
+	if rc.Metadata["cost"] != "0.001600" || rc.Metadata["cost_source"] != "org_custom" {
+		t.Fatalf("known model: cost=%s source=%s", rc.Metadata["cost"], rc.Metadata["cost_source"])
+	}
+	rc.ResolvedModel = "unknown-release-revision"
+	delete(rc.Metadata, "cost")
+	delete(rc.Metadata, "cost_source")
+	p.ProcessResponse(context.Background(), rc)
+	// The unknown served revision must use the requested model's cache ratio.
 	if rc.Metadata["cost"] != "0.001600" || rc.Metadata["cost_source"] != "org_custom" {
 		t.Fatalf("cost = %q source = %q, want 0.001600 org_custom", rc.Metadata["cost"], rc.Metadata["cost_source"])
 	}

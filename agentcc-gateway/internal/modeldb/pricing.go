@@ -13,6 +13,12 @@ type PricingInfo struct {
 	InputPerSecond      float64 `json:"input_per_second,omitempty"`
 	InputPerCharacter   float64 `json:"input_per_character,omitempty"`
 
+	// Presence matters: a declared zero is a price, not a missing rate.
+	cachedInputSet bool
+	writeRate      *float64
+	hourWriteRate  *float64
+	above200k      above200kRates
+
 	// Prices in the units the non-token endpoints are billed in.
 	InputPerQuery       float64 `json:"input_per_query,omitempty"`   // rerank: per search unit
 	PerPage             float64 `json:"per_page,omitempty"`          // OCR
@@ -23,19 +29,58 @@ type PricingInfo struct {
 	OutputPerImageToken float64 `json:"output_per_image_token,omitempty"`
 }
 
+// above200kRates are replacement per-token rates, not marginal rates: the
+// full inclusive prompt selects the tier for the entire request.
+type above200kRates struct {
+	Input     *float64 `json:"input_cost_per_token_above_200k_tokens"`
+	Output    *float64 `json:"output_cost_per_token_above_200k_tokens"`
+	Read      *float64 `json:"cache_read_input_token_cost_above_200k_tokens"`
+	Write     *float64 `json:"cache_creation_input_token_cost_above_200k_tokens"`
+	HourWrite *float64 `json:"cache_creation_input_token_cost_above_1hr_above_200k_tokens"`
+}
+
+func rateOr(rate *float64, fallback float64) float64 {
+	if rate != nil {
+		return *rate
+	}
+	return fallback
+}
+
+func (p PricingInfo) forPrompt(tokens int) PricingInfo {
+	if tokens > 200_000 {
+		t := p.above200k
+		p.InputPerToken = rateOr(t.Input, p.InputPerToken)
+		p.OutputPerToken = rateOr(t.Output, p.OutputPerToken)
+		if t.Read != nil {
+			p.CachedInputPerToken, p.cachedInputSet = *t.Read, true
+		}
+		if t.Write != nil {
+			p.writeRate = t.Write
+		}
+		if t.HourWrite != nil {
+			p.hourWriteRate = t.HourWrite
+		}
+	}
+	return p
+}
+
 // CostOptions controls which pricing tier to use.
 type CostOptions struct {
 	Cached bool // use cached input rate
 	Batch  bool // use batch rates
+
+	// Subsets of the inclusive input count. HourWriteTokens is part of WriteTokens.
+	ReadTokens, WriteTokens, HourWriteTokens int
 }
 
 // Calculate returns the total cost for the given token counts.
-func (p *PricingInfo) Calculate(inputTokens, outputTokens int, opts CostOptions) float64 {
+func (p PricingInfo) Calculate(inputTokens, outputTokens int, opts CostOptions) float64 {
+	p = p.forPrompt(inputTokens)
 	inputRate := p.InputPerToken
 	outputRate := p.OutputPerToken
 
-	if opts.Cached && p.CachedInputPerToken > 0 {
-		inputRate = p.CachedInputPerToken
+	if opts.Cached {
+		inputRate = p.readRate()
 	}
 	if opts.Batch {
 		if p.BatchInputPerToken > 0 {
@@ -46,7 +91,38 @@ func (p *PricingInfo) Calculate(inputTokens, outputTokens int, opts CostOptions)
 		}
 	}
 
-	return float64(inputTokens)*inputRate + float64(outputTokens)*outputRate
+	inputCost := float64(inputTokens) * inputRate
+	if !opts.Cached && !opts.Batch && (opts.ReadTokens > 0 || opts.WriteTokens > 0) {
+		inputCost = p.promptCost(inputTokens, opts)
+	}
+	return inputCost + float64(outputTokens)*outputRate
+}
+
+func (p PricingInfo) readRate() float64 {
+	if p.CachedInputPerToken > 0 || (p.cachedInputSet && p.CachedInputPerToken == 0) {
+		return min(p.InputPerToken, p.CachedInputPerToken)
+	}
+	return p.InputPerToken
+}
+
+// promptCost partitions the inclusive count before multiplying. A missing
+// write lifetime uses the default creation rate; an unpriced write uses input.
+func (p PricingInfo) promptCost(tokens int, opts CostOptions) float64 {
+	reads := min(max(0, opts.ReadTokens), max(0, tokens))
+	writes := min(max(0, opts.WriteTokens), max(0, tokens-reads))
+	hour := min(max(0, opts.HourWriteTokens), writes)
+	write := rateOr(p.writeRate, p.InputPerToken)
+	return float64(tokens-reads-writes)*p.InputPerToken + float64(reads)*p.readRate() +
+		float64(writes-hour)*write + float64(hour)*rateOr(p.hourWriteRate, write)
+}
+
+// OrgPromptCost applies the tier's cache/input ratios to the org input rate.
+func (p PricingInfo) OrgPromptCost(tokens int, opts CostOptions, orgRate float64) float64 {
+	p = p.forPrompt(tokens)
+	if p.InputPerToken <= 0 {
+		return float64(tokens) * orgRate
+	}
+	return p.promptCost(tokens, opts) / p.InputPerToken * orgRate
 }
 
 // InputPerMTok returns the input price per million tokens (for display).
