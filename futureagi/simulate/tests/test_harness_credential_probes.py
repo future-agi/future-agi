@@ -1,3 +1,4 @@
+import io
 import json as jsonlib
 import socket
 import threading
@@ -7,6 +8,7 @@ from unittest.mock import Mock, patch
 import jwt
 import pytest
 import requests
+import urllib3
 from google.protobuf import json_format
 from structlog.testing import capture_logs
 
@@ -15,8 +17,10 @@ from simulate.services.harness_agent_versions import _report, rejected_value_nam
 from simulate.services.harness_credential_probes import (
     LIVEKIT_AGENT_JOIN_TIMEOUT_SECONDS,
     LIVEKIT_MAX_RESPONSE_BYTES,
+    LIVEKIT_PROBE_BUDGET_SECONDS,
     ProbeResult,
     _cloud_phone_numbers,
+    _livekit_call,
     _phone_routing_verdict,
     probe,
     probe_all,
@@ -40,8 +44,12 @@ def public_hosts():
         yield guard
 
 
+def _body(content):
+    return urllib3.HTTPResponse(body=io.BytesIO(content), preload_content=False)
+
+
 def _answer(response, payload):
-    response.raw.read.return_value = (
+    response.raw = _body(
         jsonlib.dumps(payload).encode() if payload is not None else b""
     )
     return response
@@ -56,7 +64,7 @@ def _fetching(post):
         response = post(url, headers, jsonlib.loads(body), timeout, **kwargs)
         content = b""
         if 200 <= response.status_code < 300:
-            content = response.raw.read.return_value
+            content = response.raw.read()
             if len(content) > max_bytes:
                 raise BodyTooLarge(f"URL body exceeds {max_bytes} byte limit.")
         return SsrfResponse(response.status_code, {}, content, url)
@@ -1020,7 +1028,7 @@ def test_routing_probe_reports_an_unreadable_response():
 
     def post_with_bad_json(url, headers, json, timeout, **kwargs):
         response = post(url, headers, json, timeout, **kwargs)
-        response.raw.read.return_value = b"not json"
+        response.raw = _body(b"not json")
         return response
 
     with patch(FETCH, _fetching(post_with_bad_json)):
@@ -1046,7 +1054,7 @@ def test_routing_probe_treats_a_list_or_oversized_reply_as_unreadable(body):
     def post_with_body(url, headers, json, timeout, **kwargs):
         response = post(url, headers, json, timeout, **kwargs)
         if url.endswith("/ListPhoneNumbers"):
-            response.raw.read.return_value = (
+            response.raw = _body(
                 body if isinstance(body, bytes) else jsonlib.dumps(body).encode()
             )
         return response
@@ -1075,12 +1083,101 @@ def test_livekit_requests_never_follow_redirects_and_read_a_capped_body():
     assert seen and all(
         kwargs["follow_redirects"] is False
         and kwargs["max_bytes"] == LIVEKIT_MAX_RESPONSE_BYTES
+        and 0 < kwargs["total_timeout"] <= LIVEKIT_PROBE_BUDGET_SECONDS
         and "allow_private" not in kwargs
         for kwargs in seen
     )
     token = seen[0]["headers"]["Authorization"].removeprefix("Bearer ")
     claims = jwt.decode(token, options={"verify_signature": False})
     assert claims["exp"] - claims["nbf"] <= 60
+
+
+def _livekit_pinned_answer(
+    monkeypatch: pytest.MonkeyPatch, body: io.BytesIO, headers: dict[str, str]
+) -> None:
+    """Run the real pinned fetch with only DNS and the HTTP pool's request faked:
+    the LiveKit host resolves to one public address and every request is
+    answered 200 with ``headers`` and ``body``."""
+
+    def request(pool, method, path, **kwargs):
+        assert method == "POST"
+        assert kwargs["redirect"] is False
+        return urllib3.HTTPResponse(
+            body=body, headers=headers, status=200, preload_content=False
+        )
+
+    monkeypatch.setattr(
+        "tfc.utils.ssrf_guard.socket.getaddrinfo", _answers("93.184.215.14")
+    )
+    monkeypatch.setattr(urllib3.HTTPConnectionPool, "request", request)
+
+
+class _EndlessBody(io.BytesIO):
+    """A body that never ends; each read takes one second of ``clock``."""
+
+    def __init__(self, clock: list[float]) -> None:
+        super().__init__()
+        self.clock = clock
+        self.reads = 0
+
+    def read(self, size: int | None = -1, /) -> bytes:
+        self.reads += 1
+        self.clock[0] += 1
+        return b" " * (size if size and size > 0 else 1)
+
+    read1 = read
+
+
+def test_a_livekit_answer_that_never_ends_stops_at_the_deadline(monkeypatch):
+    clock = [0.0]
+    body = _EndlessBody(clock)
+    _livekit_pinned_answer(monkeypatch, body, {})
+    monkeypatch.setattr("tfc.utils.ssrf_guard._monotonic", lambda: clock[0])
+    deadline = time.perf_counter() + 5
+
+    with pytest.raises(requests.Timeout):
+        _livekit_call(
+            "https://demo.livekit.cloud", {}, "RoomService", "ListRooms", {}, deadline
+        )
+
+    assert 0 < body.reads <= 5
+    assert body.closed
+
+
+class _DroppedBody(io.BytesIO):
+    def read(self, *args):
+        raise ConnectionResetError("connection dropped")
+
+    read1 = read
+
+
+class _StalledBody(io.BytesIO):
+    def read(self, *args):
+        raise TimeoutError("timed out")
+
+    read1 = read
+
+
+@pytest.mark.parametrize(
+    "headers, body",
+    [
+        ({}, _DroppedBody),
+        ({}, _StalledBody),
+        ({"Content-Encoding": "gzip"}, lambda: io.BytesIO(b"not gzip data")),
+    ],
+    ids=["dropped", "stalled", "undecodable"],
+)
+def test_a_failed_livekit_body_read_is_a_connection_error(monkeypatch, headers, body):
+    _livekit_pinned_answer(monkeypatch, body(), headers)
+    deadline = time.perf_counter() + 30
+
+    with pytest.raises(requests.ConnectionError) as raised:
+        _livekit_call(
+            "https://demo.livekit.cloud", {}, "RoomService", "ListRooms", {}, deadline
+        )
+
+    assert not isinstance(raised.value, requests.HTTPError)
+    assert str(raised.value).startswith("Cannot access URL: ")
 
 
 @pytest.mark.parametrize("status", [301, 302, 307])

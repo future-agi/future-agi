@@ -1029,11 +1029,46 @@ describe("useRunDetail", () => {
       history: [{ at: "2026-11-04T09:00:00Z", by: "u1", calls: 12 }],
     });
     expect(result.current.stats.total).toBe(12);
+    expect(result.current.stats.calls).toBe(12);
     expect(result.current.stats.passRate).toBe(74);
     expect(axios.get).toHaveBeenCalledWith(
       endpoints.runResultsV3.calls("ex-new"),
       { params: { page: 1, page_size: 1 } },
     );
+  });
+
+  it("counts the run's scenarios for the Test runs tab, as its All chip does", async () => {
+    axios.get.mockReset();
+    axios.get.mockResolvedValue({
+      data: {
+        execution: {
+          id: "ex-trials",
+          ordinal: 1,
+          status: "completed",
+          summary: { total: 66, outcomes: { passed: 50 } },
+          scenarios_total: 22,
+          scenarios_passed: 10,
+          scenarios_flaky: 8,
+          scenarios_failed: 3,
+          scenarios_running: 0,
+          scenarios_not_scored: 1,
+        },
+      },
+    });
+    const { result } = renderHook(() => useRunDetail("rt1", "ex-trials"), {
+      wrapper: makeWrapper(),
+    });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.stats.total).toBe(22);
+    expect(result.current.stats.calls).toBe(66);
+    expect(result.current.stats.scenarioCounts).toEqual({
+      passed: 10,
+      flaky: 8,
+      failed: 3,
+      running: 0,
+      not_scored: 1,
+      scored: 21,
+    });
   });
 
   it("maps the readiness the run started under and the cases it held back", async () => {

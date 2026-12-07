@@ -269,11 +269,14 @@ def _livekit_call(
         raise requests.Timeout("the LiveKit check ran out of time")
     try:
         # The connection goes to the address checked as it is made, with no proxy
-        # from the environment; a redirect comes back as it is, never followed.
+        # from the environment; a redirect comes back as it is, never followed,
+        # and only a 2xx body is read. The lookup, the connection and every read
+        # of the answer end by the deadline.
         response = safe_fetch(
             f"{base}/twirp/livekit.{service}/{method}",
             method="POST",
             timeout=min(PROBE_TIMEOUT_SECONDS, remaining),
+            total_timeout=remaining,
             max_bytes=LIVEKIT_MAX_RESPONSE_BYTES,
             headers=dict(headers),
             body=json.dumps(dict(body)).encode(),
@@ -281,10 +284,13 @@ def _livekit_call(
         )
     except BodyTooLarge:
         raise LiveKitUnreadable("the response is larger than 1 MiB") from None
+    except TimeoutError:
+        raise requests.Timeout("the LiveKit check ran out of time") from None
     except SsrfBlocked:
         raise
     except ValueError as exc:
-        # The connection itself failed (``safe_fetch`` reports it so).
+        # The connection or a read of the answer failed (``safe_fetch`` reports
+        # it so).
         raise requests.ConnectionError(str(exc)) from None
     if response.status_code >= 300:
         # Callers read the status from the error, as from requests' own.

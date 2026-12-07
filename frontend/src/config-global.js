@@ -30,8 +30,25 @@ function resolveHelpLink() {
   return link.trim();
 }
 
+export function resolveContainerImageWorldsEnabled() {
+  // Runtime > build-time; defaults to false until hosted sandbox execution ships.
+  const runtime =
+    (typeof window !== "undefined" && window.__FUTURE_AGI_CONFIG__) || {};
+  const raw =
+    runtime.VITE_CONTAINER_IMAGE_WORLDS_ENABLED !== undefined
+      ? runtime.VITE_CONTAINER_IMAGE_WORLDS_ENABLED
+      : import.meta.env.VITE_CONTAINER_IMAGE_WORLDS_ENABLED;
+  return (
+    String(raw ?? "")
+      .trim()
+      .toLowerCase() === "true"
+  );
+}
+
 export const HOST_API = resolveApiHost();
 export const HELP_LINK = resolveHelpLink();
+export const CONTAINER_IMAGE_WORLDS_ENABLED =
+  resolveContainerImageWorldsEnabled();
 export const GENERATE_LINK = import.meta.env.VITE_GENERATE_LINK;
 export const ASSETS_API = import.meta.env.VITE_ASSETS_API;
 export const CURRENT_ENVIRONMENT = import.meta.env.VITE_ENVIRONMENT;
