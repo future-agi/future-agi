@@ -1041,19 +1041,33 @@ class TestTimedOutCopy:
     @pytest.fixture
     def failed(self, submit, store):
         from simulate.models import HostedHarnessConversation
+
         submit()
         job = HostedHarnessJob.no_workspace_objects.get(id=submit.started[0])
         job.state = HostedHarnessJob.State.FAILED
-        job.failure = {"code": "design_unfinished", "message": "the design did not finish in time"}
+        job.failure = {
+            "code": "design_unfinished",
+            "message": "the design did not finish in time",
+        }
         job.save(update_fields=["state", "failure"])
-        conversation, _ = HostedHarnessConversation.no_workspace_objects.get_or_create(job=job, defaults={"organization": job.organization, "workspace_id": job.workspace_id})
+        conversation, _ = HostedHarnessConversation.no_workspace_objects.get_or_create(
+            job=job,
+            defaults={
+                "organization": job.organization,
+                "workspace_id": job.workspace_id,
+            },
+        )
         conversation.latest_workspace_object_key = "saved-approved-design"
         conversation.save(update_fields=["latest_workspace_object_key"])
         store["saved-approved-design"] = _checkpoint()
         return job
 
-    def test_continue_restores_checkpoint_and_clears_failure(self, failed, auth_client, store):
-        response = auth_client.post(f"{CUSTOMIZE}{failed.id}/continue/", {}, format="json")
+    def test_continue_restores_checkpoint_and_clears_failure(
+        self, failed, auth_client, store
+    ):
+        response = auth_client.post(
+            f"{CUSTOMIZE}{failed.id}/continue/", {}, format="json"
+        )
         assert response.status_code == 202, response.content
         failed.refresh_from_db()
         assert failed.state == HostedHarnessJob.State.QUEUED
@@ -1063,18 +1077,26 @@ class TestTimedOutCopy:
         checkpoint = dict(launch.uploads)[harness_releases.DESIGN_CHECKPOINT_PATH]
         import io
         import tarfile
+
         with tarfile.open(fileobj=io.BytesIO(checkpoint)) as archive:
             assert archive.extractfile("design.json").read() == b"{}"
 
     def test_without_a_checkpoint_cannot_continue(self, failed, auth_client):
         from simulate.models import HostedHarnessConversation
-        HostedHarnessConversation.no_workspace_objects.filter(job=failed).update(latest_workspace_object_key=None)
-        response = auth_client.post(f"{CUSTOMIZE}{failed.id}/continue/", {}, format="json")
+
+        HostedHarnessConversation.no_workspace_objects.filter(job=failed).update(
+            latest_workspace_object_key=None
+        )
+        response = auth_client.post(
+            f"{CUSTOMIZE}{failed.id}/continue/", {}, format="json"
+        )
         assert response.status_code == 409
 
     def test_still_running_workflow_cannot_overlap(self, failed, auth_client, submit):
         submit.workflow_running = lambda _: True
-        response = auth_client.post(f"{CUSTOMIZE}{failed.id}/continue/", {}, format="json")
+        response = auth_client.post(
+            f"{CUSTOMIZE}{failed.id}/continue/", {}, format="json"
+        )
         assert response.status_code == 409
         failed.refresh_from_db()
         assert failed.state == HostedHarnessJob.State.FAILED
@@ -1086,5 +1108,6 @@ class TestTimedOutCopy:
 
     def test_cancellation_wins(self, failed):
         from django.utils import timezone
+
         failed.cancel_requested_at = timezone.now()
         assert not harness_releases.recoverable_customization(failed)

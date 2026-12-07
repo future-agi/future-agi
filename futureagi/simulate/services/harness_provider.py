@@ -1151,7 +1151,9 @@ def serialize_job(
     if public_metadata.get("customization"):
         from simulate.services.harness_releases import recoverable_customization
 
-        public_metadata["customization_can_continue"] = recoverable_customization(job, conversation)
+        public_metadata["customization_can_continue"] = recoverable_customization(
+            job, conversation
+        )
     consumption = harness_consumption(job, turn_totals=turn_totals)
     return {
         "job": {
@@ -2668,7 +2670,9 @@ class HostedHarnessProvider:
             _public_base_url(request)
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
-        resumable = job.state == HostedHarnessJob.State.PARKED or recoverable_customization(job)
+        resumable = (
+            job.state == HostedHarnessJob.State.PARKED or recoverable_customization(job)
+        )
         if resumable:
             try:
                 require_harness_authoring(str(job.organization_id))

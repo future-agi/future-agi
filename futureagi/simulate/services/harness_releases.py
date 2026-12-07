@@ -2732,11 +2732,16 @@ def customization_launch_for(job: HostedHarnessJob) -> AdaptationLaunch | None:
         job.organization, template["environment"], template["suite"]
     )
     parked = parked_checkpoint(job)
-    resume_key = ((job.payload or {}).get("metadata") or {}).get("customization_resume_object_key")
+    resume_key = ((job.payload or {}).get("metadata") or {}).get(
+        "customization_resume_object_key"
+    )
     if resume_key and parked is None:
         from simulate.services.harness_designs import _without_terminal_state
 
-        uploads = [(DESIGN_CHECKPOINT_PATH, _without_terminal_state(_download(resume_key))), *uploads]
+        uploads = [
+            (DESIGN_CHECKPOINT_PATH, _without_terminal_state(_download(resume_key))),
+            *uploads,
+        ]
         prepare_command = (
             f"mkdir -p {AUTHORING_WORKSPACE} && "
             f"tar -xzf {DESIGN_CHECKPOINT_PATH} -C {AUTHORING_WORKSPACE} && "
@@ -2901,7 +2906,9 @@ def recoverable_customization(job: HostedHarnessJob, conversation: Any = None) -
     if conversation is None:
         from simulate.models import HostedHarnessConversation
 
-        conversation = HostedHarnessConversation.no_workspace_objects.filter(job=job).first()
+        conversation = HostedHarnessConversation.no_workspace_objects.filter(
+            job=job
+        ).first()
     return bool(conversation and conversation.latest_workspace_object_key)
 
 
@@ -2931,8 +2938,12 @@ def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, boo
         if recovering:
             from simulate.models import HostedHarnessConversation
 
-            conversation = HostedHarnessConversation.no_workspace_objects.get(job=locked)
-            metadata["customization_resume_object_key"] = conversation.latest_workspace_object_key
+            conversation = HostedHarnessConversation.no_workspace_objects.get(
+                job=locked
+            )
+            metadata["customization_resume_object_key"] = (
+                conversation.latest_workspace_object_key
+            )
             # A previous pause must not replace the newer validated-world checkpoint.
             metadata.pop("customization_parked", None)
         metadata["design"] = {**metadata["design"], "resume_from": str(locked.id)}
@@ -2945,7 +2956,14 @@ def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, boo
         locked.failure = None
         locked.terminal_at = None
         locked.save(
-            update_fields=["payload", "state", "current_stage", "failure", "terminal_at", "updated_at"]
+            update_fields=[
+                "payload",
+                "state",
+                "current_stage",
+                "failure",
+                "terminal_at",
+                "updated_at",
+            ]
         )
     return locked, True
 
