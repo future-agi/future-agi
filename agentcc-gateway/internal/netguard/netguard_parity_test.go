@@ -8,7 +8,7 @@ import (
 )
 
 // testdata/address_classes.json is shared with the backend's address
-// classifier tests (futureagi/tfc/tests/test_ssrf_guard_gateway_parity.py),
+// classifier tests (futureagi/tfc/tests/test_address_classes_gateway_parity.py),
 // so the gateway and the backend answer the same way for every address in it.
 // Loopback and Forbidden are both "never": neither side ever connects to them.
 func TestClassifyMatchesSharedAddressClasses(t *testing.T) {
