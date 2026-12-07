@@ -22,7 +22,7 @@ from simulate.services.harness_workers import (
     timed_messages,
 )
 from simulate.services.hosted_harness_ingestion import WORLD_ACTIONS_KEY
-from simulate.utils.verdicts import is_harness_result
+from simulate.utils.verdicts import is_harness_result, is_pending_placeholder
 
 logger = structlog.get_logger(__name__)
 
@@ -232,12 +232,21 @@ def reread_under_lock(call_executions) -> None:
 def restore_eval_only_rerun_state(call_execution_ids, dispatch_error_message):
     """Put calls back from their eval-only snapshots after the rerun's dispatch failed.
 
+    A slot gets its old row back only while it is as the rerun left it, empty: anything in it now was written since
+    (a verdict of a job the dispatch started after all, another request's placeholder) and stays. A job still
+    running saves its own copy of the call's verdicts and writes over what is restored here.
+
     The rows the rerun kept of the verdicts it replaced stay, even for the
     calls put back: the job may have reached Temporal before the error came
     back, and would then grade the calls again.
     """
     with transaction.atomic():
-        for call_execution in CallExecution.objects.filter(id__in=call_execution_ids):
+        calls = (
+            CallExecution.objects.select_for_update()
+            .filter(id__in=call_execution_ids)
+            .order_by("id")
+        )
+        for call_execution in calls:
             snapshot = (
                 CallExecutionSnapshot.objects.filter(
                     call_execution=call_execution,
@@ -246,28 +255,23 @@ def restore_eval_only_rerun_state(call_execution_ids, dispatch_error_message):
                 .order_by("-created_at")
                 .first()
             )
+            outputs = call_execution.eval_outputs
+            outputs = dict(outputs) if isinstance(outputs, dict) else {}
             if snapshot:
-                call_execution.eval_outputs = snapshot.eval_outputs or {}
-                call_execution.provider_call_data = snapshot.provider_call_data
-                call_execution.overall_score = snapshot.overall_score
-                call_execution.tool_outputs = snapshot.tool_outputs
+                for key, row in (snapshot.eval_outputs or {}).items():
+                    if not outputs.get(key):
+                        outputs[key] = row
+            call_execution.eval_outputs = outputs
 
-            call_execution.call_metadata = call_execution.call_metadata or {}
-            has_eval_outputs = bool(call_execution.eval_outputs)
-            call_execution.call_metadata["eval_started"] = has_eval_outputs
-            call_execution.call_metadata["eval_completed"] = has_eval_outputs
-            call_execution.call_metadata["rerun_dispatch_failed"] = (
-                dispatch_error_message
-            )
-            call_execution.save(
-                update_fields=[
-                    "eval_outputs",
-                    "provider_call_data",
-                    "overall_score",
-                    "tool_outputs",
-                    "call_metadata",
-                ]
-            )
+            metadata = call_execution.call_metadata
+            metadata = dict(metadata) if isinstance(metadata, dict) else {}
+            # A placeholder's writer set both flags with it; a call with a pending slot is not complete.
+            if not any(is_pending_placeholder(row) for row in outputs.values()):
+                metadata["eval_started"] = bool(outputs)
+                metadata["eval_completed"] = bool(outputs)
+            metadata["rerun_dispatch_failed"] = dispatch_error_message
+            call_execution.call_metadata = metadata
+            call_execution.save(update_fields=["eval_outputs", "call_metadata"])
 
 
 def eval_snapshot(call_execution: CallExecution) -> CallExecutionSnapshot:
