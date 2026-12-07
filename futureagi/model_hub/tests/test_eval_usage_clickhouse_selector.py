@@ -1134,3 +1134,110 @@ def test_eval_usage_real_ch25_counts_only_successful_runs(ch_client, monkeypatch
             read_client.close()
         ch_client.execute(f"DROP TABLE IF EXISTS {trace_source}")
         ch_client.execute(f"DROP TABLE IF EXISTS {usage_table}")
+
+
+@pytest.mark.integration
+def test_eval_usage_real_ch25_reads_a_sub_second_end_exactly(ch_client, monkeypatch):
+    """[start, start + 1 microsecond) holds the run at start, not the one after.
+
+    clickhouse-driver drops a datetime's microseconds, which would make both
+    bounds ``start`` and the window empty.
+    """
+
+    suffix = uuid.uuid4().hex[:10]
+    usage_table = f"_test_eval_usage_subsecond_{suffix}"
+    trace_source = f"_test_eval_usage_subsecond_trace_{suffix}"
+    organization_id = uuid.uuid4()
+    workspace_id = uuid.uuid4()
+    template_id = str(uuid.uuid4())
+    start = datetime(2026, 8, 12, tzinfo=UTC)
+    at_start = uuid.uuid4()
+    after_end = uuid.uuid4()
+
+    def row(row_id, log_id, created_at):
+        return (
+            row_id,
+            log_id,
+            organization_id,
+            workspace_id,
+            template_id,
+            "success",
+            '{"output":{"output":"Passed"}}',
+            "",
+            0,
+            created_at,
+            created_at,
+            0,
+            1,
+        )
+
+    ch_client.execute(
+        f"""
+        CREATE TABLE {usage_table} (
+            id Int64,
+            log_id UUID,
+            organization_id UUID,
+            workspace_id Nullable(UUID),
+            source_id String,
+            status String,
+            config String,
+            eval_trace_id String,
+            deleted UInt8,
+            created_at DateTime64(6, 'UTC'),
+            _peerdb_synced_at DateTime64(6, 'UTC'),
+            _peerdb_is_deleted UInt8,
+            _peerdb_version Int64
+        ) ENGINE = MergeTree
+        ORDER BY id
+        """
+    )
+    ch_client.execute(
+        f"""
+        CREATE TABLE {trace_source} (
+            id UUID,
+            project_id UUID,
+            is_deleted UInt8,
+            _version UInt64
+        ) ENGINE = ReplacingMergeTree(_version, is_deleted)
+        ORDER BY (project_id, id)
+        """
+    )
+    try:
+        ch_client.execute(
+            f"INSERT INTO {usage_table} VALUES",
+            [
+                row(1, at_start, start),
+                row(2, after_end, start + timedelta(microseconds=1)),
+            ],
+        )
+        monkeypatch.setattr(eval_usage, "_USAGE_TABLE", usage_table)
+        monkeypatch.setattr(trace_project_scope, "_TRACE_TABLE", trace_source)
+        read_client = ClickHouseClient(
+            host=os.environ.get("CH25_HOST", "127.0.0.1"),
+            port=_ch_test_native_port().port,
+            database="default",
+        )
+        monkeypatch.setattr(eval_usage, "get_clickhouse_client", lambda: read_client)
+
+        result = read_eval_usage(
+            organization_id=str(organization_id),
+            workspace_id=str(workspace_id),
+            project_ids=[],
+            configured_project_ids=(),
+            template_id=template_id,
+            start_date=start,
+            end_date=start + timedelta(microseconds=1),
+            bucket_minutes=60,
+            page=0,
+            page_size=25,
+        )
+
+        assert result.total_runs == 2
+        assert result.runs_period == 1
+        assert sum(bucket.calls for bucket in result.chart) == 1
+        assert [log.log_id for log in result.logs] == [str(at_start)]
+    finally:
+        if "read_client" in locals():
+            read_client.close()
+        ch_client.execute(f"DROP TABLE IF EXISTS {trace_source}")
+        ch_client.execute(f"DROP TABLE IF EXISTS {usage_table}")

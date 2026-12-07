@@ -156,7 +156,9 @@ function getDateParams(dateOption, dateFilter) {
   if (dateOption === "Yesterday") {
     const today = startOfDay(new Date());
     return {
-      start_date: subDays(today, 1).toISOString(),
+      // Yesterday's own start: when today's midnight was skipped, today
+      // starts at 01:00, and one day before that is not a midnight.
+      start_date: startOfDay(subDays(today, 1)).toISOString(),
       end_date: today.toISOString(),
     };
   }

@@ -1,3 +1,4 @@
+/* global process */
 import React from "react";
 import PropTypes from "prop-types";
 import { afterEach, describe, it, expect, vi, beforeEach } from "vitest";
@@ -136,6 +137,32 @@ describe("useEvalUsage date params", () => {
       start_date: new Date(2026, 7, 12).toISOString(),
       end_date: new Date(2026, 7, 13).toISOString(),
     });
+  });
+
+  it("starts Yesterday at its midnight when today's midnight was skipped", async () => {
+    // Santiago's clocks jumped from 00:00 to 01:00 on 8 September 2024, so
+    // that day starts at 01:00 (-03:00) and 7 September at 00:00 (-04:00).
+    const previousZone = process.env.TZ;
+    process.env.TZ = "America/Santiago";
+    try {
+      // Without the zone the test passes whatever the code does.
+      expect(new Date(2024, 8, 8).getHours()).toBe(1);
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2024-09-08T18:30:00.000Z"));
+      const wrapper = createQueryWrapper();
+      renderHook(() => useEvalUsageChart("t1", "1d", "Yesterday", null), {
+        wrapper,
+      });
+      await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(1));
+      expect(mocks.get.mock.calls[0][1].params).toMatchObject({
+        start_date: "2024-09-07T04:00:00.000Z",
+        end_date: "2024-09-08T04:00:00.000Z",
+      });
+    } finally {
+      // Assigning undefined would set the zone to the string "undefined".
+      if (previousZone === undefined) delete process.env.TZ;
+      else process.env.TZ = previousZone;
+    }
   });
 
   it("uses refresh=true only for an explicit chart refresh", async () => {

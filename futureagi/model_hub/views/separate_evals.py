@@ -5931,6 +5931,23 @@ def eval_usage_snapshot_lists_by_source(snapshot) -> bool:
     )
 
 
+# How a Usage payload ends its range: ``end_date`` is exclusive, so a one-day
+# pick has no chart bucket and no run at the next midnight. Every payload this
+# code computes carries it. An older worker read ``end_date`` as inclusive and
+# can still take a refresh job keyed by the new identity during a rolling
+# deploy, so a payload without this value is a cache miss.
+EVAL_USAGE_RANGE_END = "exclusive"
+
+
+def eval_usage_snapshot_is_servable(snapshot) -> bool:
+    """Whether a cached Usage payload was computed under the current rules."""
+
+    return (
+        eval_usage_snapshot_lists_by_source(snapshot)
+        and snapshot.get("range_end") == EVAL_USAGE_RANGE_END
+    )
+
+
 def _eval_usage_source_project_ids(request, workspace, template_id) -> list[str]:
     """Projects whose trace-attached eval logs the Usage page may list.
 
@@ -6129,6 +6146,10 @@ class EvalUsageStatsView(APIView):
                 # source (TH-4804) dropped logs whose eval config had moved or
                 # been deleted; a new identity never serves them.
                 "trace_logs_by": EVAL_USAGE_TRACE_LOGS_BY,
+                # Snapshots computed while end_date was inclusive count runs
+                # and chart a bucket at the end; a new identity never serves
+                # them.
+                "range_end": EVAL_USAGE_RANGE_END,
                 # Which logs are listed depends on the projects the caller may
                 # read and, for older logs, on the projects running this eval:
                 # a snapshot computed for another scope is never served.
@@ -6138,7 +6159,7 @@ class EvalUsageStatsView(APIView):
             }
             if clickhouse_usage_enabled:
                 previous_exact = read_exact_snapshot("eval-usage", cache_identity)
-                if not eval_usage_snapshot_lists_by_source(previous_exact):
+                if not eval_usage_snapshot_is_servable(previous_exact):
                     previous_exact = None
                 if not getattr(request, "_exact_aggregation_worker", False):
                     return self._gm.success_response(
@@ -6160,7 +6181,7 @@ class EvalUsageStatsView(APIView):
                                 page,
                                 page_size,
                             ),
-                            accept_snapshot=eval_usage_snapshot_lists_by_source,
+                            accept_snapshot=eval_usage_snapshot_is_servable,
                         )
                     )
 
@@ -6221,7 +6242,9 @@ class EvalUsageStatsView(APIView):
                     bucket.bucket.isoformat(): bucket for bucket in usage_read.chart
                 }
                 current_bucket = _round_to_usage_bucket(start_date, bucket_minutes)
-                while current_bucket < end_date:
+                # An empty half-open range [t, t) has no bucket, even when t
+                # falls inside one; the fallback below charts none either.
+                while start_date < end_date and current_bucket < end_date:
                     ts_key = current_bucket.isoformat()
                     bucket = chart_by_bucket.get(ts_key)
                     avg_duration = _finite_usage_metric(
@@ -6638,6 +6661,7 @@ class EvalUsageStatsView(APIView):
             # instead of shipping a drifted shape to the FE.
             serialized = EvalUsageStatsResponseResultSerializer(instance=response).data
             serialized["trace_logs_by"] = EVAL_USAGE_TRACE_LOGS_BY
+            serialized["range_end"] = EVAL_USAGE_RANGE_END
             if (
                 getattr(request, "_exact_aggregation_worker", False)
                 or not clickhouse_usage_enabled

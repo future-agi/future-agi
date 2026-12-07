@@ -24,9 +24,18 @@ from model_hub.selectors.eval_usage import (
 )
 from model_hub.serializers.contracts import EvalUsageQuerySerializer
 from model_hub.views import separate_evals
+from tracer.services import exact_aggregation_cache
+from tracer.services.exact_aggregation_cache import publish_exact_snapshot
 
 DAY = datetime(2026, 8, 12, tzinfo=UTC)
 NEXT_DAY = DAY + timedelta(days=1)
+ONE_DAY_QUERY = {
+    "page": 0,
+    "page_size": 25,
+    "period": "1d",
+    "start_date": DAY.isoformat(),
+    "end_date": NEXT_DAY.isoformat(),
+}
 
 
 def _template(organization, workspace):
@@ -161,3 +170,124 @@ def test_clickhouse_one_day_custom_range_has_no_next_midnight_bucket(
     ]
     assert timestamps == [DAY + timedelta(hours=6 * index) for index in range(4)]
     assert sum(point["calls"] for point in response.data["result"]["chart"]) == 2
+    # The payload the worker caches names its range rule.
+    assert response.data["result"]["range_end"] == "exclusive"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("worker", ["older", "current"])
+def test_a_chart_cached_with_an_inclusive_end_is_not_served(
+    auth_client, organization, workspace, settings, monkeypatch, worker
+):
+    """During a rolling deploy an older worker can take this request's refresh
+    job and cache its chart under the current identity. It read end_date as
+    inclusive, so its one-day chart has a fifth bucket at the next midnight.
+    Only a payload that names the exclusive end is served."""
+
+    settings.EVAL_USAGE_CLICKHOUSE_ENABLED = True
+    monkeypatch.setattr(separate_evals, "is_clickhouse_enabled", lambda: True)
+    monkeypatch.setattr(
+        separate_evals, "eval_usage_snapshot_is_stale", lambda **_kwargs: False
+    )
+    template = _template(organization, workspace)
+    asked = []
+    cache_only = exact_aggregation_cache.read_or_schedule_exact_snapshot
+
+    def read(namespace, identity, **kwargs):
+        asked.append(identity)
+        return cache_only(namespace, identity, **{**kwargs, "schedule_on_miss": False})
+
+    monkeypatch.setattr(separate_evals, "read_or_schedule_exact_snapshot", read)
+
+    def usage():
+        response = auth_client.get(
+            f"/model-hub/eval-templates/{template.id}/usage/", ONE_DAY_QUERY
+        )
+        assert response.status_code == 200, response.content
+        return response.json()["result"]
+
+    assert usage()["query_status"] == "pending"
+    identity = asked[-1]
+    assert identity["range_end"] == "exclusive"
+    buckets = 5 if worker == "older" else 4
+    payload = {
+        "template_id": str(template.id),
+        "stats": {"runs_period": buckets, "success_count": buckets, "error_count": 0},
+        "chart": [
+            {"timestamp": (DAY + timedelta(hours=6 * index)).isoformat(), "calls": 1}
+            for index in range(buckets)
+        ],
+        "query_complete": True,
+        "query_status": "complete",
+        "query_sampled": False,
+        # Both workers list logs by the current rule.
+        "trace_logs_by": separate_evals.EVAL_USAGE_TRACE_LOGS_BY,
+    }
+    if worker == "current":
+        payload["range_end"] = "exclusive"
+    publish_exact_snapshot("eval-usage", identity, payload)
+
+    result = usage()
+
+    if worker == "older":
+        assert result["query_status"] == "pending"
+        assert result["chart"] == []
+    else:
+        assert result["query_status"] == "complete"
+        assert len(result["chart"]) == 4
+
+
+@pytest.mark.django_db
+def test_an_empty_range_has_no_chart_point_on_either_read(
+    auth_client, organization, workspace, settings, monkeypatch
+):
+    """[t, t) holds no instant. With t inside a 6-hour bucket, not on its
+    boundary, neither the ClickHouse read nor the fallback charts that bucket."""
+
+    instant = DAY + timedelta(hours=12, minutes=30)
+    template = _template(organization, workspace)
+    _run_at(template, organization, workspace, instant)
+    query = {
+        **ONE_DAY_QUERY,
+        "start_date": instant.isoformat(),
+        "end_date": instant.isoformat(),
+    }
+
+    settings.EVAL_USAGE_CLICKHOUSE_ENABLED = False
+    response = auth_client.get(f"/model-hub/eval-templates/{template.id}/usage/", query)
+    assert response.status_code == 200, response.content
+    fallback = response.json()["result"]
+
+    settings.EVAL_USAGE_CLICKHOUSE_ENABLED = True
+    monkeypatch.setattr(separate_evals, "is_clickhouse_enabled", lambda: True)
+    monkeypatch.setattr(
+        separate_evals,
+        "read_eval_usage",
+        lambda **_kwargs: EvalUsageRead(
+            total_runs=1,
+            runs_period=0,
+            chart=[],
+            logs=[],
+            completeness=EvalUsageReadCompleteness.COMPLETE,
+            unavailable_fields=(),
+        ),
+    )
+    serializer = EvalUsageQuerySerializer(data=query)
+    serializer.is_valid(raise_exception=True)
+    request = SimpleNamespace(
+        validated_query_data=serializer.validated_data,
+        organization=organization,
+        workspace=workspace,
+        user=SimpleNamespace(organization=organization),
+        _exact_aggregation_worker=True,
+    )
+    response = unwrap(separate_evals.EvalUsageStatsView.get)(
+        separate_evals.EvalUsageStatsView(), request, template.id
+    )
+    assert response.status_code == 200, response.data
+    clickhouse = response.data["result"]
+
+    assert fallback["stats"]["runs_period"] == 0
+    assert clickhouse["stats"]["runs_period"] == 0
+    assert fallback["chart"] == []
+    assert clickhouse["chart"] == []
