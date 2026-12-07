@@ -372,7 +372,7 @@ def _revoke_deleted_key_on_gateway(key_id, gateway_key_id, org_id, outcome):
             return
         client.revoke_key(gateway_key_id)
         outcome.state = GatewayRevokeOutcome.CONFIRMED
-    except Exception:
+    except Exception:  # noqa: BLE001 — best-effort external notification boundary
         outcome.state = GatewayRevokeOutcome.FAILED
         logger.warning(
             "api_key_delete_gateway_revoke_failed",
