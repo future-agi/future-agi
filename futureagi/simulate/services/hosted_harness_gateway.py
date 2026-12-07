@@ -3592,9 +3592,10 @@ class HostedHarnessGateway:
             )
         if policy is not None:
             # The agent's model is the trainer's: the provider hosts its own keys and model base
-            # URLs would open stay closed, so it cannot answer without the trainer. A tool's base
-            # URL (CRM_BASE_URL) stays open. Hosts the run itself needs (the trainer's, the
-            # simulator's providers and gateway, Platform) and hosts the customer listed stay open.
+            # URLs would open stay closed, even when the customer lists one, so it cannot answer
+            # without the trainer. A tool's base URL (CRM_BASE_URL) and any other customer-listed
+            # host stay open, as do hosts the run itself needs (the trainer's, the simulator's
+            # providers and gateway, Platform).
             # shortcut: exact hosts only, so a provider host the simulator shares (Vertex),
             # a customer wildcard covering one, or unrestricted egress leaves it reachable;
             # policy_not_called still leaves such an episode unlabelled.
@@ -3603,9 +3604,6 @@ class HostedHarnessGateway:
                 policy_host,
                 platform_host,
                 _hostname_from_url(simulator_env.get("AGENTCC_BASE_URL")),
-                *_normalize_egress_domains(
-                    payload["security"]["allowed_egress_domains"]
-                ),
             }
             model_secrets = {
                 name: value

@@ -1032,16 +1032,16 @@ def test_the_launch_sends_the_key_only_in_secrets_json_and_opens_the_trainer_hos
             {"llm.example.test"},
             {"crm.example.test", "orders.example.test"},
         ),
-        # A host the customer listed stays open, even when it is the agent's model host.
+        # A model host closes even when the customer lists it; a listed tool host stays open.
         (
             {
                 "OPENAI_API_KEY": "o",
-                "ANTHROPIC_API_KEY": "a",
                 "LLM_BASE_URL": "https://llm.example.test/v1",
+                "CRM_BASE_URL": "https://crm.example.test",
             },
-            ["llm.example.test", "api.openai.com"],
-            {"api.anthropic.com"},
+            ["llm.example.test", "api.openai.com", "crm.example.test"],
             {"llm.example.test", "api.openai.com"},
+            {"crm.example.test"},
         ),
     ],
 )
