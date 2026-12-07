@@ -7,8 +7,10 @@ version/agent aggregates. Postgres supplies every navigable catalogue identity.
 
 import json
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from datetime import UTC, timedelta
 from math import isfinite
+from time import monotonic
 from uuid import UUID
 
 from django.utils import timezone
@@ -23,6 +25,7 @@ from model_hub.models.skills_hub_v12 import (
     HubSkillContextDependency,
 )
 from model_hub.selectors.skills_hub_v12 import get_resource, resources_for_scope
+from model_hub.services.skills_hub.consequences import consequence_payload
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.runtime_reads import (
     CATALOG_LIMIT,
@@ -33,6 +36,7 @@ from model_hub.services.skills_hub.runtime_reads import (
     query_identity,
 )
 from model_hub.services.skills_hub.runtime_usage import (
+    MAX_PROJECTS,
     MIN_EVALUATED,
     MIN_TRACES,
     TOTALS_NOTE,
@@ -40,10 +44,13 @@ from model_hub.services.skills_hub.runtime_usage import (
     adoption_state,
     agent_identity,
     closure_diff,
+    counts_verdict,
+    merge_verdict_counts,
     move_windows,
     read_runtime_statement,
     regression_verdict,
     runtime_diagnosis,
+    verdict_counts,
 )
 from model_hub.services.skills_hub.usage import can_record
 from tracer.models.custom_eval_config import CustomEvalConfig
@@ -114,21 +121,42 @@ def number(value):
 
 
 class RuntimeFacts:
-    def __init__(self, *, principal, workspace, query, session=None):
+    def __init__(
+        self,
+        *,
+        principal=None,
+        workspace,
+        query,
+        session=None,
+        scope=None,
+        resource=None,
+    ):
+        # Request reads pass the current principal. The scheduled consequence job
+        # has no principal; it passes the skill's own explicit scope and the
+        # resource it already loaded, which must belong to that scope.
+        if (principal is None) == (scope is None):
+            raise ValueError("Pass exactly one of principal or scope.")
         self.query, self.principal = query, principal
-        self.resource = (
-            get_resource(
+        self.scope = scope or principal.scope
+        if resource is not None:
+            if (
+                resource.organization_id != self.scope.organization_id
+                or resource.workspace_id != self.scope.workspace_id
+            ):
+                raise SkillsHubError(
+                    "resource_not_found", "Resource not found.", status=404
+                )
+            self.resource = resource
+        elif query.get("resource_id"):
+            if principal is None:
+                raise ValueError("A scoped read must pass its resource.")
+            self.resource = get_resource(
                 principal=principal,
                 resource_id=query["resource_id"],
                 kind=query["kind"],
             )
-            if query.get("resource_id")
-            else None
-        )
-        all_projects = {
-            str(row.pk): row.name
-            for row in projects_in_scope(principal=principal, workspace=workspace)
-        }
+        else:
+            self.resource = None
         requested = query.get("project_ids")
         if query.get("project_id"):
             if requested is not None and str(query["project_id"]) not in requested:
@@ -138,6 +166,17 @@ class RuntimeFacts:
                     status=400,
                 )
             requested = [str(query["project_id"])]
+        projects = projects_in_scope(
+            principal=principal, workspace=workspace, scope=self.scope
+        )
+        if requested is not None:
+            # An explicit selection loads only the requested ids from the
+            # authorized catalogue. ProjectScope.select still refuses the read
+            # when any requested id is missing from that catalogue.
+            projects = projects.filter(pk__in=sorted(uuid_values(requested)))
+        all_projects = {
+            str(pk): name for pk, name in projects.values_list("pk", "name")
+        }
         scope = ProjectScope.select(
             workspace_ids=all_projects,
             readable_ids=all_projects,
@@ -145,7 +184,7 @@ class RuntimeFacts:
         )
         self.projects = {key: all_projects[key] for key in scope.project_ids}
         self.truncated = scope.truncated
-        skills = resources_for_scope(scope=principal.scope, kind="skill")
+        skills = resources_for_scope(scope=self.scope, kind="skill")
         if self.resource is not None and self.resource.kind == "skill":
             skills = skills.filter(pk=self.resource.pk)
         if query.get("_context_comparison"):
@@ -202,7 +241,7 @@ class RuntimeFacts:
         self.skills = self.selected_skills
         self.contexts = {
             str(row.pk): row
-            for row in resources_for_scope(scope=principal.scope, kind="agent_context")[
+            for row in resources_for_scope(scope=self.scope, kind="agent_context")[
                 : CATALOG_LIMIT + 1
             ]
         }
@@ -361,8 +400,8 @@ class RuntimeFacts:
             self.navigation_bindings = {
                 str(b.pk): b
                 for b in HubSkillContextBinding.objects.filter(
-                    organization_id=self.principal.scope.organization_id,
-                    workspace_id=self.principal.scope.workspace_id,
+                    organization_id=self.scope.organization_id,
+                    workspace_id=self.scope.workspace_id,
                     context_id__in=self.contexts,
                     pk__in=uuid_values(binding_ids),
                     retired_at__isnull=True,
@@ -1533,6 +1572,215 @@ def comparison_snapshots(links, *, event, window):
                 }
 
 
+def label_move_windows(*, events, event, now, window_hours):
+    """Windows around one move; `events` are the same label's moves up to now."""
+    previous = (
+        events.filter(created_at__lt=event.created_at).order_by("-created_at").first()
+        if event
+        else None
+    )
+    return move_windows(
+        moved_at=event.created_at if event else now,
+        now=now,
+        window=timedelta(hours=window_hours),
+        previous_move_at=previous.created_at if previous else None,
+    )
+
+
+@dataclass
+class MoveCohorts:
+    old_id: str | None
+    new_id: str | None
+    version_field: str
+    old_loads: list
+    new_loads: list
+    before_agents: dict
+    after_agents: dict
+    moved_agents: dict
+    common: set
+    old_metrics: dict
+    new_metrics: dict
+    verdict: dict
+    pooled_before: dict
+    pooled_after: dict
+
+
+def move_cohorts(before, after, *, event, resource, complete):
+    """Split read facts into the moved-from and moved-to cohorts and judge them.
+
+    Shared by the comparison projection and the scheduled consequence job, so
+    both apply the one verdict rule to the same cohorts.
+    """
+    versions = {row.number: str(row.pk) for row in resource.versions.all()}
+    old_id = (
+        versions.get(event.from_version)
+        if event and event.from_version is not None
+        else None
+    )
+    new_id = (
+        versions.get(event.to_version)
+        if event and event.to_version is not None
+        else None
+    )
+    version_field = (
+        "context_version_id" if resource.kind == "agent_context" else "skill_version_id"
+    )
+    old_loads = (
+        [row for row in before.loads if str(row[version_field]) == old_id]
+        if event
+        else before.loads
+    )
+    new_loads = (
+        [row for row in after.loads if str(row[version_field]) == new_id]
+        if event
+        else after.loads
+    )
+    before_agents, after_agents = defaultdict(list), defaultdict(list)
+    moved_agents = defaultdict(list)
+    for row in old_loads:
+        before_agents[agent_key(row)].append(row)
+    for row in after.loads:
+        after_agents[agent_key(row)].append(row)
+    # The verdict compares the moved-to version only. All-version after loads
+    # stay in after_agents for adoption and old-load navigation.
+    for row in new_loads:
+        moved_agents[agent_key(row)].append(row)
+    common = before_agents.keys() & moved_agents.keys()
+    old_metrics = {key: before.metrics(rows) for key, rows in before_agents.items()}
+    new_metrics = {key: after.metrics(rows) for key, rows in moved_agents.items()}
+    verdict = regression_verdict(old_metrics, new_metrics, complete=complete)
+    pooled_before = before.metrics(
+        [row for row in old_loads if agent_key(row) in common]
+    )
+    pooled_after = after.metrics([row for row in new_loads if agent_key(row) in common])
+    return MoveCohorts(
+        old_id=old_id,
+        new_id=new_id,
+        version_field=version_field,
+        old_loads=old_loads,
+        new_loads=new_loads,
+        before_agents=before_agents,
+        after_agents=after_agents,
+        moved_agents=moved_agents,
+        common=common,
+        old_metrics=old_metrics,
+        new_metrics=new_metrics,
+        verdict=verdict,
+        pooled_before=pooled_before,
+        pooled_after=pooled_after,
+    )
+
+
+# One tick reads at most this many batches of MAX_PROJECTS projects per move.
+CONSEQUENCE_PROJECT_BATCHES = 20
+
+
+def move_consequence_verdict(
+    *,
+    scope,
+    workspace,
+    resource,
+    event,
+    now,
+    window_hours,
+    deadline=None,
+    after_project=None,
+    counts=None,
+):
+    """Judge one label move for the scheduled job, without a request principal.
+
+    `resource` must already be the skill loaded for `scope`; RuntimeFacts
+    rechecks that. Projects are read in id order, MAX_PROJECTS at a time, up to
+    CONSEQUENCE_PROJECT_BATCHES batches per call. A scan that needs more calls
+    resumes after `after_project`, the last project an earlier call read, and
+    adds to that call's `counts`; the caller pins `now` to the scan's first
+    call, so every call reads the same evidence window. Agents are keyed by
+    project, so batches never share an agent and their counts add up. The
+    counts keep metric names and agent numbers only, never a project, service
+    or agent identity.
+
+    `finished` is false while projects after the returned `after_project` are
+    still unread (the batch cap or the `deadline`, a time.monotonic() value,
+    stopped this call). Read failures propagate as SkillsHubError (503) so the
+    job can back off; no verdict is invented for a failed read.
+    """
+    events = resource.label_events.filter(label=event.label, created_at__lte=now)
+    windows = label_move_windows(
+        events=events, event=event, now=now, window_hours=window_hours
+    )
+    limit = MAX_PROJECTS * CONSEQUENCE_PROJECT_BATCHES
+    projects = projects_in_scope(workspace=workspace, scope=scope)
+    if after_project is not None:
+        projects = projects.filter(pk__gt=after_project)
+    project_ids = [
+        str(pk) for pk in projects.values_list("pk", flat=True)[: limit + 1]
+    ]
+    covered = project_ids[:limit]
+    finished = len(project_ids) <= limit
+    truncated = False
+    combined = merge_verdict_counts(counts, {})
+    for offset in range(0, len(covered), MAX_PROJECTS):
+        if deadline is not None and monotonic() >= deadline:
+            finished = False
+            break
+        batch = covered[offset : offset + MAX_PROJECTS]
+        base = {
+            "resource_id": str(resource.pk),
+            "kind": resource.kind,
+            "project_ids": batch,
+        }
+        session = RuntimeReadSession(
+            V2AnalyticsQueryService(), deadline=ReadDeadline.start(3000)
+        )
+        before = RuntimeFacts(
+            scope=scope,
+            resource=resource,
+            workspace=workspace,
+            query=base,
+            session=session,
+        ).read(start=windows["before"]["from"], end=windows["before"]["to"])
+        after = RuntimeFacts(
+            scope=scope,
+            resource=resource,
+            workspace=workspace,
+            query=base,
+            session=session,
+        ).read(start=windows["after"]["from"], end=windows["after"]["to"])
+        cohorts = move_cohorts(
+            before, after, event=event, resource=resource, complete=windows["complete"]
+        )
+        truncated = truncated or before.truncated or after.truncated
+        part = verdict_counts(
+            regression_verdict(
+                cohorts.old_metrics,
+                cohorts.new_metrics,
+                complete=windows["complete"],
+            )["by_agent"]
+        )
+        part.update(
+            before_traces=cohorts.pooled_before["traces"],
+            after_traces=cohorts.pooled_after["traces"],
+            agents=len(cohorts.common),
+        )
+        combined = merge_verdict_counts(combined, part)
+        after_project = batch[-1]
+    verdict = counts_verdict(combined, complete=windows["complete"])
+    return {
+        "verdict": verdict["verdict"],
+        "trigger": verdict["trigger"],
+        "complete": windows["complete"],
+        "ends_at": windows["ends_at"],
+        "before_traces": combined["before_traces"],
+        "after_traces": combined["after_traces"],
+        "agents": combined["agents"],
+        # Some project is unread: after the cursor, or inside a batch.
+        "truncated": truncated or not finished,
+        "finished": finished,
+        "after_project": after_project,
+        "counts": combined,
+    }
+
+
 def comparison(*, principal, workspace, query):
     # A cursor page reuses the move and clock page 1 resolved. A newer move or a
     # later "now" would change the rows the cursor's page key walks. Each page
@@ -1577,18 +1825,8 @@ def comparison(*, principal, workspace, query):
         if event is not None:
             next_pin = {"event_id": str(event.pk), "now": now.isoformat()}
         hours = int(query["window"][:-1]) * (24 if query["window"][-1] == "d" else 1)
-        previous = (
-            events.filter(created_at__lt=event.created_at)
-            .order_by("-created_at")
-            .first()
-            if event
-            else None
-        )
-        windows = move_windows(
-            moved_at=event.created_at if event else now,
-            now=now,
-            window=timedelta(hours=hours),
-            previous_move_at=previous.created_at if previous else None,
+        windows = label_move_windows(
+            events=events, event=event, now=now, window_hours=hours
         )
     base = {
         key: value
@@ -1609,48 +1847,24 @@ def comparison(*, principal, workspace, query):
     if event is None and "before_from" not in query:
         before.loads, after.loads = [], []
         windows.update(complete=True, ends_at=None)
-    versions = {row.number: str(row.pk) for row in resource.versions.all()}
-    old_id = (
-        versions.get(event.from_version)
-        if event and event.from_version is not None
-        else None
+    cohorts = move_cohorts(
+        before, after, event=event, resource=resource, complete=windows["complete"]
     )
-    new_id = (
-        versions.get(event.to_version)
-        if event and event.to_version is not None
-        else None
+    old_id, new_id, version_field = (
+        cohorts.old_id,
+        cohorts.new_id,
+        cohorts.version_field,
     )
-    version_field = (
-        "context_version_id" if resource.kind == "agent_context" else "skill_version_id"
+    old_loads, new_loads = cohorts.old_loads, cohorts.new_loads
+    before_agents, after_agents, moved_agents = (
+        cohorts.before_agents,
+        cohorts.after_agents,
+        cohorts.moved_agents,
     )
-    old_loads = (
-        [row for row in before.loads if str(row[version_field]) == old_id]
-        if event
-        else before.loads
-    )
-    new_loads = (
-        [row for row in after.loads if str(row[version_field]) == new_id]
-        if event
-        else after.loads
-    )
-    before_agents, after_agents = defaultdict(list), defaultdict(list)
-    moved_agents = defaultdict(list)
-    for row in old_loads:
-        before_agents[agent_key(row)].append(row)
-    for row in after.loads:
-        after_agents[agent_key(row)].append(row)
-    # The verdict compares the moved-to version only. All-version after loads
-    # stay in after_agents for adoption and old-load navigation.
-    for row in new_loads:
-        moved_agents[agent_key(row)].append(row)
-    common = before_agents.keys() & moved_agents.keys()
-    old_metrics = {key: before.metrics(rows) for key, rows in before_agents.items()}
-    new_metrics = {key: after.metrics(rows) for key, rows in moved_agents.items()}
-    verdict = regression_verdict(old_metrics, new_metrics, complete=windows["complete"])
-    pooled_before = before.metrics(
-        [row for row in old_loads if agent_key(row) in common]
-    )
-    pooled_after = after.metrics([row for row in new_loads if agent_key(row) in common])
+    common = cohorts.common
+    old_metrics, new_metrics = cohorts.old_metrics, cohorts.new_metrics
+    verdict = cohorts.verdict
+    pooled_before, pooled_after = cohorts.pooled_before, cohorts.pooled_after
     rows = [
         {
             "agent": before.agent(key),
@@ -1823,4 +2037,5 @@ def comparison(*, principal, workspace, query):
         "next_cursor": cursor,
         "truncated": before.truncated or after.truncated,
         "totals_note": TOTALS_NOTE,
+        "consequence": consequence_payload(event),
     }

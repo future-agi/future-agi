@@ -2157,6 +2157,11 @@ SKILLS_CONTEXT_CONSUMPTION_ENABLED = os.getenv(
 SKILLS_CONTEXT_CAMPAIGNS_ENABLED = os.getenv(
     "SKILLS_CONTEXT_CAMPAIGNS_ENABLED", "false"
 ).lower() in ("true", "1", "yes")
+# The scheduled label-consequence job reads ClickHouse every 15 minutes for each
+# watched production or protected label move. Keep it off until enabled per deploy.
+SKILLS_LABEL_CONSEQUENCES_ENABLED = os.getenv(
+    "SKILLS_LABEL_CONSEQUENCES_ENABLED", "false"
+).lower() in ("true", "1", "yes")
 
 
 def _skills_load_via_denylist() -> dict[str, tuple[str, ...]]:

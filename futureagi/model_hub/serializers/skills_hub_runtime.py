@@ -246,6 +246,8 @@ class RuntimeComparisonResult(_RuntimeFields):
     next_cursor = serializers.CharField(allow_null=True)
     truncated = serializers.BooleanField()
     totals_note = serializers.CharField()
+    # The settled outcome the scheduled job recorded for this move, if any.
+    consequence = serializers.DictField(allow_null=True, required=False)
 
 
 class LatestLoadQuery(serializers.Serializer):

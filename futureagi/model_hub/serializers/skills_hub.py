@@ -829,6 +829,45 @@ class HistoryActor(Person):
     kind = s.ChoiceField(choices=["user", "api_key"])
 
 
+class ConsequenceEvidence(HubSerializer):
+    class Meta:
+        ref_name = None
+
+    before_traces = s.IntegerField()
+    after_traces = s.IntegerField()
+    agents = s.IntegerField()
+    truncated = s.BooleanField()
+
+
+class ConsequenceTrigger(HubSerializer):
+    """Which kind of metric decided the outcome, and for how many agents.
+
+    No project, service or agent identity and no per-agent value is kept.
+    """
+
+    class Meta:
+        ref_name = None
+
+    metric = s.CharField()
+    agents = s.IntegerField()
+
+
+class LabelConsequence(HubSerializer):
+    """The recorded outcome of one label move, once the evidence settled it."""
+
+    class Meta:
+        # Swagger 2 references discard field-level nullability; inline nullable DTOs.
+        ref_name = None
+
+    outcome = s.ChoiceField(choices=["regressed", "held", "insufficient_evidence"])
+    verdict = s.CharField()
+    window_hours = s.IntegerField()
+    window_complete = s.BooleanField()
+    trigger = ConsequenceTrigger(allow_null=True)
+    evidence = ConsequenceEvidence()
+    evaluated_at = s.DateTimeField()
+
+
 class LabelEvent(HubSerializer):
     event_id = s.UUIDField(source="pk", read_only=True)
     release_revision = s.IntegerField(allow_null=True)
@@ -838,6 +877,14 @@ class LabelEvent(HubSerializer):
     actor = s.SerializerMethodField()
     note = s.CharField(allow_blank=True)
     created_at = s.DateTimeField()
+    consequence = s.SerializerMethodField()
+
+    @swagger_serializer_method(serializer_or_field=LabelConsequence(allow_null=True))
+    def get_consequence(self, obj):
+        from model_hub.services.skills_hub.consequences import consequence_payload
+
+        payload = consequence_payload(obj)
+        return LabelConsequence(payload).data if payload else None
 
     @swagger_serializer_method(serializer_or_field=HistoryActor(allow_null=True))
     def get_actor(self, obj):
