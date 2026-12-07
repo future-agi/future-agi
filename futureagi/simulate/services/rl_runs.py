@@ -88,6 +88,11 @@ def _policy(policy: Mapping[str, str]) -> tuple[str, str]:
         scheme, hostname = "", None
     if scheme != "https" or not hostname:
         raise _refuse("policy_invalid", "policy.base_url must be an https:// URL.")
+    if target.username is not None or target.password is not None or target.query:
+        raise _refuse(
+            "policy_invalid",
+            "policy.base_url must not include credentials or query parameters.",
+        )
     from simulate.services.hosted_harness_gateway import _validate_egress_host
 
     try:

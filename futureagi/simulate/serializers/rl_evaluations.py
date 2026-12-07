@@ -8,7 +8,7 @@ class RlEvaluationPolicySerializer(serializers.Serializer):
     """The checkpoint's endpoint. Where it points is checked by the service; ``model`` is the
     model name the endpoint serves, needed by ``policy_only`` only."""
 
-    base_url = serializers.CharField()
+    base_url = serializers.CharField(max_length=2048)
     api_key = serializers.CharField(write_only=True, trim_whitespace=True)
     model = serializers.CharField(required=False, allow_blank=True, max_length=200)
 
@@ -53,8 +53,8 @@ class RlEvaluationSerializer(serializers.Serializer):
     test_tasks = serializers.IntegerField()
     total = serializers.IntegerField()
     graded = serializers.IntegerField()
-    passed = serializers.IntegerField()
-    failed = serializers.IntegerField()
+    passed = serializers.IntegerField(allow_null=True)
+    failed = serializers.IntegerField(allow_null=True)
     ungraded = serializers.IntegerField()
     running = serializers.IntegerField()
     waiting = serializers.IntegerField()

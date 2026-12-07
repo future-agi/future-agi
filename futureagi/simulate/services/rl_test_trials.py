@@ -179,10 +179,14 @@ def stop_reason_of(evaluation: RlEvaluation) -> str | None:
     from accounts.models.user import OrgApiKey
     from simulate.models.harness_versioning import HarnessLockedVersion
 
+    now = timezone.now()
     if (
         evaluation.api_key_id is None
         or not OrgApiKey.no_workspace_objects.filter(
-            id=evaluation.api_key_id, enabled=True, deleted=False
+            Q(expires_at__isnull=True) | Q(expires_at__gt=now),
+            id=evaluation.api_key_id,
+            enabled=True,
+            deleted=False,
         ).exists()
     ):
         return "key_revoked"
@@ -278,7 +282,6 @@ def _recover_lost(trial: Trial) -> None:
             ungraded_code="worker_lost",
         )
     if recovered and session is not None:
-        rl_sessions.emit_interrupted_usage(session)
         rl_sessions.cancel_sessions(
             RlSession.no_workspace_objects.filter(id=session.id), "closed"
         )
@@ -335,7 +338,16 @@ def advance(evaluation: RlEvaluation) -> None:
 
                 transaction.on_commit(_schedule)
     if not trials.filter(state__in=(Trial.State.PENDING, Trial.State.RUNNING)).exists():
-        _finalize(evaluation, RlEvaluation.State.COMPLETED, counts(evaluation))
+        eval_counts = counts(evaluation)
+        if eval_counts.graded == 0:
+            _finalize(
+                evaluation,
+                RlEvaluation.State.FAILED,
+                eval_counts,
+                "sandbox_failed",
+            )
+        else:
+            _finalize(evaluation, RlEvaluation.State.COMPLETED, eval_counts)
 
 
 def _org_room(organization_id) -> int:
@@ -391,9 +403,9 @@ def play_trial(trial_id: str, claimed_at: datetime) -> None:
             # it counts as lost: hand it back now, no attempt spent.
             raise _Wait(timedelta(0))
         reward, code = _play(trial, evaluation, last_start)
-        # The episode is over: the sweep deletes its sandbox now, not after the idle timeout.
-        _close(trial)
         _settle(trial, claimed_at, reward=reward, code=code)
+        # The episode is over: the sweep deletes its sandbox now, not after the idle timeout.
+        _safe_close(trial)
     except _Wait as wait:
         _fenced(
             trial,
@@ -401,22 +413,22 @@ def play_trial(trial_id: str, claimed_at: datetime) -> None:
             state=Trial.State.PENDING,
             claimed_at=None,
             not_before=timezone.now() + wait.after,
-            session=trial.session,
+            session=None,
         )
+        _safe_close(trial)
     except _Ungraded as ungraded:
-        _close(trial)
         _settle(trial, claimed_at, reward=None, code=ungraded.code)
+        _safe_close(trial)
     except _Stop as stop:
         trial.refresh_from_db(fields=["session"])
-        _close(trial)
         if trial.session is not None:
             rl_sessions.emit_interrupted_usage(trial.session)
         _settle(trial, claimed_at, reward=None, code=_code_for(stop.reason))
+        _safe_close(trial)
         _stop(evaluation.id, stop.reason)
     except Exception as exc:
         if not isinstance(exc, _PlatformFault):
             logger.exception("rl_test_trial_failed", trial_id=str(trial.id))
-        _close(trial)
         evaluation.refresh_from_db(fields=["stop_reason"])
         if evaluation.stop_reason:
             _settle(
@@ -440,6 +452,7 @@ def play_trial(trial_id: str, claimed_at: datetime) -> None:
                 reward=None,
                 ungraded_code="sandbox_failed",
             )
+        _safe_close(trial)
     finally:
         from simulate.services.rl_evaluations import advance_one
 
@@ -487,6 +500,13 @@ def _settle(
 def _close(trial: Trial) -> None:
     if trial.session is not None:
         rl_sessions.close_session(trial.session)
+
+
+def _safe_close(trial: Trial) -> None:
+    try:
+        _close(trial)
+    except Exception:
+        logger.exception("rl_test_trial_close_failed", trial_id=str(trial.id))
 
 
 def _stop(evaluation_id, reason: str) -> None:
@@ -645,66 +665,133 @@ class _Episode:
         return rl_sessions._answer_of(content)
 
 
+def _set_raw_socket_timeout(response, remaining: float) -> None:
+    raw = getattr(response, "raw", None)
+    conn = getattr(raw, "_connection", None)
+    sock = getattr(conn, "sock", None)
+    if sock is None:
+        fp = getattr(raw, "_fp", None)
+        sock = getattr(getattr(getattr(fp, "fp", None), "raw", None), "_sock", None)
+    if sock is not None and hasattr(sock, "settimeout"):
+        sock.settimeout(max(0.001, remaining))
+
+
+def _post_bounded(http, url: str, *, deadline: float, **kwargs):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise requests.Timeout("checkpoint deadline exceeded")
+    response = http.post(
+        url,
+        timeout=(min(10.0, remaining), remaining),
+        allow_redirects=False,
+        stream=True,
+        **kwargs,
+    )
+    if time.monotonic() >= deadline:
+        response.close()
+        raise requests.Timeout("checkpoint deadline exceeded")
+    return response
+
+
+def _read_bounded(response, deadline: float, max_bytes: int) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    raw = getattr(response, "raw", None)
+    reader = getattr(raw, "read1", None) or getattr(raw, "read", None)
+    is_read1 = hasattr(raw, "read1")
+    while total <= max_bytes:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise requests.Timeout("checkpoint response deadline exceeded")
+        if is_read1:
+            _set_raw_socket_timeout(response, remaining)
+        read_size = min(8192, max_bytes + 1 - total)
+        try:
+            chunk = reader(read_size, decode_content=True)
+        except requests.ConnectionError as exc:
+            cause = exc.__cause__ or (exc.args[0] if exc.args else None)
+            if isinstance(cause, _READ_TIMEOUTS) or time.monotonic() >= deadline:
+                raise requests.Timeout("checkpoint response deadline exceeded") from exc
+            raise
+        if time.monotonic() >= deadline:
+            raise requests.Timeout("checkpoint response deadline exceeded")
+        if not chunk:
+            break
+        total += len(chunk)
+        chunks.append(chunk)
+        if not is_read1 and len(chunk) < read_size:
+            break
+    return b"".join(chunks)
+
+
 def _ask(
     evaluation: RlEvaluation, key: str, trial: Trial, messages, tools
 ) -> dict[str, Any]:
     """One checkpoint turn: its assistant message, or the fault that ends the trial."""
     from agentcc.services.url_safety import build_ssrf_safe_session
 
-    http = build_ssrf_safe_session("the checkpoint endpoint is not a public address")
+    turn_timeout = float(settings.RL_TEST_EVALUATION_CHECKPOINT_TIMEOUT_SECONDS)
     last = "checkpoint_unreachable"
-    for attempt in range(2):
-        if attempt:
-            time.sleep(CHECKPOINT_RETRY_SECONDS)
-        try:
-            response = http.post(
-                f"{evaluation.policy_base_url}/chat/completions",
-                json={
-                    "model": evaluation.policy_model,
-                    "messages": messages,
-                    "tools": tools,
-                    "tool_choice": "auto",
-                },
-                headers={
-                    "Authorization": f"Bearer {key}",
-                    "X-FI-Episode-Id": str(trial.id),
-                },
-                timeout=(
-                    10,
-                    int(settings.RL_TEST_EVALUATION_CHECKPOINT_TIMEOUT_SECONDS),
-                ),
-                allow_redirects=False,
-                stream=True,
-            )
-        except _UNREACHABLE:
-            last = "checkpoint_unreachable"
-            continue
-        except requests.Timeout:
-            last = "checkpoint_timeout"
-            continue
-        try:
-            if response.status_code == 429 or response.status_code >= 500:
+    busy: timedelta | None = None
+    with build_ssrf_safe_session(
+        "the checkpoint endpoint is not a public address"
+    ) as http:
+        for attempt in range(2):
+            if attempt:
+                time.sleep(CHECKPOINT_RETRY_SECONDS)
+            deadline = time.monotonic() + turn_timeout
+            try:
+                response = _post_bounded(
+                    http,
+                    f"{evaluation.policy_base_url}/chat/completions",
+                    deadline=deadline,
+                    json={
+                        "model": evaluation.policy_model,
+                        "messages": messages,
+                        "tools": tools,
+                        "tool_choice": "auto",
+                    },
+                    headers={"Authorization": f"Bearer {key}"},
+                )
+            except _UNREACHABLE:
+                busy = None
                 last = "checkpoint_unreachable"
                 continue
-            if response.status_code >= 300:
-                raise _CheckpointFault("checkpoint_refused")
+            except requests.Timeout:
+                busy = None
+                last = "checkpoint_timeout"
+                continue
             try:
-                raw = response.raw.read(MAX_CHECKPOINT_BYTES + 1, decode_content=True)
-            except _READ_TIMEOUTS as exc:
-                raise _CheckpointFault("checkpoint_timeout") from exc
-            except _READ_BROKEN as exc:
-                raise _CheckpointFault("checkpoint_unreachable") from exc
-        finally:
-            response.close()
-        if len(raw) > MAX_CHECKPOINT_BYTES:
-            raise _CheckpointFault("checkpoint_bad_output")
-        try:
-            message = json.loads(raw)["choices"][0]["message"]
-        except (ValueError, KeyError, IndexError, TypeError) as exc:
-            raise _CheckpointFault("checkpoint_bad_output") from exc
-        if not isinstance(message, dict):
-            raise _CheckpointFault("checkpoint_bad_output")
-        return message
+                if response.status_code == 429:
+                    busy = _retry_after(response)
+                    continue
+                if response.status_code >= 500:
+                    busy = None
+                    last = "checkpoint_unreachable"
+                    continue
+                if response.status_code >= 300:
+                    raise _CheckpointFault("checkpoint_refused")
+                try:
+                    raw = _read_bounded(response, deadline, MAX_CHECKPOINT_BYTES)
+                except _READ_TIMEOUTS as exc:
+                    raise _CheckpointFault("checkpoint_timeout") from exc
+                except _READ_BROKEN as exc:
+                    if time.monotonic() >= deadline:
+                        raise _CheckpointFault("checkpoint_timeout") from exc
+                    raise _CheckpointFault("checkpoint_unreachable") from exc
+            finally:
+                response.close()
+            if len(raw) > MAX_CHECKPOINT_BYTES:
+                raise _CheckpointFault("checkpoint_bad_output")
+            try:
+                message = json.loads(raw)["choices"][0]["message"]
+            except (ValueError, KeyError, IndexError, TypeError) as exc:
+                raise _CheckpointFault("checkpoint_bad_output") from exc
+            if not isinstance(message, dict):
+                raise _CheckpointFault("checkpoint_bad_output")
+            return message
+    if busy is not None:
+        raise _Wait(busy)
     raise _CheckpointFault(last)
 
 
@@ -716,38 +803,38 @@ def _preflight(evaluation: RlEvaluation, key: str) -> str | None:
     trial waits for its ``Retry-After`` rather than failing the evaluation."""
     from agentcc.services.url_safety import build_ssrf_safe_session
 
-    http = build_ssrf_safe_session("the checkpoint endpoint is not a public address")
+    turn_timeout = float(settings.RL_TEST_EVALUATION_CHECKPOINT_TIMEOUT_SECONDS)
     busy: timedelta | None = None
-    for attempt in range(2):
-        if attempt:
-            time.sleep(CHECKPOINT_RETRY_SECONDS)
-        try:
-            response = http.post(
-                f"{evaluation.policy_base_url}/chat/completions",
-                json={
-                    "model": evaluation.policy_model,
-                    "messages": [{"role": "user", "content": "ping"}],
-                    "max_tokens": 1,
-                },
-                headers={"Authorization": f"Bearer {key}"},
-                timeout=(
-                    10,
-                    int(settings.RL_TEST_EVALUATION_CHECKPOINT_TIMEOUT_SECONDS),
-                ),
-                allow_redirects=False,
-                stream=True,
-            )
-        except (*_UNREACHABLE, requests.Timeout):
-            busy = None
-            continue
-        status = response.status_code
-        busy = _retry_after(response) if status == 429 else None
-        response.close()
-        if status < 300 or status in (400, 422):
-            return None
-        if status == 429 or status >= 500:
-            continue
-        return "checkpoint_refused"
+    with build_ssrf_safe_session(
+        "the checkpoint endpoint is not a public address"
+    ) as http:
+        for attempt in range(2):
+            if attempt:
+                time.sleep(CHECKPOINT_RETRY_SECONDS)
+            deadline = time.monotonic() + turn_timeout
+            try:
+                response = _post_bounded(
+                    http,
+                    f"{evaluation.policy_base_url}/chat/completions",
+                    deadline=deadline,
+                    json={
+                        "model": evaluation.policy_model,
+                        "messages": [{"role": "user", "content": "ping"}],
+                        "max_tokens": 1,
+                    },
+                    headers={"Authorization": f"Bearer {key}"},
+                )
+            except (*_UNREACHABLE, requests.Timeout):
+                busy = None
+                continue
+            status = response.status_code
+            busy = _retry_after(response) if status == 429 else None
+            response.close()
+            if status < 300 or status in (400, 422):
+                return None
+            if status == 429 or status >= 500:
+                continue
+            return "checkpoint_refused"
     if busy is not None:
         raise _Wait(busy)
     return "checkpoint_unreachable"
@@ -883,12 +970,14 @@ def _play(
     began = time.monotonic()
     finished = False
     for _turn in range(int(settings.RL_TEST_EVALUATION_MAX_TURNS)):
-        if (
-            time.monotonic() - began > int(settings.RL_TEST_EVALUATION_EPISODE_SECONDS)
-            or time.monotonic() >= last_start
-            or (evaluation.deadline_at and timezone.now() >= evaluation.deadline_at)
-        ):
+        if time.monotonic() - began > int(settings.RL_TEST_EVALUATION_EPISODE_SECONDS):
             break
+        if time.monotonic() >= last_start or (
+            evaluation.deadline_at and timezone.now() >= evaluation.deadline_at
+        ):
+            if customer_spoke:
+                episode.call(terminal, {})
+            raise _Ungraded("evaluation_timeout")
         episode.session = _touch(episode.session)
         try:
             message = _ask(evaluation, key, trial, messages, tools)
@@ -923,8 +1012,12 @@ def _play(
             messages.append({"role": "user", "content": _text_of(answer)})
             continue
         for call in tool_calls:
-            if time.monotonic() >= last_start:
-                break
+            if time.monotonic() >= last_start or (
+                evaluation.deadline_at and timezone.now() >= evaluation.deadline_at
+            ):
+                if customer_spoke:
+                    episode.call(terminal, {})
+                raise _Ungraded("evaluation_timeout")
             function = call.get("function") or {}
             tool = str(function.get("name") or "")
             try:

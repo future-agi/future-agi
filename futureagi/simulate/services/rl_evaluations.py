@@ -151,13 +151,22 @@ def _policy_target(request, env_name: str | None) -> _Target:
 # --- POST /rl/v1/evaluations -----------------------------------------------------------------
 
 
-def _digest(body: Mapping[str, Any]) -> str:
+def _digest(body: Mapping[str, Any], target_key: str = "", workspace_id: Any = None) -> str:
     """The request as a fingerprint: the same body gives the same digest, and the key is in it
     only as its own hash."""
     policy = dict(body.get("policy") or {})
     if "api_key" in policy:
         policy["api_key"] = hashlib.sha256(str(policy["api_key"]).encode()).hexdigest()
-    canonical = json.dumps({**body, "policy": policy}, sort_keys=True, default=str)
+    canonical = json.dumps(
+        {
+            **body,
+            "policy": policy,
+            "target_key": target_key,
+            "workspace_id": str(workspace_id) if workspace_id is not None else None,
+        },
+        sort_keys=True,
+        default=str,
+    )
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
@@ -170,7 +179,7 @@ def _exposed(queryset):
 
 
 # Ungraded codes that say the trainer's side took part: its checkpoint answered badly or not at
-# all, a judge graded nothing, its credits ran out, or its run outlasted the wall clock.
+# all, a judge graded nothing, or its credits ran out.
 _TRAINER_SIDE_CODES = [
     "checkpoint_unreachable",
     "checkpoint_timeout",
@@ -179,7 +188,6 @@ _TRAINER_SIDE_CODES = [
     "policy_not_called",
     "not_graded",
     "out_of_credits",
-    "evaluation_timeout",
 ]
 
 
@@ -190,7 +198,7 @@ def _counted(queryset):
     platform_failed = (
         Q(state=RlEvaluation.State.FAILED, graded=0)
         & ~Q(ungraded_by__has_any_keys=_TRAINER_SIDE_CODES)
-        & ~Q(stop_reason__in=["out_of_credits", "evaluation_timeout"])
+        & ~Q(stop_reason="out_of_credits")
     )
     # A policy_only evaluation that timed out before any trial started (the org's test places were
     # full, or admissions were closed): its checkpoint saw nothing, so the place comes back.
@@ -285,11 +293,17 @@ def start_evaluation(
             "evaluation_too_large",
             f"test tasks x trials must not exceed {limit}; ask for fewer trials.",
         )
+    if mode == HOSTED_AGENT and target.lock is None:
+        raise _refuse(
+            "environment_not_found",
+            "A locked environment is required.",
+            404,
+        )
     rl_sessions.require_rl_usage(target.lock, target.organization.id)
 
     from simulate.services.harness_agent_versions import advisory_xact_lock
 
-    digest = _digest(body)
+    digest = _digest(body, target.target_key, getattr(target.workspace, "id", None))
     key = getattr(request, "org_api_key", None)
     with transaction.atomic():
         # One lock per organization covers idempotency, dedupe and both caps.
@@ -308,10 +322,14 @@ def start_evaluation(
                     )
                 return repeat, False
         existing = (
-            evaluations.filter(
-                target_key=target.target_key,
-                checkpoint_id=body["checkpoint_id"],
-                state__in=_LIVE_STATES,
+            rl_sessions.rl_scope(
+                request,
+                evaluations.filter(
+                    target_key=target.target_key,
+                    checkpoint_id=body["checkpoint_id"],
+                    state__in=_LIVE_STATES,
+                ),
+                "locked_version__environment_id",
             )
             .order_by("-created_at")
             .first()
@@ -351,12 +369,6 @@ def start_evaluation(
 
             begin(evaluation, target.test_keys, target.unserved)
     if mode == HOSTED_AGENT:
-        if target.lock is None:
-            raise _refuse(
-                "environment_not_found",
-                "A locked environment is required.",
-                404,
-            )
         _launch_hosted(request, evaluation, target.lock)
     return evaluation, True
 
@@ -497,7 +509,7 @@ def _hosted_counts(evaluation: RlEvaluation) -> Counts:
             receipt.status, call.get("policy_calls"), call.get("reward_definition")
         )
         counts.add(value, code)
-    if played:
+    if played or not live:
         left_out = max(0, evaluation.test_tasks - len(played)) * evaluation.trials
         if left_out:
             counts.ungraded_by["task_unservable"] += left_out
@@ -692,6 +704,12 @@ def evaluation_view(evaluation: RlEvaluation) -> dict[str, Any]:
         if rated
         else None
     )
+    terminal = evaluation.state in _TERMINAL_STATES
+    ungraded = (
+        sum(counts.ungraded_by.values())
+        if evaluation.mode == HOSTED_AGENT and not terminal
+        else max(0, total - counts.graded - running - waiting)
+    )
     return {
         "evaluation_id": str(evaluation.id),
         "env_name": evaluation.env_name,
@@ -704,10 +722,10 @@ def evaluation_view(evaluation: RlEvaluation) -> dict[str, Any]:
         "test_tasks": evaluation.test_tasks,
         "total": total,
         "graded": counts.graded,
-        "passed": counts.passed,
-        "failed": counts.failed,
+        "passed": counts.passed if terminal else None,
+        "failed": counts.failed if terminal else None,
         # Finished without a grade. Trials still playing or not started are not in it.
-        "ungraded": max(0, total - counts.graded - running - waiting),
+        "ungraded": ungraded,
         # Trials playing now. Always 0 once the evaluation ends, and for hosted_agent.
         "running": running,
         # Trials not started yet: waiting for a test place in the org, for admissions, or for

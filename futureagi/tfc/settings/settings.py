@@ -1409,6 +1409,18 @@ RL_TEST_EVALUATION_CHECKPOINT_TIMEOUT_SECONDS = _rl_positive_int(
 RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT = _rl_positive_int(
     "RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT", 90
 )
+if RL_TEST_EVALUATION_ORG_SANDBOXES > RL_MAX_LIVE_SANDBOXES:
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured(
+        "RL_TEST_EVALUATION_ORG_SANDBOXES must not exceed RL_MAX_LIVE_SANDBOXES"
+    )
+if RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT > 100:
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured(
+        "RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT must not exceed 100"
+    )
 # Off until the isolation probes pass: P1 for hosted_agent, P2 for policy_only on an
 # organization's own environment. policy_only on a ready release is never gated.
 RL_TEST_EVALUATION_HOSTED_AGENT = _rl_flag("RL_TEST_EVALUATION_HOSTED_AGENT", False)

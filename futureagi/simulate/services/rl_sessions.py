@@ -1654,6 +1654,9 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
         if answer.get("ok") and output.get("finished") and session.finished_at is None:
             metadata = output.get("metadata") or {}
             grading = metadata.get("futureagi_grading") or {}
+            billable = bool(grading.get("graded")) or bool(
+                (session.grading or {}).get("customer_spoke")
+            )
             fields.update(
                 finished_at=timezone.now(),
                 reward=output.get("reward") if grading.get("graded") else None,
@@ -1662,7 +1665,7 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
             _emit_episode_usage(
                 session,
                 metadata.get("futureagi_usage"),
-                graded=bool(grading.get("graded")),
+                billable=billable,
             )
         RlSession.no_workspace_objects.filter(id=session_id).update(**fields)
 
@@ -1757,14 +1760,14 @@ def _judge_usage_record(session: RlSession) -> dict:
 
 
 def _emit_episode_usage(
-    session: RlSession, record: Any, *, graded: bool = False
+    session: RlSession, record: Any, *, billable: bool = False
 ) -> None:
     """Put the sandbox's usage record for a finished episode on the billing rail, as
     ``emit_harness_usage`` puts a simulation call's: the record's own action, amount, funding and
     outcome, one event per session, nothing for a platform failure, an ungraded empty record, or
     a record the simulation's own serializer refuses."""
     if record is None:
-        if not graded:
+        if not billable:
             return
         valid = _valid_usage_record(session, _judge_usage_record(session))
     else:
@@ -1774,7 +1777,7 @@ def _emit_episode_usage(
     if valid.get("failure_domain") in PLATFORM_FAILURE_DOMAINS:
         return
     if not valid["amount"]:
-        if not graded:
+        if not billable:
             return
         valid["amount"] = 1
     transaction.on_commit(lambda: _emit_usage_event(session=session, record=valid))

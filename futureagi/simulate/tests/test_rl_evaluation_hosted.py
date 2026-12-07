@@ -390,3 +390,115 @@ def test_a_missing_or_wrong_key_gets_the_same_error_body_as_every_refusal(
     assert body["error"] == code
     assert set(body) == {"error", "message", "retryable"}
     assert body["retryable"] is False
+
+
+def test_running_hosted_evaluation_hides_passed_failed_and_unplayed_ungraded(
+    trainer, chat_agent, started
+):
+    evaluation, run = _run_of(_start(trainer))
+    running_body = trainer.get(f"{BASE}/evaluations/{evaluation.id}").json()
+    assert running_body["state"] == "running"
+    assert running_body["passed"] is None
+    assert running_body["failed"] is None
+    assert running_body["ungraded"] == 0
+
+    run.scenario_executions.all().delete()
+    run.state = "failed"
+    run.save(update_fields=["state"])
+    rl_evaluations.advance_one(evaluation.id)
+    failed_body = trainer.get(f"{BASE}/evaluations/{evaluation.id}").json()
+    assert failed_body["state"] == "failed"
+    assert failed_body["ungraded_by"]["task_unservable"] == failed_body["total"]
+
+
+def test_idempotency_key_with_different_x_deployment_returns_409(
+    trainer, chat_agent, started
+):
+    from simulate.models import HarnessLockedVersion
+
+    import uuid
+
+    lock_orig = chat_agent
+    env2 = HostedHarnessJob.objects.get(pk=lock_orig.environment_id)
+    env2.pk = None
+    env2.run_id = uuid.uuid4()
+    env2.idempotency_key = f"rel-{uuid.uuid4()}"
+    env2.name = "other-env"
+    env2.payload = {
+        **(lock_orig.environment.payload or {}),
+        "environment": {"name": "other-env"},
+    }
+    env2.save()
+    env_ver2 = type(lock_orig.environment_version).no_workspace_objects.get(
+        pk=lock_orig.environment_version_id
+    )
+    env_ver2.pk = None
+    env_ver2.job = env2
+    env_ver2.version_number = 2
+    env_ver2.hash = f"sha256:other-{uuid.uuid4()}"
+    env_ver2.save()
+    lock2 = HarnessLockedVersion.no_workspace_objects.get(pk=lock_orig.pk)
+    lock2.pk = None
+    lock2.environment = env2
+    lock2.environment_version = env_ver2
+    lock2.label = "2026.12.2"
+    lock2.save()
+    for member in HarnessLockedVersionMember.no_workspace_objects.filter(
+        locked_version=lock_orig
+    ):
+        HarnessLockedVersionMember.no_workspace_objects.create(
+            locked_version=lock2,
+            scenario=member.scenario,
+            split=member.split,
+        )
+
+    first = trainer.post(
+        f"{BASE}/evaluations",
+        json.dumps(
+            {
+                "checkpoint_id": "ckpt-xdep",
+                "mode": "hosted_agent",
+                "policy": POLICY,
+            }
+        ),
+        content_type="application/json",
+        HTTP_IDEMPOTENCY_KEY="idem-xdep-1",
+        HTTP_X_DEPLOYMENT=ENV,
+    )
+    assert first.status_code == 202
+
+    second = trainer.post(
+        f"{BASE}/evaluations",
+        json.dumps(
+            {
+                "checkpoint_id": "ckpt-xdep",
+                "mode": "hosted_agent",
+                "policy": POLICY,
+            }
+        ),
+        content_type="application/json",
+        HTTP_IDEMPOTENCY_KEY="idem-xdep-1",
+        HTTP_X_DEPLOYMENT="other-env",
+    )
+    assert (second.status_code, second.json()["error"]) == (
+        409,
+        "idempotency_key_reused",
+    )
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "https://user:pass@checkpoint.example.com/v1",
+        "https://checkpoint.example.com/v1?token=secret",
+        "https://checkpoint.example.com/" + "a" * 2050,
+    ],
+)
+def test_policy_url_rejects_userinfo_query_and_excess_length(
+    trainer, chat_agent, bad_url
+):
+    response = _start(
+        trainer,
+        {"policy": {"base_url": bad_url, "api_key": KEY}},
+    )
+    assert response.status_code == 400
