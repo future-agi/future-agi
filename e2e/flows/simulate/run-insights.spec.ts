@@ -58,11 +58,11 @@ interface Started { run_id: string; config_id: string }
 interface Report { id: string; config_id: string; status: string; unit: string; project_id: string }
 
 test(
-  'SIM-E2E-063: a person starts an Insights report over a finished run\'s calls and finds it kept under that run',
+  'SIM-E2E-075: a person starts an Insights report over a finished run\'s calls and finds it kept under that run',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'SIM-E2E-063',
+      id: 'SIM-E2E-075',
       area: 'simulate',
       userGoal:
         'API-level: no screen offers a run\'s Insights report yet, so the flow drives its routes and does not claim what a screen shows. A person with a finished run saves an Insights report setup over its calls, sees how many calls it would read, starts it, and finds the report kept under that run: listed on the run, found through its own address and no other run\'s, and never shown in Observe. The report\'s contents are not claimed: a report cannot finish on the E2E stack.',
