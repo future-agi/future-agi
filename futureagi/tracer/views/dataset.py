@@ -93,6 +93,7 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             select_all = serializer.validated_data.get("select_all", False)
             filters = serializer.validated_data.get("filters")
             project = serializer.validated_data.get("project")
+            session_ids = serializer.validated_data.get("session_ids")
 
             org = _request_organization(request)
             workspace = _request_workspace(request)
@@ -125,6 +126,21 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 span_id_list = _span_ids_for_span_ids(
                     request, span_ids, project_id=project
                 )
+            elif session_ids:
+                span_id_list = _root_span_ids_for_session_ids(
+                    session_ids, project_id=project
+                )
+                if not span_id_list:
+                    raise ValueError("No rows match the selection.")
+                # The same row ceiling as a filtered select-all.
+                row_ceiling = (
+                    _FILTERED_SELECT_ALL_PAGE_SIZE * _FILTERED_SELECT_ALL_MAX_PAGES
+                )
+                if len(span_id_list) > row_ceiling:
+                    raise ValueError(
+                        "The selection is too large to add at once. Pick fewer "
+                        "sessions and try again."
+                    )
             else:
                 raise ValueError("No trace or span ids provided")
 
@@ -440,6 +456,39 @@ def _span_ids_for_span_ids(request, span_ids, project_id=None):
         return [span_id for span_id in span_id_list if span_id in ch_span_ids]
 
     return []
+
+
+def _root_span_ids_for_session_ids(session_ids, project_id):
+    """Return one root span id per trace in the given sessions.
+
+    Sessions come in the order asked, each session's traces oldest first.
+    The read is pinned to ``project_id``, which the caller has already checked
+    against the request's organization and workspace, so a session of any
+    other project adds nothing. A trace with several parentless spans gives a
+    single row (the earliest root), and a trace that comes back under two
+    asked ids of one merged session is added once.
+    """
+    wanted = list(dict.fromkeys(str(session_id) for session_id in session_ids))
+    if not wanted:
+        return []
+
+    with get_reader() as reader:
+        roots = reader.roots_by_session_ids(wanted, project_id=str(project_id))
+
+    roots_by_session: dict[str, list] = {}
+    for span in roots:
+        roots_by_session.setdefault(str(span.trace_session_id), []).append(span)
+
+    span_id_list: list[str] = []
+    seen_traces: set[str] = set()
+    for session_id in wanted:
+        for span in roots_by_session.get(session_id, []):
+            trace_id = str(span.trace_id)
+            if trace_id in seen_traces:
+                continue
+            seen_traces.add(trace_id)
+            span_id_list.append(str(span.id))
+    return span_id_list
 
 
 def _span_ids_for_select_all(request, project_id, trace_ids, span_ids, filters=None):

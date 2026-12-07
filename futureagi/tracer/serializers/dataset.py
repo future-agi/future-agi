@@ -3,6 +3,9 @@ from rest_framework import serializers
 from model_hub.models.choices import DatasetSourceChoices
 from model_hub.models.develop_dataset import Dataset
 
+# Sessions one add_to_new_dataset request may name.
+MAX_DATASET_SESSION_IDS = 500
+
 
 class ObserveDatasetSerializer(serializers.ModelSerializer):
     organization = serializers.PrimaryKeyRelatedField(read_only=True)
@@ -38,11 +41,34 @@ class AddToNewDatasetObserveSerializer(serializers.Serializer):
     # derives `project` from trace_ids / span_ids when the client doesn't
     # send one. Still required for `select_all` (it's the scope bound).
     project = serializers.UUIDField(required=False)
+    # Sessions picked by id: every trace in them becomes one row (its root
+    # span). The sessions are read inside `project`, so it is required here.
+    session_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        required=False,
+        max_length=MAX_DATASET_SESSION_IDS,
+    )
 
     def validate_mapping_config(self, value):
         if not value or len(value) == 0:
             raise serializers.ValidationError("Mapping config cannot be empty or null")
         return value
+
+    def validate(self, attrs):
+        if attrs.get("session_ids"):
+            if attrs.get("select_all"):
+                raise serializers.ValidationError(
+                    {"session_ids": "Session ids cannot be sent with select all."}
+                )
+            if attrs.get("trace_ids") or attrs.get("span_ids"):
+                raise serializers.ValidationError(
+                    {"session_ids": "Send session ids without trace or span ids."}
+                )
+            if not attrs.get("project"):
+                raise serializers.ValidationError(
+                    {"project": "A project is required with session ids."}
+                )
+        return attrs
 
 
 class AddToExistingDatasetObserveSerializer(serializers.Serializer):
