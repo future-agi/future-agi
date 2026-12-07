@@ -410,13 +410,24 @@ class TraceExplorerTool(BaseTool):
         return ToolResult(content="\n".join(lines), data={"key_count": len(data)})
 
     def _summary(self, data, spans):
-        """High-level trace overview."""
-        total_spans = len(spans)
-        error_count = sum(1 for s in spans if s.get("status") == "ERROR")
+        """High-level trace overview.
+
+        Full-trace aggregates supplied with the context (``span_count``,
+        ``error_count``, ``total_tokens``) win over sums of the inline span
+        list, which the producer caps; a supplied zero is a real zero.
+        """
+        total_spans = _supplied_count(data, "span_count")
+        if total_spans is None:
+            total_spans = len(spans)
+        error_count = _supplied_count(data, "error_count")
+        if error_count is None:
+            error_count = sum(1 for s in spans if s.get("status") == "ERROR")
         total_latency = data.get(
             "total_latency_ms", sum(s.get("latency_ms") or 0 for s in spans)
         )
-        total_tokens = sum(s.get("total_tokens") or 0 for s in spans)
+        total_tokens = _supplied_count(data, "total_tokens")
+        if total_tokens is None:
+            total_tokens = sum(s.get("total_tokens") or 0 for s in spans)
         total_cost = sum(s.get("cost") or 0 for s in spans)
         types = {}
         models = set()
@@ -440,7 +451,11 @@ class TraceExplorerTool(BaseTool):
             f"**Models:** {', '.join(models) if models else 'none'}",
             f"**Span types:** {json.dumps(types)}",
             "",
-            "**Span list:**",
+            (
+                f"**Span list (partial: first {len(spans)} of {total_spans}):**"
+                if total_spans > len(spans)
+                else "**Span list:**"
+            ),
         ]
         for i, s in enumerate(spans):
             status_icon = "❌" if s.get("status") == "ERROR" else "✓"
@@ -454,7 +469,13 @@ class TraceExplorerTool(BaseTool):
 
         return ToolResult(
             content="\n".join(lines),
-            data={"span_count": total_spans, "error_count": error_count},
+            data={
+                "span_count": total_spans,
+                "error_count": error_count,
+                "total_tokens": total_tokens,
+                "spans_listed": len(spans),
+                "status": _status,
+            },
         )
 
     def _search(self, spans, query, limit):
@@ -795,6 +816,14 @@ class TraceExplorerTool(BaseTool):
             parts.append(f"status={s['status']}")
         parts.append(f"id=`{s.get('id', '?')}`")
         return " | ".join(parts)
+
+
+def _supplied_count(data, key: str):
+    """Return a numeric aggregate supplied in ``data``, or None if absent."""
+    value = data.get(key) if isinstance(data, dict) else None
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return value
+    return None
 
 
 def _extract_spans(data):
