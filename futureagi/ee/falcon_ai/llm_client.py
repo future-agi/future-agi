@@ -24,6 +24,7 @@ RETRYABLE_MANAGED_CODES = {
     "SERVICE_ERROR",
     "GATEWAY_TIMEOUT",
     "GATEWAY_UNREACHABLE",
+    "INCOMPLETE_STREAM",
 }
 # Chat keeps its retries and its own ceiling on a 429's Retry-After.
 CHAT_MAX_RETRY_AFTER_SECONDS = 30.0
@@ -211,16 +212,27 @@ class FalconLLMClient:
                 )
                 payload["response_format"] = self.response_format
 
+        saw_chunk = False
+        saw_finish_reason = False
         async with aclosing(stream_chat_completion(payload)) as stream:
             async for chunk in stream:
+                saw_chunk = True
                 metadata = chunk.get("agentcc_metadata")
                 if metadata:
                     self._gateway_cost += metadata.get("cost", 0)
 
-                for choice in chunk.get("choices") or []:
+                choices = chunk.get("choices") or []
+                if choices and choices[0].get("finish_reason"):
+                    saw_finish_reason = True
+                for choice in choices:
                     if choice.get("finish_reason") == "length":
                         choice["finish_reason"] = "max_tokens"
                 yield chunk
+
+        if saw_chunk and not saw_finish_reason:
+            raise ManagedServiceError(
+                "INCOMPLETE_STREAM", "Managed AI response has no finish reason"
+            )
 
     async def _stream_bedrock(self, messages, tools=None):
         """Stream from AWS Bedrock using boto3, yielding OpenAI-compatible chunks."""

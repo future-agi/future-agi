@@ -2,6 +2,7 @@ from django.db.models import Q
 from django.utils.text import slugify
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -81,6 +82,10 @@ class SkillListView(APIView):
 
         data = serializer.validated_data
         slug = slugify(data["name"])
+        if not slug:
+            raise ValidationError(
+                {"name": ["Add an ASCII letter or digit to form a slash command."]}
+            )
 
         # Slug must be unique among both this org's skills and global builtins —
         # otherwise the user's new skill would shadow a system skill by slug.

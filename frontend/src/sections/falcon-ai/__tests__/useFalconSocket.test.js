@@ -32,7 +32,7 @@ vi.mock("src/config-global", () => ({
   CURRENT_ENVIRONMENT: "local",
 }));
 
-describe("useFalconSocket error routing", () => {
+describe("useFalconSocket event routing", () => {
   let useFalconStore;
   let useFalconSocket;
 
@@ -48,6 +48,39 @@ describe("useFalconSocket error routing", () => {
 
   afterEach(() => {
     vi.clearAllMocks();
+  });
+
+  it("renames a bound half-width chart without changing its other fields", async () => {
+    const { default: useImagineStore } = await import(
+      "src/components/imagine/useImagineStore"
+    );
+    const chart = {
+      id: "w-lat",
+      type: "bar_chart",
+      title: "Latency",
+      config: { categories: ["duration"] },
+      dataBinding: { seriesFromSpans: { valuePath: "latency_ms" } },
+      position: { row: 1, col: 6, colSpan: 6, rowSpan: 1 },
+    };
+    useImagineStore.getState().reset();
+    useImagineStore.getState().addWidget(chart);
+    renderHook(() => useFalconSocket());
+
+    lastWsInstance.onmessage({
+      data: JSON.stringify({
+        type: "widget_render",
+        data: {
+          action: "update",
+          widget: { id: chart.id, type: chart.type, title: "P95 latency" },
+        },
+      }),
+    });
+
+    await vi.waitFor(() => {
+      expect(useImagineStore.getState().widgets).toEqual([
+        { ...chart, title: "P95 latency" },
+      ]);
+    });
   });
 
   it("surfaces stream errors on active streamingMessageId when message_id is omitted by backend", () => {
