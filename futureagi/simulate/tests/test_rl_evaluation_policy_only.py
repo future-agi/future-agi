@@ -20,6 +20,7 @@ from simulate.models import (
     RlSession,
 )
 from simulate.services import rl_evaluations, rl_test_trials
+from simulate.services.hosted_harness import HostedHarnessError
 from simulate.tests.test_rl_front_door import BASE, ENV, FakeSandbox, _Response
 from simulate.tests.test_rl_front_door import provider as _provider_fixture
 
@@ -805,3 +806,69 @@ def test_a_checkpoint_that_answers_the_check_is_played_and_checked_only_until_a_
     assert first.state == "graded"
     assert checkpoint.preflights == 1
     assert evaluation.trial_rows.filter(state="graded").exists()
+
+
+def _isolation_outage_after(monkeypatch, served: int) -> list:
+    """Boot the first ``served`` sessions as usual, then refuse every boot the way a sandbox image
+    that cannot isolate the agent is refused. Returns the sessions whose boot was asked for."""
+    asked = []
+    real = rl_test_trials.rl_sessions.ensure_booting
+
+    def ensure_booting(session):
+        if session.id not in asked:
+            asked.append(session.id)
+        if len(asked) > served:
+            raise HostedHarnessError(
+                rl_test_trials.ISOLATION_OUTAGE, "isolation unavailable", status_code=410
+            )
+        return real(session)
+
+    monkeypatch.setattr(rl_test_trials.rl_sessions, "ensure_booting", ensure_booting)
+    return asked
+
+
+def test_an_isolation_outage_stops_the_evaluation_and_gives_its_place_back(
+    trainer, lock, provider, checkpoint, kicked, settings, monkeypatch
+):
+    settings.RL_TEST_EVALUATION_PARALLELISM = 1
+    asked = _isolation_outage_after(monkeypatch, served=0)
+
+    evaluation = _play_all(_evaluation(_start(trainer)))
+
+    assert len(asked) == 1  # one sandbox for the outage, no retry, no other trial booted
+    assert (evaluation.state, evaluation.stop_reason) == (
+        "failed",
+        "sandbox_isolation_unavailable",
+    )
+    assert set(evaluation.trial_rows.values_list("state", "ungraded_code")) == {
+        ("ungraded", "sandbox_isolation_unavailable")
+    }
+    assert not rl_evaluations._counted(
+        RlEvaluation.no_workspace_objects.filter(id=evaluation.id)
+    ).exists()
+
+
+def test_an_isolation_outage_mid_evaluation_keeps_the_graded_trials_and_shows_no_rate(
+    trainer, lock, provider, checkpoint, kicked, settings, monkeypatch
+):
+    settings.RL_TEST_EVALUATION_PARALLELISM = 1
+    asked = _isolation_outage_after(monkeypatch, served=3)
+
+    evaluation = _play_all(_evaluation(_start(trainer)))
+
+    assert len(asked) == 4
+    assert (evaluation.state, evaluation.stop_reason) == (
+        "failed",
+        "sandbox_isolation_unavailable",
+    )
+    graded = evaluation.trial_rows.filter(state="graded")
+    assert graded.count() == 3
+    assert all(reward is not None for reward in graded.values_list("reward", flat=True))
+    assert set(
+        evaluation.trial_rows.exclude(state="graded").values_list("state", "ungraded_code")
+    ) == {("ungraded", "sandbox_isolation_unavailable")}
+    assert rl_evaluations._counted(
+        RlEvaluation.no_workspace_objects.filter(id=evaluation.id)
+    ).exists()
+    body = trainer.get(f"{BASE}/evaluations/{evaluation.id}").json()
+    assert (body["graded"], body["pass_rate"], body["pass_rate_wilson_95"]) == (3, None, None)
