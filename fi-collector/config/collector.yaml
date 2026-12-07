@@ -151,8 +151,9 @@ trajectory:
   # (FI_TRAJECTORY_SEEN_REDIS_MAX_MB)
   seen_redis_max_mb: 0
   # Instance stop: while Redis used_memory (the whole instance) is above this
-  # percent of maxmemory, the seen store refuses its own writes and dedup
-  # passes items through. Usage and metering writes are never blocked.
+  # percent of maxmemory, the seen store refuses its own writes, so new items
+  # are not shared across pods (entries shared earlier are still reused).
+  # Usage and metering writes are never blocked.
   # 0 uses 90; 1..99. No effect while Redis has no maxmemory.
   # (FI_TRAJECTORY_SEEN_REDIS_STOP_PERCENT)
   seen_redis_stop_percent: 90

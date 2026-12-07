@@ -147,7 +147,8 @@ const (
 	// the store refuses its own writes whatever its reservations show. The
 	// store shares a noeviction instance with the usage stream and metering,
 	// and dedup must never be what pushes their writes into OOM. Above it,
-	// dedup passes items through (they are written and billed as new); it
+	// new items are not recorded in the shared store, so other pods write and
+	// bill them as new; entries shared earlier are still read and reused. It
 	// never blocks or fails a usage or metering write. It has no effect while
 	// Redis reports maxmemory 0. Matches DefaultSeenRedisStopPercent.
 	SeenDefaultRedisStopFraction = 0.9

@@ -161,8 +161,9 @@ type Config struct {
 	SeenRedisMaxMB int `yaml:"seen_redis_max_mb"`
 	// SeenRedisStopPercent stops the seen store's own shared writes while
 	// Redis used_memory (the whole instance) is above this percent of
-	// maxmemory; dedup then passes every item through, and usage and metering
-	// writes are never affected. 0 -> DefaultSeenRedisStopPercent (90);
+	// maxmemory; new items are then not shared across pods (entries shared
+	// earlier are still reused), and usage and metering writes are never
+	// affected. 0 -> DefaultSeenRedisStopPercent (90);
 	// otherwise 1..MaxSeenRedisStopPercent. No effect while Redis has no
 	// maxmemory (seen_redis_max_mb is then required and bounds the store).
 	SeenRedisStopPercent int `yaml:"seen_redis_stop_percent"`
