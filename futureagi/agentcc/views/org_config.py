@@ -41,6 +41,10 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     permission_classes = [IsAuthenticated]
     serializer_class = AgentccOrgConfigSerializer
     queryset = AgentccOrgConfig.no_workspace_objects.all()
+    # One version sequence and one active config per organization. An Admin or
+    # Owner with no workspace lists every version; the ``active`` action serves
+    # the active config to every member of the organization.
+    allow_org_wide_without_workspace = True
     _gm = GeneralMethods()
 
     def get_queryset(self):
