@@ -11,14 +11,15 @@ import {
   setIsRefreshing,
   setSession,
 } from "src/auth/context/jwt/utils";
+import { isTransientRefreshError } from "src/auth/context/jwt/refresh-error";
 import { HOST_API } from "src/config-global";
 import { apiPath } from "src/api/contracts/api-surface";
 import {
-  assertContractedRequestConfig,
-  assertContractedResponse,
-  findOpenApiEndpoint,
-} from "src/api/contracts/openapi-contract";
-import { resetUser } from "./Mixpanel";
+  checkRequestContract,
+  checkResponseContract,
+} from "src/api/contracts/openapi-contract-lazy";
+import { findReadQueryPostTemplate } from "src/api/contracts/read-query-routes";
+import { resetPostHogUser } from "./PostHog/posthog";
 import logger from "./logger";
 import { RESPONSE_CODES } from "./constants";
 import { retryAfterSeconds } from "./retryAfter";
@@ -31,8 +32,8 @@ const MAX_PICKER_GET_URL_LENGTH = 8192;
 
 // Only source-declared read aliases use POST; unrelated reads remain GET.
 export const readQuery = (url, { params = {}, ...config } = {}) => {
-  const endpoint = findOpenApiEndpoint(url, "post");
-  if (!endpoint?.contract.readQueryPost) {
+  const template = findReadQueryPostTemplate(url);
+  if (!template) {
     return axiosInstance.get(url, { params, ...config });
   }
   if (config.data !== undefined)
@@ -53,11 +54,26 @@ export const readQuery = (url, { params = {}, ...config } = {}) => {
       ![
         "/tracer/dashboard/metrics/",
         "/tracer/dashboard/filter_values/",
-      ].includes(endpoint.template)
+      ].includes(template)
     ) {
       throw error;
     }
-    const getConfig = { ...config, params: data };
+    // Keep the legacy picker's wire URL and its length check in sync. Axios
+    // 1.5 left brackets literal (including the [] on repeated parameters).
+    const getConfig = {
+      paramsSerializer: {
+        encode: (value) =>
+          encodeURIComponent(value)
+            .replace(/%3A/gi, ":")
+            .replace(/%24/gi, "$")
+            .replace(/%2C/gi, ",")
+            .replace(/%20/g, "+")
+            .replace(/%5B/gi, "[")
+            .replace(/%5D/gi, "]"),
+      },
+      ...config,
+      params: data,
+    };
     if (
       axiosInstance.getUri({ ...getConfig, url: path }).length >
       MAX_PICKER_GET_URL_LENGTH
@@ -84,26 +100,30 @@ const avoidRedirect = [
 ];
 
 const usesContextCredential = (config) =>
-  /^Context(?:\s|$)/i.test(String(AxiosHeaders.from(config?.headers).get("Authorization") ?? ""));
+  /^Context(?:\s|$)/i.test(
+    String(AxiosHeaders.from(config?.headers).get("Authorization") ?? ""),
+  );
 
 axiosInstance.interceptors.request.use((config) => {
   if (usesContextCredential(config)) {
     const headers = AxiosHeaders.from(config.headers);
     if (headers.has("X-Api-Key") || headers.has("X-Secret-Key")) {
-      throw new Error("Context credentials cannot be combined with API/secret headers.");
+      throw new Error(
+        "Context credentials cannot be combined with API/secret headers.",
+      );
     }
   }
-  return assertContractedRequestConfig(config);
+  return checkRequestContract(config);
 });
 
 axiosInstance.interceptors.response.use(
   (res) => {
-    return assertContractedResponse(res);
+    return checkResponseContract(res);
   },
   async (error) => {
     if (error?.response) {
       try {
-        error.response = assertContractedResponse(error.response);
+        error.response = await checkResponseContract(error.response);
       } catch (contractError) {
         return Promise.reject(contractError);
       }
@@ -178,6 +198,7 @@ axiosInstance.interceptors.response.use(
     // Handle 401 and try refresh
     if (
       status === RESPONSE_CODES.UNAUTHORIZED &&
+      url !== endpoints.auth.refreshToken &&
       !originalRequest?._retry &&
       !signedOutOnSharedLink
     ) {
@@ -187,7 +208,7 @@ axiosInstance.interceptors.response.use(
       // 🚫 No refresh token or remember me: force logout
       if (!rememberMe || !refreshToken) {
         setSession(null);
-        resetUser();
+        resetPostHogUser();
         clearTokens();
         window.location.href = "/auth/jwt/login";
       }
@@ -248,9 +269,11 @@ axiosInstance.interceptors.response.use(
         if (err?.message === "session replaced") {
           return Promise.reject(err);
         }
-        processQueue(err, null); // ❌ Fail queued requests too
+        processQueue(err, null);
+        // A failed refresh request is not necessarily a refused credential.
+        if (isTransientRefreshError(err)) return Promise.reject(err);
         setSession(null);
-        resetUser();
+        resetPostHogUser();
         clearTokens();
 
         // Check if the user was deactivated and pass message to login page
@@ -297,7 +320,7 @@ axiosInstance.interceptors.response.use(
     if (isAuthError && !avoid) {
       logger.warn("Authentication error detected, logging out user");
       setSession(null);
-      resetUser();
+      resetPostHogUser();
       clearTokens();
       window.location.href = "/auth/jwt/login";
     }
@@ -379,6 +402,18 @@ export const endpoints = {
     disablekey: apiPath("/accounts/key/disable_key/"),
     deleteKey: apiPath("/accounts/key/delete_secret_key/"),
     generateSecretKey: apiPath("/accounts/key/generate_secret_key/"),
+  },
+  accounts: {
+    clients: apiPath("/accounts/clients/"),
+  },
+  workspaceConfig: {
+    state: apiPath("/workspace-config/state/"),
+    plans: apiPath("/workspace-config/plans/"),
+    planDetail: (ref) => apiPath("/workspace-config/plans/{ref}/", { ref }),
+    planApply: (ref) =>
+      apiPath("/workspace-config/plans/{ref}/apply/", { ref }),
+    planRollback: (ref) =>
+      apiPath("/workspace-config/plans/{ref}/rollback/", { ref }),
   },
   auth: {
     me: apiPath("/accounts/user-info/"),
@@ -1641,6 +1676,11 @@ export const endpoints = {
       apiPath("/simulate/agent-definitions/{agent_id}/versions/change/", {
         agent_id: id,
       }),
+    versionValues: (id, version) =>
+      apiPath(
+        "/simulate/agent-definitions/{agent_id}/versions/{version_id}/values/",
+        { agent_id: id, version_id: version },
+      ),
     productionVersion: (id, version) =>
       apiPath(
         "/simulate/agent-definitions/{agent_id}/versions/{version_id}/production/",
@@ -1656,6 +1696,11 @@ export const endpoints = {
         "/simulate/agent-definitions/{agent_id}/versions/{version_id}/discard/",
         { agent_id: id, version_id: version },
       ),
+    restoreVersion: (id, version) =>
+      apiPath(
+        "/simulate/agent-definitions/{agent_id}/versions/{version_id}/restore/",
+        { agent_id: id, version_id: version },
+      ),
     buildPreflight: (id) =>
       apiPath("/simulate/agent-definitions/{agent_id}/build-preflight/", {
         agent_id: id,
@@ -1668,6 +1713,7 @@ export const endpoints = {
     scanDetail: (id) =>
       apiPath("/simulate/agents/scan/{scan_id}/", { scan_id: id }),
     connect: apiPath("/simulate/agents/connect/"),
+    connected: apiPath("/simulate/agents/connected/"),
     connectAvailability: apiPath("/simulate/agents/connect/availability/"),
     codeTree: (id, version) =>
       apiPath(
@@ -1899,6 +1945,14 @@ export const endpoints = {
     detail: (id) => apiPath("/simulate/api/agent-fix-runs/{id}/", { id }),
     stop: (id) => apiPath("/simulate/api/agent-fix-runs/{id}/stop/", { id }),
     retry: (id) => apiPath("/simulate/api/agent-fix-runs/{id}/retry/", { id }),
+    notify: (id) =>
+      apiPath("/simulate/api/agent-fix-runs/{id}/notify/", { id }),
+    continueRun: (id) =>
+      apiPath("/simulate/api/agent-fix-runs/{id}/continue/", { id }),
+    recheck: (id) =>
+      apiPath("/simulate/api/agent-fix-runs/{id}/recheck/", { id }),
+    disposition: (id) =>
+      apiPath("/simulate/api/agent-fix-runs/{id}/disposition/", { id }),
     makeDefault: (id, candidateId) =>
       apiPath(
         "/simulate/api/agent-fix-runs/{id}/candidates/{candidate_id}/make-default/",
@@ -1920,6 +1974,9 @@ export const endpoints = {
       apiPath("/simulate/api/agent-fix-runs/coding-agent-brief/"),
     verdict: (id) =>
       apiPath("/simulate/api/agent-fix-runs/{id}/verdict/", { id }),
+    verifyOptions: () =>
+      apiPath("/simulate/api/agent-fix-runs/verify-options/"),
+    verifyChange: () => apiPath("/simulate/api/agent-fix-runs/verify-change/"),
   },
   // An epoch run from an Error Feed issue, before and after it launches.
   agentFixIssues: {
@@ -1954,6 +2011,51 @@ export const endpoints = {
       apiPath("/simulate/v3/test-executions/{test_execution_id}/export/", {
         test_execution_id: id,
       }),
+    // Questions asked about a run's calls: list and launch, check, one ask,
+    // and stop.
+    asks: (id) =>
+      apiPath("/simulate/v3/test-executions/{test_execution_id}/asks/", {
+        test_execution_id: id,
+      }),
+    askCheck: (id) =>
+      apiPath("/simulate/v3/test-executions/{test_execution_id}/asks/check/", {
+        test_execution_id: id,
+      }),
+    askDetail: (id, askId) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/asks/{ask_id}/",
+        { test_execution_id: id, ask_id: askId },
+      ),
+    askStop: (id, askId) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/asks/{ask_id}/stop/",
+        { test_execution_id: id, ask_id: askId },
+      ),
+  },
+  // Sandbox logs across build, run, trial, scan, preflight, and epoch surfaces.
+  sandboxLogs: {
+    job: (jobId) =>
+      apiPath("/simulate/api/harness-jobs/{id}/logs/", { id: jobId }),
+    environment: (envId) =>
+      apiPath("/simulate/api/harness-environments/{id}/logs/", { id: envId }),
+    run: (executionId) =>
+      apiPath("/simulate/v3/test-executions/{test_execution_id}/sandbox-logs/", {
+        test_execution_id: executionId,
+      }),
+    trial: (callExecutionId) =>
+      apiPath(
+        "/simulate/v3/call-executions/{call_execution_id}/sandbox-logs/",
+        { call_execution_id: callExecutionId },
+      ),
+    scan: (scanId) =>
+      apiPath("/simulate/agents/scan/{scan_id}/logs/", { scan_id: scanId }),
+    agentVersion: (agentId, versionId) =>
+      apiPath(
+        "/simulate/agent-definitions/{agent_id}/versions/{version_id}/logs/",
+        { agent_id: agentId, version_id: versionId },
+      ),
+    fixRun: (fixId) =>
+      apiPath("/simulate/api/agent-fix-runs/{id}/logs/", { id: fixId }),
   },
   optimizeSimulate: {
     createOptimization: apiPath("/simulate/api/agent-prompt-optimiser/"),

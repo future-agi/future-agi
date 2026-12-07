@@ -326,9 +326,14 @@ jobs:
         with:
           context: frontend
           file: frontend/Dockerfile
+          # The ordinary suite runs the Insights hub flows, as E2E CI's
+          # ordinary legs do (docker-bake.hcl, VITE_INSIGHTS_HUB).
+          build-args: VITE_INSIGHTS_HUB=on
           load: true
           tags: futureagi/frontend:${{ env.IMAGE_TAG }}
-          cache-from: ${{ env.E2E_COLD_BUILD != 'true' && format('type=registry,ref={0}:frontend', env.CACHE_REPO) || '' }}
+          cache-from: |
+            ${{ env.E2E_COLD_BUILD != 'true' && format('type=registry,ref={0}:frontend-insights-hub', env.CACHE_REPO) || '' }}
+            ${{ env.E2E_COLD_BUILD != 'true' && format('type=registry,ref={0}:frontend', env.CACHE_REPO) || '' }}
 
       - name: Add local editor assets to the E2E frontend
         if: env.BUILD_FRONTEND == 'true'
@@ -690,12 +695,32 @@ jobs:
           if grep -q -- '--workspace-user-key' sdkgen/local_api_key.py; then key_flag=(--workspace-user-key); fi
           python sdkgen/local_api_key.py --signup "${key_flag[@]}" --base-url http://localhost:8100 --label "gh${{ github.run_id }}"
 
+      # The SDK live suites decide which Skills cases are required from the product
+      # contract this run is paired with and from the stack's effective Skills
+      # enablement, read from the running backend rather than copied from env.
+      - name: Read the stack's effective Skills enablement
+        id: skills-enablement
+        if: ${{ !cancelled() && steps.sdk-ref.outcome == 'success' }}
+        run: |
+          service=backend
+          [ "$E2E_STACK" = standalone ] && service=app
+          # A settings read, not a management command: the mutation-free startup guard
+          # (model_hub/apps.py) refuses an interactive shell command, and startup stays mutation-free.
+          out=$(bin/e2e compose exec -T "$service" python -c \
+            "import django; django.setup(); from django.conf import settings; print('skills-consumption=' + ('true' if getattr(settings, 'SKILLS_CONTEXT_CONSUMPTION_ENABLED', False) else 'false'))")
+          enabled=$(printf '%s\n' "$out" | sed -n 's/^skills-consumption=\(true\|false\)$/\1/p' | tail -1)
+          [ -n "$enabled" ] || { echo "::error::Could not read SKILLS_CONTEXT_CONSUMPTION_ENABLED from the $service service"; exit 1; }
+          echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
+          echo "Skills consumption on this stack: $enabled"
+
       - name: Python SDK live suite
         id: sdk-python
         if: ${{ !cancelled() && steps.sdk-ref.outcome == 'success' }}
         working-directory: futureagi-sdk
         env:
           FI_E2E_REQUIRED: "1"
+          FI_PAIRED_PRODUCT_CONTRACT: ${{ github.workspace }}/api_contracts/openapi/swagger.json
+          FI_PAIRED_SKILLS_ENABLED: ${{ steps.skills-enablement.outputs.enabled }}
         run: PYTHONPATH=python pytest -q python/tests/platform
 
       - name: TypeScript SDK live suite
@@ -704,6 +729,8 @@ jobs:
         working-directory: futureagi-sdk/typescript/futureagi
         env:
           FI_E2E_REQUIRED: "1"
+          FI_PAIRED_PRODUCT_CONTRACT: ${{ github.workspace }}/api_contracts/openapi/swagger.json
+          FI_PAIRED_SKILLS_ENABLED: ${{ steps.skills-enablement.outputs.enabled }}
         run: |
           npx --yes pnpm@8.15.0 install --ignore-workspace --frozen-lockfile --ignore-scripts
           npx --yes pnpm@8.15.0 run test:live
@@ -749,7 +776,13 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/once-per-stack"
           [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
-          [[ $SDK_SHA =~ ^[0-9a-f]{40}$ && $(git -C futureagi-sdk rev-parse HEAD) == "$SDK_SHA" ]]
+          # A failure earlier on this shard, such as the catalog check, skips the
+          # stack boot, so the SDK ref and both suites are skipped and there is
+          # no SDK ref to pin. The record still says so, and the report job
+          # refuses any outcome that is not success.
+          if [[ -n $SDK_SHA || $SDK_PYTHON != skipped || $SDK_TYPESCRIPT != skipped ]]; then
+            [[ $SDK_SHA =~ ^[0-9a-f]{40}$ && $(git -C futureagi-sdk rev-parse HEAD) == "$SDK_SHA" ]]
+          fi
           jq -n --arg catalog "$CATALOG" --arg python "$SDK_PYTHON" --arg typescript "$SDK_TYPESCRIPT" \
             --arg run "$GITHUB_RUN_ID" --arg sha "$GITHUB_SHA" --arg sdk "$SDK_SHA" --arg stack "$E2E_STACK" \
             --arg date "$E2E_QUARANTINE_TODAY" --argjson attempt "$GITHUB_RUN_ATTEMPT" --argjson total "$TOTAL" \
@@ -839,7 +872,8 @@ jobs:
       matrix:
         stack: ${{ fromJSON(needs.changes.outputs.stacks) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # As e2e-ci.yml's report: room for the receipts step's API retries.
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: e2e
@@ -863,6 +897,8 @@ jobs:
         run: yarn install --frozen-lockfile
 
       - name: Download verified shard and once-per-stack receipts
+        # A hang fails here, not on the job timeout (as in e2e-ci.yml).
+        timeout-minutes: 13
         env:
           GH_TOKEN: ${{ github.token }}
           SHARD_TOTAL: ${{ fromJSON(needs.changes.outputs.shard_totals)[matrix.stack] }}

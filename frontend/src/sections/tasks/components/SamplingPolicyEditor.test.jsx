@@ -10,6 +10,7 @@ import {
   defaultSamplingPolicy,
   samplingPolicyErrors,
   samplingPolicyForApi,
+  samplingStratumLabel,
 } from "./samplingPolicyForm";
 import { NewTaskValidationSchema, getNewTaskFilters } from "../schema";
 import {
@@ -39,9 +40,10 @@ const values = (policy) => ({
 function Harness({
   policy = { ...defaultSamplingPolicy(), default: { target_n: 2 } },
   onSubmit = () => {},
+  taskId,
 }) {
   form = useForm({
-    defaultValues: values(policy),
+    defaultValues: { ...values(policy), samplingTaskId: taskId },
     resolver: zodResolver(NewTaskValidationSchema()),
   });
   const [summary] = useSamplingPreview(form.control);
@@ -55,7 +57,11 @@ function Harness({
     </>
   );
 }
-Harness.propTypes = { policy: PropTypes.object, onSubmit: PropTypes.func };
+Harness.propTypes = {
+  policy: PropTypes.object,
+  onSubmit: PropTypes.func,
+  taskId: PropTypes.string,
+};
 const response = (
   strata = [{ eligible_units: 20, selected_units: 2, selected_rows: 7 }],
 ) => ({
@@ -246,6 +252,26 @@ describe("sampling preview and validation boundaries", () => {
     },
   );
 
+  it("previews the edit with its saved task and round-trips its semantics", async () => {
+    const policy = {
+      ...defaultSamplingPolicy(),
+      attribute_semantics: "overflow-v1",
+      default: { target_n: 2 },
+    };
+    render(<Harness taskId="existing-task" policy={policy} />);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Preview sample" }),
+    );
+    expect(axios.post.mock.calls[0][1]).toMatchObject({
+      task: "existing-task",
+      sampling_policy: policy,
+    });
+    expect(samplingPolicyForApi(policy)).toEqual(policy);
+    expect(samplingStratumLabel('["slice",["[1,null]"]]')).toBe(
+      "slice · (no text value)",
+    );
+  });
+
   it("uses only the policy window for preview while preserving the legacy percentage date range", async () => {
     const policy = defaultSamplingPolicy();
     render(<Harness policy={policy} />);
@@ -254,6 +280,7 @@ describe("sampling preview and validation boundaries", () => {
     );
     const sent = axios.post.mock.calls[0][1];
     expect(sent.sampling_policy).toEqual(policy);
+    expect(sent).not.toHaveProperty("task");
     expect(sent.filters).not.toHaveProperty("date_range");
     expect(sent.filters).not.toHaveProperty("date_preset");
     const legacy = getNewTaskFilters({ ...values(null) }, "project-id").filters;
@@ -313,6 +340,8 @@ describe("sampling preview and validation boundaries", () => {
         screen.getByRole("button", { name: "Preview sample" }),
       );
       const next = {
+        samplingTaskId: "other-task",
+        storedFilterEnvelope: { span_attributes_filters: [] },
         project: "other",
         rowType: "traces",
         filters: [

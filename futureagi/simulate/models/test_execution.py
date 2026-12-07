@@ -159,6 +159,9 @@ class TestExecution(BaseModel):
                 fields=["status", "picked_up_by_executor"], name="idx_status_executor"
             ),
             models.Index(fields=["run_test_id"], name="idx_testexecution_run_test_id"),
+            models.Index(
+                fields=["run_test", "-created_at"], name="idx_testexec_runtest_created"
+            ),
         ]
 
     def __str__(self):
@@ -523,6 +526,8 @@ class CallExecution(BaseModel):
         "recording_url",
         "stereo_recording_url",
         "cost_cents",
+        "customer_cost_cents",
+        "customer_cost_breakdown",
         "stt_cost_cents",
         "llm_cost_cents",
         "tts_cost_cents",
@@ -574,6 +579,8 @@ class CallExecution(BaseModel):
         self.recording_url = None
         self.stereo_recording_url = None
         self.cost_cents = None
+        self.customer_cost_cents = None
+        self.customer_cost_breakdown = None
         self.stt_cost_cents = None
         self.llm_cost_cents = None
         self.tts_cost_cents = None
@@ -757,6 +764,8 @@ class CallExecutionSnapshot(BaseModel):
 
     # Cost data
     cost_cents = models.IntegerField(null=True, blank=True)
+    customer_cost_cents = models.IntegerField(null=True, blank=True)
+    customer_cost_breakdown = models.JSONField(null=True, blank=True)
     stt_cost_cents = Deprecated(models.IntegerField(null=True, blank=True))
     llm_cost_cents = Deprecated(models.IntegerField(null=True, blank=True))
     tts_cost_cents = Deprecated(models.IntegerField(null=True, blank=True))

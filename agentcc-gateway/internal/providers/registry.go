@@ -62,13 +62,13 @@ func NewRegistry(cfg *config.Config) (*Registry, error) {
 			pcfg.Models = append(pcfg.Models, discovered...)
 		}
 
-		p, err := createProvider(name, pcfg)
+		p, err := createProvider(name, operatorProviderConfig(pcfg))
 		if err != nil {
 			return nil, fmt.Errorf("creating provider %q: %w", name, err)
 		}
 		r.providers[name] = p
 
-		attrs := []any{"name", name, "format", pcfg.APIFormat, "base_url", pcfg.BaseURL}
+		attrs := []any{"name", name, "format", pcfg.APIFormat, "base_url", models.RedactCredentials(pcfg.BaseURL)}
 		if IsLocalProvider(pcfg) {
 			attrs = append(attrs, "local", true)
 		}
@@ -144,6 +144,12 @@ func (r *Registry) activeTargets(cfg config.RoutingConfig) config.RoutingConfig 
 }
 
 var providerFormats = []string{"openai", "anthropic", "gemini", "google", "bedrock", "cohere", "azure", APIFormatSystemOne, apiFormatTypeSafe, "deepgram", "cartesia"}
+
+// operatorProviderConfig grants ambient auth to the registry's copy only.
+func operatorProviderConfig(cfg config.ProviderConfig) config.ProviderConfig {
+	cfg.AllowAmbientGoogleAuth = true
+	return cfg
+}
 
 func createProvider(name string, cfg config.ProviderConfig) (Provider, error) {
 	switch cfg.APIFormat {
@@ -449,7 +455,7 @@ func autoDiscoverModels(name string, cfg *config.ProviderConfig) []string {
 	resp, err := client.Get(modelsURL)
 	if err != nil {
 		slog.Warn("auto-discover: failed to reach provider",
-			"provider", name, "url", modelsURL, "error", err)
+			"provider", name, "url", models.RedactCredentials(modelsURL), "error", models.RedactRequestError(err))
 		return nil
 	}
 	defer resp.Body.Close()
@@ -493,7 +499,7 @@ func connectivityCheck(name, baseURL, pathPrefix string) {
 	resp, err := client.Get(url)
 	if err != nil {
 		slog.Warn("connectivity check: provider unreachable (may start later)",
-			"provider", name, "url", url, "error", err)
+			"provider", name, "url", models.RedactCredentials(url), "error", models.RedactRequestError(err))
 		return
 	}
 	resp.Body.Close()

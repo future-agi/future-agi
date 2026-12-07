@@ -18,6 +18,8 @@ import CapabilityGate from "src/components/capability-gate";
 import HarnessToEnvironment from "../../components/harness-to-environment";
 import LegacyMetricsRedirect from "../../components/legacy_metrics_redirect";
 import { dashboardRoutes } from "../dashboard";
+import InsightsHubGate from "src/sections/insights-hub/InsightsHubGate";
+import InsightsHubLanding from "src/sections/insights-hub/InsightsHubLanding";
 
 function findChildRoute(route, path) {
   return route?.children?.find((child) => child.path === path);
@@ -88,6 +90,70 @@ describe("dashboard route registry", () => {
     const element = findChildRoute(observeRoute, path)?.element;
     expect(element?.type).toBe(CapabilityGate);
     expect(element.props.feature).toBe(feature);
+  });
+
+  // The Insights hub mounts the same pages in the same gates as Observe.
+  it("puts every Insights hub route behind the hub flag gate", () => {
+    const [dashboardRoute] = dashboardRoutes(null, null, { isCloud: false });
+    const hubRoute = findChildRoute(dashboardRoute, "insights");
+    expect(hubRoute?.element?.type).toBe(InsightsHubGate);
+    expect(hubRoute.children.find((child) => child.index)?.element?.type).toBe(
+      InsightsHubLanding,
+    );
+  });
+
+  it.each([
+    ["ask", "instant_eval"],
+    ["reports", "insights"],
+  ])("gates the hub's %s tab on %s, as Observe does", (path, feature) => {
+    const [dashboardRoute] = dashboardRoutes(null, null, { isCloud: false });
+    const projectRoute = findChildRoute(
+      findChildRoute(dashboardRoute, "insights"),
+      ":observeId",
+    );
+    const element = findChildRoute(projectRoute, path)?.element;
+    expect(element?.type).toBe(CapabilityGate);
+    expect(element.props.feature).toBe(feature);
+  });
+});
+
+describe("Insights hub routes", () => {
+  const hubMatch = (url) => {
+    const routes = [
+      ...dashboardRoutes(null, null, { isCloud: true }),
+      { path: "*" },
+    ];
+    return matchRoutes(routes, url)?.map((match) => match.route.path);
+  };
+
+  it.each(["ask", "reports"])(
+    "matches /dashboard/insights/%s as the pick-a-project page, not a project",
+    (tab) => {
+      expect(hubMatch(`/dashboard/insights/${tab}`)).toEqual([
+        "dashboard",
+        "insights",
+        tab,
+      ]);
+    },
+  );
+
+  it.each([
+    ["/dashboard/insights/p1/ask", ["dashboard", "insights", ":observeId", "ask"]],
+    [
+      "/dashboard/insights/p1/reports",
+      ["dashboard", "insights", ":observeId", "reports"],
+    ],
+    ["/dashboard/insights/p1", ["dashboard", "insights", ":observeId"]],
+  ])("matches %s as a project's hub", (url, expected) => {
+    expect(hubMatch(url)).toEqual(expected);
+  });
+
+  it("leaves the Observe project's Insights tab where it is", () => {
+    expect(hubMatch("/dashboard/observe/p1/insights")).toEqual([
+      "dashboard",
+      "observe/:observeId",
+      "insights",
+    ]);
   });
 });
 
@@ -437,5 +503,30 @@ describe("New agent", () => {
     const agents = findChildRoute(dashboardRoute, "agents");
     expect(findChildRoute(agents, "connect")).toBeTruthy();
     expect(findChildRoute(agents.children[0], "connect")).toBeUndefined();
+  });
+});
+
+// The navbar hides Epochs without the capability; a direct URL must not reach
+// the page either, and the gate names the feature, not its key.
+describe("The Epochs page route", () => {
+  const url = paths.dashboard.simulate.epochs;
+
+  it("is gated on fix_my_agent", () => {
+    const element = leafRoute(UNRESTRICTED, url)?.element;
+    expect(element?.type).toBe(CapabilityGate);
+    expect(element.props.feature).toBe("fix_my_agent");
+  });
+
+  it("shows the upgrade gate, not the page, without the capability", async () => {
+    renderMetricsRoute(url, {
+      features: { fix_my_agent: { allowed: false, reason_code: "plan" } },
+    });
+    expect(
+      await screen.findByText(/Epochs is not included in your current/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/fix_my_agent/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Epochs" }),
+    ).not.toBeInTheDocument();
   });
 });

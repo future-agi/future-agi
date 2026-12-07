@@ -15,11 +15,14 @@ import CustomTooltip from "src/components/tooltip";
 import { ROW_HEIGHT } from "src/theme/sizes";
 import { STATUS_META, runColor } from "../runs.constants";
 import StatusChip from "../StatusChip";
+import UnfinishedCallsFlag from "../UnfinishedCallsFlag";
 import { stopTipOf } from "../runStop";
 import StopRunControl from "../StopRunControl";
 import AgentDiffersTag from "../../run/AgentDiffersTag";
+import LockedVersionSplitTag from "../../run/LockedVersionSplitTag";
 import { neutralCheckboxSx } from "../detail/trace/traceTable.constants";
 import { COMPARE_COPY } from "../../workspace.constants";
+import { formatAgentVersionLabel } from "../agentVersionLabel";
 import { format } from "../detail/analytics/DashboardCharts";
 
 // The dashed cell a run with no value for a column shows.
@@ -125,10 +128,26 @@ function SummaryRow({
   const clickable = !!row.executionId;
   const open = () => clickable && onOpenRun?.(row);
 
-  // The run's own agent version (per-execution, real). A run pinned to an
-  // environment version whose agent differs is tagged; its versions show on
-  // the run's own page.
-  const sub = row.agentVersion ? `agent ${row.agentVersion}` : "";
+  // The run's own agent version (with GitHub branch @ sha when present), then the
+  // environment and scenario versions it was pinned to. A run pinned to an
+  // environment version whose agent differs is tagged.
+  const agentDisplay = formatAgentVersionLabel(
+    row.pinnedAgentVersion,
+    row.agentVersion,
+  );
+  const pairing = [
+    agentDisplay && `agent ${agentDisplay}`,
+    row.environmentVersion?.label &&
+      `environment ${row.environmentVersion.label}`,
+  ]
+    .filter(Boolean)
+    .join(" × ");
+  const sub = [
+    pairing,
+    row.suiteVersion?.label && `scenarios ${row.suiteVersion.label}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <TableRow
@@ -209,6 +228,10 @@ function SummaryRow({
                 {row.label}
                 {sub ? ` · ${sub}` : ""}
               </Typography>
+              <LockedVersionSplitTag
+                lockedVersion={row.lockedVersion}
+                split={row.split}
+              />
               {row.agentDiffers && (
                 <AgentDiffersTag
                   agentVersion={row.pinnedAgentVersion}
@@ -233,6 +256,7 @@ function SummaryRow({
           ) : (
             DASH
           )}
+          <UnfinishedCallsFlag unfinished={row.unfinished} onOpen={open} />
           <StopRunControl
             executionId={row.executionId}
             stoppable={row.stoppable}
@@ -246,7 +270,7 @@ function SummaryRow({
       <NumCell
         value={
           row.passRate != null
-            ? // Rounded as the run's analytics rounds it (66.7%), so the two read the same.
+            ? // The run page's pass rate, rounded as the run's analytics rounds its rates (66.7%).
               format(row.passRate, "percent")
             : row.status === "no_score"
               ? STATUS_META.no_score.label

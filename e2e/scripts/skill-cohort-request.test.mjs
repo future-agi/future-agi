@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cohortObservationLine, isSkillCohortRequest } from '../lib/skill-cohort-request.ts';
+import { cohortObservationLine, isSkillCohortRequest, stepObservationLine } from '../lib/skill-cohort-request.ts';
 
 const target = { projectId: 'project-1', versionId: 'version-1' };
 const versionFilter = { column_id: 'skill.version_id', filter_config: {
@@ -40,4 +40,10 @@ test('the observation line carries only status, error code and elapsed time', ()
   assert.equal(cohortObservationLine(400, { nested: 'x' }, 1), 'cohort status=400 code=other elapsed_ms=1');
   assert.equal(cohortObservationLine(null, null, null), 'cohort status=000 code=none elapsed_ms=0');
   assert.equal(cohortObservationLine(99, 'x', -5), 'cohort status=000 code=x elapsed_ms=0');
+});
+
+test('a step timing line carries only a safe step name and its elapsed time', () => {
+  assert.equal(stepObservationLine('obs-069.emit', 4209.6), 'step obs-069.emit elapsed_ms=4210');
+  assert.equal(stepObservationLine('Bearer secret', 1), 'step other elapsed_ms=1');
+  assert.equal(stepObservationLine('obs-069.emit', -1), 'step obs-069.emit elapsed_ms=0');
 });

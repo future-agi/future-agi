@@ -3,6 +3,16 @@
 // hold a fix, and it stops at the limit with the best it found.
 import { formatCredits, formatMinutes } from "./fixRunView";
 
+// A bordered key-value sheet: the plan's rows read as one block.
+export const sheetSx = {
+  border: 1,
+  borderColor: "divider",
+  borderRadius: 1,
+  px: 1.5,
+  py: 0.5,
+  "& > *:first-of-type": { pt: 1 },
+};
+
 // Fewer failing cases than a fix needs: it first writes variations of each.
 export const needsVariations = (picked, limits) =>
   picked > 0 && picked < (limits?.cases_min ?? 0);
@@ -29,7 +39,19 @@ export function countsLine(picked, protectedCount, limits, heldBack) {
   } else if (needsVariations(picked, limits)) {
     failing = `${picked} failing, and up to ${picked * limits.variations_per_case} variations of them`;
   }
-  return `${failing} · ${protectedCount} protected`;
+  return `${failing} · ${protectedCount} must-pass`;
+}
+
+// X4: One must-pass number with its breakdown ("Must-pass 9 · 5 re-run with each candidate").
+export function mustPassSummaryLine(summary, protectedCount) {
+  if (!summary || summary.total == null) return null;
+  const rerun =
+    typeof protectedCount === "number"
+      ? protectedCount
+      : summary.rerun_with_candidate;
+  const total = Math.max(summary.total, rerun);
+  if (total <= 0) return null;
+  return `Must-pass ${total} · ${rerun} re-run with each candidate`;
 }
 
 // With so few, too few cases can be held back to verify the fix, however well it
@@ -71,11 +93,14 @@ export function reviewSentence({
   const labels = all
     .filter((s) => surfaces.includes(s.id))
     .map((s) => s.label.toLowerCase());
+  const scope = labels.length
+    ? `, changing ${listOf(labels)} only`
+    : ", with no editable surfaces enabled";
   return `Fix ${plural(targets, "failing case", "failing cases")} without breaking ${plural(
     protectedCount,
-    "protected case",
-    "protected cases",
-  )}, changing ${listOf(labels)} only, up to ${formatCredits(budget)} or ${formatMinutes(minutes)}.`;
+    "must-pass case",
+    "must-pass cases",
+  )}${scope}, up to ${formatCredits(budget)} or ${formatMinutes(minutes)}.`;
 }
 
 const BUDGET_STEPS = [500, 1000, 1500, 2500, 5000, 10000, 25000, 50000];
@@ -110,6 +135,38 @@ export const marginSteps = (value) => [
 export const seenModelsOf = (options) =>
   options?.defaults?.allowed_models ?? [];
 export const seesModels = (options) => seenModelsOf(options).length > 0;
+
+export const modelKeyOf = (name) =>
+  String(name || "")
+    .toLowerCase()
+    .split("/")
+    .pop();
+
+// The approved models from the agent's Constraints when model mode is "approved",
+// or null when the agent locks the model or no Constraints were served.
+export const approvedModelsOf = (options) =>
+  options?.agent_constraints?.model?.mode === "approved"
+    ? options.agent_constraints.model.approved ?? []
+    : null;
+
+// Initial allowed_models in the launch form: baseline seen models plus any
+// agent-approved alternatives when the agent's Constraints allow switching.
+export function initialAllowedModels(options) {
+  const seen = seenModelsOf(options);
+  if (!seen.length) return [];
+  const approved = approvedModelsOf(options);
+  if (!approved?.length) return seen;
+  const keys = new Set(seen.map(modelKeyOf));
+  const merged = [...seen];
+  for (const name of approved) {
+    const key = modelKeyOf(name);
+    if (key && !keys.has(key)) {
+      keys.add(key);
+      merged.push(name);
+    }
+  }
+  return merged;
+}
 
 // Whether the run exported the agent's model calls at all, named or not.
 export const isTraced = (options) =>
@@ -147,9 +204,11 @@ export function launchError({
   targets,
   protectedKeys,
   surfaces,
+  hasAllowedSurfaces = true,
   limits,
   models = [],
   seenModels = [],
+  approvedModels = null,
   costLimit = "",
   testKeys = [],
 }) {
@@ -174,16 +233,42 @@ export function launchError({
     return `Pick at most ${limits.scenarios_max} cases to fix.`;
   }
   if (protectedKeys.some((k) => targets.includes(k))) {
-    return "A case can't be both fixed and protected.";
+    return "A case can't be both a target and must-pass.";
   }
-  if (!surfaces.length) return "Pick at least one part it may change.";
+  if (!surfaces.length) {
+    return hasAllowedSurfaces
+      ? "Pick at least one part it may change."
+      : "No editable surfaces are enabled for this agent. Open Edit agent rules to turn one on.";
+  }
+  return guardsError({ models, seenModels, approvedModels, costLimit });
+}
+
+// What's wrong with the model lock or the cost limit: the rows under More
+// settings, which open while one is wrong.
+export function guardsError({
+  models = [],
+  seenModels = [],
+  approvedModels = null,
+  costLimit = "",
+}) {
   if (seenModels.length && !models.length) return "Allow at least one model.";
   // The platform compares models without their provider, as the engine's lock does.
-  const keyOf = (name) => name.toLowerCase().split("/").pop();
-  const kept = new Set(models.map(keyOf));
-  const leftOut = seenModels.filter((name) => !kept.has(keyOf(name)));
+  const kept = new Set(models.map(modelKeyOf));
+  const leftOut = seenModels.filter((name) => !kept.has(modelKeyOf(name)));
   if (leftOut.length) {
     return `Allow every model this run called: ${leftOut.join(", ")}.`;
+  }
+  if (seenModels.length && Array.isArray(approvedModels)) {
+    const allowedKeys = new Set([
+      ...seenModels.map(modelKeyOf),
+      ...approvedModels.map(modelKeyOf),
+    ]);
+    const unapproved = models.filter(
+      (name) => !allowedKeys.has(modelKeyOf(name)),
+    );
+    if (unapproved.length) {
+      return `Only models approved in this agent's Constraints are allowed: ${unapproved.join(", ")}.`;
+    }
   }
   if (Number.isNaN(costLimitOf(costLimit))) {
     return "The cost limit must be a number of dollars above 0.";

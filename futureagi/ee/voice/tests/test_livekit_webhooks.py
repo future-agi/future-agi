@@ -7,8 +7,8 @@ which processes lifecycle events from the LiveKit server.
 Run with: pytest ee/voice/tests/test_livekit_webhooks.py -v
 """
 
-from datetime import UTC, datetime
-from unittest.mock import AsyncMock, MagicMock, call, patch
+from datetime import datetime
+from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
@@ -232,24 +232,40 @@ def _make_recording_call(organization, provider_data):
 
 class TestHandleEgressEnded:
     @pytest.mark.django_db
-    @pytest.mark.parametrize("initial", [None, {"vapi": {"id": "existing"}}])
-    def test_stores_recording_files(self, organization, initial):
+    @pytest.mark.parametrize("sip", [False, True])
+    def test_discards_raw_file_list_for_bound_room(self, organization, sip):
+        initial: dict[str, dict[str, object]] = {
+            "livekit": {"egress_id": "eg-456", "recording_files": ["prior.ogg"]},
+            "vapi": {"id": "existing"},
+        }
         target = _make_recording_call(organization, initial)
+        room = "sip_test_room" if sip else f"call_{target.pk}"
+        dispatch_room = f"call_{target.pk}"
+        initial["livekit"]["room_name"] = dispatch_room
+        target.provider_call_data = initial
+        target.service_provider_call_id = room
+        target.save(update_fields=["service_provider_call_id", "provider_call_data"])
+        track = f"call-recordings/{target.pk}/20261129T120000_stereo_recording.mp3"
         event = _make_egress_event(
-            f"call_{target.pk}",
+            room,
             egress_id="eg-456",
-            filenames=["stereo.mp3", "", "agent.mp3"],
+            filenames=[track, "raw.ogg", "https://example.invalid/raw.mp3"],
         )
         async_to_sync(_handle_egress_ended)(event)
 
         target.refresh_from_db()
         assert target.provider_call_data == {
-            **(initial or {}),
-            "livekit": {
-                "egress_id": "eg-456",
-                "recording_files": ["stereo.mp3", "agent.mp3"],
-            },
+            **initial,
+            "livekit": {"egress_id": "eg-456", "room_name": dispatch_room},
         }
+
+    @pytest.mark.django_db
+    @pytest.mark.parametrize("initial", [None, {"vapi": {"id": "existing"}}])
+    def test_event_cannot_create_an_egress_binding(self, organization, initial):
+        target = _make_recording_call(organization, initial)
+        async_to_sync(_handle_egress_ended)(_make_egress_event(f"call_{target.pk}"))
+        target.refresh_from_db()
+        assert target.provider_call_data == initial
 
     @pytest.mark.unit
     @pytest.mark.asyncio
@@ -271,7 +287,7 @@ class TestHandleEgressEnded:
             mock_repo.get_call_id_by_room_name = AsyncMock(return_value=None)
             await _handle_egress_ended(event)
 
-        assert mock_repo.mock_calls == [call.get_call_id_by_room_name("random_room")]
+        mock_repo.get_call_id_by_room_name.assert_not_awaited()
 
     @pytest.mark.django_db
     def test_skips_when_call_not_found(self):
@@ -282,6 +298,66 @@ class TestHandleEgressEnded:
 
         assert not CallExecution.objects.filter(pk=call_id).exists()
         logger.info.assert_not_called()
+
+    @pytest.mark.django_db
+    def test_stale_egress_does_not_replace_newer_egress(self, organization):
+        target = _make_recording_call(
+            organization,
+            {"livekit": {"egress_id": "eg-2", "recording_files": ["new.ogg"]}},
+        )
+        event = _make_egress_event(
+            f"call_{target.pk}", egress_id="eg-1", filenames=["stale.ogg"]
+        )
+
+        async_to_sync(_handle_egress_ended)(event)
+
+        target.refresh_from_db()
+        assert target.provider_call_data["livekit"] == {
+            "egress_id": "eg-2",
+            "recording_files": ["new.ogg"],
+        }
+
+    @pytest.mark.django_db
+    def test_sip_room_shared_by_tenants_is_ambiguous(self, organization):
+        initial = {"livekit": {"egress_id": "eg-123", "recording_files": ["prior.ogg"]}}
+        first = _make_recording_call(organization, initial)
+        second = _make_recording_call(
+            Organization.objects.create(name="Other"), initial
+        )
+        calls = CallExecution.objects.filter(pk__in=[first.pk, second.pk])
+        calls.update(service_provider_call_id="sip_shared")
+        async_to_sync(_handle_egress_ended)(_make_egress_event("sip_shared"))
+        assert list(calls.values_list("provider_call_data", flat=True)) == [
+            initial,
+            initial,
+        ]
+
+    @pytest.mark.django_db
+    def test_egress_requires_execution_and_scenario_to_share_tenant(self, organization):
+        initial = {"livekit": {"egress_id": "eg-123", "recording_files": ["prior.ogg"]}}
+        target = _make_recording_call(organization, initial)
+        target.test_execution.run_test.organization = Organization.objects.create(
+            name="Other"
+        )
+        target.test_execution.run_test.save(update_fields=["organization"])
+        async_to_sync(_handle_egress_ended)(_make_egress_event(f"call_{target.pk}"))
+        target.refresh_from_db()
+        assert target.provider_call_data == initial
+
+    @pytest.mark.django_db
+    def test_dispatch_room_does_not_override_bound_sip_room(self, organization):
+        initial = {"livekit": {"egress_id": "eg-123", "recording_files": ["prior.ogg"]}}
+        target = _make_recording_call(organization, initial)
+        target.service_provider_call_id = "sip_bridge"
+        target.save(update_fields=["service_provider_call_id"])
+        async_to_sync(_handle_egress_ended)(_make_egress_event(f"call_{target.pk}"))
+        target.refresh_from_db()
+        assert target.provider_call_data == initial
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_invalid_canonical_room_is_ignored(self):
+        await _handle_egress_ended(_make_egress_event("call_" + "-" * 36))
 
     @pytest.mark.django_db(transaction=True)
     def test_completed_split_survives_egress_write(self, organization):
@@ -301,7 +377,7 @@ class TestHandleEgressEnded:
             k: f"call-recordings/{target.pk}/{k}.mp3"
             for k in ("stereo", "assistant", "customer", "combined")
         }
-        completed = {
+        completed: dict[str, dict[str, object]] = {
             "livekit": {
                 "egress_id": source["egress_id"],
                 "recording_files": ["prior.ogg"],
@@ -335,7 +411,9 @@ class TestHandleEgressEnded:
         assert split_committed
         assert target.provider_call_data == {
             **completed,
-            "livekit": {**completed["livekit"], "recording_files": ["raw.ogg"]},
+            "livekit": {
+                k: v for k, v in completed["livekit"].items() if k != "recording_files"
+            },
         }
         assert target.status == CallExecution.CallStatus.COMPLETED
         assert other.provider_call_data == initial

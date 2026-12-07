@@ -37,9 +37,23 @@ def set_integration_encryption_key(settings):
 
 
 @pytest.fixture(autouse=True)
+def stored_values_not_probed(monkeypatch):
+    monkeypatch.setattr(
+        "simulate.services.harness_agent_versions._probe_values", lambda values: []
+    )
+
+
+@pytest.fixture(autouse=True)
 def enable_harness_actors(settings):
     """Actors on, as the tests of the actors feature expect; a test of the off switch turns it off itself."""
     settings.HARNESS_ACTORS_ENABLED = True
+
+
+@pytest.fixture(autouse=True)
+def harness_public_base_url(settings):
+    """A configured public URL, as hosted runs require; a test of the unset or plain
+    HTTP case sets its own value."""
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example"
 
 
 @pytest.fixture(autouse=True)
@@ -86,3 +100,59 @@ def moves_without_validation(monkeypatch):
         "simulate.services.harness_versioning.validation.can_validate",
         lambda _environment, _agent_version_id: False,
     )
+
+
+@pytest.fixture
+def lock(user, workspace, storage, monkeypatch):
+    """An RL trainer's environment: locked and published as sealed releases."""
+    from simulate.tests.test_rl_front_door import published_lock
+
+    return published_lock(user, workspace, storage, monkeypatch)
+
+
+# Every RL route takes a person's key and an RL trainer key alike.
+@pytest.fixture(params=["user", "rl_trainer"])
+def trainer(request, user, workspace):
+    """An RL trainer's stock client, holding an API key of ``workspace``."""
+    from simulate.tests.test_rl_front_door import trainer_client
+
+    return trainer_client(user, workspace, request.param)
+
+
+@pytest.fixture
+def source_tasks_async():
+    """Opt out of source_review_tasks_inline: preparation and acceptance stay queued."""
+
+
+@pytest.fixture(autouse=True)
+def source_review_tasks_inline(request, monkeypatch):
+    """Run source preparation and acceptance where they are dispatched, as one request did before.
+
+    A test of the background hand-off asks for `source_tasks_async` instead.
+    """
+    if "source_tasks_async" in request.fixturenames:
+        return
+    from simulate.services import harness_source_reviews
+    from simulate.tasks import environment_source_imports as tasks
+
+    monkeypatch.setattr(
+        harness_source_reviews,
+        "_start_after_commit",
+        lambda dispatch, *args: dispatch(*args),
+    )
+
+    def run_inline(task):
+        def apply_async(args, **_options):
+            # The request never sees the task's error, only the state it leaves.
+            try:
+                task._original_func(*args)
+            except Exception:  # noqa: BLE001
+                pass
+
+        return apply_async
+
+    for task in (
+        tasks.prepare_environment_source_review,
+        tasks.accept_environment_source_review,
+    ):
+        monkeypatch.setattr(task, "apply_async", run_inline(task))

@@ -12,7 +12,6 @@ import {
   searchCatalog,
 } from "./buildDrawerCatalog";
 import {
-  BUTTON_LOOK_SX,
   CONNECT_BTN_SX,
   LINK_SX,
   PANEL_SX,
@@ -23,11 +22,8 @@ import {
 } from "./drawerStyles";
 import { SectionHead } from "./starts/startBits";
 
-// One way in: a button that opens its setup. A UI-only one says so beside
-// Connect.
-function WayRow({ item, onPick, compact }) {
-  const live = !!item.setup;
-  const uiOnly = !!item.setup?.uiOnly;
+function WayRow({ item, onPick, compact, selected = false }) {
+  const live = Boolean(item.setup && !item.setup.uiOnly);
   const body = (
     <>
       <LogoTile logo={item.logo} icon={item.icon} />
@@ -35,13 +31,12 @@ function WayRow({ item, onPick, compact }) {
         <Typography noWrap sx={{ ...T13, fontWeight: 500 }}>
           {item.name}
         </Typography>
-        {!compact && item.next && (
+        {!compact && live && item.next && (
           <Typography noWrap sx={{ ...T12, color: "text.secondary" }}>
             {item.next}
           </Typography>
         )}
       </Box>
-      {uiOnly && <UiOnlyFlag />}
       {live ? (
         <Box
           component="span"
@@ -50,10 +45,19 @@ function WayRow({ item, onPick, compact }) {
             display: "inline-flex",
             alignItems: "center",
             justifyContent: "center",
+            gap: 0.5,
             flexShrink: 0,
+            ...(selected && { borderColor: "text.primary" }),
           }}
         >
-          Connect
+          {selected ? (
+            <>
+              <Iconify icon="solar:check-circle-linear" width={14} />
+              Selected
+            </>
+          ) : (
+            "Connect"
+          )}
         </Box>
       ) : (
         <SoonTag />
@@ -76,8 +80,10 @@ function WayRow({ item, onPick, compact }) {
         <ButtonBase
           onClick={() => onPick(item)}
           aria-label={`Connect ${item.name}`}
+          aria-pressed={selected}
           sx={{
             ...rowSx,
+            ...(selected && { bgcolor: "action.hover" }),
             "&:hover": { bgcolor: "action.hover" },
             "&.Mui-focusVisible": focusRing,
           }}
@@ -94,10 +100,19 @@ WayRow.propTypes = {
   item: PropTypes.object.isRequired,
   onPick: PropTypes.func.isRequired,
   compact: PropTypes.bool,
+  selected: PropTypes.bool,
 };
 
 // A bordered group of ways, two to a line, under an optional one-line head.
-function WayGroup({ title, line, items, onPick, compact = false }) {
+function WayGroup({
+  title,
+  line,
+  items,
+  onPick,
+  compact = false,
+  selectedId = null,
+  children,
+}) {
   return (
     <Box sx={PANEL_SX}>
       {title && (
@@ -121,22 +136,30 @@ function WayGroup({ title, line, items, onPick, compact = false }) {
           )}
         </Stack>
       )}
-      <Box
-        component="ul"
-        sx={{
-          listStyle: "none",
-          m: 0,
-          px: 1,
-          py: 1,
-          display: "grid",
-          columnGap: 4,
-          gridTemplateColumns: `repeat(${items.length > 1 ? 2 : 1}, minmax(0, 1fr))`,
-        }}
-      >
-        {items.map((it) => (
-          <WayRow key={it.id} item={it} onPick={onPick} compact={compact} />
-        ))}
-      </Box>
+      {children || (
+        <Box
+          component="ul"
+          sx={{
+            listStyle: "none",
+            m: 0,
+            px: 1,
+            py: 1,
+            display: "grid",
+            columnGap: 4,
+            gridTemplateColumns: `repeat(${items.length > 1 ? 2 : 1}, minmax(0, 1fr))`,
+          }}
+        >
+          {items.map((it) => (
+            <WayRow
+              key={it.id}
+              item={it}
+              onPick={onPick}
+              compact={compact}
+              selected={it.id === selectedId}
+            />
+          ))}
+        </Box>
+      )}
     </Box>
   );
 }
@@ -146,10 +169,12 @@ WayGroup.propTypes = {
   items: PropTypes.array.isRequired,
   onPick: PropTypes.func.isRequired,
   compact: PropTypes.bool,
+  selectedId: PropTypes.string,
+  children: PropTypes.node,
 };
 
-// "Without a repository": one wide drop row with its own Upload button.
-function UploadGroup({ item, onPick }) {
+// "Without a repository": the folder drop zone under its one-line head.
+function UploadGroup({ children }) {
   const section = CODE_SECTIONS.find((s) => s.id === "upload");
   return (
     <Box sx={PANEL_SX}>
@@ -171,57 +196,17 @@ function UploadGroup({ item, onPick }) {
           {section.line}
         </Typography>
       </Stack>
-      <Box component="ul" sx={{ listStyle: "none", m: 0, p: 1 }}>
-        <Box component="li" aria-label={item.name}>
-          <ButtonBase
-            onClick={() => onPick(item)}
-            aria-label="Upload a folder"
-            sx={{
-              display: "flex",
-              alignItems: "center",
-              gap: 1.5,
-              width: "100%",
-              px: 1,
-              py: 0.75,
-              borderRadius: "6px",
-              textAlign: "left",
-              "&:hover": { bgcolor: "action.hover" },
-              "&.Mui-focusVisible": focusRing,
-            }}
-          >
-            <LogoTile icon={item.icon} />
-            <Box flex={1} minWidth={0}>
-              <Typography sx={{ ...T13, fontWeight: 500 }}>
-                {item.name}
-              </Typography>
-              <Typography sx={{ ...T12, color: "text.secondary" }}>
-                {item.next}
-              </Typography>
-            </Box>
-            <Box
-              component="span"
-              sx={{
-                ...BUTTON_LOOK_SX,
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 0.75,
-              }}
-            >
-              <Iconify icon="solar:upload-minimalistic-linear" width={14} />
-              Upload
-            </Box>
-          </ButtonBase>
-        </Box>
-      </Box>
+      {children}
     </Box>
   );
 }
-UploadGroup.propTypes = {
-  item: PropTypes.object.isRequired,
-  onPick: PropTypes.func.isRequired,
-};
+UploadGroup.propTypes = { children: PropTypes.node };
 
-function SearchBox({ value, onChange }) {
+function SearchBox({ value, onChange, items }) {
+  const examples = items
+    .slice(0, 2)
+    .map((item) => item.name)
+    .join(", ");
   return (
     <Stack
       direction="row"
@@ -237,7 +222,11 @@ function SearchBox({ value, onChange }) {
       <InputBase
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        placeholder="Search ways to connect: GitHub, Vapi, LangGraph, endpoint…"
+        placeholder={
+          examples
+            ? `Search ways to connect: ${examples}`
+            : "Search ways to connect"
+        }
         inputProps={{ "aria-label": "Search ways to connect" }}
         sx={{ flex: 1, ...T13 }}
       />
@@ -245,6 +234,7 @@ function SearchBox({ value, onChange }) {
   );
 }
 SearchBox.propTypes = {
+  items: PropTypes.array.isRequired,
   value: PropTypes.string,
   onChange: PropTypes.func.isRequired,
 };
@@ -254,18 +244,27 @@ SearchBox.propTypes = {
  * `items` narrows the ways (to those for one type of agent); a tab left empty
  * isn't shown. `head` is off where the drawer's header already says what this
  * is, and the MCP link shows only with `onPickMcp`. `aside` sits at the right
- * end of the tabs.
+ * end of the tabs. `uploadSlot` fills "Without a repository", shown only with one (a node, or
+ * `({ item, onPick }) => node`), and `sdkSlot` the rows under "Through our
+ * SDK". `selectedId` marks the way whose form is open. This file imports nothing from the Agents page, which uses it.
  */
 export default function ConnectSection({
   onPick,
   items = CATALOG_ITEMS,
+  availabilityNote,
   head = true,
   onPickMcp,
   aside = null,
+  uploadSlot = null,
+  sdkSlot = null,
+  selectedId = null,
 }) {
   const inTab = (id) => items.filter((it) => it.tab === id);
   const tabs = CATALOG_TABS.filter((t) => inTab(t.id).length);
-  const [tab, setTab] = useState(tabs[0]?.id);
+  const [selectedTab, setTab] = useState(null);
+  const tab = tabs.some((t) => t.id === selectedTab)
+    ? selectedTab
+    : tabs[0]?.id;
   const [query, setQuery] = useState("");
   const searching = !!query.trim();
   const matches = searchCatalog(items, query);
@@ -273,7 +272,7 @@ export default function ConnectSection({
   let body;
   if (searching) {
     body = matches.length ? (
-      <WayGroup items={matches} onPick={onPick} />
+      <WayGroup items={matches} onPick={onPick} selectedId={selectedId} />
     ) : (
       <Typography sx={{ ...T13, color: "text.secondary", py: 2 }}>
         No way to connect matches &ldquo;{query.trim()}&rdquo;.
@@ -293,15 +292,26 @@ export default function ConnectSection({
               line={s.line}
               items={ofSection}
               onPick={onPick}
+              selectedId={selectedId}
               compact={s.id === "sdk"}
-            />
+            >
+              {s.id === "sdk" ? sdkSlot : null}
+            </WayGroup>
           ) : null;
         })}
-        {upload && <UploadGroup item={upload} onPick={onPick} />}
+        {upload && uploadSlot && (
+          <UploadGroup>
+            {typeof uploadSlot === "function"
+              ? uploadSlot({ item: upload, onPick })
+              : uploadSlot}
+          </UploadGroup>
+        )}
       </Stack>
     );
   } else {
-    body = <WayGroup items={inTab(tab)} onPick={onPick} />;
+    body = (
+      <WayGroup items={inTab(tab)} onPick={onPick} selectedId={selectedId} />
+    );
   }
 
   return (
@@ -313,7 +323,7 @@ export default function ConnectSection({
         />
       )}
       <Stack spacing={1.5}>
-        <SearchBox value={query} onChange={setQuery} />
+        <SearchBox value={query} onChange={setQuery} items={items} />
         {!searching && (
           <Stack direction="row" alignItems="center" spacing={2}>
             <Stack
@@ -347,6 +357,11 @@ export default function ConnectSection({
             {aside}
           </Stack>
         )}
+        {availabilityNote && (
+          <Typography sx={{ ...T12, color: "text.secondary" }}>
+            {availabilityNote}
+          </Typography>
+        )}
         {body}
       </Stack>
       {onPickMcp && (
@@ -369,9 +384,14 @@ export default function ConnectSection({
   );
 }
 ConnectSection.propTypes = {
+  availabilityNote: PropTypes.string,
   onPick: PropTypes.func.isRequired,
   items: PropTypes.array,
   head: PropTypes.bool,
   onPickMcp: PropTypes.func,
   aside: PropTypes.node,
+  uploadSlot: PropTypes.oneOfType([PropTypes.node, PropTypes.func]),
+  sdkSlot: PropTypes.node,
+  // The way whose form is open below, marked Selected.
+  selectedId: PropTypes.string,
 };

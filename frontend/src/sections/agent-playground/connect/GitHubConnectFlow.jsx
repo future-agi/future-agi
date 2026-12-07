@@ -1,6 +1,7 @@
+import { soleScannedEntry } from "src/api/simulate-environments/preflightPayload";
 import PropTypes from "prop-types";
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useSnackbar } from "notistack";
 import {
   Alert,
@@ -14,6 +15,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import ErrorState from "src/components/error-state";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { useAuthContext } from "src/auth/hooks";
@@ -33,10 +35,10 @@ import {
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { parseGitHubInput } from "src/pages/dashboard/harness/requestMapper";
 import { GITHUB_INSTALL_OUTCOMES } from "src/sections/settings/integrations/constants";
+import useGitHubInstallWindow from "src/sections/settings/integrations/useGitHubInstallWindow";
 import Field from "src/sections/simulate/environments/components/Field";
 import RuntimePreflight from "src/sections/simulate/environments/panels/RuntimePreflight";
-import { CONNECT_AGENT_PATH, CONNECTED_AGENTS_PATH } from "../agentsTabs";
-import { GITHUB_SOURCE } from "./connectSources";
+import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import { AgentDetails, FoundAgents, ManualAgent } from "./ConnectAgentSteps";
 import { githubSource } from "./githubSource";
 import {
@@ -51,16 +53,93 @@ import {
 import { LogoTile, OptionCard, TextLink } from "./connectBits";
 import { ACTION_SX, MONO } from "./connectStyles";
 import useConnectPreflight from "./useConnectPreflight";
-
-const installPath = (returnTo) =>
-  `${paths.dashboard.settings.integrations}?${new URLSearchParams({
-    platform: GITHUB_SOURCE,
-    return_to: returnTo,
-  })}`;
+import ConnectTracingProjectLine from "./ConnectTracingProjectLine";
+import {
+  parseProjectLinkConflict,
+  tracingProjectRequestFields,
+} from "../connected/detail/autoTracerCatalog";
 
 const keepAll = (options) => options;
 
-function InstallApp({ onInstall, onPaste, canInstall }) {
+const closedNote = (connected, connectedBefore) => {
+  if (connected && !connectedBefore) return GITHUB_INSTALL_OUTCOMES.connected;
+  if (connected) {
+    return {
+      severity: "info",
+      text: "The GitHub window was closed. Repositories you added there show in the list.",
+      done: true,
+    };
+  }
+  return {
+    severity: "info",
+    text: "The GitHub window closed and GitHub isn't connected yet. If you finished the install there, this updates in a moment. Otherwise, try again.",
+  };
+};
+
+function InstallWindowNote({
+  installWindow,
+  onInstall,
+  connected,
+  connectedBefore,
+}) {
+  const { status, error, focus, dismiss } = installWindow;
+  if (status === "waiting" || status === "checking") {
+    return (
+      <Stack direction="row" alignItems="center" spacing={1}>
+        <CircularProgress size={14} />
+        <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+          {status === "checking"
+            ? "Checking the GitHub connection…"
+            : "Finish in the GitHub window. This updates as soon as you're done."}
+        </Typography>
+        {status === "waiting" && (
+          <TextLink onClick={focus}>Show the window</TextLink>
+        )}
+      </Stack>
+    );
+  }
+  const notes = {
+    blocked: {
+      severity: "warning",
+      text: "Your browser blocked the GitHub window. Allow pop-ups for this site, then try again.",
+    },
+    error: { severity: "error", text: error },
+  };
+  const note =
+    status === "closed"
+      ? closedNote(connected, connectedBefore)
+      : notes[status];
+  if (!note) return null;
+  const finished = note.done || note.severity === "success";
+  return (
+    <Alert
+      severity={note.severity}
+      onClose={dismiss}
+      action={
+        finished ? undefined : (
+          <Button size="small" color="inherit" onClick={onInstall}>
+            Try again
+          </Button>
+        )
+      }
+    >
+      {note.text}
+    </Alert>
+  );
+}
+InstallWindowNote.propTypes = {
+  installWindow: PropTypes.shape({
+    status: PropTypes.string.isRequired,
+    error: PropTypes.string,
+    focus: PropTypes.func.isRequired,
+    dismiss: PropTypes.func.isRequired,
+  }).isRequired,
+  onInstall: PropTypes.func.isRequired,
+  connected: PropTypes.bool,
+  connectedBefore: PropTypes.bool,
+};
+
+function InstallApp({ onInstall, onPaste, canInstall, waiting }) {
   return (
     <Box>
       <Stack
@@ -95,7 +174,7 @@ function InstallApp({ onInstall, onPaste, canInstall }) {
               size="small"
               variant="outlined"
               color="inherit"
-              disabled={!canInstall}
+              disabled={!canInstall || waiting}
               onClick={onInstall}
               startIcon={<Iconify icon="simple-icons:github" width={14} />}
               sx={{ flexShrink: 0, borderColor: "divider" }}
@@ -115,6 +194,7 @@ InstallApp.propTypes = {
   onInstall: PropTypes.func.isRequired,
   onPaste: PropTypes.func.isRequired,
   canInstall: PropTypes.bool.isRequired,
+  waiting: PropTypes.bool,
 };
 
 function PickFromGitHub({
@@ -196,7 +276,8 @@ function PickFromGitHub({
           renderInput={(params) => (
             <TextField
               {...params}
-              label="Repository"
+              // The row above names the field.
+              inputProps={{ ...params.inputProps, "aria-label": "Repository" }}
               placeholder="Choose a repository"
               sx={{
                 "& .MuiInputBase-input": { typography: "s1", fontFamily: MONO },
@@ -250,6 +331,17 @@ function PickFromGitHub({
                 </MenuItem>
               ))}
             </Select>
+            {branches.isError && !branches.isFetching && (
+              <Typography
+                component="div"
+                sx={{ typography: "s3", color: "error.main", mt: 0.5 }}
+              >
+                {"Couldn't load the branches from GitHub. "}
+                <TextLink onClick={() => branches.refetch()}>
+                  Try again
+                </TextLink>
+              </Typography>
+            )}
           </Box>
         ) : (
           <Typography
@@ -282,7 +374,25 @@ PickFromGitHub.propTypes = {
   onInstall: PropTypes.func,
 };
 
-function PasteLink({ link, onLink, branch, onBranch, onPick }) {
+function PasteLink({ link, onLink, branch, onBranch, onCommit, onPick }) {
+  const pasted = useRef(null);
+  const typed = (field, onValue) => (value) => {
+    onValue(value);
+    if (pasted.current !== field) return;
+    pasted.current = null;
+    onCommit({ [field]: value });
+  };
+  const commitOn = (field, value) => ({
+    onPaste: () => {
+      pasted.current = field;
+    },
+    onBlur: () => onCommit({ [field]: value }),
+    onKeyDown: (event) => {
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      onCommit({ [field]: value });
+    },
+  });
   return (
     <Stack spacing={1.5}>
       <Field
@@ -291,13 +401,14 @@ function PasteLink({ link, onLink, branch, onBranch, onPick }) {
         mono
         placeholder="https://github.com/owner/repo"
         value={link}
-        onChange={onLink}
+        onChange={typed("link", onLink)}
+        inputProps={commitOn("link", link)}
         error={
           link.trim() && !parseGitHubInput(link)
             ? "Enter a GitHub link or owner/repo."
             : ""
         }
-        helper="Public repositories only. Private ones need the GitHub App."
+        helper="Public repositories only. Private ones need the GitHub App. Paste the link or press Enter to find its agents."
       />
       <Box sx={{ maxWidth: 320 }}>
         <Field
@@ -305,7 +416,8 @@ function PasteLink({ link, onLink, branch, onBranch, onPick }) {
           mono
           placeholder="Default branch"
           value={branch}
-          onChange={onBranch}
+          onChange={typed("branch", onBranch)}
+          inputProps={commitOn("branch", branch)}
         />
       </Box>
       <TextLink onClick={onPick}>Pick from GitHub instead</TextLink>
@@ -317,8 +429,11 @@ PasteLink.propTypes = {
   onLink: PropTypes.func.isRequired,
   branch: PropTypes.string.isRequired,
   onBranch: PropTypes.func.isRequired,
+  onCommit: PropTypes.func.isRequired,
   onPick: PropTypes.func.isRequired,
 };
+
+const stageOf = (saved) => (saved === "details" ? "details" : "pick");
 
 const defaultName = (picked, source) =>
   picked?.name ||
@@ -326,17 +441,26 @@ const defaultName = (picked, source) =>
   "";
 
 /**
- * Connect a GitHub agent: pick the repository and branch (or paste a link),
- * find the agents in it, pick one, give it a name and its values, connect. The
- * agent page then shows it being read.
+ * Connect a GitHub agent in two steps. Pick: choose the repository and branch
+ * (or paste a link), the agents in it are listed below, pick one and continue.
+ * Details: give it a name and its values, connect. The agent page then shows it
+ * being read.
  */
 export default function GitHubConnectFlow({
   outcome,
+  onConnected,
+  onBusyChange,
   onComplete,
   draftKey,
-  returnTo = `${CONNECT_AGENT_PATH}?source=${GITHUB_SOURCE}`,
+  prefillProjectId: prefillProjectIdProp = null,
+  prefillProjectName: prefillProjectNameProp = null,
 }) {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const prefillProjectId =
+    prefillProjectIdProp || searchParams.get("projectId") || null;
+  const prefillProjectName =
+    prefillProjectNameProp || searchParams.get("projectName") || null;
   const { enqueueSnackbar } = useSnackbar();
   const github = useGitHubConnection({ refetchOnWindowFocus: true });
   const connection = github.data;
@@ -349,12 +473,14 @@ export default function GitHubConnectFlow({
   const [branch, setBranch] = useState(draft.branch || "");
   const [link, setLink] = useState(draft.link || "");
   const [linkBranch, setLinkBranch] = useState(draft.linkBranch || "");
-  // "source": pick where the code is. "agents": the scan's list. "details":
-  // name and values of the one picked.
+  const [committedLink, setCommittedLink] = useState(() => ({
+    link: draft.link || "",
+    branch: draft.linkBranch || "",
+  }));
+  const commitLink = (next) =>
+    setCommittedLink({ link, branch: linkBranch, ...next });
   const resumable = !!(draft.scanId && draft.scanSource);
-  const [stage, setStage] = useState(
-    resumable ? draft.stage || "source" : "source",
-  );
+  const [stage, setStage] = useState(resumable ? stageOf(draft.stage) : "pick");
   const [scanId, setScanId] = useState(resumable ? draft.scanId : null);
   const [scanSource, setScanSource] = useState(
     resumable ? draft.scanSource : null,
@@ -365,6 +491,18 @@ export default function GitHubConnectFlow({
   const [name, setName] = useState(draft.name || "");
   const [named, setNamed] = useState(draft.named || null);
   const [held, setHeld] = useState(null);
+  const [scanFailed, setScanFailed] = useState(null);
+  const scannedKey = useRef(resumable ? JSON.stringify(draft.scanSource) : "");
+  const [tracingProject, setTracingProject] = useState(() =>
+    prefillProjectId
+      ? {
+          mode: "existing",
+          projectId: prefillProjectId,
+          existingName: prefillProjectName || undefined,
+        }
+      : draft.tracingProject || { mode: "create", projectName: "" },
+  );
+  const [projectConflict, setProjectConflict] = useState(null);
 
   useEffect(() => {
     const next = {
@@ -381,6 +519,7 @@ export default function GitHubConnectFlow({
       subfolder,
       name,
       named,
+      tracingProject,
     };
     if (!keepsDraft) return;
     if (draftHasProgress(next)) {
@@ -404,17 +543,32 @@ export default function GitHubConnectFlow({
     subfolder,
     name,
     named,
+    tracingProject,
   ]);
   const startScan = useStartScan();
   const scan = useAgentScan(scanId);
   const connect = useConnectAgent();
+  useEffect(() => {
+    onBusyChange?.(connect.isPending);
+    return () => onBusyChange?.(false);
+  }, [connect.isPending, onBusyChange]);
+  const connecting = useRef(false);
   const check = useConnectPreflight();
-  const message = GITHUB_INSTALL_OUTCOMES[outcome];
+  const [installOutcome, setInstallOutcome] = useState(null);
+  const installWindow = useGitHubInstallWindow({
+    onFinished: setInstallOutcome,
+  });
+  const message = GITHUB_INSTALL_OUTCOMES[installOutcome || outcome];
   const { role } = useAuthContext();
   const canInstall =
     !!RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][role];
   const canConnect = canInstall;
-  const install = () => navigate(installPath(returnTo));
+  const [connectedAtInstall, setConnectedAtInstall] = useState(false);
+  const install = () => {
+    setInstallOutcome(null);
+    setConnectedAtInstall(connection?.status === "active");
+    installWindow.open();
+  };
 
   const pickRepository = (next) => {
     setRepository(next);
@@ -436,19 +590,39 @@ export default function GitHubConnectFlow({
 
   const findAgents = () => {
     const scanned = source;
-    const scannedKey = sourceKey;
+    const scannedFor = sourceKey;
+    scannedKey.current = scannedFor;
+    setScanFailed(null);
+    setScanSource(null);
+    setScanId(null);
+    setPicked(null);
+    setManual(false);
     startScan.mutate(scanned, {
       onSuccess: (data) => {
-        if (currentSource.current !== scannedKey) return;
+        if (currentSource.current !== scannedFor) return;
         setScanSource(scanned);
         setScanId(data.id);
-        setPicked(null);
-        setManual(false);
-        setStage("agents");
       },
-      onError: (e) => enqueueSnackbar(errorMessage(e), { variant: "error" }),
+      onError: (e) => {
+        if (currentSource.current !== scannedFor) return;
+        setScanFailed({ key: scannedFor, detail: errorMessage(e) });
+      },
     });
   };
+  const findAgentsNow = useRef(findAgents);
+  findAgentsNow.current = findAgents;
+  const sourceSettled =
+    mode === "link"
+      ? committedLink.link === link && committedLink.branch === linkBranch
+      : connection?.status === "active";
+  const scanKey = sourceSettled ? sourceKey : "";
+  useEffect(() => {
+    if (stage !== "pick" || !scanKey || !canConnect) return;
+    if (scannedKey.current === scanKey) return;
+    findAgentsNow.current();
+  }, [stage, scanKey, canConnect]);
+  const scanCurrent = !!scanSource && JSON.stringify(scanSource) === sourceKey;
+  const scanError = scanFailed?.key === sourceKey ? scanFailed.detail : null;
 
   const chosenFolder = manual ? subfolder.trim() : picked?.subfolder || "";
   const chosenEntry = manual ? "" : picked?.entry || "";
@@ -471,6 +645,11 @@ export default function GitHubConnectFlow({
   useEffect(() => {
     resetCheck();
   }, [checkedInputs, resetCheck]);
+  const scannedEntry = soleScannedEntry(
+    scan.data,
+    manual ? null : picked,
+    "github",
+  );
   const checkSource = () => ({
     kind: "repo",
     provider: "github",
@@ -479,6 +658,8 @@ export default function GitHubConnectFlow({
     subfolder: chosenFolder,
     commitSha: scan.data?.commitSha || "",
     entry: chosenEntry,
+    ...(chosenEntry ? { scannedEntry } : {}),
+    standalone: !onComplete,
     visibility: scanSource?.visibility || "public",
     installationId: scanSource?.installation_id || null,
     displayName: name.trim(),
@@ -494,7 +675,9 @@ export default function GitHubConnectFlow({
           ...(scan.data?.commitSha ? { commitSha: scan.data.commitSha } : {}),
         },
         entry: chosenEntry,
+        ...(manual ? {} : { scannedEntry }),
         envNames,
+        connectedAgentId: manual ? null : picked?.connectedAgentId || null,
         name: defaultName(manual ? null : picked, scanSource),
       });
       return;
@@ -509,7 +692,13 @@ export default function GitHubConnectFlow({
     setStage("details");
   };
 
-  const connectAgent = () =>
+  const projectMissing =
+    tracingProject?.mode === "existing" && !tracingProject.projectId;
+
+  const connectAgent = (confirmMove = false) => {
+    if (connecting.current) return;
+    connecting.current = true;
+    setProjectConflict(null);
     connect.mutate(
       {
         ...scanSource,
@@ -518,29 +707,56 @@ export default function GitHubConnectFlow({
         ...(scan.data?.commitSha ? { commit_sha: scan.data.commitSha } : {}),
         name: name.trim(),
         env_values: shownEnvValues(credentials, envNames),
+        ...tracingProjectRequestFields(tracingProject, { confirmMove }),
       },
       {
         onSuccess: (data) => {
-          clearConnectDraft();
+          clearConnectDraft(undefined, draftKey);
           enqueueSnackbar(
             data.exists
               ? "This agent is already connected"
               : `${name.trim()} connected; we're reading it now`,
             { variant: data.exists ? "info" : "success" },
           );
-          navigate(`${CONNECTED_AGENTS_PATH}/${data.agent_id}/overview`);
+          // Embedded drawers take the connected agent back instead of opening it.
+          if (onConnected)
+            onConnected({
+              id: data.agent_id,
+              name: name.trim(),
+              modality: "text",
+              source: "github",
+            });
+          else navigate(`${CONNECTED_AGENTS_PATH}/${data.agent_id}/overview`);
         },
-        onError: (e) => enqueueSnackbar(errorMessage(e), { variant: "error" }),
+        onError: (e) => {
+          const conflict = parseProjectLinkConflict(e);
+          if (conflict) {
+            setProjectConflict(conflict);
+            return;
+          }
+          enqueueSnackbar(errorMessage(e), { variant: "error" });
+        },
+        onSettled: () => {
+          connecting.current = false;
+        },
       },
     );
+  };
 
   let appBody;
   if (github.isLoading) {
     appBody = <CircularProgress size={20} />;
   } else if (github.isError) {
     appBody = (
-      <Alert severity="error">
-        Couldn&apos;t check the GitHub connection. Try again.
+      <Alert
+        severity="error"
+        action={
+          <Button size="small" color="inherit" onClick={() => github.refetch()}>
+            Try again
+          </Button>
+        }
+      >
+        Couldn&apos;t check the GitHub connection.
       </Alert>
     );
   } else if (!connection) {
@@ -549,6 +765,7 @@ export default function GitHubConnectFlow({
         onInstall={install}
         onPaste={() => setMode("link")}
         canInstall={canInstall}
+        waiting={installWindow.status === "waiting"}
       />
     );
   } else if (connection.status !== "active") {
@@ -585,12 +802,55 @@ export default function GitHubConnectFlow({
   let body;
   let action;
   let hint;
-  if (stage === "source") {
+  if (stage === "pick") {
+    let found = null;
+    if (scanError) {
+      found = (
+        <ErrorState
+          title="Couldn't read the repository"
+          detail={scanError}
+          onRetry={findAgents}
+          sx={{ py: 2 }}
+          data-testid="scan-start-error"
+        />
+      );
+    } else if (scanCurrent && manual) {
+      found = (
+        <ManualAgent
+          subfolder={subfolder}
+          onSubfolder={setSubfolder}
+          onBack={() => setManual(false)}
+        />
+      );
+    } else if (scanCurrent || (scanKey && startScan.isPending)) {
+      const logSource = scanCurrent ? scanSource : source;
+      found = (
+        <FoundAgents
+          scan={scanCurrent ? scan.data : null}
+          scanId={scanCurrent ? scanId : null}
+          sourceLabel={
+            logSource?.repository
+              ? `${logSource.repository}${logSource.ref ? ` @ ${logSource.ref}` : ""}`
+              : undefined
+          }
+          loadError={scanCurrent && scan.isError ? scan.error : null}
+          onRetry={() => scan.refetch()}
+          picked={picked}
+          onPick={setPicked}
+          onManual={() => setManual(true)}
+          readingLabel={
+            source
+              ? `Reading ${source.repository}${source.ref ? ` at ${source.ref}` : ""} for agents`
+              : undefined
+          }
+        />
+      );
+    }
     body = (
       <>
         <Typography sx={{ typography: "s1", color: "text.secondary" }}>
           Connect GitHub to pick from your repositories, or paste a repository
-          link and start.
+          link and start. We list the agents in it as soon as you pick one.
         </Typography>
         <Box
           sx={{
@@ -614,6 +874,14 @@ export default function GitHubConnectFlow({
             onSelect={() => setMode("link")}
           />
         </Box>
+        {mode === "app" && (
+          <InstallWindowNote
+            installWindow={installWindow}
+            onInstall={install}
+            connected={connection?.status === "active"}
+            connectedBefore={connectedAtInstall}
+          />
+        )}
         {mode === "app" ? (
           appBody
         ) : (
@@ -622,77 +890,36 @@ export default function GitHubConnectFlow({
             onLink={setLink}
             branch={linkBranch}
             onBranch={setLinkBranch}
+            onCommit={commitLink}
             onPick={() => setMode("app")}
           />
         )}
+        {found}
       </>
     );
-    hint = source
-      ? `We read ${source.repository}${source.ref ? ` at ${source.ref}` : ""} and list the agents in it.`
-      : mode === "app"
-        ? "Choose a repository"
-        : "Paste the repository link";
+    const ready = scanCurrent && (manual || !!picked);
+    if (!canConnect) {
+      hint = "You don't have permission to connect agents";
+    } else if (!source) {
+      hint =
+        mode === "app" ? "Choose a repository" : "Paste the repository link";
+    } else if (!ready) {
+      hint = "Pick the agent to connect";
+    } else {
+      hint = onComplete
+        ? "Next: add its values"
+        : "Next: name it and add its values";
+    }
     action = (
       <Button
         variant="contained"
         color="primary"
-        disabled={!source || !canConnect || startScan.isPending}
-        onClick={findAgents}
-        endIcon={<Iconify icon="solar:magnifer-linear" width={14} />}
-        sx={ACTION_SX}
-      >
-        Find agents
-      </Button>
-    );
-  } else if (stage === "agents") {
-    body = (
-      <>
-        <Typography
-          component="div"
-          sx={{ typography: "s3", color: "text.secondary" }}
-        >
-          <Box
-            component="span"
-            sx={{ fontFamily: MONO, color: "text.primary" }}
-          >
-            {scanSource?.repository}
-          </Box>
-          {scanSource?.ref ? ` at ${scanSource.ref}` : ""}
-          {" · "}
-          <TextLink onClick={() => setStage("source")}>Change</TextLink>
-        </Typography>
-        {manual ? (
-          <ManualAgent
-            subfolder={subfolder}
-            onSubfolder={setSubfolder}
-            onBack={() => setManual(false)}
-          />
-        ) : (
-          <FoundAgents
-            scan={scan.data}
-            loadError={scan.isError ? scan.error : null}
-            onRetry={() => scan.refetch()}
-            picked={picked}
-            onPick={setPicked}
-            onManual={() => setManual(true)}
-          />
-        )}
-      </>
-    );
-    const ready = manual || !!picked;
-    hint = ready
-      ? "Next: name it and add its values"
-      : "Pick the agent to connect";
-    action = (
-      <Button
-        variant="contained"
-        color="primary"
-        disabled={!ready}
+        disabled={!ready || !canConnect}
         onClick={toDetails}
         endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
         sx={ACTION_SX}
       >
-        Next
+        Continue
       </Button>
     );
   } else {
@@ -710,7 +937,7 @@ export default function GitHubConnectFlow({
           </Box>
           {chosenFolder ? ` · ${chosenFolder}/` : " · repository root"}
           {" · "}
-          <TextLink onClick={() => setStage("agents")}>Change</TextLink>
+          <TextLink onClick={() => setStage("pick")}>Change</TextLink>
         </Typography>
         <AgentDetails
           name={name}
@@ -731,6 +958,21 @@ export default function GitHubConnectFlow({
             setHeld((prev) => ({ ...credentialsOf(prev, selection), extra }))
           }
         />
+        <ConnectTracingProjectLine
+          agentName={name}
+          agentKind="code"
+          value={tracingProject}
+          onChange={(next) => {
+            setTracingProject(next);
+            setProjectConflict(null);
+          }}
+          prefillProjectId={prefillProjectId}
+          prefillProjectName={prefillProjectName}
+          disabled={connect.isPending}
+          conflict={projectConflict}
+          busy={connect.isPending}
+          onConfirmMove={() => connectAgent(true)}
+        />
         <RuntimePreflight
           status={check.status}
           canRun={!!name.trim() && canConnect}
@@ -743,19 +985,26 @@ export default function GitHubConnectFlow({
     );
     hint = !name.trim()
       ? "Name the agent"
-      : !check.ready
-        ? check.status === "done" || check.status === "error"
-          ? "Fix what preflight found, then run it again"
-          : "Run preflight first"
-        : "We read the agent once it's connected";
+      : projectMissing
+        ? "Pick a tracing project"
+        : !check.ready
+          ? check.status === "done" || check.status === "error"
+            ? "Fix what preflight found, then run it again"
+            : "Run preflight first"
+          : "We read the agent once it's connected";
     action = (
       <Button
         variant="contained"
         color="primary"
         disabled={
-          !name.trim() || !check.ready || !canConnect || connect.isPending
+          !name.trim() ||
+          projectMissing ||
+          !check.ready ||
+          !canConnect ||
+          connect.isPending ||
+          Boolean(projectConflict?.activePoller)
         }
-        onClick={connectAgent}
+        onClick={() => connectAgent(false)}
         endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
         sx={ACTION_SX}
       >
@@ -786,10 +1035,10 @@ export default function GitHubConnectFlow({
           bgcolor: "background.paper",
         }}
       >
-        {stage !== "source" && (
+        {stage === "details" && (
           <Button
             color="inherit"
-            onClick={() => setStage(stage === "details" ? "agents" : "source")}
+            onClick={() => setStage("pick")}
             startIcon={
               <Iconify icon="solar:alt-arrow-left-linear" width={14} />
             }
@@ -810,6 +1059,10 @@ export default function GitHubConnectFlow({
 GitHubConnectFlow.propTypes = {
   outcome: PropTypes.string,
   onComplete: PropTypes.func,
+  // Embedded drawers take the new agent back instead of opening it.
+  onConnected: PropTypes.func,
+  onBusyChange: PropTypes.func,
   draftKey: PropTypes.string,
-  returnTo: PropTypes.string,
+  prefillProjectId: PropTypes.string,
+  prefillProjectName: PropTypes.string,
 };

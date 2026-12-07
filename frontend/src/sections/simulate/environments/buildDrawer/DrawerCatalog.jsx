@@ -8,6 +8,7 @@ import ErrorState from "src/components/error-state";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import UiOnlyFlag from "../components/UiOnlyFlag";
 import ConnectSection from "./ConnectSection";
+import DrawerUploadZone from "./forms/DrawerUploadZone";
 import { useReadyEnvironments } from "./readyEnvironments";
 import {
   BTN_SX,
@@ -303,7 +304,7 @@ function YourAgentsSection({ resumeAgentId, onAgentDialog }) {
       </Box>
       {buildFor && (
         <BuildEnvironmentDialog
-          agent={buildFor}
+          agent={agents.find((a) => a.id === buildFor.id) || buildFor}
           open
           onClose={() => openFor(null)}
         />
@@ -322,6 +323,9 @@ const SHOW_PREBUILT_WORLDS = true;
 const SHOW_MCP_WORLD = false;
 
 export default function DrawerCatalog({
+  items,
+  availabilityNote,
+  covered = false,
   onPick,
   onBrowseWorlds,
   resumeAgentId = null,
@@ -338,8 +342,11 @@ export default function DrawerCatalog({
         <PrebuiltSection onPick={onPick} onBrowse={onBrowseWorlds} />
       )}
       <ConnectSection
+        items={items}
+        availabilityNote={availabilityNote}
         onPick={onPick}
         onPickMcp={SHOW_MCP_WORLD ? () => onPick(MCP_ITEM) : undefined}
+        uploadSlot={(slot) => <DrawerUploadZone {...slot} disabled={covered} />}
       />
       <YourAgentsSection
         resumeAgentId={resumeAgentId}
@@ -354,6 +361,9 @@ YourAgentsSection.propTypes = {
 };
 
 DrawerCatalog.propTypes = {
+  items: PropTypes.array,
+  availabilityNote: PropTypes.string,
+  covered: PropTypes.bool,
   onPick: PropTypes.func.isRequired,
   onBrowseWorlds: PropTypes.func.isRequired,
   resumeAgentId: PropTypes.string,

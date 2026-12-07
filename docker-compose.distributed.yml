@@ -73,6 +73,8 @@ x-backend-env: &backend-env
   FUTURE_AGI_TELEMETRY_INTERVAL_HOURS: ${FUTURE_AGI_TELEMETRY_INTERVAL_HOURS:-6}
   FUTURE_AGI_TELEMETRY_TIMEOUT_SECONDS: ${FUTURE_AGI_TELEMETRY_TIMEOUT_SECONDS:-5}
   ALK_RUNNER_API_URL: ${ALK_RUNNER_API_URL:-http://backend}
+  ALK_HARNESS_SANDBOX_URL: ${ALK_HARNESS_SANDBOX_URL:-}
+  ALK_HARNESS_SANDBOX_TOKEN: ${ALK_HARNESS_SANDBOX_TOKEN:-}
 
   # Hosted harness provider. These values must reach both the API process that
   # authors/registers jobs and the simulation-runner worker that launches the
@@ -574,10 +576,21 @@ services:
       # force-kills the child mid-call and the leased number stays taken until
       # its TTL. Raise both together for long phone runs (the prod chart: 4200).
       TEMPORAL_GRACEFUL_SHUTDOWN_TIMEOUT: ${SIMULATION_RUNNER_GRACEFUL_SHUTDOWN_TIMEOUT:-300}
-      # Absolute so the SDK child (runs from a mkdtemp cwd) resolves the key.
+      # The worker's own Google credential. The worker reads it for the other
+      # jobs on this queue (platform simulator secrets for hosted sandboxes);
+      # the SDK child never inherits it.
       GOOGLE_APPLICATION_CREDENTIALS: /app/backend/Vertex_AI_Creds.json
       # gemini-3.1 is 404 in regional endpoints; only served on `global`.
       GOOGLE_CLOUD_LOCATION: global
+      # What the SDK child gets as GOOGLE_APPLICATION_CREDENTIALS,
+      # GOOGLE_CLOUD_PROJECT and GOOGLE_CLOUD_LOCATION for a Vertex simulator,
+      # Gemini voices and Google speech. Each falls back to the worker's own
+      # value, as the child had before it stopped inheriting the worker env;
+      # set the HOSTED_SIMULATOR_* names to give the simulator its own account.
+      # Absolute so the child (runs from a mkdtemp cwd) resolves the key.
+      HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS: /app/backend/Hosted_Simulator_Creds.json
+      HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT: ${HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT:-${GOOGLE_CLOUD_PROJECT:-}}
+      HOSTED_SIMULATOR_GOOGLE_CLOUD_LOCATION: ${HOSTED_SIMULATOR_GOOGLE_CLOUD_LOCATION:-global}
       SIMULATOR_LLM_PROVIDER: vertex
       # A flash-lite model returns no completion for the simulator's full persona prompt, so the
       # caller falls silent and the call is discarded on the deadline. Use a full flash.
@@ -590,6 +603,8 @@ services:
     volumes:
       # Runner image lacks the key (only the backend image has it); mount it.
       - ${GOOGLE_APPLICATION_CREDENTIALS:-/dev/null}:/app/backend/Vertex_AI_Creds.json:ro
+      # The SDK child's key: its own file when set, else the worker's.
+      - ${HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS:-${GOOGLE_APPLICATION_CREDENTIALS:-/dev/null}}:/app/backend/Hosted_Simulator_Creds.json:ro
 
   # LLM gateway. Provider creds live in agentcc-gateway/config.yaml (override
   # the shipped example via AGENTCC_CONFIG_PATH).
@@ -1158,7 +1173,7 @@ services:
     restart: unless-stopped
 
   peerdb-flow-api:
-    image: ghcr.io/peerdb-io/flow-api:stable-v0.36.9
+    image: ghcr.io/peerdb-io/flow-api:stable-v0.36.9@sha256:0dc5710227823ab04504f884be9e963bf04f7f267e7f577fc5e66fa9760414d7
     environment:
       <<: [*peerdb-catalog, *peerdb-flow-env, *peerdb-minio-env]
       PEERDB_ALLOWED_TARGETS:
@@ -1190,7 +1205,7 @@ services:
     restart: unless-stopped
 
   peerdb-flow-worker:
-    image: ghcr.io/peerdb-io/flow-worker:stable-v0.36.9
+    image: ghcr.io/peerdb-io/flow-worker:stable-v0.36.9@sha256:385ab58efa204816535d7c2a16432ea7df0ea44ec259f9d83346f457a0a53301
     environment:
       <<: [*peerdb-catalog, *peerdb-flow-env, *peerdb-minio-env]
     depends_on:
@@ -1201,7 +1216,7 @@ services:
     restart: unless-stopped
 
   peerdb-flow-snapshot-worker:
-    image: ghcr.io/peerdb-io/flow-snapshot-worker:stable-v0.36.9
+    image: ghcr.io/peerdb-io/flow-snapshot-worker:stable-v0.36.9@sha256:1259f51c4fd1a6197bb0839f0acb4d4593d28338ea2122d4e4185dd4279c9f31
     environment:
       <<: [*peerdb-catalog, *peerdb-flow-env, *peerdb-minio-env]
     depends_on:
@@ -1212,7 +1227,7 @@ services:
     restart: unless-stopped
 
   peerdb-server:
-    image: ghcr.io/peerdb-io/peerdb-server:stable-v0.36.9
+    image: ghcr.io/peerdb-io/peerdb-server:stable-v0.36.9@sha256:df4c89d01b744971c71475fc359f1a627f686642691095481896a228ce9ac3b3
     stop_signal: SIGINT
     environment:
       <<: *peerdb-catalog
@@ -1227,7 +1242,7 @@ services:
     restart: unless-stopped
 
   peerdb-ui:
-    image: ghcr.io/peerdb-io/peerdb-ui:stable-v0.36.9
+    image: ghcr.io/peerdb-io/peerdb-ui:stable-v0.36.9@sha256:a4e8caae1c2d2bd50c4b998ce1669793f4099eb4ae84d272fcd2f28ecf521a96
     profiles: ["peerdb", "all", "full"]
     environment:
       <<: *peerdb-catalog

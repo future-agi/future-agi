@@ -20,6 +20,13 @@ import { useMetricsEnabled } from "src/sections/derived-metrics/useMetricsEnable
 import { useHostUpdateAccess } from "src/api/hostUpdates/host-update-status";
 import { useRestrictSimulateToEnvironments } from "src/hooks/useRestrictSimulateToEnvironments";
 import {
+  CAPABILITY,
+  useFeatureAllowed,
+  useFeatureDenied,
+} from "src/hooks/useCapabilities";
+import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
+import { useInsightsHubEnabled } from "src/sections/insights-hub/insightsHubFlag";
+import {
   ROLES,
   showRoleSpecific,
   RoutesName,
@@ -112,6 +119,16 @@ export function useNavData() {
   const restrictSimulateToEnvironments = useRestrictSimulateToEnvironments();
   const agentsPath = agentsSidebarPath(usePathname());
   const { enabled: metricsEnabled } = useMetricsEnabled();
+  // Fails closed: hidden while capabilities load, as Metrics is.
+  const { allowed: epochsAllowed } = useFeatureAllowed(CAPABILITY.FIX_MY_AGENT);
+  // The Insights hub item shows only with the insightsHub flag on. Its mark
+  // means a confirmed denial of both features the hub hosts (Ask needs
+  // Instant eval, Reports needs Insights): never while capabilities load or
+  // after a failed read, and not when one of them still works.
+  const insightsHubEnabled = useInsightsHubEnabled();
+  const insightsDenied = useFeatureDenied(CAPABILITY.INSIGHTS);
+  const instantEvalDenied = useFeatureDenied(CAPABILITY.INSTANT_EVAL);
+  const insightsHubLocked = insightsDenied && instantEvalDenied;
   const data = useMemo(() => {
     const buildItems = [
       {
@@ -211,6 +228,16 @@ export function useNavData() {
             path: paths.dashboard.errorFeed.root,
             icon: <Iconify icon="solar:bug-linear" />,
           },
+          ...(insightsHubEnabled
+            ? [
+                {
+                  title: "Insights",
+                  path: paths.dashboard.insightsHub.root,
+                  icon: <Iconify icon="solar:chart-2-linear" />,
+                  ...(insightsHubLocked && { info: <EnterpriseMark /> }),
+                },
+              ]
+            : []),
           {
             title: "Tasks",
             path: paths.dashboard.tasks,
@@ -271,6 +298,17 @@ export function useNavData() {
             path: paths.dashboard.simulate.environments.root,
             icon: <Iconify icon="solar:server-square-cloud-linear" />,
           },
+          // Epochs run in environments, so an org restricted to Environments
+          // sees them too; an org without Epoch does not.
+          ...(epochsAllowed
+            ? [
+                {
+                  title: "Epochs",
+                  path: paths.dashboard.simulate.epochs,
+                  icon: <Iconify icon="solar:magic-stick-3-linear" />,
+                },
+              ]
+            : []),
           ...(restrictSimulateToEnvironments
             ? []
             : [
@@ -330,6 +368,9 @@ export function useNavData() {
     agentsPath,
     restrictSimulateToEnvironments,
     metricsEnabled,
+    epochsAllowed,
+    insightsHubEnabled,
+    insightsHubLocked,
   ]);
   return data;
 }
@@ -447,7 +488,7 @@ export function useNavSettingsData() {
 
     const result = [];
 
-    // Section 1: Profile (all roles)
+    // Section 1: Profile and Developer (all roles)
     if (canAccess(RoutesName.profile)) {
       result.push({
         items: [
@@ -455,6 +496,11 @@ export function useNavSettingsData() {
             title: "Profile",
             path: "/dashboard/settings/profile-settings",
             icon: SettingsIcons.Profile,
+          },
+          {
+            title: "Developer",
+            path: paths.dashboard.settings.developer,
+            icon: <Iconify icon="solar:code-linear" width={20} />,
           },
         ],
       });

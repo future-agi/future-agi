@@ -24,6 +24,7 @@ from simulate.services.agent_setup import store_agent
 from simulate.services.harness_readiness import catalogue as catalogue_module
 from simulate.services.harness_readiness import evidence as evidence_module
 from simulate.services.harness_readiness import report as report_module
+from simulate.services.harness_readiness import rules as rules_module
 from simulate.services.harness_readiness import selection as selection_module
 from simulate.services.harness_tool_reach import production_only_reason
 from simulate.services.harness_versioning import archives, assembly
@@ -339,6 +340,9 @@ class TestRows:
         ]
         assert routing["evidence"] == [{"check": "action_behavior", "result": "1/2"}]
         assert routing["fix"]["target"] == "issue_refund"
+        assert routing["fix"]["action"] == (
+            "Rebuild this environment so the test world's probe passes for issue_refund"
+        )
 
     def test_runtime_only_tool_is_partial(self, user, workspace, storage):
         environment = _environment(user, workspace, storage, "rd-runtime-only")
@@ -465,6 +469,7 @@ class TestRows:
             "action": "Point issue_refund at the test world",
             "would": "issue_refund lands in the test world and its check passes",
             "recheck": None,
+            "message": None,
         }
 
     def test_a_check_not_run_on_build_evidence_is_rechecked_on_the_pairing(
@@ -1027,6 +1032,115 @@ class TestPairs:
         )
         assert runs.count() == before
 
+    def test_a_run_committed_after_readiness_was_read_does_not_refuse_another(
+        self, user, workspace, storage, monkeypatch
+    ):
+        """Two Runs of one pairing with different keys: the one whose readiness was
+        read before the other committed is still created."""
+        from simulate.services import hosted_harness
+        from simulate.tests.test_harness_versioning_runs import NAMES, _key
+
+        environment = _environment(user, workspace, storage, "rd-sibling-run")
+        _certify(environment, storage)
+        runs = HostedHarnessJob.no_workspace_objects.filter(environment=environment)
+        before = runs.count()
+        keys = [_key(NAMES[0])]
+        planned_b = hosted_harness._readiness_plan(
+            environment, rerun_of=None, picks=None, scenario_keys=keys, trials=1
+        )
+        assert planned_b is not None and planned_b.plan is not None
+        pairing = _pairing(environment)
+        bundle = harness_readiness.pair_bundle(pairing)
+        revision = harness_readiness.evidence_revision(pairing, bundle)
+        report_key = report_module._report_key(pairing, bundle)
+
+        first = _run(environment, keys, key="a")
+
+        # The report is read again; what decides hold-back did not change.
+        assert report_module._report_key(pairing, bundle) != report_key
+        assert harness_readiness.evidence_revision(pairing, bundle) == revision
+        monkeypatch.setattr(
+            hosted_harness, "_readiness_plan", lambda *args, **kwargs: planned_b
+        )
+
+        second = _run(environment, keys, key="b")
+
+        assert second.id != first.id
+        assert runs.count() == before + 2
+
+    def test_a_sibling_run_saving_its_state_does_not_refuse_a_run(
+        self, user, workspace, storage, monkeypatch
+    ):
+        from simulate.services import hosted_harness
+        from simulate.tests.test_harness_versioning_runs import NAMES, _key
+
+        environment = _environment(user, workspace, storage, "rd-sibling-saved")
+        _certify(environment, storage)
+        keys = [_key(NAMES[0])]
+        first = _run(environment, keys, key="a")
+        real = hosted_harness._readiness_plan
+
+        def then_a_sibling_saves(*args, **kwargs):
+            planned = real(*args, **kwargs)
+            assert planned is not None and planned.plan is not None
+            HostedHarnessJob.no_workspace_objects.filter(id=first.id).update(
+                updated_at=first.updated_at + timedelta(minutes=1)
+            )
+            return planned
+
+        monkeypatch.setattr(hosted_harness, "_readiness_plan", then_a_sibling_saves)
+
+        second = _run(environment, keys, key="b")
+
+        assert second.id != first.id
+
+    @pytest.mark.parametrize("change", ["archived", "proved"])
+    def test_an_archive_or_a_proof_before_the_lock_still_refuses_the_run(
+        self, user, workspace, storage, monkeypatch, change
+    ):
+        from django.utils import timezone
+
+        from simulate.models import HarnessSuiteValidation, HostedHarnessScenario
+        from simulate.services import hosted_harness
+        from simulate.tests.test_harness_versioning_runs import NAMES, _key
+
+        environment = _environment(user, workspace, storage, f"rd-window-{change}")
+        _certify(environment, storage)
+        runs = HostedHarnessJob.no_workspace_objects.filter(environment=environment)
+        before = runs.count()
+        requested = _key(NAMES[0])
+        real = hosted_harness._readiness_plan
+
+        def then_it_changes(*args, **kwargs):
+            planned = real(*args, **kwargs)
+            assert planned is not None and planned.plan is not None
+            if change == "archived":
+                # Another scenario of the environment is archived.
+                changed = (
+                    HostedHarnessScenario.no_workspace_objects.filter(job=environment)
+                    .exclude(scenario_key=requested)
+                    .update(archived_at=timezone.now())
+                )
+            else:
+                changed = HarnessSuiteValidation.no_workspace_objects.filter(
+                    suite_version_id=environment.suite_version_id,
+                    environment_version_id=environment.environment_version_id,
+                ).update(updated_at=timezone.now() + timedelta(minutes=1))
+            assert changed >= 1
+            return planned
+
+        monkeypatch.setattr(hosted_harness, "_readiness_plan", then_it_changes)
+
+        with pytest.raises(HostedHarnessError) as refused:
+            _run(environment, [requested], key=f"window-{change}")
+
+        assert (refused.value.code, refused.value.status_code) == (
+            "environment_not_ready",
+            409,
+        )
+        assert refused.value.retryable is True
+        assert runs.count() == before
+
 
 def _get(auth_client, environment_id, **params):
     return auth_client.get(f"{BASE}/{environment_id}/capabilities/", params)
@@ -1143,6 +1257,7 @@ class TestApi:
                     "evidence",
                     "checked_at",
                     "fix",
+                    "fix_group",
                     "consequence",
                     "needed_by",
                     "affected",
@@ -1392,6 +1507,7 @@ class TestDoneWhen:
             "would": "issue_refund runs in the test world instead of reaching production",
             # Only a new agent version moves the tool off production: nothing to re-check.
             "recheck": None,
+            "message": None,
         }
         assert {
             one: rows[one]["status"]
@@ -1472,6 +1588,9 @@ class TestReviewFollowUps:
         shown = {"code": code}
         if state == "failed":
             shown["reason"] = "the agent did not pass this environment's checks"
+            shown["fix"] = rules_module.pair_failed_fix(
+                _pairing(environment), recheckable=True
+            )
         assert report["validation"]["error"] == shown
         assert report["answer"]["kind"] == answer
 
@@ -2520,10 +2639,12 @@ class TestAgentGap:
                 "type": "tool_not_in_world",
                 "category": "tool_routing",
                 "target": "send_email",
-                "action": "Add send_email to this environment in the builder, or test"
-                " this agent version in an environment that has it",
+                "action": "Rebuild this environment from this agent version so the"
+                " test world has send_email, or test this agent version in an"
+                " environment that has it",
                 "would": "send_email is simulated in the test world and its check passes",
                 "recheck": None,
+                "message": None,
             }
             assert discovery["consequence"].startswith(
                 "In a run, send_email would reach outside the test world"
@@ -2639,6 +2760,7 @@ class TestAgentGap:
                 "method": "POST",
                 "path": f"{BASE}/{environment.id}/capabilities/recheck/",
             },
+            "message": None,
         }
         assert report["pairing"]["agent_tools"] == {"read": False, "count": 0}
         assert report["answer"]["kind"] == "unchecked"
@@ -2690,6 +2812,32 @@ class TestAgentGap:
         assert validation["state"] == "validating"
         job = HostedHarnessJob.no_workspace_objects.get(id=validation["job_id"])
         assert job.payload["metadata"]["agent_reading"] == "only"
+
+    def test_a_certified_pair_reads_checking_while_its_tools_are_read(
+        self, user, workspace, storage, auth_client
+    ):
+        environment, a2 = _with_a2(
+            user, workspace, storage, "rd-gap-unread-checking", tools=None
+        )
+        _built(environment, contract=WORLD)
+        _certify(environment, storage, agent=a2)
+        before = _get(auth_client, environment.id, agent_version_id=str(a2.id)).json()
+
+        started = _recheck(auth_client, environment.id, agent_version_id=str(a2.id))
+        during = _get(auth_client, environment.id, agent_version_id=str(a2.id)).json()
+        HostedHarnessJob.no_workspace_objects.filter(
+            id=started.json()["validation"]["job_id"]
+        ).update(state=HostedHarnessJob.State.COMPLETED)
+        after = _get(auth_client, environment.id, agent_version_id=str(a2.id)).json()
+
+        assert before["validation"]["state"] == "ready"
+        # The run gate refuses the pair while the reading runs; the report says so.
+        assert during["validation"]["state"] == "validating"
+        assert during["validation"]["job_id"] == started.json()["validation"]["job_id"]
+        assert during["answer"]["kind"] == "validating"
+        # The cached report is not served once the check ends.
+        assert after["validation"]["state"] == "ready"
+        assert after["answer"]["kind"] != "validating"
 
     def test_the_same_tools_leave_the_certificate_reading(
         self, user, workspace, storage

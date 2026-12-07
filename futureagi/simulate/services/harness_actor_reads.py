@@ -173,6 +173,11 @@ class Cast(TypedDict):
     new_actor: ActorRow
 
 
+class ActorWritten(Cast):
+    # Set when a typed role took another actor's spelling of it; empty otherwise.
+    role_note: str
+
+
 def _actor_row(
     actor: ActorRecord,
     *,

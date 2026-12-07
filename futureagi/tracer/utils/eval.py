@@ -19,6 +19,10 @@ from accounts.models.workspace import Workspace
 # ClickHouse client warms up at startup. Keep it lazy.
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from common.utils.data_injection import normalize as _di_normalize
+from evaluations.engine.refusals import (
+    INPUT_TOO_LARGE_NOT_SENT,
+    input_too_large_refusal,
+)
 from model_hub.models.choices import StatusType
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.utils.eval_input_validation import is_empty_value
@@ -221,6 +225,49 @@ def _build_apicall_output(result, run_warnings):
     return payload
 
 
+def _report_eval_failure(error):
+    """A refusal of an input too large to grade is the input's size, not a
+    bug: one coded warning, no printed stack. Anything else prints as before."""
+    if input_too_large_refusal(error) is not None:
+        logger.warning(
+            "eval_input_too_large_not_sent", error_code=INPUT_TOO_LARGE_NOT_SENT
+        )
+        return
+    traceback.print_exc()
+
+
+def _with_fit_warnings(run_warnings, result):
+    """Add the Ground Truth warning when the judge sent none of its examples.
+
+    The run carried reference examples, so the pre-run check stayed quiet,
+    but the agent evaluator dropped every one to fit its first message
+    (``examples_dropped.ground_truth_kept == 0``): the result is uncalibrated
+    all the same.
+    """
+    metadata = getattr(result, "metadata", None)
+    if isinstance(metadata, str):
+        try:
+            metadata = json.loads(metadata)
+        except json.JSONDecodeError:
+            metadata = None
+    dropped = (
+        (metadata or {}).get("examples_dropped") if isinstance(metadata, dict) else None
+    )
+    if not (
+        isinstance(dropped, dict)
+        and dropped.get("ground_truth")
+        and dropped.get("ground_truth_kept") == 0
+    ):
+        return run_warnings
+    warnings = list(run_warnings or [])
+    if not any(
+        isinstance(w, dict) and w.get("type") == GROUND_TRUTH_NOT_APPLIED_WARNING_TYPE
+        for w in warnings
+    ):
+        warnings.append({"type": GROUND_TRUTH_NOT_APPLIED_WARNING_TYPE})
+    return warnings
+
+
 def _attach_warnings_to_metadata(response, output_metadata, run_warnings):
     """Mirror the run warnings onto the response and EvalLogger metadata."""
     if not run_warnings:
@@ -324,15 +371,56 @@ def _inject_ground_truth(
         return params
 
 
+_METADATA_ATTR = "metadata"
+_METADATA_PREFIX = "metadata."
+
+
+def _metadata_parent_value(span_attrs: dict, candidate: str, literal):
+    """Original JSON integer for a ``metadata.<key>`` number derived at ingest.
+
+    Ingest copies top-level scalars of the ``metadata`` JSON string into
+    typed ``metadata.<key>`` attributes. Numbers come back from ClickHouse
+    as floats, so ``{"retry_count": 3}`` reads as ``3.0`` and would render
+    as ``"3.0"``. When the literal is a float and the ``metadata`` parent
+    holds the same top-level key as an equal integer, return that integer
+    so the mapping renders as the sender wrote it. Anything else (a string,
+    bool or int literal, no parent, a different value) keeps the literal,
+    so a ``metadata.*`` attribute the sender set explicitly is unchanged.
+    """
+    if not candidate.startswith(_METADATA_PREFIX) or not isinstance(literal, float):
+        return literal
+    parent = span_attrs.get(_METADATA_ATTR)
+    if isinstance(parent, str):
+        try:
+            parent = json.loads(parent)
+        except (ValueError, RecursionError):
+            return literal
+    if not isinstance(parent, dict):
+        return literal
+    key = candidate[len(_METADATA_PREFIX) :]
+    if key not in parent:
+        return literal
+    original = parent[key]
+    # Python compares int and float exactly, so an integer past 2**53 never
+    # matches a float that only approximates it. ``bool`` is excluded.
+    if type(original) is not int or original != literal:
+        return literal
+    return original
+
+
 def _resolve_attr(span_attrs: dict, candidate: str):
     """Literal lookup → dotted walk → JSON-parsed parent walk on miss.
 
     Last step matches the dataset-eval resolver so the trace-eval path
     can resolve picker paths inside JSON-stringified ``input.value`` /
     ``output.value`` flat keys.
+
+    A literal ``metadata.<key>`` number derived from the ``metadata`` JSON
+    string resolves to the JSON value (``3``, not ``3.0``); see
+    ``_metadata_parent_value``.
     """
     if candidate in span_attrs:
-        return span_attrs[candidate]
+        return _metadata_parent_value(span_attrs, candidate, span_attrs[candidate])
     walked = _walk_dotted_path(span_attrs, candidate)
     if walked is not None:
         return walked
@@ -445,13 +533,14 @@ def build_trace_context(trace, *, anchor_span_id: str | None = None) -> dict:
 
         trace_id = getattr(trace, "id", None)
         project_id = getattr(trace, "project_id", None)
-        if trace_id is None:
+        if trace_id is None or not project_id:
+            # Without the trace's project there is no tenant to read in: the
+            # same trace id can exist in another project or organization.
             _agg, _spans = {}, []
         else:
             with get_reader() as reader:
                 _ch_spans = reader.list_by_trace(
-                    str(trace_id),
-                    project_id=(str(project_id) if project_id is not None else None),
+                    str(trace_id), project_id=str(project_id)
                 )
             _span_count = len(_ch_spans)
             _error_count = sum(1 for s in _ch_spans if s.status == "ERROR")
@@ -1830,6 +1919,7 @@ def _execute_evaluation(
                 workspace_id=ws_id,
             )
         )
+        run_warnings = _with_fit_warnings(run_warnings, result)
 
         # Build the output payload up front so the run warnings ride on the
         # single save below, so a follow-up save cannot drop them if it were
@@ -1900,7 +1990,7 @@ def _execute_evaluation(
         }
 
     except Exception as e:
-        traceback.print_exc()
+        _report_eval_failure(e)
         error_message = jev_error_message(e) or str(e)
         try:
             if api_call_log_row is not None:
@@ -2151,6 +2241,7 @@ def evaluate_observation_span(
     observation_span_id=None,
     custom_eval_config_id=None,
     feedback_id=None,
+    project_id=None,
 ):
     if not observation_span_id or not custom_eval_config_id:
         raise ValueError(
@@ -2161,7 +2252,10 @@ def evaluate_observation_span(
         custom_eval_config = CustomEvalConfig.objects.get(id=custom_eval_config_id)
         from tracer.services.clickhouse.v2.eval_loader import get_observation_span
 
-        observation_span = get_observation_span(observation_span_id)
+        observation_span = get_observation_span(
+            observation_span_id,
+            project_id=_legacy_eval_span_project_id(project_id, custom_eval_config),
+        )
     except CustomEvalConfig.DoesNotExist:
         raise ValueError(
             f"CustomEvalConfig with id {custom_eval_config_id} does not exist."
@@ -2247,6 +2341,43 @@ def _write_eval_logger(
             raise
 
 
+def _legacy_eval_span_project_id(project_id, custom_eval_config) -> str:
+    """The project a span-id-only eval activity reads its span in.
+
+    A span id is not unique across tenants, so the span read needs a project.
+    A direct caller passes the span's verified project; an activity queued
+    with only the span and config ids (run-evaluation fan-out, or a message
+    queued before ``project_id`` existed) reads in the config's project, the
+    project whose spans the config evaluates."""
+    if project_id:
+        return str(project_id)
+    return str(custom_eval_config.project_id)
+
+
+def _runner_span_project_id(observation_span_id) -> str | None:
+    """The project ``eval_observation_span_runner`` reads its span in, or None.
+
+    The scheduler (``run_evals_on_spans``) dispatches spans it found in the
+    Postgres span table, whose row names the span's project. Only that row
+    decides the project. When it cannot be read (the span was deleted after
+    dispatch, or the read failed) this returns None and the runner treats the
+    span as missing. The version's eval tags are never used to pick a project:
+    the client sets them, and a config id in them can name another
+    organization's project."""
+    from django.db import DatabaseError
+
+    try:
+        project_id = (
+            ObservationSpan.no_workspace_objects.using("default")
+            .filter(id=observation_span_id)
+            .values_list("project_id", flat=True)
+            .first()
+        )
+    except DatabaseError:
+        return None
+    return str(project_id) if project_id else None
+
+
 def _redirect_retired_eval_task_activity(eval_task_id) -> bool:
     """Fail closed for per-row activities queued by the retired dispatcher.
 
@@ -2288,6 +2419,7 @@ def evaluate_observation_span_observe(
     custom_eval_config_id=None,
     eval_task_id=None,
     feedback_id=None,
+    project_id=None,
 ):
     if _redirect_retired_eval_task_activity(eval_task_id):
         return
@@ -2299,7 +2431,10 @@ def evaluate_observation_span_observe(
         custom_eval_config = CustomEvalConfig.objects.get(id=custom_eval_config_id)
         from tracer.services.clickhouse.v2.eval_loader import get_observation_span
 
-        observation_span = get_observation_span(observation_span_id)
+        observation_span = get_observation_span(
+            observation_span_id,
+            project_id=_legacy_eval_span_project_id(project_id, custom_eval_config),
+        )
     except CustomEvalConfig.DoesNotExist:
         raise ValueError(
             f"CustomEvalConfig with id {custom_eval_config_id} does not exist."
@@ -2416,7 +2551,17 @@ def eval_observation_span_runner(observation_span_id, eval_tags):
         # in both modes — downstream `except` blocks unchanged.
         from tracer.services.clickhouse.v2.eval_loader import get_observation_span
 
-        observation_span = get_observation_span(observation_span_id)
+        span_project_id = _runner_span_project_id(observation_span_id)
+        if span_project_id is None:
+            # Same handling as a span the loader cannot find: nothing is read
+            # or scored, and the error below is raised for the activity.
+            raise ObservationSpan.DoesNotExist(
+                f"No readable span row for {observation_span_id}; "
+                "refusing to pick its project another way."
+            )
+        observation_span = get_observation_span(
+            observation_span_id, project_id=span_project_id
+        )
         if not observation_span or not eval_tags:
             return
 
@@ -2440,7 +2585,9 @@ def eval_observation_span_runner(observation_span_id, eval_tags):
             ):
                 try:
                     evaluate_observation_span(
-                        observation_span.id, custom_eval_config_id
+                        observation_span.id,
+                        custom_eval_config_id,
+                        project_id=observation_span.project_id,
                     )
                 except Exception as e:
                     custom_eval_config = CustomEvalConfig.objects.get(
@@ -2767,7 +2914,8 @@ def _find_anchor_span(trace: Trace):
     from django.db.models import Case, IntegerField, When
 
     return (
-        trace.observation_spans.annotate(
+        trace.observation_spans.filter(project_id=trace.project_id)
+        .annotate(
             _root_rank=Case(
                 When(parent_span_id__isnull=True, then=0),
                 default=1,
@@ -3127,7 +3275,13 @@ def _ordered_trace_spans(trace: Trace) -> list:
             key=lambda s: (s.start_time is None, s.start_time, str(s.id)),
         )
     else:
-        spans = list(trace.observation_spans.order_by("start_time", "id"))
+        # Pinned to the trace's project: spans of another project can name the
+        # same trace id.
+        spans = list(
+            trace.observation_spans.filter(project_id=trace.project_id).order_by(
+                "start_time", "id"
+            )
+        )
     if memo is not None:
         memo[memo_key] = spans
     return spans
@@ -3406,10 +3560,18 @@ def _resolve_session_path(trace_session: TraceSession, path: str):
                 .order_by("start_time")
                 .values("start_time")[:1]
             )
-            traces = list(
-                Trace.objects.filter(id__in=_trace_ids, deleted=False)
-                .annotate(_root_start=Coalesce(Subquery(root_start), "created_at"))
-                .order_by("_root_start", "id")
+            # Pinned to the session's project: a trace id is chosen by the
+            # client and can belong to another project's trace row.
+            traces = (
+                list(
+                    Trace.objects.filter(
+                        project_id=_project_id, id__in=_trace_ids, deleted=False
+                    )
+                    .annotate(_root_start=Coalesce(Subquery(root_start), "created_at"))
+                    .order_by("_root_start", "id")
+                )
+                if _project_id is not None
+                else []
             )
         if transcript_requested:
             return _render_session(transcript_requested, traces)
@@ -4000,6 +4162,7 @@ def _execute_evaluation_for_trace(
                 workspace_id=ws_id,
             )
         )
+        run_warnings = _with_fit_warnings(run_warnings, result)
 
         if api_call_log_row is not None:
             config_dict = json.loads(api_call_log_row.config)
@@ -4064,7 +4227,7 @@ def _execute_evaluation_for_trace(
             "eval_type_id": eval_type_id,
         }
     except Exception as e:
-        traceback.print_exc()
+        _report_eval_failure(e)
         error_message = jev_error_message(e) or str(e)
         try:
             if api_call_log_row is not None:
@@ -4258,6 +4421,7 @@ def _execute_evaluation_for_session(
                 workspace_id=ws_id,
             )
         )
+        run_warnings = _with_fit_warnings(run_warnings, result)
 
         if api_call_log_row is not None:
             config_dict = json.loads(api_call_log_row.config)
@@ -4327,7 +4491,7 @@ def _execute_evaluation_for_session(
             "eval_type_id": eval_type_id,
         }
     except Exception as e:
-        traceback.print_exc()
+        _report_eval_failure(e)
         error_message = jev_error_message(e) or str(e)
         try:
             if api_call_log_row is not None:

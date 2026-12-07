@@ -14,6 +14,7 @@ from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import close_old_connections, transaction
+from django.db.models import Q
 from django.db.models.functions import Lower
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
@@ -26,16 +27,17 @@ from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
 from accounts.serializers.user import UserSignupSerializer
-from analytics.mixpanel_util import mixpanel_tracker
 from analytics.utils import (
     MixpanelEvents,
     get_mixpanel_properties,
     mixpanel_slack_notfy,
+    mixpanel_tracker,
     track_mixpanel_event,
 )
 from saml2_auth.models import SAMLMetadataModel
 from tfc.constants.email import FREE_EMAIL_DOMAINS
 from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tfc.ee_loader import is_cloud_env
 from tfc.settings.settings import ssl
 from tfc.utils.email import email_helper
@@ -117,6 +119,115 @@ def resolve_org_role(user, organization):
         if not has_any_membership:
             return user.organization_role
     return None
+
+
+def is_owner_membership(membership):
+    """True for an Owner row: level Owner or above, or no level and the
+    legacy Owner role. Matches the filter in ``lock_owner_memberships``."""
+    if membership.level is not None:
+        return membership.level >= Level.OWNER
+    return membership.role == OrganizationRoles.OWNER
+
+
+def lock_owner_memberships(organization, target_membership_id):
+    """Lock the organization's active Owner memberships and the target row.
+
+    One ``SELECT ... FOR UPDATE`` ordered by id takes every lock, so callers
+    that change Owner rows always lock in the same order and cannot deadlock
+    each other. The target row is included whatever its state; it is ``None``
+    when it no longer exists (soft-deleted rows are skipped).
+
+    Returns ``(target, active_owner_count)``, both read under the lock.
+    """
+    owner_q = Q(level__gte=Level.OWNER)
+    owner_q |= Q(level__isnull=True, role=OrganizationRoles.OWNER)
+    rows = list(
+        OrganizationMembership.no_workspace_objects.select_for_update()
+        .filter(organization=organization)
+        .filter((Q(is_active=True) & owner_q) | Q(pk=target_membership_id))
+        .order_by("id")
+    )
+    target_key = str(target_membership_id)
+    target = next((row for row in rows if str(row.pk) == target_key), None)
+    active_owner_count = sum(
+        1 for row in rows if row.is_active and is_owner_membership(row)
+    )
+    return target, active_owner_count
+
+
+def lock_account_and_membership(organization, target_user):
+    """Lock ``target_user``'s account row, then their membership row in
+    ``organization``, and return that row (active or not) or ``None``.
+
+    For callers that read neither the Owner rows nor the legacy role: nothing
+    else is locked, so two of them working on different members never wait on
+    each other's rows. The order, account row then membership, is the one
+    ``lock_account_and_owner_memberships`` takes.
+    """
+    target_user.lock_row()
+    return (
+        OrganizationMembership.no_workspace_objects.select_for_update()
+        .filter(user=target_user, organization=organization)
+        .order_by("pk")
+        .first()
+    )
+
+
+def lock_account_and_owner_memberships(organization, target_user):
+    """Lock ``target_user``'s account row, then the organization's active
+    Owner memberships and the target's membership.
+
+    The account row comes first and the membership rows after it, the order
+    ``User.lock_row`` documents, and the membership rows are taken by
+    ``lock_owner_memberships``.
+
+    Returns ``(target_membership, target_is_owner, owner_count)``, read under
+    the locks. ``target_membership`` is the target's row here, active or not,
+    or ``None``. The target is an Owner through an active Owner membership.
+    Only an account with no membership row here at all is read from the
+    legacy ``organization_role``; then ``owner_count`` also counts the other
+    such accounts. Someone removed from the organization keeps their row, so
+    the legacy role they keep is never counted.
+    """
+    target_user.lock_row()
+    target_id = (
+        OrganizationMembership.no_workspace_objects.filter(
+            user=target_user, organization=organization
+        )
+        .values_list("id", flat=True)
+        .first()
+    )
+    target_membership, owner_count = lock_owner_memberships(organization, target_id)
+    if target_membership is not None:
+        target_is_owner = target_membership.is_active and is_owner_membership(
+            target_membership
+        )
+        return target_membership, target_is_owner, owner_count
+
+    has_any_membership = OrganizationMembership._base_manager.filter(
+        user=target_user, organization=organization
+    ).exists()
+    if (
+        has_any_membership
+        or not target_user.is_active
+        or target_user.organization_role != OrganizationRoles.OWNER
+    ):
+        return None, False, owner_count
+    # The other such accounts are locked too, in id order as the membership
+    # rows are, so two of them removing each other cannot both read the
+    # other as still there.
+    legacy_owner_ids = list(
+        User.objects.select_for_update()
+        .filter(
+            organization=organization,
+            organization_role=OrganizationRoles.OWNER,
+            is_active=True,
+        )
+        .exclude(organization_memberships__organization=organization)
+        .order_by("id")
+        .values_list("id", flat=True)
+    )
+    return None, True, owner_count + len(legacy_owner_ids)
 
 
 def get_user_organization(user):
@@ -205,6 +316,26 @@ EXTRA_DISPOSABLE_EMAIL_DOMAINS = frozenset(
     {
         "insight-travel.my.id",
         "uberip.com",
+        # Used only for bulk throwaway sign-ups, never by a customer.
+        "acme-corp.io",
+        "euploading.com",
+        "futureagi-probe.com",
+        "securitytest.net",
+        # Inboxes of email-testing services: receive-only test addresses.
+        "ethereal.email",
+        "inbox.mailtrap.io",
+        "mailosaur.net",
+        "testmail.app",
+    }
+)
+
+
+# Real mail providers the upstream list has wrongly marked as throwaway. These
+# win over both lists above, for the domain and its subdomains, so a weekly
+# refresh cannot start rejecting their users.
+NEVER_DISPOSABLE_EMAIL_DOMAINS = frozenset(
+    {
+        "agent.qq.com",  # Tencent Agent Mail
     }
 )
 
@@ -220,6 +351,8 @@ def is_disposable_email_domain(domain):
     domain_parts = domain.split(".")
     for i in range(len(domain_parts) - 1):
         suffix = ".".join(domain_parts[i:])
+        if suffix in NEVER_DISPOSABLE_EMAIL_DOMAINS:
+            return False
         if (
             suffix in DISPOSABLE_EMAIL_DOMAINS
             or suffix in EXTRA_DISPOSABLE_EMAIL_DOMAINS
@@ -282,8 +415,14 @@ def is_work_email(email):
             "SAML authentication is required for your organization. Please log in using SAML."
         )
 
-    # Extract the domain part from the email
+    # Extract the domain part from the email, in the form sign-up counts it
+    # under (accounts.views.signup._signup_email_domain): a full-width or
+    # other compatibility spelling of a free provider is that provider.
     domain = email.split("@")[-1]
+    try:
+        domain = domain.encode("idna").decode("ascii")
+    except UnicodeError:
+        pass
 
     if domain in free_domains:
         return False
@@ -520,6 +659,9 @@ def build_invite_links(emails):
     return {
         user.email.lower(): build_invite_accept_link(user)
         for user in User.objects.annotate(email_lower=Lower("email")).filter(
+            # A deactivated account gets no link; it comes back only through
+            # Reactivate.
+            ~User.ever_activated_q(),
             email_lower__in=lowered,
             is_active=False,
         )
@@ -545,6 +687,13 @@ def send_invite_email(email, organization, inviter):
         if existing and existing.is_active:
             template = "existing_user_invite.html"
             extra_context = {}
+        elif existing and existing.is_deactivated:
+            # A deactivated account gets no link; it comes back only through
+            # Reactivate.
+            logger.info(
+                "invite_email_skipped_deactivated_account", user_id=str(existing.id)
+            )
+            return
         elif existing:
             # Inactive user — send invite with activation token
             template = "invite_user.html"

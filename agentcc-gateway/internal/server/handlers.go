@@ -357,12 +357,16 @@ func (h *Handlers) ReloadRouting(cfg *config.Config, registry *providers.Registr
 }
 
 // resolveOrgConfig extracts the org config from the tenant store based on
-// the API key's org_id metadata (set by the auth plugin).
+// the API key's org_id metadata (set by the auth plugin). The org's provider
+// credentials are recorded on rc, so that no log, span, audit event or
+// request log written for the request carries them.
 func (h *Handlers) resolveOrgConfig(rc *models.RequestContext) (string, *tenant.OrgConfig) {
 	if h.tenantStore == nil {
 		return "", nil
 	}
-	return h.tenantStore.ResolveOrgConfig(rc.Metadata)
+	orgID, orgCfg := h.tenantStore.ResolveOrgConfig(rc.Metadata)
+	rc.AddLogSecrets(orgCfg.ProviderSecrets()...)
+	return orgID, orgCfg
 }
 
 // lookupRequestKey returns the API key the request presented, or nil. It does
@@ -595,8 +599,10 @@ func (h *Handlers) resolveFallbackProviderExcluding(ctx context.Context, orgID s
 	if p, id, upstream, _ := h.orgProviderForExcluding(orgID, orgCfg, model, excluded); p != nil && providerAllowedByLock(rc, id) {
 		return p, id, upstream, true
 	}
-	// Keep the credential eligibility already established for an explicit lock,
-	// but only for that accepted provider, never any other operator candidate.
+	// An accepted lock may reach a model only the gateway's routing serves, on
+	// the locked provider alone. A key barred from configured providers is
+	// still served only with the org's credentials for that provider; a managed
+	// key may also be served by the configured provider itself.
 	if (h.orgProvidersOnly(ctx, rc) && rc.Metadata["provider_locked"] != "true") || ctx.Err() != nil {
 		return nil, "", model, false
 	}
@@ -606,6 +612,9 @@ func (h *Handlers) resolveFallbackProviderExcluding(ctx context.Context, orgID s
 		return nil, "", model, false
 	}
 	p := overrides.apply(result.Provider.ID(), result.Provider)
+	if p == result.Provider && h.configuredProvidersBarred(ctx, rc) {
+		return nil, "", model, false
+	}
 	if result.ModelOverride != "" {
 		model = result.ModelOverride
 	}
@@ -1261,10 +1270,9 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 				models.WriteError(w, models.ErrForbidden(err.Error()))
 				return
 			}
-			p, ok := h.registry.GetProvider(lockTarget)
-			if !ok {
-				models.WriteError(w, models.ErrNotFound("provider_not_found",
-					fmt.Sprintf("Locked provider %q not found", lockTarget)))
+			p, err := h.resolveLockedProvider(ctx, rc, orgID, orgCfg, lockTarget)
+			if err != nil {
+				models.WriteErrorFromError(w, err)
 				return
 			}
 			providerLocked = true
@@ -1357,8 +1365,13 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	// using rc.Metadata["timeout_ms"] which was populated above.
 
 	// Traffic mirroring (async, fire-and-forget).
-	// Copy request fields before rc is released to the pool.
-	if m := h.mirror.Load(); m != nil && len(rc.Errors) == 0 && !rc.IsStream {
+	// Copy request fields before rc is released to the pool. Mirror targets are
+	// configured providers, called outside the pipeline, so a key limited to
+	// its org's providers is never mirrored: a managed key's mirrored request
+	// would not pass through the credits plugin. A mirror target outside the
+	// key's provider or model allow-list or its model access groups is skipped
+	// (mirrorTargetCheck).
+	if m := h.mirror.Load(); m != nil && len(rc.Errors) == 0 && !rc.IsStream && !h.orgProvidersOnly(ctx, rc) {
 		reqCopy := *rc.Request
 
 		// Build production info for shadow result capture.
@@ -1381,7 +1394,32 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 				StatusCode: 200,
 			}
 		}
-		m.ExecuteAsync(&reqCopy, rc.Provider, rc.Model, prod)
+		m.ExecuteAsyncChecked(&reqCopy, rc.Provider, rc.Model, prod, h.mirrorTargetCheck(rc))
+	}
+}
+
+// mirrorTargetCheck limits a mirrored request to the providers and models the
+// calling key may use: the provider allow-list the auth plugin records, the
+// key's own model allow-list and the key's model access groups, checked as
+// the request path checks them. A mirror is a call the caller did not route,
+// so the key's provider list applies to it even for a key type whose routed
+// requests skip that list. The lists are read now, while rc is still in use.
+func (h *Handlers) mirrorTargetCheck(rc *models.RequestContext) routing.MirrorTargetCheck {
+	allowedCSV, limited := rc.Metadata["auth_allowed_providers"]
+	allowedProviders := splitCSV(allowedCSV)
+	keyGroups := splitCSV(rc.Metadata["key_access_groups"])
+	checker := h.accessGroupChecker
+	key := h.lookupRequestKey(rc)
+	return func(provider, model string) bool {
+		if limited && !slices.Contains(allowedProviders, provider) {
+			return false
+		}
+		if checker.IsEnabled() && len(keyGroups) > 0 {
+			if _, ok := checker.Check(model, keyGroups); !ok {
+				return false
+			}
+		}
+		return key == nil || key.CanAccessModel(model)
 	}
 }
 
@@ -1436,6 +1474,44 @@ func (h *Handlers) orgProvidersOnly(ctx context.Context, rc *models.RequestConte
 // that have a key type but no request context, such as the model listings.
 func (h *Handlers) orgProvidersOnlyForKeyType(ctx context.Context, keyType string) bool {
 	return h.keyStore != nil && keyType != "internal" && !middleware.IsLicenseAuthorized(ctx)
+}
+
+// configuredProvidersBarred reports whether rc's key may never be served by a
+// configured provider, not even on the paths that accept one for a managed
+// key: an accepted provider lock, a queued job under that lock, and a model
+// fallback or failover under it. A managed key is the exception because the
+// credits plugin, which runs before the provider call on each of those paths,
+// draws its requests from the key's credit balance. Every other key limited
+// to its org's providers is barred, including one whose type is unknown.
+func (h *Handlers) configuredProvidersBarred(ctx context.Context, rc *models.RequestContext) bool {
+	return h.orgProvidersOnly(ctx, rc) && rc.Metadata["key_type"] != "managed"
+}
+
+// resolveLockedProvider returns the provider an accepted provider lock names.
+// A key limited to its org's own providers gets the org's instance of that
+// provider, built with the org's credentials, when the org has enabled
+// credentials for it. Without them a managed key gets the configured provider
+// and any other such key is refused. Internal keys get the configured provider.
+func (h *Handlers) resolveLockedProvider(ctx context.Context, rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, lockTarget string) (providers.Provider, error) {
+	if h.orgProvidersOnly(ctx, rc) {
+		if p := h.applyOrgProviderOverride(orgID, orgCfg, lockTarget, nil); p != nil {
+			return p, nil
+		}
+	}
+	if h.configuredProvidersBarred(ctx, rc) {
+		return nil, &models.APIError{
+			Status:  http.StatusForbidden,
+			Type:    models.ErrTypePermission,
+			Code:    "provider_lock_not_allowed",
+			Message: fmt.Sprintf("Provider lock target %q is not configured for this organization.", lockTarget),
+		}
+	}
+	p, ok := h.registry.GetProvider(lockTarget)
+	if !ok {
+		return nil, models.ErrNotFound("provider_not_found",
+			fmt.Sprintf("Locked provider %q not found", lockTarget))
+	}
+	return p, nil
 }
 
 // globalModelsVisible reports whether r may see the global provider catalog.
@@ -1530,6 +1606,7 @@ func (h *Handlers) resolveProviderForOrg(ctx context.Context, rc *models.Request
 		var orgCfg *tenant.OrgConfig
 		if h.tenantStore != nil {
 			orgCfg = h.tenantStore.Get(rc.Metadata["org_id"])
+			rc.AddLogSecrets(orgCfg.ProviderSecrets()...)
 		}
 		for _, fbModel := range effectiveFallbacks.GetChain(model) {
 			p, id, upstream, ok := h.resolveFallbackProviderExcluding(ctx, rc.Metadata["org_id"], orgCfg, rc, fbModel, nil)

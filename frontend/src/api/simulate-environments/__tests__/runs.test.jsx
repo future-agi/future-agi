@@ -23,6 +23,9 @@ const {
   refreshAfterRunStart,
 } = await import("../runs");
 const { harnessEnvironmentKey } = await import("../environment");
+const { buildSummaryRow } = await import(
+  "src/sections/simulate/environments/workspace/runs/summary/summaryData"
+);
 
 // Raw executions payload (the product's `results[]` shape) — capitalised
 // product statuses, `success_rate` on the 0–100 scale, in the server's own
@@ -60,10 +63,12 @@ const rawExecutions = () => ({
   count: 3,
 });
 
-const makeWrapper = (initialEntries = ["/"]) => {
-  const queryClient = new QueryClient({
+const makeWrapper = (
+  initialEntries = ["/"],
+  queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
-  });
+  }),
+) => {
   const Wrapper = ({ children }) => (
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={initialEntries}>{children}</MemoryRouter>
@@ -89,6 +94,9 @@ describe("executionToRun", () => {
       outcome_skipped: 2,
       outcome_status: "failed",
       pass_rate: 75,
+      graded_pass_rate: 75,
+      graded_passed: 6,
+      graded_measured: 8,
       trial_pass_rate: 75,
       scored: 8,
     });
@@ -104,12 +112,52 @@ describe("executionToRun", () => {
       status: "Completed",
       outcome_status: "no_score",
       pass_rate: null,
+      graded_pass_rate: null,
+      graded_passed: 0,
+      graded_measured: 0,
       trial_pass_rate: null,
       scored: 0,
     });
     expect(run.status).toBe("failed");
     expect(unscored.status).toBe("no_score");
     expect(unscored.passRate).toBeNull();
+  });
+
+  // The worked example (2 passes, 1 world error on the linked hosted run, 1
+  // unlinked error), as the server serves it. The linked world error sits
+  // outside both bases; the unlinked error is what tells the two rates apart:
+  // the run page counts it as failed (2 of 3), the trial reliability leaves it
+  // out (2 of 2).
+  it("reads the run page's pass rate, never the trial reliability", () => {
+    const run = executionToRun({
+      id: "ex-worked",
+      status: "Completed",
+      outcome_status: "failed",
+      graded_pass_rate: 66.67,
+      graded_passed: 2,
+      graded_measured: 3,
+      trials_passed: 2,
+      trials_evaluated: 2,
+      trials_inconclusive: 2,
+      trials_excluded_not_comparable: 0,
+      trial_pass_rate: 100,
+    });
+    expect([run.passRate, run.passPassed, run.passMeasured]).toEqual([
+      66.67, 2, 3,
+    ]);
+    // The trial counts stay on the row, for a surface labelled as reliability.
+    expect([run.trialsPassed, run.trialsEvaluated]).toEqual([2, 2]);
+    // The summary table's Pass column reads the same number.
+    expect(buildSummaryRow(run, {}).passRate).toBe(66.67);
+  });
+
+  it("shows no pass rate when the server sends none, never the trial pass", () => {
+    const run = executionToRun({
+      id: "ex-older",
+      status: "Completed",
+      trial_pass_rate: 100,
+    });
+    expect(run.passRate).toBeNull();
   });
 
   it("maps a completed, fully-passing execution to `passed`", () => {
@@ -170,6 +218,25 @@ describe("executionToRun", () => {
     expect(unpinned.agentDiffers).toBe(false);
   });
 
+  it("carries the run's split and the locked version it ran under", () => {
+    const run = executionToRun({
+      id: "ex-9",
+      status: "Completed",
+      split: "test",
+      locked_version: { id: "lv1", label: "2026.11.1", locked: true },
+    });
+    expect(run.split).toBe("test");
+    expect(run.lockedVersion).toEqual({
+      id: "lv1",
+      label: "2026.11.1",
+      locked: true,
+    });
+
+    const whole = executionToRun({ id: "ex-10", status: "Completed" });
+    expect(whole.split).toBeNull();
+    expect(whole.lockedVersion).toBeNull();
+  });
+
   it("carries the run-level duration (seconds) the summary table shows", () => {
     const run = executionToRun({
       id: "ex-6",
@@ -194,6 +261,28 @@ describe("executionToRun", () => {
     expect(state("Completed")).toBe("finished");
     expect(state("Failed")).toBe("failed");
     expect(state("Cancelled")).toBe("cancelled");
+  });
+
+  it("maps an all-errored completed run with zero connected calls to error, matching runDetail", () => {
+    const erroredRun = executionToRun({
+      id: "ex-err",
+      status: "Completed",
+      outcome_passed: 0,
+      outcome_failed: 0,
+      outcome_errored: 2,
+      connected_calls: 0,
+    });
+    expect(erroredRun.runState).toBe("error");
+
+    const connectedErroredRun = executionToRun({
+      id: "ex-err-connected",
+      status: "Completed",
+      outcome_passed: 0,
+      outcome_failed: 0,
+      outcome_errored: 2,
+      connected_calls: 2,
+    });
+    expect(connectedErroredRun.runState).toBe("finished");
   });
 
   it("marks only a pending or running run as stoppable", () => {
@@ -277,9 +366,63 @@ describe("executionToRun", () => {
       skipped: 1,
     });
   });
+
+  it("carries unfinished call summaries and maps absent fields to null", () => {
+    const unfinished = {
+      count: 2,
+      total: 5,
+      reasons: [
+        { reason: "stopped", count: 1 },
+        { reason: "platform_error", count: 1 },
+      ],
+      resumable: true,
+    };
+    const flagged = executionToRun({
+      id: "ex-unfinished",
+      status: "Cancelled",
+      unfinished,
+    });
+    expect(flagged.unfinished).toEqual(unfinished);
+
+    const absent = executionToRun({ id: "ex-clean", status: "Completed" });
+    expect(absent.unfinished).toBeNull();
+  });
 });
 
 describe("useEnvironmentRuns", () => {
+  it("invalidates the partial history KPI when its run settles", async () => {
+    const client = new QueryClient();
+    const kpiKey = ["test-execution-detail", "KPIS", "ex-mid"];
+    client.setQueryData(kpiKey, { total_calls: 1 });
+    const env = { platform: { runTestId: "rt1" } };
+    const { result } = renderHook(() => useEnvironmentRuns(env), {
+      wrapper: makeWrapper(["/"], client),
+    });
+    await waitFor(() => expect(result.current.runs.length).toBe(3));
+    const final = rawExecutions();
+    final.results[1].status = "Cancelled";
+    final.results[1].outcome_status = "cancelled";
+    axios.get.mockResolvedValueOnce({ data: final });
+    await result.current.refetch();
+    expect(client.getQueryState(kpiKey).isInvalidated).toBe(true);
+  });
+
+  it("keeps a cold history failure distinct from a successful zero", async () => {
+    const failure = new Error("history unavailable");
+    axios.get.mockRejectedValueOnce(failure);
+    const env = { platform: { runTestId: "rt1" } };
+    const { result } = renderHook(() => useEnvironmentRuns(env), {
+      wrapper: makeWrapper(),
+    });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.count).toBeNull();
+    expect(result.current.error).toBe(failure);
+    axios.get.mockResolvedValueOnce({ data: { count: 0, results: [] } });
+    await result.current.refetch();
+    await waitFor(() => expect(result.current.count).toBe(0));
+    expect(result.current.error).toBeNull();
+  });
+
   it("fetches executions when the env carries platform.runTestId and maps them in the server's newest-first order", async () => {
     const env = {
       id: "env-1",

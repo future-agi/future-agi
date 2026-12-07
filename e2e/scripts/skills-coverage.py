@@ -97,12 +97,18 @@ ERROR_NAME = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:Error|Exception)\b")
 # The first line of a Playwright locator/expect failure names the action and the
 # locator from the (public) spec; expected/received values follow on later lines.
 PLAYWRIGHT_LINE = re.compile(r"^(?:[A-Za-z]*Error: )?(?:locator\.|page\.|expect\(|Timed out \d+ms waiting for expect)")
+# A driver's fixed assertion code (e.g. j5_public_api_503): lowercase words joined by
+# underscores, each short. Credentials (hex/base64 runs) have no such word structure.
+ASSERTION_CODE = re.compile(r"^(?:AssertionError(?: \[ERR_ASSERTION\])?: )?([a-z][a-z0-9]{0,19}(?:_[a-z0-9]{1,20}){1,7})$")
 TOKENISH = re.compile(r"[A-Za-z0-9_\-]{24,}|eyJ[A-Za-z0-9_\-.]+|(?:sk|pk|fi)[-_][A-Za-z0-9_\-]{8,}")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def safe_detail(message):
     first = ANSI.sub("", str(message)).strip().splitlines()[0] if str(message).strip() else ""
+    code = ASSERTION_CODE.match(first)
+    if code:
+        return code[1]
     if not PLAYWRIGHT_LINE.match(first):
         return ""
     return TOKENISH.sub("[redacted]", first)[:200]
@@ -110,7 +116,17 @@ def safe_detail(message):
 
 OBSERVATION_TYPE = "skills-observation"
 # e2e/lib/skill-cohort-request.ts cohortObservationLine(): status, error code and elapsed time only.
-OBSERVATION = re.compile(r"^cohort status=\d{3} code=[a-z0-9_.\-]{1,64} elapsed_ms=\d{1,7}$")
+# ... and stepObservationLine(): a step name and its elapsed time only.
+# ... and listObservationLine(): a trace- or span-list request (span lines say endpoint=spans), its
+# method, filter column/operator/group triples (never values), whether it matched, its status or
+# failure text, and when it was sent. No run of 8 hex characters anywhere: every UUID has one (its
+# first group), as do longer ids and tokens.
+_LIST_FILTER = r"[a-z][a-z0-9_.\-]{0,63}/[a-z_]{1,32}/\d{1,4}"
+_LIST_LINE = (r"list (?!.*[0-9a-f]{8})(?:endpoint=spans )?method=[A-Z]{1,7} "
+              rf"filters=(?:none|many|unreadable|{_LIST_FILTER}(?:\+{_LIST_FILTER}){{0,15}}) "
+              r"matched=(?:true|false) outcome=(?:status-\d{3}|failed-[a-z0-9_.\-]{1,64}|pending)")
+OBSERVATION = re.compile(
+    rf"^(?:cohort status=\d{{3}} code=[a-z0-9_.\-]{{1,64}}|step [a-z0-9_.\-]{{1,64}}|{_LIST_LINE}) elapsed_ms=\d{{1,7}}$")
 
 
 def observations(report):

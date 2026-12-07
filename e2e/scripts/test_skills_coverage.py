@@ -184,6 +184,16 @@ class FailureSummaryTests(unittest.TestCase):
                          'Error: locator.fill: token [redacted]')
         self.assertEqual(coverage['safe_detail']('Error: request to https://x?key=abc failed'), '')
 
+    def test_detail_names_a_driver_assertion_code_but_not_tokens(self):
+        detail = coverage['safe_detail']
+        self.assertEqual(detail('j5_public_api_503'), 'j5_public_api_503')
+        self.assertEqual(detail('AssertionError [ERR_ASSERTION]: candidate_review_subject_mismatch\n+ actual'),
+                         'candidate_review_subject_mismatch')
+        self.assertEqual(detail('AssertionError: binding_order'), 'binding_order')
+        for unsafe in ('0123456789abcdef0123456789abcdef', 'sk' + '_live_' + '0a1b2c3d' * 4, 'sk' + '_live_' + 'Mixed9Case' * 2,
+                       'abc_0123456789abcdef0123456789abcdef', 'Expected values to be strictly equal:', 'plainword'):
+            self.assertEqual(detail(unsafe), '', unsafe)
+
     def test_observations_print_only_allowlisted_status_lines_pass_or_fail(self):
         note = lambda text: {'type': 'skills-observation', 'description': text}
         report = {'suites': [{'specs': [
@@ -197,6 +207,47 @@ class FailureSummaryTests(unittest.TestCase):
         self.assertEqual(coverage['observations'](report), [
             'OBS-E2E-070 | cohort status=200 code=none elapsed_ms=842',
             'OBS-E2E-069 | cohort status=503 code=skills_unavailable elapsed_ms=30001'])
+
+    def test_step_timings_are_allowlisted_too(self):
+        note = lambda text: {'type': 'skills-observation', 'description': text}
+        report = {'suites': [{'specs': [{'title': 'OBS-E2E-069: correlate', 'file': 'f.ts', 'tests': [{
+            'status': 'unexpected', 'results': [{'status': 'timedOut', 'annotations': [
+                note('step obs-069.emit elapsed_ms=4210'), note('step obs-069.list-agent-a elapsed_ms=61000'),
+                note('step Bearer sk-live-x elapsed_ms=1'), note('step obs-069.emit elapsed_ms=abc')]}]}]}]}]}
+        self.assertEqual(coverage['observations'](report), [
+            'OBS-E2E-069 | step obs-069.emit elapsed_ms=4210',
+            'OBS-E2E-069 | step obs-069.list-agent-a elapsed_ms=61000'])
+
+    def test_trace_list_request_lines_are_allowlisted_without_values(self):
+        note = lambda text: {'type': 'skills-observation', 'description': text}
+        accepted = [
+            'list method=GET filters=skill.version_id/equals/0+skill.agent/equals/1 matched=true '
+            'outcome=status-200 elapsed_ms=5210',
+            'list method=GET filters=none matched=false outcome=status-200 elapsed_ms=812',
+            'list method=GET filters=created_at/between/0 matched=false outcome=failed-net__err_aborted elapsed_ms=40',
+            'list method=POST filters=unreadable matched=false outcome=pending elapsed_ms=60000',
+            'list endpoint=spans method=GET filters=skill.in_scope/equals/0 matched=true '
+            'outcome=failed-net__err_aborted elapsed_ms=30012',
+        ]
+        rejected = [
+            # A filter value (an id) instead of a group.
+            'list method=GET filters=skill.version_id/equals/0b6f2c1e4a5d4c3b9e8f matched=true '
+            'outcome=status-200 elapsed_ms=1',
+            # A long hex run anywhere in the line.
+            'list method=GET filters=other/other/0 matched=true outcome=failed-0123456789abcdef0123 elapsed_ms=1',
+            # A UUID column id that starts with a letter (no 16-character hex run).
+            'list method=POST filters=a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d/equals/0 matched=false '
+            'outcome=status-200 elapsed_ms=1',
+            'list method=GET filters=skill.version_id/equals/0 matched=maybe outcome=status-200 elapsed_ms=1',
+            'list method=GET filters=skill.version_id/equals/0 matched=true outcome=Bearer sk-live-x elapsed_ms=1',
+            # Only spans is a known endpoint, and it comes before the method.
+            'list endpoint=traces method=GET filters=none matched=false outcome=status-200 elapsed_ms=1',
+            'list method=GET endpoint=spans filters=none matched=false outcome=status-200 elapsed_ms=1',
+        ]
+        report = {'suites': [{'specs': [{'title': 'OBS-E2E-070: reconcile', 'file': 'f.ts', 'tests': [{
+            'status': 'unexpected', 'results': [{'status': 'failed', 'annotations': [
+                note(text) for text in accepted + rejected]}]}]}]}]}
+        self.assertEqual(coverage['observations'](report), [f'OBS-E2E-070 | {text}' for text in accepted])
 
 if __name__ == '__main__':
     unittest.main()

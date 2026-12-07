@@ -55,6 +55,7 @@ from tracer.services.clickhouse.v2.query_builders._rewrite import V2RewriteMixin
 from tracer.services.clickhouse.v2.query_builders.filters import (
     ClickHouseFilterBuilderV2,
 )
+from tracer.services.simulation_visibility import SIMULATION_FILTER_INCLUDE
 
 # Columns the trace-list content replay adds when it carries the trace
 # rollup (``build_content_query(..., include_trace_rollup=True)``).
@@ -538,6 +539,12 @@ class _TraceRootReplayV2:
             "project_id, observation_type, service_name, "
             "toStartOfHour(start_time), trace_id, id"
         )
+        # Reference each WITH scalar once in the final SELECT. The analyzer
+        # re-resolves a scalar subquery at every reference (its value is cached,
+        # its analysis is not), and first_llm_contents nests trace_rollup_rows,
+        # so each use of the first_llm_content alias re-analyzed both. Reading
+        # first_llm_contents as a column of the FROM subquery keeps the result
+        # and removes those repeated resolutions.
         return f"""
         LEFT ANY JOIN (
             WITH
@@ -658,13 +665,16 @@ class _TraceRootReplayV2:
                 tupleElement(rollup_row, 7) AS first_llm_model,
                 tupleElement(rollup_row, 8) AS first_llm_provider,
                 arrayElement(
-                    tupleElement(first_llm_contents, 2),
-                    indexOf(tupleElement(first_llm_contents, 1),
+                    tupleElement(page_first_llm_contents, 2),
+                    indexOf(tupleElement(page_first_llm_contents, 1),
                             tupleElement(rollup_row, 9))
                 ) AS first_llm_content,
                 tupleElement(first_llm_content, 1) AS first_llm_input,
                 tupleElement(first_llm_content, 2) AS first_llm_output
-            FROM (SELECT arrayJoin(trace_rollup_rows) AS rollup_row)
+            FROM (
+                SELECT arrayJoin(trace_rollup_rows) AS rollup_row,
+                    first_llm_contents AS page_first_llm_contents
+            )
         ) AS trace_rollup
           ON latest_physical_roots.project_id = trace_rollup.trace_rollup_project_id
          AND latest_physical_roots.trace_id = trace_rollup.trace_rollup_trace_id
@@ -2740,13 +2750,13 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
         # the caller supplied are time bounds (the rollup is itself keyed by
         # hour so the time range applies natively). Search/project_version
         # and any attribute filter still require raw scan.
-        non_time_filters = [
-            f
-            for f in (self.filters or [])
-            if (f.get("column_id") or f.get("columnId"))
-            not in ("created_at", "start_time")
-        ]
-        if not non_time_filters and not self.search and not self.project_version_id:
+        non_time_filters = self._active_non_time_filters()
+        if (
+            not non_time_filters
+            and not self.search
+            and not self.project_version_id
+            and self.simulation_filter == SIMULATION_FILTER_INCLUDE
+        ):
             # Ensure start_date / end_date are bound even if build() wasn't
             # called first (count is sometimes invoked standalone, e.g. for
             # pagination prefetch). parse_time_range honours any time filter
@@ -2768,6 +2778,13 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
             """
             # V2RewriteMixin appends the v2 SETTINGS to the returned SQL.
             return sql, params
+
+        if self.simulation_filter != SIMULATION_FILTER_INCLUDE:
+            # Raw count reads start_date/end_date from params set by build();
+            # bind them here so standalone count queries work when rollup is bypassed.
+            self.params["start_date"], self.params["end_date"] = self.parse_time_range(
+                self.filters or []
+            )
 
         # Slow path: v1's raw uniq over spans; the mixin rewrites + applies SETTINGS.
         return super().build_count_query()

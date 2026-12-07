@@ -75,6 +75,30 @@ not a running application database. The `agentic-eval` job in `backend-ci.yml`
 runs this command with frozen dependencies, uploads its JUnit report, and feeds
 the required **Backend Tests Pass** gate. A collection error fails that job.
 
+### Extended overlay CI calibration
+
+The internal Extended overlay job is separate from the required **Backend
+Tests Pass** check. Its report uses local receipts and publishes only aggregate
+counts and, where applicable, salted hashes. Do not copy raw overlay results,
+node IDs, or module paths into a public change or workflow log.
+
+For the one-time hosted bootstrap, the report step explicitly sets
+`OVERLAY_BOOTSTRAP=1`. Use the hosted dev-overlay report to commit the sorted
+failure hashes to `.github/ee-overlay-known-failures.txt`, the collected count
+as a positive integer to `.github/ee-overlay-collected-floor.txt`, and the
+sorted module hashes to `.github/ee-overlay-expected-modules.txt`. Commit all
+three together and remove the bootstrap flag in the same change. None of the
+files may be missing in enforcement mode; an empty failure list is valid only
+when no tests fail. Main pushes test a different overlay revision and publish
+counts in the step summary without applying the dev baseline.
+
+When an overlay test fails unexpectedly, the EE lane owns the fix or a reviewed
+addition to the failure list. When a known failure stops failing, remove its
+hash in the same change. Review disappearing module hashes even if the overall
+count is stable. To raise the collected floor, verify the larger collection in
+a complete hosted dev-overlay run, then commit the new minimum and include any
+new eligible module hashes in the reviewed module inventory.
+
 ### Collector and deployment contracts
 
 Do **not** run the full collector suite on a shared host: it includes fixed-port
@@ -120,6 +144,31 @@ python3 scripts/image_size_budget.py check --image futureagi/standalone --arch a
 ```
 
 CI runs `check` on pull requests (`standalone-ci.yml`, for the images it builds) and on every release build before any tag moves (`build-image-multiarch.yml`). It also prints the upgrade delta: the bytes an existing install downloads to move from `:latest` to the new image, which stays small only while the release build cache hits. A change that needs a bigger image raises its budget in the same pull request, with the reason. `deploy/tests/test_image_size_budget.py` tests the script against a fake registry, checks that every image the compose files and `release-images.yml` use has a budget, and that `deploy/images.toml` describes every budget entry and the rendered "Images at a glance" table states each budget.
+
+### Release image scan reports
+
+`scripts/image_scan.py check` scans one per-architecture image with the
+scanner image pinned by digest, applies the release statements pinned in
+`deploy/release-statements.lock`, and writes `scan.json`, `summary.json` and
+`summary.md`. `build-image-multiarch.yml` runs it on every release build before
+any tag moves, `base-image-publish.yml` runs it when the release publishes a new
+code-executor base tag, and `release-images.yml` collects the legs into one
+table with `scripts/image_scan.py summarize`. Every scanned image is in report
+mode, so findings never fail a release; the default-off
+`release-image-scan-enforce` switch is turned on in a later release, after the
+statement baseline is reviewed. The exact list of scanned images (and the
+error-feed worker image, which this workflow does not cover), the report, the
+lock file and the patching targets are in
+[SECURITY.md](SECURITY.md#release-image-reports).
+
+The release workflow only runs on tags, so pull request CI does not run it end
+to end. Images CI runs `deploy/tests/test_image_scan.py` on saved scanner and
+statement fixtures: per-image counts, statement matching and expiry, report
+versus enforce mode, a missing pin, a failed signature check or fetch, and a
+scanner timeout (warnings in report mode, a failure in enforce mode).
+`deploy/tests/test_image_standards.py` checks that every image job in
+`release-images.yml`, the code-executor base included, stays in report mode,
+and that every input it passes is declared by the called workflow.
 
 ### Image conventions
 
@@ -344,8 +393,10 @@ refusals; real publisher verification is a separate read-only check described in
 
 ### Observed catalog integration (isolated dependencies)
 
-After confirming ports 18143, 19094 and 15543 are free and choosing a unique
-project name, start only the three-service fixture from the repository root:
+After confirming ports 18143, 19094, 15543 and 16379 are free and choosing a
+unique project name, start the ClickHouse, Kafka, PostgreSQL and Redis fixture
+from the repository root. Render the v2 schema so the live trajectory proofs
+exercise the readiness gate rather than skipping:
 
 ```bash
 OBS_TEST_PROJECT="observed-catalog-local-$$"
@@ -353,14 +404,22 @@ docker compose --env-file /dev/null \
   -f fi-collector/test/observed-catalog/compose.yml \
   -p "$OBS_TEST_PROJECT" up -d --wait --wait-timeout 180
 
-(cd fi-collector && \
+(
+  set -e
+  schema=$(mktemp)
+  trap 'rm -f -- "$schema"' EXIT
+  python3 fi-collector/test/observed-catalog/render_v2_schema.py "$schema"
+  cd fi-collector
   OBS_TEST_CH_URL=http://127.0.0.1:18143 \
   OBS_TEST_KAFKA_BROKER=127.0.0.1:19094 \
   OBS_TEST_PG_DSN=postgres://test:test@127.0.0.1:15543/observed_catalog_test \
   OBS_TEST_REPLICA_URLS='' GOMAXPROCS=2 \
+  FI_LIVE_STAGE=ci FI_LIVE_V2_SCHEMA="$schema" \
+  FI_LIVE_CH_URL=http://127.0.0.1:18143 FI_LIVE_REDIS_ADDR=127.0.0.1:16379 \
   go test -race -count=1 -p 1 -timeout 8m -v \
-    -run '^(TestClickHouse|TestKafka|TestPostgres|TestBackfillCLIThroughKafkaWithResume|TestObservedCatalogHTTPToLocalStack)' \
-    ./cmd/fi-observed-catalog-backfill ./pkg/server)
+    -run '^(TestClickHouse|TestLiveTrajectory|TestKafka|TestPostgres|TestBackfillCLIThroughKafkaWithResume|TestObservedCatalogHTTPToLocalStack)' \
+    ./cmd/fi-observed-catalog-backfill ./pkg/server
+)
 
 # Only when finished with this disposable project you created:
 docker compose --env-file /dev/null \
@@ -368,10 +427,10 @@ docker compose --env-file /dev/null \
   -p "$OBS_TEST_PROJECT" down --volumes --remove-orphans --timeout 10
 ```
 
-For an already-running fixture owned by another task, run only the Go command
+For an already-running fixture owned by another task, run only the test subshell
 with its confirmed ports; do not start or tear down that project. Override
-`OBS_TEST_CH_PORT`, `OBS_TEST_KAFKA_PORT`, `OBS_TEST_PG_PORT` and the matching
-Go endpoints together if the defaults are occupied.
+`OBS_TEST_CH_PORT`, `OBS_TEST_KAFKA_PORT`, `OBS_TEST_PG_PORT`, `OBS_TEST_REDIS_PORT`
+and the matching Go endpoints together if the defaults are occupied.
 
 CI uses the same fixture, repeats OSS bootstrap, requires every listed
 integration proof to pass (missing/skipped tests fail), captures logs, and always cleans up
@@ -435,7 +494,7 @@ CI covers frontend, sharded backend pytest, Go collector tests/builds, deploymen
 | Workflow                           | Trigger                                                                                                                                                                   | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `frontend-feature.yml`             | push to `feat/*`, `fix/*`, `chore/*`, `docs/*`, `refactor/*`, `test/*`, `perf/*`                                                                                          | Branch-name validation, type check, unit tests, build verification                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `frontend-develop.yml`             | push to `develop`/`dev` + PRs into `main`/`develop`/`dev`                                                                                                                 | Quality gates, the whole test suite once, build check, Lighthouse (PRs only), coverage (pushes)                                                                                                                                                                                                                                                                                                                                                                       |
+| `frontend-develop.yml`             | Frontend or workflow changes on pushes to `develop`/`dev`; every PR to any branch; `merge_group`, schedule, manual dispatch                                               | Quality checks, full test suite and build; Lighthouse on PRs, coverage on pushes, schedule and dispatch. On PRs and `merge_group`, quality/tests and build run only if the diff to the head touches `frontend/**` or the workflow itself: from the PR's merge base with its base branch, or from the landed merge base for a group. `Frontend Develop Pass` always reports.                                                                                         |
 | `frontend-main.yml`                | push to `main`                                                                                                                                                            | Full suite with coverage + production build                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `frontend-deploy-*.yaml`           | manual or on main                                                                                                                                                         | Environment-specific deploys (EU, GCP, prod, dev CDN)                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `admin-pr-approval.yml`  | admin PRs into dev; admin hotfix branches into main                                                                                                                       | Approves with the devflow approver App token (environment `devflow-approver`), never GITHUB_TOKEN                                                                                                                                                                                                                                                                                                                                                                     |

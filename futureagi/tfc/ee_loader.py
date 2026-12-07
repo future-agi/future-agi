@@ -37,6 +37,18 @@ def is_cloud_env(deployment: str | None = None) -> bool:
     return deployment.strip().upper() in CLOUD_DEPLOYMENTS
 
 
+def api_schema_public(environ=None) -> bool:
+    """``API_SCHEMA_PUBLIC``: serve the API schema without signing in. On by
+    default for self-hosted installs, off on Future AGI Cloud."""
+    environ = os.environ if environ is None else environ
+    default = "false" if is_cloud_env(environ.get("CLOUD_DEPLOYMENT", "")) else "true"
+    return environ.get("API_SCHEMA_PUBLIC", default).strip().lower() in (
+        "true",
+        "1",
+        "yes",
+    )
+
+
 def _is_oss_mode() -> bool:
     """Env-var-based OSS detection for use during Django settings load.
 

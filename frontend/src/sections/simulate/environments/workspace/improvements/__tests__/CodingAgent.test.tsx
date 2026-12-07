@@ -154,6 +154,19 @@ describe("Copy for coding agent on the Epoch page's ⋯ menu", () => {
     return user;
   }
 
+  it("is not on the menu for paid/engine Epochs even when the setting is on (A14)", async () => {
+    await openMenu(structuredClone(fixtureFixRun("fix-ready-archive")));
+    expect(screen.getByText("Copy epoch ID")).toBeInTheDocument();
+    expect(screen.queryByText("Copy for coding agent")).not.toBeInTheDocument();
+    expect(briefCalls()).toHaveLength(0);
+  });
+
+  it("is not on the menu for failed engine Epochs (A14)", async () => {
+    await openMenu(structuredClone(fixtureFixRun("fix-failed")));
+    expect(screen.getByText("Copy epoch ID")).toBeInTheDocument();
+    expect(screen.queryByText("Copy for coding agent")).not.toBeInTheDocument();
+  });
+
   it("is not on the menu, and reads no brief, while the setting is off", async () => {
     caps.codingAgent = false;
     await openMenu();
@@ -171,7 +184,7 @@ describe("Copy for coding agent on the Epoch page's ⋯ menu", () => {
       `${codingAgentSetup(SETUP_URL)}\n\n---\n\n${api.brief?.instructions}`,
     );
     expect(copied).toContain("npx @future-agi/cli");
-    expect(copied).toContain("fagi login");
+    expect(copied).toContain("fagi auth login");
     expect(copied).toContain(SETUP_URL);
     for (const key of HELD_BACK_KEYS) expect(copied).not.toContain(key);
     expect(

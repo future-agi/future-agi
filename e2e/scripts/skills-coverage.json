@@ -5,6 +5,7 @@
     "SKILLS-E2E-001",
     "SKILLS-E2E-002",
     "SKILLS-E2E-003",
+    "SKILLS-E2E-004",
     "SKILLS-E2E-010",
     "SKILLS-E2E-011",
     "SKILLS-E2E-012",
@@ -44,7 +45,9 @@
     "SKILLS-E2E-051"
   ],
   "campaign-sdk": [
-    "SKILLS-E2E-052",
+    "SKILLS-E2E-052"
+  ],
+  "campaign-installation-only": [
     "SKILLS-E2E-053"
   ],
   "campaign-cold": [

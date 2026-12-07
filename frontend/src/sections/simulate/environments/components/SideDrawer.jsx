@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Box, Drawer, IconButton, Portal } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import usePrefersReducedMotion from "./usePrefersReducedMotion";
 
 /**
  * The shared right-side drawer, matching the ones in Datasets.
@@ -29,10 +30,12 @@ export default function SideDrawer({
   keepMounted = false,
   hideClose = false,
   beside = false,
+  overlay = false,
   children,
 }) {
   const [host, setHost] = useState(null);
-  const covered = useDrawerCovered(open);
+  const covered = useDrawerCovered(open, { overlay });
+  const reduce = usePrefersReducedMotion();
   // Nothing keeps focus in a drawer beside the page: a button that disables itself when pressed drops it to the body,
   // where the drawer's own Escape never fires.
   useEffect(() => {
@@ -51,6 +54,7 @@ export default function SideDrawer({
       // Its own container first: opened before it exists, the drawer would land in the page's.
       open={Boolean(open) && (!beside || Boolean(host))}
       onClose={onClose}
+      transitionDuration={reduce ? 0 : undefined}
       sx={{
         "&& .MuiDrawer-paper": {
           width,
@@ -122,5 +126,7 @@ SideDrawer.propTypes = {
   // For a drawer whose header places its own close button.
   hideClose: PropTypes.bool,
   beside: PropTypes.bool,
+  // Slide over the current drawer while keeping it visible underneath.
+  overlay: PropTypes.bool,
   children: PropTypes.node,
 };

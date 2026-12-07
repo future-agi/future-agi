@@ -1,0 +1,310 @@
+/*
+  What Run from code shows, built from the clients that exist today: the
+  `fagi` CLI (`fagi sim run` / `fagi epoch`), the Python and TypeScript SDKs
+  (`client.simulation`), and the MCP server's tools. Every command and method
+  here is real.
+*/
+
+export type RunFromCodeTabId = "cli" | "python" | "node" | "mcp" | "improve";
+
+export interface RunFromCodeStep {
+  title: string;
+  body: string;
+  cmd: string;
+  hint?: string;
+}
+
+export interface RunFromCodeBlock {
+  title: string;
+  code: string;
+}
+
+export interface RunFromCodeInput {
+  envId: string;
+  envName?: string;
+  trials: number;
+  epochs: boolean;
+  maxCredits?: number | null;
+}
+
+interface TabBase {
+  id: RunFromCodeTabId;
+  label: string;
+  // The client and the first version that has these methods or commands.
+  needs?: string;
+  // An Epoch tab, shown only where Epochs are allowed.
+  epoch?: boolean;
+  // Its commands take a run's ID, so the tab says where to find one.
+  usesRunId?: boolean;
+}
+
+// What a tab shows, by kind: code blocks, numbered command steps, or a prompt
+// for a coding agent. The drawer switches on `kind`.
+export type RunFromCodeTab = TabBase &
+  (
+    | {
+        kind: "blocks";
+        blocks: (input: RunFromCodeInput) => RunFromCodeBlock[];
+      }
+    | {
+        kind: "steps";
+        intro?: string;
+        steps: (input: RunFromCodeInput) => RunFromCodeStep[];
+      }
+    | { kind: "prompt"; prompt: (input: RunFromCodeInput) => string }
+  );
+
+// The SDK releases after these carry `client.simulation.environments.run` and
+// `client.simulation.epochs`. Write the released numbers here when they ship.
+export const CLIENT_NEEDS = Object.freeze({
+  python: "the futureagi Python SDK release after 0.8.1",
+  node: "the @future-agi/sdk release after 0.3.1",
+  cli: "@future-agi/cli 0.3.0 or later",
+});
+
+export const RUN_FROM_CODE_COPY = Object.freeze({
+  title: "Run from code",
+  subtitle:
+    "The same run as Run simulation from Python or Node, and a run's failures for your coding agent.",
+  envId: "Environment ID",
+  copyEnvId: "Copy environment ID",
+  copyPrompt: "Copy prompt",
+  tabs: "Run from",
+  needs: (what: string) => `Needs ${what}.`,
+  runSection: "Preview, run and read the results",
+  epochSection: "Start an Epoch on the run's failures",
+  runId: "A run's ID is the last part of its page address here.",
+  improveIntro: "The same Epoch as on the Epochs tab.",
+  askAgent: "Ask your coding agent",
+  mcpNote:
+    "Results, failures and Epochs from your coding agent. Connect it once in",
+  mcpLink: "Settings → MCP Server",
+});
+
+const PY_SETUP = `# pip install --upgrade futureagi
+# export FI_API_KEY="your-api-key" FI_SECRET_KEY="your-secret-key"
+from fi import Client
+
+client = Client()`;
+
+const JS_SETUP = `// npm install @future-agi/sdk
+// export FI_API_KEY="your-api-key" FI_SECRET_KEY="your-secret-key"
+import { Client } from "@future-agi/sdk";
+
+const client = new Client();`;
+
+export function cliSteps({
+  envId,
+  trials,
+  maxCredits,
+}: RunFromCodeInput): RunFromCodeStep[] {
+  const maxCreditsFlag =
+    maxCredits != null ? ` --max-credits ${maxCredits}` : "";
+  return [
+    {
+      title: "Install and sign in",
+      body: "Once per machine. Sign in with an API key pair from Keys; in CI set FI_API_KEY and FI_SECRET_KEY instead.",
+      cmd: "npm install -g @future-agi/cli && fagi auth login",
+    },
+    {
+      title: "Preview and estimate cost",
+      body: "Prints what would run and the list-rate credit estimate from earlier runs of this environment. Nothing runs.",
+      cmd: `fagi sim run --env ${envId} --suite <suite-version-id> --trials ${trials} --dry-run`,
+      hint: `Find a suite version ID with: fagi sim suites list --env ${envId}`,
+    },
+    {
+      title: "Run this environment",
+      body:
+        maxCredits != null
+          ? "Runs every scenario in that suite version against the default agent and environment versions and stops admitting new calls at the credit limit."
+          : "Runs every scenario in that suite version against the default agent and environment versions and prints the run's ID. Pass --max-credits N to cap a run at list rates.",
+      cmd: `fagi sim run --env ${envId} --suite <suite-version-id> --trials ${trials}${maxCreditsFlag} --wait`,
+      hint:
+        maxCredits != null
+          ? "--max-credits cannot exceed the workspace maximum set in Settings → Usage Summary."
+          : "Omit --max-credits to inherit the workspace maximum if one is configured.",
+    },
+    {
+      title: "Read the results",
+      body: "Pass rate, provisional or final credits used at list rates, and any calls not started at the limit.",
+      cmd: "fagi sim runs results <run-id>",
+    },
+  ];
+}
+
+export function pythonBlocks({
+  envId,
+  trials,
+  epochs,
+  maxCredits,
+}: RunFromCodeInput): RunFromCodeBlock[] {
+  const maxCreditsArg = maxCredits != null ? `, max_credits=${maxCredits}` : "";
+  const run = `${PY_SETUP}
+
+env_id = "${envId}"
+
+plan = client.simulation.environments.run_plan(env_id)
+print(plan.runnable, plan.warnings)  # whether it can start; nothing runs
+
+started = client.simulation.environments.run(env_id, trials=${trials}${maxCreditsArg})
+run_id = started.test_execution_id  # the run's ID, as on its page here
+
+run = client.simulation.wait_for_run(started.job_id, test_execution_id=run_id)
+print(run["execution_status"])  # completed, failed or cancelled
+
+analytics = client.simulation.executions.analytics(run_id)
+print(analytics.fail_rate_over_test_runs)`;
+  const epoch = `options = client.simulation.epochs.launch_options(source_run_id=run_id)
+targets = options.suggested.target_scenario_keys
+
+# Only a run with failures has scenarios for an Epoch to fix.
+if targets:
+    epoch = client.simulation.epochs.launch(
+        source_run_id=run_id,
+        target_scenario_keys=targets,
+        protected_scenario_keys=options.suggested.protected_scenario_keys,
+        surfaces=options.defaults.surfaces,
+        budget_credits=options.defaults.budget_credits,
+        max_minutes=options.defaults.max_minutes,
+    )
+    # Follow it until it ends.
+    print(client.simulation.epochs.get(epoch.id).state)`;
+  return [
+    { title: RUN_FROM_CODE_COPY.runSection, code: run },
+    ...(epochs
+      ? [{ title: RUN_FROM_CODE_COPY.epochSection, code: epoch }]
+      : []),
+  ];
+}
+
+export function nodeBlocks({
+  envId,
+  trials,
+  epochs,
+  maxCredits,
+}: RunFromCodeInput): RunFromCodeBlock[] {
+  const maxCreditsLine =
+    maxCredits != null ? `\n  max_credits: ${maxCredits},` : "";
+  const run = `${JS_SETUP}
+
+const envId = "${envId}";
+
+// Whether it can start; nothing runs.
+const plan = await client.simulation.environments.runPlan(envId);
+console.log(plan.runnable, plan.warnings);
+
+const started = await client.simulation.environments.run(envId, {
+  trials: ${trials},${maxCreditsLine}
+});
+const runId = started.test_execution_id; // the run's ID, as on its page here
+
+const run = await client.simulation.waitForRun(started.job_id, {
+  testExecutionId: runId,
+});
+console.log(run.executionStatus); // completed, failed or cancelled
+
+const analytics = await client.simulation.executions.analytics(runId);
+console.log(analytics.fail_rate_over_test_runs);`;
+  const epoch = `const options = await client.simulation.epochs.launchOptions({
+  source_run_id: runId,
+});
+const targets = options.suggested.target_scenario_keys;
+
+// Only a run with failures has scenarios for an Epoch to fix.
+if (targets.length > 0) {
+  const epoch = await client.simulation.epochs.launch({
+    source_run_id: runId,
+    target_scenario_keys: targets,
+    protected_scenario_keys: options.suggested.protected_scenario_keys,
+    surfaces: options.defaults.surfaces,
+    budget_credits: options.defaults.budget_credits,
+    max_minutes: options.defaults.max_minutes,
+  });
+  // Follow it until it ends.
+  console.log((await client.simulation.epochs.get(epoch.id)).state);
+}`;
+  return [
+    { title: RUN_FROM_CODE_COPY.runSection, code: run },
+    ...(epochs
+      ? [{ title: RUN_FROM_CODE_COPY.epochSection, code: epoch }]
+      : []),
+  ];
+}
+
+export function improveSteps({ envId }: RunFromCodeInput): RunFromCodeStep[] {
+  return [
+    {
+      title: "Install and sign in",
+      body: "Once per machine. Sign in with an API key pair from Keys; in CI set FI_API_KEY and FI_SECRET_KEY instead.",
+      cmd: "npm install -g @future-agi/cli && fagi auth login",
+    },
+    {
+      title: "Start an Epoch",
+      body: "From a run's failures: the cases to fix, the ones it must not break and what it may change, as the launch form suggests. A run with no failures has nothing to fix. --dry-run shows what it would start.",
+      cmd: "fagi epoch run <run-id> --dry-run",
+      hint: "Drop --dry-run to start it. It stops at its credit budget or time cap, whichever comes first.",
+    },
+    {
+      title: "Follow it",
+      body: "Its state, its step, the limits it holds to and, once it ends, its result.",
+      cmd: "fagi epoch status <epoch-id>",
+      hint: `fagi api epoch list --environment-id ${envId} lists this environment's Epochs.`,
+    },
+    {
+      title: "Act on the one you choose",
+      body: "Open a pull request with the winning candidate, or make it the environment's default agent version. Nothing ships on its own.",
+      cmd: "fagi api epoch candidates pull-request open --id <epoch-id> --candidate-id <candidate-id>",
+      hint: "To make it the default instead: fagi api epoch candidates make-default --id <epoch-id> --candidate-id <candidate-id>",
+    },
+  ];
+}
+
+export function agentPrompt({ envName, epochs }: RunFromCodeInput): string {
+  const env = envName ? `the "${envName}" environment` : "this environment";
+  const read = `Read run <run-id> of ${env} and summarise what failed and why`;
+  return epochs ? `${read}, then start an Epoch on its failures.` : `${read}.`;
+}
+
+export const RUN_FROM_CODE_TABS: readonly RunFromCodeTab[] = Object.freeze([
+  {
+    id: "cli",
+    label: "CLI",
+    needs: CLIENT_NEEDS.cli,
+    kind: "steps",
+    steps: cliSteps,
+  },
+  {
+    id: "python",
+    label: "Python",
+    needs: CLIENT_NEEDS.python,
+    kind: "blocks",
+    blocks: pythonBlocks,
+  },
+  {
+    id: "node",
+    label: "Node",
+    needs: CLIENT_NEEDS.node,
+    kind: "blocks",
+    blocks: nodeBlocks,
+  },
+  {
+    id: "mcp",
+    label: "Your agent (MCP)",
+    usesRunId: true,
+    kind: "prompt",
+    prompt: agentPrompt,
+  },
+  {
+    id: "improve",
+    label: "Improve",
+    needs: CLIENT_NEEDS.cli,
+    epoch: true,
+    usesRunId: true,
+    kind: "steps",
+    intro: RUN_FROM_CODE_COPY.improveIntro,
+    steps: improveSteps,
+  },
+]);
+
+export const visibleTabs = (epochs: boolean): RunFromCodeTab[] =>
+  RUN_FROM_CODE_TABS.filter((tab) => !tab.epoch || epochs);

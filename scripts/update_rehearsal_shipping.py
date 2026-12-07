@@ -27,6 +27,7 @@ import time
 from types import SimpleNamespace
 import uuid
 
+from scripts.rehearse_update_compatibility import RehearsalError
 from scripts.update_rehearsal_trace_reference import TRACE_REFERENCE_MODELS, seed_trace_reference_family
 from scripts.update_rehearsal_eval_task_reference import (
     EVAL_TASK_REFERENCE_MODELS, seed_eval_task_reference, verify_eval_task_reference,
@@ -36,6 +37,12 @@ from scripts.update_rehearsal_usage_reference import (
 )
 from scripts.update_rehearsal_investigation_reference import (
     INVESTIGATION_REFERENCE_MODELS, INVESTIGATION_REFERENCE_SHARED_TABLES, seed_investigation_reference_family,
+)
+from scripts.update_rehearsal_call_snapshot_reference import (
+    CALL_SNAPSHOT_REFERENCE_MODELS, seed_call_snapshot_reference,
+)
+from scripts.update_rehearsal_test_execution_reference import (
+    TEST_EXECUTION_REFERENCE_MODELS, seed_test_execution_reference,
 )
 
 REHEARSAL_CONTRACT = 'standalone-disposable-rehearsal-v1'
@@ -643,6 +650,29 @@ def decode_product_output(raw):
     return p.decode_document(b'{"value":' + lines[-1] + b'}', p.MAX_EVIDENCE_BYTES)['value']
 
 
+class ProductShutdownCrash(RehearsalError):
+    """Complete output before an interpreter exit crash is still a failure."""
+
+    refusal_code = 'shutdown_crash_after_complete_output'
+
+
+def _complete_output_before_shutdown_crash(result):
+    from deploy.update.compatibility import CompatibilityError
+
+    if result.returncode != 134:
+        return False
+    stderr = result.stderr
+    if isinstance(stderr, str):
+        stderr = stderr.encode('utf-8', errors='replace')
+    if not stderr or b'Fatal Python error: ' not in stderr or b'Python runtime state: finalizing' not in stderr:
+        return False
+    try:
+        decode_product_output(result.stdout)
+    except (RehearsalError, CompatibilityError, UnicodeEncodeError):
+        return False
+    return True
+
+
 class ProductWitnesses:
     """Own exact API/S3/collector/workflow identities, not a whole-database dump."""
     def __init__(self, driver):
@@ -1178,6 +1208,8 @@ class ShippingRehearsal:
                 stderr=self._redact(result.stderr, 4096)))
             self._diagnostic_data['product_operations'] = self._diagnostic_data['product_operations'][-8:]
             self._collect_diagnostics()
+            if _complete_output_before_shutdown_crash(result):
+                raise ProductShutdownCrash('product witness operation crashed at interpreter exit after complete output')
         p.need(result.returncode==0,'product witness operation failed')
         return decode_product_output(result.stdout)
 
@@ -1243,6 +1275,19 @@ class ShippingRehearsal:
                     and entry.get('table')==INVESTIGATION_REFERENCE_MODELS[key]):
                 return self.seed_investigation_reference_family(rows)
             raise p.ManualRelease('high_volume_reference_unavailable')
+        if key in CALL_SNAPSHOT_REFERENCE_MODELS or entry.get('table') in CALL_SNAPSHOT_REFERENCE_MODELS.values():
+            if (entry.get('database')=='postgres' and key in CALL_SNAPSHOT_REFERENCE_MODELS
+                    and entry.get('table')==CALL_SNAPSHOT_REFERENCE_MODELS[key]):
+                return self.seed_call_snapshot_reference(rows)
+            raise p.ManualRelease('high_volume_reference_unavailable')
+        if key in TEST_EXECUTION_REFERENCE_MODELS or entry.get('table') in TEST_EXECUTION_REFERENCE_MODELS.values():
+            if (entry.get('database')=='postgres' and key in TEST_EXECUTION_REFERENCE_MODELS
+                    and entry.get('table')==TEST_EXECUTION_REFERENCE_MODELS[key]):
+                if any(row.get('database')=='postgres' and row.get('table') in CALL_SNAPSHOT_REFERENCE_MODELS.values()
+                       for row in getattr(self, 'reference_registry', None) or ()):
+                    self.seed_call_snapshot_reference(rows)
+                return self.seed_test_execution_reference(rows)
+            raise p.ManualRelease('high_volume_reference_unavailable')
         if entry['database']!='postgres' or key not in APPEND_ONLY_MODELS:
             # A6 needs product-specific distributions for each registered table.
             # Never create a generic all-default row or silently skip a table.
@@ -1260,6 +1305,12 @@ class ShippingRehearsal:
 
     def seed_investigation_reference_family(self, rows):
         return seed_investigation_reference_family(self, rows, prefix=DJANGO_PREFIX, producer=producer())
+
+    def seed_call_snapshot_reference(self, rows):
+        return seed_call_snapshot_reference(self, rows, prefix=DJANGO_PREFIX, producer=producer())
+
+    def seed_test_execution_reference(self, rows):
+        return seed_test_execution_reference(self, rows, prefix=DJANGO_PREFIX, producer=producer())
 
     def seed_error_feed_reference_family(self, rows):
         """Build the whole graph once; later callbacks can only re-verify it.

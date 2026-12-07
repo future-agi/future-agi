@@ -1,8 +1,12 @@
+import io
+import re
 import uuid
 from unittest.mock import patch
 
 import pytest
+from django.core.management import call_command
 from django.db import connection
+from django.db.models import RestrictedError
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
@@ -12,12 +16,19 @@ from simulate.models import (
     HarnessAgentVersionRuntime,
     HarnessAssembledBundle,
     HarnessEnvironmentVersion,
+    HarnessLockedVersion,
+    HarnessLockedVersionMember,
+    HarnessSuiteMember,
     HarnessSuiteValidation,
     HarnessSuiteVersion,
+    HarnessTaskSplit,
     HostedHarnessJob,
 )
 from simulate.services.harness_versioning import archives, assembly
-from simulate.services.harness_versioning.read import run_version_labels
+from simulate.services.harness_versioning.read import (
+    run_version_labels,
+    suite_member_page,
+)
 from simulate.services.harness_versioning.run_warnings import (
     preview_run,
     run_warnings,
@@ -31,6 +42,7 @@ from simulate.services.hosted_harness import (
     resolve_run_pins,
 )
 from simulate.tests.test_harness_amend_archive import NAMES, _key
+from simulate.tests.test_harness_locked_versions import _needs_production
 from simulate.tests.test_harness_versioning_api import _versioned
 from simulate.tests.test_harness_versioning_backfill import (
     _agent_version,
@@ -184,6 +196,115 @@ def _proved(environment, suite=None, keys=()):
     prove_pair(environment, environment.environment_version, suite, keys=list(keys))
 
 
+TRAIN = [_key(NAMES[0])]
+TEST = [_key(name) for name in NAMES[1:]]
+
+
+def _lock(environment, label, *, locked=True):
+    """A locked version of the environment's default pair, as a lock writes it: with
+    its roster, the default suite's scenarios of TRAIN in train and the others in
+    test."""
+    now = timezone.now()
+    locked_version = HarnessLockedVersion.no_workspace_objects.create(
+        environment=environment,
+        environment_version_id=environment.environment_version_id,
+        suite_version_id=environment.suite_version_id,
+        label=label,
+        locked_at=now,
+        unlocked_at=None if locked else now,
+        train_count=len(TRAIN),
+        test_count=len(TEST),
+    )
+    HarnessLockedVersionMember.no_workspace_objects.bulk_create(
+        [
+            HarnessLockedVersionMember(
+                locked_version=locked_version,
+                scenario_id=scenario_id,
+                split="train" if scenario_key in TRAIN else "test",
+            )
+            for scenario_id, scenario_key in HarnessSuiteMember.no_workspace_objects.filter(
+                suite_version_id=environment.suite_version_id
+            ).values_list("scenario_id", "scenario_key")
+        ]
+    )
+    return locked_version
+
+
+def _unlock(locked_version):
+    HarnessLockedVersion.no_workspace_objects.filter(id=locked_version.id).update(
+        unlocked_at=timezone.now()
+    )
+
+
+def _locked(user, workspace, key, storage, *, locked=True):
+    """Every scenario of NAMES in the default suite and scorable, and the default pair
+    locked as 2026.11.1: the first scenario in train, the others in test."""
+    environment = _environment(user, workspace, key, storage)
+    # A rebuild, not a user edit: the base environment already retired a key
+    # NAMES reuses, which only a user origin refuses.
+    record_authoring(environment, _authoring(names=NAMES), origin="authoring")
+    environment.refresh_from_db()
+    members = list(
+        HarnessSuiteMember.no_workspace_objects.filter(
+            suite_version_id=environment.suite_version_id
+        ).order_by("number")
+    )
+    assert [member.scenario_key for member in members] == [*TRAIN, *TEST]
+    for member in members:
+        HarnessSuiteMember.no_workspace_objects.filter(id=member.id).update(
+            content={**(member.content or {}), "sub_goals": [{"name": "refunded"}]}
+        )
+    locked_version = _lock(environment, "2026.11.1", locked=locked)
+    HarnessTaskSplit.no_workspace_objects.bulk_create(
+        [
+            HarnessTaskSplit(
+                scenario_id=member.scenario_id,
+                split="train" if index == 0 else "test",
+                first_locked_version=locked_version,
+            )
+            for index, member in enumerate(members)
+        ]
+    )
+    return environment, locked_version
+
+
+def _split_run(environment, split, keys=(), key="split", **kwargs):
+    run, created = create_selected_harness_run(
+        environment,
+        scenario_keys=list(keys),
+        trials=1,
+        idempotency_key=key,
+        split=split,
+        **kwargs,
+    )
+    run.refresh_from_db()
+    return run, created
+
+
+def _split_refusal(environment, split, keys=()):
+    with pytest.raises(HostedHarnessError) as caught:
+        _split_run(environment, split, keys, key="refused")
+    assert caught.value.status_code == 422
+    return caught.value
+
+
+def _rerun_saved(user, workspace, source, settings):
+    from simulate.services.harness_provider import HostedHarnessProvider
+
+    HostedHarnessJob.no_workspace_objects.filter(id=source.id).update(
+        state=HostedHarnessJob.State.COMPLETED
+    )
+    settings.HARNESS_PUBLIC_BASE_URL = "https://harness.example.test"
+    with patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"):
+        result = HostedHarnessProvider().rerun_saved(
+            str(source.id),
+            organization=user.organization,
+            workspace=workspace,
+            environment_values={},
+        )
+    return HostedHarnessJob.no_workspace_objects.get(id=result["job"]["job_id"])
+
+
 def _post_run(auth_client, environment, body, key="api", path=None):
     with patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"):
         return auth_client.post(
@@ -249,6 +370,7 @@ class TestNoPicks:
             "versions",
             "warnings",
             "selection",
+            "max_credits",
         }
         assert body["versions"] == {
             "agent": {"id": str(environment.agent_version_id), "label": "v1"},
@@ -257,6 +379,8 @@ class TestNoPicks:
                 "label": "v1",
             },
             "suite": {"id": str(environment.suite_version_id), "label": "v2"},
+            "split": None,
+            "locked_version": None,
         }
         # Its only case is proved, so nothing is warned about the suite.
         assert body["warnings"] == []
@@ -276,6 +400,8 @@ class TestNoPicks:
             "agent": None,
             "environment": None,
             "suite": None,
+            "split": None,
+            "locked_version": None,
         }
         assert response.json()["warnings"] == []
 
@@ -881,8 +1007,7 @@ class TestIdempotentRepeat:
         assert response.status_code == 409
         assert response.json() == {
             "error": "idempotency_key_reused",
-            "message": "This request key was already used for a run of other"
-            " versions; start a new run",
+            "message": "This idempotency key was used for a different request; use a fresh key.",
             "retryable": False,
         }
         assert HostedHarnessJob.no_workspace_objects.count() == runs
@@ -1102,13 +1227,30 @@ class TestWarnings:
         settings.HARNESS_VERSIONING_ENABLED = False
 
         assert preview_run(environment) == {
-            "versions": {"agent": None, "environment": None, "suite": None},
+            "versions": {
+                "agent": None,
+                "environment": None,
+                "suite": None,
+                "split": None,
+                "locked_version": None,
+            },
             "warnings": [],
             "bundle_cached": None,
             "blocked_tools": [],
             "runnable": True,
             "blocked_code": None,
             "held_back": 0,
+            "cost": {
+                "available": False,
+                "reason": "billing_off",
+                "low": None,
+                "high": None,
+                "per_call_low": None,
+                "per_call_high": None,
+                "basis_runs": 0,
+                "assumptions": [],
+                "max_allowed": None,
+            },
         }
 
 
@@ -1136,6 +1278,8 @@ class TestRunPlan:
                     "label": "v1",
                 },
                 "suite": {"id": str(environment.suite_version_id), "label": "v2"},
+                "split": None,
+                "locked_version": None,
             },
             "warnings": [
                 {
@@ -1149,6 +1293,17 @@ class TestRunPlan:
             "runnable": True,
             "blocked_code": None,
             "held_back": 0,
+            "cost": {
+                "available": False,
+                "reason": "billing_off",
+                "low": None,
+                "high": None,
+                "per_call_low": None,
+                "per_call_high": None,
+                "basis_runs": 0,
+                "assumptions": [],
+                "max_allowed": None,
+            },
         }
 
     def test_a_pick_writes_nothing(
@@ -1203,13 +1358,30 @@ class TestRunPlan:
 
         assert response.status_code == 200, response.content
         assert response.json() == {
-            "versions": {"agent": None, "environment": None, "suite": None},
+            "versions": {
+                "agent": None,
+                "environment": None,
+                "suite": None,
+                "split": None,
+                "locked_version": None,
+            },
             "warnings": [],
             "bundle_cached": None,
             "blocked_tools": [],
             "runnable": True,
             "blocked_code": None,
             "held_back": 0,
+            "cost": {
+                "available": False,
+                "reason": "billing_off",
+                "low": None,
+                "high": None,
+                "per_call_low": None,
+                "per_call_high": None,
+                "basis_runs": 0,
+                "assumptions": [],
+                "max_allowed": None,
+            },
         }
         assert picked.status_code == 404
         assert picked.json()["error"] == "versioning_disabled"
@@ -1329,11 +1501,13 @@ class TestRunLabels:
         assert labels[str(default.test_execution_id)]["agent_version"] == {
             "id": str(environment.agent_version_id),
             "label": "v1",
+            "git_ref": "main",
         }
         assert labels[str(default.test_execution_id)]["agent_differs"] is False
         assert labels[str(other.test_execution_id)]["agent_version"] == {
             "id": str(environment.agent_version_id),
             "label": "v1",
+            "git_ref": "main",
         }
         assert labels[str(other.test_execution_id)]["agent_differs"] is True
 
@@ -1368,6 +1542,7 @@ class TestRunLabels:
             assert payload["pinned_agent_version"] == {
                 "id": str(environment.agent_version_id),
                 "label": "v1",
+                "git_ref": "main",
             }
             assert payload["agent_differs"] is True
             assert payload["agent_version"] == "v1"
@@ -1720,3 +1895,814 @@ class TestRunPlanVerdict:
         )
 
         assert response.status_code == 400
+
+
+class TestSplitRuns:
+    def test_a_split_without_scenarios_runs_every_scenario_of_it(
+        self, user, workspace, storage
+    ):
+        environment, locked_version = _locked(user, workspace, "sp-default", storage)
+
+        run, created = _split_run(environment, "test")
+
+        assert created
+        assert run.split == "test"
+        assert run.payload["metadata"]["selected_scenario_keys"] == TEST
+        assert _pins(run) == _pins(environment)
+        assert run.locked_version_id == locked_version.id
+
+    def test_picked_scenarios_of_the_split_are_kept(self, user, workspace, storage):
+        environment, _ = _locked(user, workspace, "sp-picked", storage)
+
+        run, _ = _split_run(environment, "test", TEST[1:])
+
+        assert run.split == "test"
+        assert run.payload["metadata"]["selected_scenario_keys"] == TEST[1:]
+
+    def test_a_whole_suite_run_has_no_split(self, user, workspace, storage):
+        environment, _ = _locked(user, workspace, "sp-whole", storage)
+
+        run = _create(environment, None, keys=[*TRAIN, *TEST], key="whole")
+
+        assert (run.split, run.locked_version_id) == (None, None)
+
+    def test_a_split_scenario_production_only_now_is_left_out(
+        self, user, workspace, storage
+    ):
+        # The rule a lock counts with: a scenario the run can't play is not run.
+        environment, _ = _locked(user, workspace, "sp-prod", storage)
+        _needs_production(environment, {TEST[0]})
+
+        with patch(
+            "simulate.services.harness_versioning.locked_versions.actors_enabled",
+            return_value=True,
+        ):
+            run, _ = _split_run(environment, "test")
+
+        assert run.payload["metadata"]["selected_scenario_keys"] == TEST[1:]
+
+    def test_a_name_that_is_another_splits_key_keeps_its_scenario(
+        self, user, workspace, storage
+    ):
+        # The train scenario is named as the test one is keyed; only the test one needs
+        # production, so the train one still runs.
+        environment, _ = _locked(user, workspace, "sp-prod-name", storage)
+        member = HarnessSuiteMember.no_workspace_objects.get(
+            suite_version_id=environment.suite_version_id, scenario_key=TRAIN[0]
+        )
+        HarnessSuiteMember.no_workspace_objects.filter(id=member.id).update(
+            content={**member.content, "name": NAMES[1]}
+        )
+        _needs_production(environment, {TEST[0]})
+
+        with patch(
+            "simulate.services.harness_versioning.locked_versions.actors_enabled",
+            return_value=True,
+        ):
+            run, _ = _split_run(environment, "train")
+
+        assert run.payload["metadata"]["selected_scenario_keys"] == TRAIN
+
+    def test_a_scenario_the_lock_left_out_is_not_run(self, user, workspace, storage):
+        # The lock's roster names the split, not the scenario's own split: a task
+        # the lock couldn't run at lock time keeps its split but is not in this lock.
+        environment, locked_version = _locked(user, workspace, "sp-roster", storage)
+        [left_out] = HarnessSuiteMember.no_workspace_objects.filter(
+            suite_version_id=environment.suite_version_id, scenario_key=TEST[0]
+        ).values_list("scenario_id", flat=True)
+        HarnessLockedVersionMember.no_workspace_objects.filter(
+            locked_version=locked_version, scenario_id=left_out
+        ).delete()
+
+        run, _ = _split_run(environment, "test")
+
+        assert run.payload["metadata"]["selected_scenario_keys"] == TEST[1:]
+
+    def test_a_split_needs_a_locked_version(self, user, workspace, storage):
+        environment, _ = _locked(user, workspace, "sp-unlocked", storage, locked=False)
+
+        refusal = _split_refusal(environment, "train")
+
+        assert refusal.code == "split_needs_locked_version"
+        # The pair a lock would cover, as the lock card names it.
+        assert re.fullmatch(
+            r"Lock environment v\d+, scenarios v\d+ to run their train and test "
+            r"splits\.",
+            refusal.message,
+        )
+        assert not HostedHarnessJob.no_workspace_objects.filter(
+            environment=environment
+        ).exists()
+
+    def test_a_split_of_versions_never_locked_is_refused(
+        self, user, workspace, storage
+    ):
+        environment = _environment(user, workspace, "sp-none", storage)
+
+        assert _split_refusal(environment, "test").code == "split_needs_locked_version"
+
+    def test_a_split_without_versioning_is_refused(
+        self, user, workspace, storage, settings
+    ):
+        environment, _ = _locked(user, workspace, "sp-off", storage)
+        settings.HARNESS_VERSIONING_ENABLED = False
+
+        assert _split_refusal(environment, "test").code == "split_needs_locked_version"
+
+    def test_a_scenario_outside_the_split_is_refused(self, user, workspace, storage):
+        environment, _ = _locked(user, workspace, "sp-outside", storage)
+
+        refusal = _split_refusal(environment, "test", [TEST[0], *TRAIN])
+
+        assert refusal.code == "split_scenario_outside"
+        assert TRAIN[0] in refusal.message
+        assert "split of lock 2026.11.1." in refusal.message
+
+    def test_no_scenarios_and_no_split_is_still_refused(self, user, workspace, storage):
+        environment, _ = _locked(user, workspace, "sp-empty", storage)
+
+        with pytest.raises(HostedHarnessError) as caught:
+            _split_run(environment, None)
+
+        assert caught.value.code == "scenario_selection_empty"
+
+    def test_a_repeat_replays_and_another_split_is_a_conflict(
+        self, user, workspace, storage
+    ):
+        environment, _ = _locked(user, workspace, "sp-idem", storage)
+        run, _ = _split_run(environment, "test", key="same")
+
+        again, created = _split_run(environment, "test", key="same")
+        with pytest.raises(HostedHarnessError) as caught:
+            _split_run(environment, None, TEST, key="same")
+
+        assert (created, again.id) == (False, run.id)
+        assert caught.value.code == "idempotency_conflict"
+
+    def test_a_repeat_replays_after_an_unlock(self, user, workspace, storage):
+        environment, locked_version = _locked(user, workspace, "sp-idem-off", storage)
+        run, _ = _split_run(environment, "test", key="same")
+        _unlock(locked_version)
+
+        again, created = _split_run(environment, "test", key="same")
+
+        assert (created, again.id) == (False, run.id)
+
+    def test_a_repeat_replays_after_a_relock(self, user, workspace, storage):
+        environment, first = _locked(user, workspace, "sp-idem-relock", storage)
+        run, _ = _split_run(environment, "test", TEST[1:], key="same")
+        _unlock(first)
+        _lock(environment, "2026.11.2")
+
+        again, created = _split_run(environment, "test", TEST[1:], key="same")
+
+        assert (created, again.id, again.locked_version_id) == (False, run.id, first.id)
+
+    def test_a_relock_while_the_run_starts_refuses_it(self, user, workspace, storage):
+        # The first lock left TEST[0] out. A relock with it lands after the run chose
+        # TEST[1:], so the run would record the new lock with the old roster.
+        from simulate.services import hosted_harness
+
+        environment, first = _locked(user, workspace, "sp-relock-race", storage)
+        [left_out] = HarnessSuiteMember.no_workspace_objects.filter(
+            suite_version_id=environment.suite_version_id, scenario_key=TEST[0]
+        ).values_list("scenario_id", flat=True)
+        HarnessLockedVersionMember.no_workspace_objects.filter(
+            locked_version=first, scenario_id=left_out
+        ).delete()
+        plan = hosted_harness._readiness_plan
+
+        def relock_then_plan(*args, **kwargs):
+            _unlock(first)
+            _lock(environment, "2026.11.2")
+            return plan(*args, **kwargs)
+
+        with (
+            patch.object(hosted_harness, "_readiness_plan", relock_then_plan),
+            pytest.raises(HostedHarnessError) as caught,
+        ):
+            _split_run(environment, "test")
+
+        assert (caught.value.code, caught.value.status_code) == ("split_changed", 409)
+        assert not HostedHarnessJob.no_workspace_objects.filter(
+            environment=environment
+        ).exists()
+
+    def test_a_whole_split_repeat_of_a_picked_run_is_a_conflict(
+        self, user, workspace, storage
+    ):
+        # The repeat reads the split of the lock its run recorded, which is all of TEST.
+        environment, locked_version = _locked(user, workspace, "sp-idem-pick", storage)
+        _split_run(environment, "test", TEST[1:], key="same")
+        _unlock(locked_version)
+
+        with pytest.raises(HostedHarnessError) as caught:
+            _split_run(environment, "test", key="same")
+
+        assert caught.value.code == "idempotency_conflict"
+
+    def test_a_rerun_keeps_the_split(self, user, workspace, storage, settings):
+        environment, locked_version = _locked(user, workspace, "sp-rerun", storage)
+        source, _ = _split_run(environment, "test")
+
+        rerun = _rerun_saved(user, workspace, source, settings)
+
+        assert rerun.split == "test"
+        assert rerun.payload["metadata"]["selected_scenario_keys"] == TEST
+        assert rerun.locked_version_id == locked_version.id
+
+    def test_a_rerun_after_a_relock_records_the_new_locked_version(
+        self, user, workspace, storage, settings
+    ):
+        environment, first = _locked(user, workspace, "sp-rerun-relock", storage)
+        source, _ = _split_run(environment, "test")
+        _unlock(first)
+        second = _lock(environment, "2026.11.2")
+
+        rerun = _rerun_saved(user, workspace, source, settings)
+
+        assert (source.locked_version_id, rerun.locked_version_id) == (
+            first.id,
+            second.id,
+        )
+
+    def test_a_rerun_onto_an_unlocked_pair_is_refused(
+        self, user, workspace, storage, settings
+    ):
+        environment, locked_version = _locked(user, workspace, "sp-rerun-off", storage)
+        source, _ = _split_run(environment, "test")
+        _unlock(locked_version)
+
+        with pytest.raises(HostedHarnessError) as caught:
+            _rerun_saved(user, workspace, source, settings)
+
+        assert caught.value.code == "split_needs_locked_version"
+
+
+def _sql(migration):
+    out = io.StringIO()
+    call_command("sqlmigrate", "simulate", migration, stdout=out)
+    return out.getvalue()
+
+
+# Outside the test's transaction: a concurrent index refuses to plan inside one.
+@pytest.mark.django_db(transaction=True)
+class TestSplitRunMigration:
+    """The hosted-jobs table is read and written by every run: no step that adds the
+    run's locked version holds its lock for a scan or an index build."""
+
+    def test_the_columns_are_added_alone(self):
+        sql = _sql("0129_hostedharnessjob_split_locked_version")
+
+        assert 'ADD COLUMN "locked_version_id" uuid NULL' in sql
+        assert "REFERENCES" not in sql
+        assert "FOREIGN KEY" not in sql
+        assert "CREATE INDEX" not in sql
+
+    def test_the_index_follows_concurrently(self):
+        sql = _sql("0130_hostedharnessjob_locked_version_index")
+
+        assert 'CREATE INDEX CONCURRENTLY "idx_hjob_locked_version"' in sql
+
+
+class TestSplitRunKeepsItsLockedVersion:
+    """A run's locked version is RESTRICT, like the locked version's own pins."""
+
+    def test_a_locked_version_a_run_recorded_cannot_be_deleted_alone(
+        self, user, workspace, storage
+    ):
+        environment, locked_version = _locked(user, workspace, "sp-keep", storage)
+        _split_run(environment, "test")
+        _unlock(locked_version)
+
+        with pytest.raises(RestrictedError):
+            HarnessLockedVersion._base_manager.filter(id=locked_version.id).delete()
+
+    def test_the_environment_and_its_runs_can_still_be_removed(
+        self, user, workspace, storage
+    ):
+        # The removal path a whole environment takes: its runs, then itself.
+        environment, locked_version = _locked(user, workspace, "sp-remove", storage)
+        run, _ = _split_run(environment, "test")
+        _unlock(locked_version)
+
+        HostedHarnessJob._base_manager.filter(environment=environment).delete()
+        HostedHarnessJob._base_manager.filter(id=environment.id).delete()
+
+        assert not HostedHarnessJob._base_manager.filter(id=run.id).exists()
+        assert not HarnessLockedVersion._base_manager.filter(
+            id=locked_version.id
+        ).exists()
+
+
+class TestSplitApi:
+    def test_a_split_without_scenario_ids_runs_the_split(
+        self, auth_client, user, workspace, storage
+    ):
+        environment, locked_version = _locked(user, workspace, "sp-api", storage)
+
+        response = _post_run(auth_client, environment, {"split": "test", "trials": 1})
+
+        assert response.status_code == 202, response.content
+        body = response.json()
+        assert body["scenario_count"] == len(TEST)
+        assert body["versions"]["split"] == "test"
+        assert body["versions"]["locked_version"] == {
+            "id": str(locked_version.id),
+            "label": "2026.11.1",
+            "locked": True,
+        }
+        run = HostedHarnessJob.no_workspace_objects.get(id=body["job_id"])
+        assert (run.split, run.locked_version_id) == ("test", locked_version.id)
+
+    def test_an_unknown_split_is_refused(self, auth_client, user, workspace, storage):
+        environment, _ = _locked(user, workspace, "sp-api-bad", storage)
+
+        response = _post_run(
+            auth_client, environment, {"split": "holdout", "trials": 1}
+        )
+
+        assert response.status_code == 400, response.content
+
+    def test_a_split_on_unlocked_versions_is_a_422(
+        self, auth_client, user, workspace, storage
+    ):
+        environment, _ = _locked(
+            user, workspace, "sp-api-unlocked", storage, locked=False
+        )
+
+        response = _post_run(auth_client, environment, {"split": "train", "trials": 1})
+
+        assert response.status_code == 422, response.content
+        assert response.json()["error"] == "split_needs_locked_version"
+
+    def test_the_run_plan_previews_a_split(self, auth_client, user, workspace, storage):
+        environment, locked_version = _locked(user, workspace, "sp-plan", storage)
+
+        response = auth_client.get(
+            f"{BASE}/{environment.id}/run-plan/", {"split": "train"}
+        )
+
+        assert response.status_code == 200, response.content
+        # The split's scenarios, so the Run dialog reads their readiness.
+        assert response.json()["scenario_keys"] == TRAIN
+        versions = response.json()["versions"]
+        assert versions["split"] == "train"
+        assert versions["locked_version"] == {
+            "id": str(locked_version.id),
+            "label": "2026.11.1",
+            "locked": True,
+        }
+
+    def test_an_empty_split_is_refused_by_the_plan_and_the_run(
+        self, auth_client, user, workspace, storage
+    ):
+        # The lock left its one train scenario out, so the train split has none to play.
+        environment, locked_version = _locked(user, workspace, "sp-plan-empty", storage)
+        HarnessLockedVersionMember.no_workspace_objects.filter(
+            locked_version=locked_version, split="train"
+        ).delete()
+
+        plan = auth_client.get(f"{BASE}/{environment.id}/run-plan/", {"split": "train"})
+        run = _post_run(auth_client, environment, {"split": "train", "trials": 1})
+
+        for response in (plan, run):
+            assert response.status_code == 422, response.content
+            assert response.json()["error"] == "split_empty"
+            assert response.json()["message"] == (
+                "The train split of lock 2026.11.1 has no scenario this run can play."
+            )
+
+    def test_the_run_plan_refuses_a_split_of_unlocked_versions(
+        self, auth_client, user, workspace, storage
+    ):
+        environment = _environment(user, workspace, "sp-plan-none", storage)
+
+        response = auth_client.get(
+            f"{BASE}/{environment.id}/run-plan/", {"split": "train"}
+        )
+
+        assert response.status_code == 422, response.content
+        assert response.json()["error"] == "split_needs_locked_version"
+
+
+class TestSplitMemberPage:
+    """A split's page lists exactly the scenarios the run plan names for it."""
+
+    def _page(self, auth_client, environment, suite_version_id=None, **params):
+        suite = suite_version_id or environment.suite_version_id
+        return auth_client.get(
+            f"{BASE}/{environment.id}/versions/suite/{suite}/members/page/", params
+        )
+
+    def _plan(self, auth_client, environment, **params):
+        return auth_client.get(f"{BASE}/{environment.id}/run-plan/", params)
+
+    @staticmethod
+    def _keys(response):
+        return [one["scenario_key"] for one in response.json()["items"]]
+
+    @pytest.mark.parametrize(("split", "expected"), [("train", TRAIN), ("test", TEST)])
+    def test_each_split_lists_and_counts_only_its_own_scenarios(
+        self, auth_client, user, workspace, storage, split, expected
+    ):
+        environment, _ = _locked(user, workspace, f"sp-page-{split}", storage)
+
+        page = self._page(auth_client, environment, split=split)
+        plan = self._plan(auth_client, environment, split=split)
+
+        assert page.status_code == 200, page.content
+        assert self._keys(page) == plan.json()["scenario_keys"] == expected
+        assert page.json()["total"] == len(expected)
+        assert page.json()["next"] is None
+
+    def test_a_split_with_search_and_paging(
+        self, auth_client, user, workspace, storage
+    ):
+        environment, _ = _locked(user, workspace, "sp-page-both", storage)
+
+        first = self._page(auth_client, environment, split="test", search="-", limit=1)
+        second = self._page(
+            auth_client, environment, split="test", search="-", limit=1, cursor=1
+        )
+        pin = self._page(auth_client, environment, split="test", search="PIN")
+        other = self._page(auth_client, environment, split="test", search=TRAIN[0])
+
+        assert self._keys(first) + self._keys(second) == TEST
+        assert (first.json()["next"], second.json()["next"]) == ("1", None)
+        assert first.json()["total"] == second.json()["total"] == len(TEST)
+        assert (self._keys(pin), pin.json()["total"]) == (["explain-pin"], 1)
+        assert other.json() == {"items": [], "next": None, "total": 0}
+
+    def test_the_split_is_the_lock_roster_less_what_the_run_leaves_out(
+        self, auth_client, user, workspace, storage
+    ):
+        # TEST[0] is production-only now, so no split runs it; the lock's roster put
+        # TEST[1] in train, which wins over the split it first got.
+        environment, locked_version = _locked(user, workspace, "sp-page-out", storage)
+        _needs_production(environment, {TEST[0]})
+        [moved] = HarnessSuiteMember.no_workspace_objects.filter(
+            suite_version_id=environment.suite_version_id, scenario_key=TEST[1]
+        ).values_list("scenario_id", flat=True)
+        HarnessLockedVersionMember.no_workspace_objects.filter(
+            locked_version=locked_version, scenario_id=moved
+        ).update(split="train")
+
+        with patch(
+            "simulate.services.harness_versioning.locked_versions.actors_enabled",
+            return_value=True,
+        ):
+            page = self._page(auth_client, environment, split="train")
+            plan = self._plan(auth_client, environment, split="train")
+            test = self._page(auth_client, environment, split="test")
+            test_plan = self._plan(auth_client, environment, split="test")
+
+        assert self._keys(page) == plan.json()["scenario_keys"] == [*TRAIN, TEST[1]]
+        assert page.json()["total"] == 2
+        # The test split has none left to play: both refuse it alike.
+        assert test.status_code == test_plan.status_code == 422, test.content
+        assert test.json()["error"] == test_plan.json()["error"] == "split_empty"
+
+    def test_held_back_scenarios_stay_out_of_a_split(self, user, workspace, storage):
+        environment, _ = _locked(user, workspace, "sp-page-hidden", storage)
+
+        page = suite_member_page(
+            environment,
+            environment.suite_version_id,
+            hidden=(TEST[0],),
+            split="test",
+        )
+
+        assert [one["scenario_key"] for one in page["items"]] == TEST[1:]
+        assert page["total"] == len(TEST) - 1
+
+    @pytest.mark.parametrize("locked", [False, None])
+    def test_a_pair_without_a_lock_is_refused_as_the_run_plan_refuses_it(
+        self, auth_client, user, workspace, storage, locked
+    ):
+        if locked is None:
+            environment = _environment(user, workspace, "sp-page-never", storage)
+        else:
+            environment, _ = _locked(
+                user, workspace, "sp-page-unlocked", storage, locked=False
+            )
+
+        page = self._page(auth_client, environment, split="train")
+        plan = self._plan(auth_client, environment, split="train")
+        whole = self._page(auth_client, environment)
+
+        assert page.status_code == plan.status_code == 422, page.content
+        assert page.json() == plan.json()
+        assert page.json()["error"] == "split_needs_locked_version"
+        assert whole.status_code == 200
+
+    def test_another_suite_version_reads_its_own_pair(
+        self, auth_client, user, workspace, storage
+    ):
+        # The lock covers the default pair only; an older suite is planned on its own.
+        environment, _ = _locked(user, workspace, "sp-page-older", storage)
+        older = _suite(environment, 1)
+
+        page = self._page(auth_client, environment, older.id, split="test")
+        plan = self._plan(
+            auth_client, environment, split="test", suite_version_id=str(older.id)
+        )
+
+        assert page.status_code == plan.status_code == 422, page.content
+        assert page.json() == plan.json()
+
+    @pytest.mark.parametrize("split", ["validation", "TRAIN"])
+    def test_an_invalid_split_is_a_400(
+        self, auth_client, user, workspace, storage, split
+    ):
+        environment, _ = _locked(user, workspace, "sp-page-bad", storage)
+
+        assert self._page(auth_client, environment, split=split).status_code == 400
+
+    def test_the_whole_list_ignores_a_split(
+        self, auth_client, user, workspace, storage
+    ):
+        environment, _ = _locked(user, workspace, "sp-page-list", storage)
+
+        response = auth_client.get(
+            f"{BASE}/{environment.id}/versions/suite/"
+            f"{environment.suite_version_id}/members/",
+            {"split": "train"},
+        )
+
+        assert response.status_code == 200
+        assert [one["scenario_key"] for one in response.json()] == [*TRAIN, *TEST]
+
+    @staticmethod
+    def _older_locked(user, workspace, key, storage, *, ready=True, production=()):
+        """``_locked``'s pair, then a contract edit: E1 keeps the lock and the suite,
+        and E2 is the default, unlocked. ``ready`` caches a run of E1; the
+        ``production`` keys need a production-only tool of E1."""
+        environment, locked_version = _locked(user, workspace, key, storage)
+        if production:
+            _needs_production(environment, set(production))
+        e1, suite = environment.environment_version, environment.suite_version
+        record_authoring(
+            environment,
+            _authoring(names=NAMES, contract={"agent": "other", "tools": []}),
+            origin="authoring",
+        )
+        environment.refresh_from_db()
+        assert environment.environment_version_id != e1.id
+        assert environment.suite_version_id == suite.id
+        if ready:
+            _ready(environment, environment.agent_version_id, e1, suite)
+        return environment, e1, locked_version
+
+    @pytest.mark.parametrize(("split", "expected"), [("train", TRAIN), ("test", TEST)])
+    def test_a_picked_environment_version_lists_its_own_locked_pair(
+        self, auth_client, user, workspace, storage, split, expected
+    ):
+        environment, e1, _ = self._older_locked(
+            user, workspace, f"sp-pick-{split}", storage
+        )
+        pick = {"environment_version_id": str(e1.id)}
+
+        page = self._page(auth_client, environment, split=split, **pick)
+        plan = self._plan(
+            auth_client,
+            environment,
+            split=split,
+            suite_version_id=str(environment.suite_version_id),
+            **pick,
+        )
+        default = self._page(auth_client, environment, split=split)
+
+        assert page.status_code == plan.status_code == 200, page.content
+        assert self._keys(page) == plan.json()["scenario_keys"] == expected
+        assert page.json()["total"] == len(expected)
+        assert plan.json()["versions"]["environment"]["id"] == str(e1.id)
+        # Without the pick the list reads the defaults' pair, which has no lock.
+        assert default.status_code == 422, default.content
+        assert default.json()["error"] == "split_needs_locked_version"
+
+    def test_a_picked_version_follows_its_own_lock_not_the_defaults(
+        self, auth_client, user, workspace, storage
+    ):
+        # Both pairs are locked; the defaults' lock put TEST[0] in train.
+        environment, e1, _ = self._older_locked(
+            user, workspace, "sp-pick-both", storage
+        )
+        default_lock = _lock(environment, "2026.11.2")
+        [moved] = HarnessSuiteMember.no_workspace_objects.filter(
+            suite_version_id=environment.suite_version_id, scenario_key=TEST[0]
+        ).values_list("scenario_id", flat=True)
+        HarnessLockedVersionMember.no_workspace_objects.filter(
+            locked_version=default_lock, scenario_id=moved
+        ).update(split="train")
+        pick = {"environment_version_id": str(e1.id)}
+
+        picked = self._page(auth_client, environment, split="train", **pick)
+        picked_plan = self._plan(auth_client, environment, split="train", **pick)
+        default = self._page(auth_client, environment, split="train")
+        default_plan = self._plan(auth_client, environment, split="train")
+
+        assert picked.status_code == default.status_code == 200, picked.content
+        assert self._keys(picked) == picked_plan.json()["scenario_keys"] == TRAIN
+        assert (
+            self._keys(default)
+            == default_plan.json()["scenario_keys"]
+            == [*TRAIN, TEST[0]]
+        )
+        assert (picked.json()["total"], default.json()["total"]) == (1, 2)
+
+    def test_a_picked_pair_without_a_lock_is_refused_as_the_run_plan_refuses_it(
+        self, auth_client, user, workspace, storage
+    ):
+        # Only the defaults' pair is locked now.
+        environment, e1, first = self._older_locked(
+            user, workspace, "sp-pick-unlocked", storage
+        )
+        _unlock(first)
+        _lock(environment, "2026.11.2")
+        pick = {"environment_version_id": str(e1.id)}
+
+        page = self._page(auth_client, environment, split="train", **pick)
+        plan = self._plan(auth_client, environment, split="train", **pick)
+        default = self._page(auth_client, environment, split="train")
+
+        assert page.status_code == plan.status_code == 422, page.content
+        assert page.json() == plan.json()
+        assert page.json()["error"] == "split_needs_locked_version"
+        assert default.status_code == 200, default.content
+
+    def test_a_refused_pick_is_refused_as_the_run_plan_refuses_it(
+        self, auth_client, user, workspace, storage
+    ):
+        environment, e1, _ = self._older_locked(
+            user, workspace, "sp-pick-refused", storage, ready=False
+        )
+        other = _environment(user, workspace, "sp-pick-refused-other", storage)
+        stray = _agent_version(_definition(user, workspace, name="Neighbour"))
+        failed = _second_agent(environment, preflight_status="failed")
+        cases = [
+            (
+                {"environment_version_id": str(other.environment_version_id)},
+                422,
+                "version_not_pickable",
+            ),
+            (
+                {"environment_version_id": str(uuid.uuid4())},
+                422,
+                "version_not_pickable",
+            ),
+            ({"environment_version_id": "not-a-uuid"}, 400, None),
+            ({"environment_version_id": str(e1.id)}, 422, "version_not_runnable"),
+            ({"agent_version_id": str(stray.id)}, 422, "version_not_pickable"),
+            ({"agent_version_id": str(failed.id)}, 422, "version_not_pickable"),
+            ({"agent_version_id": str(uuid.uuid4())}, 422, "version_not_pickable"),
+            ({"agent_version_id": "not-a-uuid"}, 400, None),
+        ]
+
+        for picks, status, error in cases:
+            page = self._page(auth_client, environment, split="test", **picks)
+            plan = self._plan(auth_client, environment, split="test", **picks)
+
+            assert page.status_code == plan.status_code == status, (picks, page.content)
+            assert page.json() == plan.json(), picks
+            if error is not None:
+                assert page.json()["error"] == error, picks
+
+        # Another workspace's environment is not found before any pick is read.
+        elsewhere = Workspace.objects.create(
+            name="Other",
+            organization=workspace.organization,
+            is_active=True,
+            created_by=user,
+        )
+        HostedHarnessJob.no_workspace_objects.filter(id=other.id).update(
+            workspace=elsewhere
+        )
+        pick = {"environment_version_id": str(other.environment_version_id)}
+        page = self._page(auth_client, other, split="test", **pick)
+        plan = self._plan(auth_client, other, split="test", **pick)
+
+        assert page.status_code == plan.status_code == 404, page.content
+        assert page.json() == plan.json() == {"detail": "Environment not found"}
+
+    def test_an_agent_pick_lists_as_the_run_plan_does(
+        self, auth_client, user, workspace, storage, settings
+    ):
+        # With actors on, E1's issue_refund reaches production, so its test split
+        # leaves TEST[0] out; the agent pick must be runnable with E1, as in a run.
+        settings.HARNESS_ACTORS_ENABLED = True
+        environment, e1, _ = self._older_locked(
+            user, workspace, "sp-pick-agent", storage, production=TEST[:1]
+        )
+        a2 = _second_agent(environment)
+        picks = {"environment_version_id": str(e1.id), "agent_version_id": str(a2.id)}
+
+        unbuilt = self._page(auth_client, environment, split="test", **picks)
+        unbuilt_plan = self._plan(auth_client, environment, split="test", **picks)
+        _ready(environment, a2.id, e1, environment.suite_version)
+        page = self._page(auth_client, environment, split="test", **picks)
+        plan = self._plan(auth_client, environment, split="test", **picks)
+
+        assert unbuilt.status_code == unbuilt_plan.status_code == 422, unbuilt.content
+        assert unbuilt.json() == unbuilt_plan.json()
+        assert unbuilt.json()["error"] == "version_not_runnable"
+        assert page.status_code == plan.status_code == 200, page.content
+        assert self._keys(page) == plan.json()["scenario_keys"] == TEST[1:]
+        assert page.json()["total"] == len(TEST) - 1
+        assert plan.json()["versions"]["agent"]["id"] == str(a2.id)
+
+    @pytest.mark.parametrize("pick", ["agent_version_id", "environment_version_id"])
+    def test_a_pick_without_a_split_is_a_400(
+        self, auth_client, user, workspace, storage, pick
+    ):
+        environment, _ = _locked(user, workspace, f"sp-pick-{pick[:5]}", storage)
+
+        version = {pick: str(uuid.uuid4())}
+
+        response = self._page(auth_client, environment, **version)
+        with_split = self._page(auth_client, environment, split="train", **version)
+
+        assert response.status_code == 400, response.content
+        # The same pick with a split is read, so only the missing split refused it.
+        assert with_split.status_code == 422, with_split.content
+        assert with_split.json()["error"] == "version_not_pickable"
+
+
+class TestSplitLabels:
+    def test_labels_carry_the_split_and_its_locked_version(
+        self, user, workspace, storage
+    ):
+        environment, locked_version = _locked(user, workspace, "sp-labels", storage)
+        split, _ = _split_run(environment, "test", key="split")
+        whole = _create(environment, None, keys=TRAIN, key="whole")
+
+        labels = run_version_labels([split.test_execution_id, whole.test_execution_id])
+
+        held = labels[str(split.test_execution_id)]
+        assert (held["split"], held["locked_version"]) == (
+            "test",
+            {"id": str(locked_version.id), "label": "2026.11.1", "locked": True},
+        )
+        # A run of the scenarios selected ran under no locked version, locked pair
+        # or not.
+        held = labels[str(whole.test_execution_id)]
+        assert (held["split"], held["locked_version"]) == (None, None)
+
+    def test_two_locks_of_one_pair_each_name_their_own_runs(
+        self, user, workspace, storage
+    ):
+        environment, first = _locked(user, workspace, "sp-relock", storage)
+        before, _ = _split_run(environment, "test", key="before")
+        _unlock(first)
+        second = _lock(environment, "2026.11.2")
+        after, _ = _split_run(environment, "test", key="after")
+
+        labels = run_version_labels([before.test_execution_id, after.test_execution_id])
+
+        # The same environment and suite versions: only the run's own record tells
+        # the two locks apart.
+        assert _pins(before) == _pins(after)
+        assert (before.locked_version_id, after.locked_version_id) == (
+            first.id,
+            second.id,
+        )
+        assert labels[str(before.test_execution_id)]["locked_version"] == {
+            "id": str(first.id),
+            "label": "2026.11.1",
+            "locked": False,
+        }
+        assert labels[str(after.test_execution_id)]["locked_version"] == {
+            "id": str(second.id),
+            "label": "2026.11.2",
+            "locked": True,
+        }
+
+    def test_a_run_of_versions_never_locked_has_none(self, user, workspace, storage):
+        environment = _environment(user, workspace, "sp-never-locked", storage)
+        run = _create(environment, None, key="plain")
+
+        held = run_version_labels([run.test_execution_id])[str(run.test_execution_id)]
+
+        assert (held["split"], held["locked_version"]) == (None, None)
+
+    def test_the_run_list_and_header_carry_the_split_and_locked_version(
+        self, auth_client, user, workspace, storage
+    ):
+        environment, locked_version = _locked(user, workspace, "sp-label-api", storage)
+        run, _ = _split_run(environment, "test")
+
+        rows = auth_client.get(
+            f"/simulate/run-tests/{environment.run_test_id}/executions/"
+        ).json()["results"]
+        [row] = [one for one in rows if one["id"] == str(run.test_execution_id)]
+        header = auth_client.get(
+            f"/simulate/v3/test-executions/{run.test_execution_id}/calls/"
+        ).json()["execution"]
+
+        for payload in (row, header):
+            assert payload["split"] == "test"
+            assert payload["locked_version"] == {
+                "id": str(locked_version.id),
+                "label": "2026.11.1",
+                "locked": True,
+            }

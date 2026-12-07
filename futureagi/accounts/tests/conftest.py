@@ -102,3 +102,16 @@ def monitor(db, organization, workspace):
         alert_frequency=60,
         notification_emails=["oncall@example.com", "Lead@Example.com"],
     )
+
+
+@pytest.fixture(autouse=True)
+def _signup_caps_off(settings):
+    """Leave the sign-up caps off unless a test turns them on.
+
+    They count in the process-wide test cache, so suites that sign up several
+    accounts from one address and domain would otherwise hit them depending on
+    test order. ``test_signup_rate_limits.py`` sets its own limits.
+    """
+    settings.SIGNUP_MAX_PER_IP_PER_DAY = 0
+    settings.SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY = 0
+    settings.SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY = 0

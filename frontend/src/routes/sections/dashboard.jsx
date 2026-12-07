@@ -21,6 +21,9 @@ import lazyWithRetry from "src/utils/lazyWithRetry";
 import CapabilityGate from "src/components/capability-gate";
 import { CAPABILITY } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
+import InsightsHubGate from "src/sections/insights-hub/InsightsHubGate";
+import InsightsHubLanding from "src/sections/insights-hub/InsightsHubLanding";
+import { HUB_TABS } from "src/sections/insights-hub/insightsHubLinks";
 // Lazy load all route components (with retry for chunk errors after deploys)
 const DevKeysPage = lazyWithRetry(
   () => import("src/pages/dashboard/keys/dev-keys"),
@@ -67,6 +70,9 @@ const AIProviders = lazyWithRetry(
 const IntegrationsPage = lazyWithRetry(
   () => import("src/pages/dashboard/settings/Integrations"),
 );
+const DeveloperSettingsPage = lazyWithRetry(
+  () => import("src/pages/dashboard/settings/Developer"),
+);
 const MCPServerPage = lazyWithRetry(
   () => import("src/pages/dashboard/settings/MCPServer"),
 );
@@ -111,15 +117,33 @@ const ProfileSettings = lazyWithRetry(
 const OrgSettings = lazyWithRetry(
   () => import("src/pages/dashboard/settings/OrgSettings"),
 );
-const SkillsSpendPolicyPage = lazyWithRetry(() => import('src/pages/dashboard/skills/SkillsSpendPolicyPage'));
-const SkillsWorkspaceLayout = lazyWithRetry(() => import('src/sections/skills/components/SkillsWorkspaceLayout'));
-const ContextLibraryPage = lazyWithRetry(() => import('src/pages/dashboard/skills/contexts/ContextLibraryPage'));
-const ContextDetailPage = lazyWithRetry(() => import('src/pages/dashboard/skills/contexts/ContextDetailPage'));
-const ContextEditorPage = lazyWithRetry(() => import('src/pages/dashboard/skills/contexts/ContextEditorPage'));
-const ContextReviewPage = lazyWithRetry(() => import('src/pages/dashboard/skills/contexts/ContextReviewPage'));
-const ContextCampaignPage = lazyWithRetry(() => import('src/pages/dashboard/skills/contexts/ContextCampaignPage'));
-const SkillsReviewsPage = lazyWithRetry(() => import('src/pages/dashboard/skills/SkillsReviewsPage'));
-const ArchivedSkillsPage = lazyWithRetry(() => import('src/pages/dashboard/skills/ArchivedSkillsPage'));
+const SkillsSpendPolicyPage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/SkillsSpendPolicyPage"),
+);
+const SkillsWorkspaceLayout = lazyWithRetry(
+  () => import("src/sections/skills/components/SkillsWorkspaceLayout"),
+);
+const ContextLibraryPage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/contexts/ContextLibraryPage"),
+);
+const ContextDetailPage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/contexts/ContextDetailPage"),
+);
+const ContextEditorPage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/contexts/ContextEditorPage"),
+);
+const ContextReviewPage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/contexts/ContextReviewPage"),
+);
+const ContextCampaignPage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/contexts/ContextCampaignPage"),
+);
+const SkillsReviewsPage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/SkillsReviewsPage"),
+);
+const ArchivedSkillsPage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/ArchivedSkillsPage"),
+);
 const SkillsLibraryPage = lazyWithRetry(
   () => import("src/pages/dashboard/skills/SkillsLibraryPage"),
 );
@@ -352,6 +376,9 @@ const SimulatePrebuiltEnvironments = lazyWithRetry(
   () =>
     import("src/pages/dashboard/simulate/environments/PrebuiltEnvironments"),
 );
+const SimulateEnvironmentDesign = lazyWithRetry(
+  () => import("src/pages/dashboard/simulate/environments/design"),
+);
 const SimulateEnvironmentWorkspace = lazyWithRetry(
   () =>
     import("src/pages/dashboard/simulate/environments/EnvironmentWorkspace"),
@@ -361,6 +388,15 @@ const WorkspaceExecutionDetail = lazyWithRetry(
     import(
       "src/sections/simulate/environments/workspace/runs/WorkspaceExecutionDetail"
     ),
+);
+const WorkspaceRunCompare = lazyWithRetry(
+  () =>
+    import(
+      "src/sections/simulate/environments/workspace/runs/compare/WorkspaceRunCompare"
+    ),
+);
+const SimulateEpochs = lazyWithRetry(
+  () => import("src/pages/dashboard/simulate/Epochs"),
 );
 const WorkspaceImprovementDetail = lazyWithRetry(
   () =>
@@ -452,6 +488,13 @@ const ErrorFeedAlerts = lazyWithRetry(
 const ErrorFeedDetail = lazyWithRetry(
   () => import("src/pages/dashboard/error-feed/ErrorFeedDetail"),
 );
+// The Insights hub (behind the insightsHub flag).
+const InsightsHubPage = lazyWithRetry(
+  () => import("src/sections/insights-hub/InsightsHubPage"),
+);
+const InsightsHubPickProject = lazyWithRetry(
+  () => import("src/sections/insights-hub/PickProject"),
+);
 const AnnotationLabelsPage = lazyWithRetry(
   () => import("src/pages/dashboard/annotations/labels"),
 );
@@ -537,6 +580,9 @@ const AgentOverviewTab = lazyWithRetry(
   () =>
     import("src/sections/agent-playground/connected/detail/AgentOverviewTab"),
 );
+const AgentSkillsTab = lazyWithRetry(
+  () => import("src/sections/agent-playground/connected/detail/AgentSkillsTab"),
+);
 const AgentDefinitionTab = lazyWithRetry(
   () =>
     import("src/sections/agent-playground/connected/detail/AgentDefinitionTab"),
@@ -549,6 +595,21 @@ const AgentEnvironmentsTab = lazyWithRetry(
   () =>
     import(
       "src/sections/agent-playground/connected/detail/AgentEnvironmentsTab"
+    ),
+);
+const AgentEpochsTab = lazyWithRetry(
+  () => import("src/sections/agent-playground/connected/detail/AgentEpochsTab"),
+);
+const AgentConstraintsTab = lazyWithRetry(
+  () =>
+    import(
+      "src/sections/agent-playground/connected/detail/AgentConstraintsTab"
+    ),
+);
+const AgentConnectionsTab = lazyWithRetry(
+  () =>
+    import(
+      "src/sections/agent-playground/connected/detail/AgentConnectionsTab"
     ),
 );
 const AgentPlayground = lazyWithRetry(
@@ -767,6 +828,24 @@ export const dashboardRoutes = (
           ]}
         >
           <IntegrationDetailPage />
+        </RoleProtection>
+      ),
+    },
+    {
+      path: "developer",
+      element: (
+        <RoleProtection
+          allowedRoles={[
+            "Owner",
+            "Admin",
+            "Member",
+            "Viewer",
+            "workspace_admin",
+            "workspace_member",
+            "workspace_viewer",
+          ]}
+        >
+          <DeveloperSettingsPage />
         </RoleProtection>
       ),
     },
@@ -1360,15 +1439,18 @@ export const dashboardRoutes = (
       element: <SkillsWorkspaceLayout />,
       children: [
         { index: true, element: <SkillsLibraryPage /> },
-        { path: 'contexts', element: <ContextLibraryPage /> },
-        { path: 'contexts/rollouts', element: <ContextCampaignPage /> },
-        { path: 'contexts/rollouts/:campaignId', element: <ContextCampaignPage /> },
-        { path: 'contexts/:contextId/review', element: <ContextReviewPage /> },
-        { path: 'contexts/:contextId/edit', element: <ContextEditorPage /> },
-        { path: 'contexts/:contextId', element: <ContextDetailPage /> },
-        { path: 'reviews', element: <SkillsReviewsPage /> },
-        { path: 'archived', element: <ArchivedSkillsPage /> },
-        { path: 'allowance', element: <SkillsSpendPolicyPage /> },
+        { path: "contexts", element: <ContextLibraryPage /> },
+        { path: "contexts/rollouts", element: <ContextCampaignPage /> },
+        {
+          path: "contexts/rollouts/:campaignId",
+          element: <ContextCampaignPage />,
+        },
+        { path: "contexts/:contextId/review", element: <ContextReviewPage /> },
+        { path: "contexts/:contextId/edit", element: <ContextEditorPage /> },
+        { path: "contexts/:contextId", element: <ContextDetailPage /> },
+        { path: "reviews", element: <SkillsReviewsPage /> },
+        { path: "archived", element: <ArchivedSkillsPage /> },
+        { path: "allowance", element: <SkillsSpendPolicyPage /> },
         { path: ":skillId", element: <SkillDetailPage /> },
         { path: ":skillId/edit", element: <SkillEditorPage /> },
         { path: ":skillId/compare", element: <SkillComparePage /> },
@@ -1414,9 +1496,37 @@ export const dashboardRoutes = (
           children: [
             { index: true, element: <AgentDetailIndexRedirect /> },
             { path: "overview", element: <AgentOverviewTab /> },
+            { path: "skills", element: <AgentSkillsTab /> },
             { path: "definition", element: <AgentDefinitionTab /> },
+            {
+              path: "values",
+              element: <Navigate to="../definition" replace />,
+            },
             { path: "versions", element: <AgentVersionsTab /> },
             { path: "environments", element: <AgentEnvironmentsTab /> },
+            {
+              path: "epochs",
+              element: (
+                <CapabilityGate
+                  feature={CAPABILITY.FIX_MY_AGENT}
+                  label="Epochs"
+                >
+                  <AgentEpochsTab />
+                </CapabilityGate>
+              ),
+            },
+            {
+              path: "constraints",
+              element: (
+                <CapabilityGate
+                  feature={CAPABILITY.FIX_MY_AGENT}
+                  label="Constraints"
+                >
+                  <AgentConstraintsTab />
+                </CapabilityGate>
+              ),
+            },
+            { path: "connections", element: <AgentConnectionsTab /> },
           ],
         },
         {
@@ -1489,6 +1599,46 @@ export const dashboardRoutes = (
         },
       ],
     },
+    // The Insights hub: Ask and Reports (the Observe Insights tab) for any
+    // project. With the insightsHub flag off every path here opens Observe.
+    // The tabs mount the same pages, in the same gates, as the Observe routes.
+    {
+      path: "insights",
+      element: <InsightsHubGate />,
+      children: [
+        { index: true, element: <InsightsHubLanding /> },
+        {
+          path: HUB_TABS.ASK,
+          element: <InsightsHubPickProject tab={HUB_TABS.ASK} />,
+        },
+        {
+          path: HUB_TABS.REPORTS,
+          element: <InsightsHubPickProject tab={HUB_TABS.REPORTS} />,
+        },
+        {
+          path: ":observeId",
+          element: <InsightsHubPage />,
+          children: [
+            {
+              path: HUB_TABS.ASK,
+              element: (
+                <CapabilityGate feature={CAPABILITY.INSTANT_EVAL}>
+                  <AskPage />
+                </CapabilityGate>
+              ),
+            },
+            {
+              path: HUB_TABS.REPORTS,
+              element: (
+                <CapabilityGate feature={CAPABILITY.INSIGHTS}>
+                  <InsightsView />
+                </CapabilityGate>
+              ),
+            },
+          ],
+        },
+      ],
+    },
     {
       path: "huggingface",
       element: <HuggingFacePage />,
@@ -1515,6 +1665,14 @@ export const dashboardRoutes = (
           element: <SimulatePrebuiltEnvironments />,
         },
         {
+          path: "improvements",
+          element: (
+            <CapabilityGate feature={CAPABILITY.FIX_MY_AGENT} label="Epochs">
+              <SimulateEpochs />
+            </CapabilityGate>
+          ),
+        },
+        {
           // Build is no longer a page of its own — the source panels create the
           // job and route straight to the workspace, which hosts the build. An
           // old /build link lands back on the Build entry tab.
@@ -1527,6 +1685,10 @@ export const dashboardRoutes = (
           ),
         },
         {
+          path: "environments/design/:draftId",
+          element: <SimulateEnvironmentDesign />,
+        },
+        {
           path: "environments/:envId",
           element: <SimulateEnvironmentWorkspace />,
           children: [
@@ -1534,6 +1696,7 @@ export const dashboardRoutes = (
               path: "improvements/:fixId",
               element: <WorkspaceImprovementDetail />,
             },
+            { path: "compare", element: <WorkspaceRunCompare /> },
             {
               path: "runs/:testId/:executionId",
               element: <WorkspaceExecutionDetail />,

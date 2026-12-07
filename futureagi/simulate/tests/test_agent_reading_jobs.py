@@ -10,7 +10,12 @@ from uuid import UUID, uuid4, uuid5
 import pytest
 from django.utils import timezone
 
-from simulate.models import AgentDefinition, AgentScan, HarnessAgentVersionRuntime
+from simulate.models import (
+    AgentDefinition,
+    AgentScan,
+    AgentVersion,
+    HarnessAgentVersionRuntime,
+)
 from simulate.models.agent_setup import AgentVersionSetup
 from simulate.services import agent_reading_sandbox
 from simulate.services.agent_reading_sandbox import (
@@ -27,6 +32,7 @@ from simulate.services.agent_reading_sandbox import (
 )
 from simulate.services.agent_setup import store_agent
 from simulate.temporal.constants import READING_ACTIVITY_TIMEOUT_SECONDS
+from simulate.tests.e2b_commands import E2BBackedSandbox
 from simulate.tests.test_agent_setup_service import source_agent
 from simulate.tests.test_code_archives import storage as storage  # noqa: F401
 from simulate.tests.test_harness_connected_versions import _connect, _runtime
@@ -471,6 +477,43 @@ class TestReadingSandbox:
         assert env["HARNESS_OBSERVABILITY"] == "off"
         assert {name: env[name] for name in gateway} == gateway
 
+    def test_a_reading_on_e2b_runs_with_handler_isolation(self, simulator, monkeypatch):
+        # The reading passes on this weaker setting, so it reaches the adapter.
+        monkeypatch.setattr(
+            agent_reading_sandbox,
+            "_READING_MATERIAL",
+            agent_reading_sandbox._READING_MATERIAL | {"ALK_HANDLER_ISOLATION"},
+        )
+        monkeypatch.setattr(
+            agent_reading_sandbox,
+            "_platform_simulator_material",
+            lambda: {**MATERIAL, "ALK_HANDLER_ISOLATION": "process"},
+        )
+        provider = _Provider()
+        provider.name = "e2b"
+        provider.max_egress_domains = None
+        provider.sandbox = E2BBackedSandbox(_ReadingSandbox())
+        monkeypatch.setattr(agent_reading_sandbox, "_provider", lambda: provider)
+
+        run = agent_reading_sandbox.run_reading(
+            b"source",
+            {"job_id": "job-1"},
+            args=agent_reading_sandbox.READ_ARGS,
+            labels={},
+            collect=lambda run: run,
+        )
+
+        assert run.exit_code == 0
+        [handed] = provider.sandbox.handed(agent_reading_sandbox.ENTRYPOINT)
+        assert handed["ALK_HANDLER_ISOLATION"] == "process"
+        [reading] = provider.sandbox.envs(agent_reading_sandbox.ENTRYPOINT)
+        assert reading["ALK_HARNESS"] == "vertex-gemini"
+        assert "ALK_READING_MAX_DURATION_SECONDS" in reading
+        assert reading["ALK_HANDLER_ISOLATION"] == "namespace"
+        sent = provider.sandbox.all_envs()
+        assert len(sent) == 2  # the preparation, then the reading
+        assert all(env["ALK_HANDLER_ISOLATION"] == "namespace" for env in sent)
+
 
 class TestReadingSpend:
     @pytest.mark.parametrize(
@@ -830,13 +873,19 @@ class TestDocumentOnlyReading:
         assert (outcome.status, outcome.code) == ("skipped", "already_stored")
 
     @pytest.mark.usefixtures("storage", "no_evals")
-    def test_the_document_is_stored_and_the_version_and_agent_left_alone(
+    def test_the_document_is_stored_and_an_environments_agent_left_alone(
         self, agent, monkeypatch
     ):
         version = _connect(agent)
         HarnessAgentVersionRuntime.no_workspace_objects.filter(
             agent_version=version
-        ).update(preflight_status=Status.PASSED)
+        ).update(
+            preflight_status=Status.PASSED,
+            agent_payload={
+                **_runtime(version).agent_payload,
+                "definition_owner": "environment",
+            },
+        )
         _reading(
             monkeypatch,
             (
@@ -858,6 +907,60 @@ class TestDocumentOnlyReading:
         agent.refresh_from_db()
         assert agent.agent_type == AgentDefinition.AgentTypeChoices.TEXT
         assert _runtime(version).preflight_status == Status.PASSED
+
+    @pytest.mark.usefixtures("storage", "no_evals")
+    def test_a_connected_agent_with_no_document_or_calls_takes_the_readings_type(
+        self, agent, monkeypatch
+    ):
+        version = _connect(agent)
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version=version
+        ).update(preflight_status=Status.PASSED)
+        assert _runtime(version).agent_payload["definition_owner"] == "connected"
+        _reading(
+            monkeypatch,
+            (
+                None,
+                _read(source_agent(type="voice")),
+                {"agent": {"name": "support"}},
+                None,
+            ),
+        )
+
+        outcome = read_version(version.id, document_only=True)
+
+        assert outcome.status == "stored"
+        agent.refresh_from_db()
+        assert agent.agent_type == AgentDefinition.AgentTypeChoices.VOICE
+        snapshot = AgentVersion._base_manager.get(id=version.id).configuration_snapshot
+        assert snapshot["agent_type"] == AgentDefinition.AgentTypeChoices.VOICE
+        assert _runtime(version).preflight_status == Status.PASSED
+
+    @pytest.mark.usefixtures("storage", "no_evals")
+    def test_a_connected_agent_with_a_chat_document_keeps_its_type(
+        self, agent, monkeypatch
+    ):
+        read = _connect(agent)
+        store_agent(agent_version_id=read.id, agent=source_agent(), sdk_version="0.2.3")
+        version = _connect(agent, parent=read, commit="b")
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version=version
+        ).update(preflight_status=Status.PASSED)
+        _reading(
+            monkeypatch,
+            (
+                None,
+                _read(source_agent(type="voice")),
+                {"agent": {"name": "support"}},
+                None,
+            ),
+        )
+
+        outcome = read_version(version.id, document_only=True)
+
+        assert outcome.status == "stored"
+        agent.refresh_from_db()
+        assert agent.agent_type == AgentDefinition.AgentTypeChoices.TEXT
 
     def test_a_credentials_change_on_the_same_code_takes_its_parents_document(
         self, agent, monkeypatch

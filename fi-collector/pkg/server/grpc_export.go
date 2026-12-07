@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sync/semaphore"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/encoding"
 	"google.golang.org/grpc/experimental"
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/mem"
@@ -72,6 +73,7 @@ func (s *Server) grpcServerOptions() []grpc.ServerOption {
 		grpc.MaxRecvMsgSize(int(s.limits.maxRecv)),
 		grpc.StatsHandler(&grpcErrLogger{log: s.log}),
 		grpc.StatsHandler(grpcConnTracker{s: s}),
+		grpc.StatsHandler(grpcEncodingRefusals{s: s}),
 		// Raw bytes for the export, which the handler scans and prices
 		// before decoding; the nesting limit for any trace request decoded
 		// by the codec itself.
@@ -286,8 +288,8 @@ func (s *Server) recvGRPCMessage(ctx context.Context, stream grpc.ServerStream) 
 	switch {
 	case hdr[0] != 0:
 		// No gRPC decompressor is registered: a call with a grpc-encoding
-		// is refused before its handler runs, so a compressed message here
-		// is malformed.
+		// is refused before its handler runs (counted and logged by
+		// grpcEncodingRefusals), so a compressed message here is malformed.
 		return nil, nil, s.rejectGRPC(&rejection{reason: "malformed", msg: "compressed message without a grpc-encoding"})
 	case n > s.limits.maxRecv:
 		return nil, nil, s.rejectGRPC(s.rejectRecvTooLarge())
@@ -409,6 +411,54 @@ func (h grpcConnTracker) HandleConn(ctx context.Context, cs stats.ConnStats) {
 
 func (grpcConnTracker) TagRPC(ctx context.Context, _ *stats.RPCTagInfo) context.Context { return ctx }
 func (grpcConnTracker) HandleRPC(context.Context, stats.RPCStats)                       {}
+
+// grpcEncodingRefusals counts and logs Export calls refused for their
+// grpc-encoding. No gRPC decompressor is registered (see the comment by
+// grpc.NewServer), so grpc-go answers a compressed call UNIMPLEMENTED before
+// its handler runs, out of sight of the tap handle and the handler. This
+// stats handler notes the encoding from the call's headers and, when the call
+// ends UNIMPLEMENTED, counts it (grpc/grpc_encoding/Unimplemented) and logs it.
+type grpcEncodingRefusals struct{ s *Server }
+
+type grpcEncodingKey struct{}
+
+// grpcCallEncoding is an Export call's grpc-encoding, "" when it has none.
+type grpcCallEncoding struct{ name string }
+
+func (grpcEncodingRefusals) TagRPC(ctx context.Context, _ *stats.RPCTagInfo) context.Context {
+	return context.WithValue(ctx, grpcEncodingKey{}, &grpcCallEncoding{})
+}
+
+func (h grpcEncodingRefusals) HandleRPC(ctx context.Context, rs stats.RPCStats) {
+	enc, ok := ctx.Value(grpcEncodingKey{}).(*grpcCallEncoding)
+	if !ok {
+		return
+	}
+	switch rs := rs.(type) {
+	case *stats.InHeader:
+		if rs.FullMethod == exportMethod && rs.Compression != "" && rs.Compression != encoding.Identity {
+			enc.name = rs.Compression
+		}
+	case *stats.End:
+		if enc.name == "" || status.Code(rs.Error) != codes.Unimplemented {
+			return
+		}
+		// The reason is fixed: the client's encoding name goes only into
+		// the message, quoted and capped.
+		r := &rejection{reason: "grpc_encoding",
+			msg: fmt.Sprintf("grpc-encoding %.64q is not supported: OTLP/gRPC accepts uncompressed messages only; disable gRPC compression or use OTLP/HTTP gzip", enc.name)}
+		code := codes.Unimplemented.String()
+		if ok, held := h.s.countRejection("grpc", code, r); ok {
+			h.s.logRejection("grpc", code, r, held)
+		}
+	}
+}
+
+func (grpcEncodingRefusals) TagConn(ctx context.Context, _ *stats.ConnTagInfo) context.Context {
+	return ctx
+}
+
+func (grpcEncodingRefusals) HandleConn(context.Context, stats.ConnStats) {}
 
 // tapRefused counts a call the tap handle refused against its connection,
 // and closes the connection at grpcMaxTapRefusals.

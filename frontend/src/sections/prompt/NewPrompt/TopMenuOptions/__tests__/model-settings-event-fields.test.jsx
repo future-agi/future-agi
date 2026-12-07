@@ -5,19 +5,15 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 const MARK = "SYNTHETIC_TOOL_SETTING_3e88";
 
 const mocks = vi.hoisted(() => {
-  vi.stubEnv("VITE_MIXPANEL_TOKEN", "synthetic-project-token");
   return {
-    mixpanel: {
-      init: vi.fn(),
-      track: vi.fn(),
-      get_config: vi.fn(),
-      set_config: vi.fn(),
-      stop_session_recording: vi.fn(),
-    },
+    posthog: { capture: vi.fn() },
   };
 });
 
-vi.mock("mixpanel-browser", () => ({ default: mocks.mixpanel }));
+vi.mock("src/utils/PostHog/posthog", async (importOriginal) => ({
+  ...(await importOriginal()),
+  trackPostHogEvent: mocks.posthog.capture,
+}));
 vi.mock("src/sections/develop-detail/Common/ModelOptions", () => ({
   default: () => null,
 }));
@@ -38,7 +34,7 @@ import { Events } from "src/utils/Mixpanel";
 
 describe("model settings saved analytics event", () => {
   beforeEach(() => {
-    mocks.mixpanel.track.mockClear();
+    mocks.posthog.capture.mockClear();
   });
 
   it("sends the model options and tool ids, not the tool definitions", async () => {
@@ -81,7 +77,7 @@ describe("model settings saved analytics event", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(handleModelSettingData).toHaveBeenCalled());
-    const [, properties] = mocks.mixpanel.track.mock.calls.find(
+    const [, properties] = mocks.posthog.capture.mock.calls.find(
       ([name]) => name === Events.modelSettingsApplied,
     );
     expect(properties).toEqual({
@@ -98,7 +94,7 @@ describe("model settings saved analytics event", () => {
         },
       },
     });
-    expect(JSON.stringify(mocks.mixpanel.track.mock.calls)).not.toContain(MARK);
+    expect(JSON.stringify(mocks.posthog.capture.mock.calls)).not.toContain(MARK);
     expect(
       handleModelSettingData.mock.calls[0][0].config.tools[0].tool.tool.config,
     ).toEqual({ endpoint: `https://api.example.test/${MARK}` });

@@ -61,14 +61,14 @@ const fixOf = (id) => ({
   environment_id: "env-1",
 });
 
-function renderPage(fixId, { runTestId } = {}) {
+function renderPage(fixId, { runTestId, entry } = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   const utils = render(
     <QueryClientProvider client={client}>
       <SnackbarProvider>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={entry ? [entry] : undefined}>
           <FixRunPage fixId={fixId} runTestId={runTestId} />
         </MemoryRouter>
       </SnackbarProvider>
@@ -257,6 +257,50 @@ describe("FixRunPage", () => {
       "/dashboard/simulate/environments/env-2?tab=improvements",
     );
   });
+
+  it("goes back to the Epochs page it was opened from, filters and all", () => {
+    pin({ from_issue: true, issue: ISSUE });
+    renderPage("fix-search", {
+      entry: {
+        pathname: "/dashboard/simulate/improvements/fix-search",
+        state: {
+          backTo:
+            "/dashboard/simulate/improvements?environment=env-2&status=ready&page=2",
+        },
+      },
+    });
+    const backed =
+      "/dashboard/simulate/improvements?environment=env-2&status=ready&page=2";
+    expect(screen.getByTestId("epoch-epochs-crumb")).toHaveTextContent(
+      "Epochs",
+    );
+    expect(screen.getByTestId("epoch-epochs-crumb")).toHaveAttribute(
+      "href",
+      backed,
+    );
+    // The arrow goes where the person came from, not to the issue.
+    expect(
+      screen.getByRole("link", { name: "Back to epochs" }),
+    ).toHaveAttribute("href", backed);
+  });
+
+  // Not a path on this site: a number, and another host.
+  it.each([7, "//elsewhere.example/x"])(
+    "goes back to the environment's tab when it was opened without a page to return to (%s)",
+    (backTo) => {
+      pin({});
+      renderPage("fix-search", {
+        entry: {
+          pathname: "/dashboard/simulate/improvements/fix-search",
+          state: { backTo },
+        },
+      });
+      expect(screen.getByTestId("epoch-epochs-crumb")).toHaveAttribute(
+        "href",
+        "/dashboard/simulate/environments/env-1?tab=improvements",
+      );
+    },
+  );
 
   it("links an issue's epoch to its issue by title", () => {
     pin({ from_issue: true, issue: ISSUE });

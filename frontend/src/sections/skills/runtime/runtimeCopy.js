@@ -110,15 +110,31 @@ export const leadSentence = ({ subject, agents, projects, compare }) => {
 };
 
 // Failed loads and contents (§7.3 items 1 and 2, UX-04).
-const ERROR_TYPE = { integrity: "integrity", authorization: "authorization", lease: "lease", not_found: "not found", other: "other" };
-export const errorTypeName = (type) => ERROR_TYPE[type] || "other";
+const ERROR_TYPE = {
+  integrity: "integrity",
+  authorization: "authorization",
+  lease: "lease",
+  not_found: "not found",
+  local_modification: "changed on disk",
+  other: "other",
+};
+// Display maps are keyed by values a producer reports, so read own keys only:
+// a reported "constructor" or "toString" must not pick up an Object member.
+export const ownName = (map, key, fallback = key) =>
+  typeof key === "string" && Object.hasOwn(map, key) ? map[key] : fallback;
+export const errorTypeName = (type) => ownName(ERROR_TYPE, type, ERROR_TYPE.other);
 export const ERROR_TYPE_DETAIL = Object.freeze({
   integrity: "integrity check",
   authorization: "not authorized",
   lease: "lease expired",
   not_found: "not found",
+  local_modification: "changed on disk",
   other: "other error",
 });
+// SKILL-LOAD-EMITTER §1.4: display names for the host `fi.skill.load.via`
+// values. Any other via value is shown as reported.
+export const VIA_NAMES = Object.freeze({ "host.claude-code": "Claude Code", "host.codex": "Codex" });
+export const viaName = (via) => ownName(VIA_NAMES, via, via);
 export const failedLoadsSentence = ({ total, name, windowValue, byErrorType = {} }) => {
   const parts = Object.entries(byErrorType)
     .filter(([, count]) => count > 0)
@@ -131,7 +147,7 @@ export const mismatchSentence = (loads) =>
   `${plural(loads, "load")} had contents that don't match the published version. They're left out of the numbers below.`;
 export const OPEN_THOSE_TRACES = "Open those traces";
 export const failedLoadChip = (name, errorType) =>
-  `${name} · load failed${errorType ? ` · ${ERROR_TYPE_DETAIL[errorType] || ERROR_TYPE_DETAIL.other}` : ""}`;
+  `${name} · load failed${errorType ? ` · ${ownName(ERROR_TYPE_DETAIL, errorType, ERROR_TYPE_DETAIL.other)}` : ""}`;
 
 // Loaded by table (§7.3).
 export const versionsWithNoLoads = (count) => `${plural(count, "version")} with no loads recorded`;
@@ -209,7 +225,56 @@ export const collecting = ({ hoursElapsed, hoursTotal, traces }) =>
   `Collecting: ${Math.floor(hoursElapsed)} of ${Math.round(hoursTotal)} hours, ${plural(traces ?? 0, "trace")} so far`;
 export const soFar = ({ hoursElapsed, hoursTotal }) => `so far · ${Math.floor(hoursElapsed)} of ${Math.round(hoursTotal)} h`;
 export const SAME_AGENTS = "Same agents before and after";
-export const sameAgentsLead = (agents) => `${plural(agents, "agent")} active in both periods. After includes every version those agents loaded.`;
+// Same-agent rows count only loads of the moved-to version.
+const movedTo = (toVersion) => (toVersion == null ? "the new version" : `v${toVersion}`);
+export const sameAgentsLead = ({ agents, toVersion }) =>
+  `${plural(agents, "agent")} that loaded ${movedTo(toVersion)} after the move and were active before. After counts only ${movedTo(toVersion)} loads.`;
+// A completed move with too few loads of the moved-to version.
+export const notEnoughDataText = (toVersion) =>
+  `${movedTo(toVersion)} was loaded too few times after the move to judge it`.replace(/^the/, "The");
+// The verdict needs one agent with MIN_TRACES on each side (runtime_usage.MIN_TRACES).
+export const MIN_TRACES = 30;
+const pooledTraces = (move, side) => {
+  const item = (move?.allAgents?.metrics || []).find((row) => Number.isFinite(row?.[`${side}Traces`]));
+  return item ? item[`${side}Traces`] : null;
+};
+/**
+ * Why a completed move could not be judged, read from fields the comparison
+ * already returns. A side whose pooled all-agent trace count is below the
+ * minimum is below it for every agent, so only then is that side named.
+ */
+export const notEnoughDataReason = (move) => {
+  if (move?.eventId && move.toVersion == null) return "no_moved_to_version";
+  if (move?.eventId && move.fromVersion == null) return "no_earlier_version";
+  const before = pooledTraces(move, "before");
+  const after = pooledTraces(move, "after");
+  if (before === null || after === null) return "unknown";
+  if (before < MIN_TRACES && after < MIN_TRACES) return "too_few_both";
+  if (after < MIN_TRACES) return "too_few_moved_to";
+  if (before < MIN_TRACES) return "too_few_before";
+  // Both pooled sides are full: the loads are split across agents, or traces
+  // lack root spans. Name no side.
+  return "no_eligible_agent";
+};
+const movedFrom = (fromVersion) => (fromVersion == null ? "the earlier version" : `v${fromVersion}`);
+const capitalize = (text) => text.replace(/^the/, "The");
+export const NOT_ENOUGH_DATA_TEXT = Object.freeze({
+  no_moved_to_version: () => "This move has no new version to judge",
+  no_earlier_version: ({ toVersion }) => `There was no version before ${movedTo(toVersion)} to compare with`,
+  too_few_both: () => "Too few loads before and after the move to judge it",
+  too_few_moved_to: ({ toVersion }) => notEnoughDataText(toVersion),
+  too_few_before: ({ fromVersion }) => capitalize(`${movedFrom(fromVersion)} was loaded too few times before the move to compare`),
+  no_eligible_agent: () => VERDICT_TEXT.not_enough_data,
+  unknown: () => VERDICT_TEXT.not_enough_data,
+});
+/** `move` is the comparison response; only not_enough_data reads it. */
+export const verdictText = (verdict, move) =>
+  verdict === "not_enough_data"
+    ? NOT_ENOUGH_DATA_TEXT[notEnoughDataReason(move)]({ fromVersion: move?.fromVersion, toVersion: move?.toVersion })
+    : VERDICT_TEXT[verdict] || null;
+export const SAME_AGENTS_NO_MOVED_TO_VERSION = "This move has no new version, so there is no same-agent comparison.";
+export const sameAgentsEmpty = (toVersion) =>
+  `No agent active before the move has loaded ${movedTo(toVersion)} yet. There is no same-agent comparison yet.`;
 export const controlLine = ({ version, agents }) => `v${version} in the same period, ${plural(agents, "agent")}`;
 export const ALL_AGENTS = "All agents";
 export const BY_AGENT = "By agent";
@@ -272,14 +337,15 @@ export const HOW_IT_WENT = "How it went";
 export const DIAGNOSIS = Object.freeze({
   noTracingProject: "Loads are recorded in traces. This workspace has no tracing project yet.",
   neverFetched: (kind) => `Nobody has fetched this ${kind} yet.`,
-  olderSdk: ({ count, kind, days, minVersion }) =>
-    `${plural(count, "consumer")} fetched this ${kind} in the last ${days} days. None can record loads: they use an SDK older than ${minVersion || "the first version that records loads"}.`,
-  tracingUnavailable: ({ count, kind, days, off, noOtel }) => {
+  notFetchedInWindow: ({ kind, windowValue }) => `Nobody fetched this ${kind} in ${windowPhrase(windowValue)}.`,
+  olderSdk: ({ count, kind, windowValue, minVersion }) =>
+    `${plural(count, "consumer")} fetched this ${kind} in ${windowPhrase(windowValue)}. None can record loads: they use an SDK older than ${minVersion || "the first version that records loads"}.`,
+  tracingUnavailable: ({ count, kind, windowValue, off, noOtel }) => {
     const parts = [
       off ? `${formatCount(off)} ${off === 1 ? "has" : "have"} tracing switched off` : null,
       noOtel ? `${formatCount(noOtel)} ${noOtel === 1 ? "has" : "have"} no OpenTelemetry set up` : null,
     ].filter(Boolean);
-    return `${plural(count, "consumer")} fetched this ${kind} in the last ${days} days. ${parts.join(", ")}.`.replace(/^./, (c) => c.toUpperCase());
+    return `${plural(count, "consumer")} fetched this ${kind} in ${windowPhrase(windowValue)}. ${parts.join(", ")}.`.replace(/^./, (c) => c.toUpperCase());
   },
   nonSdk: ({ fetches, channels }) =>
     `Fetched ${fetches ? `${plural(fetches, "time")} ` : ""}through ${channels}. Loads are recorded only from the Python or TypeScript SDK.`,
@@ -315,7 +381,7 @@ export const TRACING_FIX = Object.freeze({
 });
 export const CHANNEL_NAMES = Object.freeze({ api: "API", mcp: "MCP", download: "download", sdk: "SDK" });
 export const consumerLine = ({ label, channel, sdkVersion, tracingMode }) =>
-  [label || "Unnamed consumer", CHANNEL_NAMES[channel] || channel, sdkVersion ? `SDK ${sdkVersion}` : null, tracingMode ? `tracing ${tracingMode.replace("_", " ")}` : null]
+  [label || "Unnamed consumer", ownName(CHANNEL_NAMES, channel, channel), sdkVersion ? `SDK ${sdkVersion}` : null, tracingMode ? `tracing ${tracingMode.replace("_", " ")}` : null]
     .filter(Boolean)
     .join(" · ");
 export const TRACE_SKILLS_DOCS = "https://docs.futureagi.com/docs/skills/trace-skills";

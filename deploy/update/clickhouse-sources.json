@@ -365,12 +365,27 @@
     {
       "pattern": "fi-collector/test/standalone/seed.sql",
       "reason": "Only the standalone development Compose service mounts this seed, as a PostgreSQL init script for the collector's authentication and project lookup. It does not run against ClickHouse or in the root deployment.",
-      "sha256": "38c11c74bcde3785807a41421732216cb7f7e794651cb3ccb74b89e2668fa8fb"
+      "sha256": "d9af60c4b9e489bf289c5aaf6ef88362c0144163b0f34f8135e711f2167cccf0"
+    },
+    {
+      "pattern": "fi-collector/pkg/auth/billingmode_pg_test.go",
+      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): it creates a disposable per-test database on the loopback PostgreSQL named by OBS_TEST_PG_DSN. This CREATE VIEW is executed by pgx there and uses pg_sleep to delay the cold billing-mode lookup; it is never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
+      "sha256": "9c2fbfde35ad9b35ff4db59c2cdd62e94726d2a1e6f8665e09dfe53c7eddfda1"
     },
     {
       "pattern": "fi-collector/pkg/auth/pgresolver_test.go",
-      "reason": "Inspected testing.T disposable PostgreSQL resolver fixtures, not a shipping entrypoint.",
-      "sha256": "674edfe923e198209e909f1579bde79d0af4028dc98c9d38a594b1f4d6e69afd"
+      "reason": "Inspected testing.T disposable PostgreSQL resolver fixtures, not a shipping entrypoint. The routing schema also creates the nullable agent-definition source links and a minimal observability-provider table in that disposable database.",
+      "sha256": "380296074028267689938d1834932767fd27a7957da94b2c0d978e1211a77b9b"
+    },
+    {
+      "pattern": "fi-collector/pkg/auth/pii_settings_pg_test.go",
+      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): each subtest gets a disposable database on the loopback PostgreSQL named by OBS_TEST_PG_DSN. The ALTER TABLE ... DROP COLUMN and DROP TABLE statements run there through pgx to prove the PII setting read falls back when a link column or table is missing; they are never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
+      "sha256": "cf223922d2adee0986181592b24d9bc20c9330ad407775297949e729b1d265a7"
+    },
+    {
+      "pattern": "fi-collector/pkg/auth/project_version_pg_test.go",
+      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): the test creates the project-version table in a disposable per-test database on the loopback PostgreSQL named by OBS_TEST_PG_DSN; the statements run through pgx there and are never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
+      "sha256": "3cd6f0ab1536820d52cded504cbd9b5c338dfaf54f3783da45a0a604b1dfe474"
     },
     {
       "pattern": "fi-collector/pkg/server/observed_direct_integration_test.go",
@@ -381,6 +396,16 @@
       "pattern": "fi-collector/pkg/server/observed_integration_test.go",
       "reason": "Inspected testing.T disposable local stack fixtures, not a shipping entrypoint.",
       "sha256": "8c3c09c59b71eab7e175f0afec5dcaa9e2ad329ce5c1ef5d96077df672d74c7e"
+    },
+    {
+      "pattern": "fi-collector/pkg/server/project_version_clickhouse_integration_test.go",
+      "reason": "Inspected testing.T disposable ClickHouse fixture, not a shipping entrypoint: observedDatabases creates a per-test database and drops it in t.Cleanup; the test runs the first statement of the shipped 015 traces schema (CREATE TABLE IF NOT EXISTS traces) inside that database only, then reads the spans and traces rows back.",
+      "sha256": "ed0c995fb15e07c9422e04950c9b96a716cbd370cba0304c9a71731912f3a696"
+    },
+    {
+      "pattern": "fi-collector/pkg/server/trajectory_integration_test.go",
+      "reason": "Inspected testing.T disposable ClickHouse trajectory fixtures, not a shipping entrypoint: per-test databases with the rendered 002/040 schema, a per-test span_rows table and materialized view inside such a database, and CREATE USER/DROP USER for a per-run insert-only test user, all in the isolated integration fixture and dropped when the test ends.",
+      "sha256": "c2e41549ffc7f60765378f101716bd181be2afc9e2d926ec0436982c67f1f7ac"
     },
     {
       "pattern": "futureagi/conftest.py",
@@ -434,8 +459,8 @@
     },
     {
       "pattern": "futureagi/tfc/utils/error_codes.py",
-      "reason": "Inspected old and new blobs: CREATE USER occurs only in the user-evaluation-template error text returned by get_error_message to the API response; the added FILTER_VALUES_UNAVAILABLE and Jev error mappings, Viewer read-only message and API key expiry messages and the removed duplicate MEMBER_NOT_IN_ORG entry do not execute SQL. No removed ClickHouse operation.",
-      "sha256": "97868116b0d0c3faad9c8d9209f2bf51133f9f10a084ebfd1c24572c28e471db"
+      "reason": "Inspected old and new blobs: CREATE USER occurs only in the user-evaluation-template error text returned by get_error_message to the API response; the added FILTER_VALUES_UNAVAILABLE and Jev error mappings, Viewer read-only message and API key expiry messages and the removed duplicate MEMBER_NOT_IN_ORG entry and the added CANNOT_INVITE_ADDRESS message do not execute SQL. No removed ClickHouse operation.",
+      "sha256": "89bbfd727eb75d7c7f901a77e1657426b476d867246efbb8f7cda377b2dd0c6a"
     },
     {
       "pattern": "fi-collector/pkg/ingestbench/bench_test.go",
@@ -444,8 +469,8 @@
     },
     {
       "pattern": "fi-collector/pkg/ingestbench/integration_test.go",
-      "reason": "Inspected added blob: CREATE TABLE occurs only as JSON response data from mockStorage's system.tables handler; clickHouseInfo hashes create_table_query, never executes it. Shared test helpers can forward INSERT requests to a supplied test backend, but never use this response as SQL. No prior blob or removed operation.",
-      "sha256": "3cbb292f8fdadcd6fa35039c97953ebe204a40d1035a642c95405f1438058ae9"
+      "reason": "Inspected blob (re-pinned after the fixture binds 127.0.0.1:0 and reads the server's bound addresses): CREATE TABLE occurs only as JSON response data from mockStorage's system.tables handler; clickHouseInfo hashes create_table_query, never executes it. Shared test helpers can forward INSERT requests to a supplied test backend, but never use this response as SQL. No prior blob or removed operation.",
+      "sha256": "ebaaed359ec1b6cfddf6a95f8ae6d243c041549ae56bccfac11247e408d3b90d"
     },
     {
       "pattern": "futureagi/tracer/services/instant_eval_answers.py",
@@ -454,8 +479,8 @@
     },
     {
       "pattern": "e2e/lib/harness_environment_seed.py",
-      "reason": "Inspected E2E seed: the literal is the SQLite schema file packed into a fixture world archive, never run against a platform database.",
-      "sha256": "1f40a478cc25f793892be3d34ce27a6b1d8497fa7010cc02f7ba4e022ca77168"
+      "reason": "Inspected E2E seed (re-pinned after pending_check, chat_calls, and opt-in scenarios/batches/runs seed fixtures, which write only Django ORM rows and add no ClickHouse statement): the literal is the SQLite schema file packed into a fixture world archive, never run against a platform database.",
+      "sha256": "cbd81841c00b34c74347524d3a0c4c4b7ea909beccdd0be8e071fa9bf9621d91"
     },
     {
       "pattern": "e2e/fixtures/skills-r3/support-application/src/ctxhub_support/business.py",
@@ -470,12 +495,12 @@
     {
       "pattern": ".github/scripts/devflow_approval.py",
       "reason": "Inspected PR approval risk scan: the DROP/RENAME/ALTER keywords are detection regexes (and, in the test, fixture strings) for spotting destructive migrations in a diff; the file never executes SQL and has no ClickHouse connection.",
-      "sha256": "c49ea7e5554640900c25cf1cf01a6579e92d5303b00c7c3e0cfae80680f1898a"
+      "sha256": "7c062025322fe843f3ed23807ce3461f6ec51bde55c58dde4fc217d012b9b8f2"
     },
     {
       "pattern": ".github/scripts/test_devflow_approval.py",
       "reason": "Inspected PR approval risk scan: the DROP/RENAME/ALTER keywords are detection regexes (and, in the test, fixture strings) for spotting destructive migrations in a diff; the file never executes SQL and has no ClickHouse connection.",
-      "sha256": "29255a8cd225a44ffabcddc9dfdce87d2ba801cf1a2edc800830cb6f45734909"
+      "sha256": "d21182d5dea85ef3fa89780b3e81b24a02f173c3908dc5479849bdd086c6c9eb"
     }
   ]
 }

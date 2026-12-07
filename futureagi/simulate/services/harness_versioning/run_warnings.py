@@ -10,9 +10,12 @@ from __future__ import annotations
 
 from typing import Any
 
+import structlog
+
 from simulate.models import (
     HarnessAgentVersionRuntime,
     HarnessAssembledBundle,
+    HarnessLockedVersion,
     HarnessSuiteValidation,
     HostedHarnessJob,
 )
@@ -21,22 +24,33 @@ from simulate.services.harness_scenario_lifecycle import (
     scenario_lifecycle,
 )
 from simulate.services.harness_versioning.assembly import bundle_key, certify_enabled
+from simulate.services.harness_versioning.locked_versions import select_split
 from simulate.services.harness_versioning.read import (
     _agent_label,
     _label,
     _message_label,
+    locked_version_ref,
     version_refs,
 )
 from simulate.services.harness_versioning.review_items import saved_changes
 from simulate.services.harness_versioning.versions import versioning_enabled
 from simulate.services.hosted_harness import (
+    HostedHarnessError,
     ResolvedPins,
     VersionPicks,
     job_pins,
     resolve_run_pins,
 )
 
-_NO_VERSIONS = {"agent": None, "environment": None, "suite": None}
+logger = structlog.get_logger(__name__)
+
+_NO_VERSIONS = {
+    "agent": None,
+    "environment": None,
+    "suite": None,
+    "split": None,
+    "locked_version": None,
+}
 
 
 def _warning(
@@ -316,12 +330,86 @@ def run_warnings(
     return warnings
 
 
-def _versions(pins: ResolvedPins | None) -> dict[str, Any]:
+def _versions(
+    pins: ResolvedPins | None,
+    split: str | None = None,
+    locked_version: HarnessLockedVersion | None = None,
+) -> dict[str, Any]:
+    """The run's versions, with the split it runs and the locked version it records.
+    A run without pins (one of an environment started from a prebuilt one) still
+    records its split and lock."""
+    recorded = {
+        "split": split,
+        "locked_version": (
+            locked_version_ref(
+                locked_version.id, locked_version.label, locked_version.unlocked_at
+            )
+            if locked_version is not None
+            else None
+        ),
+    }
     if pins is None:
-        return dict(_NO_VERSIONS)
-    return version_refs(
-        pins.agent_version, pins.environment_version, pins.suite_version
+        return {**_NO_VERSIONS, **recorded}
+    return {
+        **version_refs(
+            pins.agent_version, pins.environment_version, pins.suite_version
+        ),
+        **recorded,
+    }
+
+
+def _readiness_blocked(
+    environment: HostedHarnessJob,
+    pins: ResolvedPins | None,
+    *,
+    scenario_keys: list[str] | None,
+    hidden: tuple[str, ...],
+) -> int:
+    """How many selected scenarios readiness blocks when every selected case would be
+    refused with 409 all_cases_blocked (0 otherwise)."""
+    if pins is None:
+        return 0
+    from simulate.services.harness_readiness import Pairing, select_for_run
+    from simulate.services.harness_tool_reach import (
+        _version_documents,
+        _version_scenarios,
+        scenario_key,
     )
+
+    keys = scenario_keys
+    if keys is None:
+        keys = [
+            scenario_key(one)
+            for one in _version_scenarios(
+                environment, _version_documents(environment, pins)
+            )
+        ]
+    selected = [key for key in keys if key not in hidden]
+    if not selected:
+        return 0
+    pairing = Pairing(
+        environment=environment,
+        agent_version=pins.agent_version,
+        environment_version=pins.environment_version,
+        suite_version=pins.suite_version,
+        runtime=pins.runtime,
+    )
+    try:
+        plan = select_for_run(pairing, keys=selected, trials=1)
+    except HostedHarnessError:
+        logger.warning(
+            "run_plan_readiness_preview_failed",
+            environment_id=str(environment.id),
+            exc_info=True,
+        )
+        return 0
+    if (
+        plan.held
+        and all(key in plan.held for key in selected)
+        and plan.view.get("next") is None
+    ):
+        return len(selected)
+    return 0
 
 
 def preview_run(
@@ -330,20 +418,77 @@ def preview_run(
     *,
     scenario_keys: list[str] | None = None,
     hidden: tuple[str, ...] = (),
+    split: str | None = None,
+    trials: int = 1,
 ) -> dict[str, Any]:
     """The versions a run of ``picks`` would use, its warnings, whether its bundle
-    is cached (``None`` when the run is not assembled) and ``run_verdict`` for
-    ``scenario_keys``; without versioning only the verdict is filled."""
-    from simulate.services.harness_tool_reach import run_verdict
+    is cached (``None`` when the run is not assembled), ``run_verdict`` for
+    ``scenario_keys``, and the history-based credit estimate; without versioning only
+    the verdict and estimate are filled. A ``split`` the run could not take is refused
+    as the run would refuse it; one it could take names the scenarios it would run."""
+    from simulate.selectors.run_cost import _unavailable_estimate, estimate_run
+    from simulate.services.harness_tool_reach import (
+        _version_documents,
+        _version_scenarios,
+        run_verdict,
+    )
+    from simulate.services.harness_versioning.diffs import scenario_key
+    from simulate.services.hosted_harness import _resolve_scenario_modality
 
     pins = resolve_run_pins(environment, picks=picks)
+    locked_version = None
+    if split is not None:
+        selection = select_split(environment, pins, split, scenario_keys)
+        locked_version = selection.locked_version
+        scenario_keys = selection.scenario_keys
+    verdict: dict[str, Any] = dict(
+        run_verdict(environment, pins, scenario_keys=scenario_keys, hidden=hidden)
+    )
+    if verdict["runnable"]:
+        blocked_count = _readiness_blocked(
+            environment, pins, scenario_keys=scenario_keys, hidden=hidden
+        )
+        if blocked_count > 0:
+            verdict["runnable"] = False
+            verdict["blocked_code"] = "all_cases_blocked"
+            verdict["held_back"] = blocked_count
+    if scenario_keys is not None:
+        selected_count = len([key for key in scenario_keys if key not in hidden])
+    else:
+        doc_scenarios = _version_scenarios(
+            environment, _version_documents(environment, pins)
+        )
+        if doc_scenarios:
+            selected_count = len(
+                [
+                    key
+                    for one in doc_scenarios
+                    if (key := scenario_key(one)) and key not in hidden
+                ]
+            )
+        else:
+            selected_count = environment.scenario_registrations.exclude(
+                scenario_key__in=hidden
+            ).count()
+    voice = _resolve_scenario_modality(environment, {}) == "voice"
+    try:
+        cost = estimate_run(
+            environment, calls=max(0, selected_count) * max(1, int(trials)), voice=voice
+        )
+    except Exception:
+        logger.exception(
+            "run_preview_cost_estimate_failed", environment_id=str(environment.id)
+        )
+        cost = _unavailable_estimate("no_history", max_allowed=None)
     return {
-        "versions": _versions(pins),
+        "versions": _versions(pins, split, locked_version),
         "warnings": run_warnings(environment, pins),
         "bundle_cached": (
             pins.cached if pins is not None and _assembles(pins) else None
         ),
-        **run_verdict(environment, pins, scenario_keys=scenario_keys, hidden=hidden),
+        **verdict,
+        **({"scenario_keys": scenario_keys} if split is not None else {}),
+        "cost": cost,
     }
 
 
@@ -354,7 +499,7 @@ def created_run(environment: HostedHarnessJob, job: HostedHarnessJob) -> dict[st
     pins = job_pins(environment, job)
     assembly = ((job.payload or {}).get("metadata") or {}).get("assembly") or {}
     return {
-        "versions": _versions(pins),
+        "versions": _versions(pins, job.split, job.locked_version),
         "warnings": run_warnings(
             environment, pins, failed_before=bool(assembly.get("failed_before"))
         ),

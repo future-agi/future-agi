@@ -2,6 +2,11 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
 
+const useCapabilities = vi.fn();
+vi.mock("src/hooks/useCapabilities", async (orig) => ({
+  ...(await orig()),
+  useCapabilities: () => useCapabilities(),
+}));
 const useRunCalls = vi.fn();
 vi.mock("src/api/simulate-environments/runDetail", () => ({
   useRunCalls: (...args) => useRunCalls(...args),
@@ -50,6 +55,7 @@ let total = TASKS.length;
 beforeEach(() => {
   total = TASKS.length;
   listMatchingCalls.mockReset();
+  useCapabilities.mockReturnValue({ data: {} });
   useRunCalls.mockImplementation((_id, opts = {}) => {
     const status = opts.filters?.status?.[0];
     const tasks = TASKS.filter((t) => !status || t.status === status);
@@ -205,10 +211,7 @@ describe("RunTraceTable — selecting calls to re-run", () => {
 
   it("shows no checkbox column for a run with no call to tick, even once filtered", async () => {
     const user = userEvent.setup();
-    const untagged = [
-      task("u1", null, null),
-      task("u2", null, null, "failed"),
-    ];
+    const untagged = [task("u1", null, null), task("u2", null, null, "failed")];
     useRunCalls.mockImplementation((_id, opts = {}) => {
       const status = opts.filters?.status?.[0];
       const tasks = untagged.filter((t) => !status || t.status === status);
@@ -419,7 +422,9 @@ describe("RunTraceTable — ticking a whole group", () => {
 
     await user.click(groupBox("Refunds"));
 
-    expect(screen.getByText("3 calls selected · 1 scenario")).toBeInTheDocument();
+    expect(
+      screen.getByText("3 calls selected · 1 scenario"),
+    ).toBeInTheDocument();
     expect(groupBox("Refunds")).toBeChecked();
     expect(groupBox("Refunds")).toHaveAttribute("data-indeterminate", "false");
   });
@@ -460,7 +465,10 @@ describe("RunTraceTable — ticking a whole group", () => {
   it("gives a group of untagged calls no checkbox", () => {
     mockGroups([
       { label: "Refunds", rows: TASKS.slice(0, 3) },
-      { label: "Untagged", rows: [task("u1", null, null), task("u2", null, null)] },
+      {
+        label: "Untagged",
+        rows: [task("u1", null, null), task("u2", null, null)],
+      },
     ]);
     renderTable();
 
@@ -494,6 +502,19 @@ describe("RunTraceTable — re-running as a new simulation", () => {
       screen.getByRole("menuitem", { name: /Run as a new simulation/ }),
     );
     expect(onRerunScenarios).toHaveBeenCalledWith(["refund", "escalate"], 3);
+  });
+
+  it("leaves trials to the run plan where a new simulation opens it", async () => {
+    const user = userEvent.setup();
+    const { onRerunScenarios } = renderTable({ trialsInPlan: true });
+    await openRows(user);
+    await user.click(rowBox("refund · Trial 1"));
+    await openMenu(user);
+    expect(screen.queryByText(/Repeats/)).toBeNull();
+    await user.click(
+      screen.getByRole("menuitem", { name: /Run as a new simulation/ }),
+    );
+    expect(onRerunScenarios).toHaveBeenCalledWith(["refund"], 3);
   });
 
   it("keeps the selection after starting, so a refused start can be tried again", async () => {
@@ -630,7 +651,44 @@ describe("RunTraceTable — re-running as a new simulation", () => {
     expect(onRerunScenarios).toHaveBeenCalledWith(["refund", "escalate"], 20);
   });
 
+  it.each([
+    [200, 1, false],
+    [201, 1, false],
+    [101, 2, false],
+    [500, 2, false],
+    [1001, 1, true],
+  ])(
+    "compares %i scenarios × %i repeats to the reported execution limit",
+    async (count, trials, blocked) => {
+      useCapabilities.mockReturnValue({
+        data: { run_limits: { max_executions_per_run: 1000 } },
+      });
+      const user = userEvent.setup();
+      total = count;
+      listMatchingCalls.mockResolvedValue(
+        matching(...Array.from({ length: count }, (_, i) => `s${i}`)),
+      );
+      const { onRerunScenarios } = renderTable({ runTrials: trials });
+      await openRows(user);
+      await user.click(pageBox());
+      await user.click(
+        screen.getByRole("button", { name: /Select all .* matching calls/ }),
+      );
+      await openMenu(user);
+      await screen.findByText(`Re-run ${count.toLocaleString()} scenarios`);
+      const option = screen.getByRole("menuitem", {
+        name: /Run as a new simulation/,
+      });
+      expect(option).toHaveAttribute("aria-disabled", String(blocked));
+      await user.click(option);
+      expect(onRerunScenarios).toHaveBeenCalledTimes(blocked ? 0 : 1);
+    },
+  );
+
   it("disables the option when scenarios × trials passes 200", async () => {
+    useCapabilities.mockReturnValue({
+      data: { run_limits: { max_executions_per_run: 200 } },
+    });
     const user = userEvent.setup();
     const many = Array.from({ length: 70 }, (_, i) =>
       task(`m${i}`, `scenario-${i}`, 1),

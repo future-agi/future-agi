@@ -21,6 +21,7 @@ from django.utils import timezone
 from simulate.models import (
     AgentFixIssueJob,
     AgentFixRun,
+    EvidenceImport,
     EvidenceImportCase,
     HarnessSuiteMember,
     HostedHarnessJob,
@@ -45,6 +46,7 @@ from simulate.selectors.agent_fix_issue import (
     OPEN_ELSEWHERE,
     can_open,
     environment_blocker,
+    import_open_job,
     issue_job_phase,
     issue_scenarios,
     issue_scenarios_max,
@@ -57,9 +59,19 @@ from simulate.selectors.agent_fix_issue import (
     pick_reasons,
     runnable_cases,
 )
-from simulate.selectors.evidence_import import MAX_SOURCES
+from simulate.selectors.evidence_import import (
+    MAX_SOURCES,
+    OPEN_CASE_STATUSES,
+    import_evidence,
+)
+from simulate.services.agent_epoch_constraints import (
+    agent_for_environment,
+    enforce_agent_epoch_constraints,
+    read_epoch_constraints,
+)
 from simulate.services.agent_fix_agents import agent_kind
 from simulate.services.agent_fix_engine import dispatch_run
+from simulate.services.agent_fix_notify import notify_issue_job_ended
 from simulate.services.agent_fix_runs import (
     all_in_test_split,
     launch_fix_run,
@@ -73,6 +85,7 @@ from simulate.services.evidence_import import (
     discard_evidence_import,
     discard_open_cases,
     lock_import_environment,
+    redraft_stale_cases,
     sources_awaiting_review,
 )
 from simulate.services.harness_agent_versions import advisory_xact_lock
@@ -98,7 +111,8 @@ logger = structlog.get_logger(__name__)
 
 # The Run Epoch refusal after which the job cannot go on: its drafts were made on an
 # environment that changed since, and they cannot be drafted again in the same import.
-_ENDS_THE_JOB = frozenset({"evidence_draft_stale"})
+STALE_DRAFTS = "evidence_draft_stale"
+_ENDS_THE_JOB = frozenset({STALE_DRAFTS})
 # How long a job may take from its baseline's start to its epoch's, whatever holds it
 # up: the run itself, or a launch that keeps failing in a way a later look might outlive.
 _BASELINE_PATIENCE = timedelta(hours=12)
@@ -125,6 +139,7 @@ def create_issue_job(
     member_ids: list[str],
     user: Any,
     endpoint_base_url: str,
+    diagnosis_override: str | None = None,
 ) -> AgentFixIssueJob:
     """Start an epoch from ``issue`` on ``environment``: import ``member_ids`` (the
     plan's picks, after any swap) as evidence and ask the builder to draft them.
@@ -198,22 +213,31 @@ def create_issue_job(
                 "This issue already has an epoch in progress. Open it.",
                 job_id=str(held.id),
             )
-        # Different issues can pick the same session. Hold the imports' shared
-        # environment row from this check through creation of the new cases.
-        environment = lock_import_environment(environment.id)
-        # Asked of the cases alone, before importing: the import retires another
-        # import's waiting case whose source changed or has no fingerprint, and
-        # an Observe read that fails must not let a pick past another's review.
-        if in_review := sources_awaiting_review(
-            environment, project=issue.project, source_kind=unit, source_ids=sources
-        ):
-            raise _refused(
-                "issue_epoch_picks_in_review",
-                _IN_REVIEW,
-                member_ids=[
-                    member_of_source[one] for one in sources if one in in_review
-                ],
+        # Lock order is issue advisory -> sorted source advisories -> environment row.
+        # No path may take the environment row before its source advisory.
+        for source in sorted(sources):
+            advisory_xact_lock(
+                f"issue-epoch-source:{environment.pk}:{issue.project_id}:{unit}:{source}"
             )
+
+        def refuse_reviewed(environment):
+            if in_review := sources_awaiting_review(
+                environment, project=issue.project, source_kind=unit, source_ids=sources
+            ):
+                raise _refused(
+                    "issue_epoch_picks_in_review",
+                    _IN_REVIEW,
+                    member_ids=[
+                        member_of_source[one] for one in sources if one in in_review
+                    ],
+                )
+
+        refuse_reviewed(environment)
+        evidence = import_evidence(issue.project, unit, sources)
+        # Other imports need not take the pick reservation. Recheck on the fresh,
+        # locked environment before an import can retire another's waiting case.
+        environment = lock_import_environment(environment.id)
+        refuse_reviewed(environment)
         evidence_import, _evidence = create_evidence_import(
             environment=environment,
             project=issue.project,
@@ -221,6 +245,7 @@ def create_issue_job(
             source_ids=sources,
             user=user,
             source_issue=issue,
+            evidence=evidence,
         )
         cases = list(evidence_import.cases.select_related("duplicate_of"))
         # A pick that repeats another pick is drafted once, as that pick; one that
@@ -249,12 +274,14 @@ def create_issue_job(
                 "None of the picked traces could be read. Swap them for others.",
                 status_code=422,
             )
+        clean_override = (diagnosis_override or "").strip() or None
         job = AgentFixIssueJob.no_workspace_objects.create(
             organization_id=environment.organization_id,
             workspace_id=environment.workspace_id,
             environment=environment,
             evidence_import=evidence_import,
             sample=sample,
+            launch={"diagnosis_override": clean_override} if clean_override else None,
             created_by=user,
         )
         if pending:
@@ -298,13 +325,20 @@ def _active_epoch_refusal(environment: HostedHarnessJob) -> HostedHarnessError |
         )
     if (measuring := measuring_job(environment)) is not None:
         issue = live_issue(measuring.evidence_import.source_issue)
+        if issue is None:
+            # An import's epoch, or a gone issue's: no page to link.
+            return _refused(
+                "issue_epoch_measuring",
+                "An epoch is starting in this environment. Wait for it to start.",
+                job_id=str(measuring.id),
+            )
         return _refused(
             "issue_epoch_measuring",
-            f"An epoch from {issue.cluster_id if issue else 'another issue'} is starting"
-            " in this environment. Wait for it, or open it.",
+            f"An epoch from {issue.cluster_id} is starting in this environment. Wait"
+            " for it, or open it.",
             job_id=str(measuring.id),
             # Its issue's page shows it.
-            cluster_id=issue.cluster_id if issue else None,
+            cluster_id=issue.cluster_id,
         )
     return None
 
@@ -315,9 +349,11 @@ def _require_launchable(
     *,
     added: int,
     scenarios: int,
+    issue_added: int,
 ) -> None:
     """Every refusal of the launch that can be known before the baseline is paid for:
-    ``added`` new scenarios join the suite, and the baseline runs ``scenarios``."""
+    ``added`` new scenarios join the suite, ``issue_added`` of them an issue's, and
+    the baseline runs ``scenarios``."""
     # The epoch's targets are the baseline's scenarios that fail: never more than these.
     if scenarios < (fewest := fewest_failing_cases()):
         raise _refused(
@@ -336,6 +372,12 @@ def _require_launchable(
             f"an epoch cannot change this agent's {', '.join(refused)}",
             status_code=422,
         )
+    enforce_agent_epoch_constraints(
+        agent_for_environment(environment),
+        surfaces=launch.surfaces,
+        locked_paths=launch.locked_paths,
+        allowed_models=launch.allowed_models,
+    )
     if blocked := _active_epoch_refusal(environment):
         raise blocked
     # Drafts are made from failures, so the epoch writes variations of what fails
@@ -345,7 +387,7 @@ def _require_launchable(
         raise blocked
     held = len(issue_scenarios(environment))
     limit = issue_scenarios_max()
-    if held + added > limit:
+    if held + issue_added > limit:
         raise _refused(
             "issue_scenarios_limit",
             f"This environment holds {held} scenarios from Error Feed issues, and it"
@@ -384,6 +426,91 @@ def run_issue_job(
         ):
             # Its drafts can go no further, so they hold back no later import.
             discard_open_cases(job.evidence_import)
+        raise
+
+
+DRAFTING_BUSY = "Wait for drafting to finish, or stop it, then Run Epoch."
+
+
+def import_epoch_blocker(evidence_import: EvidenceImport) -> HostedHarnessError | None:
+    """Why Run Epoch cannot start from an import's review now; None when it can.
+    Read from the database only, as the review polls it."""
+    if (
+        evidence_import.drafting_job_id is not None
+        or evidence_import.cases.filter(
+            status=EvidenceImportCase.Status.QUEUED
+        ).exists()
+    ):
+        return _refused("evidence_drafting_busy", DRAFTING_BUSY)
+    environment = evidence_import.environment
+    return (
+        environment_blocker(environment)
+        or _active_epoch_refusal(environment)
+        or _nothing_to_run(evidence_import)
+    )
+
+
+def _nothing_to_run(evidence_import: EvidenceImport) -> HostedHarnessError | None:
+    """Run Epoch's refusal when the import holds no case it can run and none still
+    to draft or review: an Epoch added the cases it kept and discarded the rest,
+    or every case was left out. The next step is more evidence."""
+    if (
+        runnable_cases(evidence_import).exists()
+        or evidence_import.cases.filter(status__in=OPEN_CASE_STATUSES).exists()
+    ):
+        return None
+    return _refused(
+        "evidence_nothing_to_run",
+        f"Nothing in this import is left to run. {_next_step(evidence_import)}",
+    )
+
+
+def run_import_epoch(
+    evidence_import: EvidenceImport,
+    *,
+    case_ids: list[str],
+    launch: IssueLaunch,
+    user: Any,
+) -> AgentFixIssueJob:
+    """Run Epoch from any import's review, as from an Error Feed issue's: a job of
+    the import adds the kept drafts, discards every other case and runs the
+    current version on the kept scenarios, and the epoch starts from that run.
+    Refused while a batch drafts or waits. A refusal keeps no job, so Run Epoch
+    can be asked again; drafts made on an environment that changed since wait to
+    be drafted again, and every other case stays."""
+    try:
+        with transaction.atomic():
+            # The environment, then the import, then the job: start_next_batch
+            # takes the first two in this order.
+            lock_import_environment(evidence_import.environment_id)
+            locked = EvidenceImport.no_workspace_objects.select_for_update(
+                of=("self",)
+            ).get(id=evidence_import.id)
+            if (
+                locked.drafting_job_id is not None
+                or locked.cases.filter(status=EvidenceImportCase.Status.QUEUED).exists()
+            ):
+                raise _refused("evidence_drafting_busy", DRAFTING_BUSY)
+            if import_open_job(locked) is not None:
+                raise _refused(
+                    "evidence_import_in_epoch",
+                    "Run Epoch already started from this import.",
+                )
+            if blocked := _nothing_to_run(locked):
+                raise blocked
+            job = AgentFixIssueJob.no_workspace_objects.create(
+                organization_id=locked.organization_id,
+                workspace_id=locked.workspace_id,
+                environment_id=locked.environment_id,
+                evidence_import=locked,
+                # No sample: the person picked the sources themselves.
+                sample=[],
+                created_by=user,
+            )
+            return _run(job, case_ids=case_ids, launch=launch, user=user)
+    except HostedHarnessError as exc:
+        if exc.code == STALE_DRAFTS:
+            redraft_stale_cases(evidence_import)
         raise
 
 
@@ -432,7 +559,14 @@ def _run(
                 for case in cases
             )
         )
-        _require_launchable(environment, launch, added=len(added), scenarios=len(keys))
+        _require_launchable(
+            environment,
+            launch,
+            added=len(added),
+            scenarios=len(keys),
+            # Only an issue's scenarios count against the issue scenarios' limit.
+            issue_added=len(added) if locked.evidence_import.source_issue_id else 0,
+        )
         if added:
             add_to_suite(
                 locked.evidence_import,
@@ -452,17 +586,31 @@ def _run(
             trials=1,
             idempotency_key=f"issue-epoch:{locked.id}:baseline",
             for_agent_fix=True,
+            apply_policy=True,
         )
         if launch.max_minutes is None:
-            suite = HarnessSuiteMember.no_workspace_objects.filter(
-                suite_version_id=environment.suite_version_id
-            ).count()
-            # Every scenario of the suite is the epoch's to check, with variations of
-            # the most failing ones it can write them of.
-            variations = VARIATIONS_PER_CASE * _variation_cases(len(keys))
-            launch = launch.model_copy(
-                update={"max_minutes": default_max_minutes(suite + variations)}
+            constraints = read_epoch_constraints(agent_for_environment(environment))
+            if constraints.max_minutes is not None:
+                resolved_minutes = constraints.max_minutes
+            else:
+                suite = HarnessSuiteMember.no_workspace_objects.filter(
+                    suite_version_id=environment.suite_version_id
+                ).count()
+                # Every scenario of the suite is the epoch's to check, with variations of
+                # the most failing ones it can write them of.
+                variations = VARIATIONS_PER_CASE * _variation_cases(len(keys))
+                resolved_minutes = default_max_minutes(suite + variations)
+            launch = launch.model_copy(update={"max_minutes": resolved_minutes})
+        if launch.diagnosis_override is None:
+            override = (
+                str(locked.launch.get("diagnosis_override") or "").strip() or None
+                if isinstance(locked.launch, dict)
+                else None
             )
+        else:
+            # An explicit blank string clears a Step-1 diagnosis override.
+            override = launch.diagnosis_override.strip() or None
+        launch = launch.model_copy(update={"diagnosis_override": override})
         locked.launch = launch.model_dump(mode="json")
         locked.baseline_run = run
         locked.save(update_fields=["launch", "baseline_run", "updated_at"])
@@ -479,6 +627,18 @@ def _run(
     return locked
 
 
+def _again(job: AgentFixIssueJob) -> str:
+    """What to do once the job ended after Run Epoch discarded the drafts it did not
+    keep: an import has none left to run, so it needs more; an issue starts again."""
+    return _next_step(job.evidence_import)
+
+
+def _next_step(evidence_import: EvidenceImport) -> str:
+    if evidence_import.source_issue_id:
+        return "Run Epoch again."
+    return "Import more evidence, then run Epoch."
+
+
 def _start_workflow(job_id: str) -> None:
     """Start the job's workflow; a job whose workflow cannot start ends at once, so its
     baseline never holds the environment with nobody to launch from it."""
@@ -486,11 +646,14 @@ def _start_workflow(job_id: str) -> None:
         start_agent_fix_issue_workflow(job_id)
     except Exception:
         logger.exception("agent_fix_issue_workflow_start_failed", job=job_id)
+        job = AgentFixIssueJob.no_workspace_objects.select_related(
+            "evidence_import"
+        ).get(id=job_id)
         stopped = _end(
             job_id,
             IssueJobEnding(
                 code="issue_epoch_dispatch_failed",
-                message="The epoch could not be scheduled. Run Epoch again.",
+                message=f"The epoch could not be scheduled. {_again(job)}",
             ),
         )
         if stopped is not None and stopped.baseline_run is not None:
@@ -512,7 +675,7 @@ def advance_issue_job(job_id: str) -> bool:
             return True
         run = job.baseline_run
         if run is None:
-            _set_ending(job, _baseline_failed())
+            _set_ending(job, _baseline_failed(job))
             return True
         # Checked before anything else, so nothing a look raises keeps the job going.
         if timezone.now() - run.created_at > _BASELINE_PATIENCE:
@@ -520,7 +683,7 @@ def advance_issue_job(job_id: str) -> bool:
                 job,
                 IssueJobEnding(
                     code="issue_epoch_timed_out",
-                    message="The epoch did not start in time. Run Epoch again.",
+                    message=f"The epoch did not start in time. {_again(job)}",
                 ),
             )
             if run.state not in FINISHED_RUN_STATES:
@@ -533,7 +696,7 @@ def advance_issue_job(job_id: str) -> bool:
         if run.state != HostedHarnessJob.State.COMPLETED or all(
             one.passed is None for one in ran
         ):
-            _set_ending(job, _baseline_failed())
+            _set_ending(job, _baseline_failed(job))
             return True
         launch = IssueLaunch.model_validate(job.launch)
         # A test-split case is never must-pass: the search would learn from it.
@@ -554,6 +717,8 @@ def advance_issue_job(job_id: str) -> bool:
                 reply_latency_margin_pct=launch.reply_latency_margin_pct,
                 cost_margin_pct=launch.cost_margin_pct,
                 cost_limit_usd=launch.cost_limit_usd,
+                diagnosis_override=launch.diagnosis_override,
+                notify_user_ids=launch.notify_user_ids,
             )
         except Exception as exc:
             # A plan limit is a refusal like any other, not an outage to retry.
@@ -573,16 +738,18 @@ def advance_issue_job(job_id: str) -> bool:
     return True
 
 
-def _baseline_failed() -> IssueJobEnding:
+def _baseline_failed(job: AgentFixIssueJob) -> IssueJobEnding:
     return IssueJobEnding(
         code="issue_epoch_baseline_failed",
-        message="The run on today's version did not finish. Run Epoch again.",
+        message=f"The run on today's version did not finish. {_again(job)}",
     )
 
 
 def _set_ending(job: AgentFixIssueJob, ending: IssueJobEnding) -> None:
     job.ending = ending.model_dump()
     job.save(update_fields=["ending", "updated_at"])
+    job_id = job.id
+    transaction.on_commit(lambda: notify_issue_job_ended(job_id))
     logger.info("agent_fix_issue_job_ended", job=str(job.id), code=ending.code)
 
 

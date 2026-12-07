@@ -74,9 +74,11 @@ describe("IDE & coding agents", () => {
     render(<CodingAgentSetup />);
     const section = screen.getByTestId("coding-agent-setup");
     expect(section).toHaveTextContent("IDE & coding agents");
+    expect(section).toHaveTextContent("submit_epoch_attempt");
+    expect(section).toHaveTextContent("up to 4");
     expect(section).toHaveTextContent("npm install -g @future-agi/cli");
     expect(section).toHaveTextContent("npx @future-agi/cli");
-    expect(section).toHaveTextContent("fagi login");
+    expect(section).toHaveTextContent("fagi auth login");
     // A run with too few failing cases holds none back.
     expect(section).toHaveTextContent(
       "Future AGI runs it as a short Epoch, sends back a verdict, and checks each fix on cases your agent wasn't given, when the run holds some back.",

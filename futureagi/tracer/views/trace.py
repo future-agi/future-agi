@@ -11,7 +11,7 @@ from uuid import UUID
 import structlog
 from django.conf import settings
 from django.contrib.postgres.aggregates import ArrayAgg
-from django.db import models
+from django.db import DatabaseError, InterfaceError, models
 from django.db.models import (
     Avg,
     BooleanField,
@@ -132,6 +132,8 @@ from tracer.services.clickhouse.list_request_deadline import bounded_list_reques
 from tracer.services.clickhouse.page_dedup import paginate_deduped
 from tracer.services.clickhouse.query_builders.base import NIL_UUID
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+    TRACE_SIMULATION_EXCLUSION_FILTER,
+    TRACE_SIMULATION_ONLY_FILTER,
     UnsupportedFilterShapeError,
 )
 from tracer.services.clickhouse.query_builders.user_list import (
@@ -140,6 +142,7 @@ from tracer.services.clickhouse.query_builders.user_list import (
 from tracer.services.clickhouse.query_builders.voice_call_list import (
     VOICE_CALL_ROOT_FILTER,
     VOICE_CALL_SIMULATOR_EXCLUSION_FILTER,
+    VOICE_CALL_SIMULATOR_ONLY_FILTER,
 )
 from tracer.services.clickhouse.query_service import AnalyticsQueryService
 from tracer.services.clickhouse.read_budget import (
@@ -180,6 +183,12 @@ from tracer.services.filter_principal_context import (
     bind_request_my_annotations_principal,
 )
 from tracer.services.observability_providers import ObservabilityService
+from tracer.services.simulation_visibility import (
+    SIMULATION_FILTER_EXCLUDE,
+    SIMULATION_FILTER_INCLUDE,
+    SIMULATION_FILTER_ONLY,
+    resolve_simulation_filter,
+)
 from tracer.services.trace_source_navigation import classify_trace_source
 from tracer.services.users_list_manager import USER_EXPORT_PAGE_SIZE, UsersListManager
 from tracer.utils.annotations import (
@@ -203,7 +212,7 @@ from tracer.utils.helper import (
 )
 from tracer.utils.otel import CallAttributes, ConversationAttributes
 from tracer.utils.property_registry import validate_property_graph_namespace
-from tracer.views.observation_span import get_observation_spans
+from tracer.views.observation_span import _relation_id_key_error, get_observation_spans
 
 logger = structlog.get_logger(__name__)
 
@@ -2158,13 +2167,13 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             TraceDetailReadUnavailable,
         )
 
+        query = getattr(request, "validated_query_data", {})
         try:
             trace_id = kwargs.get("pk")
             from tracer.services.clickhouse.v2.query_builders.trace_detail import (
                 TraceDetailHandlerV2,
             )
 
-            query = getattr(request, "validated_query_data", {})
             handler = TraceDetailHandlerV2(
                 view=self,
                 request=request,
@@ -2175,7 +2184,20 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 call_execution_id=query.get("call_execution_id"),
             )
             return self._gm.success_response(handler.fetch())
-        except Trace.DoesNotExist:
+        except Trace.DoesNotExist as exc:
+            hint = exc.args[0] if exc.args else None
+            logger.info(
+                "trace_detail_not_found",
+                trace_id=str(kwargs.get("pk") or ""),
+                outcome="not_found",
+                scope=(
+                    hint if hint in ("scope_empty", "scope_searched") else "unspecified"
+                ),
+                project_pinned=bool(query.get("project_id")),
+                run_scoped=bool(
+                    query.get("test_execution_id") or query.get("call_execution_id")
+                ),
+            )
             return self._gm.bad_request(
                 f"error retrieving trace {get_error_message('ERROR_GETTING_TRACE')}"
             )
@@ -2183,6 +2205,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             logger.warning(
                 "trace_detail_bounded_read_incomplete",
                 trace_id=str(kwargs.get("pk") or ""),
+                outcome="unavailable",
                 error_code=exc.code,
             )
             return self._gm.custom_error_response(
@@ -2194,6 +2217,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             logger.exception(
                 "trace_detail_request_failed",
                 trace_id=str(kwargs.get("pk") or ""),
+                outcome="server_error",
                 error_type=type(exc).__name__,
             )
             return self._gm.bad_request("Trace details could not be loaded")
@@ -2904,9 +2928,24 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 # conversation span. Apply the voice list's own private root
                 # leaf so the chart counts the list's population.
                 filters = [*filters, VOICE_CALL_ROOT_FILTER]
-                if body.get("remove_simulation_calls"):
-                    # The list's "exclude simulation calls" toggle.
+                voice_sim_filter = resolve_simulation_filter(
+                    body.get("simulation_filter"),
+                    remove_simulation_calls=body.get("remove_simulation_calls"),
+                    default=SIMULATION_FILTER_INCLUDE,
+                )
+                if voice_sim_filter == SIMULATION_FILTER_EXCLUDE:
                     filters.append(VOICE_CALL_SIMULATOR_EXCLUSION_FILTER)
+                elif voice_sim_filter == SIMULATION_FILTER_ONLY:
+                    filters.append(VOICE_CALL_SIMULATOR_ONLY_FILTER)
+            else:
+                trace_sim_filter = resolve_simulation_filter(
+                    body.get("simulation_filter"),
+                    default=SIMULATION_FILTER_EXCLUDE,
+                )
+                if trace_sim_filter == SIMULATION_FILTER_EXCLUDE:
+                    filters = [*filters, TRACE_SIMULATION_EXCLUSION_FILTER]
+                elif trace_sim_filter == SIMULATION_FILTER_ONLY:
+                    filters = [*filters, TRACE_SIMULATION_ONLY_FILTER]
             interval = body["interval"]
             req_data_config = body["req_data_config"]
             try:
@@ -3144,6 +3183,25 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 trace["project"] = project
                 trace["project_version"] = project_version
                 trace["session"] = session
+                # A ``<relation>_id`` key may name the caller's own row; it is
+                # looked up in the request organization and the trace's project.
+                versions = _project_version_queryset_for_request(request)
+                sessions = _trace_session_queryset_for_request(request)
+                relation_error = _relation_id_key_error(
+                    Trace,
+                    trace,
+                    {
+                        "project": project,
+                        "project_version": project_version,
+                        "session": session,
+                    },
+                    {
+                        "project_version": versions.filter(project=project),
+                        "session": sessions.filter(project=project),
+                    },
+                )
+                if relation_error:
+                    raise ValueError(relation_error)
             traces = [Trace(**trace) for trace in traces_data]
             added_traces = Trace.objects.bulk_create(traces)
             traceIds = [trace.id for trace in added_traces]
@@ -4770,7 +4828,17 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             for value in (org_project_ids or ([project_id] if project_id else []))
         ]
         cursor_scope = cursor_scope_for_request(request, project_ids=scope_project_ids)
-        cursor_query = dict(validated_data)
+        simulation_filter = resolve_simulation_filter(
+            validated_data.get("simulation_filter"),
+            default=SIMULATION_FILTER_EXCLUDE,
+        )
+        cursor_query = {
+            key: value
+            for key, value in validated_data.items()
+            if key != "simulation_filter"
+        }
+        if simulation_filter != SIMULATION_FILTER_EXCLUDE:
+            cursor_query["simulation_filter"] = simulation_filter
         cursor_query["trace_root_contract"] = "physical-root-winner-v1"
         cursor_state = None
         cursor_order_token = None
@@ -4925,6 +4993,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 annotation_label_ids=annotation_label_ids,
                 annotation_label_ids_by_project=annotation_label_ids_by_project,
                 eval_count_mode=True,
+                simulation_filter=simulation_filter,
             )
         else:
             builder = ObserveTraceListQueryBuilderV2(
@@ -4937,6 +5006,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 annotation_label_ids=annotation_label_ids,
                 annotation_label_ids_by_project=annotation_label_ids_by_project,
                 eval_count_mode=True,
+                simulation_filter=simulation_filter,
             )
         pin_filter_seed_witness_slack(builder, cursor_state)
         requires_cursor = (
@@ -5350,9 +5420,11 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
 
         tasks: dict[str, Any] = {}
 
-        def _probe_skill_links(client):
+        def _probe_skill_links(client, compiler):
             # Discover across the project, not just this page's traces. Only an
             # elected load inside the *full* time filter proves availability.
+            # ``compiler`` arrives with its B7 denials already resolved on the
+            # request thread, so this worker thread never touches Postgres.
             from tracer.services.clickhouse.application_read_policy import (
                 application_read_context,
             )
@@ -5363,9 +5435,6 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             from tracer.services.clickhouse.skill_replay_errors import (
                 SkillReplayBudgetExceeded,
             )
-            from tracer.services.clickhouse.v2.query_builders.filters import (
-                ClickHouseFilterBuilderV2,
-            )
             from tracer.services.clickhouse.v2.query_builders.skill_runtime import (
                 iter_runtime_load_replays,
             )
@@ -5373,7 +5442,6 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             start, end = builder.parse_time_range(filters)
             assert start is not None and end is not None
             window = SkillEvidenceWindow.from_bounds(start, end, filters)
-            compiler = ClickHouseFilterBuilderV2(project_id=str(project_id))
             calls = rows = payload_bytes = 0
             expires_at = read_deadline.started + read_deadline.total_ms / 1000
 
@@ -6062,10 +6130,34 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             if getattr(
                 analytics, "supports_per_query_read_settings", False
             ) and isinstance(client, ClickHouseClient):
+                from tracer.services.clickhouse.v2.query_builders.filters import (
+                    ClickHouseFilterBuilderV2,
+                )
+
+                probe_compiler = ClickHouseFilterBuilderV2(project_id=str(project_id))
                 probe_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
                 try:
                     read_deadline.remaining_ms()
-                    future = probe_pool.submit(_probe_skill_links, client)
+                    # B7 workspace denials read Postgres. Resolve them here on the
+                    # request thread, not on the throwaway probe thread. A failed
+                    # read degrades this optional hint and fails closed: the
+                    # project takes every workspace's denials.
+                    degraded = False
+                    try:
+                        probe_compiler.prime_skill_load_via_exclusions()
+                    except (DatabaseError, InterfaceError) as exc:
+                        logger.warning(
+                            "trace_list_skill_links_denylist_degraded",
+                            error_type=type(exc).__name__,
+                            project_id=str(project_id),
+                            page_number=page_number,
+                            exc_info=True,
+                        )
+                        probe_compiler.deny_every_workspace_skill_load_via()
+                        degraded = True
+                    future = probe_pool.submit(
+                        _probe_skill_links, client, probe_compiler
+                    )
                     wait_ms = max(
                         0, read_deadline.total_ms - read_deadline.elapsed_ms()
                     )
@@ -6075,8 +6167,11 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                     query_count += calls
                     query_rows_returned += rows
                     query_result_payload_bytes += payload_bytes
+                    # Denying every workspace's vias can hide a link the real
+                    # denylist keeps, so a degraded probe proves only True.
                     if (
                         verdict is not None
+                        and (verdict or not degraded)
                         and read_deadline.elapsed_ms() < read_deadline.total_ms
                     ):
                         metadata["skill_links_exist"] = verdict
@@ -6209,12 +6304,26 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
         cursor_token = validated_data.get("cursor")
         cursor_requested = bool(cursor_token or validated_data.get("cursor_mode"))
         cursor_scope = cursor_scope_for_request(request, project_ids=[str(project_id)])
+        simulation_filter = resolve_simulation_filter(
+            validated_data.get("simulation_filter"),
+            remove_simulation_calls=remove_simulation_calls,
+            default=SIMULATION_FILTER_INCLUDE,
+        )
+        sim_flag = simulation_filter == SIMULATION_FILTER_EXCLUDE
         # Old checkpoints used a different root-winner identity and cannot
         # attest an exact continuation under the CH25 physical replay contract.
         cursor_query = {
-            **validated_data,
-            "voice_root_contract": "physical-root-winner-v1",
+            key: value
+            for key, value in validated_data.items()
+            if key != "simulation_filter"
         }
+        if "remove_simulation_calls" in cursor_query:
+            cursor_query["remove_simulation_calls"] = sim_flag
+        elif sim_flag:
+            cursor_query["simulation_filter"] = SIMULATION_FILTER_EXCLUDE
+        if simulation_filter == SIMULATION_FILTER_ONLY:
+            cursor_query["simulation_filter"] = SIMULATION_FILTER_ONLY
+        cursor_query["voice_root_contract"] = "physical-root-winner-v1"
         cursor_state = None
         cursor_order_token = None
         if cursor_token:
@@ -6232,10 +6341,6 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             filters.append(frozen_window_filter(cursor_state))
             page_number = 0
 
-        sim_flag = remove_simulation_calls and str(
-            remove_simulation_calls
-        ).lower() not in ("false", "0", "")
-
         # Reject unsupported numbered-page depths before any PG or ClickHouse
         # work.  The builder's scan recommendations depend only on the request
         # shape; eval and annotation projections do not affect this bound.
@@ -6246,6 +6351,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             page_size=page_size,
             eval_config_ids=[],
             remove_simulation_calls=sim_flag,
+            simulation_filter=simulation_filter,
             eval_count_mode=True,
             annotation_label_ids=[],
         )
@@ -6301,6 +6407,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             page_size=page_size,
             eval_config_ids=eval_config_ids,
             remove_simulation_calls=sim_flag,
+            simulation_filter=simulation_filter,
             eval_count_mode=True,
             annotation_label_ids=annotation_label_ids,
         )
@@ -6720,7 +6827,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             # Parity backstop: simulator_call_sql already dropped these in
             # ClickHouse when Phase 1 selected the page.
             if sim_flag and VoiceCallListQueryBuilderV2.is_simulator_call(
-                raw_log, provider
+                raw_log, provider, span_attributes=span_attrs
             ):
                 continue
 
@@ -7819,7 +7926,9 @@ class GetUserCodeExampleView(APIView):
         project_name = "New Project"
         project_id = request.GET.get("project_id")
         if project_id:
-            project = get_object_or_404(Project, id=project_id)
+            project = get_object_or_404(
+                _project_queryset_for_request(request), id=project_id
+            )
             project_name = project.name
             project_type = project.trace_type
             if project_type != "observe":

@@ -7,6 +7,7 @@ from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 from rest_framework.fields import empty
 
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import WorkspaceMembership
 from model_hub.models.annotation_queues import (
@@ -262,6 +263,20 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
                     flat=True,
                 )
             }
+            if self.instance:
+                attached_archived = self.instance.queue_labels.filter(
+                    deleted=False,
+                    label__deleted=True,
+                    label_id__in=label_ids,
+                )
+                if organization:
+                    attached_archived = attached_archived.filter(
+                        label__organization=organization
+                    )
+                visible.update(
+                    str(label_id)
+                    for label_id in attached_archived.values_list("label_id", flat=True)
+                )
             if requested - visible:
                 raise serializers.ValidationError(
                     {
@@ -273,9 +288,16 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
         if annotator_ids:
             requested = {str(annotator_id) for annotator_id in annotator_ids}
             if workspace:
+                # A workspace row counts only alongside an active membership of
+                # the workspace's organization, as in the central RBAC helpers.
+                org_member_ids = OrganizationMembership.no_workspace_objects.filter(
+                    organization_id=workspace.organization_id,
+                    is_active=True,
+                ).values("user_id")
                 visible = {
                     str(user_id)
                     for user_id in WorkspaceMembership.no_workspace_objects.filter(
+                        Q(user_id__in=org_member_ids),
                         workspace=workspace,
                         is_active=True,
                         user_id__in=annotator_ids,
@@ -348,7 +370,10 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
 
         to_remove = existing - incoming
         if to_remove:
-            queue.queue_labels.filter(label_id__in=to_remove).update(deleted=True)
+            # Archived labels are hidden in settings, not detached from the queue.
+            queue.queue_labels.filter(
+                label_id__in=to_remove, label__deleted=False
+            ).update(deleted=True)
 
         to_add = incoming - existing
         if to_add:

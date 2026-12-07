@@ -3,6 +3,8 @@ import { describe, it, expect } from "vitest";
 import { mapCallRow } from "src/api/simulate-environments/runCalls";
 
 import {
+  OUTCOME_LABEL,
+  flakyTooltip,
   heldBackTally,
   mustPassScenarioKeys,
   scenarioOutcomes,
@@ -68,38 +70,60 @@ describe("scenarioOutcomes", () => {
     expect(counted[0].outcome).toBe("broke");
   });
 
-  it("never calls a drop Broke when the verdict counted it within noise", () => {
+  it("never calls a drop Broke when the verdict counted it within noise; maps noise, dropped, and mixed trials to Flaky", () => {
     const before = ["passed", "passed", "passed"].map((s) => task("x", s));
     const after = ["passed", "passed", "failed", "passed", "passed"].map((s) =>
       task("x", s),
     );
-    const outcome = (verdict) =>
-      scenarioOutcomes(before, after, verdict)[0].outcome;
-    expect(
-      outcome({
-        must_pass_regressions: [],
-        must_pass_within_noise: ["x: polite"],
-      }),
-    ).toBe("noise");
+    const row = (verdict) => scenarioOutcomes(before, after, verdict)[0];
+    const noiseRow = row({
+      must_pass_regressions: [],
+      must_pass_within_noise: ["x: polite"],
+    });
+    expect(noiseRow.outcome).toBe("flaky");
+    expect(noiseRow.flakyReason).toBe("noise");
+    expect(flakyTooltip(noiseRow)).toContain("Passed 4/5 trials");
+    expect(flakyTooltip(noiseRow)).toContain("within normal noise");
     // A drop the verdict named nowhere (a must-pass check that never ran)
-    // reads as what it was, not as Broke.
-    expect(
-      outcome({ must_pass_regressions: [], must_pass_within_noise: [] }),
-    ).toBe("dropped");
-    expect(outcome(null)).toBe("dropped");
+    // reads as Flaky, not as Broke.
+    const droppedRow = row({
+      must_pass_regressions: [],
+      must_pass_within_noise: [],
+    });
+    expect(droppedRow.outcome).toBe("flaky");
+    expect(droppedRow.flakyReason).toBe("dropped");
+    expect(flakyTooltip(droppedRow)).toContain("passed less often");
+    expect(row(null).outcome).toBe("flaky");
     // A scenario named for one check is matched by its key, never a prefix of it.
     expect(
-      outcome({
+      row({
         must_pass_regressions: ["x-2: polite"],
         must_pass_within_noise: [],
-      }),
-    ).toBe("dropped");
+      }).outcome,
+    ).toBe("flaky");
     expect(
-      outcome({
+      row({
         must_pass_regressions: ["x: polite"],
         must_pass_within_noise: [],
-      }),
+      }).outcome,
     ).toBe("broke");
+    // Mixed repeat trials on a previously failing scenario map to Flaky.
+    const mixedRow = scenarioOutcomes(
+      [task("m", "failed")],
+      [task("m", "passed"), task("m", "failed")],
+    )[0];
+    expect(mixedRow.outcome).toBe("flaky");
+    expect(mixedRow.flakyReason).toBe("mixed");
+    expect(flakyTooltip(mixedRow)).toContain("Passed 1/2 trials");
+    // Exact 5-word set + Not measured.
+    expect(OUTCOME_LABEL).toEqual({
+      fixed: "Fixed",
+      "still-failing": "Still failing",
+      same: "Unchanged",
+      flaky: "Flaky",
+      broke: "Broke",
+      "not-measured": "Not measured",
+    });
   });
 
   it("keeps a scenario with nothing measured as Not measured", () => {

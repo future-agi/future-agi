@@ -132,6 +132,10 @@ on:
       - "futureagi/scripts/property_catalog_oss/**"
       - "futureagi/tracer/services/clickhouse/v2/observed_catalog/**"
       - ".gitattributes"
+  # No path filter. With the repository variable MERGE_GROUP_SCOPE set to "on",
+  # the changes job runs the ordinary jobs only when the group lands an
+  # UPDATE_CI_PATHS file or anything under .github/ (ci_scope.py), and runs
+  # them all when it cannot tell. Any other value runs them all.
   merge_group:
   workflow_dispatch:
     inputs:
@@ -152,6 +156,10 @@ concurrency:
   # waiting one. A real rehearsal takes about 3 h, and per-SHA dev runs piled
   # up one pair per merge. Push to main: per-SHA, so release runs never cancel
   # each other. Same rule as Backend CI.
+  # A pull request into main that changes release metadata only skips the Real
+  # rehearsals when an earlier run passed them on the same tree (the changes
+  # job's proof check). A run cancelled by a newer push records no proof, so
+  # until one run finishes, each push restarts both rehearsals in full.
   group: update-ci-${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' && 'dev-push' || github.sha) || github.ref }}-${{ ((github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) || (github.event.action == 'labeled' && github.event.label.name != 'update-rehearsal')) && github.run_id || 'candidate' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -162,10 +170,20 @@ jobs:
     if: ${{ !((github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) || (github.event.action == 'labeled' && github.event.label.name != 'update-rehearsal')) }}
     name: Update-relevant changes
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    # Pull requests spend this on the checkout, the planner and the proof check
+    # below (bounded to 4 minutes on its own). Merge groups spend it on a
+    # full-history checkout, the landed-base step (bounded to 3 minutes) and
+    # the planner. Neither budget has been measured against run history yet.
+    # A timeout fails this job, and every ordinary job then runs.
+    timeout-minutes: 10
     permissions:
+      # Other runs, their jobs and artifacts, for the proof check.
+      actions: read
       contents: read
       pull-requests: read
+      # Pull request timelines (issues/{number}/timeline), so the proof check
+      # can see a base change; the same grant as ci-base-gate.yml.
+      issues: read
     outputs:
       ordinary: ${{ steps.filter.outputs.ordinary_update }}
       scope: ${{ steps.filter.outputs.scope }}
@@ -180,11 +198,44 @@ jobs:
           sparse-checkout: |
             .github/scripts
             scripts
+      - name: Resolve the landed base of a merge group
+        # merge_group.base_sha is the entry ahead in the queue, which has not
+        # landed, and a passing group lands it too. With MERGE_GROUP_SCOPE on,
+        # the planner selects the ordinary jobs from what the group lands since
+        # this base (the same resolution as api-contracts.yml). Any failure or
+        # timeout here leaves the base empty, and the planner then runs every
+        # ordinary job.
+        id: landed
+        if: github.event_name == 'merge_group'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/github-script@v7
+        with:
+          retries: 3
+          result-encoding: string
+          script: |
+            const { head_sha, base_ref } = context.payload.merge_group;
+            const branchPrefix = 'refs/heads/';
+            if (!base_ref?.startsWith(branchPrefix) || base_ref === branchPrefix) {
+              throw new Error(`Invalid merge group target ref: ${base_ref}`);
+            }
+            const branch = base_ref.slice(branchPrefix.length);
+            const { data: comparison } = await github.request('GET /repos/{owner}/{repo}/compare/{basehead}', {
+              ...context.repo, basehead: `${branch}...${head_sha}`,
+            });
+            const landedBase = comparison.merge_base_commit?.sha;
+            if (!landedBase) throw new Error('Cannot resolve landed base for merge group');
+            if (landedBase === head_sha) throw new Error('Empty merge group: head already landed on target branch');
+            return landedBase;
       - name: Plan from the event base and complete candidate diff
         id: filter
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          # Read for merge groups only; empty there runs every ordinary job.
+          LANDED_BASE_SHA: ${{ steps.landed.outputs.result }}
+          # The planner reads the landed base only when this is exactly "on".
+          MERGE_GROUP_SCOPE: ${{ vars.MERGE_GROUP_SCOPE }}
           CI_SCOPE_MODE: ${{ vars.CI_SCOPE_MODE }}
           STANDALONE_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'e2e-standalone') }}
         # Bootstrap is workflow policy; never execute a candidate loader.
@@ -251,6 +302,45 @@ jobs:
         run: |
           labelled=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq 'any(.labels[]; .name == "update-rehearsal")')
           echo "rehearsal=$labelled" >> "$GITHUB_OUTPUT"
+      - id: proven
+        # Whether an earlier run already passed both Real rehearsals on this
+        # tree, so a pull request into main that changes release metadata only
+        # can skip them. The check comes from the base, like the decision below.
+        # Anything but a clean, well-formed "proven=true" means not proven and
+        # the rehearsals run; this step never fails the job.
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref || github.ref_name }}
+          REPO: ${{ github.repository }}
+          REPO_ID: ${{ github.repository_id }}
+          HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+          CANDIDATE: ${{ github.sha }}
+          POLICY: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
+          LABELLED: ${{ steps.labels.outputs.rehearsal == 'true' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          proven=false run= out=
+          # The filter step checked that HEAD is $GITHUB_SHA and that its first
+          # parent descends from the event base.
+          read -r first _ <<< "$(git show -s --format=%P HEAD)"
+          if [[ $(git ls-tree "$POLICY" -- scripts/update-rehearsal-proven.sh) ]]; then
+            if git show "$POLICY:scripts/update-rehearsal-proven.sh" > "$RUNNER_TEMP/proven.sh"; then
+              out=$(BASE=${first:-} timeout 240 bash "$RUNNER_TEMP/proven.sh") || out=
+            fi
+            # Exactly two lines, in either order: proven=true|false and
+            # proven_run=<digits or empty>.
+            shape=$'^proven=(true|false)\nproven_run=([0-9]{0,20})$'
+            if [[ $(printf '%s\n' "$out" | LC_ALL=C sort) =~ $shape ]]; then
+              proven=${BASH_REMATCH[1]} run=${BASH_REMATCH[2]}
+            fi
+            [[ -n $run ]] || proven=false
+          else
+            echo "The base has no scripts/update-rehearsal-proven.sh: not proven." >&2
+          fi
+          printf 'proven=%s\nproven_run=%s\n' "$proven" "$run" >> "$GITHUB_OUTPUT"
       - id: decide
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -259,6 +349,8 @@ jobs:
           LABELLED: ${{ steps.labels.outputs.rehearsal == 'true' }}
           TOOLING_CHANGED: ${{ steps.filter.outputs.tooling }}
           BUILT_CHANGED: ${{ steps.filter.outputs.built }}
+          PROVEN: ${{ steps.proven.outputs.proven == 'true' }}
+          PROVEN_RUN: ${{ steps.proven.outputs.proven_run }}
         run: |
           # The candidate does not decide whether its own Real rehearsals run.
           if [[ $(git ls-tree "$POLICY" -- scripts/update-rehearsal-decision.sh) ]]; then
@@ -397,18 +489,34 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.9"
+      # Pinned binaries are cached, and checked against the sha256 values below
+      # on every run. A download retries transient errors with backoff.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/compose-versions
+          key: compose-versions-v1-${{ hashFiles('.github/workflows/update-ci.yml') }}
       - name: Docker Compose releases
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/compose-versions"
           mkdir -p "$dir"
-          for v in v2.24.0 v2.24.1 v2.24.7 v2.25.0 v2.26.0 v2.40.3 v5.1.4; do
-            base="https://github.com/docker/compose/releases/download/$v/docker-compose-linux-x86_64"
-            curl -fsSL --retry 3 -o "$dir/docker-compose-$v" "$base"
-            want=$(curl -fsSL --retry 3 "$base.sha256" | cut -d' ' -f1)
-            echo "$want  $dir/docker-compose-$v" | sha256sum -c -
-            chmod +x "$dir/docker-compose-$v"
-          done
+          while read -r v want; do
+            bin="$dir/docker-compose-$v"
+            if ! echo "$want  $bin" | sha256sum -c --status - 2>/dev/null; then
+              curl -fsSL --retry 6 --retry-all-errors --retry-max-time 300 -o "$bin" \
+                "https://github.com/docker/compose/releases/download/$v/docker-compose-linux-x86_64"
+            fi
+            echo "$want  $bin" | sha256sum -c -
+            chmod +x "$bin"
+          done <<'PINS'
+          v2.24.0 43fb39c0bc24ac796123935032eddcfb57a7acd9216badeb10714c986ea1e090
+          v2.24.1 d350bbbd1c74c0a8542193bd41881afea534b141c6a9d9a27b2f217e51d5c48c
+          v2.24.7 19c9deb6f4d3915f5c93441b8d2da751a09af82df62d55eab097c2cbfebd519f
+          v2.25.0 53641b8a28419f947bc58c085e0c39b97a209b6e875a25c585e7fab44ff48576
+          v2.26.0 59c6b262bedc4a02f46c8400e830e660935684899c770c3f5e804a2b7079fc16
+          v2.40.3 dba9d98e1ba5bfe11d88c99b9bd32fc4a0624a30fafe68eea34d61a3e42fd372
+          v5.1.4 33b208d7e76639db742fae84b966cc01dacae58ca3fc4dabbc907045aefdf0c4
+          PINS
           echo "FUTURE_AGI_UPDATE_COMPOSE_MATRIX=$dir" >> "$GITHUB_ENV"
       - name: Compose matrix tests
         run: python -m unittest discover -s deploy/tests -p 'test_update_install_cli.py' -k ComposeMatrix -v
@@ -443,13 +551,15 @@ jobs:
         if: matrix.compose != 'runner'
         env:
           COMPOSE_VERSION: ${{ matrix.compose }}
+          # Must match the compose job's pin for this version.
+          COMPOSE_SHA256: 19c9deb6f4d3915f5c93441b8d2da751a09af82df62d55eab097c2cbfebd519f
         run: |
           set -euo pipefail
-          base="https://github.com/docker/compose/releases/download/$COMPOSE_VERSION/docker-compose-linux-x86_64"
+          test "$COMPOSE_VERSION" = v2.24.7
           bin="$RUNNER_TEMP/docker-compose-$COMPOSE_VERSION"
-          curl -fsSL --retry 3 -o "$bin" "$base"
-          want=$(curl -fsSL --retry 3 "$base.sha256" | cut -d' ' -f1)
-          echo "$want  $bin" | sha256sum -c -
+          curl -fsSL --retry 6 --retry-all-errors --retry-max-time 300 -o "$bin" \
+            "https://github.com/docker/compose/releases/download/$COMPOSE_VERSION/docker-compose-linux-x86_64"
+          echo "$COMPOSE_SHA256  $bin" | sha256sum -c -
           chmod +x "$bin"
           echo "FUTURE_AGI_UPDATE_E2E_COMPOSE=$bin" >> "$GITHUB_ENV"
       - name: deploy/tests/test_update_e2e_${{ matrix.suite }}.py
@@ -461,9 +571,16 @@ jobs:
         run: python -m unittest discover -s deploy/tests -p "test_update_e2e_${SUITE}.py" -v
 
   automatic-upgrade:
-    name: Real automatic latest-stable to PR and cold restore
+    name: Real automatic latest-stable to PR and cold restore (${{ matrix.scenario }})
     needs: changes
     if: ${{ !cancelled() && !((github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) || (github.event.action == 'labeled' && github.event.label.name != 'update-rehearsal')) && (needs.changes.outputs.upgrade == 'true' || (needs.changes.result != 'success' && github.event_name != 'merge_group' && github.event_name != 'pull_request' && (github.event_name != 'push' || github.ref == 'refs/heads/dev'))) }}
+    # One leg per scenario, each on its own runner. Each leg builds the PR
+    # images, makes its own test keys and qualifies on its own; nothing is
+    # shared between legs (no artifact, cache or needs).
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [forward, restore]
     runs-on: ubuntu-24.04
     timeout-minutes: 355
     permissions:
@@ -569,7 +686,7 @@ jobs:
         uses: docker/setup-buildx-action@v3
         with:
           endpoint: colima-fagi-update
-      - name: Build PR OCI images, transport only over loopback, qualify, then scheduler forward and restore
+      - name: Build PR OCI images, transport only over loopback, qualify, then the scheduler scenario of this leg
         # Test-only cosign key and HTTPS CA are generated by AutomaticPublisher.
         # No login, production environment/secrets, OIDC, external push or package write.
         # Full qualify/package must pass in this job, with no milestone rows,
@@ -583,10 +700,12 @@ jobs:
           FAGI_UPDATE_RELEASE_TOKEN: ${{ github.token }}
           # Manual dispatch only; pull requests and the nightly run use the latest release.
           FAGI_UPDATE_E2E_UPGRADE_SOURCE: ${{ github.event_name == 'workflow_dispatch' && inputs.upgrade_source || '' }}
+          # forward or restore: the one scenario this leg runs.
+          SCENARIO: ${{ matrix.scenario }}
         run: |
           set -euo pipefail
           umask 077
-          python -I deploy/tests/update_e2e/acceptance.py --mode upgrade \
+          python -I deploy/tests/update_e2e/acceptance.py --mode upgrade --scenario "$SCENARIO" \
             --out "$HOME/fagi-upd-e2e-real-upgrade-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
       - name: Count cron deliveries of the installed scheduler (closed counts only)
         # Cron discards the scheduler's output by design; its own journal shows
@@ -608,7 +727,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: automatic-upgrade-result
+          name: automatic-upgrade-result-${{ matrix.scenario }}
           path: |
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/summary.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/cron-deliveries.json
@@ -631,13 +750,85 @@ jobs:
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-publisher-*/v*/migration-reference.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/admission-diagnostics.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/teardown-diagnostics.json
+            ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/command-diagnostics.json
             ${{ runner.temp }}/pr-mirror-probe.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/acceptance-diagnostics.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/acceptance-result.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/installed-v*.json
+            ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/collector-identity-*.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-publisher-*/v*/qualification/diagnostics.json
           if-no-files-found: warn
           retention-days: 7
+      - name: Record the rehearsal this run proved
+        # The tested tree and the published source images it upgraded from, for
+        # scripts/update-rehearsal-proven.sh in a later release pull request.
+        # A field that does not match its expected form fails the job: this
+        # record must never be wrong. Each leg records its own scenario, and
+        # only the scenario its acceptance inputs selected.
+        if: success()
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+        run: |
+          set -euo pipefail
+          [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
+          tree=$(git rev-parse 'HEAD^{tree}')
+          mkdir -p "$RUNNER_TEMP/real-rehearsal-proof"
+          python3 -I - upgrade "$HOME/fagi-upd-e2e-real-upgrade-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            "$RUNNER_TEMP/real-rehearsal-proof/upgrade.json" "$tree" <<'PY'
+          import json, os, re, sys
+          from pathlib import Path
+          kind, out, marker, tree = sys.argv[1:]
+          VERSION = r'v[0-9]+\.[0-9]+\.[0-9]+'
+          def require(ok, what):
+              if not ok:
+                  sys.exit('Proof record not written: unexpected ' + what)
+          def form(value, pattern):
+              return isinstance(value, str) and re.fullmatch(pattern, value) is not None
+          env = os.environ
+          require(kind == 'upgrade', 'kind')
+          require(form(env.get('GITHUB_RUN_ID'), r'[1-9][0-9]{0,19}'), 'run id')
+          require(form(env.get('GITHUB_RUN_ATTEMPT'), r'[1-9][0-9]{0,9}'), 'run attempt')
+          require(form(env.get('GITHUB_SHA'), r'[0-9a-f]{40}'), 'commit')
+          require(form(tree, r'[0-9a-f]{40}'), 'tree')
+          scenario = env.get('SCENARIO')
+          require(form(scenario, r'forward|restore'), 'scenario')
+          inputs = json.loads(Path(out, 'inputs.json').read_bytes())
+          require(inputs.get('scenarios') == [scenario], 'scenario selection')
+          versions = inputs['versions']
+          require(isinstance(versions, list) and len(versions) >= 2, 'versions')
+          tag = versions[0]
+          require(form(tag, VERSION), 'source tag')
+          chosen = Path(out, 'upgrade-source.json')
+          fallback, latest = chosen.exists(), tag
+          if fallback:
+              record = json.loads(chosen.read_bytes())
+              require(isinstance(record, dict) and record.get('source') == tag, 'fallback source')
+              latest = record.get('latest')
+              require(form(latest, VERSION) and latest != tag, 'latest release')
+          pins = inputs['candidates'][tag]['components']
+          require(isinstance(pins, dict) and len(pins) > 0, 'components')
+          components = {}
+          for name, pin in pins.items():
+              require(form(name, r'[a-z0-9_]+') and isinstance(pin, dict), 'component')
+              image, digest = pin.get('image'), pin.get('digest')
+              require(form(image, r'docker\.io/futureagi/[a-z0-9-]+:' + re.escape(tag) + r'(-[a-z0-9]+)?'), 'image')
+              require(form(digest, r'sha256:[0-9a-f]{64}'), 'digest')
+              components[name] = dict(image=image, digest=digest)
+          proof = dict(schema_version=1, kind=kind, run_id=int(env['GITHUB_RUN_ID']),
+                       run_attempt=int(env['GITHUB_RUN_ATTEMPT']), tested_commit=env['GITHUB_SHA'],
+                       tested_tree=tree, scenario=scenario,
+                       source=dict(tag=tag, latest=latest, fallback=fallback, components=components))
+          Path(marker).write_bytes(json.dumps(proof, sort_keys=True, separators=(',', ':'),
+                                              ensure_ascii=True).encode('ascii'))
+          PY
+      - name: Retain the proof marker
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-rehearsal-proof-upgrade-${{ matrix.scenario }}
+          path: ${{ runner.temp }}/real-rehearsal-proof/upgrade.json
+          if-no-files-found: error
+          retention-days: 30
 
   # automatic-upgrade exercises the published Standalone scheduler and its
   # cold restore. Distributed cannot opt into that scheduler, and Standalone
@@ -657,16 +848,61 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Resolve the current published stable release (no older fallback)
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check out the merge ref for the shared resolver
+        # This workflow file comes from the merge ref, so the resolver it calls
+        # runs from the same commit: a pull request whose head predates the
+        # resolver still resolves. The upgrade legs run acceptance.py from the
+        # merge ref too. Tags are needed for the one-release fallback.
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: merge-ref
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve the upgrade source the upgrade legs use
+        # The same resolver as the upgrade legs (latest_source in acceptance.py):
+        # the latest stable release when all its images are on Docker Hub, else,
+        # while it is under a day old, the release before it, with a warning and
+        # upgrade-source.json. Never a source build of the stable release.
         id: stable
         env:
-          GH_TOKEN: ${{ github.token }}
+          # Only api.github.com release metadata; acceptance strips it from children.
+          FAGI_UPDATE_RELEASE_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag=$(gh api repos/future-agi/future-agi/releases/latest \
-            --jq 'select(.draft == false and .prerelease == false) | .tag_name')
+          umask 077
+          docker context create colima-fagi-update --docker host=unix:///var/run/docker.sock
+          out="$HOME/fagi-upd-e2e-real-distributed-source-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          cd merge-ref
+          python -I deploy/tests/update_e2e/acceptance.py --mode upgrade --resolve-source --out "$out"
+          cd ..
+          rm -rf merge-ref
+          tag=$(cat "$out/source-tag")
           [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          # A fallback is never quiet: the run summary names both releases.
+          if [[ -f $out/upgrade-source.json ]]; then
+            latest=$(jq -r .latest "$out/upgrade-source.json")
+            [[ $latest =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            printf '### Upgrade source: %s, not %s\n\n%s has no complete image set on Docker Hub yet, so these trials start from %s.\n' \
+              "$tag" "$latest" "$latest" "$tag" >> "$GITHUB_STEP_SUMMARY"
+          fi
           printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+      - name: Retain the upgrade source record
+        # upgrade-source.json exists only when the source fell back; the other
+        # two are the bounded public summaries of a refusal.
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: distributed-trials-upgrade-source
+          path: |
+            ~/fagi-upd-e2e-real-distributed-source-${{ github.run_id }}-${{ github.run_attempt }}/upgrade-source.json
+            ~/fagi-upd-e2e-real-distributed-source-${{ github.run_id }}-${{ github.run_attempt }}/failure.json
+            ~/fagi-upd-e2e-real-distributed-source-${{ github.run_id }}-${{ github.run_attempt }}/command-diagnostics.json
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Reclaim runner disk for stable and PR images
         run: scripts/reclaim-runner-disk.sh
       - name: Install current stable, upgrade retained data and reapply the CDC bootstrap
@@ -674,6 +910,47 @@ jobs:
           STABLE: ${{ steps.stable.outputs.tag }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: bash deploy/tests/update_e2e/distributed_trials_upgrade.sh "$STABLE" "$PR_HEAD"
+      - name: Record the trials this run proved
+        # The stable release and the exact pull request head these trials ran,
+        # for scripts/update-rehearsal-proven.sh in a later release pull request.
+        # A field that does not match its expected form fails the job: this
+        # record must never be wrong.
+        if: success()
+        env:
+          STABLE: ${{ steps.stable.outputs.tag }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/real-rehearsal-proof"
+          python3 -I - distributed "$RUNNER_TEMP/real-rehearsal-proof/distributed.json" <<'PY'
+          import json, os, re, sys
+          from pathlib import Path
+          kind, marker = sys.argv[1:]
+          def require(ok, what):
+              if not ok:
+                  sys.exit('Proof record not written: unexpected ' + what)
+          def form(value, pattern):
+              return isinstance(value, str) and re.fullmatch(pattern, value) is not None
+          env = os.environ
+          require(kind == 'distributed', 'kind')
+          require(form(env.get('GITHUB_RUN_ID'), r'[1-9][0-9]{0,19}'), 'run id')
+          require(form(env.get('GITHUB_RUN_ATTEMPT'), r'[1-9][0-9]{0,9}'), 'run attempt')
+          require(form(env.get('STABLE'), r'v[0-9]+\.[0-9]+\.[0-9]+'), 'stable tag')
+          require(form(env.get('PR_HEAD'), r'[0-9a-f]{40}'), 'tested head')
+          proof = dict(schema_version=1, kind=kind, run_id=int(env['GITHUB_RUN_ID']),
+                       run_attempt=int(env['GITHUB_RUN_ATTEMPT']), stable_tag=env['STABLE'],
+                       tested_head=env['PR_HEAD'])
+          Path(marker).write_bytes(json.dumps(proof, sort_keys=True, separators=(',', ':'),
+                                              ensure_ascii=True).encode('ascii'))
+          PY
+      - name: Retain the proof marker
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-rehearsal-proof-distributed
+          path: ${{ runner.temp }}/real-rehearsal-proof/distributed.json
+          if-no-files-found: error
+          retention-days: 30
 
   automatic-a-b-c:
     name: Real one-opt-in v1.53.0 to v1.54.0 to v1.55.0
@@ -759,12 +1036,53 @@ jobs:
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-publisher-*/v*/migration-reference.json
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/admission-diagnostics.json
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/teardown-diagnostics.json
+            ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/command-diagnostics.json
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/acceptance-diagnostics.json
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/acceptance-result.json
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/installed-v*.json
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-publisher-*/v*/qualification/diagnostics.json
           if-no-files-found: warn
           retention-days: 7
+      - name: Record the rehearsal this run proved
+        # The tested tree, for scripts/update-rehearsal-proven.sh in a later
+        # release pull request. a-b-c installs fixed published releases, so it
+        # records no source. A field that does not match its expected form
+        # fails the job: this record must never be wrong.
+        if: success()
+        run: |
+          set -euo pipefail
+          [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
+          tree=$(git rev-parse 'HEAD^{tree}')
+          mkdir -p "$RUNNER_TEMP/real-rehearsal-proof"
+          python3 -I - abc "$RUNNER_TEMP/real-rehearsal-proof/abc.json" "$tree" <<'PY'
+          import json, os, re, sys
+          from pathlib import Path
+          kind, marker, tree = sys.argv[1:]
+          def require(ok, what):
+              if not ok:
+                  sys.exit('Proof record not written: unexpected ' + what)
+          def form(value, pattern):
+              return isinstance(value, str) and re.fullmatch(pattern, value) is not None
+          env = os.environ
+          require(kind == 'abc', 'kind')
+          require(form(env.get('GITHUB_RUN_ID'), r'[1-9][0-9]{0,19}'), 'run id')
+          require(form(env.get('GITHUB_RUN_ATTEMPT'), r'[1-9][0-9]{0,9}'), 'run attempt')
+          require(form(env.get('GITHUB_SHA'), r'[0-9a-f]{40}'), 'commit')
+          require(form(tree, r'[0-9a-f]{40}'), 'tree')
+          proof = dict(schema_version=1, kind=kind, run_id=int(env['GITHUB_RUN_ID']),
+                       run_attempt=int(env['GITHUB_RUN_ATTEMPT']), tested_commit=env['GITHUB_SHA'],
+                       tested_tree=tree, source=None)
+          Path(marker).write_bytes(json.dumps(proof, sort_keys=True, separators=(',', ':'),
+                                              ensure_ascii=True).encode('ascii'))
+          PY
+      - name: Retain the proof marker
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-rehearsal-proof-abc
+          path: ${{ runner.temp }}/real-rehearsal-proof/abc.json
+          if-no-files-found: error
+          retention-days: 30
 
   daemon-storage:
     needs: changes

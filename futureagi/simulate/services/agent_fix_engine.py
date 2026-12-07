@@ -19,7 +19,7 @@ from typing import Any, NamedTuple
 
 import structlog
 from django.conf import settings
-from django.db import IntegrityError, transaction
+from django.db import transaction
 from django.utils import timezone
 from minio.error import S3Error
 
@@ -27,6 +27,7 @@ from simulate.models import (
     AgentFixCandidate,
     AgentFixRun,
     CallExecution,
+    HarnessAgentVersionRuntime,
     HostedHarnessJob,
     SimulateEvalConfig,
     TestExecution,
@@ -60,6 +61,7 @@ from simulate.services.hosted_harness import (
     fail_unscheduled,
     run_idempotency_key,
 )
+from simulate.services.hosted_harness_gateway import load_source_archive
 from simulate.temporal.client import start_hosted_harness_gateway_workflow
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import ensure_bucket, get_storage_client
@@ -238,34 +240,95 @@ def counted_files(fix_run: AgentFixRun, patch: bytes) -> list[ChangedFile] | Non
         return None
 
 
+def _patch_key(fix_run: AgentFixRun, attempt: int, patch: bytes) -> str:
+    digest = hashlib.sha256(patch).hexdigest()
+    return _object_key(fix_run, f"candidate-{attempt}-{digest}.patch")
+
+
+def store_candidate_patch(fix_run: AgentFixRun, attempt: int, patch: bytes) -> str:
+    """Persist a digest-bound candidate patch and return its object key."""
+    key = _patch_key(fix_run, attempt, patch)
+    _put(key, patch, "text/x-diff")
+    return key
+
+
+def _has_legacy_key(candidate: AgentFixCandidate) -> bool:
+    return candidate.patch_object_key == _object_key(
+        candidate.fix_run, f"candidate-{candidate.attempt}.patch"
+    )
+
+
+def _checked_files(candidate: AgentFixCandidate) -> dict[str, bytes]:
+    org = candidate.fix_run.organization_id
+    source = (
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=candidate.agent_version_id,
+            organization_id=org,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+        )
+        .values_list("source", flat=True)
+        .first()
+    )
+    try:
+        return archive_files(
+            load_source_archive(org, (source or {}).get("archive_artifact_id"))
+        )
+    except HostedHarnessError as exc:
+        raise HostedHarnessError(
+            "fix_patch_unverified",
+            "The candidate's checked source archive is missing or unreadable.",
+            status_code=409,
+        ) from exc
+
+
+def verified_candidate_patch(candidate: AgentFixCandidate) -> bytes:
+    """Read a digest-bound patch, or rebuild an old one from the two pinned trees."""
+    key = candidate.patch_object_key
+    if _has_legacy_key(candidate):
+        files = _checked_files(candidate)
+        # Do not reacquire a missing base from a repository that may have moved.
+        base = _load_if_stored(_object_key(candidate.fix_run, BASE_SOURCE))
+        if base is None:
+            raise HostedHarnessError(
+                "fix_patch_unverified",
+                "The fix's base source archive is missing.",
+                status_code=409,
+            )
+        return _patch(archive_files(base), files)
+    body = _load_if_stored(key)
+    if body is None or _patch_key(candidate.fix_run, candidate.attempt, body) != key:
+        raise HostedHarnessError(
+            "fix_patch_unverified",
+            "The stored patch cannot be verified against this candidate. Start a new epoch.",
+            status_code=409,
+        )
+    return body
+
+
 def add_candidate(
     fix_run: AgentFixRun, *, attempt: int, summary: str, tree: bytes
 ) -> tuple[AgentFixCandidate, str]:
     """Store one candidate as a new agent version that is never made the default, check it,
-    and return it with its check status. The same attempt again returns the candidate made
-    the first time, checked again if its check never finished."""
+    and return it with its check status. Only a replay of the checked tree may reuse the
+    same attempt; check again if its check never finished."""
     kind = agent_kind(fix_run.environment)
     # Before the same attempt's candidate is returned: a relaunched verify run sends the
     # submitted tree again as attempt 1, and gets the candidate it made.
     _refuse_other_than_submitted(fix_run, attempt, tree)
+    files = archive_files(tree)
+    base = archive_files(source_archive(fix_run))
+    patch = candidate_patch(base, files, fix_run.request.get("locked_paths") or [])
+    patch_key = _patch_key(fix_run, attempt, patch)
     candidate = fix_run.candidates.filter(attempt=attempt).first()
     if candidate is None:
-        files = archive_files(tree)
-        base = archive_files(source_archive(fix_run))
-        # Made from the tree, not taken from the engine: the patch a user downloads or a
-        # pull request ships is the version that was checked.
-        patch = candidate_patch(base, files, fix_run.request.get("locked_paths") or [])
-        # Storage first, outside the fix's lock: an object no candidate points at is
-        # harmless, a candidate without its files is not.
+        # Prepare outside the lock. A losing upload cannot overwrite different bytes.
         prepared = kind.prepare_candidate(fix_run, files, attempt)
-        patch_key = _object_key(fix_run, f"candidate-{attempt}.patch")
         _put(patch_key, patch, "text/x-diff")
-        # Counted here, outside the fix's lock too, so reading the candidate never
-        # reads its patch.
         counted = counted_files(fix_run, patch)
-        try:
-            with transaction.atomic():
-                locked = _locked_running(fix_run.id)
+        with transaction.atomic():
+            locked = _locked_running(fix_run.id)
+            candidate = locked.candidates.filter(attempt=attempt).first()
+            if candidate is None:
                 version = kind.candidate_version(locked, prepared, attempt)
                 candidate = AgentFixCandidate.no_workspace_objects.create(
                     fix_run=locked,
@@ -277,16 +340,19 @@ def add_candidate(
                     else [list(one) for one in counted],
                     summary=summary[:4000],
                 )
-        except IntegrityError as exc:
-            if "uniq_agent_fix_candidate_attempt" not in str(exc):
-                raise
-            # The same attempt arrived twice at once; the first one made it.
-            candidate = fix_run.candidates.get(attempt=attempt)
-        logger.info(
-            "agent_fix_candidate_added",
-            fix_run=str(fix_run.id),
-            attempt=attempt,
-            agent_version=str(candidate.agent_version_id),
+                logger.info(
+                    "agent_fix_candidate_added",
+                    fix_run=str(fix_run.id),
+                    attempt=attempt,
+                    agent_version=str(candidate.agent_version_id),
+                )
+    if candidate.patch_object_key != patch_key and not (
+        _has_legacy_key(candidate) and _checked_files(candidate) == files
+    ):
+        raise HostedHarnessError(
+            "fix_candidate_conflict",
+            "This attempt already has a candidate with a different or unverified patch.",
+            status_code=409,
         )
     return candidate, kind.check(candidate.agent_version)
 
@@ -368,23 +434,34 @@ def _patch(base: dict[str, bytes], files: dict[str, bytes]) -> bytes:
     changed = sorted(
         path for path in base.keys() | files.keys() if base.get(path) != files.get(path)
     )
+    # New files have no checkout mode to preserve. Match the checked archive's
+    # shebang rule for them, without introducing mode changes on existing paths.
+    new_executables = {
+        p for p in files.keys() - base.keys() if files[p].startswith(b"#!")
+    }
     with tempfile.TemporaryDirectory(prefix="agent-fix-patch-") as repo:
         _git(repo, "init", "-q", "--bare")
         trees = [
             _git_tree(
-                repo, name, {path: side[path] for path in changed if path in side}
+                repo,
+                name,
+                {path: side[path] for path in changed if path in side},
+                new_executables,
             )
             for name, side in (("base", base), ("candidate", files))
         ]
         return _git(repo, "diff-tree", "-p", "--binary", *trees)
 
 
-def _git_tree(repo: str, name: str, files: dict[str, bytes]) -> str:
+def _git_tree(
+    repo: str, name: str, files: dict[str, bytes], new_executables: set[str]
+) -> str:
     index = {"GIT_INDEX_FILE": f"{repo}/{name}.index"}
     entries = b""
     for path, data in files.items():
         blob = _git(repo, "hash-object", "-w", "--no-filters", "--stdin", stdin=data)
-        entries += b"100644 %s\t%s\0" % (blob.strip(), path.encode())
+        mode = b"100755" if path in new_executables else b"100644"
+        entries += b"%s %s\t%s\0" % (mode, blob.strip(), path.encode())
     _git(repo, "update-index", "-z", "--add", "--index-info", stdin=entries, env=index)
     return _git(repo, "write-tree", env=index).decode().strip()
 
@@ -494,7 +571,7 @@ def start_check_run(fix_run: AgentFixRun, request: CheckRunRequest) -> HostedHar
     executions = len(request.scenario_keys) * request.trials
     if not replay:
         # Before the usage check, which counts against the organization's quota.
-        _require_budget(fix_run, executions, request.label)
+        _require_budget(fix_run, executions)
         require_harness_call_usage(environment)
     with transaction.atomic():
         locked = _locked_running(fix_run.id)
@@ -512,16 +589,15 @@ def start_check_run(fix_run: AgentFixRun, request: CheckRunRequest) -> HostedHar
                 and adopted_by != locked.id
                 and graded_at is None
             ):
-                # This retry's winner grades it: its evals are new spend, held against
-                # this fix's limit as its own graded runs' are.
-                _require_budget(locked, executions, request.label, read_again=True)
+                # Reusing a finished baseline costs no simulation; if this retry wins,
+                # _grade_winner caps its evals to what remains of this fix's budget.
                 HostedHarnessJob.no_workspace_objects.filter(id=finished.id).update(
                     graded_for=locked
                 )
                 finished.graded_for = locked
             return finished
         if not replay:
-            _require_budget(locked, executions, request.label)
+            _require_budget(locked, executions)
         run, created = create_selected_harness_run(
             environment,
             scenario_keys=request.scenario_keys,
@@ -530,6 +606,7 @@ def start_check_run(fix_run: AgentFixRun, request: CheckRunRequest) -> HostedHar
             fix_run=locked,
             seed=_repeat_seed(locked, request.repeat),
             parallelism=parallelism,
+            apply_policy=False,
             **kind.run_options(locked, version_id),
         )
         if created:
@@ -617,16 +694,9 @@ def _fail_unscheduled(run: HostedHarnessJob) -> None:
             )
 
 
-def _require_budget(
-    fix_run: AgentFixRun, executions: int, label: str, *, read_again: bool = False
-) -> None:
+def _require_budget(fix_run: AgentFixRun, executions: int) -> None:
     budget = Decimal(str(fix_run.request["budget_usd"]))
-    worst = worst_case_usd_per_execution(fix_run, graded=is_graded_label(label))
-    if read_again:
-        # A run read again from the failed fix: that fix paid its simulation.
-        worst -= worst_case_usd_per_execution(fix_run, graded=False)
-        if worst <= 0:
-            return
+    worst = worst_case_usd_per_execution()
     needed = committed_usd(fix_run) + executions * worst
     if needed > budget:
         raise HostedHarnessError(
@@ -645,24 +715,35 @@ def _grade_winner(fix_run: AgentFixRun, winner_id: Any) -> None:
             "created_at", "id"
         )
     )
-    if not configs:
-        return
-    winner = AgentFixCandidate.no_workspace_objects.get(fix_run=fix_run, id=winner_id)
-    base, final = graded_check_runs(fix_run, winner)
-    # A baseline an earlier winner claimed stays that winner's, in its read and its bill.
-    # It is queued and priced again only where a finished call lacks a verdict of a
-    # current eval: a grading that failed or never reached it, or an eval added since.
-    # The queue skips every sealed verdict, so that top-up grades only what is missing.
-    claimed = [
-        run for run in base if fix_run.id not in (run.fix_run_id, run.graded_for_id)
-    ]
-    lacking = runs_lacking_verdicts(claimed, [str(one.id) for one in configs])
-    runs = [
-        run
-        for run in (*base, *final)
-        if fix_run.id in (run.fix_run_id, run.graded_for_id) or run.id in lacking
-    ]
-    configs = _evals_within_budget(fix_run, configs, runs)
+    if configs:
+        winner = AgentFixCandidate.no_workspace_objects.get(
+            fix_run=fix_run, id=winner_id
+        )
+        base, final = graded_check_runs(fix_run, winner)
+        # A baseline an earlier winner claimed stays that winner's, in its read and its bill.
+        # It is queued and priced again only where a finished call lacks a verdict of a
+        # current eval: a grading that failed or never reached it, or an eval added since.
+        # The queue skips every sealed verdict, so that top-up grades only what is missing.
+        claimed = [
+            run for run in base if fix_run.id not in (run.fix_run_id, run.graded_for_id)
+        ]
+        lacking = runs_lacking_verdicts(claimed, [str(one.id) for one in configs])
+        runs = [
+            run
+            for run in (*base, *final)
+            if fix_run.id in (run.fix_run_id, run.graded_for_id) or run.id in lacking
+        ]
+        configs = _evals_within_budget(fix_run, configs, runs)
+    else:
+        runs = []
+    # Persist the exact count of queued evals (including 0) inside the report transaction so
+    # committed_usd holds only what was actually queued — even if a run is still in CSAT
+    # EVALUATING or another eval is added to the environment mid-grading.
+    fix_run.engine_notes = {
+        **(fix_run.engine_notes or {}),
+        "grading_eval_count": len(configs),
+    }
+    fix_run.save(update_fields=["engine_notes", "updated_at"])
     if not configs:
         return
     for run in runs:
@@ -716,9 +797,9 @@ def _evals_within_budget(
     runs: list[HostedHarnessJob],
 ) -> list[SimulateEvalConfig]:
     """The evals a winner's grading may queue on ``runs`` within the fix's limit: the
-    oldest first, as many as fit at their worst case on every execution graded. Each check
-    run held the evals the environment had when it was admitted; one added since was held
-    by none, so it is graded only if what is left of the limit covers it."""
+    oldest first, as many as fit at their worst case on every execution graded. Evals are
+    not held while a fix has no winner, so grading runs only the configs that fit within
+    what remains of the budget."""
     executions = sum(run.scenario_count for run in runs if run.test_execution_id)
     per_eval = executions * Decimal(settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL)
     if per_eval <= 0:
@@ -754,17 +835,17 @@ def apply_report(fix_run: AgentFixRun, report: EngineReport) -> AgentFixRun:
         if report.lost_models or report.last_error:
             locked.engine_notes = _engine_notes(locked.engine_notes, report)
         if report.ending is not None:
-            locked.report = report.model_dump(
-                mode="json",
-                exclude={
-                    "candidates",
-                    "step",
-                    "plan",
-                    "diagnosis",
-                    "lost_models",
-                    "last_error",
-                },
-            )
+            exclude = {
+                "candidates",
+                "step",
+                "plan",
+                "diagnosis",
+                "lost_models",
+                "last_error",
+            }
+            if report.stopped_at_budget is None:
+                exclude.add("stopped_at_budget")
+            locked.report = report.model_dump(mode="json", exclude=exclude)
         locked.save(
             update_fields=[
                 "stage",
@@ -824,6 +905,7 @@ def _engine_notes(
     for model in report.lost_models:
         lost.setdefault(model, now)
     return {
+        **stored,  # Preserve server-owned accounting when updating report fields.
         "lost_models": lost,
         "last_error": (report.last_error or "")[:LAST_ERROR_CHARS]
         or stored.get("last_error"),

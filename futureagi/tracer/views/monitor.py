@@ -9,6 +9,7 @@ from django.db.models import Count, Exists, Max, Min, OuterRef, Q
 from django.http import Http404
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
+from rest_framework import serializers as drf_serializers
 from rest_framework import status as drf_status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
@@ -33,6 +34,7 @@ from tracer.models.project import Project
 from tracer.permissions.metrics import MonitorWritePermission
 from tracer.serializers.monitor import (
     UserAlertMonitorBulkMuteRequestSerializer,
+    UserAlertMonitorBulkSelectionFilterSerializer,
     UserAlertMonitorCreateResponseSerializer,
     UserAlertMonitorDetailSerializer,
     UserAlertMonitorDuplicateResponseSerializer,
@@ -74,6 +76,48 @@ def _parse_page_params(query_params, default_size: int = 30) -> tuple[int, int]:
     page_number = int(query_params.get("page_number", 0))
     page_size = int(query_params.get("page_size", default_size))
     return max(page_number, 0), max(page_size, 1)
+
+
+def _apply_monitor_list_filters(
+    queryset, *, search_text, project_ids, status_filters, metric_types
+):
+    """Filters shared by the alerts list and its ``select_all`` bulk actions."""
+    if search_text:
+        queryset = queryset.filter(Q(name__icontains=search_text))
+
+    if project_ids:
+        queryset = queryset.filter(project_id__in=project_ids)
+
+    if {"triggered", "healthy"} & set(status_filters):
+        # A monitor without a project is never evaluated, so it is neither
+        # healthy nor triggered; the list labels it ``needs_project``.
+        queryset = queryset.filter(project__isnull=False)
+        if "triggered" in status_filters and "healthy" not in status_filters:
+            queryset = queryset.filter(has_unresolved_logs=True)
+        elif "healthy" in status_filters and "triggered" not in status_filters:
+            queryset = queryset.filter(has_unresolved_logs=False)
+
+    if metric_types:
+        queryset = queryset.filter(metric_type__in=metric_types)
+
+    return queryset
+
+
+def _apply_bulk_selection_filters(queryset, data):
+    return _apply_monitor_list_filters(
+        queryset,
+        search_text=data.get("search_text"),
+        project_ids=data.get("project_id", []),
+        status_filters=data.get("status", []),
+        metric_types=data.get("metric_type", []),
+    )
+
+
+def _monitor_list_status(monitor) -> str:
+    """Alert-list status: a monitor without a project cannot run."""
+    if monitor.project_id is None:
+        return "needs_project"
+    return "triggered" if monitor.has_unresolved_logs else "healthy"
 
 
 class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
@@ -156,24 +200,13 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             self.request, "validated_query_data", self.request.query_params
         )
         page_number, page_size = _parse_page_params(page_params)
-        project_ids = self.request.query_params.getlist("project_id")
-        status_filters = self.request.query_params.getlist("status")
-        metric_type_filters = self.request.query_params.getlist("metric_type")
-
-        if search_text:
-            query_Set = query_Set.filter(Q(name__icontains=search_text))
-
-        if project_ids:
-            query_Set = query_Set.filter(project_id__in=project_ids)
-
-        if status_filters:
-            if "triggered" in status_filters and "healthy" not in status_filters:
-                query_Set = query_Set.filter(has_unresolved_logs=True)
-            elif "healthy" in status_filters and "triggered" not in status_filters:
-                query_Set = query_Set.filter(has_unresolved_logs=False)
-
-        if metric_type_filters:
-            query_Set = query_Set.filter(metric_type__in=metric_type_filters)
+        query_Set = _apply_monitor_list_filters(
+            query_Set,
+            search_text=search_text,
+            project_ids=self.request.query_params.getlist("project_id"),
+            status_filters=self.request.query_params.getlist("status"),
+            metric_types=self.request.query_params.getlist("metric_type"),
+        )
 
         total_count = query_Set.count()
 
@@ -301,7 +334,12 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
     def delete(self, request, *args, **kwargs):
         try:
-            select_all = request.data.get("select_all", False)
+            try:
+                select_all = drf_serializers.BooleanField().to_internal_value(
+                    request.data.get("select_all", False)
+                )
+            except drf_serializers.ValidationError:
+                return self._gm.bad_request("'select_all' must be a boolean.")
             exclude_ids = request.data.get("exclude_ids", [])
             ids = request.data.get("ids", [])
 
@@ -318,6 +356,14 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             user_alert_objects = self._base_monitor_queryset()
 
             if select_all:
+                filters = UserAlertMonitorBulkSelectionFilterSerializer(
+                    data=request.data
+                )
+                if not filters.is_valid():
+                    return self._gm.bad_request(filters.errors)
+                user_alert_objects = _apply_bulk_selection_filters(
+                    user_alert_objects, filters.validated_data
+                )
                 if exclude_ids:
                     user_alert_objects = user_alert_objects.exclude(id__in=exclude_ids)
             else:
@@ -436,8 +482,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     def bulk_mute(self, request, *args, **kwargs):
         try:
             ids = request.data.get("ids", [])
-            is_mute = request.data.get("is_mute", True)
-            select_all = request.data.get("select_all", False)
+            is_mute = request.validated_data.get("is_mute", True)
+            select_all = request.validated_data.get("select_all", False)
             exclude_ids = request.data.get("exclude_ids", [])
 
             if select_all and ids:
@@ -453,6 +499,9 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             user_alert_objects = self._base_monitor_queryset()
 
             if select_all:
+                user_alert_objects = _apply_bulk_selection_filters(
+                    user_alert_objects, request.validated_data
+                )
                 if exclude_ids:
                     user_alert_objects = user_alert_objects.exclude(id__in=exclude_ids)
             else:
@@ -520,9 +569,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     "updated_at": monitor_dict["updated_at"],
                     "metric_type": monitor_dict["metric_name"],
                     "filters": monitor_dict.get("filters"),
-                    "status": (
-                        "triggered" if monitor_obj.has_unresolved_logs else "healthy"
-                    ),
+                    "status": _monitor_list_status(monitor_obj),
                     "no_of_alerts": monitor_obj.no_of_alerts,
                     "last_triggered": monitor_obj.last_triggered,
                     "is_mute": monitor_obj.is_mute,

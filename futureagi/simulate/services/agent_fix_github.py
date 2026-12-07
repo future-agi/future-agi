@@ -28,11 +28,13 @@ from simulate.selectors.agent_fix import (
     eval_review,
     github_ship_source,
     held_back_cases,
+    is_recheck,
     overridable_regressions,
     too_few_held_back,
     verdict_tiers,
 )
 from simulate.selectors.agent_fix_issue import jobs_of_epochs, live_issue
+from simulate.selectors.agent_fix_verify import is_verify_change
 from simulate.selectors.agent_fix_wording import (
     CandidateWording,
     FixNames,
@@ -42,7 +44,11 @@ from simulate.selectors.agent_fix_wording import (
     plural,
     regressions,
 )
-from simulate.services.agent_fix_engine import ChangedFile, counted_files, load_object
+from simulate.services.agent_fix_engine import (
+    ChangedFile,
+    counted_files,
+    verified_candidate_patch,
+)
 from simulate.services.agent_fix_runs import (
     base_moved,
     record_override,
@@ -66,20 +72,49 @@ _BODY_CHARS = 60_000
 _FILES_LISTED = 50
 
 
+def _recheck_commit_override(fix_run: Any) -> str:
+    recheck = (fix_run.request or {}).get("recheck") or {}
+    commit = str(recheck.get("rebased_base_commit") or "").strip()
+    return commit if _COMMIT.fullmatch(commit) else ""
+
+
 def open_pull_request(
     candidate: AgentFixCandidate, *, user: Any, override_reason: str = ""
 ) -> str:
     """Open the candidate's pull request once and return its URL. Refused when the ref the
     agent runs from (its branch or tag) moved since the fix's commit, whatever the reason
     given: the fix proved its change on that commit alone."""
+    fix_run = candidate.fix_run
+    recheck = is_recheck(fix_run)
+    if is_verify_change(fix_run) and not (recheck and candidate.patch_object_key):
+        raise HostedHarnessError(
+            "fix_verify_no_pull_request",
+            "Verified versions are shipped by making them the environment default,"
+            " not as a pull request.",
+            status_code=422,
+        )
+    if recheck and not candidate.patch_object_key:
+        raise HostedHarnessError(
+            "fix_recheck_no_patch",
+            "This re-check has no rebased patch to open a pull request from.",
+            status_code=422,
+        )
     require_shippable(candidate, override_reason=override_reason)
     if candidate.pull_request_url:
         return candidate.pull_request_url
-    fix_run = candidate.fix_run
-    installation_id, repository, ref, commit = github_ship_source(
-        fix_run.base_agent_version_id, fix_run.source_run
-    )
-    patch = load_object(candidate.patch_object_key) or b""
+    recheck_commit = _recheck_commit_override(fix_run) if recheck else ""
+    if recheck_commit:
+        from simulate.selectors.agent_fix import _agent_runtime, _pull_request_source
+
+        installation_id, repository, ref, _ = _pull_request_source(
+            _agent_runtime(fix_run.base_agent_version_id), None, before_run=True
+        )
+        commit = recheck_commit
+    else:
+        installation_id, repository, ref, commit = github_ship_source(
+            fix_run.base_agent_version_id, fix_run.source_run
+        )
+    patch = verified_candidate_patch(candidate)
     branch = f"futureagi/fix-{str(fix_run.id)[:8]}-{candidate.attempt}"
     with GitHubAppTokenProvider.from_settings().credential(installation_id) as token:
         base = _base_branch(repository, ref, token)

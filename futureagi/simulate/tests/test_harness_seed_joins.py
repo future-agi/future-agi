@@ -67,7 +67,7 @@ def test_a_case_citing_seed_records_is_never_held_on_a_join_guessed_from_field_n
     assert view["reason"] != "broken_join"
 
 
-def _validated(environment, *, recorded):
+def _validated(environment, *, recorded, keys=None, agent=None):
     """A finished validation of the environment's pair, whose proofs were or were not read before its sandbox went."""
     import uuid
 
@@ -80,6 +80,10 @@ def _validated(environment, *, recorded):
         "certify_only": True,
         "scenario_proofs_recorded": recorded,
     }
+    if keys is not None:
+        payload["metadata"]["scenario_keys"] = keys
+    if agent is not None:
+        job.agent_version = agent
     job.pk = job.id = uuid.uuid4()
     job.environment_id = environment.id
     job.idempotency_key = f"check-{job.id}"
@@ -112,6 +116,30 @@ def test_a_validation_whose_proofs_could_not_be_read_holds_its_cases_until_one_i
     _validated(environment, recorded=True)
 
     assert _views(environment)[key]["state"] == "active"
+
+
+def test_unread_results_hold_only_the_attempted_agent_and_cases(
+    user, workspace, storage
+):
+    from simulate.tests.test_harness_readiness import _with_a2
+
+    environment, a2 = _with_a2(user, workspace, storage, "scoped-unread")
+    _suite(environment, _ten())
+    a, b = LOOKUP_KEYS[:2]
+    _proofs(environment, dict.fromkeys([a, b], PROVED))
+
+    _validated(environment, recorded=False, keys=[a])
+    views = _views(environment)
+    assert views[a]["reason"] == "proofs_unread"
+    assert views[b]["state"] == "active"
+    plan = selection.select_for_run(resolve_pairing(environment), keys=[a, b], trials=1)
+    assert plan.held == {a}
+
+    _validated(environment, recorded=True, keys=[b])
+    _validated(environment, recorded=False, keys=[b], agent=a2)
+    views = _views(environment)
+    assert views[a]["reason"] == "proofs_unread"
+    assert views[b]["state"] == "active"
 
 
 def test_a_cited_file_that_cannot_be_compared_just_now_holds_the_case_and_recovers(

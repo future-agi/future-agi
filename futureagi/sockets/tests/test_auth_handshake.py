@@ -4,12 +4,19 @@ from unittest.mock import AsyncMock
 import pytest
 
 from saml2_auth.tests.ws_helpers import WebsocketCommunicator
-from tfc.middleware.jwt_auth import JWTAuthMiddleware
+from tfc.middleware.jwt_auth import _AUTH_UNAVAILABLE, JWTAuthMiddleware
+
+SUBPROTOCOL_PATHS = [
+    "/ws/connect/",
+    "/ws/falcon-ai/",
+    "/ws/prompt-stream/",
+    "/ws/simulation-updates/",
+]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("root_path", ["", "/api", "/api/"])
-@pytest.mark.parametrize("path", ["/ws/connect/", "/ws/falcon-ai/"])
+@pytest.mark.parametrize("path", SUBPROTOCOL_PATHS)
 async def test_new_and_legacy_handshakes_deliver_the_same_scope(
     path, root_path, monkeypatch
 ):
@@ -46,8 +53,9 @@ async def test_new_and_legacy_handshakes_deliver_the_same_scope(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("root_path", ["", "/api/"])
 @pytest.mark.parametrize("offer", [[], ["bearer.invalid"]], ids=["missing", "rejected"])
+@pytest.mark.parametrize("path", SUBPROTOCOL_PATHS)
 async def test_rejected_handshake_selects_the_protocol_then_closes(
-    offer, root_path, monkeypatch
+    path, offer, root_path, monkeypatch
 ):
     inner = AsyncMock()
     middleware = JWTAuthMiddleware(inner)
@@ -55,7 +63,7 @@ async def test_rejected_handshake_selects_the_protocol_then_closes(
     monkeypatch.setattr(middleware, "get_user_from_token", validate)
     socket = WebsocketCommunicator(
         middleware,
-        f"{root_path.rstrip('/')}/ws/connect/?token=legacy",
+        f"{root_path.rstrip('/')}{path}?token=legacy",
         subprotocols=["fi.auth.v1", *offer],
     )
     socket.scope["root_path"] = root_path
@@ -69,3 +77,42 @@ async def test_rejected_handshake_selects_the_protocol_then_closes(
         validate.assert_awaited_once_with("invalid")
     else:
         validate.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("auth_result", "expected"),
+    [(None, 4003), (_AUTH_UNAVAILABLE, 1011)],
+    ids=["refused", "unavailable"],
+)
+async def test_subprotocol_auth_distinguishes_refused_and_unavailable(
+    auth_result, expected
+):
+    send = AsyncMock()
+    middleware = JWTAuthMiddleware(AsyncMock())
+    middleware.get_user_from_token = AsyncMock(return_value=auth_result)
+    scope = {
+        "type": "websocket",
+        "path": "/ws/connect/",
+        "root_path": "",
+        "query_string": b"",
+        "subprotocols": ["fi.auth.v1", "bearer.token"],
+    }
+
+    await middleware(scope, AsyncMock(), send)
+
+    messages = [call.args[0] for call in send.await_args_list]
+    assert messages[-1] == {
+        "type": "websocket.close",
+        "code": expected,
+        "reason": (
+            "Invalid token provided"
+            if expected == 4003
+            else "Authentication temporarily unavailable"
+        ),
+    }
+    message_types = [message["type"] for message in messages]
+    if expected == 4003:
+        assert message_types == ["websocket.accept", "websocket.close"]
+    else:
+        assert message_types == ["websocket.close"]

@@ -5,6 +5,7 @@ import json
 import os
 import re
 import runpy
+import shutil
 import subprocess
 import tempfile
 import textwrap
@@ -17,6 +18,12 @@ ROOT = SCRIPTS.parent.parent
 scope = runpy.run_path(str(SCRIPTS / "ci_scope.py"))
 plan = scope["plan"]
 ACCEPTANCE = "deploy/tests/update_e2e/acceptance.py"
+GIT = shutil.which("git")
+
+
+def group_plan(*args, **kwargs):
+    """plan() with the merge-group narrowing switched on (MERGE_GROUP_SCOPE)."""
+    return plan(*args, group_scope=True, **kwargs)
 
 
 def rehearsal(path):
@@ -250,6 +257,36 @@ class UpdateCiAdmission(unittest.TestCase):
                 job,
             )
 
+    def test_a_merge_group_plans_from_its_landed_base(self):
+        # api-contracts.yml's resolution, before the planner; a failure leaves
+        # the base empty and the planner then runs every ordinary job.
+        changes = workflow_job(self.WORKFLOW, "changes")
+        name = "      - name: Resolve the landed base of a merge group\n"
+        step = changes.split(name)
+        self.assertEqual(len(step), 2)
+        landed = step[1].split("\n      - ", 1)[0]
+        for line in (
+            "        id: landed\n",
+            "        if: github.event_name == 'merge_group'\n",
+            "        continue-on-error: true\n",
+            "        timeout-minutes: 3\n",
+            "        uses: actions/github-script@v7\n",
+        ):
+            self.assertIn(line, landed)
+        self.assertIn("basehead: `${branch}...${head_sha}`", landed)
+        self.assertIn("comparison.merge_base_commit?.sha", landed)
+        self.assertLess(changes.index("id: landed"), changes.index("id: filter"))
+        self.assertIn(
+            "          LANDED_BASE_SHA: ${{ steps.landed.outputs.result }}\n", changes
+        )
+        # Off unless the trusted repository variable is exactly "on".
+        self.assertIn(
+            "          MERGE_GROUP_SCOPE: ${{ vars.MERGE_GROUP_SCOPE }}\n", changes
+        )
+        policy = (SCRIPTS / "ci_scope.py").read_text()
+        self.assertIn('os.environ.get("LANDED_BASE_SHA", "")', policy)
+        self.assertIn('os.environ.get("MERGE_GROUP_SCOPE") == "on"', policy)
+
 
 class RehearsalInputs(unittest.TestCase):
     """Which changed paths start the two Real update rehearsals."""
@@ -424,6 +461,17 @@ def bootstrap(workflow):
     return textwrap.dedent(step.split("        run: |\n", 1)[1]).strip()
 
 
+COLLECTOR_WORKFLOW = SCRIPTS.parent / "workflows/fi-collector-ci.yml"
+
+
+def collector_filter():
+    """fi-collector-ci.yml's merge-group selection script."""
+    text = COLLECTOR_WORKFLOW.read_text()
+    step = text.split("      - name: Select collector checks\n", 1)[1]
+    step = step.split("\n\n", 1)[0]
+    return textwrap.dedent(step.split("        run: |\n", 1)[1])
+
+
 class CandidateScope(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -497,6 +545,74 @@ class CandidateScope(unittest.TestCase):
                 all(flags[k] for k in (*scope["SUITES"], "update_safety")), path
             )
 
+    def test_error_feed_is_independent_of_the_ordinary_queue_plan(self):
+        for path, needed in (
+            ("docs/unrelated.md", False),
+            ("frontend/src/api/errorFeed/error-feed.js", True),
+            ("frontend/src/components/ComplexFilter/numeric-input.ts", True),
+            ("frontend/src/api/project/observe-project-list.js", True),
+            ("futureagi/tracer/services/feed_alerts/events.py", True),
+            ("futureagi/tracer/services/grouping/publish.py", True),
+            ("futureagi/tracer/queries/eval_clustering.py", True),
+            ("futureagi/tracer/models/observation_span.py", True),
+            ("futureagi/model_hub/models/evals_metric.py", True),
+            ("futureagi/tracer/services/feed_escalation_settings.py", True),
+            ("futureagi/tracer/apps.py", True),
+            ("futureagi/tfc/permissions/utils.py", True),
+            ("futureagi/tfc/constants/levels.py", True),
+            ("futureagi/tfc/utils/api_contracts.py", True),
+            ("futureagi/accounts/models/organization_membership.py", True),
+            ("futureagi/accounts/views/rbac_views.py", True),
+            ("e2e/drivers/error_feed_driver.py", True),
+            ("e2e/lib/error-feed-settings.ts", True),
+            ("e2e/harness/new-entitled.spec.ts", True),
+            ("futureagi/tfc/temporal/drop_in/workflow.py", True),
+            ("futureagi/ee/usage/models/usage.py", True),
+            ("futureagi/tfc/licensing/types.py", True),
+            ("e2e/lib/scope-actors.ts", True),
+            ("e2e/flows/observe/unrelated.spec.ts", False),
+        ):
+            self.base = self.git("rev-parse", "HEAD")
+            self.write(path)
+            self.commit()
+            self.assertEqual(self.group()["flags"]["error_feed_needed"], needed, path)
+
+    def test_error_feed_scope_covers_first_party_imports_at_the_suite_boundaries(self):
+        backend = ROOT / "futureagi"
+        roots = [
+            ROOT / "e2e/drivers/error_feed_driver.py",
+            *sorted((backend / "tracer/services").glob("feed_escalation*.py")),
+            backend / "tracer/services/feed_alerts/events.py",
+            backend / "tracer/services/grouping/publish.py",
+            backend / "tracer/views/feed/escalation_settings.py",
+            backend / "tfc/permissions/utils.py",
+        ]
+        for entry in roots:
+            # Include function-local imports and `from package import module`;
+            # neither application imports nor a Django environment are needed.
+            for node in ast.walk(ast.parse(entry.read_text())):
+                if isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                    names = [
+                        node.module,
+                        *(f"{node.module}.{n.name}" for n in node.names),
+                    ]
+                elif isinstance(node, ast.Import):
+                    names = [n.name for n in node.names]
+                else:
+                    continue
+                for name in names:
+                    module = backend.joinpath(*name.split("."))
+                    for path in (module.with_suffix(".py"), module / "__init__.py"):
+                        if path.is_file():
+                            relative = path.relative_to(ROOT).as_posix()
+                            self.assertTrue(
+                                any(
+                                    scope["glob_match"](pattern, relative)
+                                    for pattern in scope["ERROR_FEED_PATHS"]
+                                ),
+                                f"{entry.name} imports {relative}",
+                            )
+
     def test_report_only_and_group_labels(self):
         self.write(".git-blame-ignore-revs")
         self.commit()
@@ -512,6 +628,7 @@ class CandidateScope(unittest.TestCase):
             head = self.git("rev-parse", "HEAD")
             flags = plan(event, head, head, head, "qualified")["flags"]
             self.assertTrue(all(flags[k] for k in scope["SUITES"]))
+            self.assertTrue(flags["error_feed_needed"])
             self.assertFalse(flags["executor_base"])
 
     def test_event_identities_required_but_unknown_impact_widens(self):
@@ -531,6 +648,307 @@ class CandidateScope(unittest.TestCase):
             changes=lambda *unused: (_ for _ in ()).throw(ValueError("diff")),
         ):
             self.assertTrue(all(self.group()["flags"].values()))
+
+    def queue(self, ahead, own):
+        """(landed, entry ahead, group head): a group of two entries on dev.
+
+        merge_group.base_sha is the entry ahead, which has not landed.
+        """
+        landed = self.git("rev-parse", "HEAD")
+        entry = landed
+        if ahead:
+            self.write(ahead, "ahead " + landed)
+            entry = self.commit()
+        self.write(own, "own " + landed)
+        return landed, entry, self.commit()
+
+    def test_merge_group_runs_update_ci_for_what_it_lands(self):
+        for ahead, own, expected in (
+            (None, "frontend/src/app.jsx", False),
+            (None, "docs/page.mdx", False),
+            ("frontend/src/a.jsx", "e2e/flows/a.spec.ts", False),
+            (None, "deploy/update/apply.py", True),
+            (None, "bin/update", True),
+            (None, "scripts/update-rehearsal-decision.sh", True),
+            (None, "docker-compose.yml", True),
+            # Backend source is on the pull request list (futureagi/**, **/*.py).
+            (None, "futureagi/tracer/views/observation_span.py", True),
+            # Every CI definition, whether the pull request list names it or not.
+            (None, ".github/workflows/e2e-ci.yml", True),
+            (None, ".github/workflows/update-ci.yml", True),
+            (None, ".github/actions/setup-node/action.yml", True),
+            (None, ".github/scripts/ci_scope.py", True),
+            (None, ".github/merge-queue/README.md", True),
+            # The entry ahead lands with this group.
+            ("deploy/update/apply.py", "frontend/src/app.jsx", True),
+            (".github/workflows/e2e-ci.yml", "frontend/src/app.jsx", True),
+        ):
+            for mode in ("", "qualified"):
+                with self.subTest(ahead=ahead, own=own, mode=mode):
+                    landed, entry, head = self.queue(ahead, own)
+                    result = group_plan(
+                        "merge_group", head, entry, head, mode, landed=landed
+                    )
+                    self.assertIs(result["flags"]["ordinary_update"], expected)
+                    self.assertEqual(result["update_diff_base"], landed)
+                    # Only Update CI's ordinary jobs narrow.
+                    self.assertTrue(result["flags"]["backend"])
+                    self.assertTrue(result["flags"]["collector"])
+        # The .github/ rule, not the pull request list, selects these.
+        for path in (
+            ".github/workflows/e2e-ci.yml",
+            ".github/actions/setup-node/action.yml",
+            ".github/merge-queue/README.md",
+        ):
+            self.assertFalse(scope["update_ci_relevant"]({path.encode()}), path)
+            self.assertTrue(scope["update_ci_group_relevant"]({path.encode()}), path)
+        # Planned from the event base alone, this group would skip the jobs.
+        landed, entry, head = self.queue(
+            "deploy/update/apply.py", "frontend/src/app.jsx"
+        )
+        result = group_plan("merge_group", head, entry, head, "", landed=entry)
+        self.assertFalse(result["flags"]["ordinary_update"])
+        result = group_plan("merge_group", head, entry, head, "", landed=landed)
+        self.assertTrue(result["flags"]["ordinary_update"])
+
+    def test_merge_group_narrowing_is_off_until_the_variable_opts_in(self):
+        landed, entry, head = self.queue(None, "frontend/src/app.jsx")
+        # Positive control: switched on, this group skips the ordinary jobs.
+        result = group_plan("merge_group", head, entry, head, "", landed=landed)
+        self.assertFalse(result["flags"]["ordinary_update"])
+        self.assertEqual(result["update_diff_base"], landed)
+        # Switched off (the default), in either CI_SCOPE_MODE, they all run.
+        for mode in ("", "qualified"):
+            with self.subTest(mode=mode):
+                result = plan("merge_group", head, entry, head, mode, landed=landed)
+                self.assertTrue(result["flags"]["ordinary_update"])
+                self.assertIsNone(result["update_diff_base"])
+
+    def test_a_pull_request_plan_ignores_the_landed_base(self):
+        # The landed base predates the pull request's fork point, and its diff
+        # to the head touches the Update CI list. Only update_diff_base tells
+        # whether the planner read it: the landed diff covers the head's own
+        # changes, so ordinary_update cannot.
+        landed = self.git("rev-parse", "HEAD")
+        self.write("deploy/update/apply.py")
+        base = self.commit()
+        for own, expected in (
+            ("frontend/src/app.jsx", False),
+            ("futureagi/tracer/models.py", True),
+        ):
+            self.git("checkout", "-q", "-B", "work", base)
+            self.write(own)
+            head = self.commit()
+            self.git("checkout", "-q", "dev")
+            self.git("reset", "-q", "--hard", base)
+            self.git("merge", "-q", "--no-ff", "work", "-m", "event merge")
+            tested = self.git("rev-parse", "HEAD")
+            for mode in ("", "qualified"):
+                with self.subTest(own=own, mode=mode):
+                    # Switched on, so only the event check keeps it out.
+                    result = group_plan(
+                        "pull_request", tested, base, head, mode, landed=landed
+                    )
+                    self.assertIs(result["flags"]["ordinary_update"], expected)
+                    self.assertIsNone(result["update_diff_base"])
+                    # Positive control: a group on the same tree reads it.
+                    result = group_plan(
+                        "merge_group", tested, base, tested, mode, landed=landed
+                    )
+                    self.assertEqual(result["update_diff_base"], landed)
+
+    def test_merge_group_without_a_landed_base_runs_update_ci(self):
+        self.git("checkout", "-qb", "side")
+        self.write("side-file")
+        side = self.commit()
+        self.git("checkout", "-q", "dev")
+        landed, entry, head = self.queue(None, "frontend/src/app.jsx")
+        # Positive control: the same group with its landed base skips them.
+        result = group_plan("merge_group", head, entry, head, "", landed=landed)
+        self.assertFalse(result["flags"]["ordinary_update"])
+        for unknown in (None, "", "not-a-sha", "0" * 40, "a" * 40, head, side):
+            with self.subTest(landed=unknown):
+                result = group_plan(
+                    "merge_group", head, entry, head, "", landed=unknown
+                )
+                self.assertTrue(result["flags"]["ordinary_update"])
+                self.assertIsNone(result["update_diff_base"])
+
+        def unreadable(base, tip):
+            if base == landed:
+                raise ValueError("unavailable")
+            return {b"frontend/src/app.jsx"}
+
+        with patch.dict(plan.__globals__, changes=unreadable):
+            result = group_plan("merge_group", head, entry, head, "", landed=landed)
+            self.assertTrue(result["flags"]["ordinary_update"])
+            self.assertIsNone(result["update_diff_base"])
+        # Every other event ignores the landed base (pull requests: see
+        # test_a_pull_request_plan_ignores_the_landed_base).
+        for event in ("push", "schedule", "workflow_dispatch"):
+            result = group_plan(event, head, head, head, "", landed=landed)
+            self.assertTrue(result["flags"]["ordinary_update"], event)
+            self.assertIsNone(result["update_diff_base"], event)
+
+    def test_update_ci_loader_passes_the_landed_base_to_the_policy(self):
+        driver = bootstrap("update-ci.yml")
+        self.write(".github/scripts/ci_scope.py", (SCRIPTS / "ci_scope.py").read_text())
+        landed = self.commit()
+        self.write("frontend/src/app.jsx")
+        entry = self.commit()
+        self.write("docs/page.mdx")
+        head = self.commit()
+
+        def run(landed_base, switch="on"):
+            with tempfile.TemporaryDirectory() as temp:
+                output = Path(temp) / "outputs"
+                env = dict(
+                    os.environ,
+                    BASE_SHA=entry,
+                    HEAD_SHA=head,
+                    LANDED_BASE_SHA=landed_base,
+                    MERGE_GROUP_SCOPE=switch,
+                    CI_SCOPE_MODE="",
+                    GITHUB_SHA=head,
+                    GITHUB_EVENT_NAME="merge_group",
+                    GITHUB_OUTPUT=str(output),
+                    RUNNER_TEMP=temp,
+                )
+                subprocess.run(
+                    ["bash", "-ec", driver], env=env, check=True, capture_output=True
+                )
+                return dict(
+                    line.split("=", 1) for line in output.read_text().splitlines()
+                )
+
+        result = run(landed)
+        self.assertEqual(result["ordinary_update"], "false")
+        self.assertEqual(json.loads(result["scope"])["update_diff_base"], landed)
+        # The landed step failed or timed out: every ordinary job runs.
+        self.assertEqual(run("")["ordinary_update"], "true")
+        # Empty (an unset variable) or any value but exactly "on": all run.
+        for switch in ("", "true", "On", "on "):
+            with self.subTest(switch=switch):
+                result = run(landed, switch)
+                self.assertEqual(result["ordinary_update"], "true")
+                self.assertIsNone(json.loads(result["scope"])["update_diff_base"])
+
+    def collector(self, base, head, fetch=0, tested=None):
+        """fi-collector-ci.yml's merge-group selection, as the runner runs it."""
+        with tempfile.TemporaryDirectory() as temp:
+            wrapper = Path(temp) / "git"
+            wrapper.write_text(
+                "#!/bin/sh\n"
+                '[ "$1" = fetch ] && exit "$FAKE_FETCH_STATUS"\n'
+                f'exec "{GIT}" "$@"\n'
+            )
+            wrapper.chmod(0o700)
+            output = Path(temp) / "outputs"
+            # The runner's default shell: bash --noprofile --norc -eo pipefail.
+            shell = ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c"]
+            subprocess.run(
+                [*shell, collector_filter()],
+                env=dict(
+                    os.environ,
+                    PATH=temp + os.pathsep + os.environ["PATH"],
+                    FAKE_FETCH_STATUS=str(fetch),
+                    BASE_SHA=base,
+                    HEAD_SHA=head,
+                    GITHUB_SHA=tested or head,
+                    GITHUB_OUTPUT=str(output),
+                ),
+                check=True,
+                capture_output=True,
+            )
+            return output.read_text()
+
+    def test_collector_merge_group_runs_for_what_it_lands(self):
+        for ahead, own, expected in (
+            (None, "futureagi/accounts/views/user.py", "false"),
+            (None, "futureagi/tracer/services/clickhouse/v2/span_reader.py", "false"),
+            (None, "frontend/src/app.jsx", "false"),
+            (None, "docs/page.mdx", "false"),
+            (None, "fi-collector/pkg/server/server.go", "true"),
+            (None, "deploy/standalone/bin/start", "true"),
+            (None, "docker-compose.yml", "true"),
+            (None, "futureagi/tracer/services/clickhouse/oss_cdc_install.py", "true"),
+            # Read by go test and mounted by the benchmark's compose file.
+            (None, "futureagi/tracer/utils/helper.py", "true"),
+            (None, "futureagi/.ci/clickhouse-storage-policy.xml", "true"),
+            (None, ".github/workflows/fi-collector-ci.yml", "true"),
+            (None, ".github/workflows/e2e-ci.yml", "true"),
+            (None, ".github/actions/setup-helm-tools/action.yml", "true"),
+            (None, ".github/scripts/ci_scope.py", "true"),
+            # The entry ahead lands with this group.
+            ("fi-collector/main.go", "frontend/src/app.jsx", "true"),
+        ):
+            with self.subTest(ahead=ahead, own=own):
+                landed, _, head = self.queue(ahead, own)
+                self.assertEqual(
+                    self.collector(landed, head), f"collector={expected}\n"
+                )
+
+    def test_collector_merge_group_without_a_landed_base_runs_everything(self):
+        landed, entry, head = self.queue(
+            "fi-collector/main.go", "frontend/src/app.jsx"
+        )
+        # Positive controls: the landed base sees the entry ahead, the event
+        # base alone would not.
+        self.assertEqual(self.collector(landed, head), "collector=true\n")
+        self.assertEqual(self.collector(entry, head), "collector=false\n")
+        for base, fetch, tested in (
+            ("", 0, None),
+            ("not-a-sha", 0, None),
+            ("a" * 40, 0, None),
+            (entry, 1, None),
+            (entry, 0, landed),
+        ):
+            with self.subTest(base=base, fetch=fetch, tested=tested):
+                self.assertEqual(
+                    self.collector(base, head, fetch, tested), "collector=true\n"
+                )
+
+    def test_collector_jobs_wait_for_the_merge_group_selection(self):
+        text = COLLECTOR_WORKFLOW.read_text()
+        triggers = text.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        pulled, pushed = (
+            re.findall(r'^      - "([^"]+)"$', block, re.MULTILINE)
+            for block in triggers.split("  push:\n", 1)
+        )
+        self.assertGreater(len(pushed), 15)
+        self.assertEqual(pulled, pushed)
+        listed = re.findall(r"^  '([^']+)'$", collector_filter(), re.MULTILINE)
+        self.assertEqual(listed, [*pushed, ".github/**"])
+        changes = workflow_job(text, "changes")
+        self.assertIn(
+            "    if: github.event_name == 'merge_group'"
+            " && vars.MERGE_GROUP_SCOPE == 'on'\n",
+            changes,
+        )
+        self.assertIn("        continue-on-error: true\n", changes)
+        self.assertIn("basehead: `${branch}...${head_sha}`", changes)
+        names = re.findall(
+            r"^  ([a-z0-9-]+):$", text.split("\njobs:\n", 1)[1], re.MULTILINE
+        )
+        self.assertEqual(
+            names,
+            [
+                "changes",
+                "collector",
+                "integration",
+                "otlp-benchmark-smoke",
+                "replicated",
+                "compose",
+            ],
+        )
+        gate = (
+            "    if: ${{ !cancelled() && (needs.changes.result != 'success'"
+            " || needs.changes.outputs.collector != 'false') }}\n"
+        )
+        for job in names[1:]:
+            head = workflow_job(text, job).split("    steps:", 1)[0]
+            self.assertIn("    needs: changes\n", head, job)
+            self.assertIn(gate, head, job)
 
     def test_diverged_pr_selects_head_diff_but_records_actual_merge_tree(self):
         self.git("checkout", "-qb", "work")
@@ -675,40 +1093,178 @@ class CandidateScope(unittest.TestCase):
         # No job keeps a narrower guard, so a stray label starts none.
         self.assertNotIn("!(" + edit + ")", text)
 
-    def test_private_overlay_is_not_selected_from_merge_group_heads(self):
+    def test_backend_aggregate_ignores_optional_extended_overlay(self):
+        workflow = (SCRIPTS.parent / "workflows/backend-ci.yml").read_text()
+        aggregate = workflow_job(workflow, "backend-tests")
+        verdict = aggregate.split("          jq -e '\n", 1)[1].split(
+            '          \' <<<"$NEEDS"', 1
+        )[0]
+        shards = json.dumps(
+            {"include": [{"suite": "main", "name": "pytest", "group": n} for n in (1, 2)]}
+        )
+        required = {
+            "changes": {
+                "result": "success",
+                "outputs": {
+                    "backend": "true",
+                    "metrics": "true",
+                    "update_safety": "false",
+                    "executor_base": "false",
+                    "internal": "true",
+                    "shards": shards,
+                },
+            },
+            "policy-self-test": {"result": "success"},
+            "update-safety": {"result": "success"},
+            "code-executor-base-pin": {"result": "skipped"},
+            # Shards ran hosted (test); the GCE watchdog, its result reader
+            # and the hosted rerun of preempted GCE shards were skipped
+            # (routing off).
+            "gce": {"result": "skipped"},
+            "gce-result": {"result": "skipped"},
+            "gce-rerun": {"result": "skipped"},
+        }
+        for job in (
+            "plan",
+            "test",
+            "collection",
+            "terminal-parity",
+            "saml-multiworker",
+            "migrated-database",
+            "agentic-eval",
+            "slim-smoke",
+        ):
+            required[job] = {"result": "success"}
+
+        def accepts(needs):
+            return (
+                subprocess.run(
+                    ["jq", "-e", verdict],
+                    input=json.dumps(needs),
+                    text=True,
+                    capture_output=True,
+                ).returncode
+                == 0
+            )
+
+        dependencies = aggregate.split("    needs:", 1)[1].split("    if:", 1)[0]
+        with self.subTest(case="required dependencies"):
+            # queue-pool only picks this job's runner; the verdict never reads it.
+            self.assertEqual(
+                set(re.findall(r"[a-z][a-z0-9-]*", dependencies)),
+                set(required) | {"queue-pool"},
+            )
+            self.assertNotIn("queue-pool", verdict)
+        for overlay in (None, "success", "skipped", "failure", "cancelled"):
+            with self.subTest(extended_overlay=overlay):
+                needs = dict(required)
+                if overlay is not None:
+                    needs["extended-overlay"] = {"result": overlay}
+                self.assertTrue(accepts(needs))
+        for job, expected in required.items():
+            with self.subTest(wrong_result=job):
+                wrong = "success" if expected["result"] == "skipped" else "skipped"
+                self.assertFalse(
+                    accepts({**required, job: {**expected, "result": wrong}})
+                )
+        # The same verdict when the shards ran on the GCE pool: the watchdog
+        # chose gce and the GCE run reports every planned shard successful.
+        watchdog = {"result": "success", "outputs": {"leg": "gce", "run_id": "200", "run_attempt": "1"}}
+        every = json.dumps({"main/1": "success", "main/2": "success"})
+        gce = {
+            **required,
+            "test": {"result": "skipped"},
+            "gce": watchdog,
+            "gce-result": {"result": "success", "outputs": {"shards": every}},
+        }
+        with self.subTest(case="shards on the GCE pool"):
+            self.assertTrue(accepts(gce))
+        for wrong in ("failure", "cancelled", "skipped"):
+            with self.subTest(gce_result=wrong):
+                self.assertFalse(accepts({**gce, "gce-result": {"result": wrong, "outputs": {}}}))
+                self.assertFalse(accepts({**gce, "gce": {"result": wrong, "outputs": {}}}))
+        for shard in ("failure", "running", "none"):
+            with self.subTest(gce_shard=shard):
+                one = json.dumps({"main/1": "success", "main/2": shard})
+                self.assertFalse(accepts({**gce, "gce-result": {"result": "success", "outputs": {"shards": one}}}))
+        with self.subTest(case="both shard legs ran"):
+            self.assertFalse(accepts({**gce, "test": {"result": "success"}}))
+        with self.subTest(case="neither leg ran"):
+            self.assertFalse(accepts({**required, "test": {"result": "skipped"}}))
+        # Fallback to hosted: the GCE run is read to the end and must show no
+        # shard verdict of its own.
+        fallback = {
+            **required,
+            "gce": {"result": "success", "outputs": {"leg": "hosted", "run_id": "200", "run_attempt": "1"}},
+            "gce-result": {"result": "success", "outputs": {"shards": json.dumps({"main/1": "none", "main/2": "none"})}},
+        }
+        with self.subTest(case="fallback to hosted"):
+            self.assertTrue(accepts(fallback))
+        with self.subTest(case="fallback after a GCE shard concluded"):
+            ran = json.dumps({"main/1": "none", "main/2": "success"})
+            self.assertFalse(accepts({**fallback, "gce-result": {"result": "success", "outputs": {"shards": ran}}}))
+        # Spot preemption: a GCE shard whose runner was proven lost passes
+        # only through its hosted rerun (gce-rerun), which lists exactly the
+        # preempted shards. test_gce_route.py VerdictTest runs the same
+        # verdict on the result reader's own outputs.
+        lost = json.dumps({"main/1": "success", "main/2": "preempted"})
+        again = json.dumps({"include": [{"suite": "main", "name": "pytest", "group": 2}]})
+        preempted = {
+            **gce,
+            "gce-result": {"result": "success", "outputs": {"shards": lost, "rerun": again}},
+            "gce-rerun": {"result": "success"},
+        }
+        with self.subTest(case="preempted, then the hosted rerun passed"):
+            self.assertTrue(accepts(preempted))
+        for wrong in ("failure", "cancelled", "skipped"):
+            with self.subTest(case="preempted, rerun", rerun=wrong):
+                self.assertFalse(accepts({**preempted, "gce-rerun": {"result": wrong}}))
+        other = json.dumps({"include": [{"suite": "main", "name": "pytest", "group": 1}]})
+        for rerun in ("", other, "{", json.dumps({"include": "x"})):
+            with self.subTest(case="rerun not exactly the preempted shards", rerun=rerun):
+                self.assertFalse(accepts({**preempted, "gce-result": {
+                    "result": "success", "outputs": {"shards": lost, "rerun": rerun}}}))
+        with self.subTest(case="a rerun without a preempted shard"):
+            self.assertFalse(accepts({**gce, "gce-rerun": {"result": "success"}}))
+        with self.subTest(case="a preempted shard after a fallback counts as a second leg"):
+            self.assertFalse(accepts({**fallback, "gce-result": {"result": "success", "outputs": {
+                "shards": json.dumps({"main/1": "none", "main/2": "preempted"})}}}))
+        changes = required["changes"]
+        for flag in changes["outputs"]:
+            with self.subTest(invalid_flag=flag):
+                invalid = {**changes["outputs"], flag: ""}
+                self.assertFalse(
+                    accepts({**required, "changes": {**changes, "outputs": invalid}})
+                )
+
+    def test_overlay_requires_an_internal_event_in_the_upstream_repository(self):
         workflow = (SCRIPTS.parent / "workflows/backend-ci.yml").read_text()
         selector = workflow.split("      - id: overlay\n")[1].split(
             "      - id: shards"
         )[0]
         script = textwrap.dedent(selector.split("        run: |\n")[1])
-        for event, head_repo, members, wanted, caller in (
-            ("pull_request", "base/repo", [], "true", "Backend CI"),
-            ("pull_request", "fork/repo", [], "false", "Backend CI"),
-            ("pull_request", "", [], "false", "Backend CI"),
+        upstream = "future-agi/future-agi"
+        fork = "fork/future-agi"
+        queue = "Backend merge queue"
+        for repo, event, head_repo, members, wanted, caller in (
+            (upstream, "pull_request", upstream, [], "true", "Backend CI"),
+            (upstream, "pull_request", fork, [], "false", "Backend CI"),
+            (upstream, "pull_request", "", [], "false", "Backend CI"),
             # Retarget proof forwards no secrets: an OSS run, like the queue.
-            ("pull_request", "base/repo", [], "false", "Retarget proof"),
-            ("pull_request", "fork/repo", [], "false", "Retarget proof"),
-            # Unchanged: dev/main pushes, dispatches and schedules are internal.
-            ("workflow_dispatch", "", [], "true", "Backend CI"),
-            ("schedule", "", [], "true", "Backend CI"),
-            (
-                "merge_group",
-                "",
-                ["base/repo", "base/repo"],
-                "false",
-                "Backend merge queue",
-            ),
-            (
-                "merge_group",
-                "",
-                ["base/repo", "fork/repo"],
-                "false",
-                "Backend merge queue",
-            ),
-            ("push", "", [], "true", "Backend CI"),
+            (upstream, "pull_request", upstream, [], "false", "Retarget proof"),
+            (upstream, "pull_request", fork, [], "false", "Retarget proof"),
+            (upstream, "merge_group", "", [upstream, upstream], "false", queue),
+            (upstream, "merge_group", "", [upstream, fork], "false", queue),
+            (upstream, "push", "", [], "true", "Backend CI"),
+            (upstream, "workflow_dispatch", "", [], "true", "Backend CI"),
+            (upstream, "schedule", "", [], "true", "Backend CI"),
+            (fork, "push", "", [], "false", "Backend CI"),
+            (fork, "workflow_dispatch", "", [], "false", "Backend CI"),
+            (fork, "schedule", "", [], "false", "Backend CI"),
+            (fork, "pull_request", fork, [], "false", "Backend CI"),
         ):
             with self.subTest(
-                event=event, members=members, head=head_repo, caller=caller
+                repo=repo, event=event, members=members, head=head_repo, caller=caller
             ):
                 # Both group compositions produce the same GitHub event shape:
                 # the head is a synthetic ref, not the provenance of its members.
@@ -731,7 +1287,7 @@ class CandidateScope(unittest.TestCase):
                         os.environ,
                         GITHUB_EVENT_NAME=event,
                         GITHUB_WORKFLOW=caller,
-                        GITHUB_REPOSITORY="base/repo",
+                        GITHUB_REPOSITORY=repo,
                         PR_HEAD_REPO=head_repo,
                         GITHUB_EVENT_PATH=str(Path("event").resolve()),
                         GITHUB_OUTPUT=str(output),
@@ -742,12 +1298,26 @@ class CandidateScope(unittest.TestCase):
         self.assertNotIn("test_ci_scope.py", changes)
         self.assertIn('.["policy-self-test"].result == "success"', workflow)
         steps = workflow.split("\n      - ")
+        # The off-pool shard guard reads only whether the token is set (a
+        # boolean, never the value) and fails its job when it is.
+        (off_pool_guard,) = [s for s in steps if "id: off-pool-guard\n" in s]
+        self.assertEqual(
+            [
+                line.strip()
+                for line in off_pool_guard.splitlines()
+                if "secrets." in line
+            ],
+            ["HAS_EE_TOKEN: ${{ secrets.EE_REPO_READ_TOKEN != '' }}"],
+        )
         token_steps = [
             s
             for s in steps
-            if "secrets.EE_REPO_READ_TOKEN" in s or "with: *ee_checkout" in s
+            if ("secrets.EE_REPO_READ_TOKEN" in s or "with: *ee_checkout" in s)
+            and s is not off_pool_guard
         ]
-        self.assertEqual(len(token_steps), 2)  # shards, independent control
+        self.assertEqual(
+            len(token_steps), 3
+        )  # shards, independent control, cloud suite
         guards = [
             next(
                 line.strip()
@@ -756,13 +1326,7 @@ class CandidateScope(unittest.TestCase):
             )
             for s in token_steps
         ]
-        self.assertCountEqual(
-            guards,
-            [
-                "if: env.IS_INTERNAL_RUN == 'true'",
-                "if: env.IS_INTERNAL_RUN == 'true'",
-            ],
-        )
+        self.assertEqual(guards, ["if: env.IS_INTERNAL_RUN == 'true'"] * 3)
         for step in token_steps:
             self.assertRegex(
                 step,
@@ -771,7 +1335,10 @@ class CandidateScope(unittest.TestCase):
         self.assertIn(
             "IS_INTERNAL_RUN: ${{ needs.changes.outputs.internal }}", workflow
         )
-        self.assertEqual(workflow.count("env: *backend_database_env"), 2)
+        # test, migrated-database, extended-overlay, and gce-rerun (which
+        # runs the test job's own steps, by alias, for a preempted GCE shard:
+        # its EE checkout step is that same guarded step).
+        self.assertEqual(workflow.count("env: *backend_database_env"), 4)
 
     def test_loader_uses_base_policy_and_bootstraps_conservatively(self):
         driver = bootstrap("backend-ci.yml")

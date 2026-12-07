@@ -1,6 +1,6 @@
 import PropTypes from "prop-types";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
@@ -22,20 +22,24 @@ import { paths } from "src/routes/paths";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
 import {
   createHarnessAdaptation,
-  useHarnessReleaseFit,
+  createHarnessCustomization,
 } from "src/api/harness/releases";
 import { harnessJobQuery } from "src/api/simulate-environments/environment";
-import { useAgentDefinitionVersions } from "src/api/agent-definition/agent-definition-version";
+import { useAgentDetail } from "src/api/agents/agentDetail";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
-import UiOnlyFlag from "../../components/UiOnlyFlag";
+import AgentTracingProjectNote from "src/sections/agent-playground/connected/detail/AgentTracingProjectNote";
 import ViewerLock from "../../components/ViewerLock";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
 import { WORKSPACE_COPY } from "../../workspace/workspace.constants";
 import { BTN_SX, INPUT_SX, T12, T13 } from "../drawerStyles";
 import { modalityOfWorld } from "../worlds";
+import ReadyAgentConnectSidebar, {
+  READY_CONNECT_PARAM,
+} from "./ReadyAgentConnectSidebar";
 import AgentPicker, { useWorldAgents } from "./AgentPicker";
 import { StartCard } from "./startBits";
 import WorldFitReport from "./WorldFitReport";
+import { useAdaptedVersion, useFit } from "./useAgentFit";
 import { fitVerdict, pairedRows, pairingOf } from "./worldFit";
 
 const footSx = {
@@ -227,56 +231,6 @@ WorldTab.propTypes = {
   onUse: PropTypes.func.isRequired,
 };
 
-/* The version adapted: the agent's active (production) version, else its latest. Versions come a
-   page at a time, newest first, so pages are read until the active one is found. */
-function useAdaptedVersion(agentId) {
-  const {
-    data,
-    isLoading,
-    isFetching,
-    error,
-    refetch,
-    hasNextPage,
-    fetchNextPage,
-  } = useAgentDefinitionVersions({ selectedAgentId: agentId });
-  const rows = useMemo(
-    () => (data?.pages || []).flatMap((p) => p?.results || []),
-    [data],
-  );
-  const active = rows.find((v) => v.is_active || v.status === "active");
-  const more = Boolean(agentId && !active && hasNextPage);
-  useEffect(() => {
-    if (more && !isFetching && !error) fetchNextPage();
-    // A page that lands within one render changes only `rows`.
-  }, [more, rows, isFetching, error, fetchNextPage]);
-  return {
-    version: active || (more ? null : rows[0]) || null,
-    isLoading: Boolean(agentId) && (isLoading || (more && !error)),
-    error,
-    refetch,
-  };
-}
-
-/* How the agent fits the suite, and the last fit read for this suite and version: a pairing
-   that can't be counted keeps its table. */
-function useFit(choice) {
-  const query = useHarnessReleaseFit(choice);
-  const key = `${choice.suiteId}:${choice.agentVersionId}`;
-  const [last, setLast] = useState({ key: null, fit: null });
-  useEffect(() => {
-    if (query.data) setLast({ key, fit: query.data });
-  }, [key, query.data]);
-  const kept = last.key === key ? last.fit : null;
-  return {
-    fit: choice.agentVersionId ? query.data || kept : null,
-    // False while the fit shown counts another pairing than the one asked for.
-    counted: Boolean(query.data && !query.isPlaceholderData),
-    isFetching: Boolean(query.isFetching),
-    error: query.isError ? query.error : null,
-    retry: query.refetch,
-  };
-}
-
 const suiteLabel = (suite) =>
   suite.name.endsWith("_base") ? "Base suite" : suite.name;
 
@@ -348,21 +302,15 @@ function Preparing({ jobId, onFailed, onClose }) {
     navigate,
     onFailed,
   ]);
+  const [waitExpired, setWaitExpired] = useState(false);
   const overdue = completed && !run && !refused && !notStarted;
   useEffect(() => {
     if (!overdue) return undefined;
-    const timer = setTimeout(
-      () =>
-        onFailed(
-          compositionId
-            ? "Your environment is ready, but its run didn't start. Open it to run the cases."
-            : "Preparing finished without a run. Try again.",
-          compositionId,
-        ),
-      RUN_WAIT_MS,
-    );
+    // Elapsed time is not a run outcome. Keep polling this job with the original
+    // operation intact until the server confirms a run or an explicit failure.
+    const timer = setTimeout(() => setWaitExpired(true), RUN_WAIT_MS);
     return () => clearTimeout(timer);
-  }, [overdue, compositionId, onFailed]);
+  }, [overdue]);
   return (
     <Stack spacing={0.75}>
       <Stack spacing={0.75} role="status" aria-label="Preparing your run">
@@ -395,6 +343,11 @@ function Preparing({ jobId, onFailed, onClose }) {
           </Stack>
         ))}
       </Stack>
+      {overdue && waitExpired && (
+        <Alert severity="info" sx={{ ...T12 }}>
+          Run status is not confirmed yet. Still checking the original run.
+        </Alert>
+      )}
       {isError && (
         <Alert
           severity="error"
@@ -438,15 +391,53 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
   const queryClient = useQueryClient();
   const { canEdit, canRun } = useSimulationAccess();
   const modality = modalityOfWorld(world);
-  const { agents, isLoading } = useWorldAgents(modality);
+  const [, setConnectParams] = useSearchParams();
+  const [connectedId, setConnectedId] = useState(null);
+  const { data: connected, error: connectedError } =
+    useAgentDetail(connectedId);
+  const { agents: listedAgents, isLoading } = useWorldAgents(modality, {
+    persistedOnly: true,
+  });
+  // A previously connected agent can be outside the first page of the list.
+  const agents =
+    connected?.agentType === modality &&
+    !listedAgents.some((a) => a.id === connected.id)
+      ? [{ ...connected, modality: connected.agentType }, ...listedAgents]
+      : listedAgents;
   const [agentId, setAgentId] = useState(null);
+  const [linkedByAgent, setLinkedByAgent] = useState({});
   const agent = agents.find((a) => a.id === agentId) || null;
+  const agentDetailQuery = useAgentDetail(agentId, {
+    enabled: Boolean(agentId && agent?.observeProject === undefined),
+  });
+  const resolvedAgent = agent
+    ? agentDetailQuery.data
+      ? { ...agent, ...agentDetailQuery.data }
+      : agent
+    : null;
+  const effectiveProject =
+    resolvedAgent?.observeProject ??
+    (agentId ? linkedByAgent[agentId] ?? null : null);
+  const effectiveAgent = resolvedAgent
+    ? effectiveProject
+      ? { ...resolvedAgent, observeProject: effectiveProject }
+      : resolvedAgent
+    : null;
+  const waitingForProject = Boolean(
+    agent && agent.observeProject === undefined && agentDetailQuery.isLoading,
+  );
+  const projectStateKnown = Boolean(
+    agent &&
+      (agent.observeProject !== undefined ||
+        Boolean(agentDetailQuery.data) ||
+        Boolean(agentId && linkedByAgent[agentId])),
+  );
   const {
     version,
     isLoading: versionLoading,
     error: versionsError,
     refetch: refetchVersions,
-  } = useAdaptedVersion(agent?.sample ? null : agentId);
+  } = useAdaptedVersion(agentId);
   const suites = world.release?.suites?.length
     ? world.release.suites
     : [world.suite];
@@ -455,7 +446,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
   const [suiteAnchor, setSuiteAnchor] = useState(null);
   // The pairing the person changed for this version (null: the suggestion).
   const [edited, setEdited] = useState({ versionId: null, pairing: null });
-  const versionId = agent && !agent.sample ? version?.id || null : null;
+  const versionId = agent ? version?.id || null : null;
   const pairing = edited.versionId === versionId ? edited.pairing : null;
   const fitQuery = useFit({
     suiteId: suite.id,
@@ -554,24 +545,20 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
     Boolean(fit && fitQuery.counted) && !(fit.agent_tools || []).length;
   const blocked = !agent
     ? null
-    : agent.sample
+    : versionsError && !version
       ? {
-          text: "A sample agent can't be used. Connect your agent from Build environment's Connect your agent, or from Agents",
+          error: `Couldn't read the agent's versions: ${errorMessage(versionsError)}`,
+          retry: refetchVersions,
         }
-      : versionsError && !version
-        ? {
-            error: `Couldn't read the agent's versions: ${errorMessage(versionsError)}`,
-            retry: refetchVersions,
-          }
-        : versionLoading
-          ? { loading: "Reading the agent's versions" }
-          : !version
-            ? { text: "This agent has no version to use yet" }
-            : fitQuery.error
-              ? { error: errorMessage(fitQuery.error), retry: fitQuery.retry }
-              : !fit
-                ? { loading: "Reading your agent's tools" }
-                : null;
+      : versionLoading
+        ? { loading: "Reading the agent's versions" }
+        : !version
+          ? { text: "This agent has no version to use yet" }
+          : fitQuery.error
+            ? { error: errorMessage(fitQuery.error), retry: fitQuery.retry }
+            : !fit
+              ? { loading: "Reading your agent's tools" }
+              : null;
   const waiting =
     !fit ||
     !fitQuery.counted ||
@@ -579,7 +566,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
     Boolean(blocked) ||
     submitting;
   const runTip = none
-    ? "Nothing can be measured yet — pair a world tool, or choose another world"
+    ? "Nothing can be measured yet. Pair a world tool, or choose another world."
     : "";
 
   return (
@@ -592,8 +579,54 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
           onChange={choose}
           modality={modality}
           disabled={submitting}
-          subtitle={`Your ${modality === "voice" ? "voice" : "chat"} agents — this world is for ${modality === "voice" ? "voice" : "chat"} agents.`}
+          onConnect={() =>
+            setConnectParams(
+              (previous) => {
+                const next = new URLSearchParams(previous);
+                next.set(READY_CONNECT_PARAM, "new");
+                return next;
+              },
+              { replace: true },
+            )
+          }
+          subtitle={`Choose a ${modality === "voice" ? "voice" : "chat"} agent, or connect one here.`}
         />
+        <ReadyAgentConnectSidebar
+          worldId={world.id}
+          modality={modality}
+          onConnected={(id) => {
+            setConnectedId(id);
+            choose(id);
+          }}
+        />
+        {connectedId === agentId &&
+          connected &&
+          connected.agentType !== modality && (
+            <Alert severity="info">
+              Your agent was connected, but this world requires a{" "}
+              {modality === "voice" ? "voice" : "chat"} agent. Choose a
+              compatible agent.
+            </Alert>
+          )}
+        {connectedError && !agent && (
+          <Alert severity="error">
+            Your agent was connected, but we couldn&apos;t reload it. Refresh to
+            select it.
+          </Alert>
+        )}
+        {effectiveAgent && projectStateKnown && !waitingForProject && (
+          <AgentTracingProjectNote
+            agent={effectiveAgent}
+            canEdit={canEdit}
+            showObservabilitySwitch={false}
+            onLinked={(proj) =>
+              setLinkedByAgent((prev) => ({
+                ...prev,
+                [effectiveAgent.id]: proj,
+              }))
+            }
+          />
+        )}
         {fit && (
           <WorldFitReport
             agentName={agent.name}
@@ -644,11 +677,18 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
           )}
           <Line
             label="Copied"
-            value={`${world.recordCount.toLocaleString()} seeded rows · ${plural(suite.scenario_count, "scenario")} · release ${world.releaseName}`}
+            value={[
+              world.recordCount != null &&
+                `${world.recordCount.toLocaleString()} seeded rows`,
+              plural(suite.scenario_count, "scenario"),
+              `release ${world.releaseName}`,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           />
           <Line
             label="Visibility"
-            value="Private to this workspace — the release stays unchanged"
+            value="Private to this workspace. The release stays unchanged."
           />
         </Stack>
         {error && (
@@ -807,14 +847,50 @@ function Line({ label, value }) {
 }
 Line.propTypes = { label: PropTypes.string, value: PropTypes.node };
 
-/* Customize: a private copy built from this world with the change asked for. */
+/*
+  Customize — a private copy of the ready world with the person's change
+  (env-world-customize). The builder starts from this world's records, tools and rules and
+  adds the change; its design opens at once and nothing is sealed until it's approved. No agent
+  is needed: the copy is the organization's own ready environment, listed as Private and used
+  with any agent once it's saved.
+*/
 function CustomizeTab({ world }) {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { canEdit } = useSimulationAccess();
   const [change, setChange] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState(null);
+  // One key per attempt: sending the same copy again is the same job.
+  const [key, setKey] = useState(harnessIdempotencyKey);
+  const ready = canEdit && Boolean(change.trim()) && !submitting;
+  const why =
+    canEdit && !change.trim() ? "Say what should change in the copy." : "";
+  const build = async () => {
+    setSubmitting(true);
+    setError(null);
+    try {
+      const created = await createHarnessCustomization({
+        suite_id: world.suite.id,
+        name: `${world.name} copy`,
+        change: change.trim(),
+        idempotency_key: key,
+      });
+      queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
+      navigate(
+        paths.dashboard.simulate.environments.detail(created.job.job_id),
+      );
+    } catch (requestError) {
+      if (requestError?.error === "idempotency_conflict")
+        setKey(harnessIdempotencyKey());
+      setError(errorMessage(requestError));
+      setSubmitting(false);
+    }
+  };
   return (
     <StartCard
       title="Customize a private copy"
       subtitle="Your own editable copy. Its scores won't compare with this release."
-      action={<UiOnlyFlag feature="customizing a ready environment" />}
     >
       <Stack sx={{ p: 2 }} spacing={1.5}>
         <TextField
@@ -823,30 +899,40 @@ function CustomizeTab({ world }) {
           fullWidth
           size="small"
           value={change}
+          disabled={submitting}
           onChange={(e) => setChange(e.target.value)}
           placeholder={`What should change in ${world.name}? For example: refunds over $500 need a supervisor.`}
+          inputProps={{ "aria-label": "What should change", maxLength: 4000 }}
           sx={INPUT_SX}
         />
         <Typography sx={{ ...T12, color: "text.secondary" }}>
           {
-            "The builder starts from this world's records, tools and rules, adds your change, and shows the design for you to approve before it builds."
+            "The builder starts from this world's records, tools and rules, adds your change, and shows the design for you to approve before it builds. The copy is your organization's; use it with any agent once it's saved."
           }
         </Typography>
+        {error && <Alert severity="error">{error}</Alert>}
       </Stack>
       <Stack direction="row" alignItems="center" spacing={1.5} sx={footSx}>
-        <Button
-          size="small"
-          variant="contained"
-          color="primary"
-          disabled
-          startIcon={<Iconify icon="solar:pen-new-square-linear" width={14} />}
-          sx={BTN_SX}
-        >
-          Build my copy
-        </Button>
-        <Typography sx={{ ...T12, color: "text.secondary" }}>
-          Building a copy from a ready environment isn&apos;t connected yet.
-        </Typography>
+        <ViewerLock locked={!canEdit} title={WORKSPACE_COPY.viewer.create}>
+          <Button
+            size="small"
+            variant="contained"
+            color="primary"
+            disabled={!ready}
+            onClick={build}
+            startIcon={
+              <Iconify icon="solar:pen-new-square-linear" width={14} />
+            }
+            sx={BTN_SX}
+          >
+            {submitting ? "Starting…" : "Build my copy"}
+          </Button>
+        </ViewerLock>
+        {why && (
+          <Typography sx={{ ...T12, color: "text.secondary" }}>
+            {why}
+          </Typography>
+        )}
       </Stack>
     </StartCard>
   );
@@ -863,7 +949,10 @@ export default function ReadyEnvironmentPanel({
   onOtherWorld,
 }) {
   const { world } = item;
-  const [tab, setTab] = useState(item.initialTab || "world");
+  const [params] = useSearchParams();
+  const [tab, setTab] = useState(
+    params.has(READY_CONNECT_PARAM) ? "start" : item.initialTab || "world",
+  );
   const [busy, setBusy] = useState(false);
   const busyChanged = useCallback(
     (next) => {

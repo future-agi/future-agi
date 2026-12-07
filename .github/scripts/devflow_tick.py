@@ -1,6 +1,7 @@
 """Dev-flow heartbeat: base-health breaker, escape rate and the merge digest.
 
-Runs from pr-digest.yml on every push to dev, and the breaker also runs on
+The breaker (--breaker-only) runs from base-health-breaker.yml on every push
+to dev; the digest runs from pr-digest.yml. The breaker also runs on
 every live batch-train tick (devflow_train.py), so rollup-only traffic trips
 it too. The breaker never runs in a merge_group workflow: that workflow file is the candidate's, so it gets no
 write scope. The breaker (--breaker-only) runs every time; the full digest at most once an hour (the workflow gates it). It reads
@@ -18,7 +19,8 @@ Slack message:
   rollup stands for its members: failures whose members overlap (one bad
   member across nested rollups, or in the queue alone) count once.
   The base is probably red: an open issue with
-  the base-red label per failing job, plus a Slack line. The batch train
+  the base-red label per failing job, plus a Slack line when
+  SLACK_WEBHOOK_URL is set. The batch train
   pauses while any such issue is open. The breaker closes its own issue when
   the job no longer trips and a later queue build of its workflow passed.
   When a person closes one, only failures in runs created after that close
@@ -65,7 +67,32 @@ import urllib.request
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
+# gce_route.py is a sibling (every checkout that runs this has .github/scripts),
+# and -I leaves the script's directory off sys.path.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gce_route  # noqa: E402
+
 QUEUE_WORKFLOWS = ("backend-queue-ci.yml", "e2e-ci.yml")
+# A merge group whose backend shards ran on the GCE runner pool has them in a
+# separate "Backend GCE shards" run (backend-queue-gce.yml, workflow_dispatch),
+# under the very names the hosted shards have in the queue run ("backend /
+# <suite> shard <n>"). The queue run's watchdog job says which leg it chose:
+# its step GCE_MARKER_STEP succeeds only for the pool (gce_route.py
+# MARKER_STEP); a watchdog that chose hosted also succeeds, with that step
+# skipped. The GCE run's run-name names the queue run and attempt. Only for
+# the pool leg are its shard jobs folded into the queue run's jobs, so a GCE
+# shard failure counts exactly like a hosted one; such a group whose GCE run
+# cannot be found is warned about, never silently skipped. A shard job whose
+# pool runner was lost (spot preemption, gce_route.runner_lost: GitHub failed
+# it with a step unfinished and no step failed) is not folded: that says
+# nothing about the base. Its hosted rerun, if any, is a queue run job and
+# counts like any other.
+GCE_WORKFLOW = "backend-queue-gce.yml"
+GCE_WATCHDOG = "backend / GCE shards"
+GCE_MARKER_STEP = "Shards run on the GCE pool"
+GCE_RESULTS = "backend / GCE shard results"
+GCE_TITLE = "Backend GCE shards for run {run} attempt {attempt}"
+GCE_SHARD_PREFIX = "backend / "
 BREAKER_WINDOW = timedelta(hours=2)
 BREAKER_MIN_PRS = 3
 STATS_WINDOW = timedelta(hours=24)
@@ -92,11 +119,20 @@ INFRA_STEP_PATTERN = re.compile(
 # Jobs whose failure is not a base signal: the required aggregates fail with
 # whatever job failed (that job is counted itself), the full-run gate fails
 # per pull request (a light PR without ci:full), and the breaker is this.
+# The GCE routing jobs (the watchdog and the result reader) fail on GitHub
+# API trouble, which says nothing about the base: a GCE shard's own failure
+# counts through its folded shard job instead.
 NOT_BASE_SIGNALS = frozenset({
+    GCE_WATCHDOG,
+    GCE_RESULTS,
     "Backend Tests Pass",
     "backend / Backend Tests Pass",  # the reusable call's aggregate inside the queue
     "E2E Tests Pass",
     "Members ran the internal suite",
+    # Report-only until the overlay ceiling reaches 0; remove when it joins
+    # the blocking aggregate.
+    "Extended overlay cloud tests",
+    "backend / Extended overlay cloud tests",
     "Base-health breaker",
 })
 BREAKER_LABEL = "base-red"
@@ -794,6 +830,66 @@ def collect_flaky(api: Api, now: datetime, runs: list[dict], failures: list[dict
     return top_flaky(rerun_flakes(reruns, jobs_all) + queue_flakes(mine, runs, group_heads, landed), FLAKY_TOP)
 
 
+def routed_to_gce(jobs: list[dict]) -> bool:
+    """The queue run's GCE watchdog chose the pool leg (gce_route.py
+    watchdog_leg, the same rule): exactly one watchdog job, concluded
+    success, with exactly one GCE_MARKER_STEP that succeeded. A watchdog that
+    chose hosted also succeeds, with that step skipped: its group's shards ran
+    hosted, in the queue run itself, and nothing is folded or warned about."""
+    found = [j for j in jobs if j.get("name") == GCE_WATCHDOG]
+    if len(found) != 1 or found[0].get("conclusion") != "success":
+        return False
+    steps = found[0].get("steps")
+    markers = [s for s in steps if isinstance(s, dict) and s.get("name") == GCE_MARKER_STEP] if isinstance(
+        steps, list) else []
+    return len(markers) == 1 and markers[0].get("conclusion") == "success"
+
+
+def gce_shard_jobs(api: Api, run: dict) -> list[dict] | None:
+    """The shard jobs of the GCE shard run for this queue run's attempt, or
+    None when there is not exactly one such run (the caller warns). A shard
+    job whose pool runner was lost (gce_route.runner_lost) is left out: spot
+    preemption is not a base failure.
+
+    REST cost (gcp-runners README, "API budget", ops-side reads): one run
+    listing and one jobs listing (one page: a GCE run has fewer than 100
+    jobs), so 2 calls per routed queue run whose jobs this tick reads, each
+    read tried at most 3 times (Api.request). This is periodic ops spend from
+    the repository's GITHUB_TOKEN quota, outside a routed group's budget
+    (gce_route.routed_group_call_budget, at most gce_route.GROUP_CALL_LIMIT)
+    and not counted in it."""
+    title = GCE_TITLE.format(run=run["id"], attempt=run.get("run_attempt") or 1)
+    listing = api.get(
+        f"/actions/workflows/{GCE_WORKFLOW}/runs?event=workflow_dispatch&head_sha={run['head_sha']}&per_page=100"
+    ) or {}
+    found = [g for g in listing.get("workflow_runs") or [] if g.get("display_title") == title]
+    if len(found) != 1:
+        return None
+    jobs = api.get_all(f"/actions/runs/{found[0]['id']}/jobs?filter=latest&per_page=100", "jobs")
+    shards = [j for j in jobs if (j.get("name") or "").startswith(GCE_SHARD_PREFIX)]
+    # A preempted shard is never a failure here: it is counted on its own
+    # line, as preempted (infra), and left out of the folded jobs.
+    preempted = [j for j in shards if gce_route.runner_lost(j)]
+    if preempted:
+        print(f"queue run {run['id']}: {len(preempted)} GCE shard job(s) preempted (pool runner lost): counted as"
+              " preempted (infra), not as failures")
+    return [j for j in shards if not gce_route.runner_lost(j)]
+
+
+def fold_gce_jobs(api: Api, runs: list[dict], jobs_by_run: dict[int, list[dict]]) -> None:
+    """Add each routed queue run's GCE shard jobs to that run's jobs, in place."""
+    for r in runs:
+        jobs = jobs_by_run.get(r["id"])
+        if not jobs or not routed_to_gce(jobs):
+            continue
+        shards = gce_shard_jobs(api, r) if r.get("head_sha") else None
+        if shards is None:
+            print(f"::warning::queue run {r['id']} was routed to the GCE pool, but its GCE shard run was not"
+                  " found exactly once: shard failures there (if any) are not counted")
+            continue
+        jobs.extend(shards)
+
+
 def collect_queue(api: Api, now: datetime, breaker_only: bool):
     window = BREAKER_WINDOW if breaker_only else STATS_WINDOW
     runs, jobs_by_run = [], {}
@@ -803,6 +899,7 @@ def collect_queue(api: Api, now: datetime, breaker_only: bool):
     for r in runs:
         if wants_jobs(r, now, breaker_only):
             jobs_by_run[r["id"]] = api.get_all(f"/actions/runs/{r['id']}/jobs?filter=latest&per_page=100", "jobs")
+    fold_gce_jobs(api, runs, jobs_by_run)
     return runs, queue_failures(runs, jobs_by_run), jobs_by_run
 
 

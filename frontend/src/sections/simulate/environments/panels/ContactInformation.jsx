@@ -102,8 +102,6 @@ export default function ContactInformation({
         </Stack>
       )}
 
-      {/* Others is always inbound — the platform dials the agent's number — so
-          its switch is shown locked on; other providers keep the choice. */}
       {effectiveMode === "phone" && (
         <ToggleRow
           checked={inboundLocked || inboundCalls}

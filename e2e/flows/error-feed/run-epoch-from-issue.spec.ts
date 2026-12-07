@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import type { Page, Route } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { test, expect } from '../../lib/fixtures';
-import { fetchRoute } from '../../lib/backend-request';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { exactPath } from '../../lib/url';
 import { SHARED_ISSUE } from './shared-issue.payload';
@@ -19,10 +18,8 @@ import {
   type Ids,
   type IssuePhase,
 } from './run-epoch-from-issue.payload';
-// The isolated E2E stack has no Enterprise license (fix_my_agent is
-// requires_license), no Error Feed seeder, no builder and no simulation runner,
-// so it cannot hold an issue, a drafted import, a baseline or an epoch. Stub only
-// those responses here, as FEED-E2E-001 and SIM-E2E-007/008 do. The stubs live in
+// This flow uses a captured issue and stubs the draft, baseline, and Epoch responses:
+// the managed stack has no builder or simulation runner. The stubs live in
 // run-epoch-from-issue.payload.ts, which the frontend suite parses with the
 // generated contract (epochFromIssueStubs.test.js), so they cannot drift from the
 // API. The issue page, the drawer, its requests, the status strip, the epoch page's
@@ -54,17 +51,6 @@ async function stubApi(page: Page, ids: Ids) {
   const state: { phase: IssuePhase | null } = { phase: null };
   const issueRow = { ...SHARED_ISSUE.issue.row, cluster_id: ids.cluster, project_id: PROJECT_ID };
 
-  // The real capabilities, with the Error Feed and Epoch switched on.
-  await page.route(endsWith('/api/capabilities/'), async (route: Route) => {
-    const response = await fetchRoute(route);
-    const json = await response.json();
-    json.features = {
-      ...json.features,
-      error_feed: { ...json.features?.error_feed, allowed: true },
-      fix_my_agent: { ...json.features?.fix_my_agent, allowed: true },
-    };
-    await route.fulfill({ response, json });
-  });
   // The issue's own reads: the captured shared-issue responses, under this issue's id.
   const issuePath = `/tracer/feed/issues/${ids.cluster}/`;
   await page.route((url) => url.pathname.includes(issuePath), (route) => {
@@ -145,7 +131,7 @@ test('ERR-E2E-006: a developer runs an Epoch from an Error Feed issue and follow
       'the plan is read only after Run Epoch, first with the issue and project, then with the picked environment, and the picker lists only the code agent\'s environment',
       'the create POST body is exactly the issue, project, environment and the picks after the swap',
       'the run POST body is exactly the kept scenario and the review\'s launch rows at their defaults',
-      'the strip reads Measuring with its sentence, then Ready for review with Open pull request as the header action after a reload',
+      'the strip reads Measuring with its sentence, then Ready for review with Ship Candidate 1 as the header action after a reload',
       'the epoch page\'s breadcrumb is the environment linking to the environment, then Epochs linking to its Epochs tab, the header reads "From issue: <title>" linking to the issue, and both survive a reload',
       'the list reads the page\'s cluster ids in one batch and the issue\'s icon reads "Epoch 3 · Ready for review"',
     ],
@@ -214,10 +200,10 @@ test('ERR-E2E-006: a developer runs an Epoch from an Error Feed issue and follow
     await expect(strip.getByText('Measuring', { exact: true })).toBeVisible();
   }, { timeout: UI_READY });
 
-  await test.step('ui: check 4, a ready epoch makes Open pull request the main action', async () => {
+  await test.step('ui: check 4, a ready epoch makes Ship Candidate 1 the main action', async () => {
     state.phase = 'launched';
     await page.reload();
-    await expect(page.getByRole('button', { name: 'Open pull request' })).toBeVisible({ timeout: UI_READY });
+    await expect(page.getByRole('button', { name: 'Ship Candidate 1' })).toBeVisible({ timeout: UI_READY });
     await expect(strip.getByText('Ready for review', { exact: true })).toBeVisible();
     await expect(strip.getByText(READY_LINE, { exact: true })).toBeVisible();
   }, { timeout: UI_READY });

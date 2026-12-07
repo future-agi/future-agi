@@ -48,12 +48,16 @@ The listeners never make outbound requests. Their loopback-only journals are at
 (`E2E_LINK_CANARY_URL` and `E2E_LINK_WORKER_CANARY_URL` in attach mode).
 The browser's local-only request guard remains in place as an additional boundary.
 
-Error Feed flows use the local mock Slack OAuth/API service and inspect its captured messages at
+Error Feed Slack flows use the local mock Slack OAuth/API service and inspect its captured messages at
 `http://localhost:28081/messages`. They seed issue transitions through the authenticated
 `POST /tracer/e2e/feed-issue/` route, which exists only in the distributed E2E backend image.
 That image also supplies its own Error Feed entitlement in E2E-only settings; neither fixture is
 present in the product image. The E2E API and worker share a test-only integration encryption key
 so the worker can decrypt the connection created during OAuth.
+
+The nine escalation flows and three source-harness cases instead use the
+[entitled Error Feed profile](../docs/error-feed/escalation.md#managed-e2e-profile).
+CI runs them in a separate path-selected job, not on the ordinary shards.
 
 Eval results, annotation scores and the dataset/simulation dashboards reach ClickHouse **only**
 through the PeerDB mirrors — Django writes those rows to Postgres alone. That is why PeerDB is part
@@ -223,6 +227,15 @@ bin/e2e test
 The E2E overlay sets the collector and observation consumer image together through
 `E2E_FI_COLLECTOR_VERSION`, so both run the same observation protocol.
 
+**The Insights hub build flag.** The E2E frontend is built with `VITE_INSIGHTS_HUB=on`: the
+ordinary legs of `e2e-ci.yml` (`docker-bake.hcl` passes it through), the ordinary suite of
+`e2e-stack-profile.yml`, `bin/e2e build frontend` and `bin/e2e build standalone`. So the
+`flows/insights-hub/` specs (`INSIGHTSHUB-E2E-nnn`) run in the ordinary suite. `e2e-cache.yml`
+warms a separate `frontend-insights-hub` layer cache for these builds. The Skills cohorts (which
+set the separate `VITE_SKILL_TRACES` flag), `bin/install --from-source` and production builds
+keep the Dockerfile default, `off`. With the flag on, hand-off links still open the Observe
+Insights and Ask pages, so the existing Observe flows keep their URLs.
+
 **Which one to use when.**
 
 - _Frontend iteration_: author and debug specs in **attach mode** against your dev stack — hot
@@ -365,6 +378,14 @@ test(
   base `test` for exactly that reason.
 - **`probe`** — _test-scoped_ `StateProbe`, bound to the actor so API-lane reads carry the right
   org/workspace headers. Disposed automatically.
+- **The page sign-in `test`** (`lib/page-sign-in.ts`) — for a flow that signs in through the
+  sign-in page, as a customer does. The worker `actor` is provisioned the same way, with its
+  organization set up, but the browser starts signed out: no init script, cookies or saved storage
+  state. The flow calls `signInThroughPage(page, actor)`, which types the email and password on
+  `/auth/jwt/login` and waits until the app leaves `/auth/`. `harness/page-sign-in.spec.ts` pins it.
+  **Gap:** it gives one actor. A flow with a second user (the `lib/scope-actors.ts` shape) has no
+  page sign-in path for that user yet; until a helper for it exists, such a flow stays on the
+  fixture it uses now.
 
 `ApiClient` throws `ApiError{status, path, body}` on any response ≥ 400. Never add `||` fallback
 chains for response fields: read the serializer (or capture one live request), and code against the
@@ -712,6 +733,54 @@ and checks four things: the install stays on the Distributed setup
 run the head commit's `:local` images, the first account still signs in, and the trace is still
 there.
 
+### Merge-queue runners
+
+In `future-agi/future-agi`, `BACKEND_QUEUE_RUNNER=blacksmith` can move merge-group jobs in Backend CI,
+its queue wrapper, E2E CI and Python types to `blacksmith-4vcpu-ubuntu-2404`, including planning,
+collection and the required checks. PR, push, scheduled and manual runs keep their previous runners.
+
+**Jobs moved by this switch stay hosted for fork-origin candidates.** Backend CI, E2E CI and Python
+types each first run a small GitHub-hosted `queue-pool` job (`.github/scripts/merge_group_forks.py`);
+the queue wrapper reads Backend CI's answer through that workflow's `pool` output. The check walks the
+candidate's first-parent merge commits back to where it leaves the target branch, so entries ahead of
+it in a cumulative candidate count too, and maps each commit to its pull request, newest first. Moved
+jobs select the 4-vCPU label only when it answers `blacksmith`: every pull request's head repository is
+this repository. A fork, a deleted head repository, a commit it cannot map, more entries than its cap,
+an API error, a rate limit or a timeout answers `hosted`, and it stops at the first such member. The
+script comes from the landed target branch (`base_ref`), not from the candidate or `base_sha`, which
+under HEADGREEN can be an unlanded entry ahead. Its steps continue on error, so a failed checkout or
+check also answers hosted. The job continues on error too, so a lost runner or the job's 5-minute
+timeout leaves no answer (hosted) without failing the workflow or a required check. Without
+the opt-in it is skipped and every label stays hosted. Checkout credentials, the `setup-uv` and Yarn
+caches and the backend apt key follow the same answer, so a candidate answered `hosted` keeps the
+labels, credentials and caches it would have without the opt-in. The candidate's workflow files still decide which jobs read that answer,
+so a change to them needs code-owner review; see the go/no-go list in
+[the merge-queue pilot](../.github/merge-queue/README.md) before setting the variable.
+
+Each opted-in merge group makes three `queue-pool` runs, each at most one comparison plus one lookup
+per member (fewer when a fork is found), against the repository's shared `GITHUB_TOKEN` request budget.
+Measure `X-RateLimit-Remaining` on a canary before enabling the variable on a busy queue.
+
+`blacksmith-overflow` backend shards need both a saturated hosted queue and a `blacksmith` answer from
+`queue-pool`. `queue-pool` runs only under `blacksmith`, so under `blacksmith-overflow` the shards stay
+hosted.
+
+Not covered by the fork check (follow-up open; this conflicts with the merge-queue rule that fork-origin
+code never receives paid runners): the registered Skills journeys worker keeps its existing
+`blacksmith-8vcpu-ubuntu-2404` label for every merge group, as on `dev`, whatever the variable says.
+
+These stay on their hosted labels:
+
+- Fresh migrate and Extended overlay: their checkout references a private token (Extended overlay is
+  also skipped on merge groups).
+- The ordinary E2E shards, the Skills cohorts, the campaign executor and Error Feed: they move Docker's
+  data root before building, and that has not been verified on the 4-vCPU disk layout. They stay hosted
+  until a trusted disk canary passes.
+
+If the 4-vCPU pool is unavailable, an authorized operator can unset the variable, then dequeue and
+re-enqueue affected entries to schedule those jobs on GitHub-hosted runners. Changing the variable does
+not move already queued jobs; do not cancel `merge_group` runs by hand.
+
 ### Shards
 
 `E2E_SHARD=k/N` makes `bin/e2e test` run one of `N` shares of the spec files. CI sets it per matrix
@@ -958,6 +1027,14 @@ a CDC-sized budget to run out. Confirm by re-running the flow by itself
 not a product regression. That is a reason to run fewer workers locally, never a reason to add a
 retry.
 
+**Every sign-in fails with `LOGIN_IP_BLOCKED`.** After ten failed sign-ins from one address within an hour
+(`MAX_LOGIN_ATTEMPTS_PER_HOUR`), the next sign-in from it sets the cache key `blocked_ip_<ip>`, and
+the backend refuses sign-ins and sign-ups from that address for an hour. It stops the API
+logins in `provisionActor` too, so every flow fails at setup. On a long-lived stack the usual cause
+is running `harness/page-sign-in.spec.ts` over and over: its wrong-password test is one failed
+sign-in per run (see the comment beside it). Wait out the hour or start a fresh stack. CI is not
+affected: each run boots its own stack.
+
 **Everything is strange after a product change.** Inspect the failing service's
 logs and the source/image versions first. Keep retained fixtures, Kafka offsets
 and failed-bootstrap state for diagnosis; do not wipe volumes as a retry strategy.
@@ -1061,6 +1138,7 @@ one that builds:
 | Product event | Branches in priority order |
 | --- | --- |
 | Pull request | PR head name, PR base name, `dev`, `main` |
+| release-please pull request into `main` | `release/dev-<sha9>` only |
 | Merge queue | Target branch, `dev`, `main` |
 | Push, dispatch or schedule | Checked-out branch name, `dev`, `main` |
 
@@ -1069,6 +1147,13 @@ unpaired product PR targeting `dev` tests against SDK `dev`, the version that
 ships with it: Skills cases on `dev` require Skills support merged into SDK
 `dev`. For a PR targeting `main`, SDK `main` takes precedence over `dev`.
 A missing branch in one package repo does not change the choice in the other.
+
+A `release-please--*` name is never a candidate: every package repo has its own
+pending release branch of that name. A release-please pull request into `main`
+pairs both package repos, and the SDK live suites, only with the release train's
+pointer `release/dev-<sha9>` for the release on main's tip
+(`.github/scripts/release-pointer.py`). It fails if main's tip is not a train
+merge (a hotfix or an earlier release-please merge) or if a repo lacks the pointer.
 A resolution or build failure fails the producer; it does not try an older SDK
 or skip cases. The dispatch input `sdk-ref` selects a separate live suite and
 does not override the Skills pair.
@@ -1155,7 +1240,9 @@ checks job outcomes, downloads the same-run package pair and verifies it against
 the independent receipt digest and all three expected commits before reconciling
 passes against the verified SDK wheel. A skipped or cancelled applicable worker
 cannot pass.
-Private browser output, raw attachments and actor inputs are not uploaded.
+Private browser output, raw attachments and actor inputs are not uploaded. A failed
+cohort case with a captured page has a masked PNG in `skills-failure-screenshots-*`
+for three days. A passing case contributes no screenshot to that artifact.
 On the host, R7 executes and inspects each client's copied plan with the plain
 interpreter, then verifies the installed lock. Case 021 checks the disabled
 runtime UI on distributed and the enabled UI on native; an attached backend

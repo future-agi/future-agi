@@ -6,13 +6,15 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 from unittest import mock
 
-import fetch_saved_timings as timings
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fetch_saved_timings as timings  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 API = "repos/owner/repo/actions"

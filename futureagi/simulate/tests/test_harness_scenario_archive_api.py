@@ -199,6 +199,51 @@ def test_restore_puts_the_same_key_back_in_draft(user, workspace, storage, auth_
     )
 
 
+def test_restore_keeps_setup_files_changed_before_archive(
+    user, workspace, storage, auth_client
+):
+    """Restoring after a Save uses the exact folder present when the case was archived."""
+    from simulate.services.harness_versioning import archives
+    from simulate.services.harness_versioning.versions import record_authoring
+    from simulate.tests import test_harness_versioning_record as record_tests
+    from simulate.tests.test_harness_versioning_rollback import _rows
+
+    environment = record_tests._environment(user, workspace, "ar-restore-folder")
+    name = NAMES[1]
+    key = _key(name)
+    folder = f"scenarios/{name}/"
+    setup = folder + "setup.py"
+    tree = archives.read_archive(
+        record_tests._authoring(**{setup: "def setup(world):\n    return 1\n"})
+    )
+    record_authoring(environment, archives.pack_archive(tree), origin="authoring")
+    environment.refresh_from_db()
+    _rows(environment)
+
+    doc = folder + "scenario.json"
+    instruction = "use the updated fixture"
+    tree[doc] = json.dumps(
+        {**json.loads(tree[doc]), "instruction": instruction}
+    ).encode()
+    tree[setup] = b"def setup(world):\n    return 2\n"
+    del tree[folder + "ready.py"]
+    drafts.record_draft(
+        environment, archives.pack_archive(tree), origin="chat", user=user
+    )
+    archived = _archive(auth_client, environment, key)
+    assert archived.status_code == 200, archived.content
+    _save(environment, user)
+    assert key not in _saved_keys(environment)
+
+    restored = _restore(auth_client, environment, key)
+
+    assert restored.status_code == 200, restored.content
+    files = drafts.edit_sides(environment)["suite"]
+    assert json.loads(files[doc])["instruction"] == instruction
+    assert files[setup] == tree[setup]
+    assert folder + "ready.py" not in files
+
+
 def test_a_new_scenario_with_an_archived_key_is_refused(
     user, workspace, storage, auth_client
 ):
@@ -309,3 +354,132 @@ def test_prune_keeps_archived_rows(user, workspace, storage, auth_client):
     }
     assert rows[archived].deleted is False and rows[archived].archived_at is not None
     assert rows[dropped].deleted is True
+
+
+def _bulk_archive(client, environment, keys, reason="bulk retired"):
+    return client.post(
+        f"{BASE}/{environment.id}/scenarios/archive/",
+        {"scenario_keys": keys, "reason": reason},
+        format="json",
+    )
+
+
+def test_bulk_archive_archives_multiple_keys_and_reports_skipped(
+    user, workspace, storage, auth_client
+):
+    environment = _built(user, workspace, "ar-bulk-mix")
+    first, second = _key(NAMES[0]), _key(NAMES[1])
+    _archive(auth_client, environment, second, reason="already done")
+    _draft_with_a_new_case(environment, user)
+
+    response = _bulk_archive(
+        auth_client,
+        environment,
+        [first, second, "brand-new", "missing-key"],
+        reason="retired batch",
+    )
+
+    assert response.status_code == 200, response.content
+    body = response.json()
+    assert [one["scenario_key"] for one in body["archived"]] == [first]
+    assert body["archived"][0]["lifecycle"]["state"] == "archived"
+    assert {(one["scenario_key"], one["code"]) for one in body["skipped"]} == {
+        (second, "scenario_archived"),
+        ("brand-new", "scenario_unsaved"),
+        ("missing-key", "scenario_not_found"),
+    }
+    row = HostedHarnessScenario.no_workspace_objects.get(
+        job=environment, scenario_key=first
+    )
+    assert row.archive_reason == "retired batch" and row.archived_at is not None
+
+
+def test_bulk_archive_validates_bounds_and_versioning_and_viewer_role(
+    organization, user, workspace, storage, auth_client, settings
+):
+    from accounts.tests.test_rbac_regressions import _viewer_client
+
+    environment = _built(user, workspace, "ar-bulk-guards")
+
+    empty = _bulk_archive(auth_client, environment, [])
+    assert empty.status_code == 400
+
+    too_many = _bulk_archive(auth_client, environment, [f"k-{i}" for i in range(51)])
+    assert too_many.status_code == 400
+
+    viewer = _viewer_client(organization, workspace)
+    denied = _bulk_archive(viewer, environment, [_key(NAMES[0])])
+    assert denied.status_code == 403
+    assert denied.json()["code"] == "viewer_read_only"
+    assert denied.json()["action"] == "archive scenarios"
+
+    settings.HARNESS_VERSIONING_ENABLED = False
+    disabled = _bulk_archive(auth_client, environment, [_key(NAMES[0])])
+    assert (disabled.status_code, disabled.json()["error"]) == (
+        404,
+        "versioning_disabled",
+    )
+
+
+def test_archive_discards_prepacked_snapshot_when_suite_changes_before_lock(
+    user, workspace, storage, auth_client
+):
+    from simulate.services.harness_versioning import versions
+
+    environment = _built(user, workspace, "ar-stale-prepack")
+    key = _key(NAMES[0])
+    real_lock = versions.lock_environment
+    mutated = {"done": False}
+
+    def mutate_then_lock(env):
+        if not mutated["done"]:
+            mutated["done"] = True
+            files = drafts.edit_sides(env)["suite"]
+            suite = drafts.suite_documents(files)
+            updated = [
+                {**doc, "tests": "edited-during-upload"}
+                if doc.get("name") == NAMES[0]
+                else doc
+                for doc in suite
+            ]
+            drafts.write_suite_edit(env, updated, user=user)
+        return real_lock(env)
+
+    with patch.object(versions, "lock_environment", side_effect=mutate_then_lock):
+        response = _archive(auth_client, environment, key, reason="concurrent edit")
+
+    assert response.status_code == 200, response.content
+    row = HostedHarnessScenario.no_workspace_objects.get(
+        job=environment, scenario_key=key
+    )
+    assert isinstance(row.archived_content, list)
+    assert row.archived_content[0]["tests"] == "edited-during-upload"
+
+
+def test_bulk_archive_reports_duplicate_token_and_echoes_caller_key(
+    user, workspace, storage, auth_client
+):
+    environment = _built(user, workspace, "ar-bulk-token-dup")
+    first = _key(NAMES[0])
+    alias = (
+        first.upper().replace("_", "-")
+        if "_" in first
+        else first.upper().replace("-", "_")
+    )
+    assert alias != first
+
+    response = _bulk_archive(auth_client, environment, [first, alias], reason="dedup")
+
+    assert response.status_code == 200, response.content
+    body = response.json()
+    assert [one["scenario_key"] for one in body["archived"]] == [first]
+    assert [(one["scenario_key"], one["code"]) for one in body["skipped"]] == [
+        (alias, "scenario_archived")
+    ]
+
+    again = _bulk_archive(auth_client, environment, [alias], reason="again")
+    assert again.status_code == 200, again.content
+    assert again.json()["archived"] == []
+    assert [(one["scenario_key"], one["code"]) for one in again.json()["skipped"]] == [
+        (alias, "scenario_archived")
+    ]

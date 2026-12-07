@@ -5,13 +5,14 @@ import math
 import uuid
 from collections import defaultdict
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
 import structlog
 from django.conf import settings
 from django.core.cache import cache as django_cache
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import close_old_connections
 from django.db.models import (
     Avg,
@@ -24,6 +25,7 @@ from django.db.models import (
     JSONField,
     OuterRef,
     Q,
+    QuerySet,
     Subquery,
     When,
 )
@@ -49,6 +51,7 @@ from model_hub.models.choices import (
 )
 from model_hub.models.develop_annotations import Annotations, AnnotationsLabels
 from model_hub.models.evals_metric import Feedback
+from model_hub.models.prompt_label import LabelTypeChoices, PromptLabel
 from model_hub.models.run_prompt import PromptVersion
 from model_hub.models.score import Score
 from model_hub.utils.eval_playground_span_context import build_span_context
@@ -64,6 +67,7 @@ from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import (
+    EndUser,
     EvalEntryStatus,
     EvalLogger,
     ObservationSpan,
@@ -202,7 +206,10 @@ from tracer.utils.bounded_csv import (
     BOUNDED_SPAN_EXPORT_PAGE_SIZE,
     bounded_page_csv_response,
 )
-from tracer.utils.create_otel_span import create_single_otel_span
+from tracer.utils.create_otel_span import (
+    create_single_otel_span,
+    scrub_pii_in_otel_spans,
+)
 from tracer.utils.eval import (
     evaluate_observation_span,
     evaluate_observation_span_observe,
@@ -220,6 +227,7 @@ from tracer.utils.otel import (
     ResourceLimitError,
     calculate_cost_from_tokens,
 )
+from tracer.utils.pii_scrubber import PIIScrubError
 from tracer.utils.property_registry import validate_property_graph_namespace
 from tracer.utils.sql_queries import SQL_query_handler
 
@@ -233,6 +241,18 @@ SPAN_LIST_ENRICHMENT_TIMEOUT_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 # plus a resumable checkpoint. Numbered pages cannot resume, so they keep the
 # candidate deadline above; hydration stays under the request wall.
 SPAN_LIST_PAGE_WALL_MS = settings.SPAN_LIST_PAGE_WALL_MS
+# Bound header and data cells, including blanks for sparse custom attributes.
+SPAN_EXPORT_MAX_CELLS = 100_000
+# Bound the text one export holds: rows are kept in memory and the CSV is
+# buffered before it is sent, so cell counts alone do not bound memory.
+SPAN_EXPORT_MAX_TEXT_CHARS = 16_000_000
+# A later page starts only with this much of the shared wall left, so the
+# walk does not admit a page it cannot finish.
+SPAN_EXPORT_MIN_PAGE_MS = 2_000
+# A cursor carries the widened scan slice to its next response. Lanes without
+# a seed width policy cap that carried width at the unmeasured ceiling the
+# row-budgeted lanes use (FilterSeedWidthPolicy.unsignalled_cap).
+SPAN_LIST_CARRIED_SLICE_WIDTH_CAP = timedelta(hours=4)
 # The bounded selector sizes workers per statement kind: one for a narrow seed,
 # a classifier and every probe; FILTER_SELECTOR_WIDE_SEED_MAX_THREADS for a
 # seed over a slice wider than one day; FILTER_SELECTOR_POPULATION_MAX_THREADS
@@ -284,6 +304,22 @@ SPAN_NAVIGATION_CANDIDATE_LIMIT = settings.OBSERVABILITY_NAVIGATION_CANDIDATE_LI
 SPAN_NAVIGATION_SCAN_PAGE_SIZE = settings.OBSERVABILITY_NAVIGATION_SCAN_PAGE_SIZE
 SPAN_NAVIGATION_MAX_QUERIES = settings.OBSERVABILITY_NAVIGATION_MAX_QUERIES
 SPAN_NAVIGATION_WALL_DEADLINE_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
+
+
+# A later export page answering with one of these statuses fails the export
+# closed. Page 1 already validated the request shape and filters, so a later
+# 400 can only mean the project left the caller's scope ("Project not found or
+# access denied"), the continuation cursor no longer verifies for this scope
+# (``cursor_mismatch`` and the other cursor errors), or the filter principal is
+# gone. 401/403/404 are kept for any future authorization check on this path.
+_SCOPE_FAILURES = frozenset(
+    {
+        status.HTTP_400_BAD_REQUEST,
+        status.HTTP_401_UNAUTHORIZED,
+        status.HTTP_403_FORBIDDEN,
+        status.HTTP_404_NOT_FOUND,
+    }
+)
 
 
 class SpanNavigationReadUnavailable(RuntimeError):
@@ -625,6 +661,69 @@ def _matches_resolved_project(span, project_id):
         return False
 
 
+def _same_pk(value, pk):
+    if value is None:
+        return False
+    try:
+        return uuid.UUID(str(value)) == uuid.UUID(str(pk))
+    except ValueError:
+        return str(value) == str(pk)
+
+
+def _scoped_row(queryset: QuerySet[Any], value: Any) -> Any:
+    """Return the row with primary key ``value`` in ``queryset``, or None."""
+    try:
+        return queryset.filter(pk=value).first()
+    except (DjangoValidationError, TypeError, ValueError):
+        return None
+
+
+def _relation_id_key_error(
+    model: Any,
+    row: dict[str, Any],
+    resolved: dict[str, Any],
+    scoped: dict[str, QuerySet[Any]] | None = None,
+) -> str | None:
+    """Check ``<relation>_id`` keys in a row passed to ``model(**row)``.
+
+    ``Model.__init__`` applies a leftover ``<relation>_id`` key after the
+    related object, so the raw id would replace the object the view looked
+    up. ``resolved`` maps relation names to those looked-up objects. A key
+    that names the same row, or an empty key, is dropped from ``row``.
+
+    ``scoped`` maps the other relation names to querysets already limited to
+    the request organization (and project where the relation has one). A
+    key for such a relation is looked up there: a row found replaces the key
+    with the related object, and an id outside the queryset gives an error.
+    Any other key gives an error message for the caller to return.
+    """
+    scoped = scoped or {}
+    for field in model._meta.concrete_fields:
+        if not field.is_relation or field.attname not in row:
+            continue
+        value = row[field.attname]
+        related = resolved.get(field.name)
+        if related is not None:
+            if _same_pk(value, related.pk):
+                row.pop(field.attname)
+                continue
+            return f"{field.attname} must match {field.name}"
+        if value is None:
+            row.pop(field.attname)
+            continue
+        queryset = scoped.get(field.name)
+        if queryset is None:
+            if field.name in resolved:
+                return f"{field.attname} must match {field.name}"
+            return f"{field.attname} is not accepted"
+        found = _scoped_row(queryset, value)
+        if found is None:
+            return f"{field.attname} not found"
+        row.pop(field.attname)
+        row[field.name] = found
+    return None
+
+
 def _get_request_organization(request):
     return getattr(request, "organization", None) or request.user.organization
 
@@ -665,6 +764,36 @@ def _project_workspace_scope_q(request, project_prefix="project__"):
         return scope
 
     return scope & Q(**{workspace_field: workspace})
+
+
+def _span_relation_scopes(request: Any, project: Project) -> dict[str, QuerySet[Any]]:
+    """Querysets a bulk span row may name through a ``<relation>_id`` key.
+
+    Each one is limited to the request organization and, where the related
+    row belongs to a project, to the span's own project.
+    """
+    organization = _get_request_organization(request)
+    workspace_scope = _project_workspace_scope_q(request)
+    in_project = Q(project=project, project__organization=organization)
+    return {
+        "project_version": ProjectVersion.no_workspace_objects.filter(
+            workspace_scope, in_project
+        ),
+        "custom_eval_config": CustomEvalConfig.no_workspace_objects.filter(
+            workspace_scope, in_project
+        ),
+        "end_user": EndUser.no_workspace_objects.filter(
+            workspace_scope, in_project, organization=organization
+        ),
+        "prompt_version": PromptVersion.no_workspace_objects.filter(
+            original_template__organization=organization
+        ),
+        # Global system labels carry no organization and are shared by all.
+        "prompt_label": PromptLabel.no_workspace_objects.filter(
+            Q(organization=organization)
+            | Q(organization__isnull=True, type=LabelTypeChoices.SYSTEM.value)
+        ),
+    }
 
 
 def allowed_root_spans_for_request(
@@ -1324,7 +1453,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         if observation_span["prompt_version"]:
             try:
                 prompt_version = PromptVersion.objects.get(
-                    id=observation_span["prompt_version"]
+                    id=observation_span["prompt_version"],
+                    original_template__organization=_get_request_organization(request),
                 )
                 observation_span["prompt_template_id"] = str(
                     prompt_version.original_template.id
@@ -1517,7 +1647,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 eval_tag["custom_eval_config_id"] for eval_tag in eval_tags
             }
             custom_eval_configs = CustomEvalConfig.objects.filter(
-                id__in=custom_eval_config_ids, deleted=False
+                _project_workspace_scope_q(request),
+                id__in=custom_eval_config_ids,
+                deleted=False,
             ).select_related("eval_template")
             name_suffix = ""
 
@@ -1640,12 +1772,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     id=observation_span["project"],
                     organization=_get_request_organization(self.request),
                 )
-                if observation_span["project"].trace_type == "observe":
-                    if not _matches_resolved_project(
-                        observation_span, observation_span["project"].pk
-                    ):
-                        return self._gm.bad_request("project_id must match project")
-                    observation_span.pop("project_id", None)
+                if not _matches_resolved_project(
+                    observation_span, observation_span["project"].pk
+                ):
+                    return self._gm.bad_request("project_id must match project")
+                observation_span.pop("project_id", None)
                 if observation_span.get("project_version"):
                     observation_span["project_version"] = ProjectVersion.objects.get(
                         _project_workspace_scope_q(self.request),
@@ -1659,6 +1790,21 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     project=observation_span["project"],
                     project__organization=_get_request_organization(self.request),
                 )
+                span_version = observation_span.get("project_version") or None
+                # A ``<relation>_id`` key may name the caller's own row; it is
+                # looked up in the request organization and the span's project.
+                relation_error = _relation_id_key_error(
+                    ObservationSpan,
+                    observation_span,
+                    {
+                        "project": observation_span["project"],
+                        "project_version": span_version,
+                        "trace": observation_span["trace"],
+                    },
+                    _span_relation_scopes(self.request, observation_span["project"]),
+                )
+                if relation_error:
+                    return self._gm.bad_request(relation_error)
 
                 # A sender's Observe cost, including zero, takes precedence over an estimate.
                 if (
@@ -1740,6 +1886,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             workspace_id = getattr(getattr(request, "workspace", None), "id", None)
             created_span_ids = []
 
+            # Redact the whole request before any span is stored, so a failure
+            # stores none of them.
+            scrub_pii_in_otel_spans(data_arr, organization_id, workspace_id)
+
             with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
                 future_to_config = {
                     executor.submit(
@@ -1748,6 +1898,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                         organization_id,
                         user_id,
                         workspace_id,
+                        pii_scrubbed=True,
                     ): data
                     for data in data_arr
                 }
@@ -1772,6 +1923,13 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         except ValueError as e:
             logger.warning(f"Invalid OTEL observation span payload: {str(e)}")
             return self._gm.bad_request(str(e))
+        except PIIScrubError as e:
+            # Nothing was stored. No traceback: its frames hold the raw request.
+            logger.warning("pii_scrub_span_rejected", error=str(e))
+            message = get_error_message("FAILED_CREATION_OBSERVATION_SPAN")
+            return self._gm.internal_server_error_response(
+                f"Error creating observation span: {message}"
+            )
         except Exception as e:
             logger.exception(f"Error in creating observation span: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -2056,6 +2214,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     str(observation_span.id),
                     str(custom_eval_config.id),
                     feedback_id=feedback_id,
+                    project_id=str(observation_span.project_id),
                 )
             else:
                 status = evaluate_observation_span_observe(
@@ -2063,6 +2222,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     str(custom_eval_config.id),
                     task_id,
                     feedback_id,
+                    project_id=str(observation_span.project_id),
                 )
         except Exception as exc:
             # Keeps a result the eval wrote before it raised, or puts the
@@ -2202,6 +2362,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     # download. The users export already opts out this way.
                     page_wall=False,
                 )
+                # Later export pages resume the signed continuation of the
+                # page before; the cursor is bound to this same query.
+                if kwargs.get("export_cursor"):
+                    validated_data["cursor"] = kwargs["export_cursor"]
             validated_data["filters"] = bind_request_my_annotations_principal(
                 request,
                 validated_data.get("filters", []),
@@ -2580,6 +2744,17 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     cursor_state.scan_before_id if cursor_state is not None else None
                 ),
                 bounded_continuation=cursor_enabled,
+                # Keep the widened scan slice across cursor responses, as the
+                # trace list does. Without it every continuation restarts at the
+                # initial five-minute slice, so a sparse filter re-reads the same
+                # hours in many small seeds before it reaches older matches.
+                carry_continuation_slice_width=cursor_enabled,
+                # Span lanes without a seed width policy replay a carried slice
+                # as their first statement; keep it within the width a policy
+                # lane may read unmeasured.
+                carried_slice_width_cap=(
+                    SPAN_LIST_CARRIED_SLICE_WIDTH_CAP if cursor_enabled else None
+                ),
             )
             if not bounded_page.complete:
                 if bounded_page.error_code == PAGE_DEPTH_EXCEEDED_CODE:
@@ -4457,6 +4632,106 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 code="server_error",
             )
 
+    def _collect_span_export_pages(self, request):
+        """Walk the list view's cursor pages for one bounded span export.
+
+        Each page is the exact ``list_spans_observe`` read (same filters,
+        project and workspace scope), resumed from the signed cursor of the
+        page before. The walk stops at the end of the population, at the row
+        or CSV cell limit, or when the shared deadline expires. Any stop
+        before the end publishes ``has_more`` so the CSV ends with the
+        truncation row.
+
+        Returns ``(failure, rows, metadata)``; ``failure`` is the first page's
+        own error response when that page failed, and ``None`` otherwise.
+        """
+
+        max_rows = settings.TRACER_SPAN_EXPORT_MAX_ROWS
+        export_deadline = ReadDeadline.start(SPAN_LIST_WALL_DEADLINE_MS)
+        rows: list[dict[str, Any]] = []
+        columns: set[str] = set()
+        text_chars = 0
+        metadata: dict[str, Any] = {}
+        cursor = None
+        stopped_early = False
+        inexact = False
+        while True:
+            if cursor is not None:
+                try:
+                    remaining_ms = export_deadline.remaining_ms()
+                except ReadDeadlineExceeded:
+                    remaining_ms = 0
+                if remaining_ms < SPAN_EXPORT_MIN_PAGE_MS:
+                    stopped_early = True
+                    break
+            page_response = self.list_spans_observe(
+                request,
+                bounded_export=True,
+                read_deadline=export_deadline,
+                export_cursor=cursor,
+            )
+            if page_response.status_code != status.HTTP_200_OK:
+                # The first page's failure, or a later page losing project or
+                # workspace scope, fails the export closed: no rows are
+                # released. Other later failures keep the rows already read
+                # and end the CSV with the truncation row.
+                if cursor is None or page_response.status_code in _SCOPE_FAILURES:
+                    return page_response, [], {}
+                logger.warning(
+                    "observation_span_export_page_failed",
+                    status_code=page_response.status_code,
+                    exported_rows=len(rows),
+                )
+                stopped_early = True
+                break
+            result = (page_response.data or {}).get("result", {})
+            metadata = dict(result.get("metadata") or {})
+            page_rows = result.get("table") or ()
+            # An empty, unfinished scan checkpoint proves nothing about any
+            # exported row, so its exactness is not the export's. Every other
+            # page's exactness is, whether or not the walk continues after it.
+            if page_rows or metadata.get("query_complete") is not False:
+                inexact = inexact or (
+                    metadata.get("query_exact") is False
+                    or metadata.get("ordering_exact") is False
+                )
+            for row in page_rows:
+                # New keys widen the header and *every* earlier row, not just
+                # this row. Reject an over-wide row before copying its keys.
+                max_columns = SPAN_EXPORT_MAX_CELLS // (len(rows) + 2)
+                row_chars = sum(
+                    len(str(value)) for value in row.values() if value is not None
+                )
+                if (
+                    len(rows) >= max_rows
+                    or len(row) > max_columns
+                    or len(columns.union(row)) > max_columns
+                    or text_chars + row_chars > SPAN_EXPORT_MAX_TEXT_CHARS
+                ):
+                    stopped_early = True
+                    break
+                columns.update(row)
+                rows.append(row)
+                text_chars += row_chars
+            if stopped_early:
+                break
+            next_cursor = metadata.get("next_cursor")
+            if not (metadata.get("has_more") and next_cursor):
+                break
+            if len(rows) >= max_rows:
+                stopped_early = True
+                break
+            cursor = next_cursor
+
+        if stopped_early:
+            metadata["has_more"] = True
+        # The export is exact only if every page that carried rows was.
+        metadata.pop("query_exact", None)
+        metadata.pop("ordering_exact", None)
+        if inexact:
+            metadata["query_exact"] = False
+        return None, rows, metadata
+
     @validated_request(
         query_serializer=SpanExportQuerySerializer,
         responses={
@@ -4483,13 +4758,13 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             if not project:
                 return self._gm.bad_request("Project not found")
 
-            page_response = self.list_spans_observe(request, bounded_export=True)
-            if page_response.status_code != status.HTTP_200_OK:
-                return page_response
-            result = page_response.data.get("result", {})
+            failure, rows, metadata = self._collect_span_export_pages(request)
+            if failure is not None:
+                # The first page failed: keep its typed status, not a CSV.
+                return failure
             return bounded_page_csv_response(
-                rows=result.get("table"),
-                metadata=result.get("metadata"),
+                rows=rows,
+                metadata=metadata,
                 filename=f"{project.name or 'project'}_spans.csv",
             )
 
@@ -4590,7 +4865,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     default_item = resolve_default_queue_item_for_source(
                         "observation_span",
                         observation_span,
-                        request.user.organization,
+                        _get_request_organization(request),
                         request.user,
                     )
                     if default_item is None:
@@ -4621,7 +4896,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                             "value": score_value,
                             "score_source": "human",
                             "notes": notes or "",
-                            "organization": request.user.organization,
+                            "organization": _get_request_organization(request),
                             **(
                                 {"tracer_project_id": tracer_project_id}
                                 if tracer_project_id
@@ -4639,7 +4914,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                                 deleted=False,
                                 defaults={
                                     "notes": notes,
-                                    "organization": request.user.organization,
+                                    "organization": _get_request_organization(request),
                                     "workspace": getattr(request, "workspace", None)
                                     or default_item.workspace,
                                 },
@@ -4657,7 +4932,20 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
 
                     if observation_span.project_version is not None:
                         annotation = observation_span.project_version.annotations
-                        if annotation is not None:
+                        organization = _get_request_organization(request)
+                        if (
+                            annotation is not None
+                            and annotation.organization_id != organization.id
+                        ):
+                            # The run points at an annotation of another
+                            # organization: leave it and the run unchanged.
+                            logger.warning(
+                                "span_annotation_run_annotation_skipped",
+                                project_version_id=str(
+                                    observation_span.project_version.pk
+                                ),
+                            )
+                        elif annotation is not None:
                             annotation.labels.add(annotation_label)
                             annotation.save()
                         else:
@@ -5757,7 +6045,10 @@ def _build_span_response(span):
 
     if data["prompt_version"]:
         try:
-            prompt_version = PromptVersion.objects.get(id=data["prompt_version"])
+            prompt_version = PromptVersion.objects.get(
+                id=data["prompt_version"],
+                original_template__organization_id=span.project.organization_id,
+            )
             data["prompt_template_id"] = str(prompt_version.original_template.id)
             data["prompt_name"] = (
                 str(prompt_version.original_template.name)

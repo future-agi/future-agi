@@ -89,6 +89,32 @@ beforeEach(() => {
 });
 
 describe("ReviewChangesDrawer", () => {
+  it("represents shared source artifacts as a group while retaining their real decision IDs", async () => {
+    const files = [
+      "reviewed-source.json",
+      "sources/manifest.json",
+      "sources/tested-agent.json",
+    ].map((key) =>
+      change({ id: key, key, kind: "file", summary: "Add " + key }),
+    );
+    setFlow([...files, change()]);
+    renderDrawer({
+      addedSources: [{ source_id: "p", filename: "refund-policy.txt" }],
+    });
+    expect(screen.getByText("refund-policy.txt added")).toBeVisible();
+    for (const file of files)
+      expect(screen.queryByText(file.summary)).toBeNull();
+    expect(screen.getByText("Change refund")).toBeVisible();
+    expect(screen.getByText("0 of 2 decided")).toBeVisible();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Accept source changes" }),
+    );
+    expect(decide.mock.lastCall[0]).toEqual({
+      expectedRevisions: { environment: 3 },
+      decisions: files.map(({ id }) => ({ id, decision: "accepted" })),
+    });
+  });
+
   it("sends each decision with the revisions the person saw", async () => {
     const user = userEvent.setup();
     setFlow([change()]);
@@ -273,6 +299,28 @@ describe("ReviewChangesDrawer", () => {
     },
   );
 
+  it.each([
+    [false, false, /^Save/],
+    [true, false, /^Validate/],
+    [true, true, /^Save/],
+  ])(
+    "holds the draft action until source generation settles",
+    async (needsValidate, canSaveValidated, action) => {
+      setFlow([change({ decision: "accepted" })], {
+        needsValidate,
+        canSaveValidated,
+      });
+      renderDrawer({ sourceHold: "Source scenarios are still generating." });
+      const control = screen.getByRole("button", { name: action });
+      expect(control).toHaveAttribute("aria-disabled", "true");
+      control.focus();
+      await userEvent.keyboard("{Enter}");
+      expect(flow.onValidate).not.toHaveBeenCalled();
+      expect(flow.onSave).not.toHaveBeenCalled();
+      expect(flow.onSaveValidated).not.toHaveBeenCalled();
+    },
+  );
+
   it("holds a validated Save until the version has a name", async () => {
     const user = userEvent.setup();
     setFlow([change({ decision: "accepted", summary: "Refund window" })], {
@@ -384,5 +432,26 @@ describe("ReviewChangesDrawer", () => {
       "true",
     );
     expect(screen.getByRole("button", { name: "Discard all" })).toBeDisabled();
+  });
+
+  it("shows validation warnings for kept_as_written and dropped scenarios before saving", () => {
+    setFlow([change({ decision: "accepted" })], {
+      canSaveValidated: true,
+      validationState: "ready",
+      droppedScenarios: ["refund_dup"],
+      keptAsWrittenScenarios: [
+        {
+          key: "cancel_late",
+          warning: "policy_conflict",
+          warningText:
+            "Kept as written: a model judged its expected outcome may contradict a cited rule.",
+        },
+      ],
+    });
+    renderDrawer();
+
+    const alert = screen.getByTestId("validation-warnings");
+    expect(alert).toHaveTextContent("Dropped during validation: refund_dup");
+    expect(alert).toHaveTextContent("cancel_late: Kept as written");
   });
 });

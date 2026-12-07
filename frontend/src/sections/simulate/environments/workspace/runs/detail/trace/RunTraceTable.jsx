@@ -15,6 +15,7 @@ import {
   FormControlLabel,
   IconButton,
   Pagination,
+  Skeleton,
   Switch,
   Typography,
 } from "@mui/material";
@@ -28,7 +29,6 @@ import {
   listMatchingCalls,
   uniqueScenarioKeys,
 } from "src/api/simulate-environments/rerunScenarios";
-import { AGENT_TYPES } from "src/sections/agents/constants";
 
 import SectionCard from "../../../../components/SectionCard";
 import EmptyState from "../../../../components/EmptyState";
@@ -38,13 +38,22 @@ import TraceTable from "./TraceTable";
 import RerunSelectionBar from "./RerunSelectionBar";
 import { TraceGroupByPicker, TraceColumnsPicker } from "./TracePickers";
 import StatusFilterChips from "./StatusFilterChips";
+import TraceTableSkeleton from "./TraceTableSkeleton";
+import {
+  buildTraceFilterFields,
+  countFilterValues,
+  panelResultToFilters,
+  statusChipOf,
+  toServerFilters,
+  withStatusChip,
+} from "./traceFilters";
 import {
   CLOSED_GROUP_VIEW,
   GROUPINGS,
-  OUTCOME_LABELS,
   VOICE_ONLY_COLUMNS,
   compactHiddenSx,
   defaultTraceColumns,
+  isChatRun,
   toolbarButtonSx,
 } from "./traceTable.constants";
 
@@ -61,16 +70,6 @@ const tickableIds = (rows) =>
 
 // The per-call table owns server-backed grouping, filtering, columns and paging
 // for read-only execution results.
-// "Rowan (5; 1 dropped, 1 not triggered)"
-const callActorChoiceLabel = (item) => {
-  if (item.count == null) return item.label;
-  const missed = [
-    item.dropped && `${item.dropped} dropped`,
-    item.not_triggered && `${item.not_triggered} not triggered`,
-  ].filter(Boolean);
-  return `${item.label} (${[item.count, missed.join(", ")].filter(Boolean).join("; ")})`;
-};
-
 export default function RunTraceTable({
   executionId,
   onOpenCall,
@@ -82,8 +81,10 @@ export default function RunTraceTable({
   onRerunScenarios = null,
   onRerunInRun = null,
   runTrials = 1,
+  trialsInPlan = false,
   rerunDisabledReason = null,
   onTickableChange,
+  onLoadErrorChange,
 }) {
   const [groupBy, setGroupBy] = useState("goal");
   // The eval column whose ⋮ menu is open: { evalId, name, anchorEl } or null.
@@ -139,21 +140,7 @@ export default function RunTraceTable({
   const expandedForRef = useRef(null);
   const [filters, setFilters] = useState(initialFilters);
 
-  const serverFilters = useMemo(() => {
-    const next = {};
-    if (filters.callExecutionId?.length)
-      next.call_execution_id = filters.callExecutionId;
-    if (filters.goal?.length) next.goal = filters.goal;
-    if (filters.goal_not?.length) next.goal_not = filters.goal_not;
-    if (filters.subGoal?.length) next.sub_goal = filters.subGoal;
-    if (filters.subGoal_not?.length) next.sub_goal_not = filters.subGoal_not;
-    if (filters.callActor?.length) next.actor = filters.callActor;
-    if (filters.callActor_not?.length) next.actor_not = filters.callActor_not;
-    if (filters.status?.length) next.status = filters.status;
-    if (filters.status_not?.length) next.status_not = filters.status_not;
-    if (filters.goal_outcome?.length) next.goal_outcome = filters.goal_outcome;
-    return next;
-  }, [filters]);
+  const serverFilters = useMemo(() => toServerFilters(filters), [filters]);
 
   // A pager click opens the new page at its first row. Not on a drawer step:
   // there the open call's row scrolls itself into view. The table scrolls in
@@ -217,6 +204,7 @@ export default function RunTraceTable({
     count = 0,
     groups = [],
     facets = {},
+    levelLabels,
     statusCounts: serverStatusCounts = {},
     totalPages = 1,
     agentType = null,
@@ -253,6 +241,12 @@ export default function RunTraceTable({
     isLoading || error || Object.keys(serverFilters).length
       ? null
       : pageIds.length > 0;
+  // The header reads the run from this table's response on this tab, so a
+  // failed calls request is its failed load too.
+  useEffect(() => {
+    onLoadErrorChange?.(error ?? null);
+  }, [error, onLoadErrorChange]);
+  useEffect(() => () => onLoadErrorChange?.(null), [onLoadErrorChange]);
   const [runTickable, setRunTickable] = useState(null);
   useEffect(() => {
     if (tickable === null) return;
@@ -357,12 +351,7 @@ export default function RunTraceTable({
     measureBox();
   }, [bannerShown, measureBox]);
 
-  // A chat run has no voice metrics. Without the run's agent type, the calls
-  // decide.
-  const chatRun = agentType
-    ? agentType === AGENT_TYPES.CHAT
-    : tasks.length > 0 &&
-      tasks.every((t) => t.simulationCallType === AGENT_TYPES.CHAT);
+  const chatRun = isChatRun(agentType, tasks);
   const shownColumns = useMemo(
     () =>
       chatRun
@@ -399,67 +388,45 @@ export default function RunTraceTable({
     [columns],
   );
 
-  const goalOptions = useMemo(
-    () => (facets.goal ?? []).map((item) => item.value),
-    [facets.goal],
-  );
-  const subGoalOptions = useMemo(
-    () => (facets.sub_goal ?? []).map((item) => item.value),
-    [facets.sub_goal],
-  );
-  const callActorFacet = facets.actor;
-  const callActorField = useMemo(
-    () =>
-      callActorFacet?.length
-        ? [
-            {
-              value: "callActor",
-              label: "Actor",
-              type: "enum",
-              choices: callActorFacet.map((item) => item.value),
-              choiceLabels: Object.fromEntries(
-                callActorFacet.map((item) => [
-                  item.value,
-                  callActorChoiceLabel(item),
-                ]),
-              ),
-            },
-          ]
-        : [],
-    [callActorFacet],
-  );
+  // Each facet, not the object: a missing one defaults to a new object per render.
+  const {
+    goal: goalFacet,
+    sub_goal: subGoalFacet,
+    persona: personaFacet,
+    age: ageFacet,
+    attack: attackFacet,
+    task: taskFacet,
+    actor: actorFacet,
+  } = facets;
   const filterFields = useMemo(
-    () => [
-      {
-        value: "goal",
-        label: "Use case",
-        type: "enum",
-        choices: goalOptions,
-      },
-      {
-        value: "subGoal",
-        label: "Sub-goal",
-        type: "enum",
-        choices: subGoalOptions,
-      },
-      ...callActorField,
-      {
-        value: "status",
-        label: "Status",
-        type: "enum",
-        choices: Object.keys(OUTCOME_LABELS),
-        choiceLabels: OUTCOME_LABELS,
-      },
+    () =>
+      buildTraceFilterFields(
+        {
+          goal: goalFacet,
+          sub_goal: subGoalFacet,
+          persona: personaFacet,
+          age: ageFacet,
+          attack: attackFacet,
+          task: taskFacet,
+          actor: actorFacet,
+        },
+        levelLabels,
+      ),
+    [
+      goalFacet,
+      subGoalFacet,
+      personaFacet,
+      ageFacet,
+      attackFacet,
+      taskFacet,
+      actorFacet,
+      levelLabels,
     ],
-    [goalOptions, subGoalOptions, callActorField],
   );
   // Calls handed over from a diagnosis issue; shown as their own chip rather than
   // a Filter-panel field, since the panel cannot express an id list.
   const affectedCalls = filters.callExecutionId?.length || 0;
-  const filterCount = Object.values(filters).reduce(
-    (a, v) => a + (v?.length || 0),
-    0,
-  );
+  const filterCount = countFilterValues(filters);
 
   // Counted under every filter but status, so the chips don't empty each other.
   const statusCounts = useMemo(
@@ -474,40 +441,15 @@ export default function RunTraceTable({
   );
   // The chips and the panel's Status field edit the same filter; a chip lights
   // up only when it alone describes it.
-  const statusChip = filters.status_not?.length
-    ? ""
-    : filters.status?.length === 1
-      ? filters.status[0]
-      : filters.status?.length
-        ? ""
-        : "all";
+  const statusChip = statusChipOf(filters);
 
   // The panel edits its own fields; the affected-calls scope stays until its chip
   // is dismissed.
   const { callExecutionId, ...panelFilters } = filters;
   const keepScope = (next) =>
     callExecutionId ? { ...next, callExecutionId } : next;
-  const applyFilters = (result) => {
-    if (!result) {
-      setFilters(keepScope({}));
-      return;
-    }
-    if (Array.isArray(result)) {
-      const flat = {};
-      result.forEach((r) => {
-        const values = Array.isArray(r.value)
-          ? r.value
-          : r.value != null
-            ? [r.value]
-            : [];
-        if (values.length)
-          flat[r.field] = [...(flat[r.field] || []), ...values];
-      });
-      setFilters(keepScope(flat));
-    } else {
-      setFilters(keepScope(result));
-    }
-  };
+  const applyFilters = (result) =>
+    setFilters(keepScope(panelResultToFilters(result)));
 
   // Like a "select all" box: on only while every group on screen is open,
   // however they were opened.
@@ -646,36 +588,41 @@ export default function RunTraceTable({
       useFlexGap
       sx={{ ml: "auto" }}
     >
-      <StatusFilterChips
-        value={statusChip}
-        counts={statusCounts}
-        firstLoad={isFirstLoad}
-        onChange={(value) => {
-          setFilters((current) => {
-            const {
-              status: _status,
-              status_not: _statusNot,
-              ...rest
-            } = current;
-            return value === "all" ? rest : { ...rest, status: [value] };
-          });
-          setPage(1);
-        }}
-      />
-      <TraceColumnsPicker
-        value={visibleColumns}
-        onChange={setVisibleColumns}
-        hidden={chatRun ? VOICE_ONLY_COLUMNS : undefined}
-        evals={pickerEvals}
-        hiddenEvals={hiddenEvals}
-        onHiddenEvalsChange={setHiddenEvals}
-      />
+      {/* Before the first response there are no counts and no eval columns:
+          every status at 0 and the base column count would swap for the
+          run's own a moment later, so both hold a placeholder. */}
+      {isFirstLoad ? (
+        <>
+          <Skeleton variant="rounded" width={140} height={28} />
+          <Skeleton variant="rounded" width={120} height={28} />
+        </>
+      ) : (
+        <>
+          <StatusFilterChips
+            value={statusChip}
+            counts={statusCounts}
+            onChange={(value) => {
+              setFilters((current) => withStatusChip(current, value));
+              setPage(1);
+            }}
+          />
+          <TraceColumnsPicker
+            value={visibleColumns}
+            onChange={setVisibleColumns}
+            hidden={chatRun ? VOICE_ONLY_COLUMNS : undefined}
+            evals={pickerEvals}
+            hiddenEvals={hiddenEvals}
+            onHiddenEvalsChange={setHiddenEvals}
+          />
+        </>
+      )}
       {hasSelection && (
         <RerunSelectionBar
           selectedCalls={selection.count}
           scenarioCount={tickedKeys ? tickedKeys.length : null}
           allMatching={allMatching}
           runTrials={runTrials}
+          trialsInPlan={trialsInPlan}
           disabledReason={rerunDisabledReason}
           resolveSelection={resolveSelection}
           // A new simulation keeps the selection until the new run opens (the
@@ -750,7 +697,9 @@ export default function RunTraceTable({
               overflowY: "auto",
             }}
           >
-            {isLoading ? (
+            {isFirstLoad ? (
+              <TraceTableSkeleton />
+            ) : isLoading ? (
               <EmptyState
                 icon="solar:hourglass-linear"
                 title="Loading calls…"
@@ -904,7 +853,11 @@ RunTraceTable.propTypes = {
   // call ids and `{ onSuccess }`.
   onRerunInRun: PropTypes.func,
   runTrials: PropTypes.number,
+  // A new simulation opens the run plan, which sets its trials.
+  trialsInPlan: PropTypes.bool,
   rerunDisabledReason: PropTypes.string,
   // Told whether the run has any call that can be ticked for a re-run.
   onTickableChange: PropTypes.func,
+  // Told the calls request's error, or null once it loads or the table unmounts.
+  onLoadErrorChange: PropTypes.func,
 };

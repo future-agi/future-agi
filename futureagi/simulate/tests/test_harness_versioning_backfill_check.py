@@ -38,6 +38,7 @@ from simulate.tests.test_harness_versioning_backfill import (
     _index_without_keys,
     _legacy,
     _non_utf8_archive,
+    _own_key,
     _RealisticStorage,
     _run,
     _tar,
@@ -529,7 +530,7 @@ class TestPredictionsMatchTheBackfill:
         environment = _legacy(user, workspace, "chk-noted", storage)
         backfill_environment(environment.id)
         body = _authoring(**{"harness-events.jsonl": '{"event": 1}'})
-        key = "harness-authoring/chk-noted/" + archives.sha256_hex(body) + ".tar.gz"
+        key = _own_key(environment, "chk-noted/" + archives.sha256_hex(body))
         storage.objects[key] = body
         _with_metadata(
             environment,
@@ -554,7 +555,7 @@ class TestPredictionsMatchTheBackfill:
             [{"scenario_key": _key(NAMES[0]), "instruction": "call about a refund"}],
         )
         body = _authoring(**{"harness-events.jsonl": '{"event": 2}'})
-        key = "harness-authoring/chk-moved/" + archives.sha256_hex(body) + ".tar.gz"
+        key = _own_key(environment, "chk-moved/" + archives.sha256_hex(body))
         storage.objects[key] = body
         environment.refresh_from_db()
         _with_metadata(

@@ -1,5 +1,5 @@
 /* eslint-disable react/prop-types */
-import { Box, useTheme } from "@mui/material";
+import { Box, useMediaQuery, useTheme } from "@mui/material";
 import { AgGridReact } from "ag-grid-react";
 import "src/utils/ag-grid-setup";
 import "src/styles/clean-data-table.css";
@@ -7,6 +7,7 @@ import PropTypes from "prop-types";
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -29,7 +30,7 @@ import { RENDERER_CONFIG } from "./Renderers/common";
 import { useUrlState } from "src/routes/hooks/use-url-state";
 import { userTraceRowHeightMapping } from "../UsersView/common";
 import { statusBar } from "src/components/run-insights/traces-tab/common";
-import LLMTracingTraceDetailDrawer from "./LLMTracingTraceDetailDrawer";
+import { LazyTraceDetailDrawer } from "./lazyDetailDrawers";
 import { useLLMTracingStoreShallow, useTraceGridStore } from "./states";
 import { APP_CONSTANTS } from "src/utils/constants";
 import { useReplaySessionsStoreShallow } from "../SessionsView/ReplaySessions/store";
@@ -76,6 +77,7 @@ import useCursorGridPagination from "./useCursorGridPagination";
 import { getTraceGridRowId } from "./traceGridRowId";
 import { supportsUsageSort, USAGE_SORT_COLUMNS } from "./usageSort";
 import useImmediateGridQueryTransition from "./useImmediateGridQueryTransition";
+import useSourceConfirmationHold from "./sourceConfirmationHold";
 import {
   dispatchObservePageChanged,
   OBSERVE_LIST_REFRESH_EVENT,
@@ -95,7 +97,18 @@ const traceRowIdentity = (row) => {
   const id = row?.trace_id || row?.id;
   return id ? `${row?.project_id || ""}:${id}` : null;
 };
+// Leave room for the row checkbox and let the trace name take the spare width.
+const PHONE_COLUMN_SIZES = new Map([
+  ["trace_name", { minWidth: 112, flex: 2 }],
+  ["operation_name", { minWidth: 112, flex: 2 }],
+  ["status", { minWidth: 84, maxWidth: 104, flex: 1 }],
+  ["latency", { minWidth: 72, maxWidth: 88, flex: 1 }],
+]);
 const EMPTY_EXTRA_FILTERS = [];
+// Creation order of trace-list datasources, so a replaced one can be told
+// apart from its replacement (see liveDataSourceRef).
+const DATA_SOURCE_SEQUENCE = new WeakMap();
+let dataSourceSequence = 0;
 const IDLE_TRACE_SKILLS = Object.freeze({ status: "idle", byTrace: {} });
 const loadTraceObservePage = (params, signal) =>
   readQuery(endpoints.project.getTracesForObserveProject(), {
@@ -125,6 +138,9 @@ const TraceGrid = React.forwardRef(
       canonicalOrderRef,
       canonicalColumnsRef,
       enabled = true,
+      // False while the list runs on a remembered project source that project
+      // detail has not confirmed yet: responses are held until it is.
+      sourceConfirmed = true,
       showErrors = false,
       compareType,
       // Only the visible grid of a primary/compare pair renders the drawer.
@@ -137,6 +153,7 @@ const TraceGrid = React.forwardRef(
     gridRef,
   ) => {
     const theme = useTheme();
+    const isPhone = useMediaQuery(theme.breakpoints.down("sm"));
     const gridThemeParams = useMemo(
       () => ({
         columnBorder: false,
@@ -173,6 +190,14 @@ const TraceGrid = React.forwardRef(
     }));
     const activeTraceId = traceDetailDrawerOpen?.traceId || null;
     const activeTraceProjectId = traceDetailDrawerOpen?.projectId || null;
+    // Mount the detail drawer the first time a trace opens, then keep it
+    // mounted as before so its state survives closing it.
+    const [detailDrawerMounted, setDetailDrawerMounted] = useState(
+      Boolean(traceDetailDrawerOpen),
+    );
+    if (traceDetailDrawerOpen && !detailDrawerMounted) {
+      setDetailDrawerMounted(true);
+    }
     const [openQuickFilter, setOpenQuickFilter] = useState(null);
     const [selectedAll, setSelectedAll] = useState(false);
     const [usageSort, setUsageSort] = useState([]);
@@ -285,6 +310,10 @@ const TraceGrid = React.forwardRef(
 
     const inFlightPageLoads = useRef(new Map());
     const cursorPagination = useRef(createListCursorPagination());
+    // Read through refs only: confirming the source must not rebuild the
+    // datasource, which would send the list request again.
+    const { waitForSourceConfirmation, releaseHeldRequests, hasHeldRequests } =
+      useSourceConfirmationHold(sourceConfirmed);
     // Gate the boundary on whether its cursor is still remembered — reset(),
     // an LRU eviction, or a filter/date/page-size change can all make a page
     // that was genuinely visited unreachable again. `frontierPage` is
@@ -397,16 +426,20 @@ const TraceGrid = React.forwardRef(
           dispatchObservePageChanged(page);
           return;
         }
-        if (inFlightPageLoads.current.size > 0) return;
+        // A held read has already left the in-flight map; it is still active.
+        if (inFlightPageLoads.current.size > 0 || hasHeldRequests()) return;
         refreshGrid(false);
       };
+      // A manual "Reload rows" reloads on any page; the timer defers.
+      const listRefresh = (event) =>
+        event?.detail?.manual ? manualRefresh() : autoRefresh();
       window.addEventListener("observe-refresh", manualRefresh);
-      window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, autoRefresh);
+      window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh);
       return () => {
         window.removeEventListener("observe-refresh", manualRefresh);
-        window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, autoRefresh);
+        window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh);
       };
-    }, [enabled, page, refreshGrid]);
+    }, [enabled, hasHeldRequests, page, refreshGrid]);
 
     // Keep the explicit reset event aligned with query-bound invalidation: both
     // paths clear AG Grid, the mirrored store, and the local header state.
@@ -486,13 +519,52 @@ const TraceGrid = React.forwardRef(
       );
     }, [gridRef, needsSkillHydration, traceSkills.status, traceSkills.byTrace]);
 
+    // The datasource this view last committed. A replaced datasource can still
+    // be asked for rows (a retry queued against the old cache, or a load AG Grid
+    // scheduled before it saw the replacement). Its getRows closes over the
+    // previous filters but reads the new cursor generation and in-flight key,
+    // so it would publish the previous query's rows and the current
+    // datasource's first page would join that load instead of sending its own.
+    // Only an older datasource is refused: AG Grid may call a newer one before
+    // this view's layout effect has recorded it.
+    const liveDataSourceRef = useRef(null);
     const dataSource = useMemo(
       () => {
         inFlightPageLoads.current.clear();
         cursorPagination.current.reset();
+        // Reads held for the previous datasource are stale: drop them.
+        releaseHeldRequests();
         if (listSortKey !== "[]") cursorPagination.current.disableCursor();
-        return {
+        dataSourceSequence += 1;
+        const sequence = dataSourceSequence;
+        const source = {
           getRows: async (params) => {
+            const liveSource = liveDataSourceRef.current;
+            if (
+              liveSource &&
+              (DATA_SOURCE_SEQUENCE.get(liveSource) ?? 0) > sequence
+            ) {
+              withLiveGridApi(params.api, (api) => {
+                params.fail?.();
+                // If AG Grid still holds this replaced datasource, give it the
+                // current one so the current query is actually requested.
+                window.setTimeout(() => {
+                  withLiveGridApi(api, (liveApi) => {
+                    if (
+                      liveApi.getGridOption?.("serverSideDatasource") !==
+                      source
+                    ) {
+                      return;
+                    }
+                    liveApi.setGridOption(
+                      "serverSideDatasource",
+                      liveDataSourceRef.current,
+                    );
+                  });
+                }, 0);
+              });
+              return;
+            }
             if (!enabled) {
               // Disabled/unresolved is not an exact empty response. Reporting
               // success here makes AG Grid publish "No traces" without ever
@@ -585,6 +657,11 @@ const TraceGrid = React.forwardRef(
                       loadTraceObservePage(buildParams(pageNumber), signal),
                   }),
               });
+              // A read started from a remembered source changes nothing
+              // (rows, columns, stores, Skills offer) until project detail
+              // confirms that source. A released hold drops the response.
+              const sourceHold = waitForSourceConfirmation();
+              if (sourceHold && !(await sourceHold)) return;
               if (!isGridApiLive(params.api)) return;
               if (!cursorPagination.current.isCurrent(requestGeneration)) {
                 // A newer filter/range owns the grid now. Do not let this stale
@@ -728,6 +805,9 @@ const TraceGrid = React.forwardRef(
               if (isExpectedRequestCancellation(error)) {
                 return;
               }
+              // An unconfirmed read shows no error state either.
+              const sourceHold = waitForSourceConfirmation();
+              if (sourceHold && !(await sourceHold)) return;
               if (!isGridApiLive(params.api)) return;
               if (
                 requestGeneration !== null &&
@@ -802,6 +882,8 @@ const TraceGrid = React.forwardRef(
             }
           },
         };
+        DATA_SOURCE_SEQUENCE.set(source, sequence);
+        return source;
       },
       // Using columnsRef for comparison to avoid adding columns to deps
       // which would cause dataSource recreation on visibility changes
@@ -823,16 +905,36 @@ const TraceGrid = React.forwardRef(
         setLoading,
       ],
     );
+    useLayoutEffect(() => {
+      liveDataSourceRef.current = dataSource;
+    }, [dataSource]);
 
     const { columnDefs } = useMemo(() => {
-      const withUsageSort = (definition) => ({
-        ...definition,
-        sortable: canUsageSort && USAGE_SORT_COLUMNS.includes(definition.field),
-      });
+      const displayColumns = (definitions) => {
+        // If none of the priority fields are enabled, keep the first saved
+        // field rather than showing a blank grid on phones.
+        const priorityVisible = definitions.some(
+          (col) => !col.hide && PHONE_COLUMN_SIZES.has(col.field),
+        );
+        const fallback =
+          !priorityVisible && definitions.find((col) => !col.hide);
+        return definitions.map((col) => ({
+          ...col,
+          // AG Grid retains the previous visibility when hide is undefined.
+          hide: Boolean(
+            col.hide ||
+              (isPhone &&
+                !PHONE_COLUMN_SIZES.has(col.field) &&
+                col !== fallback),
+          ),
+          ...(isPhone && PHONE_COLUMN_SIZES.get(col.field)),
+          sortable: canUsageSort && USAGE_SORT_COLUMNS.includes(col.field),
+        }));
+      };
       // If columns are empty → return initial/default columnDefs
       if (!columns || columns.length === 0) {
         return {
-          columnDefs: TRACE_DEFAULT_COLUMNS.map(withUsageSort),
+          columnDefs: displayColumns(TRACE_DEFAULT_COLUMNS),
           bottomRow: [],
         };
       }
@@ -881,14 +983,14 @@ const TraceGrid = React.forwardRef(
         }
       }
       return {
-        columnDefs: columnDefsResult.map(withUsageSort),
+        columnDefs: displayColumns(columnDefsResult),
         bottomRow: [
           {
             ...bottomRowObj,
           },
         ],
       };
-    }, [columns, showMetricsIds, canUsageSort, skillTracesEnabled, skillLinksExist]);
+    }, [columns, showMetricsIds, canUsageSort, skillTracesEnabled, skillLinksExist, isPhone]);
 
     useEffect(() => {
       return () => resetMetricIds();
@@ -1030,6 +1132,8 @@ const TraceGrid = React.forwardRef(
     return (
       <Box
         ref={gridElementRef}
+        onPointerEnter={LazyTraceDetailDrawer.preload}
+        onFocusCapture={LazyTraceDetailDrawer.preload}
         sx={{
           height: fitHeight ? `${fitHeight}px` : "calc(100vh - 270px)",
           display: "flex",
@@ -1178,8 +1282,10 @@ const TraceGrid = React.forwardRef(
             <AgentPanel open agent={openAgent} onClose={() => setOpenAgent(null)} />
           </React.Suspense>
         )}
-        {!hideDetailDrawer && (
-          <LLMTracingTraceDetailDrawer refreshGrid={refreshGrid} />
+        {!hideDetailDrawer && detailDrawerMounted && (
+          <React.Suspense fallback={null}>
+            <LazyTraceDetailDrawer refreshGrid={refreshGrid} />
+          </React.Suspense>
         )}
         <NumberQuickFilterPopover
           open={Boolean(openQuickFilter)}
@@ -1210,6 +1316,7 @@ TraceGrid.propTypes = {
   metricFilters: PropTypes.array,
   runtimeLatencySort: PropTypes.object,
   enabled: PropTypes.bool,
+  sourceConfirmed: PropTypes.bool,
   showErrors: PropTypes.bool,
 };
 

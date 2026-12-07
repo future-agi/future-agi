@@ -1,9 +1,9 @@
 from collections import defaultdict
-from typing import TypedDict
+from dataclasses import dataclass, field
+from typing import Literal, TypedDict
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from uuid import UUID
 
-from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
@@ -32,9 +32,10 @@ def is_masked(value: str) -> bool:
 class CredentialsNeedReentry(Exception):
     """Saved secrets would be sent to a new address, so they must be typed again."""
 
-    def __init__(self, message: str):
+    def __init__(self, message: str, code: str | None = None):
         super().__init__(message)
         self.message = message
+        self.code = code
 
 
 def mask_websocket_headers(headers: dict[str, str] | None) -> dict[str, str] | None:
@@ -141,22 +142,6 @@ def merge_websocket_secrets(
     return merged
 
 
-def _has_credential_fields(data: ProviderCredentialsInput) -> bool:
-    return data.provider_was_provided or any(
-        value is not None
-        for value in [
-            data.api_key,
-            data.assistant_id,
-            data.livekit_url,
-            data.livekit_api_key,
-            data.livekit_api_secret,
-            data.livekit_agent_name,
-            data.livekit_config_json,
-            data.livekit_max_concurrency,
-        ]
-    )
-
-
 def _typed(value: str) -> bool:
     return bool(value) and not is_masked(value)
 
@@ -171,137 +156,78 @@ def refuse_moved_secrets(
     raise CredentialsNeedReentry(SERVER_URL_CHANGE_NEEDS_SECRETS)
 
 
-def _apply_secrets(creds, *, api_key: str, api_secret: str, provider_changed: bool):
-    if api_key and not is_masked(api_key):
-        creds.api_key = api_key
-    elif provider_changed:
-        creds.api_key = ""
-    if api_secret and not is_masked(api_secret):
-        creds.api_secret = api_secret
-    elif provider_changed:
-        creds.api_secret = ""
-
-
-def _apply_non_secrets(
-    creds,
-    *,
-    assistant_id: str,
-    server_url: str,
-    agent_name: str,
-    config_json: dict | None,
-    max_concurrency: int | None,
-    provider_changed: bool,
-):
-    if provider_changed:
-        creds.assistant_id = assistant_id
-        creds.server_url = server_url
-        creds.agent_name = agent_name
-        creds.config_json = config_json if config_json is not None else {}
-        creds.max_concurrency = (
-            int(max_concurrency)
-            if max_concurrency is not None
-            else settings.DEFAULT_LIVEKIT_MAX_CONCURRENCY
-        )
-    else:
-        if assistant_id:
-            creds.assistant_id = assistant_id
-        if server_url:
-            creds.server_url = server_url
-        if agent_name:
-            creds.agent_name = agent_name
-        if config_json is not None:
-            creds.config_json = config_json
-        if max_concurrency is not None:
-            creds.max_concurrency = int(max_concurrency)
-
-
-def _adopt_legacy_credentials(version):
-    """Migrate credentials from the old agent_definition FK to this version."""
-    try:
-        agent = version.agent_definition
-        legacy = agent.credentials_legacy
-        if legacy and not legacy.agent_version:
-            legacy.agent_version = version
-            legacy.agent_definition = None
-            legacy.save(update_fields=["agent_version", "agent_definition"])
-            return True
-    except ProviderCredentials.DoesNotExist:
-        pass
-    return False
-
-
 def sync_provider_credentials(version, data: ProviderCredentialsInput):
-    """Create or update version-scoped ProviderCredentials."""
-    if not _has_credential_fields(data):
-        # When no credential fields are provided, attempt to adopt legacy
-        # credentials from the old agent_definition FK if they exist.
-        if version.pk is not None:
-            _adopt_legacy_credentials(version)
-        return
+    """Return the written version; a changed destination belongs to a successor."""
+    from simulate.services.voice_binding_writer import sync_locked
 
-    provider = (data.provider or "").strip()
+    return sync_locked(version, data)
 
-    if provider in ("livekit", "livekit_bridge"):
-        provider_type = ProviderCredentials.ProviderType.LIVEKIT
-        api_key = (data.livekit_api_key or "").strip()
-        api_secret = (data.livekit_api_secret or "").strip()
-        assistant_id = ""
-        server_url = (data.livekit_url or "").strip()
-        agent_name = (data.livekit_agent_name or "").strip()
-        config_json = data.livekit_config_json
-        max_concurrency = data.livekit_max_concurrency
-    elif provider == "retell":
-        provider_type = ProviderCredentials.ProviderType.RETELL
-        api_key = (data.api_key or "").strip()
-        api_secret = ""
-        assistant_id = (data.assistant_id or "").strip()
-        server_url = ""
-        agent_name = ""
-        config_json = None
-        max_concurrency = data.livekit_max_concurrency
+
+class VapiConfigurationError(ValueError):
+    """The selected source cannot supply a Vapi import credential pair."""
+
+
+@dataclass(frozen=True)
+class VapiConfiguration:
+    api_key: str = field(repr=False)
+    assistant_id: str
+    source: Literal["version", "legacy", "definition"]
+
+
+def _vapi_snapshot(agent: AgentDefinition, version: AgentVersion | None) -> dict:
+    snapshot: dict = {}
+    if version is not None:
+        if version.agent_definition_id != agent.pk:
+            raise VapiConfigurationError("Credential version belongs to another agent")
+        snapshot = version.configuration_snapshot or {}
+    provider = snapshot.get("provider") or agent.provider
+    if provider != ProviderCredentials.ProviderType.VAPI:
+        raise VapiConfigurationError("Selected agent is not configured for Vapi")
+    return snapshot
+
+
+def resolve_vapi_configuration_for_version(
+    agent: AgentDefinition, version: AgentVersion | None
+) -> VapiConfiguration:
+    """Read a complete pair without changing the selected or legacy credential row."""
+    vapi = ProviderCredentials.ProviderType.VAPI
+    assistant = _vapi_snapshot(agent, version).get("assistant_id")
+    row: ProviderCredentials | None = getattr(version, "credentials", None)
+    source: Literal["version", "legacy", "definition"] = "version"
+    if row is None:
+        row = getattr(agent, "credentials_legacy", None)
+        source = "legacy"
+        if row is not None and row.agent_version_id is not None:
+            # A backfilled legacy row belongs to its own version, not the selected one.
+            assistant = _vapi_snapshot(agent, row.agent_version).get("assistant_id")
+        elif agent.provider == vapi:
+            assistant = agent.assistant_id
+        elif row is not None and not (assistant and row.assistant_id == assistant):
+            raise VapiConfigurationError("Legacy credential has no matching assistant")
+
+    if row is not None and (
+        row.provider_type != vapi or row.agent_definition_id not in (None, agent.pk)
+    ):
+        raise VapiConfigurationError("Credential does not belong to this Vapi agent")
+
+    if row is None or not row.api_key:
+        # Only a missing or deliberately empty eligible row can select this pair.
+        if agent.provider != vapi:
+            raise VapiConfigurationError("Agent definition is not configured for Vapi")
+        key, assistant = agent.api_key, agent.assistant_id
+        source = "definition"
     else:
-        provider_type = ProviderCredentials.ProviderType.VAPI
-        api_key = (data.api_key or "").strip()
-        api_secret = ""
-        assistant_id = (data.assistant_id or "").strip()
-        server_url = ""
-        agent_name = ""
-        config_json = None
-        max_concurrency = data.livekit_max_concurrency
+        try:
+            key = row.get_api_key()
+        except ValueError:
+            raise VapiConfigurationError("Vapi credential could not be read") from None
+        assistant = row.assistant_id or assistant
 
-    try:
-        creds = ProviderCredentials.objects.get(agent_version=version)
-    except ProviderCredentials.DoesNotExist:
-        if _adopt_legacy_credentials(version):
-            creds = ProviderCredentials.objects.get(agent_version=version)
-        else:
-            creds = ProviderCredentials(
-                agent_version=version,
-                provider_type=provider_type,
-            )
-    provider_changed = creds.provider_type != provider_type
-    if not provider_changed and (creds.api_key or creds.api_secret):
-        refuse_moved_secrets(
-            stored_url=creds.server_url,
-            new_url=server_url,
-            api_key=api_key,
-            api_secret=api_secret,
-        )
-    creds.provider_type = provider_type
-
-    _apply_secrets(
-        creds, api_key=api_key, api_secret=api_secret, provider_changed=provider_changed
-    )
-    _apply_non_secrets(
-        creds,
-        assistant_id=assistant_id,
-        server_url=server_url,
-        agent_name=agent_name,
-        config_json=config_json,
-        max_concurrency=max_concurrency,
-        provider_changed=provider_changed,
-    )
-    creds.save()
+    if not isinstance(key, str) or not key.strip():
+        raise VapiConfigurationError("Vapi API key is not configured")
+    if not isinstance(assistant, str) or not assistant.strip():
+        raise VapiConfigurationError("Vapi assistant ID is not configured")
+    return VapiConfiguration(key, assistant, source)
 
 
 def resolve_api_key_for_version(version):
@@ -377,8 +303,56 @@ def resolve_server_url_for_version(version) -> str:
     return ""
 
 
+def _verification_provider_matches(version, provider, current_provider):
+    authored = (version.configuration_snapshot or {}).get("provider")
+    if authored:
+        return authored == provider
+    # Only Retell also has an unambiguous credential storage type.
+    return provider == "retell" and current_provider == provider
+
+
+def _key_for_verification(agent, provider):
+    if provider not in ("vapi", "retell", "bland"):
+        return None
+    # Read the key and its ownership evidence together, even during an edit.
+    versions = agent.versions.select_related(
+        "credentials", "agent_definition__credentials_legacy__agent_version"
+    ).order_by("-version_number")
+    version = versions.filter(status="active").first() or versions.first()
+    if version is None:
+        return None
+    definition = version.agent_definition
+    if not _verification_provider_matches(version, provider, definition.provider):
+        return None
+
+    row = getattr(version, "credentials", None)
+    if row is None or not row.api_key:
+        row = getattr(definition, "credentials_legacy", None)
+    storage_type = "vapi" if provider == "bland" else provider
+    if (
+        row is None
+        or row.provider_type != storage_type
+        or row.agent_definition_id not in (None, agent.pk)
+    ):
+        return None
+
+    owner = row.agent_version
+    if owner is not None:
+        if owner.agent_definition_id != agent.pk:
+            return None
+        if not _verification_provider_matches(owner, provider, definition.provider):
+            return None
+    elif storage_type == "vapi":
+        # Migration 0071 used this encoding for multiple providers. Without a
+        # version link, match the assistant saved alongside the key to the pin.
+        assistant = (version.configuration_snapshot or {}).get("assistant_id")
+        if not row.assistant_id.strip() or row.assistant_id != assistant:
+            return None
+    return row.get_api_key() or None
+
+
 def resolve_stored_api_key(
-    *, organization, workspace=None, agent_id=None, assistant_id=None, masked_value=None
+    *, organization, provider, workspace=None, agent_id=None, masked_value=None
 ):
     """Resolve the decrypted API key for a masked request, scoped to the caller's tenant.
 
@@ -403,8 +377,7 @@ def resolve_stored_api_key(
     else:
         return None
 
-    version = agent.active_version or agent.latest_version
-    key = resolve_api_key_for_version(version) or None
+    key = _key_for_verification(agent, provider)
 
     if key and masked_value:
         from agentcc.services.credential_manager import mask_key
@@ -430,7 +403,7 @@ def delete_agent(organization, agent_id) -> tuple[int, int]:
     """Soft-delete one of the organization's agents and its versions. Refuses,
     deleting nothing, while an environment still tests it; the agent is locked so
     an environment can't bind to it in between."""
-    from simulate.services.agent_overview import environment_counts
+    from simulate.services.agent_overview import testing_environment_counts
     from simulate.services.hosted_harness import HostedHarnessError
 
     with transaction.atomic():
@@ -442,12 +415,13 @@ def delete_agent(organization, agent_id) -> tuple[int, int]:
         )
         if agent is None:
             return 0, 0
-        total = environment_counts([agent.id]).get(agent.id, 0)
-        if total:
+        if testing_environment_counts([agent.id]).get(agent.id):
+            # The agent's tab may list none of what tests it, so the refusal names no
+            # count and asks for nothing the page doesn't show.
             raise HostedHarnessError(
                 "agent_in_use",
-                f"{agent.agent_name} is tested by {total} environment"
-                f"{'s' if total != 1 else ''}. Delete those environments first.",
+                f"{agent.agent_name} is still tested by an environment, so it can't"
+                " be deleted.",
                 status_code=409,
             )
         return _soft_delete([agent.id])
@@ -457,7 +431,7 @@ def delete_agents(organization, agent_ids) -> tuple[int, int, list[UUID]]:
     """Soft-delete the organization's agents that no environment tests, with their
     versions, and skip the rest; returns the skipped ids in the order asked. The
     agents are locked so an environment can't bind to one in between."""
-    from simulate.services.agent_overview import environment_counts
+    from simulate.services.agent_overview import testing_environment_counts
 
     with transaction.atomic():
         agents = list(
@@ -466,7 +440,7 @@ def delete_agents(organization, agent_ids) -> tuple[int, int, list[UUID]]:
             .only("id")
             .order_by("id")
         )
-        counts = environment_counts([agent.id for agent in agents])
+        counts = testing_environment_counts([agent.id for agent in agents])
         found = {agent.id for agent in agents}
         skipped = [
             agent_id

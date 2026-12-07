@@ -2,7 +2,7 @@
   {
     "name": "registry rate limit",
     "class": "rate_limit",
-    "regex": "too many requests|toomanyrequests|(unexpected status.*|status code[:= ]*|HTTP(/[0-9.]+)?[[:space:]]+)429([^0-9]|$)"
+    "regex": "too many requests|toomanyrequests|(unexpected status.*|status code[:= ]*|HTTP(/[0-9.]+)?[[:space:]]+)429([^0-9]|$)|error from registry: retry-after:|allowed: [0-9]+/minute"
   },
   {
     "name": "registry 5xx",

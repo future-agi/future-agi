@@ -111,6 +111,24 @@ describe("SkillSpanSection", () => {
     expect(forbiddenRuntimeWords(container.textContent)).toEqual([]);
   });
 
+  it("names a coding-agent host load and keeps other via values as reported", () => {
+    const host = loadSpan({
+      ...LOADED.span_attributes,
+      "fi.skill.load.via": "host.claude-code",
+      "fi.skill.load.evidence": "agent_read",
+    });
+    render(<SkillSpanSection span={host} projectId="p1" />);
+    const card = screen.getByRole("region", { name: "Skill load" });
+    expect(card).toHaveTextContent("Claude Code");
+    expect(card).not.toHaveTextContent("host.claude-code");
+    expect(card).toHaveTextContent("Read by the agent");
+  });
+
+  it("shows an unnamed via value as reported", () => {
+    render(<SkillSpanSection span={LOADED} projectId="p1" />);
+    expect(screen.getByRole("region", { name: "Skill load" })).toHaveTextContent("sdk.read_file");
+  });
+
   it("shows a failed load in the error card, matched by name", () => {
     render(<SkillSpanSection span={FAILED} projectId="p1" />);
     const card = screen.getByRole("region", { name: "Skill load failed" });

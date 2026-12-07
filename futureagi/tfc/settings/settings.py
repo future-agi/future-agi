@@ -15,6 +15,7 @@ import json
 import os
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 # Structured logging configuration
@@ -28,6 +29,9 @@ from tfc.settings.runtime_setting_specs import (
 )
 from tfc.settings.runtime_setting_specs import (
     validate_runtime_numeric_settings as _validate_runtime_numeric_settings,
+)
+from tfc.settings.skill_load_via import (
+    parse_skill_load_via_denylist as _parse_skill_load_via_denylist,
 )
 
 configure_structlog()
@@ -114,6 +118,7 @@ _runtime_numeric_settings = _load_numeric_settings(
 )
 del _runtime_numeric_setting_specs
 _validate_runtime_numeric_settings(_runtime_numeric_settings)
+TRACER_SPAN_EXPORT_MAX_ROWS: int  # Populated from the validated specs below.
 globals().update(_runtime_numeric_settings)
 
 # B10 resolves the current source policy through the maintained optional-EE
@@ -266,6 +271,7 @@ INSTALLED_APPS = [
     "simulate",
     "agent_playground.apps.AgentPlaygroundConfig",
     "integrations",
+    "workspace_config.apps.WorkspaceConfigConfig",
     # AI tools shared layer (MCP + AI Assistant)
     "ai_tools",
     # MCP Server (protocol layer for external AI clients)
@@ -285,7 +291,12 @@ INSTALLED_APPS = [
 # EE apps.
 #   - ee.usage: gated on presence only — it implements DeploymentMode.
 #   - ee feature modules: gated on presence AND deployment mode (EE/Cloud).
-from tfc.ee_loader import ee_feature_enabled, has_ee, is_cloud_env  # noqa: E402
+from tfc.ee_loader import (  # noqa: E402
+    api_schema_public,
+    ee_feature_enabled,
+    has_ee,
+    is_cloud_env,
+)
 
 if ee_feature_enabled("ee.falcon_ai"):
     INSTALLED_APPS.append("ee.falcon_ai.apps.FalconAIConfig")
@@ -799,6 +810,10 @@ FUTUREAGI_CLOUD_GATEWAY_URL = os.environ.get(
 # ── Multi-Region ──────────────────────────────────────────────
 REGION = os.environ.get("REGION", "us")
 CLOUD_DEPLOYMENT = os.environ.get("CLOUD_DEPLOYMENT", "")
+
+# Serve the API schema (/swagger.json, /swagger.yaml, /docs/) without signing
+# in. On by default for self-hosted installs, off on Future AGI Cloud.
+API_SCHEMA_PUBLIC = api_schema_public()
 CLOUD_DEPLOYMENT_SECRET = os.environ.get("CLOUD_DEPLOYMENT_SECRET", "")
 AVAILABLE_REGIONS = os.environ.get("AVAILABLE_REGIONS", "")
 
@@ -814,7 +829,9 @@ AUTH_TRUSTED_PROXY_CIDRS = os.environ.get("AUTH_TRUSTED_PROXY_CIDRS", "")
 # a "rabbitmq" host that no longer ships; a legacy Celery worker needs
 # CELERY_BROKER_URL set explicitly. The Channels layer never reads it.
 CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL", "memory://")
-CELERY_RESULT_BACKEND = "django-db"  # If you want to use Django's ORM
+CELERY_RESULT_BACKEND = "tfc.result_backend:BatchedDatabaseBackend"
+# Keep the task below the Redis transport's one-hour visibility window.
+CELERY_TASK_ANNOTATIONS = {"celery.backend_cleanup": {"time_limit": 900}}
 # While results expire, beat schedules a daily celery.backend_cleanup task that
 # only a worker can run. Celery reads and writes through CELERY_BROKER_READ_URL
 # and CELERY_BROKER_WRITE_URL, each falling back to CELERY_BROKER_URL; when both
@@ -824,6 +841,11 @@ if all(
     for name in ("CELERY_BROKER_READ_URL", "CELERY_BROKER_WRITE_URL")
 ):
     CELERY_RESULT_EXPIRES = None
+# Opt in on beat only after workers with bounded cleanup consume this queue.
+# Without an override, Celery routes cleanup to its normal default queue.
+_cleanup_queue = os.getenv("CELERY_RESULT_CLEANUP_QUEUE", "").strip()
+if _cleanup_queue:
+    CELERY_TASK_ROUTES = {"celery.backend_cleanup": {"queue": _cleanup_queue}}
 CELERY_ACCEPT_CONTENT = ["json"]
 CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
@@ -1240,6 +1262,11 @@ AGENT_FIX_MAX_TREE_FILES = int(os.getenv("AGENT_FIX_MAX_TREE_FILES", "20000"))
 AGENT_FIX_MAX_UPLOAD_BYTES = int(
     os.getenv("AGENT_FIX_MAX_UPLOAD_BYTES", str(64 * 1024 * 1024))
 )
+# The JSON an outside attempt sends as its changed files, refused before it is parsed:
+# whole files, so more than the 2 MiB a change may make as a patch.
+AGENT_FIX_MAX_CHANGES_BYTES = int(
+    os.getenv("AGENT_FIX_MAX_CHANGES_BYTES", str(8 * 1024 * 1024))
+)
 ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS = int(
     os.getenv("ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS", "180")
 )
@@ -1266,6 +1293,48 @@ HARNESS_VERSIONING_ENABLED = os.getenv("HARNESS_VERSIONING_ENABLED", "").lower()
     "true",
     "yes",
 )
+
+
+def _rl_admissions_open() -> bool:
+    """RL front door kill switch: off refuses new trainer sessions, first episodes and runs,
+    while sessions already running finish (a drain). On unless explicitly switched off;
+    anything unreadable refuses to start rather than guessing which way a typo was meant."""
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    value = os.getenv("RL_ADMISSIONS_OPEN", "").strip().lower()
+    if value in {"", "1", "true", "yes", "on"}:
+        return True
+    if value in {"0", "false", "no", "off"}:
+        return False
+    raise ImproperlyConfigured("RL_ADMISSIONS_OPEN must be true or false")
+
+
+RL_ADMISSIONS_OPEN = _rl_admissions_open()
+
+
+def _rl_max_live_sandboxes() -> int:
+    """Sandboxes one organization's trainers may hold at once: a positive whole number, 20
+    when unset. Zero, a negative number or a typo refuses to start, as 0 would refuse every
+    session with a message that the places are in use."""
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    value = os.getenv("RL_MAX_LIVE_SANDBOXES", "").strip()
+    if not value:
+        return 20
+    try:
+        cap = int(value)
+    except ValueError:
+        cap = 0
+    if cap < 1:
+        raise ImproperlyConfigured(
+            f"RL_MAX_LIVE_SANDBOXES must be a positive whole number, not {value!r}"
+        )
+    return cap
+
+
+RL_MAX_LIVE_SANDBOXES = _rl_max_live_sandboxes()
 # Validate before Save on every draft save where validation is available, not only once a change was decided: the
 # Save bar validates the drafts, then saves the validated versions. Set to false to let an undecided draft save as is.
 HARNESS_REQUIRE_VALIDATE_BEFORE_SAVE = os.getenv(
@@ -1314,6 +1383,10 @@ HARNESS_ACTORS_SHARE = (
 HARNESS_VERSIONING_NUDGES_ENABLED = os.getenv(
     "HARNESS_VERSIONING_NUDGES_ENABLED", ""
 ).lower() in ("1", "true", "yes")
+# Run readiness offers its Fix groups; only takes effect while versioning is enabled.
+HARNESS_READINESS_FIX_ENABLED = os.getenv(
+    "HARNESS_READINESS_FIX_ENABLED", ""
+).lower() in ("1", "true", "yes")
 # Accepting source.subfolder on a build; only once the sandbox's agent-learning-kit
 # reads it, else the harness would silently build from the repository root.
 HARNESS_SOURCE_SUBFOLDER_ENABLED = os.getenv(
@@ -1337,6 +1410,22 @@ HARNESS_AGENT_READING_CHARGE_ENABLED = os.getenv(
 # again; only once the sandbox's agent-learning-kit takes --seed-contract.
 HARNESS_SEED_CONTRACT_ENABLED = os.getenv(
     "HARNESS_SEED_CONTRACT_ENABLED", ""
+).lower() in ("1", "true", "yes")
+HARNESS_DESIGN_REVIEW_ENABLED = os.getenv(
+    "HARNESS_DESIGN_REVIEW_ENABLED", ""
+).lower() in ("1", "true", "yes")
+HARNESS_HOSTED_DESIGN_REVIEW_ENABLED = os.getenv(
+    "HARNESS_HOSTED_DESIGN_REVIEW_ENABLED", ""
+).lower() in ("1", "true", "yes")
+HARNESS_EVAL_SUGGESTIONS_ENABLED = os.getenv(
+    "HARNESS_EVAL_SUGGESTIONS_ENABLED", ""
+).lower() in ("1", "true", "yes")
+# Pauses hosted harness phone, Vapi and Retell voice environments and their runs: on,
+# creation, page and API runs, reruns and resumes are refused before anything is reset,
+# and every launch is refused, so runs started another way end failed with no call.
+# Chat and LiveKit agents still run; classic Run Test voice calls are not covered.
+HARNESS_PLATFORM_TELEPHONY_PAUSED = os.getenv(
+    "HARNESS_PLATFORM_TELEPHONY_PAUSED", ""
 ).lower() in ("1", "true", "yes")
 # How long one reading of an agent, or one scan for the agents in a source, may run.
 ALK_HOSTED_READING_TIMEOUT = int(os.getenv("ALK_HOSTED_READING_TIMEOUT", "2400"))
@@ -1375,6 +1464,14 @@ LIVEKIT_API_SECRET = os.getenv("LIVEKIT_API_SECRET", "")
 # Kept low by default to protect LiveKit quota; override per-agent via the
 # agent-definition API or globally via this env var.
 DEFAULT_LIVEKIT_MAX_CONCURRENCY = int(os.getenv("DEFAULT_LIVEKIT_MAX_CONCURRENCY", "2"))
+# Off: a voice key saved before version bindings existed (no provider/version stamp)
+# keeps working on a same-destination Save and Version Sync as it does today; it is
+# never stamped as a binding. A change of destination (provider, assistant, LiveKit
+# server or dispatch name) still needs fresh credentials. On: such a key must be
+# re-entered with its provider and assistant first.
+VOICE_CREDENTIAL_REENTRY_ENFORCED = os.getenv(
+    "VOICE_CREDENTIAL_REENTRY_ENFORCED", ""
+).lower() in ("1", "true", "yes")
 
 # Third-party provider URLs for WebRTC bridge connectors
 VAPI_API_URL = os.getenv("VAPI_API_URL", "https://api.vapi.ai/call")
@@ -1631,6 +1728,9 @@ GITHUB_OAUTH_URL = "https://github.com/login/oauth"
 GOOGLE_USERINFO_API = "https://www.googleapis.com/oauth2/v1/userinfo"
 GOOGLE_OAUTH_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
 MICROSOFT_OAUTH_URL = "https://login.microsoftonline.com/common/oauth2/v2.0"
+MICROSOFT_OAUTH_JWKS_URL = (
+    "https://login.microsoftonline.com/common/discovery/v2.0/keys"
+)
 MICROSOFT_GRAPH_API = "https://graph.microsoft.com/v1.0"
 
 
@@ -1656,6 +1756,38 @@ RECAPTCHA_ENABLED = _recaptcha_enabled(
     is_cloud_env(CLOUD_DEPLOYMENT),
     RECAPTCHA_SECRET_KEY,
 )
+# A token passes only with at least this score (reCAPTCHA v3: 0.0 bot to 1.0
+# human) and, when RECAPTCHA_HOSTNAMES (comma-separated) is set, only if Google
+# saw it issued on one of those hostnames.
+RECAPTCHA_MIN_SCORE = float(os.getenv("RECAPTCHA_MIN_SCORE", "0.5") or "0.5")
+# Sign-up can ask for a higher score than login and token refresh; unset, it
+# uses RECAPTCHA_MIN_SCORE.
+RECAPTCHA_SIGNUP_MIN_SCORE = float(
+    os.getenv("RECAPTCHA_SIGNUP_MIN_SCORE", "") or RECAPTCHA_MIN_SCORE
+)
+RECAPTCHA_HOSTNAMES = tuple(
+    host.strip().lower()
+    for host in os.getenv("RECAPTCHA_HOSTNAMES", "").split(",")
+    if host.strip()
+)
+
+# Accounts that public signup may create from one client IP and for one email
+# domain within a 24-hour window (it starts at the first counted signup). Only
+# successful signups count; an IPv6 client counts per /64. 0 disables a cap.
+# OSS and local (ENV_TYPE=local) installs are never capped.
+SIGNUP_MAX_PER_IP_PER_DAY = int(os.getenv("SIGNUP_MAX_PER_IP_PER_DAY", "3") or "3")
+SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY = int(
+    os.getenv("SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY", "5") or "5"
+)
+SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY = int(
+    os.getenv("SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY", "500") or "500"
+)
+
+# Lets an organization turn back on an account turned off before deactivation
+# sources were recorded, when it holds the account's only membership.
+ACCOUNT_REACTIVATE_UNSOURCED = os.getenv(
+    "ACCOUNT_REACTIVATE_UNSOURCED", "false"
+).lower() in ("true", "1", "yes")
 
 # Integration encryption key (Fernet) for storing external platform credentials
 INTEGRATION_ENCRYPTION_KEY = os.getenv("INTEGRATION_ENCRYPTION_KEY", "")
@@ -1711,6 +1843,7 @@ CHANNEL_LAYER_BACKEND, CHANNEL_LAYERS = channel_layer_settings(
 )
 
 
+CACHES: dict[str, dict[str, Any]]
 if os.getenv("DJANGO_CACHE_BACKEND") == "locmem":
     CACHES = {
         "default": {
@@ -1733,6 +1866,14 @@ else:
         }
     }
 
+# Schema responses can be several MB. Bound their storage separately from
+# application data; replacing a worker also discards its previous schema.
+CACHES["openapi"] = {
+    "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+    "LOCATION": "openapi-responses",
+    "OPTIONS": {"MAX_ENTRIES": 12},
+}
+
 # Authentication Security Settings
 MAX_LOGIN_ATTEMPTS = 10  # Maximum failed login attempts before account lockout
 ACCOUNT_LOCKOUT_DURATION = 1800  # 30 minutes in seconds
@@ -1742,7 +1883,13 @@ IP_BLOCK_DURATION = 3600  # 1 hour in seconds
 
 DATA_UPLOAD_MAX_MEMORY_SIZE = 1024 * 1024 * 1024  # 1GB in bytes
 FILE_UPLOAD_MAX_MEMORY_SIZE = 1024 * 1024 * 1024  # 1GB in bytes
+# The agent folder upload (and the frontend's MAX_UPLOAD_FILES) allows 1000 files.
 DATA_UPLOAD_MAX_NUMBER_FILES = 1000
+# A folder upload sends one `paths` field per file plus `name`, so the field
+# limit must cover the file limit with a little headroom; Django's default of
+# 1000 refused a 1000-file folder. Raised by a small, fixed margin rather than
+# lifted, so every other endpoint keeps the same protection.
+DATA_UPLOAD_MAX_NUMBER_FIELDS = DATA_UPLOAD_MAX_NUMBER_FILES + 24
 
 
 init_sentry(component="django")
@@ -1977,6 +2124,27 @@ SKILLS_CONTEXT_CONSUMPTION_ENABLED = os.getenv(
 SKILLS_CONTEXT_CAMPAIGNS_ENABLED = os.getenv(
     "SKILLS_CONTEXT_CAMPAIGNS_ENABLED", "false"
 ).lower() in ("true", "1", "yes")
+
+
+def _skills_load_via_denylist() -> dict[str, tuple[str, ...]]:
+    """Read the B7 skill-load kill switch (a JSON object, blank denies nothing).
+
+    Keys are "*" (every workspace) or a workspace UUID; values are lists of
+    fi.skill.load.via values whose skill.load rows every Runtime and Observe
+    reader drops at read time, including rows already stored. A typo refuses
+    to start rather than silently denying nothing.
+    """
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    try:
+        return _parse_skill_load_via_denylist(os.getenv("SKILLS_LOAD_VIA_DENYLIST", ""))
+    except ValueError as exc:
+        raise ImproperlyConfigured(str(exc)) from exc
+
+
+# Read once at start-up: adding or lifting an entry needs a restart (§7.4).
+SKILLS_LOAD_VIA_DENYLIST = _skills_load_via_denylist()
 # Approved standard catalog IDs only, after live credential/tool/usage/deadline
 # verification. Empty by default; no managed/global/environment-key fallback.
 SKILLS_VERIFIED_MODELS = _split_env("SKILLS_VERIFIED_MODELS")
@@ -1997,6 +2165,65 @@ SKILLS_GITHUB_HOURLY_BUDGET = _bounded_env_int(
 SKILLS_GITHUB_ORG_HOURLY_BUDGET = _bounded_env_int(
     "SKILLS_GITHUB_ORG_HOURLY_BUDGET", 3, minimum=0, maximum=3
 )
+# Skills content bounds a self-hosted deployment may tune; unset or blank keeps
+# the default. model_hub.services.skills_hub.limits reads them once per process
+# and derives the rest: the uncompressed import bound is twice the ZIP bound,
+# the multipart bound adds 1 MiB of framing to it and loose files per import
+# follow SKILLS_MAX_FILES. A download stays fixed at 50 skills and 100 MiB.
+# Writes, imports, publishing and test runs of drafts check these bounds;
+# downloads, file paging, test runs of published versions, checkpoints and
+# context compiles of stored skills and drafts check the larger of each bound
+# and its default, so lowering one keeps content stored under the defaults
+# readable and lets authors shrink a draft stored under them. A skill stored
+# under a raised bound stops downloading, and a draft stored under one can no
+# longer be edited and must be discarded, if that bound is lowered below it.
+# Files stay within Django's 1000-file upload cap (DATA_UPLOAD_MAX_NUMBER_FILES)
+# and a version stays well below the 16 MiB test-snapshot ceiling.
+SKILLS_MAX_FILES = env_int("SKILLS_MAX_FILES", 200, minimum=1, maximum=1000)
+SKILLS_MAX_FILE_BYTES = env_int(
+    "SKILLS_MAX_FILE_BYTES", 512 * 1024, minimum=1024, maximum=8 * 1024 * 1024
+)
+SKILLS_MAX_VERSION_BYTES = env_int(
+    "SKILLS_MAX_VERSION_BYTES",
+    2 * 1024 * 1024,
+    minimum=64 * 1024,
+    maximum=8 * 1024 * 1024,
+)
+SKILLS_MAX_ZIP_BYTES = env_int(
+    "SKILLS_MAX_ZIP_BYTES",
+    10 * 1024 * 1024,
+    minimum=1024 * 1024,
+    maximum=25 * 1024 * 1024,
+)
+SKILLS_MAX_IMPORT_SKILLS = env_int(
+    "SKILLS_MAX_IMPORT_SKILLS", 50, minimum=1, maximum=100
+)
+SKILLS_MAX_TAGS = env_int("SKILLS_MAX_TAGS", 20, minimum=1, maximum=100)
+
+
+def _validate_skills_limits() -> None:
+    """One file must fit a version, and one version must fit an import ZIP.
+
+    A version larger than the ZIP bound could not be uploaded again as one ZIP.
+    The ZIPs the migration export import packs server-side are exempt from the
+    ZIP bound, so their framing needs no headroom here.
+    """
+    from django.core.exceptions import ImproperlyConfigured
+
+    if SKILLS_MAX_FILE_BYTES > SKILLS_MAX_VERSION_BYTES:
+        raise ImproperlyConfigured(
+            "SKILLS_MAX_FILE_BYTES must be at most SKILLS_MAX_VERSION_BYTES "
+            f"({SKILLS_MAX_VERSION_BYTES}); got {SKILLS_MAX_FILE_BYTES}"
+        )
+    if SKILLS_MAX_VERSION_BYTES > SKILLS_MAX_ZIP_BYTES:
+        raise ImproperlyConfigured(
+            "SKILLS_MAX_VERSION_BYTES must be at most SKILLS_MAX_ZIP_BYTES "
+            f"({SKILLS_MAX_ZIP_BYTES}); got {SKILLS_MAX_VERSION_BYTES}"
+        )
+
+
+_validate_skills_limits()
+
 # Migration notice: existing Skills retain unprotected labels ([]); only newly
 # created identities default to protected production. Admin opt-in is audited.
 # System keys retain published reads/unprotected pushes, but never inherit the

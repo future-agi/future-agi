@@ -203,18 +203,18 @@ const ALL_CATALOG_ITEMS = [
     id: "upload",
     tab: "code",
     section: "upload",
-    name: "Drop a folder or a .zip here",
+    name: "Upload a folder",
     next: "Up to 200 MB · built in our sandbox for every run",
     icon: "solar:upload-minimalistic-linear",
-    keywords: "upload zip folder files local code",
+    keywords: "upload folder files local code",
     setup: { panel: "upload", title: "Upload a folder", flush: true },
   },
   hosted(
     "vapi",
     "Vapi",
-    ["voice", "chat"],
+    ["voice"],
     { logo: "vapi" },
-    "Add your Vapi API key, then pick the assistant · Voice and chat",
+    "Add your Vapi API key, then pick the assistant · Voice",
     "voice phone assistant",
     { panel: "hosted", flush: true, preset: { voice: "vapi", chat: null } },
   ),
@@ -351,6 +351,9 @@ const ALL_CATALOG_ITEMS = [
   ),
 ];
 
+// The SDK rows on their own, for pages that list them without the drawer.
+export const FRAMEWORK_ITEMS = FRAMEWORKS;
+
 const LIVE_IN_PROD = new Set([
   "github",
   "upload",
@@ -380,5 +383,10 @@ export function searchCatalog(items, query) {
 export function connectItemsFor(modality, items = CATALOG_ITEMS) {
   if (!modality) return items;
   const channel = modality === "voice" ? "voice" : "chat";
-  return items.filter((it) => !it.channels || it.channels.includes(channel));
+  // A way whose preset has no connector for the channel (Vapi chat) can't bring one.
+  return items.filter(
+    (it) =>
+      (!it.channels || it.channels.includes(channel)) &&
+      it.setup?.preset?.[channel] !== null,
+  );
 }

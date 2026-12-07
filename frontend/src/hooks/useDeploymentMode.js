@@ -11,20 +11,22 @@
 import { useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { paths } from "src/routes/paths";
+import { safeInAppPath } from "src/utils/safeInAppPath";
 
 export function useDeploymentMode() {
   const { data, isLoading, isSuccess } = useQuery({
     queryKey: ["deployment-info"],
     queryFn: () => axios.get(endpoints.settings.v2.deploymentInfo),
-    select: (res) => res.data?.result?.mode || "oss",
+    select: (res) => res.data?.result,
     staleTime: Infinity,
     retry: 1,
   });
 
-  const mode = data || "oss";
+  const mode = data?.mode || "oss";
 
   return {
     mode,
+    hostUpdateStatus: data?.host_update_status === true,
     isCloud: mode === "cloud",
     isOSS: mode === "oss",
     isEE: mode === "ee",
@@ -36,7 +38,7 @@ export function useDeploymentMode() {
 export function usePostLoginPath() {
   const { isOSS } = useDeploymentMode();
 
-  const returnTo = localStorage.getItem("redirectUrl");
+  const returnTo = safeInAppPath(localStorage.getItem("redirectUrl"));
   if (returnTo) return returnTo;
   return isOSS ? paths.dashboard.getstarted : paths.dashboard.falconAI;
 }

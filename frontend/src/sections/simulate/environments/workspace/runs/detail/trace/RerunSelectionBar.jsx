@@ -11,7 +11,7 @@ import {
 
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
-import { MAX_CALLS_PER_RUN } from "src/api/simulate-environments/rerunScenarios";
+import { useCapabilities } from "src/hooks/useCapabilities";
 
 import TrialsPicker from "../../../scenarios/TrialsPicker";
 
@@ -88,6 +88,7 @@ export default function RerunSelectionBar({
   scenarioCount = null,
   allMatching = false,
   runTrials = 1,
+  trialsInPlan = false,
   disabledReason = null,
   resolveSelection,
   onRerun,
@@ -132,14 +133,20 @@ export default function RerunSelectionBar({
   const callIds = resolved?.callIds ?? [];
   const scenarios = keys?.length ?? 0;
   const calls = scenarios * trials;
-  const overLimit = calls > MAX_CALLS_PER_RUN;
+  const { data: capabilities } = useCapabilities();
+  const maxCalls = capabilities?.run_limits?.max_executions_per_run;
+  // Older servers don't advertise the ceiling; admission still enforces it.
+  // Where the run plan opens, it sets trials and checks the call limit itself.
+  const overLimit =
+    !trialsInPlan && Number.isInteger(maxCalls) && calls > maxCalls;
   const ready = keys != null && scenarios > 0;
+  const noScenario = keys != null && scenarios === 0;
   const blocked = !ready || overLimit;
 
   const start = () => {
     if (blocked) return;
     closeMenu();
-    onRerun(keys, trials);
+    onRerun(keys, trialsInPlan ? runTrials : trials);
   };
   const startInRun = () => {
     if (!ready) return;
@@ -227,11 +234,7 @@ export default function RerunSelectionBar({
                   : `Re-run ${plural(scenarios, "scenario")}`}
             </Typography>
             {failed && (
-              <Button
-                size="small"
-                onClick={readSelection}
-                sx={{ minWidth: 0 }}
-              >
+              <Button size="small" onClick={readSelection} sx={{ minWidth: 0 }}>
                 Try again
               </Button>
             )}
@@ -252,44 +255,59 @@ export default function RerunSelectionBar({
 
           {/* Set first, then act: Repeats sits above the new-simulation
               option, outside it, so changing it never starts the run. */}
-          <Stack spacing={0.5} sx={{ px: 1.5, pt: 0.5, pb: 1 }}>
-            <Stack direction="row" alignItems="center" spacing={1} useFlexGap>
-              {/* The same Repeats picker as the environment header. */}
-              <TrialsPicker
-                trials={trials}
-                onChange={setTrials}
-                scenarioCount={scenarios}
-              />
-              {ready && (
-                <Typography
-                  component="output"
-                  sx={{
-                    typography: "s3",
-                    fontWeight: 500,
-                    fontVariantNumeric: "tabular-nums",
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {`${plural(scenarios, "scenario")} × ${plural(trials, "repeat")} = ${plural(calls, "call")}`}
-                </Typography>
-              )}
-            </Stack>
-            {ready && overLimit && (
-              <Typography sx={{ typography: "s3", color: "warning.main" }}>
-                {`That is ${calls.toLocaleString()} calls; a run allows up to ${MAX_CALLS_PER_RUN}. Lower Repeats or select fewer scenarios.`}
-              </Typography>
-            )}
-            {keys != null && scenarios === 0 && (
-              <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
-                None of the selected calls has a scenario to re-run.
-              </Typography>
-            )}
-          </Stack>
-          <Divider />
+          {(!trialsInPlan || noScenario) && (
+            <>
+              <Stack spacing={0.5} sx={{ px: 1.5, pt: 0.5, pb: 1 }}>
+                {!trialsInPlan && (
+                  <Stack
+                    direction="row"
+                    alignItems="center"
+                    spacing={1}
+                    useFlexGap
+                  >
+                    {/* The same Repeats picker as the environment header. */}
+                    <TrialsPicker
+                      trials={trials}
+                      onChange={setTrials}
+                      scenarioCount={scenarios}
+                    />
+                    {ready && (
+                      <Typography
+                        component="output"
+                        sx={{
+                          typography: "s3",
+                          fontWeight: 500,
+                          fontVariantNumeric: "tabular-nums",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {`${plural(scenarios, "scenario")} × ${plural(trials, "repeat")} = ${plural(calls, "call")}`}
+                      </Typography>
+                    )}
+                  </Stack>
+                )}
+                {ready && overLimit && (
+                  <Typography sx={{ typography: "s3", color: "warning.main" }}>
+                    {`That is ${calls.toLocaleString()} calls; a run allows up to ${maxCalls.toLocaleString()}. Lower Repeats or select fewer scenarios.`}
+                  </Typography>
+                )}
+                {noScenario && (
+                  <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
+                    None of the selected calls has a scenario to re-run.
+                  </Typography>
+                )}
+              </Stack>
+              <Divider />
+            </>
+          )}
           <RerunOption
             icon="solar:refresh-bold"
             title="Run as a new simulation"
-            description="Makes the calls again with the current agent and env, and records a new run."
+            description={
+              trialsInPlan
+                ? "Opens the run plan with this run's versions and seed, and records a new run."
+                : "Makes the calls again with the current agent and env, and records a new run."
+            }
             blocked={blocked}
             onSelect={start}
           />
@@ -303,6 +321,8 @@ RerunSelectionBar.propTypes = {
   scenarioCount: PropTypes.number,
   allMatching: PropTypes.bool,
   runTrials: PropTypes.number,
+  // A new simulation opens the run plan, which sets trials: no Repeats here, and the run's own trials go along.
+  trialsInPlan: PropTypes.bool,
   disabledReason: PropTypes.string,
   resolveSelection: PropTypes.func.isRequired,
   onRerun: PropTypes.func.isRequired,

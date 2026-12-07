@@ -20,7 +20,11 @@ from simulate.models import (
     HostedHarnessJob,
 )
 from simulate.models import TestExecution as Execution
-from simulate.models.harness_versioning import VersionStatus
+from simulate.models.harness_versioning import (
+    HarnessLockedVersion,
+    HarnessLockedVersionMember,
+    VersionStatus,
+)
 from simulate.selectors.held_back import (
     CAUSE_WORDS,
     START_TIMEOUT_LINE,
@@ -29,11 +33,15 @@ from simulate.selectors.held_back import (
     has_plain_words,
     held_back,
     person_failure_message,
+    verify_result,
     verify_run,
     version_verify,
 )
 from simulate.selectors.runs import user_environment_runs, user_executions, user_runs
-from simulate.services.harness_environment import annotate_for_list, environment_row
+from simulate.services.harness_environment import (
+    environment_row,
+    environment_run_counts,
+)
 from simulate.services.harness_verify import (
     ensure_held_back,
     pick_held_back,
@@ -47,15 +55,18 @@ from simulate.services.hosted_harness import (
     HostedHarnessError,
     create_selected_harness_run,
     project_terminal_job_onto_run,
+    requested_scenario_keys,
 )
 from simulate.services.hosted_harness_gateway import (
     FAILURE_CAUSES,
     RUNTIME_VALIDATION_FAILED,
 )
 from simulate.services.run_compare import wilson_interval
+from simulate.services.run_results_v3_scoring import LiveEval, LiveEvals
 from simulate.tests.test_agent_fix_services import (
     KEYS,
     _executions,
+    _locked_version,
     _receipt,
 )
 from simulate.tests.test_agent_fix_services import (  # noqa: F401 - fixture
@@ -93,6 +104,9 @@ VERIFY_FIELDS = {
     "trials",
     "held_back_pass_rate",
     "limited_validation",
+    "held_back_by",
+    "locked_version",
+    "read_cases_left_out",
 }
 
 
@@ -371,6 +385,194 @@ class TestWhenTheSuiteChanges:
         assert KEYS[0] not in run.payload["metadata"]["selected_scenario_keys"]
 
 
+def _lock(environment, *, test, train, unlocked=False):
+    """A lock of the environment's default pair with ``test`` and ``train`` splits."""
+    return _locked_version(
+        SimpleNamespace(
+            environment=environment,
+            environment_version_id=environment.environment_version_id,
+            suite_version_id=environment.suite_version_id,
+        ),
+        test=test,
+        train=train,
+        unlocked=unlocked,
+    )
+
+
+class TestOnALockedPair:
+    """On a locked default pair, the held-back cases are the lock's test split, not the
+    hash's pick; every environment already holds a hash pick when its pair is locked."""
+
+    def test_the_test_split_replaces_the_hash_pick(self, environment):
+        _hold(environment, [KEYS[1]])
+        locked = _lock(environment, test=[KEYS[0]], train=[KEYS[1]])
+
+        chosen = ensure_held_back(environment)
+
+        assert chosen.scenario_keys == (KEYS[0],)
+        assert chosen.seen_keys == (KEYS[1],)
+        assert chosen.locked_version_id == locked.id
+        environment.refresh_from_db()
+        assert held_back(environment) == chosen
+
+    def test_a_verify_runs_exactly_the_test_split(self, api_client, environment, keys):
+        _hold(environment, [KEYS[1]])
+        locked = _lock(environment, test=[KEYS[0]], train=[KEYS[1]])
+
+        run = _verify(environment, _second_agent(environment))
+        read = _as(
+            api_client, keys.coder, "get", f"{BASE}/{environment.id}/verify/{run.id}/"
+        )
+
+        assert run.payload["metadata"]["selected_scenario_keys"] == [KEYS[0]]
+        assert read.status_code == 200, read.content
+        assert read.json()["held_back_by"] == "lock"
+        assert read.json()["locked_version"] == {
+            "id": str(locked.id),
+            "label": locked.label,
+            "locked": True,
+        }
+
+    def test_a_verify_before_the_lock_stays_a_sample(self, environment):
+        _hold(environment, [KEYS[1]])
+        candidate = _second_agent(environment)
+        before = _verify(environment, candidate)
+        HostedHarnessJob.no_workspace_objects.filter(id=before.id).update(
+            state=HostedHarnessJob.State.COMPLETED
+        )
+        _lock(environment, test=[KEYS[0]], train=[KEYS[1]])
+
+        again = _verify(environment, candidate)
+
+        assert again.id == before.id
+        before.refresh_from_db()
+        result = verify_result(before)
+        assert result["held_back_by"] == "sample"
+        assert result["locked_version"] is None
+
+    def test_a_held_back_case_the_suite_dropped_stays_held_back(self, environment):
+        _hold(environment, [KEYS[1], "dropped_case"])
+        _lock(environment, test=[KEYS[0]], train=[KEYS[1]])
+
+        chosen = ensure_held_back(environment)
+        run = _verify(environment, _second_agent(environment))
+
+        assert chosen.scenario_keys == tuple(sorted([KEYS[0], "dropped_case"]))
+        assert run.payload["metadata"]["selected_scenario_keys"] == [KEYS[0]]
+
+    def test_a_held_back_case_the_lock_gives_no_split_stays_held_back(
+        self, environment
+    ):
+        # KEYS[1] is in the suite but off the lock's roster: a later lock may test it.
+        _hold(environment, [KEYS[1]])
+        _lock(environment, test=[KEYS[0]], train=[])
+
+        chosen = ensure_held_back(environment)
+
+        assert chosen.scenario_keys == (KEYS[0], KEYS[1])
+        assert chosen.seen_keys == ()
+
+    def test_a_lock_before_any_set_holds_back_its_test_split(self, environment):
+        # The hash alone would hold back KEYS[1].
+        _lock(environment, test=[KEYS[0]], train=[KEYS[1]])
+
+        assert ensure_held_back(environment).scenario_keys == (KEYS[0],)
+
+    def test_a_relock_keeps_the_test_split_held_back(self, environment):
+        _hold(environment, [KEYS[1]])
+        first = _lock(environment, test=[KEYS[0]], train=[KEYS[1]])
+        ensure_held_back(environment)
+        now = timezone.now()
+        HarnessLockedVersion.no_workspace_objects.filter(id=first.id).update(
+            unlocked_at=now
+        )
+        ensure_held_back(environment)
+        # Locking the same versions again: a new lock with the same splits.
+        second = HarnessLockedVersion.no_workspace_objects.create(
+            environment=environment,
+            environment_version_id=environment.environment_version_id,
+            suite_version_id=environment.suite_version_id,
+            label="2026.11.2",
+            locked_at=now,
+            train_count=1,
+            test_count=1,
+        )
+        for member in HarnessLockedVersionMember.no_workspace_objects.filter(
+            locked_version=first
+        ):
+            HarnessLockedVersionMember.no_workspace_objects.create(
+                locked_version=second,
+                scenario_id=member.scenario_id,
+                split=member.split,
+            )
+
+        chosen = ensure_held_back(environment)
+
+        assert chosen.scenario_keys == (KEYS[0],)
+        assert chosen.locked_version_id == second.id
+
+    def test_an_unlocked_pair_keeps_the_hash_pick(self, environment):
+        _hold(environment, [KEYS[1]])
+        _lock(environment, test=[KEYS[0]], train=[KEYS[1]], unlocked=True)
+
+        chosen = ensure_held_back(environment)
+
+        assert chosen.scenario_keys == (KEYS[1],)
+        assert chosen.locked_version_id is None
+
+    def test_an_unlock_keeps_the_test_split_held_back(self, environment):
+        _hold(environment, [KEYS[1]])
+        locked = _lock(environment, test=[KEYS[0]], train=[KEYS[1]])
+        ensure_held_back(environment)
+        HarnessLockedVersion.no_workspace_objects.filter(id=locked.id).update(
+            unlocked_at=timezone.now()
+        )
+
+        chosen = ensure_held_back(environment)
+
+        assert chosen.scenario_keys == (KEYS[0],)
+        assert chosen.locked_version_id is None
+
+    def test_a_coding_agent_reads_and_runs_without_the_test_split(
+        self, api_client, environment, keys
+    ):
+        _hold(environment, [KEYS[1]])
+        _lock(environment, test=[KEYS[0]], train=[KEYS[1]])
+        members = (
+            f"{BASE}/{environment.id}/versions/suite/"
+            f"{environment.suite_version_id}/members/"
+        )
+
+        detail = _as(api_client, keys.coder, "get", f"{BASE}/{environment.id}/")
+        listed = _as(api_client, keys.coder, "get", members)
+        named = _as(
+            api_client,
+            keys.coder,
+            "post",
+            f"{BASE}/{environment.id}/run/",
+            {"scenario_ids": [KEYS[0]], "trials": 1},
+            HTTP_IDEMPOTENCY_KEY="coder-test-key",
+        )
+        every = _as(
+            api_client,
+            keys.coder,
+            "post",
+            f"{BASE}/{environment.id}/run/",
+            {"trials": 1},
+            HTTP_IDEMPOTENCY_KEY="coder-run-all",
+        )
+
+        assert detail.status_code == listed.status_code == 200, detail.content
+        assert [row["scenario_key"] for row in detail.json()["scenarios"]] == [KEYS[1]]
+        assert [row["scenario_key"] for row in listed.json()] == [KEYS[1]]
+        assert KEYS[0] not in detail.content.decode() + listed.content.decode()
+        assert named.status_code == 400, named.content
+        assert named.json()["error"] == "scenario_selection_unknown"
+        assert every.status_code == 202, every.content
+        run = HostedHarnessJob.no_workspace_objects.get(id=every.json()["job_id"])
+        assert run.payload["metadata"]["selected_scenario_keys"] == [KEYS[1]]
+
+
 class TestVerify:
     def test_runs_the_held_back_cases_at_n_trials_pinned_to_their_suite(
         self, environment, temporal, django_capture_on_commit_callbacks
@@ -581,11 +783,45 @@ class TestVerifyApi:
             "trials": 2,
             "held_back_pass_rate": [round(low, 4), round(high, 4)],
             "limited_validation": True,
+            "held_back_by": "sample",
+            "locked_version": None,
+            "read_cases_left_out": 0,
         }
         text = json.dumps(body)
         names = executions[0].source_scenario.scenario.name
         for hidden in (key, names, "refunded"):
             assert hidden not in text
+
+    def test_a_trial_the_run_results_fail_on_a_required_eval_counts_as_failed(
+        self, settings, environment
+    ):
+        settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = True
+        run = _verify(environment, _second_agent(environment), trials=1)
+        execution = _executions(run).first()
+        call = execution.call_execution
+        _receipt(call, execution.source_scenario.scenario_key, {"refunded": True})
+        call.status = CallExecution.CallStatus.COMPLETED
+        call.call_metadata = {**call.call_metadata, "harness_outcome_status": "passed"}
+        call.save(update_fields=["status", "call_metadata"])
+        required = LiveEvals(
+            {"policy": LiveEval(SimpleNamespace(config={"required": True}), None)}
+        )
+
+        with (
+            patch(
+                "simulate.services.run_results_v3_scoring.live_eval_specs",
+                return_value=required,
+            ) as specs,
+            patch(
+                "simulate.services.run_results_v3.call_outcome",
+                return_value="failed",
+            ) as outcome,
+        ):
+            result = verify_result(run)
+
+        specs.assert_called_once_with(run.run_test_id)
+        assert outcome.call_count == 1
+        assert (result["passed"], result["failed"]) == (0, 1)
 
     def test_repeat_post_returns_the_same_verify(self, api_client, environment, keys):
         candidate = _second_agent(environment)
@@ -656,6 +892,150 @@ class TestVerifyApi:
 
         assert posted.status_code == 400
 
+    def test_a_coding_agent_may_not_run_a_split(self, api_client, environment, keys):
+        posted = _as(
+            api_client,
+            keys.coder,
+            "post",
+            f"{BASE}/{environment.id}/run/",
+            {"split": "test", "trials": 1},
+            HTTP_IDEMPOTENCY_KEY="coder-split",
+        )
+
+        assert posted.status_code == 422, posted.content
+        assert posted.json()["error"] == "split_not_for_coding_agent"
+        assert (
+            posted.json()["message"]
+            == "A coding agent runs every scenario. Leave out the split."
+        )
+        assert not HostedHarnessJob.no_workspace_objects.filter(
+            environment=environment, split__isnull=False
+        ).exists()
+
+    @pytest.mark.parametrize("scenario_keys", [None, "first", "last"])
+    def test_a_coding_agent_may_not_plan_a_split(
+        self, api_client, environment, keys, scenario_keys
+    ):
+        # One refusal for every selection: none of them says which split a case is in.
+        query = {"split": "test"}
+        if scenario_keys is not None:
+            suite = _suite_keys(environment)
+            query["scenario_keys"] = suite[0] if scenario_keys == "first" else suite[-1]
+
+        plan = api_client.get(
+            f"{BASE}/{environment.id}/run-plan/",
+            query,
+            HTTP_X_API_KEY=keys.coder.api_key,
+            HTTP_X_SECRET_KEY=keys.coder.secret_key,
+        )
+
+        assert plan.status_code == 422, plan.content
+        assert plan.json()["error"] == "split_not_for_coding_agent"
+        assert (
+            plan.json()["message"]
+            == "A coding agent runs every scenario. Leave out the split."
+        )
+
+
+class TestCodingAgentExclude:
+    """An exclude is resolved from the cases a coding agent may read: a held-back one
+    reads as unknown, and is never run."""
+
+    def _both(self, api_client, environment, keys, exclude, only=None):
+        if only == "run":
+            return self._run(api_client, environment, keys, exclude)
+        plan = api_client.get(
+            f"{BASE}/{environment.id}/run-plan/",
+            {"exclude_scenario_keys": ",".join(exclude)},
+            HTTP_X_API_KEY=keys.coder.api_key,
+            HTTP_X_SECRET_KEY=keys.coder.secret_key,
+        )
+        if only == "plan":
+            return plan
+        return plan, self._run(api_client, environment, keys, exclude)
+
+    def _run(self, api_client, environment, keys, exclude):
+        return _as(
+            api_client,
+            keys.coder,
+            "post",
+            f"{BASE}/{environment.id}/run/",
+            {"exclude_scenario_ids": exclude, "trials": 1},
+            HTTP_IDEMPOTENCY_KEY=f"coder-exclude-{exclude[0]}",
+        )
+
+    def test_a_held_back_case_reads_as_an_unknown_one(
+        self, api_client, environment, keys
+    ):
+        _hold(environment, [KEYS[1]])
+
+        held = self._both(api_client, environment, keys, [KEYS[1]])
+        unknown = self._both(api_client, environment, keys, ["no-such-case"])
+
+        for (plan, run), name in ((held, KEYS[1]), (unknown, "no-such-case")):
+            for response in (plan, run):
+                assert response.status_code == 400, response.content
+                assert response.json()["error"] == "scenario_selection_unknown"
+                assert (
+                    response.json()["message"]
+                    == f"{name} is not in this scenario version"
+                )
+
+    @pytest.mark.parametrize("first", ["plan", "run"])
+    def test_its_first_call_holds_back_before_the_exclude_is_read(
+        self, api_client, environment, keys, first, monkeypatch
+    ):
+        # The set the first call chooses, pinned rather than left to the hash.
+        monkeypatch.setattr(
+            "simulate.services.harness_verify._pick",
+            lambda seed, keys, count: [key for key in keys if key == KEYS[0]],
+        )
+        assert held_back(environment) is None
+
+        answer = self._both(api_client, environment, keys, [KEYS[0]], only=first)
+
+        environment.refresh_from_db()
+        assert held_back(environment).scenario_keys == (KEYS[0],)
+        assert answer.status_code == 400, answer.content
+        assert (answer.json()["error"], answer.json()["message"]) == (
+            "scenario_selection_unknown",
+            f"{KEYS[0]} is not in this scenario version",
+        )
+
+    def test_it_runs_the_suite_without_its_held_back_and_excluded_cases(
+        self, api_client, environment, keys, user
+    ):
+        names = [*NAMES, "report_lost_item"]
+        _new_default_suite(environment, user, names)
+        _proved_on(environment, environment.environment_version)
+        suite = [_key(name) for name in names]
+        _hold(environment, [suite[1]])
+
+        run = self._run(api_client, environment, keys, [suite[2]])
+
+        assert run.status_code == 202, run.content
+        metadata = HostedHarnessJob.no_workspace_objects.get(
+            id=run.json()["job_id"]
+        ).payload["metadata"]
+        expected = [suite[0], suite[3]]
+        assert requested_scenario_keys(metadata) == expected
+        assert metadata["selected_scenario_keys"] == expected
+
+    def test_excluding_every_case_it_reads_runs_no_held_back_one(
+        self, api_client, environment, keys
+    ):
+        _hold(environment, [KEYS[1]])
+
+        plan, run = self._both(api_client, environment, keys, [KEYS[0]])
+
+        for response in (plan, run):
+            assert response.status_code == 400, response.content
+            assert response.json()["error"] == "scenario_selection_empty"
+        assert KEYS[1] not in plan.content.decode() + run.content.decode()
+        assert not HostedHarnessJob.no_workspace_objects.filter(
+            environment=environment
+        ).exists()
+
 
 class TestVerifyRunsStayOutOfTheUsersRuns:
     @pytest.fixture
@@ -690,11 +1070,7 @@ class TestVerifyRunsStayOutOfTheUsersRuns:
         assert user_executions().filter(id=plain.id).exists()
 
     def test_the_environments_run_count(self, environment, runs):
-        annotated = annotate_for_list(
-            HostedHarnessJob.no_workspace_objects.filter(id=environment.id)
-        ).get()
-
-        assert annotated.simulation_run_count == 1
+        assert environment_run_counts([environment.id]) == {environment.id: 1}
         assert environment_row(environment)["runs_count"] == 1
 
     def test_the_run_history(self, auth_client, environment, runs):
@@ -878,13 +1254,28 @@ class TestWithoutASuiteVersion:
         assert refused.value.code == "coding_agent_needs_suite_version"
         assert refused.value.status_code == 409
 
+    def test_a_verify_is_refused_with_nothing_held_back(
+        self, user, workspace, storage, settings
+    ):
+        from simulate.tests.test_harness_versioning_backfill import _legacy
+
+        settings.HARNESS_VERSIONING_ENABLED = False
+        legacy = _legacy(user, workspace, "no-suite-verify", storage)
+        assert legacy.suite_version_id is None
+
+        with pytest.raises(HostedHarnessError) as refused:
+            start_verify(legacy, agent_version_id=uuid4(), trials=1)
+
+        assert refused.value.code == "held_back_empty"
+        assert refused.value.status_code == 409
+
     def test_the_reads_refuse_rather_than_hide_nothing(self, environment, keys):
         from simulate.views.harness_environment import _held_back_from
 
         coder = SimpleNamespace(org_api_key=keys.coder)
         person = SimpleNamespace(org_api_key=keys.user)
         with patch(
-            "simulate.services.harness_verify.ensure_held_back", return_value=None
+            "simulate.services.harness_verify.read_held_back", return_value=None
         ):
             with pytest.raises(HostedHarnessError) as refused:
                 _held_back_from(coder, environment)
@@ -937,6 +1328,50 @@ class TestWhatACodingAgentReads:
             key for key in every if key != hidden
         ]
         assert hidden not in coder.content.decode()
+
+    def test_a_page_counts_and_searches_without_the_held_back_cases(
+        self, api_client, environment, keys
+    ):
+        path = (
+            f"{BASE}/{environment.id}/versions/suite/"
+            f"{environment.suite_version_id}/members/"
+        )
+        _as(api_client, keys.coder, "get", path)
+        environment.refresh_from_db()
+        hidden = held_back(environment).scenario_keys[0]
+        every = _suite_keys(environment)
+        path += "page/"
+
+        page = _as(api_client, keys.coder, "get", path, {"limit": 1})
+        searched = _as(api_client, keys.coder, "get", path, {"search": hidden})
+        person = _as(api_client, keys.user, "get", path, {"search": hidden})
+
+        assert page.status_code == searched.status_code == 200, page.content
+        assert page.json()["total"] == len(every) - 1
+        assert hidden not in page.content.decode()
+        assert searched.json() == {"items": [], "next": None, "total": 0}
+        assert [row["scenario_key"] for row in person.json()["items"]] == [hidden]
+
+    def test_a_page_of_a_split_is_refused(self, api_client, environment, keys):
+        # A split would name the test cases, which hold the held-back ones.
+        path = (
+            f"{BASE}/{environment.id}/versions/suite/"
+            f"{environment.suite_version_id}/members/page/"
+        )
+
+        response = _as(api_client, keys.coder, "get", path, {"split": "test"})
+        # Refused before any picked version is read.
+        picked = _as(
+            api_client,
+            keys.coder,
+            "get",
+            path,
+            {"split": "test", "environment_version_id": str(uuid.uuid4())},
+        )
+
+        for one in (response, picked):
+            assert one.status_code == 422, one.content
+            assert one.json()["error"] == "split_not_for_coding_agent"
 
     def test_its_own_run_reads_without_the_held_back_cases(
         self, api_client, environment, keys

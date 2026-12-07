@@ -1,11 +1,13 @@
 """Fix my agent: starting a fix, the engine's calls, closing it, and taking a candidate."""
 
+import hashlib
 import io
+import os
 import re
 import subprocess
 import tarfile
 import threading
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -72,14 +74,17 @@ from simulate.selectors.agent_fix import (
     limited_validation,
     ran_at,
     split_held_back,
+    unlocked_held_back,
     verdict_tiers,
     with_spend,
 )
 from simulate.services import agent_fix_engine as engine
 from simulate.services import agent_fix_github
+from simulate.services.agent_epoch_constraints import set_epoch_constraints
 from simulate.services.agent_fix_runs import (
     close_fix_run,
     launch_fix_run,
+    locked_test_keys,
     make_candidate_default,
     request_stop,
     require_shippable,
@@ -102,6 +107,7 @@ from simulate.services.hosted_harness_ingestion import ingest_result_receipt
 from simulate.services.run_traces_v3 import CallUsage
 from simulate.tests.harness_validation import settle_validations
 from simulate.tests.test_agent_setup_service import source_agent
+from simulate.tests.test_harness_affected_scenarios import _proved_on
 from simulate.tests.test_harness_agent_versions import _environment, _passing
 from simulate.tests.test_harness_amend_archive import NAMES, _key, _read
 from simulate.tests.test_harness_environment_regrade import _mapped_eval
@@ -113,7 +119,7 @@ from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fi
 )
 from simulate.tests.test_harness_versioning_record import _authoring
 from simulate.utils.test_execution_utils import (
-    accrue_check_run_eval_cost,
+    accrue_run_eval_cost,
     eval_source,
     is_fix_check_run,
 )
@@ -365,6 +371,54 @@ def _candidate(fix_run, attempt=1, *, tree=None, base=BASE_AGENT):
         )[0]
 
 
+@contextmanager
+def _legacy_objects(candidate, storage, *, missing_source=False):
+    """Re-create the objects left by the old writer, with no digest object to read.
+
+    The environment setup needs in-memory storage. Opt into local MinIO for the
+    subsequent reads/writes with AGENT_FIX_TEST_MINIO=1 and a test S3 endpoint.
+    """
+    from tfc.utils import storage_client
+
+    fix_run = candidate.fix_run
+    prefix = f"agent-fix/{fix_run.organization_id}/{fix_run.id}"
+    digest_key = candidate.patch_object_key
+    source_key = _source_object_key(
+        fix_run.organization_id,
+        _runtime(candidate.agent_version_id).source["archive_artifact_id"],
+    )
+    source = storage.objects.pop(source_key)
+    checked_patch = storage.objects.pop(digest_key)
+    assert checked_patch == PATCH
+    candidate.patch_object_key = f"{prefix}/candidate-{candidate.attempt}.patch"
+    candidate.save(update_fields=["patch_object_key"])
+
+    with ExitStack() as stack:
+        base_key = f"{prefix}/base-source.tar.gz"
+        if os.environ.get("AGENT_FIX_TEST_MINIO") == "1":
+            from urllib.parse import urlsplit
+
+            assert storage_client.STORAGE_BACKEND == "minio"
+            assert urlsplit(os.environ["S3_ENDPOINT"]).hostname in {
+                "localhost",
+                "127.0.0.1",
+                "::1",
+            }
+            stack.enter_context(patch.object(storage_client, "_client", None))
+            client = storage_client.get_storage_client()
+            for key in (base_key, source_key, candidate.patch_object_key, digest_key):
+                stack.callback(client.remove_object, engine.UPLOAD_BUCKET_NAME, key)
+        engine._put(base_key, _tree(BASE_AGENT), "application/gzip")
+        if not missing_source:
+            engine._put(source_key, source, "application/gzip")
+        engine._put(candidate.patch_object_key, checked_patch, "text/x-diff")
+        # A later writer's valid change on the same base, but not the checked tree.
+        other = engine._patch(BASE_AGENT, {"agent.py": b"PROMPT = 'thanks'\n"})
+        assert other != PATCH
+        engine._put(candidate.patch_object_key, other, "text/x-diff")
+        yield
+
+
 def _applied(directory, files, patch_body):
     """``files`` with ``patch_body`` applied by ``git apply``."""
     directory.mkdir()
@@ -497,6 +551,30 @@ class TestHeldBackSplit:
             assert held
             assert "s0" not in {self.PARENTS.get(key, key) for key in held}
 
+    def test_a_tested_case_is_not_left_to_search_on_nor_outside_the_share(self):
+        # Off a lock, "tested" (an earlier lock tested it) is always held back. Only it
+        # and "untested" fail apologised, so "untested" is the last case left to search
+        # on for it; and the tested case takes one of the four a third of 13 holds back.
+        failing = {f"s{i}": ["refunded"] for i in range(11)}
+        failing |= {"tested": ["apologised"], "untested": ["apologised"]}
+
+        for seed in (str(n) for n in range(50)):
+            held = unlocked_held_back(seed, failing, {"tested"})
+            assert "tested" in held
+            assert "untested" not in held
+            assert len(held) == len(failing) // 3
+
+    def test_with_nothing_tested_it_is_the_split_as_before(self):
+        failing = {f"s{i}": ["refunded"] for i in range(15)}
+        varied = {key: ["refunded"] for key in [f"s{i}" for i in range(4)]}
+        varied |= {key: ["refunded"] for key in self.PARENTS}
+
+        for seed in ("a", "b", "c", "d", "e", "f"):
+            plain = unlocked_held_back(seed, failing, ())
+            with_variations = unlocked_held_back(seed, varied, (), self.PARENTS)
+            assert plain == split_held_back(seed, failing)
+            assert with_variations == split_held_back(seed, varied, self.PARENTS)
+
 
 def test_fewer_cases_than_the_verified_minimum_can_never_hold_back_four():
     from itertools import product
@@ -575,11 +653,60 @@ class TestALockedVersion:
         assert (found.id, found.label) == (locked.id, "2026.11.1")
         assert found.test_keys == frozenset([KEYS[0]])
 
-    def test_an_unlocked_version_holds_back_nothing_of_its_split(self, source_run):
+    def test_an_epoch_from_a_split_run_holds_back_the_lock_that_run_recorded(
+        self, source_run
+    ):
+        # The run ran under lock A, whose roster holds only KEYS[0], in its test split.
+        recorded = _locked_version(source_run, test=[KEYS[0]], label="2026.11.1")
+        source_run.locked_version = recorded
+        source_run.split = TaskSplit.TEST
+        source_run.save(update_fields=["locked_version", "split"])
+        # Then the pair was unlocked and relocked as B, whose roster adds KEYS[1] to the
+        # test split. KEYS[0] keeps the split A first gave it.
+        now = timezone.now()
+        HarnessLockedVersion.no_workspace_objects.filter(id=recorded.id).update(
+            unlocked_at=now
+        )
+        relocked = HarnessLockedVersion.no_workspace_objects.create(
+            environment=source_run.environment,
+            environment_version_id=source_run.environment_version_id,
+            suite_version_id=source_run.suite_version_id,
+            label="2026.11.2",
+            locked_at=now,
+            train_count=0,
+            test_count=2,
+        )
+        for key in KEYS:
+            member = HarnessSuiteMember.no_workspace_objects.get(
+                suite_version_id=source_run.suite_version_id, scenario_key=key
+            )
+            if key == KEYS[1]:
+                HarnessTaskSplit.no_workspace_objects.create(
+                    scenario_id=member.scenario_id,
+                    split=TaskSplit.TEST,
+                    first_locked_version=relocked,
+                )
+            HarnessLockedVersionMember.no_workspace_objects.create(
+                locked_version=relocked,
+                scenario_id=member.scenario_id,
+                split=TaskSplit.TEST,
+            )
+
+        found = run_locked_version(source_run)
+
+        # The run's own lock wins over the pair's current one, though it was unlocked.
+        assert (found.id, found.label) == (recorded.id, "2026.11.1")
+        assert found.test_keys == frozenset([KEYS[0]])
+
+    def test_an_unlocked_version_is_none_but_its_test_cases_stay_held_back(
+        self, source_run
+    ):
         _locked_version(source_run, test=[KEYS[0]], train=[KEYS[1]], unlocked=True)
 
-        # Off a locked version the Epoch samples, as it always has.
+        # An unlocked version is no locked version of the run's...
         assert run_locked_version(source_run) is None
+        # ...but a case it tested stays held back, however few cases fail.
+        assert held_back_keys(source_run, {KEYS[0]: ["refunded"]}, None) == [KEYS[0]]
 
     def test_a_member_keeps_the_split_its_lock_gave_it(self, source_run):
         _locked_version(source_run, test=[KEYS[0]], train=[KEYS[1]])
@@ -612,14 +739,17 @@ class TestALockedVersion:
 
         assert dict(found.splits) == {KEYS[0]: TaskSplit.TEST}
 
-    def test_a_run_off_any_locked_version_samples_as_before(self, source_run):
+    def test_a_run_off_any_locked_version_samples_by_environment(self, source_run):
         with patch(
             "simulate.selectors.agent_fix.split_held_back", return_value=["x"]
         ) as split:
             held = held_back_keys(source_run, {KEYS[0]: ["refunded"]}, None)
 
         assert held == ["x"]
-        assert split.call_args.args == (str(source_run.id), {KEYS[0]: ["refunded"]})
+        assert split.call_args.args == (
+            str(source_run.environment_id),
+            {KEYS[0]: ["refunded"]},
+        )
 
     def test_the_launch_holds_back_the_test_split_below_twelve_cases(
         self, environment, user
@@ -722,6 +852,73 @@ class TestALockedVersion:
             None,
         )
 
+    # An earlier lock put a case in test; the run's own pair has no lock now (an edit,
+    # rebuild or import moved the default pair, or it was unlocked). A scenario keeps
+    # the split it got at its first lock, and the next lock tests it again.
+
+    def test_a_case_an_earlier_lock_tested_cannot_be_must_pass(self, source_run, user):
+        _locked_version(source_run, test=[KEYS[1]], train=[KEYS[0]], unlocked=True)
+
+        with pytest.raises(HostedHarnessError) as refused:
+            _launch(source_run, user, protected=[KEYS[1]])
+
+        assert (refused.value.code, refused.value.status_code) == (
+            "fix_protected_in_test",
+            422,
+        )
+        assert not AgentFixRun.no_workspace_objects.exists()
+
+    def test_a_failing_case_an_earlier_lock_tested_is_held_back(
+        self, environment, user
+    ):
+        run = _both_failing(environment)
+        _locked_version(run, test=[KEYS[0]], train=[KEYS[1]], unlocked=True)
+
+        fix_run = _launch(run, user, targets=KEYS)
+
+        # Held back however few cases there are; no locked version is named.
+        assert fix_run.request["held_back_scenario_keys"] == [KEYS[0]]
+        assert fix_run.request["locked_version_id"] is None
+        brief = engine_brief(fix_run)
+        assert {one.scenario_key for one in brief.source_failures} == {KEYS[1]}
+
+    def test_every_failing_case_an_earlier_lock_tested_is_refused(
+        self, environment, user
+    ):
+        run = _both_failing(environment)
+        _locked_version(run, test=KEYS, unlocked=True)
+
+        with pytest.raises(HostedHarnessError) as refused:
+            _launch(run, user, targets=KEYS)
+
+        assert refused.value.code == "fix_targets_all_test"
+        assert refused.value.details == {"cases": 2}
+
+    def test_the_launch_form_reads_a_case_an_earlier_lock_tested_as_test(
+        self, source_run
+    ):
+        _locked_version(source_run, test=[KEYS[1]], train=[KEYS[0]], unlocked=True)
+
+        options = launch_options(source_run)
+
+        assert {one.key: one.split for one in options.scenarios} == {
+            KEYS[0]: None,
+            KEYS[1]: "test",
+        }
+        # The second scenario passed, but a later lock tests it.
+        assert options.suggested.protected_scenario_keys == []
+        assert (options.held_back_from, options.locked_version_label) == (
+            "sample",
+            None,
+        )
+
+    def test_an_issue_epoch_never_protects_a_case_an_earlier_lock_tested(
+        self, source_run
+    ):
+        _locked_version(source_run, test=[KEYS[1]], train=[KEYS[0]], unlocked=True)
+
+        assert locked_test_keys(source_run) == frozenset({KEYS[1]})
+
 
 def _open_suite_draft(environment):
     """Unsaved scenario changes on the environment's default suite."""
@@ -808,12 +1005,12 @@ class TestLaunch:
 
     def test_the_split_reaches_the_request_and_the_engine(self, source_run, user):
         with patch(
-            "simulate.services.agent_fix_runs.split_held_back", return_value=[KEYS[0]]
+            "simulate.selectors.agent_fix.split_held_back", return_value=[KEYS[0]]
         ) as split:
             fix_run = _launch(source_run, user)
 
         assert split.call_args.args == (
-            str(source_run.id),
+            str(source_run.environment_id),
             {KEYS[0]: ["refunded"]},
         )
         assert fix_run.request["held_back_scenario_keys"] == [KEYS[0]]
@@ -1247,10 +1444,13 @@ class TestAddCandidate:
         )
         scheduled.assert_not_called()
         # The same attempt again answers with the first candidate and its check status.
-        assert engine.add_candidate(fix_run, attempt=1, summary="", tree=b"") == (
-            candidate,
-            "passed",
-        )
+        with patch.object(engine, "source_archive", return_value=_tree(BASE_AGENT)):
+            assert engine.add_candidate(
+                fix_run, attempt=1, summary="", tree=_tree()
+            ) == (
+                candidate,
+                "passed",
+            )
         assert storage.objects[candidate.patch_object_key] == PATCH
         source = storage.objects[
             _source_object_key(
@@ -1259,15 +1459,63 @@ class TestAddCandidate:
         ]
         assert _read(source) == {"source/agent.py": AGENT["agent.py"]}
 
-    def test_the_same_attempt_again_returns_the_first_candidate(self, source_run):
+    def test_candidate_binds_the_checked_patch_to_its_content(
+        self, source_run, storage
+    ):
         fix_run = _fix_run(source_run)
         first = _candidate(fix_run)
         versions = AgentVersion.no_workspace_objects.count()
-
-        again = _candidate(fix_run, tree=_tree({"other.py": b"x = 1\n"}))
-
-        assert again.id == first.id
+        key = first.patch_object_key
+        assert hashlib.sha256(PATCH).hexdigest() in key
+        assert _refusal(_candidate, fix_run, tree=_tree({"other.py": b"x = 1\n"})) == (
+            "fix_candidate_conflict",
+            409,
+        )
+        assert storage.objects[key] == PATCH
+        assert _candidate(fix_run).id == first.id
         assert AgentVersion.no_workspace_objects.count() == versions
+
+    def test_stale_candidate_lookup_rechecks_the_winning_patch_under_lock(
+        self, source_run, storage
+    ):
+        fix_run = _fix_run(source_run)
+        winner = _candidate(fix_run)
+        # Model a stale pre-lock read without timing-dependent worker threads.
+        manager = type(fix_run.candidates)
+        original = manager.filter
+        reads = 0
+
+        def filter_attempt(self, **kwargs):
+            nonlocal reads
+            rows = original(self, **kwargs)
+            reads += 1
+            return rows.none() if reads == 1 else rows
+
+        with patch.object(manager, "filter", filter_attempt):
+            refusal = _refusal(
+                _candidate, fix_run, tree=_tree({"other.py": b"sample\n"})
+            )
+
+        assert refusal == ("fix_candidate_conflict", 409)
+        assert storage.objects[winner.patch_object_key] == PATCH
+        assert fix_run.candidates.get().id == winner.id
+
+    def test_legacy_replay_compares_with_the_checked_tree(self, source_run, storage):
+        fix_run = _fix_run(source_run)
+        candidate = _candidate(fix_run)
+        with _legacy_objects(candidate, storage):
+            # The mutable patch matches this second tree, not the stored version.
+            assert _refusal(
+                engine.add_candidate,
+                fix_run,
+                attempt=1,
+                summary="replay",
+                tree=_tree({"agent.py": b"PROMPT = 'thanks'\n"}),
+            ) == ("fix_candidate_conflict", 409)
+            assert engine.add_candidate(
+                fix_run, attempt=1, summary="replay", tree=_tree(AGENT)
+            ) == (candidate, "passed")
+        assert fix_run.candidates.get().id == candidate.id
 
     def test_refuses_a_change_to_a_locked_file(self, source_run):
         fix_run = _fix_run(source_run, locked_paths=["prompts/*"])
@@ -1419,6 +1667,20 @@ class TestCheckRuns:
             HostedHarnessJob.no_workspace_objects.filter(fix_run=fix_run).count() == 1
         )
 
+    def test_the_same_baseline_label_replays_after_running_below_the_setting(
+        self, source_run, settings, temporal
+    ):
+        settings.AGENT_FIX_CHECK_RUN_PARALLELISM = 4
+        fix_run = _fix_run(source_run)
+        baseline = _check(fix_run, label="baseline", keys=KEYS, trials=3)
+        assert baseline.payload["runtime"]["parallelism"] == 4
+        _degraded(baseline, to=1)
+
+        replay = _check(fix_run, label="baseline", keys=KEYS, trials=3)
+
+        assert replay.id == baseline.id
+        assert (temporal.usage.call_count, temporal.start_run.call_count) == (1, 1)
+
     def test_a_label_reused_for_other_scenarios_is_refused(self, source_run):
         fix_run = _fix_run(source_run)
         _check(fix_run)
@@ -1493,20 +1755,26 @@ class TestCheckRuns:
             lambda job: {
                 "text_sim_tokens": 46_000,
                 "voice_sim_minutes": 0,
-                "ai_credits": 0,
+                "ai_credits": 100,
             },
         )
         run = _check(_fix_run(source_run))
         not_a_check = source_run
+        build_job = source_run.environment
 
-        harness_usage.price_fix_check_run(run.id)
-        harness_usage.price_fix_check_run(not_a_check.id)
+        harness_usage.price_run(run.id)
+        harness_usage.price_run(not_a_check.id)
+        harness_usage.price_run(build_job.id)
 
         run.refresh_from_db()
         not_a_check.refresh_from_db()
-        # 46,000 tokens at the first paid price, $2 per million.
-        assert run.fix_cost_usd == Decimal("0.0920")
-        assert not_a_check.fix_cost_usd is None
+        build_job.refresh_from_db()
+        # Check run: 46,000 tokens ($0.0920) + 100 ai_credits ($1.0000) = $1.0920.
+        assert run.fix_cost_usd == Decimal("1.0920")
+        # Ordinary run: simulation dimensions only ($0.0920); ai_credits excluded.
+        assert not_a_check.fix_cost_usd == Decimal("0.0920")
+        # Build job (no environment_id, no fix_run_id): never priced as a run.
+        assert build_job.fix_cost_usd is None
 
     def test_a_check_run_racing_the_close_is_refused(self, source_run):
         fix_run = _fix_run(source_run)  # as the engine's request loaded it
@@ -3074,6 +3342,11 @@ class TestLaunchConstraints:
         assert (request.observes_models, request.meters_agent_cost) == (False, True)
 
     def test_the_user_s_models_and_limits_are_kept(self, source_run, user):
+        # Allow switching to m2 under the agent's Constraints so the launch narrows it.
+        agent = source_run.environment.agent_version.agent_definition
+        set_epoch_constraints(
+            agent, {"model": {"mode": "approved", "approved": ["m2"]}}
+        )
         usage = self._source_usage(
             source_run, [CallUsage(models=["m1"], llm_spans=2, cost_usd=0.01)]
         )
@@ -3218,8 +3491,8 @@ class TestWinnerGrading:
         before = committed_usd(fix_run)
         again = _check(fix_run, label="baseline-r2-again")
 
-        # The replacement holds a graded run's reserve, its eval included.
-        assert committed_usd(fix_run) - before == Decimal("0.75")
+        # Before a winner, the replacement holds simulation cost only ($0.50).
+        assert committed_usd(fix_run) - before == Decimal("0.50")
         _finished_and_sealed(again)
         winner = AgentFixCandidate.no_workspace_objects.get(id=candidate.id)
         base, final = graded_check_runs(
@@ -3250,8 +3523,9 @@ class TestWinnerGrading:
         settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION = "0.5"
         settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL = "0.25"
         fix_run, candidate, runs, config = self._fix(source_run)
-        # Before a winner, the baseline and the final check still hold their eval.
-        assert committed_usd(fix_run) == Decimal("0.03") + 2 * Decimal("0.25")
+        # Before a winner, the settled baseline and final check hold only their sealed
+        # simulation cost — no pending eval reserve.
+        assert committed_usd(fix_run) == Decimal("0.03")
 
         dispatched = self._won(fix_run, candidate)
 
@@ -3264,9 +3538,9 @@ class TestWinnerGrading:
         assert {tuple(call.args[1]) for call in dispatched.call_args_list} == {
             (str(config.id),)
         }
-        # The graded runs are held at their worst case, an eval included, until their
-        # evals are done; the screen stays at what it billed.
-        assert committed_usd(fix_run) == Decimal("0.01") + 2 * Decimal("0.75")
+        # Once grading starts (EVALUATING), each graded run holds its sealed simulation
+        # cost plus its eval reserve until grading finishes; the screen stays at billed.
+        assert committed_usd(fix_run) == Decimal("0.03") + 2 * Decimal("0.25")
         assert eval_review(fix_run).grading == EvalGrading.PENDING
 
     def test_a_winner_is_graded_on_every_billed_eval_not_only_the_first(
@@ -3304,9 +3578,8 @@ class TestWinnerGrading:
             request={**fix_run.request, "budget_usd": budget_usd}
         )
         fix_run.refresh_from_db()
-        # The checks' sealed $0.03, and one eval's worst case on the baseline and the
-        # final check: what the limit was held against before the eval was added.
-        assert committed_usd(fix_run) == Decimal("0.53")
+        # Before a winner, settled checks hold only their sealed $0.03 simulation cost.
+        assert committed_usd(fix_run) == Decimal("0.03")
         added = _mapped_eval(
             source_run, name="Accuracy", template_name="accuracy_regrade"
         )
@@ -3335,6 +3608,9 @@ class TestWinnerGrading:
         evals = {config for configs in queued.values() for config in configs}
         priced = Decimal("0.03") + len(graded) * len(evals) * Decimal("0.25")
         assert priced <= Decimal("0.6")
+        # While grading runs, committed_usd holds only the 1 queued eval ($0.53 <= $0.60),
+        # not all 2 live environment evals ($1.03).
+        assert committed_usd(fix_run) == priced <= Decimal("0.6")
 
     def test_an_eval_added_mid_fix_is_graded_when_the_limit_covers_it(
         self, source_run, settings
@@ -3359,13 +3635,29 @@ class TestWinnerGrading:
         dispatched.assert_not_called()
         winner = AgentFixCandidate.no_workspace_objects.get(id=candidate.id)
         assert winner.outcome == Outcome.WINNER
+        assert eval_review(fix_run).grading == EvalGrading.INCOMPLETE
+        fix_run.refresh_from_db()
+        assert fix_run.engine_notes["grading_eval_count"] == 0
+        # Even if a baseline is still in CSAT EVALUATING, 0 queued evals hold $0 eval reserve.
+        base = HostedHarnessJob.no_workspace_objects.get(
+            fix_run=fix_run, fix_label="baseline-r1"
+        )
+        SimTestExecution.objects.filter(id=base.test_execution_id).update(
+            status=SimTestExecution.ExecutionStatus.EVALUATING
+        )
+        assert committed_usd(fix_run) == Decimal("0.03")
 
     def test_what_a_fix_holds_without_its_evals_reserves(self, source_run, settings):
-        fix_run, _candidate_, _graded, _first, _added = self._limited(
-            source_run, settings, 0.6
+        fix_run, candidate, _graded, _first, _added = self._limited(
+            source_run, settings, 1.03
         )
+        # Before a winner, no evals are held yet.
+        assert committed_usd(fix_run) == Decimal("0.03")
 
-        # Two evals now on the baseline and the final check; without them, what it billed.
+        self._won(fix_run, candidate)
+
+        # While grading runs, both evals are held on baseline and final; eval_count=0
+        # reads only sealed simulation spend.
         assert committed_usd(fix_run) == Decimal("1.03")
         assert committed_usd(fix_run, eval_count=0) == Decimal("0.03")
         assert committed_usd(fix_run, eval_count=1) == Decimal("0.53")
@@ -3491,7 +3783,7 @@ class TestRetryGrading:
         )
         fix_run.refresh_from_db()
 
-    def test_a_baseline_read_again_holds_its_evals_against_the_retry_s_limit(
+    def test_a_baseline_read_again_holds_no_evals_until_grading_starts(
         self, source_run, user, settings, temporal
     ):
         settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION = "0.5"
@@ -3502,14 +3794,15 @@ class TestRetryGrading:
         candidate = _candidate(retried)
 
         assert _check(retried, label="baseline-r1").id == finished["baseline-r1"].id
-        # Its simulation was the failed fix's; its eval, which the winner runs, is not.
-        assert committed_usd(retried) == Decimal("0.25")
-        # So a screen that would fit without that eval does not.
-        assert _refusal(
-            _check, retried, label="c1-target-r1", version_id=candidate.agent_version_id
-        ) == ("fix_budget_exhausted", 402)
+        # Its simulation was the failed fix's, and no eval is held while there is no winner.
+        assert committed_usd(retried) == Decimal("0")
+        # So a screen whose simulation fits ($0.50 <= $0.70) is admitted.
+        screen = _check(
+            retried, label="c1-target-r1", version_id=candidate.agent_version_id
+        )
+        assert screen.fix_run_id == retried.id
 
-    def test_a_baseline_whose_evals_do_not_fit_is_not_read_again(
+    def test_a_baseline_is_read_again_even_when_speculative_evals_exceed_the_limit(
         self, source_run, user, settings, temporal
     ):
         settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION = "0.5"
@@ -3518,12 +3811,10 @@ class TestRetryGrading:
         _failed, retried, finished = self._retry(source_run, user)
         self._limit(retried, 0.2)
 
-        assert _refusal(_check, retried, label="baseline-r1") == (
-            "fix_budget_exhausted",
-            402,
-        )
+        assert _check(retried, label="baseline-r1").id == finished["baseline-r1"].id
         finished["baseline-r1"].refresh_from_db()
-        assert finished["baseline-r1"].graded_for_id is None
+        assert finished["baseline-r1"].graded_for_id == retried.id
+        assert committed_usd(retried) == Decimal("0")
 
     def test_what_the_evals_of_a_baseline_read_again_bill_is_the_retry_s_spend(
         self, source_run, user, temporal
@@ -3537,7 +3828,7 @@ class TestRetryGrading:
             ).values_list("id", "fix_spent_usd")
         )
 
-        accrue_check_run_eval_cost(finished["baseline-r1"].test_execution_id, 25)
+        accrue_run_eval_cost(finished["baseline-r1"].test_execution_id, 25)
 
         now = dict(
             with_spend(
@@ -3563,6 +3854,16 @@ class TestRetryGrading:
             again = _check(retried, label="baseline-r1")
 
         assert again.id == finished["baseline-r1"].id
+        assert committed_usd(retried) == Decimal("0")
+        # Pre-winner CSAT EVALUATING on the adopted baseline holds no eval reserve.
+        SimTestExecution.objects.filter(
+            id=finished["baseline-r1"].test_execution_id
+        ).update(status=SimTestExecution.ExecutionStatus.EVALUATING)
+        assert committed_usd(retried) == Decimal("0")
+        # Once the retry has a winner grading the adopted baseline, its eval is held once.
+        AgentFixCandidate.no_workspace_objects.filter(id=_candidate(retried).id).update(
+            outcome=Outcome.WINNER
+        )
         assert committed_usd(retried) == Decimal("0.25")
 
     def test_a_retry_s_winner_holds_the_evals_it_grades_until_they_finish(
@@ -3575,6 +3876,9 @@ class TestRetryGrading:
         baseline = finished["baseline-r1"]
         _check(retried, label="baseline-r1")
         # The retry won and closed; its winner's grading runs the baseline's evals.
+        AgentFixCandidate.no_workspace_objects.filter(id=_candidate(retried).id).update(
+            outcome=Outcome.WINNER
+        )
         AgentFixRun.no_workspace_objects.filter(id=retried.id).update(state=State.READY)
         SimTestExecution.objects.filter(id=baseline.test_execution_id).update(
             status=SimTestExecution.ExecutionStatus.EVALUATING
@@ -3625,18 +3929,21 @@ class TestCheckRunEvalCost:
         assert default is not None
         assert Decimal(default.split("::")[0].strip("'()")) == 0
 
-    def test_an_eval_s_bill_is_counted_on_its_check_run_only(self, source_run):
+    def test_an_eval_s_bill_is_counted_on_check_and_ordinary_runs(self, source_run):
         fix_run = _fix_run(source_run)
         run = _check(fix_run)
 
-        accrue_check_run_eval_cost(run.test_execution_id, 250)
-        accrue_check_run_eval_cost(run.test_execution_id, Decimal("12.5"))
-        accrue_check_run_eval_cost(source_run.test_execution_id, 999)
+        accrue_run_eval_cost(run.test_execution_id, 250)
+        accrue_run_eval_cost(run.test_execution_id, Decimal("12.5"))
+        accrue_run_eval_cost(source_run.test_execution_id, 999)
 
         run.refresh_from_db()
         source_run.refresh_from_db()
         assert run.fix_eval_cost_usd == Decimal("2.6250")
-        assert source_run.fix_eval_cost_usd == 0
+        assert source_run.fix_eval_cost_usd == Decimal("9.9900")
+        # Epoch spend still sums only its own check runs, not the source run.
+        row = with_spend(AgentFixRun.no_workspace_objects.filter(id=fix_run.id)).get()
+        assert row.fix_spent_usd == Decimal("2.6250")
 
     def test_a_deleted_check_run_stays_its_fix_s_and_its_eval_bill_is_counted(
         self, source_run
@@ -3649,12 +3956,12 @@ class TestCheckRunEvalCost:
 
         assert is_fix_check_run(run.test_execution_id)
         assert eval_source(run.test_execution_id) == FIX_CHECK_RUN_EVAL_SOURCE
-        accrue_check_run_eval_cost(run.test_execution_id, 40)
+        accrue_run_eval_cost(run.test_execution_id, 40)
         assert HostedHarnessJob.all_objects.get(id=run.id).fix_eval_cost_usd == Decimal(
             "0.4000"
         )
 
-    def test_a_graded_run_s_reserve_covers_each_eval_a_winner_s_grading_may_run(
+    def test_a_baseline_reserves_simulation_only_even_with_billed_evals(
         self, source_run, settings, temporal
     ):
         settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION = "1"
@@ -3662,18 +3969,22 @@ class TestCheckRunEvalCost:
         fix_run = _fix_run(source_run, budget_usd=1.5, spent_usd=Decimal("0.5"))
         _mapped_eval(source_run)
 
-        # $0.50 spent and $1.25 for the baseline: past the $1.50 limit with its eval in.
-        assert _refusal(_check, fix_run, label="baseline-r1") == (
-            "fix_budget_exhausted",
-            402,
-        )
+        # $0.50 spent and $1.00 simulation for the baseline fit inside $1.50; evals wait
+        # for a winner.
+        run = _check(fix_run, label="baseline-r1")
+        assert run.fix_run_id == fix_run.id
         brief = engine_brief(fix_run)
         assert (
             brief.worst_case_usd_per_execution,
             brief.worst_case_usd_per_graded_execution,
-        ) == (1.0, 1.25)
+        ) == (1.0, 1.0)
+        # A second baseline repeat would bring committed to $2.50 > $1.50 and is refused.
+        assert _refusal(_check, fix_run, label="baseline-r2") == (
+            "fix_budget_exhausted",
+            402,
+        )
 
-    def test_a_settled_graded_run_holds_its_evals_until_the_fix_ends(
+    def test_a_settled_graded_run_holds_evals_only_while_evaluating(
         self, source_run, settings
     ):
         settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION = "0.5"
@@ -3681,7 +3992,7 @@ class TestCheckRunEvalCost:
         fix_run = _fix_run(source_run)
         _mapped_eval(source_run)
         run = _check(fix_run, label="baseline-r1")
-        # The baseline ends and its usage seals: a winner's grading may still run its eval.
+        # The baseline ends and its usage seals: no winner yet, so no eval is held.
         HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
             fix_cost_usd=Decimal("0.1")
         )
@@ -3689,15 +4000,27 @@ class TestCheckRunEvalCost:
             status=SimTestExecution.ExecutionStatus.COMPLETED
         )
 
+        assert committed_usd(fix_run) == Decimal("0.1")
+
+        # Pre-winner EVALUATING (post-call CSAT) holds simulation worst case only, no evals.
+        SimTestExecution.objects.filter(id=run.test_execution_id).update(
+            status=SimTestExecution.ExecutionStatus.EVALUATING
+        )
+        assert committed_usd(fix_run) == Decimal("0.5")
+
+        # When a winner's grading runs, the run holds its sealed cost plus its eval.
+        AgentFixCandidate.no_workspace_objects.filter(id=_candidate(fix_run).id).update(
+            outcome=Outcome.WINNER
+        )
         assert committed_usd(fix_run) == Decimal("0.35")
 
-        # It ended with no winner, so nothing will grade the baseline.
-        AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
-            state=State.NO_IMPROVEMENT
+        # Once grading finishes, the hold drops back to actual spend.
+        SimTestExecution.objects.filter(id=run.test_execution_id).update(
+            status=SimTestExecution.ExecutionStatus.COMPLETED
         )
         assert committed_usd(fix_run) == Decimal("0.1")
 
-    def test_a_screen_holds_its_simulation_only_and_a_graded_run_its_evals_too(
+    def test_in_flight_check_runs_hold_simulation_only_before_grading(
         self, source_run, settings
     ):
         settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION = "0.5"
@@ -3712,26 +4035,325 @@ class TestCheckRunEvalCost:
         assert committed_usd(fix_run) == Decimal("1.0")
         _check(fix_run, label="baseline-r1")
         _check(fix_run, label="c1-finalist-r1", version_id=candidate.agent_version_id)
-        assert committed_usd(fix_run) == Decimal("2.5")
+        assert committed_usd(fix_run) == Decimal("2.0")
 
-    def test_a_small_limit_still_takes_a_screen_its_evals_never_grade(
+    def test_a_small_limit_takes_check_runs_whose_simulation_fits(
         self, source_run, settings, temporal
     ):
-        """Before evals counted, a screen reserved only its simulation; it still does."""
+        """A tight budget admits baseline and screen runs based on simulation cost only."""
         settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION = "0.5"
         settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL = "0.25"
         fix_run = _fix_run(source_run, budget_usd=0.6)
         candidate = _candidate(fix_run)
         _mapped_eval(source_run)
 
-        assert _refusal(_check, fix_run, label="baseline-r1") == (
-            "fix_budget_exhausted",
-            402,
+        baseline = _check(fix_run, label="baseline-r1")
+        assert baseline.fix_run_id == fix_run.id
+        # A second in-flight run pushes simulation holds to $1.00 > $0.60 and is refused.
+        assert _refusal(
+            _check, fix_run, label="c1-target-r1", version_id=candidate.agent_version_id
+        ) == ("fix_budget_exhausted", 402)
+
+
+class TestPendingEvalHold:
+    """Ungraded check runs hold simulation cost only; eval budget is enforced and held
+    once a winner actually triggers grading."""
+
+    def test_thirty_case_suite_with_four_evals_fits_base_and_verify_in_default_budget(
+        self, environment, user, settings
+    ):
+        settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION = "0.05"
+        settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL = "0.02"
+        names = [f"Case {idx}" for idx in range(30)]
+        keys = [_key(name) for name in names]
+        record_authoring(
+            environment, _authoring(names=names), origin="manual", user=user
         )
+        environment.refresh_from_db()
+        _proved_on(environment, environment.environment_version)
+        source = _run(environment, keys=keys)
+        configs = [
+            _mapped_eval(source, name=f"Eval {idx}", template_name=f"eval_{idx}_hold")
+            for idx in range(4)
+        ]
+        fix_run = _fix_run(source, budget_usd=15.0)
+        candidate = _candidate(fix_run)
+
+        brief = engine_brief(fix_run)
+        assert (
+            brief.worst_case_usd_per_execution,
+            brief.worst_case_usd_per_graded_execution,
+        ) == (0.05, 0.05)
+
+        base_runs = [
+            _check(fix_run, label=f"baseline-r{rep}", keys=keys, repeat=rep)
+            for rep in (1, 2, 3)
+        ]
+        # 90 in-flight base executions hold simulation worst case ($4.50), not evals ($11.70).
+        assert committed_usd(fix_run) == Decimal("4.50")
+
+        # Post-call CSAT scoring puts completed runs into EVALUATING before any winner exists:
+        # still simulation worst case ($4.50), never the $7.20 phantom eval reserve.
+        SimTestExecution.objects.filter(
+            id__in=[run.test_execution_id for run in base_runs]
+        ).update(status=SimTestExecution.ExecutionStatus.EVALUATING)
+        assert committed_usd(fix_run) == Decimal("4.50")
+
+        for run in base_runs:
+            _finished_and_sealed(run)
+            HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+                fix_cost_usd=Decimal("1.47")
+            )
+        # Sealed base runs hold only their actual cost ($4.41), no pending evals ($7.20).
+        assert committed_usd(fix_run) == Decimal("4.41")
+
         screen = _check(
-            fix_run, label="c1-target-r1", version_id=candidate.agent_version_id
+            fix_run,
+            label="c1-target-r1",
+            version_id=candidate.agent_version_id,
+            keys=keys,
         )
-        assert screen.fix_run_id == fix_run.id
+        _finished_and_sealed(screen)
+        HostedHarnessJob.no_workspace_objects.filter(id=screen.id).update(
+            fix_cost_usd=Decimal("1.50")
+        )
+        assert committed_usd(fix_run) == Decimal("5.91")
+
+        final_runs = [
+            _check(
+                fix_run,
+                label=f"c1-finalist-r{rep}",
+                version_id=candidate.agent_version_id,
+                keys=keys,
+                repeat=rep,
+            )
+            for rep in (1, 2, 3)
+        ]
+        assert committed_usd(fix_run) == Decimal("10.41")
+
+        for run in final_runs:
+            _finished_and_sealed(run)
+            HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+                fix_cost_usd=Decimal("1.47")
+            )
+        assert committed_usd(fix_run) == Decimal("10.32")
+
+        with (
+            patch("simulate.services.harness_run_evals._dispatch_one") as dispatched,
+            TestCase.captureOnCommitCallbacks(execute=True),
+        ):
+            engine.apply_report(
+                fix_run,
+                EngineReport(stage="Select", winner_candidate_id=str(candidate.id)),
+            )
+
+        # $4.68 left of $15.00; 180 graded executions * $0.02 = $3.60 per eval -> 1 config fits.
+        queued_configs = {tuple(call.args[1]) for call in dispatched.call_args_list}
+        assert queued_configs == {(str(configs[0].id),)}
+        assert len(dispatched.call_args_list) == 180
+        # While grading runs, committed holds exact queued evals ($10.32 + $3.60 = $13.92 <= $15),
+        # not all 4 live evals ($24.72), and stays stable if another eval is added mid-grading.
+        assert committed_usd(fix_run, eval_count=0) == Decimal("10.32")
+        assert committed_usd(fix_run) == Decimal("13.92") <= Decimal("15.00")
+        _mapped_eval(source, name="Eval 4", template_name="eval_4_mid_grading")
+        assert committed_usd(fix_run) == Decimal("13.92")
+
+        accrue_run_eval_cost(base_runs[0].test_execution_id, 180)
+        SimTestExecution.objects.filter(
+            id__in=[run.test_execution_id for run in (*base_runs, *final_runs)]
+        ).update(status=SimTestExecution.ExecutionStatus.COMPLETED)
+        row = with_spend(AgentFixRun.no_workspace_objects.filter(id=fix_run.id)).get()
+        assert row.fix_spent_usd == Decimal("12.12")
+        assert row.committed_usd == Decimal("12.12")
+
+    def test_evaluating_run_whose_simulation_exceeded_worst_case_still_holds_its_evals(
+        self, source_run, settings
+    ):
+        settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION = "0.5"
+        settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL = "0.25"
+        fix_run = _fix_run(source_run)
+        _mapped_eval(source_run)
+        run = _check(fix_run, label="baseline-r1")
+        _finished_and_sealed(run)
+        HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+            fix_cost_usd=Decimal("1.00")
+        )
+        assert committed_usd(fix_run) == Decimal("1.00")
+
+        # Pre-winner CSAT EVALUATING holds only the sealed simulation cost ($1.00), no evals.
+        SimTestExecution.objects.filter(id=run.test_execution_id).update(
+            status=SimTestExecution.ExecutionStatus.EVALUATING
+        )
+        assert committed_usd(fix_run) == Decimal("1.00")
+
+        # Once a winner exists, the eval reserve ($0.25) sits on top of sealed simulation ($1.00).
+        AgentFixCandidate.no_workspace_objects.filter(id=_candidate(fix_run).id).update(
+            outcome=Outcome.WINNER
+        )
+        assert committed_usd(fix_run) == Decimal("1.25")
+        assert committed_usd(fix_run, eval_count=0) == Decimal("1.00")
+
+        # Actual billed evals exceeding the reserve take over immediately.
+        accrue_run_eval_cost(run.test_execution_id, 40)
+        assert committed_usd(fix_run) == Decimal("1.40")
+
+        SimTestExecution.objects.filter(id=run.test_execution_id).update(
+            status=SimTestExecution.ExecutionStatus.COMPLETED
+        )
+        assert committed_usd(fix_run) == Decimal("1.40")
+
+    def test_rejected_finalist_holds_no_pending_evals_and_allows_second_finalist(
+        self, source_run, settings
+    ):
+        settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION = "0.5"
+        settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL = "0.25"
+        fix_run = _fix_run(source_run, budget_usd=0.65)
+        first = _candidate(fix_run, attempt=1)
+        second = _candidate(fix_run, attempt=2)
+        _mapped_eval(source_run, name="Eval 1", template_name="eval_rej_1")
+        _mapped_eval(source_run, name="Eval 2", template_name="eval_rej_2")
+
+        base = _check(fix_run, label="baseline-r1")
+        _finished_and_sealed(base)
+        HostedHarnessJob.no_workspace_objects.filter(id=base.id).update(
+            fix_cost_usd=Decimal("0.05")
+        )
+        final_1 = _check(
+            fix_run, label="c1-finalist-r1", version_id=first.agent_version_id
+        )
+        _finished_and_sealed(final_1)
+        HostedHarnessJob.no_workspace_objects.filter(id=final_1.id).update(
+            fix_cost_usd=Decimal("0.05")
+        )
+        AgentFixCandidate.no_workspace_objects.filter(id=first.id).update(
+            outcome=Outcome.REJECTED
+        )
+        assert committed_usd(fix_run) == Decimal("0.10")
+
+        final_2 = _check(
+            fix_run, label="c2-finalist-r1", version_id=second.agent_version_id
+        )
+        assert final_2.fix_run_id == fix_run.id
+        assert committed_usd(fix_run) == Decimal("0.60")
+
+    def test_pre_winner_csat_and_rejected_finalist_evaluating_hold_no_evals(
+        self, source_run, settings
+    ):
+        settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION = "0.5"
+        settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL = "1.0"
+        fix_run = _fix_run(source_run, budget_usd=10.0)
+        rejected = _candidate(fix_run, attempt=1)
+        winner = _candidate(fix_run, attempt=2)
+        _mapped_eval(source_run, name="Eval 1", template_name="eval_csat_1")
+        _mapped_eval(source_run, name="Eval 2", template_name="eval_csat_2")
+
+        base = _check(fix_run, label="baseline-r1")
+        _finished_and_sealed(base)
+        HostedHarnessJob.no_workspace_objects.filter(id=base.id).update(
+            fix_cost_usd=Decimal("0.10")
+        )
+        rejected_final = _check(
+            fix_run, label="c1-finalist-r1", version_id=rejected.agent_version_id
+        )
+        _finished_and_sealed(rejected_final)
+        HostedHarnessJob.no_workspace_objects.filter(id=rejected_final.id).update(
+            fix_cost_usd=Decimal("0.10")
+        )
+        winner_final = _check(
+            fix_run, label="c2-finalist-r1", version_id=winner.agent_version_id
+        )
+        _finished_and_sealed(winner_final)
+        HostedHarnessJob.no_workspace_objects.filter(id=winner_final.id).update(
+            fix_cost_usd=Decimal("0.10")
+        )
+        # Rejected finalist is still stuck in post-call CSAT EVALUATING when winner wins.
+        SimTestExecution.objects.filter(id=rejected_final.test_execution_id).update(
+            status=SimTestExecution.ExecutionStatus.EVALUATING
+        )
+        # No winner yet: rejected finalist holds simulation worst case ($0.50), zero evals.
+        assert committed_usd(fix_run) == Decimal("0.70")
+
+        AgentFixCandidate.no_workspace_objects.filter(id=rejected.id).update(
+            outcome=Outcome.REJECTED
+        )
+        # Winner wins with room for 1 eval on base + winner_final ($2.00):
+        # remaining budget = $10.00 - $0.70 = $9.30 -> both evals fit if budget is 10, so
+        # cap budget to $3.00 ($2.30 left -> only 1 eval fits on the 2 graded runs).
+        AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
+            request={**fix_run.request, "budget_usd": 3.0}
+        )
+        fix_run.refresh_from_db()
+        with (
+            patch("simulate.services.harness_run_evals._dispatch_one"),
+            TestCase.captureOnCommitCallbacks(execute=True),
+        ):
+            engine.apply_report(
+                fix_run,
+                EngineReport(stage="Select", winner_candidate_id=str(winner.id)),
+            )
+
+        # Rejected finalist in EVALUATING holds simulation worst case ($0.50), zero evals;
+        # base ($0.10 + $1.00) + winner_final ($0.10 + $1.00) hold only the 1 queued eval.
+        assert committed_usd(fix_run) == Decimal("2.70") <= Decimal("3.00")
+
+        # When zero evals fit within budget (grading_eval_count == 0), a baseline still in
+        # CSAT EVALUATING holds no live eval reserve either.
+        AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
+            engine_notes={"grading_eval_count": 0}
+        )
+        assert committed_usd(fix_run) == Decimal("0.70")
+
+    def test_retried_fix_adopts_finished_baseline_without_holding_speculative_evals(
+        self, source_run, user, settings, temporal
+    ):
+        settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION = "0.5"
+        settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL = "0.25"
+        _mapped_eval(source_run, name="Eval 1", template_name="eval_retry_1")
+        _mapped_eval(source_run, name="Eval 2", template_name="eval_retry_2")
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        baseline = _check(failed, label="baseline-r1")
+        _finished_and_sealed(baseline)
+        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
+            state="completed"
+        )
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with TestCase.captureOnCommitCallbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING,
+            request={**retried.request, "budget_usd": 0.60},
+        )
+        retried.refresh_from_db()
+        candidate = _candidate(retried)
+
+        reused = _check(retried, label="baseline-r1")
+        assert reused.id == baseline.id
+        baseline.refresh_from_db()
+        assert baseline.graded_for_id == retried.id
+        # Adopting an already-paid baseline holds $0 while searching, so the screen fits.
+        assert committed_usd(retried) == Decimal("0")
+        screen = _check(
+            retried, label="c1-target-r1", version_id=candidate.agent_version_id
+        )
+        assert screen.fix_run_id == retried.id
+
+        # Pre-winner CSAT EVALUATING on the adopted baseline still holds $0 evals.
+        SimTestExecution.objects.filter(id=baseline.test_execution_id).update(
+            status=SimTestExecution.ExecutionStatus.EVALUATING
+        )
+        assert committed_usd(retried) == Decimal("0.50")
+
+        # Once the retry has a winner grading the adopted baseline, its evals are held.
+        AgentFixCandidate.no_workspace_objects.filter(id=candidate.id).update(
+            outcome=Outcome.WINNER
+        )
+        assert committed_usd(retried) == Decimal("1.00")
+        SimTestExecution.objects.filter(id=baseline.test_execution_id).update(
+            status=SimTestExecution.ExecutionStatus.COMPLETED
+        )
+        assert committed_usd(retried) == Decimal("0.50")
 
 
 class TestPullRequestEvals:

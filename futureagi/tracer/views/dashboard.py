@@ -109,6 +109,7 @@ from tracer.services.clickhouse.query_builders.dataset_dashboard import (
 from tracer.services.clickhouse.query_builders.hourly_aggregate_states import (
     ERROR_RATE_MERGE_EXPRESSION,
     hourly_aggregate_state_source,
+    trace_count_state_source,
 )
 from tracer.services.clickhouse.query_builders.simulation_dashboard import (
     _STRING_DIMENSION_METRICS,
@@ -1834,13 +1835,14 @@ def _read_dashboard_rollup_fast_path(
                     "LIMIT %(result_limit)s"
                 )
             elif source == "trace_count_rollup":
+                # Same window split as the span states: whole hours from the
+                # rollup, partial edge hours from raw root spans, so both
+                # sources of one widget cover the same [start, end).
+                from_clause = trace_count_state_source("project_id IN %(project_ids)s")
                 query = (
                     f"SELECT {bucket_fn}(hour) AS time_bucket,\n"
                     f"       {select_values}\n"
-                    "FROM trace_count_rollup\n"
-                    "PREWHERE project_id IN %(project_ids)s\n"
-                    "WHERE hour >= %(start_date)s\n"
-                    "  AND hour < %(end_date)s\n"
+                    f"FROM {from_clause}\n"
                     "GROUP BY time_bucket\n"
                     "ORDER BY time_bucket\n"
                     "LIMIT %(result_limit)s"
@@ -2405,7 +2407,20 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
     lookup_value_regex = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 
     def get_queryset(self):
-        return super().get_queryset().select_related("created_by", "updated_by")
+        # Dashboards always live in a workspace, so a request without one
+        # sees none, and every lookup stays inside the caller's organization.
+        workspace = getattr(self.request, "workspace", None)
+        if workspace is None:
+            return Dashboard.objects.none()
+        organization = (
+            getattr(self.request, "organization", None) or workspace.organization
+        )
+        return (
+            super()
+            .get_queryset()
+            .filter(workspace__organization=organization)
+            .select_related("created_by", "updated_by")
+        )
 
     def get_serializer_class(self):
         if self.action == "retrieve":
@@ -3088,6 +3103,12 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
         """Return dataset metrics in the old grouped format."""
         try:
             workspace = request.workspace
+            # A request can resolve an organization without a workspace. The
+            # workspace filters below then match rows with no workspace, so
+            # each read also filters on the caller's organization.
+            organization = getattr(request, "organization", None) or getattr(
+                workspace, "organization", None
+            )
 
             system_metrics = [
                 {
@@ -3128,6 +3149,16 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 },
             ]
 
+            if organization is None:
+                return self._gm.success_response(
+                    {
+                        "system_metrics": system_metrics,
+                        "eval_metrics": [],
+                        "annotation_metrics": [],
+                        "custom_columns": [],
+                    }
+                )
+
             from model_hub.models.develop_annotations import AnnotationsLabels
             from model_hub.models.develop_dataset import Column
             from model_hub.models.evals_metric import UserEvalMetric
@@ -3136,6 +3167,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 deadline,
                 lambda: list(
                     UserEvalMetric.no_workspace_objects.filter(
+                        dataset__organization=organization,
                         dataset__workspace=workspace,
                     )
                     .select_related("template")
@@ -3169,6 +3201,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 deadline,
                 lambda: list(
                     AnnotationsLabels.no_workspace_objects.filter(
+                        organization=organization,
                         workspace=workspace,
                     )
                     .order_by("name", "id")
@@ -3188,6 +3221,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 deadline,
                 lambda: list(
                     Column.no_workspace_objects.filter(
+                        dataset__organization=organization,
                         dataset__workspace=workspace,
                         dataset__deleted=False,
                         data_type__in=["float", "integer", "boolean"],
@@ -6112,7 +6146,13 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
         """Return simulation agents with their observability project links."""
         from simulate.models.agent_definition import AgentDefinition
 
+        # Without a workspace the filter below would match rows with no
+        # workspace in any organization, so return an empty list instead.
+        if getattr(request, "workspace", None) is None:
+            return self._gm.success_response({"agents": []})
+
         agents = AgentDefinition.objects.filter(
+            organization=request.organization,
             workspace=request.workspace,
             deleted=False,
         ).select_related(
