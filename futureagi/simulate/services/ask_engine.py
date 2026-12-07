@@ -574,6 +574,7 @@ def save_question_template(
         user=user,
         organization=organization,
         workspace=_workspace(workspace_id),
+        make_default=True,
     )
     return template, version.version_number
 

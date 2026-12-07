@@ -10,6 +10,7 @@ import (
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
 	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
+	"github.com/future-agi/future-agi/fi-collector/pkg/normalization"
 )
 
 // metricsContentType is the Prometheus text exposition format, version 0.0.4.
@@ -71,6 +72,9 @@ func writeMetrics(w io.Writer, stats chwriter.Stats, authStats auth.AuthSnapshot
 	writeMetric(w, "fi_collector_start_time_seconds", "gauge",
 		"Start time of the collector process since the Unix epoch, in seconds.",
 		strconv.FormatInt(start.Unix(), 10))
+	writeMetric(w, "fi_collector_session_id_non_scalar_total", "counter",
+		"Span session.id values that were a list or a map and were read as no session since the process started.",
+		strconv.FormatUint(normalization.NonScalarSessionIDs(), 10))
 	writeMetric(w, "fi_collector_writer_dead_letter_write_failures_total", "counter",
 		"Span dead-letter file writes that failed since the process started.",
 		strconv.FormatUint(stats.DeadLetterWriteFailures, 10))
