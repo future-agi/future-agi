@@ -44,6 +44,16 @@ describe("stepOfStage", () => {
 });
 
 describe("stoppedStep", () => {
+  it("shows the field-specific reason when reading the job failed", () => {
+    const failure = {
+      code: "reading_job_invalid",
+      stage: "understanding_agent",
+      person_message: "Check the LiveKit agent name and prompt (agent: value_error).",
+    };
+    const status = { stage: "failed", failure };
+    expect(stopSentence(status, stoppedStep(status))).toBe(failure.person_message);
+  });
+
   it("names the stage a failure records", () => {
     const step = stoppedStep({
       stage: "failed",

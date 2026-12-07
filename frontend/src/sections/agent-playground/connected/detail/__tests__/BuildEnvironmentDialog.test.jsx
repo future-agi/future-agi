@@ -977,4 +977,93 @@ describe("BuildEnvironmentDialog", () => {
       expect.any(Object),
     );
   });
+
+  describe("the version a build uses", () => {
+    const NO_PROMPT =
+      "Version v1 has no prompt (target_system_prompt), which a LiveKit agent needs to be built. Pick a version that has one, or make the version that has one production, then build again.";
+    const missing = (name, message) => ({
+      data: {
+        ok: false,
+        checks: [
+          { name: "version", status: "ok", message: "v1 is ready" },
+          { name, status: "blocked", message },
+        ],
+      },
+    });
+
+    it("names the production version it builds from", () => {
+      preflight.current = { data: { ok: true, checks: [] } };
+      renderDialog();
+
+      expect(screen.getByTestId("build-env-version-used")).toHaveTextContent(
+        "This build uses v1, the production version.",
+      );
+    });
+
+    it("says when the picked version is not production", () => {
+      olderVersion();
+      preflight.current = { data: { ok: true, checks: [] } };
+      renderDialog();
+
+      pickVersion("v0");
+
+      expect(screen.getByTestId("build-env-version-used")).toHaveTextContent(
+        "This build uses v0, which is not the production version (v1 is).",
+      );
+    });
+
+    it("warns about a version with no prompt and won't build until another is picked", async () => {
+      olderVersion();
+      preflight.current = missing("agent_prompt_missing", NO_PROMPT);
+      preflight.byVersion = { v0: { data: { ok: true, checks: [] } } };
+      renderDialog();
+
+      expect(screen.getByTestId("build-env-version-warning")).toHaveTextContent(
+        NO_PROMPT,
+      );
+      // Said once: the preflight card leaves that check to the warning.
+      const card = screen.getByTestId("build-env-preflight");
+      expect(within(card).queryByText(NO_PROMPT)).toBeNull();
+      expect(within(card).getByText("v1 is ready")).toBeInTheDocument();
+      expect(screen.getAllByText(NO_PROMPT)).toHaveLength(1);
+      expect(buildButton()).toBeDisabled();
+      await expectSubmitTooltip("Pick a version that has a prompt");
+
+      pickVersion("v0");
+
+      expect(screen.queryByTestId("build-env-version-warning")).toBeNull();
+      expect(buildButton()).toBeEnabled();
+    });
+
+    it("warns about a LiveKit version with no dispatch name", async () => {
+      const message =
+        "Version v1 has no LiveKit dispatch agent name (agent_name), which a LiveKit agent needs to be built. Pick a version that has one, or make the version that has one production, then build again.";
+      preflight.current = missing("livekit_agent_name_missing", message);
+      renderDialog();
+
+      expect(screen.getByTestId("build-env-version-warning")).toHaveTextContent(
+        message,
+      );
+      expect(buildButton()).toBeDisabled();
+      await expectSubmitTooltip(
+        "Pick a version that has a dispatch agent name",
+      );
+    });
+
+    it("warns about a version whose prompt is past the limit", async () => {
+      const message =
+        "Version v1 can't be built: target_system_prompt is required to be at most 65536 characters.";
+      preflight.current = missing("agent_prompt_too_long", message);
+      renderDialog();
+
+      expect(screen.getByTestId("build-env-version-warning")).toHaveTextContent(
+        message,
+      );
+      expect(screen.getAllByText(message)).toHaveLength(1);
+      expect(buildButton()).toBeDisabled();
+      await expectSubmitTooltip(
+        "Pick a version whose prompt is within 65,536 characters",
+      );
+    });
+  });
 });

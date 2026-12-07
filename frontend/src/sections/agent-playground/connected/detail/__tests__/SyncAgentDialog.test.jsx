@@ -1,10 +1,34 @@
+import { useEffect, useRef } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "src/utils/test-utils";
+import { act, fireEvent, render, screen } from "src/utils/test-utils";
 import SyncAgentDialog from "../SyncAgentDialog";
 
 const mockSnackbar = vi.fn();
 const mockMutate = vi.fn();
+// As react-query does: a mutate call's own callbacks run only while the
+// component that holds the mutation is still mounted.
+const useMockChangeVersion = () => {
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  return {
+    isPending: false,
+    mutate: (body, callbacks) =>
+      mockMutate(body, {
+        onSuccess: (...args) =>
+          mounted.current && callbacks?.onSuccess(...args),
+        onError: (...args) => mounted.current && callbacks?.onError(...args),
+      }),
+  };
+};
+const mockSetProduction = vi.fn();
 const mockVersion = { current: {} };
+// The saved version (ver-3) as the dialog reads it while its check runs.
+const mockSaved = { current: {} };
 
 vi.mock("notistack", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -12,8 +36,10 @@ vi.mock("notistack", async (importOriginal) => ({
 }));
 
 vi.mock("src/api/agents/agentDetail", () => ({
-  useAgentVersion: () => mockVersion.current,
-  useChangeVersion: () => ({ mutate: mockMutate, isPending: false }),
+  useAgentVersion: (_agentId, versionId) =>
+    versionId === "ver-3" ? mockSaved.current : mockVersion.current,
+  useChangeVersion: (...args) => useMockChangeVersion(...args),
+  useSetProduction: () => ({ mutate: mockSetProduction, isPending: false }),
 }));
 
 const PHONE_AGENT = {
@@ -51,6 +77,12 @@ const save = () => screen.getByRole("button", { name: "Save as v3" });
 beforeEach(() => {
   mockSnackbar.mockReset();
   mockMutate.mockReset();
+  mockSetProduction.mockReset();
+  mockSaved.current = {
+    isLoading: false,
+    isError: false,
+    data: { check: "passed", checkFailure: null },
+  };
   loaded();
 });
 
@@ -132,5 +164,104 @@ describe("SyncAgentDialog", () => {
       "front-desk",
     );
     expect(screen.queryByLabelText(/Phone number/)).toBeNull();
+  });
+
+  describe.each([
+    ["phone", PHONE_AGENT],
+    ["LiveKit", LIVEKIT_AGENT],
+  ])("a saved %s version that is not in production", (_, agent) => {
+    const forBuildsButton = () =>
+      screen.getByRole("button", { name: "Use this version for builds" });
+    const saveDraft = () => {
+      mockMutate.mockImplementation((_body, { onSuccess }) =>
+        onSuccess({
+          version: { id: "ver-3", version_name_display: "v3", is_active: false },
+          up_to_date: false,
+        }),
+      );
+      const onClose = vi.fn();
+      const view = render(<SyncAgentDialog agent={agent} onClose={onClose} />);
+      fireEvent.click(screen.getByLabelText("Agent speaks first"));
+      fireEvent.click(save());
+      return { onClose, view };
+    };
+
+    it("stays open and offers it for builds once its check passed", () => {
+      mockSetProduction.mockImplementation((_vars, { onSuccess }) =>
+        onSuccess({}),
+      );
+      const { onClose } = saveDraft();
+
+      expect(onClose).not.toHaveBeenCalled();
+      expect(screen.getByTestId("add-version-not-production")).toHaveTextContent(
+        "v3 is not in production",
+      );
+      fireEvent.click(forBuildsButton());
+      expect(mockSetProduction.mock.calls[0][0]).toEqual({ versionId: "ver-3" });
+      expect(onClose).toHaveBeenCalled();
+    });
+
+    it("won't offer it while its check is pending", () => {
+      mockSaved.current = {
+        isLoading: false,
+        isError: false,
+        data: { check: "pending", checkFailure: null },
+      };
+      saveDraft();
+
+      expect(
+        screen.getByRole("button", { name: "Checking v3…" }),
+      ).toBeDisabled();
+      expect(mockSetProduction).not.toHaveBeenCalled();
+    });
+
+    it("keeps the choice when production changes while it is open", () => {
+      const { onClose, view } = saveDraft();
+
+      mockVersion.current = { isLoading: true, isError: false };
+      view.rerender(
+        <SyncAgentDialog
+          agent={{ ...agent, activeVersionId: "ver-4", versionCount: 4 }}
+          onClose={onClose}
+        />,
+      );
+
+      expect(screen.queryByRole("progressbar")).toBeNull();
+      expect(forBuildsButton()).toBeEnabled();
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it("keeps the saved version when production is read again during Save", () => {
+      let finish;
+      mockMutate.mockImplementation((_body, callbacks) => {
+        finish = callbacks;
+      });
+      const onClose = vi.fn();
+      const view = render(<SyncAgentDialog agent={agent} onClose={onClose} />);
+      fireEvent.click(screen.getByLabelText("Agent speaks first"));
+      fireEvent.click(save());
+
+      // The save's refresh reads another production version before it answers.
+      mockVersion.current = { isLoading: true, isError: false };
+      view.rerender(
+        <SyncAgentDialog
+          agent={{ ...agent, activeVersionId: "ver-4", versionCount: 4 }}
+          onClose={onClose}
+        />,
+      );
+      act(() =>
+        finish.onSuccess({
+          version: { id: "ver-3", version_name_display: "v3", is_active: false },
+          up_to_date: false,
+        }),
+      );
+
+      expect(screen.queryByRole("progressbar")).toBeNull();
+      expect(screen.getByTestId("add-version-not-production")).toHaveTextContent(
+        "v3 is not in production",
+      );
+      expect(forBuildsButton()).toBeEnabled();
+      expect(onClose).not.toHaveBeenCalled();
+    });
   });
 });

@@ -113,6 +113,19 @@ def _sources_unreadable(cause: str) -> HostedHarnessError:
     )
 
 
+def _checked_agent(job: HostedHarnessJob) -> bool:
+    """Refuse, naming the version, a stored LiveKit or phone agent its pinned version
+    can't complete; put a completed one on the job. Whether the job changed."""
+    from simulate.services.connected_agent_config import stored_job_agent
+
+    stored = (job.payload or {}).get("agent")
+    agent = stored_job_agent(job)
+    if agent is None or agent == stored:
+        return False
+    job.payload = {**job.payload, "agent": agent}
+    return True
+
+
 def resume_point(job: HostedHarnessJob) -> ResumePoint:
     """Where a retry starts: the release checks once the world and scenarios were
     frozen, since the next launch reuses them; otherwise the start of the build."""
@@ -214,12 +227,20 @@ def retry_failed_build(
                 "approve its design",
                 status_code=409,
             )
+        from simulate.services.connected_agent_config import refuse_unready_pin
+
+        # A LiveKit or phone version whose check never passed is built again
+        # by no retry, as no new build of it is.
+        refuse_unready_pin(locked)
         reread = _reading_failed(locked)
         point: ResumePoint = "start" if reread else resume_point(locked)
         if reread:
             reopen_reading(locked)
             _read_sources_again(request, locked)
         else:
+            # The stored job is sent again as it is: check its agent the way a
+            # new build is checked, completing it only from its pinned version.
+            changed = _checked_agent(locked)
             locked.state = HostedHarnessJob.State.QUEUED
             locked.current_stage = "queued"
             locked.failure = None
@@ -234,6 +255,7 @@ def retry_failed_build(
                     "terminal_at",
                     "cancel_requested_at",
                     "cancel_reason",
+                    *(["payload"] if changed else []),
                     "updated_at",
                 ]
             )

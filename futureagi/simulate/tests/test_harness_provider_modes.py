@@ -133,6 +133,29 @@ def test_phone_connect_only_rejects_invalid_number_or_missing_prompt():
     assert not serializer.is_valid()
 
 
+@pytest.mark.parametrize(
+    "overrides,code",
+    [
+        ({"phone_number": "+01234567"}, "phone_number_invalid"),
+        ({"SiP_trunk": ""}, "phone_dialer_config_invalid"),
+        ({"LIVEKIT_url": ""}, "phone_dialer_config_invalid"),
+        ({"target_system_prompt": " "}, "agent_prompt_missing"),
+        ({"target_system_prompt": "p" * 65_537}, "agent_prompt_too_long"),
+    ],
+)
+def test_phone_version_contract_refuses_invalid_settings(overrides, code):
+    from simulate.services.connected_agent_config import (
+        ConnectionFieldError,
+        validate_connection,
+    )
+
+    config = {"phone_number": "+14155551234", "target_system_prompt": "p" * 65_536}
+    validate_connection("phone", config)
+    with pytest.raises(ConnectionFieldError) as error:
+        validate_connection("phone", {**config, **overrides})
+    assert error.value.code == code
+
+
 def test_phone_connect_only_rejects_customer_caller_id_override():
     serializer = HarnessAgentSerializer(
         data={

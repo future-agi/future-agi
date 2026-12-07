@@ -9,7 +9,10 @@ import { SegmentedTabs } from "src/components/tabs/tabs";
 import { useAuthContext } from "src/auth/hooks";
 import axios, { endpoints } from "src/utils/axios";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
-import { AGENT_TYPES } from "src/sections/agents/constants";
+import {
+  AGENT_TYPES,
+  connectPromptError,
+} from "src/sections/agents/constants";
 import Field from "src/sections/simulate/environments/components/Field";
 import { COUNTRY_BY_ISO } from "src/sections/simulate/environments/components/countryCodes";
 import {
@@ -178,6 +181,11 @@ export default function PlatformConnectFlow({
   const livekitUrlError = spec.livekit
     ? livekitUrlErrorOf(form.livekitUrl)
     : null;
+  // A blank prompt is asked for below; past the limit the server refuses it.
+  const promptTooLong =
+    spec.needsPrompt && form.systemPrompt.trim()
+      ? connectPromptError(form.systemPrompt)
+      : null;
   const projectMissing =
     !isPhone &&
     tracingProject?.mode === "existing" &&
@@ -195,6 +203,7 @@ export default function PlatformConnectFlow({
     spec.livekit && !form.apiSecret.trim() && "Add the LiveKit API secret",
     !phoneOk && (phoneError || "Add a valid contact number"),
     spec.needsPrompt && !form.systemPrompt.trim() && "Add the system prompt",
+    promptTooLong,
     projectMissing && "Pick a tracing project",
   ].filter(Boolean);
 
@@ -403,6 +412,7 @@ export default function PlatformConnectFlow({
             onChange={set("systemPrompt")}
             multiline
             helper={spec.promptHelper}
+            error={promptTooLong || undefined}
             inputProps={{ "aria-label": "System prompt" }}
           />
         )}

@@ -2,6 +2,7 @@
 agent's chosen version, takes its source and credential names, writes nothing to
 the agent, and stays pinned unless it asks to follow production."""
 
+import copy
 import uuid
 from unittest.mock import patch
 
@@ -32,11 +33,14 @@ from simulate.services.alk_simulate_ingestion import (
 from simulate.services.harness_agent_versions import (
     POLICY_KEY,
     _requested_definition,
+    _side_row,
     bound_environments,
     check_creation_credentials,
     create_agent_version,
+    ensure_environment_agent,
     provider_agent,
     provider_agent_key,
+    reused_agent_runtime,
 )
 from simulate.services.harness_credential_probes import ProbeResult
 from simulate.services.hosted_harness import HostedHarnessError, _bound_definition
@@ -45,9 +49,16 @@ from simulate.services.hosted_harness_gateway import (
     _ExportRefused,
 )
 from simulate.tests.test_harness_agent_creation import (
+    _agents_page_livekit,
+    _agents_page_vapi,
     _body,
+    _connected_from_agents_page,
     _job,
+    _livekit,
+    _phone,
     _post,
+    _repo,
+    _vapi,
 )
 from simulate.tests.test_harness_agent_creation import (
     client as client,  # noqa: F401 - fixture
@@ -1339,3 +1350,1270 @@ def test_a_livekit_agent_with_no_workspace_builds_from_the_dialogs_request(
     assert job.agent_version_id == version.id
     assert job.payload["metadata"]["agent_definition_id"] == str(definition.id)
     assert _agent_count(user.organization) == 1
+
+
+def _checked_livekit_version(user, workspace, settings):
+    """A LiveKit agent's checked second version, as the build dialog offers it."""
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+    definition = AgentDefinition.objects.create(
+        agent_name="front desk",
+        agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+        provider="livekit_bridge",
+        inbound=True,
+        organization=user.organization,
+        workspace=workspace,
+    )
+    _link_project(definition)
+    first = definition.create_version(
+        description="Greet callers.", commit_message="v1", status="active"
+    )
+    ProviderCredentials.objects.create(
+        agent_version=first,
+        provider_type="livekit",
+        api_key="lk-key-123456",
+        api_secret="lk-secret-123456",
+        server_url="wss://lk.example.com",
+        agent_name="old",
+    )
+    version = manual_version(definition, settings={"target_speaks_first": True})
+    with patch(NUDGE):
+        _preflight(version)
+    return definition, AgentVersion.no_workspace_objects.get(id=version.id)
+
+
+def _without_stored(version, missing):
+    """The version as one saved without its prompt or dispatch name."""
+    runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(agent_version=version)
+    payload = dict(runtime.agent_payload)
+    payload["config"] = {
+        name: value
+        for name, value in (payload.get("config") or {}).items()
+        if name != missing
+    }
+    source = dict(runtime.source or {})
+    if missing == "agent_name":
+        source.pop("agent_name", None)
+        snapshot = dict(version.configuration_snapshot or {})
+        snapshot["livekit_agent_name"] = ""
+        snapshot["assistant_id"] = ""
+        AgentVersion.no_workspace_objects.filter(id=version.id).update(
+            configuration_snapshot=snapshot
+        )
+        ProviderCredentials.objects.filter(agent_version=version).update(agent_name="")
+    else:
+        AgentVersion.no_workspace_objects.filter(id=version.id).update(description="")
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
+        agent_payload=payload, source=source
+    )
+
+
+def _dialog_request(definition, version):
+    return {
+        "schema_version": "futureagi.harness-job.v1",
+        "scenario_count": 10,
+        "artifacts": {"level": "full"},
+        "source": {"kind": "provider", "visibility": "public"},
+        "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        "metadata": {
+            "name": "front desk environment",
+            "authoring_key": "front desk environment",
+            "agent_definition_id": str(definition.id),
+            "agent_version_id": str(version.id),
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    ("missing", "code", "says"),
+    [
+        ("target_system_prompt", "agent_prompt_missing", "has no prompt"),
+        (
+            "agent_name",
+            "livekit_agent_name_missing",
+            "has no LiveKit dispatch agent name",
+        ),
+    ],
+)
+def test_a_livekit_version_missing_a_field_is_refused_by_name_before_any_job(
+    auth_client, client, user, workspace, gates, settings, missing, code, says
+):
+    definition, version = _checked_livekit_version(user, workspace, settings)
+    _without_stored(version, missing)
+    named = f"Version {version.version_name or f'v{version.version_number}'} {says}"
+
+    preflight = auth_client.get(
+        f"/simulate/agent-definitions/{definition.id}/build-preflight/",
+        {"version_id": str(version.id)},
+    ).json()
+    checked = client.post(
+        "/simulate/api/harness-jobs/preflight/",
+        _dialog_request(definition, version),
+        format="json",
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
+    built = _post(client, workspace, _dialog_request(definition, version))
+
+    assert preflight["ok"] is False, preflight
+    blocked = next(one for one in preflight["checks"] if one["name"] == code)
+    assert blocked["status"] == "blocked"
+    assert blocked["message"].startswith(named)
+    assert "make the version that has one production" in blocked["message"]
+    for refused in (checked, built):
+        assert refused.status_code == status.HTTP_400_BAD_REQUEST, refused.content
+        body = refused.json()
+        assert body["error"] == code
+        assert body["message"].startswith(named)
+        assert body["agent_version_id"] == str(version.id)
+    assert not HostedHarnessJob.no_workspace_objects.exists()
+
+
+def test_a_build_naming_a_version_it_cannot_read_builds_no_other(
+    client, user, workspace, gates, settings
+):
+    definition, version = _checked_livekit_version(user, workspace, settings)
+
+    with patch(
+        "simulate.services.harness_provider._connected_build_source",
+        side_effect=ValueError("unreadable"),
+    ):
+        built = _post(client, workspace, _dialog_request(definition, version))
+
+    assert built.status_code == status.HTTP_409_CONFLICT, built.content
+    assert built.json()["error"] == "version_not_readable"
+    assert built.json()["agent_version_id"] == str(version.id)
+    assert not HostedHarnessJob.no_workspace_objects.exists()
+    assert _agent_count(user.organization) == 1
+
+
+@pytest.mark.parametrize(
+    "selection", ["unknown", "malformed", "other-agent", "deleted"]
+)
+def test_a_build_naming_no_version_of_the_agent_is_refused_before_any_job(
+    client, user, workspace, gates, settings, selection
+):
+    definition, version = _checked_livekit_version(user, workspace, settings)
+    request = _dialog_request(definition, version)
+    if selection == "other-agent":
+        _, other_version = _checked_livekit_version(user, workspace, settings)
+        named = str(other_version.id)
+    elif selection == "deleted":
+        version.delete()
+        named = str(version.id)
+    elif selection == "unknown":
+        named = str(uuid.uuid4())
+    else:
+        named = "not-a-version-id"
+    request["metadata"]["agent_version_id"] = named
+    agent_count = _agent_count(user.organization)
+
+    with (
+        patch(
+            "simulate.services.harness_provider._connected_build_source"
+        ) as read_version,
+        patch(
+            "simulate.services.harness_agent_versions.apply_agent_version"
+        ) as apply_version,
+    ):
+        checked = client.post(
+            "/simulate/api/harness-jobs/preflight/",
+            request,
+            format="json",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+        built = _post(client, workspace, request)
+
+    for refused in (checked, built):
+        assert refused.status_code == status.HTTP_409_CONFLICT, refused.content
+        body = refused.json()
+        assert body["error"] == "version_not_readable"
+        assert body["agent_version_id"] == named
+    # Neither reads the production version in its place.
+    read_version.assert_not_called()
+    apply_version.assert_not_called()
+    assert not HostedHarnessJob.no_workspace_objects.exists()
+    assert _agent_count(user.organization) == agent_count
+
+
+def test_a_production_switch_after_admission_builds_and_reviews_the_admitted_version(
+    client,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+):
+    second = _connect(agent, parent=production, commit="b")
+    agent.refresh_from_db()
+    assert agent.active_version.id == production.id
+    reviewed = {}
+
+    def switch_production(runtime):
+        # Admission resolved production; it moves before the job is made.
+        reviewed["admitted"] = runtime.agent_version_id
+        with patch(NUDGE):
+            _preflight(second)
+            second.refresh_from_db()
+            if second.status != AgentVersion.StatusChoices.ACTIVE:
+                set_production(second)
+        return {"agent": "as read"}
+
+    with (
+        patch(
+            "simulate.services.harness_design_review.review_contract_for",
+            side_effect=switch_production,
+        ),
+        patch("simulate.services.harness_design_review.begin_design_review") as review,
+    ):
+        job = _job(_post(client, workspace, _creation(agent)))
+
+    agent.refresh_from_db()
+    assert agent.active_version.id == second.id
+    assert reviewed["admitted"] == production.id
+    assert job.agent_version_id == production.id
+    metadata = job.payload["metadata"]
+    assert metadata["build_agent_version_id"] == str(production.id)
+    assert metadata["admitted_agent_version_id"] == str(production.id)
+    # The request named no version, and the job still says so.
+    assert "agent_version_id" not in metadata
+    review_job, review_runtime, review_contract = review.call_args.args
+    assert review_job.id == job.id
+    assert review_runtime.agent_version_id == production.id
+    assert review_contract == {"agent": "as read"}
+
+
+def test_a_same_key_replay_uses_the_original_version_not_the_production_of_now(
+    client, user, workspace, gates, settings
+):
+    definition, admitted = _checked_livekit_version(user, workspace, settings)
+    if admitted.status != AgentVersion.StatusChoices.ACTIVE:
+        set_production(admitted)
+    # A LiveKit build of the agent that names no version: it builds production.
+    request = _dialog_request(definition, admitted)
+    del request["metadata"]["agent_version_id"]
+    del request["source"]
+    request["agent"] = {
+        "connector": "livekit",
+        "mode": "connect_only",
+        "config": {
+            "agent_name": "front-desk",
+            "target_system_prompt": "Greet callers.",
+            "livekit_url": "wss://lk.example.com",
+        },
+        "secret_refs": {},
+    }
+    request["credential_values"] = {
+        "LIVEKIT_API_KEY": "val-lk-key",
+        "LIVEKIT_API_SECRET": "val-lk-secret",
+    }
+    first = _job(_post(client, workspace, copy.deepcopy(request), key="same-request"))
+    assert first.agent_version_id == admitted.id
+    # A newer version becomes production, and it has no prompt to build with.
+    newer = manual_version(definition, settings={"target_speaks_first": False})
+    with patch(NUDGE):
+        _preflight(newer)
+        newer.refresh_from_db()
+        if newer.status != AgentVersion.StatusChoices.ACTIVE:
+            set_production(newer)
+    _without_stored(newer, "target_system_prompt")
+    definition.refresh_from_db()
+    assert definition.active_version.id == newer.id
+
+    again = _post(client, workspace, copy.deepcopy(request), key="same-request")
+
+    replayed = _job(again)
+    assert replayed.id == first.id
+    assert replayed.agent_version_id == admitted.id
+    assert HostedHarnessJob.no_workspace_objects.count() == 1
+
+
+def test_a_same_key_replay_of_a_reused_livekit_agent_uses_the_original_version(
+    auth_client, client, user, workspace, gates, settings
+):
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+    connected = _agents_page_livekit(auth_client)
+    assert connected.status_code == 201, connected.content
+    definition = AgentDefinition.no_workspace_objects.get(
+        id=connected.json()["agent"]["id"]
+    )
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_definition_id=definition.id
+    ).update(preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED)
+    # A LiveKit build naming no agent reuses the connected one's production.
+    request = _livekit()
+    first = _job(_post(client, workspace, copy.deepcopy(request), key="same-request"))
+    admitted = first.agent_version
+    assert admitted.agent_definition_id == definition.id
+    # A newer version becomes production, and it has no prompt to build with.
+    newer = manual_version(definition, settings={"target_speaks_first": False})
+    with patch(NUDGE):
+        _preflight(newer)
+        newer.refresh_from_db()
+        if newer.status != AgentVersion.StatusChoices.ACTIVE:
+            set_production(newer)
+    _without_stored(newer, "target_system_prompt")
+    definition.refresh_from_db()
+    assert definition.active_version.id == newer.id
+
+    with patch(
+        "simulate.services.harness_agent_versions.reused_agent_runtime",
+        wraps=reused_agent_runtime,
+    ) as resolved:
+        again = _post(client, workspace, copy.deepcopy(request), key="same-request")
+
+    replayed = _job(again)
+    assert replayed.id == first.id
+    assert replayed.agent_version_id == admitted.id
+    assert HostedHarnessJob.no_workspace_objects.count() == 1
+    # The replay never resolves production again.
+    resolved.assert_not_called()
+
+
+def test_a_same_key_replay_naming_a_reused_agents_discarded_version_gets_its_job(
+    auth_client, client, user, workspace, gates, settings
+):
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+    connected = _agents_page_livekit(auth_client)
+    assert connected.status_code == 201, connected.content
+    definition = AgentDefinition.no_workspace_objects.get(
+        id=connected.json()["agent"]["id"]
+    )
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_definition_id=definition.id
+    ).update(preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED)
+    named = manual_version(definition, settings={"target_speaks_first": False})
+    with patch(NUDGE):
+        _preflight(named)
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(agent_version=named).update(
+        preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED
+    )
+    # A LiveKit build naming no agent, but a version of the one it reuses.
+    request = _livekit()
+    request["metadata"] = {
+        **(request.get("metadata") or {}),
+        "agent_version_id": str(named.id),
+    }
+    first = _job(_post(client, workspace, copy.deepcopy(request), key="same-request"))
+    assert first.agent_version_id == named.id
+    # The version is discarded since, so a new build of it is refused.
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(agent_version=named).update(
+        preflight_status=HarnessAgentVersionRuntime.PreflightStatus.DISCARDED
+    )
+    fresh = _post(client, workspace, copy.deepcopy(request))
+    assert fresh.status_code == status.HTTP_409_CONFLICT, fresh.content
+
+    again = _post(client, workspace, copy.deepcopy(request), key="same-request")
+
+    replayed = _job(again)
+    assert replayed.id == first.id
+    assert replayed.agent_version_id == named.id
+    assert HostedHarnessJob.no_workspace_objects.count() == 1
+
+
+@pytest.mark.parametrize(
+    ("since", "refused_with"),
+    [
+        pytest.param(
+            "discarded", status.HTTP_409_CONFLICT, id="discarded_regression_guard"
+        ),
+        ("unstored", status.HTTP_409_CONFLICT),
+        ("without_prompt", status.HTTP_400_BAD_REQUEST),
+    ],
+)
+def test_a_same_key_replay_naming_an_agents_version_gets_its_job_as_it_reads_now(
+    client, user, workspace, gates, settings, since, refused_with
+):
+    """The ``discarded`` case is a regression guard: a replay of a discarded version
+    already got its job before the replay was looked up first, and must keep it."""
+    definition, version = _checked_livekit_version(user, workspace, settings)
+    request = _dialog_request(definition, version)
+    first = _job(_post(client, workspace, copy.deepcopy(request), key="same-request"))
+    assert first.agent_version_id == version.id
+    # The version is discarded, has nothing stored, or lost its prompt since: a
+    # new build of it is refused.
+    stored = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version=version
+    )
+    if since == "discarded":
+        stored.update(
+            preflight_status=HarnessAgentVersionRuntime.PreflightStatus.DISCARDED
+        )
+    elif since == "unstored":
+        stored.delete()
+    else:
+        _without_stored(version, "target_system_prompt")
+    fresh = _post(client, workspace, copy.deepcopy(request))
+    assert fresh.status_code == refused_with, fresh.content
+
+    again = _post(client, workspace, copy.deepcopy(request), key="same-request")
+
+    replayed = _job(again)
+    assert replayed.id == first.id
+    assert replayed.agent_version_id == version.id
+    assert HostedHarnessJob.no_workspace_objects.count() == 1
+
+
+@pytest.mark.parametrize(
+    ("agent_block", "values"),
+    [
+        (
+            {
+                "connector": "phone",
+                "mode": "connect_only",
+                "config": {
+                    "phone_number": "+14155550100",
+                    "target_system_prompt": "You are the clinic line.",
+                },
+                "secret_refs": {},
+            },
+            None,
+        ),
+        (
+            {
+                "connector": "livekit",
+                "mode": "connect_only",
+                "config": {
+                    "agent_name": "caller-supplied",
+                    "target_system_prompt": "You are LiveKit support.",
+                    "livekit_url": "wss://lk.example.com",
+                },
+                "secret_refs": {},
+            },
+            {"LIVEKIT_API_KEY": "val-lk-key", "LIVEKIT_API_SECRET": "val-lk-secret"},
+        ),
+    ],
+    ids=["phone", "livekit"],
+)
+def test_a_named_version_with_no_stored_settings_never_builds_from_the_request(
+    client, user, workspace, gates, settings, agent_block, values
+):
+    definition, _ = _checked_livekit_version(user, workspace, settings)
+    # The version from before checks: nothing stored to build it from.
+    legacy = AgentVersion.no_workspace_objects.get(
+        agent_definition=definition, version_number=1
+    )
+    assert not HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version=legacy
+    ).exists()
+    request = _dialog_request(definition, legacy)
+    del request["source"]
+    request["agent"] = agent_block
+    if values is not None:
+        request["credential_values"] = values
+    label = legacy.version_name or f"v{legacy.version_number}"
+
+    built = _post(client, workspace, request)
+
+    assert built.status_code == status.HTTP_409_CONFLICT, built.content
+    body = built.json()
+    assert body["error"] == "version_not_buildable"
+    assert body["agent_version_id"] == str(legacy.id)
+    assert body["message"].startswith(f"Version {label} has no stored settings")
+    assert not HostedHarnessJob.no_workspace_objects.exists()
+    gates.start.assert_not_called()
+
+
+def test_an_auto_build_with_a_livekit_url_naming_an_unstored_version_is_livekit(
+    user, workspace, gates, settings
+):
+    from simulate.services.harness_provider import _unstored_version_refusal
+
+    definition, _ = _checked_livekit_version(user, workspace, settings)
+    legacy = AgentVersion.no_workspace_objects.get(
+        agent_definition=definition, version_number=1
+    )
+    payload = {
+        # The launch runs `auto` with a LiveKit URL as LiveKit.
+        "agent": {
+            "connector": "auto",
+            "config": {"livekit_url": "wss://lk.example.com"},
+            "secret_refs": {},
+        },
+        "metadata": {
+            "agent_definition_id": str(definition.id),
+            "agent_version_id": str(legacy.id),
+        },
+    }
+
+    refusal = _unstored_version_refusal(user.organization.id, workspace, payload)
+    payload["agent"]["config"] = {}
+    without_url = _unstored_version_refusal(user.organization.id, workspace, payload)
+
+    assert refusal is not None
+    assert refusal.code == "version_not_buildable"
+    assert refusal.details["agent_version_id"] == str(legacy.id)
+    assert without_url is None
+
+
+def test_a_version_named_with_a_reused_agent_is_the_one_reviewed_and_built(
+    auth_client, client, user, workspace, gates, settings
+):
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+    connected = _agents_page_livekit(auth_client)
+    assert connected.status_code == 201, connected.content
+    definition = AgentDefinition.no_workspace_objects.get(
+        id=connected.json()["agent"]["id"]
+    )
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_definition_id=definition.id
+    ).update(preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED)
+    production = AgentVersion.no_workspace_objects.get(
+        agent_definition=definition, version_number=1
+    )
+    named = manual_version(definition, settings={"target_speaks_first": False})
+    with patch(NUDGE):
+        _preflight(named)
+    unnamed = _livekit()
+    reused = reused_agent_runtime(user.organization.id, workspace.id, unnamed)
+    if reused is None or reused.agent_version_id != production.id:
+        set_production(production)
+        reused = reused_agent_runtime(user.organization.id, workspace.id, unnamed)
+    # Naming no version, the build reuses production, which is not the named one.
+    assert reused.agent_version_id == production.id
+    checked = HarnessAgentVersionRuntime.no_workspace_objects.get(agent_version=named)
+    assert checked.preflight_status == HarnessAgentVersionRuntime.PreflightStatus.PASSED
+    # A LiveKit build naming no agent, but a version of the one it reuses.
+    request = _livekit()
+    request["metadata"] = {
+        **(request.get("metadata") or {}),
+        "agent_version_id": str(named.id),
+    }
+    reviewed = []
+
+    def review_contract(runtime):
+        reviewed.append(runtime.agent_version_id)
+
+    with (
+        patch(
+            "simulate.services.harness_design_review.review_contract_for",
+            side_effect=review_contract,
+        ),
+        patch("simulate.services.harness_design_review.begin_design_review"),
+    ):
+        job = _job(_post(client, workspace, request))
+
+    assert reviewed == [named.id]
+    assert job.agent_version_id == named.id
+    metadata = job.payload["metadata"]
+    assert metadata["build_agent_version_id"] == str(named.id)
+    assert "admitted_agent_version_id" not in metadata
+
+
+def test_a_version_of_another_agent_named_with_a_reused_agent_is_refused(
+    auth_client, client, user, workspace, gates, settings
+):
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+    connected = _agents_page_livekit(auth_client)
+    assert connected.status_code == 201, connected.content
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_definition_id=connected.json()["agent"]["id"]
+    ).update(preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED)
+    _, elsewhere = _checked_livekit_version(user, workspace, settings)
+    request = _livekit()
+    request["metadata"] = {
+        **(request.get("metadata") or {}),
+        "agent_version_id": str(elsewhere.id),
+    }
+
+    built = _post(client, workspace, request)
+
+    assert built.status_code == status.HTTP_409_CONFLICT, built.content
+    assert built.json()["error"] == "version_not_readable"
+    assert built.json()["agent_version_id"] == str(elsewhere.id)
+    assert not HostedHarnessJob.no_workspace_objects.exists()
+
+
+def test_an_agent_removed_after_admission_is_refused_never_made_again(
+    client,
+    user,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+):
+    def removed_first(job, **kwargs):
+        # Admission read and pinned the agent's version; the agent goes before
+        # the bind.
+        AgentDefinition.no_workspace_objects.filter(id=agent.id).update(deleted=True)
+        return ensure_environment_agent(job, **kwargs)
+
+    with patch(
+        "simulate.services.harness_agent_versions.ensure_environment_agent",
+        side_effect=removed_first,
+    ):
+        response = _post(client, workspace, _creation(agent))
+
+    assert response.status_code == status.HTTP_409_CONFLICT, response.content
+    body = response.json()
+    assert body["error"] == "version_not_readable"
+    assert body["agent_version_id"] == str(production.id)
+    assert not HostedHarnessJob.no_workspace_objects.exists()
+    assert list(
+        AgentDefinition.no_workspace_objects.filter(
+            organization=user.organization
+        ).values_list("id", flat=True)
+    ) == [agent.id]
+
+
+def test_a_named_livekit_version_not_checked_yet_is_refused_with_versioning_off(
+    client, user, workspace, gates, settings
+):
+    definition, version = _checked_livekit_version(user, workspace, settings)
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version=version
+    ).update(preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PENDING)
+    settings.HARNESS_VERSIONING_ENABLED = False
+
+    built = _post(client, workspace, _dialog_request(definition, version))
+
+    assert built.status_code == status.HTTP_409_CONFLICT, built.content
+    assert built.json()["error"] == "version_not_ready"
+    assert not HostedHarnessJob.no_workspace_objects.exists()
+    gates.start.assert_not_called()
+
+
+def _unstored_phone_draft(user, workspace):
+    """A phone agent's draft saved with its credentials but no stored settings, and
+    a phone build naming it."""
+    definition = AgentDefinition.objects.create(
+        agent_name="clinic line",
+        agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+        provider="others",
+        contact_number="+14155550100",
+        inbound=False,
+        organization=user.organization,
+        workspace=workspace,
+    )
+    draft = definition.create_version(
+        description="Answer clinic calls.", commit_message="v1", status="draft"
+    )
+    request = _dialog_request(definition, draft)
+    del request["source"]
+    request["agent"] = {
+        "connector": "phone",
+        "mode": "connect_only",
+        "config": {
+            "phone_number": "+14155550100",
+            "target_system_prompt": "You are the clinic line.",
+        },
+        "secret_refs": {},
+    }
+    return draft, request
+
+
+def test_a_named_phone_draft_with_nothing_stored_never_builds_from_the_request(
+    client, user, workspace, gates
+):
+    draft, request = _unstored_phone_draft(user, workspace)
+
+    built = _post(client, workspace, request)
+
+    assert built.status_code == status.HTTP_409_CONFLICT, built.content
+    body = built.json()
+    assert body["error"] == "version_not_buildable"
+    assert body["agent_version_id"] == str(draft.id)
+    assert not HostedHarnessJob.no_workspace_objects.exists()
+    gates.start.assert_not_called()
+
+
+def test_the_checks_say_a_named_phone_draft_with_nothing_stored_is_not_buildable(
+    client, user, workspace, gates
+):
+    _, request = _unstored_phone_draft(user, workspace)
+
+    checked = client.post(
+        "/simulate/api/harness-jobs/preflight/",
+        request,
+        format="json",
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
+
+    body = checked.json()
+    version_check = next(one for one in body["checks"] if one["id"] == "version")
+    assert version_check["status"] == "failed"
+    assert version_check["reason_code"] == "version_not_buildable"
+    assert body["ready_to_submit"] is False
+
+
+def test_the_checks_say_a_named_livekit_version_is_not_checked_yet(
+    client, user, workspace, gates, settings
+):
+    definition, version = _checked_livekit_version(user, workspace, settings)
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version=version
+    ).update(preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PENDING)
+
+    checked = client.post(
+        "/simulate/api/harness-jobs/preflight/",
+        _dialog_request(definition, version),
+        format="json",
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
+
+    body = checked.json()
+    version_check = next(one for one in body["checks"] if one["id"] == "version")
+    assert version_check["status"] == "failed"
+    assert version_check["reason_code"] == "version_not_ready"
+    assert body["ready_to_submit"] is False
+
+
+@pytest.mark.parametrize("since", ["pending", "agent_name"])
+def test_the_checks_and_the_build_agree_on_a_livekit_version_stored_by_provider(
+    client, user, workspace, gates, settings, since
+):
+    definition, version = _checked_livekit_version(user, workspace, settings)
+    stored = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version=version
+    )
+    runtime = stored.get()
+    # A LiveKit version stored under the provider kind.
+    stored.update(
+        source_kind=HarnessAgentVersionRuntime.SourceKind.PROVIDER,
+        source={**(runtime.source or {}), "provider": "livekit"},
+    )
+    if since == "pending":
+        # Its check still pending.
+        stored.update(
+            preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PENDING
+        )
+    else:
+        # Saved without its dispatch name.
+        _without_stored(version, since)
+
+    checked = client.post(
+        "/simulate/api/harness-jobs/preflight/",
+        _dialog_request(definition, version),
+        format="json",
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
+    built = _post(client, workspace, _dialog_request(definition, version))
+
+    if since == "pending":
+        body = checked.json()
+        version_check = next(one for one in body["checks"] if one["id"] == "version")
+        assert version_check["status"] == "failed"
+        assert version_check["reason_code"] == "version_not_ready"
+        assert body["ready_to_submit"] is False
+        assert built.status_code == status.HTTP_409_CONFLICT, built.content
+        assert built.json()["error"] == "version_not_ready"
+    else:
+        # Both refuse it by name, with the same code.
+        for refused in (checked, built):
+            assert refused.status_code == status.HTTP_400_BAD_REQUEST, refused.content
+            body = refused.json()
+            assert body["error"] == "livekit_agent_name_missing"
+            assert body["agent_version_id"] == str(version.id)
+    assert not HostedHarnessJob.no_workspace_objects.exists()
+
+
+def test_the_bind_holds_the_version_until_its_pin_is_saved(
+    client,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+):
+    # Held, a discard of the version waits for the pin and then sees it.
+    with (
+        patch(
+            "simulate.services.harness_agent_versions._side_row", wraps=_side_row
+        ) as side_row,
+        patch("simulate.services.harness_design_review.begin_design_review"),
+    ):
+        job = _job(_post(client, workspace, _creation(agent)))
+
+    assert job.agent_version_id == production.id
+    assert any(
+        call.args == (production.id,) and call.kwargs.get("lock") is True
+        for call in side_row.call_args_list
+    )
+
+
+def _livekit_url_build():
+    # The launch runs `auto` with a LiveKit URL as LiveKit.
+    return _body(config={"livekit_url": "wss://lk.example.com"})
+
+
+@pytest.mark.parametrize(
+    "made",
+    [_livekit, _phone, _livekit_url_build],
+    ids=["livekit", "phone", "auto_livekit_url"],
+)
+def test_a_voice_build_naming_a_connected_text_agent_is_refused_before_review(
+    client,
+    user,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+    made,
+):
+    # A voice connector naming a text agent: the bind could never use it.
+    request = made()
+    request["metadata"] = {
+        **(request.get("metadata") or {}),
+        "agent_definition_id": str(agent.id),
+    }
+
+    with (
+        patch("simulate.services.harness_design_review.review_contract_for") as read,
+        patch("simulate.services.harness_design_review.begin_design_review") as review,
+    ):
+        built = _post(client, workspace, request)
+
+    assert built.status_code == status.HTTP_409_CONFLICT, built.content
+    assert built.json()["error"] == "agent_type_mismatch"
+    read.assert_not_called()
+    review.assert_not_called()
+    assert not HostedHarnessJob.no_workspace_objects.exists()
+    assert list(
+        AgentDefinition.no_workspace_objects.filter(
+            organization=user.organization
+        ).values_list("id", flat=True)
+    ) == [agent.id]
+    assert list(
+        AgentVersion.no_workspace_objects.filter(agent_definition=agent).values_list(
+            "id", flat=True
+        )
+    ) == [production.id]
+
+
+def test_an_admitted_agent_that_cannot_be_bound_is_refused_never_made_again(
+    client,
+    user,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+):
+    # Admission pinned production; at the bind the agent reads as of another type.
+    with patch(
+        "simulate.services.harness_agent_versions._requested_definition",
+        return_value=(None, "modality"),
+    ):
+        response = _post(client, workspace, _creation(agent))
+
+    assert response.status_code == status.HTTP_409_CONFLICT, response.content
+    body = response.json()
+    assert body["error"] == "version_not_readable"
+    assert body["agent_version_id"] == str(production.id)
+    assert not HostedHarnessJob.no_workspace_objects.exists()
+    assert list(
+        AgentDefinition.no_workspace_objects.filter(
+            organization=user.organization
+        ).values_list("id", flat=True)
+    ) == [agent.id]
+
+
+UNSTORED_PRODUCTION_BUILDS = pytest.mark.parametrize(
+    ("agent_block", "values"),
+    [
+        (
+            {
+                "connector": "phone",
+                "mode": "connect_only",
+                "config": {
+                    "phone_number": "+14155550100",
+                    "target_system_prompt": "You are the clinic line.",
+                },
+                "secret_refs": {},
+            },
+            None,
+        ),
+        (
+            {
+                "connector": "livekit",
+                "mode": "connect_only",
+                "config": {
+                    "agent_name": "caller-supplied",
+                    "target_system_prompt": "You are LiveKit support.",
+                    "livekit_url": "wss://lk.example.com",
+                },
+                "secret_refs": {},
+            },
+            {"LIVEKIT_API_KEY": "val-lk-key", "LIVEKIT_API_SECRET": "val-lk-secret"},
+        ),
+        (
+            # The launch runs `auto` with a LiveKit URL as LiveKit.
+            {
+                "connector": "auto",
+                "config": {"livekit_url": "wss://lk.example.com"},
+                "secret_refs": {},
+            },
+            None,
+        ),
+    ],
+    ids=["phone", "livekit", "auto_livekit_url"],
+)
+
+
+def _unstored_production_build(user, workspace, settings, agent_block, values):
+    """A build naming only a connected LiveKit agent whose production version is
+    the one from before checks, with nothing stored to build it from."""
+    definition, checked = _checked_livekit_version(user, workspace, settings)
+    first = AgentVersion.no_workspace_objects.get(
+        agent_definition=definition, version_number=1
+    )
+    # Production is the version from before checks; the checked one is not.
+    AgentVersion.no_workspace_objects.filter(id=checked.id).update(
+        status=AgentVersion.StatusChoices.DRAFT
+    )
+    AgentVersion.no_workspace_objects.filter(id=first.id).update(
+        status=AgentVersion.StatusChoices.ACTIVE
+    )
+    definition.refresh_from_db()
+    assert definition.active_version.id == first.id
+    assert not HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version=first
+    ).exists()
+    request = _dialog_request(definition, first)
+    del request["metadata"]["agent_version_id"]
+    request["agent"] = copy.deepcopy(agent_block)
+    if agent_block["connector"] == "auto":
+        # `auto` needs a source when no version is named; the refusal comes first.
+        request["source"] = {
+            "kind": "github",
+            "repository": "acme/agent",
+            "ref": "main",
+            "commit_sha": "a" * 40,
+            "visibility": "public",
+        }
+    else:
+        del request["source"]
+    if values is not None:
+        request["credential_values"] = dict(values)
+    return first, request
+
+
+@UNSTORED_PRODUCTION_BUILDS
+def test_a_build_naming_only_the_agent_never_builds_an_unstored_production(
+    client, user, workspace, gates, settings, agent_block, values
+):
+    first, request = _unstored_production_build(
+        user, workspace, settings, agent_block, values
+    )
+
+    built = _post(client, workspace, request)
+
+    assert built.status_code == status.HTTP_409_CONFLICT, built.content
+    body = built.json()
+    assert body["error"] == "version_not_buildable"
+    assert body["agent_version_id"] == str(first.id)
+    assert not HostedHarnessJob.no_workspace_objects.exists()
+    gates.start.assert_not_called()
+
+
+@UNSTORED_PRODUCTION_BUILDS
+def test_the_bind_never_builds_an_unstored_production_admission_let_through(
+    client, user, workspace, gates, settings, agent_block, values
+):
+    _, request = _unstored_production_build(
+        user, workspace, settings, agent_block, values
+    )
+
+    # Admission resolves no version; the bind still refuses the unstored one.
+    with patch(
+        "simulate.services.harness_provider._connected_build_runtime",
+        return_value=None,
+    ):
+        built = _post(client, workspace, request)
+
+    assert built.status_code == status.HTTP_409_CONFLICT, built.content
+    assert built.json()["error"] == "version_not_buildable"
+    assert not HostedHarnessJob.no_workspace_objects.exists()
+    gates.start.assert_not_called()
+
+
+def test_a_vapi_build_naming_a_connected_text_agent_makes_its_own_as_before(
+    client,
+    user,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+):
+    # A Vapi creation naming a text agent: nothing of it is pinned or reviewed.
+    request = _vapi()
+    request["metadata"] = {
+        **(request.get("metadata") or {}),
+        "agent_definition_id": str(agent.id),
+    }
+
+    with patch("simulate.services.harness_design_review.review_contract_for") as read:
+        job = _job(_post(client, workspace, request))
+
+    read.assert_not_called()
+    assert job.agent_version.agent_definition_id != agent.id
+    assert "admitted_agent_version_id" not in job.payload["metadata"]
+    assert list(
+        AgentVersion.no_workspace_objects.filter(agent_definition=agent).values_list(
+            "id", flat=True
+        )
+    ) == [production.id]
+
+
+def test_a_vapi_build_naming_a_connected_text_agents_version_builds_nothing(
+    client,
+    user,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+):
+    # A Vapi creation naming a text agent's version: the bind can't use the agent,
+    # and no agent is made in its place to build something else.
+    request = _vapi()
+    request["metadata"] = {
+        **(request.get("metadata") or {}),
+        "agent_definition_id": str(agent.id),
+        "agent_version_id": str(production.id),
+    }
+
+    built = _post(client, workspace, request)
+
+    assert built.status_code == status.HTTP_409_CONFLICT, built.content
+    body = built.json()
+    assert body["error"] == "version_not_readable"
+    assert body["agent_version_id"] == str(production.id)
+    assert not HostedHarnessJob.no_workspace_objects.exists()
+    gates.start.assert_not_called()
+    assert list(
+        AgentDefinition.no_workspace_objects.filter(
+            organization=user.organization
+        ).values_list("id", flat=True)
+    ) == [agent.id]
+
+
+def test_a_vapi_build_naming_a_reused_agents_unstored_version_binds_it_as_before(
+    auth_client, client, user, workspace, gates
+):
+    connected = _agents_page_vapi(auth_client)
+    assert connected.status_code == 201, connected.content
+    definition = AgentDefinition.no_workspace_objects.get(
+        id=connected.json()["agent"]["id"]
+    )
+    first = AgentVersion.no_workspace_objects.get(
+        agent_definition=definition, version_number=1
+    )
+    draft = definition.create_version(
+        description="Answer support calls.", commit_message="v2", status="draft"
+    )
+    AgentVersion.no_workspace_objects.filter(id=first.id).update(
+        status=AgentVersion.StatusChoices.ACTIVE
+    )
+    assert not HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version=draft
+    ).exists()
+    # Naming no version, the build reuses production, which is not the named one.
+    reused = reused_agent_runtime(user.organization.id, workspace.id, _vapi())
+    assert reused is not None
+    assert reused.agent_version_id == first.id
+    # A Vapi build naming no agent, but a version of the one it reuses.
+    request = _vapi()
+    request["metadata"] = {
+        **(request.get("metadata") or {}),
+        "agent_version_id": str(draft.id),
+    }
+
+    job = _job(_post(client, workspace, request))
+
+    assert job.agent_version_id == draft.id
+    assert job.payload["metadata"]["agent_definition_owner"] == "connected"
+    assert _agent_count(user.organization) == 1
+
+
+def test_a_livekit_build_naming_a_reused_agents_unstored_draft_builds_nothing(
+    auth_client, client, user, workspace, gates
+):
+    connected = _agents_page_livekit(auth_client)
+    assert connected.status_code == 201, connected.content
+    definition = AgentDefinition.no_workspace_objects.get(
+        id=connected.json()["agent"]["id"]
+    )
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_definition_id=definition.id
+    ).update(preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED)
+    first = AgentVersion.no_workspace_objects.get(
+        agent_definition=definition, version_number=1
+    )
+    draft = definition.create_version(
+        description="Greet callers.", commit_message="v2", status="draft"
+    )
+    AgentVersion.no_workspace_objects.filter(id=first.id).update(
+        status=AgentVersion.StatusChoices.ACTIVE
+    )
+    assert not HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version=draft
+    ).exists()
+    # A LiveKit build naming no agent, but a draft of the one it reuses.
+    request = _livekit()
+    request["metadata"] = {
+        **(request.get("metadata") or {}),
+        "agent_version_id": str(draft.id),
+    }
+
+    built = _post(client, workspace, request)
+
+    assert built.status_code == status.HTTP_409_CONFLICT, built.content
+    body = built.json()
+    assert body["error"] == "version_not_buildable"
+    assert body["agent_version_id"] == str(draft.id)
+    assert not HostedHarnessJob.no_workspace_objects.exists()
+    gates.start.assert_not_called()
+
+
+def test_an_auto_livekit_build_naming_a_reused_repository_agents_draft_builds_nothing(
+    client, user, workspace, gates, settings
+):
+    from simulate.services.harness_provider import _reused_build_runtime
+
+    settings.HARNESS_AGENT_READING_ENABLED = True
+    settings.HARNESS_SOURCE_SUBFOLDER_ENABLED = True
+    connected = _connected_from_agents_page(user, workspace)
+    draft = connected.definition.create_version(
+        description="Greet callers.", commit_message="v2", status="draft"
+    )
+    AgentVersion.no_workspace_objects.filter(id=connected.version.id).update(
+        status=AgentVersion.StatusChoices.ACTIVE
+    )
+    assert not HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version=draft
+    ).exists()
+    # A build naming no agent reuses the repository's connected one, and names a
+    # draft of it with nothing stored.
+    request = _repo()
+    request["metadata"]["agent_version_id"] = str(draft.id)
+    # With no LiveKit URL, production is read in its place, as before.
+    reused = _reused_build_runtime(user.organization.id, workspace, request)
+    # The launch runs `auto` with a LiveKit URL as LiveKit.
+    request["agent"]["config"] = {"livekit_url": "wss://lk.example.com"}
+
+    built = _post(client, workspace, request)
+
+    assert reused.agent_version_id == connected.version.id
+    assert built.status_code == status.HTTP_409_CONFLICT, built.content
+    body = built.json()
+    assert body["error"] == "version_not_buildable"
+    assert body["agent_version_id"] == str(draft.id)
+    assert not HostedHarnessJob.no_workspace_objects.exists()
+    gates.start.assert_not_called()
+
+
+def _unstored_agent_build(user, workspace, connector):
+    """A LiveKit or phone build naming only an agent never connected on the Agents
+    page, whose one version, a draft saved with no settings, has nothing stored."""
+    draft, request = _unstored_phone_draft(user, workspace)
+    del request["metadata"]["agent_version_id"]
+    if connector == "livekit":
+        request["agent"] = {
+            "connector": "livekit",
+            "mode": "connect_only",
+            "config": {
+                "agent_name": "caller-supplied",
+                "target_system_prompt": "You are LiveKit support.",
+                "livekit_url": "wss://lk.example.com",
+            },
+            "secret_refs": {},
+        }
+        request["credential_values"] = {
+            "LIVEKIT_API_KEY": "val-lk-key",
+            "LIVEKIT_API_SECRET": "val-lk-secret",
+        }
+    assert not HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_definition_id=draft.agent_definition_id
+    ).exists()
+    return draft, request
+
+
+@pytest.mark.parametrize("connector", ["phone", "livekit"])
+def test_a_build_naming_only_an_agent_with_nothing_stored_never_builds(
+    client, user, workspace, gates, connector
+):
+    draft, request = _unstored_agent_build(user, workspace, connector)
+
+    built = _post(client, workspace, request)
+
+    # Refused at the bind: the request's own number or worker never stands in.
+    assert built.status_code == status.HTTP_409_CONFLICT, built.content
+    body = built.json()
+    assert body["error"] == "version_not_buildable"
+    # The body the checks give for the same refusal.
+    assert body["reason"] == "unchecked"
+    assert body["agent_version_id"] == str(draft.id)
+    assert not HostedHarnessJob.no_workspace_objects.exists()
+    gates.start.assert_not_called()
+    assert _agent_count(user.organization) == 1
+
+
+@pytest.mark.parametrize("connector", ["phone", "livekit"])
+def test_the_checks_say_an_agent_with_nothing_stored_is_not_buildable(
+    client, user, workspace, gates, connector
+):
+    _, request = _unstored_agent_build(user, workspace, connector)
+
+    checked = client.post(
+        "/simulate/api/harness-jobs/preflight/",
+        request,
+        format="json",
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
+
+    body = checked.json()
+    version_check = next(one for one in body["checks"] if one["id"] == "version")
+    assert version_check["status"] == "failed"
+    assert version_check["reason_code"] == "version_not_buildable"
+    assert body["ready_to_submit"] is False
+
+
+def test_an_auto_livekit_build_naming_a_bare_draft_is_refused_with_versioning_off(
+    client, user, workspace, gates, settings
+):
+    settings.HARNESS_VERSIONING_ENABLED = False
+    definition = AgentDefinition.objects.create(
+        agent_name="front desk",
+        agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+        provider="livekit_bridge",
+        inbound=True,
+        organization=user.organization,
+        workspace=workspace,
+    )
+    # A draft saved with no settings: nothing stored to build it from.
+    draft = definition.create_version(
+        description="Greet callers.", commit_message="v1", status="draft"
+    )
+    assert not HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version=draft
+    ).exists()
+    request = _dialog_request(definition, draft)
+    # The launch runs `auto` with a LiveKit URL as LiveKit.
+    request["agent"] = {
+        "connector": "auto",
+        "config": {"livekit_url": "wss://lk.example.com"},
+        "secret_refs": {},
+    }
+    request["source"] = {
+        "kind": "github",
+        "repository": "acme/agent",
+        "ref": "main",
+        "commit_sha": "a" * 40,
+        "visibility": "public",
+    }
+
+    checked = client.post(
+        "/simulate/api/harness-jobs/preflight/",
+        copy.deepcopy(request),
+        format="json",
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
+    built = _post(client, workspace, request)
+
+    # The checks say so too.
+    report = checked.json()
+    version_check = next(one for one in report["checks"] if one["id"] == "version")
+    assert version_check["status"] == "failed"
+    assert version_check["reason_code"] == "version_not_buildable"
+    assert report["ready_to_submit"] is False
+    assert built.status_code == status.HTTP_409_CONFLICT, built.content
+    body = built.json()
+    assert body["error"] == "version_not_buildable"
+    assert body["agent_version_id"] == str(draft.id)
+    assert not HostedHarnessJob.no_workspace_objects.exists()
+    gates.start.assert_not_called()
