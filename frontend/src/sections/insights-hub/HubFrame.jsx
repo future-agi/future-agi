@@ -263,14 +263,21 @@ export function HubFitColumns({
 
   return (
     <>
-      <Box sx={{ display: "flex", alignItems: "stretch" }}>
+      <Box
+        sx={{
+          display: "flex",
+          alignItems: "stretch",
+          // Compact on a narrow screen: one link per line, no arrows.
+          ...(noHandOffs && { flexDirection: { xs: "column", sm: "row" } }),
+        }}
+      >
         {tabs.map((tab, index) => (
           <React.Fragment key={tab}>
             {index > 0 && (
               <Box
                 aria-hidden
                 sx={{
-                  display: "flex",
+                  display: noHandOffs ? { xs: "none", sm: "flex" } : "flex",
                   alignItems: "center",
                   px: 0.5,
                   color: "text.disabled",

@@ -1,12 +1,20 @@
 import React from "react";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
   within,
 } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import {
+  MemoryRouter,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -61,9 +69,29 @@ const theme = createTheme({ palette: palette("light") });
 const STRIP = "How Topics, Ask and Reports fit together";
 const seenKey = (userId) => `insights-hub-strip-seen:${userId}`;
 
+// The router's navigate, for moves the hub's own controls don't make.
+let routerNavigate;
 function LocationProbe() {
   const { pathname, search } = useLocation();
+  routerNavigate = useNavigate();
   return <output data-testid="location">{`${pathname}${search}`}</output>;
+}
+
+// Like the Reports tab: "New report" opens the composer in the query
+// string, on the same pathname.
+function ReportsTab() {
+  const [, setSearchParams] = useSearchParams();
+  return (
+    <>
+      <div>reports page</div>
+      <button
+        type="button"
+        onClick={() => setSearchParams({ new: "1", tab: "insights" })}
+      >
+        New report
+      </button>
+    </>
+  );
 }
 
 const hubTree = (url) => (
@@ -81,7 +109,7 @@ const hubTree = (url) => (
           >
             <Route path="topics" element={<div>topics page</div>} />
             <Route path="ask" element={<div>ask page</div>} />
-            <Route path="reports" element={<div>reports page</div>} />
+            <Route path="reports" element={<ReportsTab />} />
           </Route>
         </Routes>
         <LocationProbe />
@@ -92,6 +120,10 @@ const hubTree = (url) => (
 const renderHub = (url) => render(hubTree(url));
 
 const location = () => screen.getByTestId("location").textContent;
+const navigateTo = (to, options) =>
+  act(() => {
+    routerNavigate(to, options);
+  });
 const strip = () => screen.queryByRole("note", { name: STRIP });
 const tabRow = () => screen.getByRole("navigation", { name: "Insights tabs" });
 const clickTab = (name) =>
@@ -219,6 +251,36 @@ describe("the hub's first-visit strip", () => {
     expect(strip()).toBeNull();
   });
 
+  it("retires when a new report opens on the same pathname, and stays gone on Back", () => {
+    renderHub("/dashboard/insights/p1/reports");
+    expect(strip()).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "New report" }));
+    expect(location()).toBe(
+      "/dashboard/insights/p1/reports?new=1&tab=insights",
+    );
+    expect(strip()).toBeNull();
+    navigateTo(-1);
+    expect(location()).toBe("/dashboard/insights/p1/reports");
+    expect(strip()).toBeNull();
+  });
+
+  it("stays while the tab settles its URL in place, then retires on another report", () => {
+    renderHub("/dashboard/insights/p1/reports");
+    // As the Reports tab does when it opens the latest report.
+    navigateTo("/dashboard/insights/p1/reports?report=r1&tab=insights", {
+      replace: true,
+    });
+    expect(location()).toBe(
+      "/dashboard/insights/p1/reports?report=r1&tab=insights",
+    );
+    expect(strip()).toBeInTheDocument();
+    navigateTo("/dashboard/insights/p1/reports?report=r2&tab=insights");
+    expect(location()).toBe(
+      "/dashboard/insights/p1/reports?report=r2&tab=insights",
+    );
+    expect(strip()).toBeNull();
+  });
+
   it("shows once per page load when storage is blocked", () => {
     const blocked = () => {
       throw new Error("storage blocked");
@@ -331,14 +393,22 @@ describe("the hub's first-visit strip", () => {
     expect(strip()).toBeInTheDocument();
   });
 
-  it("shows on the pick-a-project page with its columns disabled", () => {
+  it("waits on the pick-a-project page, then shows on the project picked with its columns live", () => {
     renderHub("/dashboard/insights/topics");
     expect(screen.getByText("Pick a project")).toBeInTheDocument();
+    expect(strip()).toBeNull();
+    expect(window.localStorage.getItem(seenKey("u1"))).toBeNull();
+
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Project" }));
+    fireEvent.click(screen.getByRole("option", { name: "Alpha" }));
+    expect(location()).toBe("/dashboard/insights/p1/topics");
     const links = within(strip()).getAllByRole("link");
     expect(links).toHaveLength(3);
     links.forEach((link) => {
-      expect(link).toHaveAttribute("aria-disabled", "true");
+      expect(link).toHaveAttribute("href");
+      expect(link).not.toHaveAttribute("aria-disabled");
     });
+    expect(window.localStorage.getItem(seenKey("u1"))).toBe("1");
   });
 
   it.each([

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, IconButton } from "@mui/material";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigationType } from "react-router-dom";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import { useAuthContext } from "src/auth/hooks";
@@ -17,9 +17,9 @@ export const HUB_STRIP_HIDE_TIP =
 
 const keyFor = (userId) => `${SEEN_KEY}:${userId}`;
 
-// Per user, for this page load: the pathname the strip appeared on and
-// whether it has retired. It outlives a remount of the frame, and stands in
-// for storage when storage is blocked.
+// Per user, for this page load: the history entry the strip appeared on
+// (its key and pathname) and whether it has retired. It outlives a remount
+// of the frame, and stands in for storage when storage is blocked.
 const pageLoad = new Map();
 
 function seenBefore(userId) {
@@ -38,17 +38,28 @@ function markSeen(userId) {
   }
 }
 
-// Whether the strip shows for this user on this pathname. The first call
-// for a user who has not seen it claims the pathname; the visit is stored
-// once the strip has rendered.
-function stripShows(userId, pathname) {
+// Whether the strip shows for this user at this location. The first call
+// for a user who has not seen it claims the history entry; the visit is
+// stored once the strip has rendered. Moving to another entry retires it,
+// even on the same pathname (a new report, Back). A page that settles its
+// own URL in place (opening its latest report or run) replaces the entry
+// on the same pathname, and the strip follows it.
+function stripShows(userId, { pathname, key }, navigationType) {
   let entry = pageLoad.get(userId);
   if (!entry) {
     entry = seenBefore(userId)
-      ? { pathname: null, gone: true }
-      : { pathname, gone: false };
+      ? { pathname: null, key: null, gone: true }
+      : { pathname, key, gone: false };
     pageLoad.set(userId, entry);
   }
+  if (!entry.gone && entry.key !== key) {
+    if (navigationType === "REPLACE" && entry.pathname === pathname) {
+      entry.key = key;
+    } else {
+      entry.gone = true;
+    }
+  }
+  // A location with no key still has its pathname.
   if (!entry.gone && entry.pathname !== pathname) entry.gone = true;
   return !entry.gone;
 }
@@ -66,10 +77,14 @@ export function resetHubFirstVisitStrip() {
 export default function HubFirstVisitStrip({ onHide, children }) {
   const { user } = useAuthContext();
   const userId = user?.id ? String(user.id) : null;
-  const { pathname } = useLocation();
+  const location = useLocation();
+  const navigationType = useNavigationType();
   const [dismissed, setDismissed] = useState(false);
   // With no signed-in user there is no one to remember it for.
-  const shown = Boolean(userId) && !dismissed && stripShows(userId, pathname);
+  const shown =
+    Boolean(userId) &&
+    !dismissed &&
+    stripShows(userId, location, navigationType);
 
   useEffect(() => {
     if (shown) markSeen(userId);
