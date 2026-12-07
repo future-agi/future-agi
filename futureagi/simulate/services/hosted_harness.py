@@ -1491,7 +1491,7 @@ def all_run_keys(
 
 def _resolved_surface_payload(
     environment: HostedHarnessJob,
-    pins: ResolvedPins | None,
+    pins: ResolvedPins | _RunPins | None,
     *,
     rerun_of: HostedHarnessJob | None = None,
 ) -> dict[str, Any]:
@@ -1500,7 +1500,8 @@ def _resolved_surface_payload(
     Shared by ``refuse_unpaired_pins`` and ``create_selected_harness_run`` so the browser
     pairing guard always inspects the exact site list the run will execute with.
     """
-    payload = json.loads(json.dumps(environment.payload or {}))
+    raw_payload = json.loads(json.dumps(environment.payload or {}))
+    payload: dict[str, Any] = raw_payload if isinstance(raw_payload, dict) else {}
     if (
         pins is not None
         and pins.rerun_of is not None
