@@ -41,7 +41,7 @@ const COMPARE = {
 export const sortTopics = (topics, sortId) =>
   [...topics].sort(COMPARE[topicSort(sortId).id]);
 
-// ?q= keeps what was typed; matching ignores case and outer spaces.
+// The Find text keeps what was typed; matching ignores case and outer spaces.
 export const topicQuery = (q) => (q ?? "").trim().toLowerCase();
 
 /** The topics whose name contains the query; all of them for none. */

@@ -17,6 +17,8 @@ import { sampleText, topicsOverview } from "../topicsFromInsights";
 
 const state = vi.hoisted(() => ({
   query: null,
+  // A lens's own query, where a test gives one; state.query otherwise.
+  byLens: {},
   lenses: [],
   sources: {},
   projects: { data: [] },
@@ -25,7 +27,7 @@ vi.mock("../topicsApi", () => ({
   useTopicSources: () => ({ sources: state.sources }),
   useTopicsOverview: (projectId, lens) => {
     state.lenses.push(lens);
-    return state.query;
+    return state.byLens[lens] ?? state.query;
   },
 }));
 vi.mock("src/api/errorFeed/error-feed", () => ({
@@ -124,6 +126,7 @@ const withRun = (latest) =>
   });
 
 beforeEach(() => {
+  state.byLens = {};
   state.lenses = [];
   state.sources = {};
   state.projects = { data: [] };
@@ -485,24 +488,24 @@ function UrlProbe() {
   return <output data-testid="url">{search}</output>;
 }
 
-const renderWithUrl = (search) =>
-  render(
-    <ThemeProvider theme={theme}>
-      <MemoryRouter initialEntries={[`${HUB}/p1/topics${search}`]}>
-        <Routes>
-          <Route
-            path={`${HUB}/:observeId/topics`}
-            element={
-              <>
-                <TopicsOverview />
-                <UrlProbe />
-              </>
-            }
-          />
-        </Routes>
-      </MemoryRouter>
-    </ThemeProvider>,
-  );
+const urlPage = (search) => (
+  <ThemeProvider theme={theme}>
+    <MemoryRouter initialEntries={[`${HUB}/p1/topics${search}`]}>
+      <Routes>
+        <Route
+          path={`${HUB}/:observeId/topics`}
+          element={
+            <>
+              <TopicsOverview />
+              <UrlProbe />
+            </>
+          }
+        />
+      </Routes>
+    </MemoryRouter>
+  </ThemeProvider>
+);
+const renderWithUrl = (search) => render(urlPage(search));
 const urlParams = () =>
   new URLSearchParams(screen.getByTestId("url").textContent);
 
@@ -556,6 +559,13 @@ const rowIds = () =>
     .map((href) => href.split("/").pop());
 
 const FIND = "Find a topic by name";
+// Opens the Find box with the magnifier and types the text into it.
+const find = (text) => {
+  fireEvent.click(screen.getByRole("button", { name: FIND }));
+  fireEvent.change(screen.getByRole("textbox", { name: FIND }), {
+    target: { value: text },
+  });
+};
 
 describe("TopicsOverview toolbar", () => {
   beforeEach(() => {
@@ -633,42 +643,63 @@ describe("TopicsOverview toolbar", () => {
       target: { value: "AC" },
     });
     expect(rowIds()).toEqual(["a"]);
-    expect(urlParams().get("q")).toBe("AC");
     expect(screen.getByText("6 sessions · “AC”")).toBeInTheDocument();
     // The title still counts every topic of the lens.
     expect(screen.getByText("What users want · 3 topics")).toBeInTheDocument();
   });
 
+  it("holds the search in the page, not the URL", () => {
+    renderWithUrl("?lens=want&sort=name");
+    find("Refunds");
+    expect(rowIds()).toEqual(["r"]);
+    expect(urlParams().has("q")).toBe(false);
+    expect(screen.getByTestId("url").textContent).toBe("?lens=want&sort=name");
+  });
+
   it("clears the search on Escape", () => {
-    renderWithUrl("?lens=want&q=bill");
+    renderWithUrl("?lens=want");
+    find("bill");
     const box = screen.getByRole("textbox", { name: FIND });
     expect(box).toHaveValue("bill");
-    // Opened from the URL, the box leaves focus where it was.
-    expect(box).not.toHaveFocus();
     expect(rowIds()).toEqual(["b"]);
     box.focus();
     fireEvent.keyDown(box, { key: "Escape" });
-    expect(urlParams().has("q")).toBe(false);
     expect(rowIds()).toEqual(["b", "a", "r"]);
     expect(screen.queryByRole("textbox", { name: FIND })).toBeNull();
     // Focus goes back to the magnifier, not to the page.
     expect(screen.getByRole("button", { name: FIND })).toHaveFocus();
   });
 
+  it("reopens the box with its text, unfocused, when the tools return", () => {
+    const { rerender } = renderWithUrl("?lens=want");
+    find("bill");
+    // The tools hide while the report reloads.
+    state.query = { ...state.query, isLoading: true };
+    rerender(urlPage("?lens=want"));
+    expect(screen.queryByRole("textbox", { name: FIND })).toBeNull();
+    state.query = { ...state.query, isLoading: false };
+    rerender(urlPage("?lens=want"));
+    const box = screen.getByRole("textbox", { name: FIND });
+    expect(box).toHaveValue("bill");
+    // Not opened by a click, the box leaves focus where it was.
+    expect(box).not.toHaveFocus();
+    expect(rowIds()).toEqual(["b"]);
+  });
+
   it("keeps the box open when its text is deleted", () => {
-    renderWithUrl("?lens=want&q=b");
+    renderWithUrl("?lens=want");
+    find("b");
     fireEvent.change(screen.getByRole("textbox", { name: FIND }), {
       target: { value: "" },
     });
-    expect(urlParams().has("q")).toBe(false);
     expect(screen.getByRole("textbox", { name: FIND })).toHaveValue("");
     expect(rowIds()).toEqual(["b", "a", "r"]);
   });
 
   it("clears the search with ×", () => {
-    renderWithUrl("?lens=want&q=bill");
+    renderWithUrl("?lens=want");
+    find("bill");
     fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
-    expect(urlParams().has("q")).toBe(false);
     expect(rowIds()).toEqual(["b", "a", "r"]);
     expect(screen.queryByText(/sessions? · “/)).toBeNull();
     expect(screen.getByRole("button", { name: FIND })).toHaveFocus();
@@ -679,12 +710,14 @@ describe("TopicsOverview toolbar", () => {
       source: { config, run },
       overview: billing({ count: 1 }),
     });
-    renderWithUrl("?lens=want&q=bill");
+    renderWithUrl("?lens=want");
+    find("bill");
     expect(screen.getByText("1 session · “bill”")).toBeInTheDocument();
   });
 
   it("says when no topic name matches, with Clear search", () => {
-    renderWithUrl("?lens=want&q=zzz");
+    renderWithUrl("?lens=want");
+    find("zzz");
     expect(rowIds()).toEqual([]);
     // Announced, with no empty column headers above it.
     expect(
@@ -696,14 +729,13 @@ describe("TopicsOverview toolbar", () => {
     expect(screen.queryByText(/sessions · “/)).toBeNull();
     // The × has no text; this is the link-style button by the message.
     fireEvent.click(screen.getByText("Clear search"));
-    expect(urlParams().has("q")).toBe(false);
     expect(rowIds()).toEqual(["b", "a", "r"]);
     expect(screen.queryByRole("textbox", { name: FIND })).toBeNull();
   });
 
-  it("reads sort and search back from the URL and keeps them across lenses", () => {
-    renderWithUrl("?lens=want&sort=name&q=n");
-    expect(screen.getByRole("textbox", { name: FIND })).toHaveValue("n");
+  it("reads the sort from the URL and keeps sort and search across lenses", () => {
+    renderWithUrl("?lens=want&sort=name");
+    find("n");
     expect(
       screen.getByRole("button", { name: "Sort: Name A–Z" }),
     ).toBeInTheDocument();
@@ -711,12 +743,13 @@ describe("TopicsOverview toolbar", () => {
     fireEvent.click(screen.getByRole("button", { name: /^How it feels/ }));
     expect(urlParams().get("lens")).toBe("feel");
     expect(urlParams().get("sort")).toBe("name");
-    expect(urlParams().get("q")).toBe("n");
+    expect(screen.getByRole("textbox", { name: FIND })).toHaveValue("n");
   });
 
   it("exports every topic in the chosen order as CSV, then says so", () => {
     state.projects = { data: [{ value: "p1", label: "Alpha Project" }] };
-    renderWithUrl("?lens=want&sort=name&q=bill");
+    renderWithUrl("?lens=want&sort=name");
+    find("bill");
     fireEvent.click(screen.getByRole("button", { name: "More topic actions" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Export CSV" }));
     expect(saveCsv).toHaveBeenCalledTimes(1);
@@ -727,9 +760,9 @@ describe("TopicsOverview toolbar", () => {
       `"From report ${config.id}: sample of 108 sessions, as of ${run.finished_at}"`,
     );
     expect(lines.slice(2).map((line) => line.split(",")[0])).toEqual([
-      "account access",
-      "Billing",
-      "Refunds",
+      '"account access"',
+      '"Billing"',
+      '"Refunds"',
     ]);
     expect(enqueueSnackbar).toHaveBeenCalledWith(
       "Exported 3 topics to topics-alpha-project-want.csv",
@@ -742,6 +775,29 @@ describe("TopicsOverview toolbar", () => {
     fireEvent.click(screen.getByRole("button", { name: "More topic actions" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Export CSV" }));
     expect(vi.mocked(saveCsv).mock.calls[0][1]).toBe("topics-p1-want.csv");
+  });
+
+  it("exports the report of the lens switched to", () => {
+    // The feel lens has its own report, with one topic.
+    state.byLens = {
+      feel: query({
+        source: { config, run },
+        overview: billing({ count: 4, share: 1 }),
+      }),
+    };
+    renderWithUrl("?lens=want");
+    fireEvent.click(screen.getByRole("button", { name: /^How it feels/ }));
+    expect(screen.getByText("How it feels · 1 topic")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "More topic actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Export CSV" }));
+    const [csv, fileName] = vi.mocked(saveCsv).mock.calls[0];
+    expect(fileName).toBe("topics-p1-feel.csv");
+    const rows = csv.split("\n").slice(2);
+    expect(rows.map((line) => line.split(",")[0])).toEqual(['"Billing"']);
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Exported 1 topic to topics-p1-feel.csv",
+      { variant: "success" },
+    );
   });
 
   it("counts each lens's topics and describes it in a tooltip", async () => {
@@ -784,30 +840,59 @@ describe("TopicsOverview toolbar", () => {
     );
   });
 
-  it("shows the tools only when a lens has topics to act on", () => {
-    state.query = query();
-    renderWithUrl("?lens=want");
+  const expectNoTools = () => {
     expect(screen.queryByRole("button", { name: /^Sort:/ })).toBeNull();
     expect(screen.queryByRole("button", { name: FIND })).toBeNull();
     expect(
       screen.queryByRole("button", { name: "More topic actions" }),
     ).toBeNull();
+  };
+
+  it.each([
+    ["a lens with no report", () => query(), "No report yet"],
+    [
+      "a report with no topics",
+      () =>
+        query({
+          source: { config, run },
+          overview: { ...toolbarOverview, topics: [] },
+        }),
+      "No topics in this report",
+    ],
+  ])("shows no tools on %s, with no topics to act on", (_, make, text) => {
+    state.query = make();
+    renderWithUrl("?lens=want");
+    expect(screen.getByText(text)).toBeInTheDocument();
+    expectNoTools();
+  });
+
+  it("takes the tools away when the shown report fails to refresh", () => {
+    const { rerender } = renderWithUrl("?lens=want");
+    expect(
+      screen.getByRole("button", { name: "More topic actions" }),
+    ).toBeInTheDocument();
+    // The query keeps the report it read before the refresh failed.
+    state.query = { ...state.query, isError: true };
+    rerender(urlPage("?lens=want"));
+    expect(screen.getByText("Could not load topics")).toBeInTheDocument();
+    expectNoTools();
   });
 
   it.each([
-    ["the overview", "?lens=want", () => {}, 0],
-    ["a search with no match", "?lens=want&q=zzz", () => {}, 0],
+    ["the overview", () => {}, () => {}, 0],
+    ["a search with no match", () => {}, () => find("zzz"), 0],
     [
       "a lens with no report",
-      "?lens=want",
       () => {
         state.query = query();
       },
+      () => {},
       1,
     ],
-  ])("offers at most one primary action on %s", (_, search, setup, count) => {
+  ])("offers at most one primary action on %s", (_, setup, after, count) => {
     setup();
-    const { container } = renderWithUrl(search);
+    const { container } = renderWithUrl("?lens=want");
+    after();
     expect(container.querySelectorAll(".MuiButton-contained")).toHaveLength(
       count,
     );

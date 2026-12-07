@@ -52,7 +52,8 @@ import {
 // /dashboard/insights/:observeId/topics?lens=want|short|feel: a lens's
 // topics from its newest Insights report, labelled as a sample on every
 // state. With no ?lens it opens the first lens that has a finished report.
-// ?sort= orders the rows and ?q= finds topics by name, both client-side.
+// ?sort= orders the rows, client-side. Find filters topics by name; its
+// text is held in the page, not the URL.
 // ?state=loading|error|empty previews those states.
 
 // Topic, sessions, bar and share; then the resolution rate when the lens
@@ -217,6 +218,8 @@ export default function TopicsOverview() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [finding, setFinding] = useState(false);
+  // The Find text; kept across lens switches.
+  const [q, setQuery] = useState("");
   const projects = useObserveProjectList();
   const preview = searchParams.get("state");
   const { sources } = useTopicSources(observeId);
@@ -234,24 +237,27 @@ export default function TopicsOverview() {
   const topicPath = (topic) =>
     paths.dashboard.insightsHub.topic(observeId, lens.id, topic.id);
   const loading = preview === "loading" || (!preview && query.isLoading);
+  const failed = preview === "error" || (!preview && query.isError);
+  // The report is on screen: not loading, not failed (a cached overview
+  // stays in the query after a failed refresh), and found.
+  const showing = !loading && !failed && Boolean(overview);
 
   // An outcome order on a lens with no outcomes falls back to the default.
   const chosenSort = topicSort(searchParams.get("sort"));
   const sort =
     chosenSort.needsOutcomes && !measured ? DEFAULT_SORT : chosenSort;
-  const q = searchParams.get("q") ?? "";
   const searching = Boolean(topicQuery(q));
   // The rows shown; the title, legend, bar scale and CSV keep every topic.
   const shown = sortTopics(findTopics(topics, q), sort.id);
 
   // Sets one URL param, keeping the others; an empty value removes it.
-  const setParam = (key, value, options) =>
+  const setParam = (key, value) =>
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       if (value) next.set(key, value);
       else next.delete(key);
       return next;
-    }, options);
+    });
   const setLens = (id) =>
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
@@ -261,8 +267,6 @@ export default function TopicsOverview() {
       return next;
     });
   const setSort = (id) => setParam("sort", id === DEFAULT_SORT.id ? "" : id);
-  // Typing replaces the history entry instead of adding one per key.
-  const setQuery = (value) => setParam("q", value, { replace: true });
   // An emptied box stays open; only Escape or × closes it.
   const typeQuery = (value) => {
     setFinding(true);
@@ -294,9 +298,9 @@ export default function TopicsOverview() {
     body = [0, 1, 2, 3].map((i) => (
       <Skeleton key={i} variant="rounded" height={32} sx={{ mb: 1 }} />
     ));
-  } else if (preview === "error" || (!preview && query.isError)) {
+  } else if (failed) {
     body = <ErrorState title="Could not load topics" onRetry={query.refetch} />;
-  } else if (!overview) {
+  } else if (!showing) {
     body = (
       <NoTopics
         projectId={observeId}
@@ -444,7 +448,8 @@ export default function TopicsOverview() {
           ))}
         </ToggleButtonGroup>
         <Box sx={{ flex: 1 }} />
-        {overview && (
+        {/* Only for a shown report with topics to sort, find or export. */}
+        {showing && topics.length > 0 && (
           <Stack direction="row" alignItems="center" spacing={0.5}>
             <SortButton sort={sort} measured={measured} onSort={setSort} />
             <FindTopic

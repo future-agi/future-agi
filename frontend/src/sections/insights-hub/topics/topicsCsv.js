@@ -17,11 +17,14 @@ const OUTCOMES = ["resolved", "partial", "escalated", "unresolved"];
 // with spaces before the sign.
 const FORMULA = /^(\s*[=+\-@]|[\t\r])/;
 
+// Text is always quoted, so a separator inside it (a comma, or the semicolon
+// some regional settings split on) never starts a new cell. Numbers are bare.
 export function csvCell(value) {
   if (value == null) return "";
+  if (typeof value === "number") return String(value);
   let text = String(value);
-  if (typeof value === "string" && FORMULA.test(text)) text = `'${text}`;
-  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  if (FORMULA.test(text)) text = `'${text}`;
+  return `"${text.replace(/"/g, '""')}"`;
 }
 
 const csvLine = (cells) => cells.map(csvCell).join(",");

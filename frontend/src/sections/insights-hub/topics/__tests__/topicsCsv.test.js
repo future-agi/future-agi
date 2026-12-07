@@ -16,6 +16,11 @@ const config = configsFixture.result.configs.find(
 );
 const overview = topicsOverview("short", config, run);
 
+// A line's cells as a spreadsheet splits them on `sep`; a separator inside
+// quotes stays in its cell.
+const cellsOf = (line, sep) =>
+  line.split(new RegExp(`${sep}(?=(?:[^"]*"[^"]*")*[^"]*$)`));
+
 describe("topicsCsv", () => {
   it("starts with the sample, so the file never reads as all sessions", () => {
     const [first, header] = topicsCsv(overview).split("\n");
@@ -24,7 +29,7 @@ describe("topicsCsv", () => {
     );
     expect(csvSampleLine(overview.sample)).toContain("sample of 108 sessions");
     expect(header).toBe(
-      "Topic,Sessions,Share %,Resolution rate %,Resolved,Partly,Escalated,Unresolved",
+      '"Topic","Sessions","Share %","Resolution rate %","Resolved","Partly","Escalated","Unresolved"',
     );
   });
 
@@ -35,7 +40,7 @@ describe("topicsCsv", () => {
     const { resolved, partial, escalated, unresolved } = first.outcomes;
     expect(lines[2]).toBe(
       [
-        first.name,
+        `"${first.name}"`,
         first.sessions,
         Math.round(first.share * 1000) / 10,
         Math.round(first.measure.value * 1000) / 10,
@@ -52,8 +57,8 @@ describe("topicsCsv", () => {
     const names = topicsCsv(overview, reversed)
       .split("\n")
       .slice(2)
-      .map((line) => line.split(",")[0]);
-    expect(names).toEqual(reversed.map((t) => t.name));
+      .map((line) => cellsOf(line, ",")[0]);
+    expect(names).toEqual(reversed.map((t) => `"${t.name}"`));
   });
 
   it("leaves the rate and outcomes blank for a topic with none", () => {
@@ -69,27 +74,61 @@ describe("topicsCsv", () => {
         },
       ],
     };
-    expect(topicsCsv(plain).split("\n")[2]).toBe("Billing,4,100,,,,,");
+    expect(topicsCsv(plain).split("\n")[2]).toBe('"Billing",4,100,,,,,');
+  });
+
+  it("keeps a name with a semicolon in one cell under semicolon import", () => {
+    const name = "Refunds; =1+1";
+    const line = topicsCsv({
+      ...overview,
+      topics: [
+        {
+          name,
+          sessions: 2,
+          share: 1,
+          outcomes: null,
+          measure: { value: null },
+        },
+      ],
+    }).split("\n")[2];
+    expect(cellsOf(line, ",")).toEqual([
+      `"${name}"`,
+      "2",
+      "100",
+      "",
+      "",
+      "",
+      "",
+      "",
+    ]);
+    // Split on semicolons, as some regional settings do, the quoted name
+    // stays whole, so no cell starts with "=".
+    const regional = cellsOf(line, ";");
+    expect(regional).toHaveLength(1);
+    expect(regional[0].startsWith(`"${name}"`)).toBe(true);
   });
 });
 
 describe("csvCell", () => {
-  it("quotes commas, quotes and line breaks", () => {
+  it("quotes all text, doubling its quotes, and leaves numbers bare", () => {
     expect(csvCell("Shoppers, Account Holders")).toBe(
       '"Shoppers, Account Holders"',
     );
     expect(csvCell('The "late" order')).toBe('"The ""late"" order"');
     expect(csvCell("two\nlines")).toBe('"two\nlines"');
+    expect(csvCell("Billing; Refunds")).toBe('"Billing; Refunds"');
+    expect(csvCell("Billing")).toBe('"Billing"');
     expect(csvCell(null)).toBe("");
     expect(csvCell(0)).toBe("0");
+    expect(csvCell(41.7)).toBe("41.7");
   });
 
   it("keeps a name a spreadsheet would run as a formula as text", () => {
-    expect(csvCell("=SUM(A1)")).toBe("'=SUM(A1)");
-    expect(csvCell("+1 refunds")).toBe("'+1 refunds");
-    expect(csvCell("@mention")).toBe("'@mention");
+    expect(csvCell("=SUM(A1)")).toBe(`"'=SUM(A1)"`);
+    expect(csvCell("+1 refunds")).toBe(`"'+1 refunds"`);
+    expect(csvCell("@mention")).toBe(`"'@mention"`);
     expect(csvCell("-, dash")).toBe(`"'-, dash"`);
-    expect(csvCell(" =1+1")).toBe("' =1+1");
+    expect(csvCell(" =1+1")).toBe(`"' =1+1"`);
   });
 });
 

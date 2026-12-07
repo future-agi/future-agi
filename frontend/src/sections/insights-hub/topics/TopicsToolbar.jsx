@@ -77,8 +77,8 @@ SortButton.propTypes = {
 export function FindTopic({ open, query, onOpen, onQuery, onClear }) {
   const magnifier = useRef(null);
   const wasOpen = useRef(open);
-  // Only a click on the magnifier moves focus into the box; a box opened
-  // from ?q= leaves focus where it is.
+  // Only a click on the magnifier moves focus into the box; a box that
+  // reopens with its text, as the tools come back, leaves focus where it is.
   const [focusBox, setFocusBox] = useState(false);
   useEffect(() => {
     // Closing the box hands focus back to the magnifier.
