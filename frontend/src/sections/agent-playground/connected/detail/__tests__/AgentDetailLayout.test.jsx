@@ -371,11 +371,14 @@ describe("AgentDetailLayout", () => {
     expect(currentLocation.pathname).toBe(`${base(HOSTED)}/overview`);
   });
 
-  it("shows GitHub and the environment count for a code agent", async () => {
+  it("shows the GitHub badge without repeating GitHub in the subline for a code agent", async () => {
     serve(CODE);
     renderAt(`${base(CODE)}/overview`);
-    const subline = await screen.findByTestId("agent-detail-subline");
-    expect(subline).toHaveTextContent("GitHub");
+    expect(await screen.findByTestId("agent-source-badge")).toHaveTextContent(
+      "GitHub",
+    );
+    const subline = screen.getByTestId("agent-detail-subline");
+    expect(subline).not.toHaveTextContent("GitHub");
     expect(subline).toHaveTextContent("1 environment");
   });
 
@@ -556,11 +559,47 @@ describe("AgentDetailLayout", () => {
     expect(screen.queryByText("Server error")).toBeNull();
   });
 
-  it("shows the server's message when the agent can't be loaded", async () => {
+  it("shows the server's message when the agent can't be loaded and refetches capabilities on Retry", async () => {
     axios.get.mockRejectedValue({ message: "Agent definition not found" });
-    renderAt(`${base(HOSTED)}/overview`);
+    const client = renderAt(`${base(HOSTED)}/overview`);
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries");
     expect(
       await screen.findByText("Agent definition not found"),
     ).toBeInTheDocument();
+
+    const callsBefore = axios.get.mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() =>
+      expect(axios.get.mock.calls.length).toBeGreaterThan(callsBefore),
+    );
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["capabilities"],
+    });
+  });
+
+  it("shows Synced in the header when a GitHub agent has an imported version and source_checked_at is null", async () => {
+    serve({
+      ...CODE,
+      source: "github",
+      source_check_interval_seconds: 300,
+      source_checked_at: null,
+    });
+    renderAt(`${base(CODE)}/overview`);
+    expect(await screen.findByText(/Synced /)).toBeInTheDocument();
+    expect(screen.queryByText("Not synced yet")).toBeNull();
+  });
+
+  it("shows Not synced yet in the header before a GitHub agent has an active version", async () => {
+    serve({
+      ...CODE,
+      id: "code-reading-only",
+      source: "github",
+      active_version: null,
+      versions: [],
+      source_check_interval_seconds: 300,
+      source_checked_at: null,
+    });
+    renderAt("/dashboard/agents/connected/code-reading-only/overview");
+    expect(await screen.findByText("Not synced yet")).toBeInTheDocument();
   });
 });

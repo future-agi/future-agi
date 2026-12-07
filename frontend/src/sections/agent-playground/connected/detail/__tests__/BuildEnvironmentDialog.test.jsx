@@ -15,7 +15,23 @@ const mockSnackbar = vi.fn();
 const mockCreateJob = vi.fn();
 const preflight = { current: {}, byVersion: {} };
 const pickedVersions = { current: [] };
-const versionsPage = { hasNextPage: false, fetchNextPage: vi.fn() };
+const defaultVersions = [
+  {
+    id: "v1",
+    version_number: 1,
+    version_name_display: "v1",
+    is_active: true,
+    preflight_status: "passed",
+    source: { kind: "github", repository: "acme/agent" },
+  },
+];
+const versionsPage = {
+  results: null,
+  hasNextPage: false,
+  isFetching: false,
+  fetchNextPage: vi.fn(),
+  refetch: vi.fn(),
+};
 
 vi.mock("react-router-dom", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -32,23 +48,18 @@ vi.mock("src/api/agent-definition/agent-definition-version", () => ({
     data: {
       pages: [
         {
-          results: [
-            {
-              id: "v1",
-              version_number: 1,
-              version_name_display: "v1",
-              is_active: true,
-              preflight_status: "passed",
-              source: { kind: "github", repository: "acme/agent" },
-            },
+          results: versionsPage.results ?? [
+            ...defaultVersions,
             ...pickedVersions.current,
           ],
         },
       ],
     },
     hasNextPage: versionsPage.hasNextPage,
+    isFetching: versionsPage.isFetching,
     isFetchingNextPage: false,
     fetchNextPage: versionsPage.fetchNextPage,
+    refetch: versionsPage.refetch,
   }),
 }));
 
@@ -147,8 +158,11 @@ const expectSubmitTooltip = async (expected) => {
 };
 
 beforeEach(() => {
+  versionsPage.results = null;
   versionsPage.hasNextPage = false;
+  versionsPage.isFetching = false;
   versionsPage.fetchNextPage = vi.fn();
+  versionsPage.refetch = vi.fn();
   mockNavigate.mockReset();
   mockSnackbar.mockReset();
   auth.role = "Owner";
@@ -976,5 +990,92 @@ describe("BuildEnvironmentDialog", () => {
       { enabled: true },
       expect.any(Object),
     );
+  });
+
+  it("suppresses the contradictory '0 credential names' Verified row when a values warning is present", () => {
+    preflight.current = {
+      data: {
+        ok: true,
+        missing: [KEY],
+        checks: [
+          {
+            name: "credentials",
+            status: "ok",
+            message: "0 credential names come from the version",
+          },
+          WARNING,
+        ],
+      },
+    };
+    renderDialog();
+
+    const card = screen.getByTestId("build-env-preflight");
+    expect(card).toHaveTextContent(WARNING.message);
+    expect(card).toHaveTextContent("Warning");
+    expect(card).not.toHaveTextContent(
+      "0 credential names come from the version",
+    );
+    expect(card).not.toHaveTextContent("Verified");
+  });
+
+  it("shows 'No ready version yet' instead of a blank combobox while reading, and Re-run refetches both preflight and versions", () => {
+    const preflightRefetch = vi.fn();
+    versionsPage.results = [
+      {
+        id: "v1",
+        version_number: 1,
+        version_name_display: "v1",
+        is_active: false,
+        preflight_status: "pending",
+        source: { kind: "github", repository: "acme/agent" },
+      },
+    ];
+    preflight.current = {
+      data: {
+        ok: false,
+        checks: [
+          { name: "version", status: "failed", message: "v1 is still reading" },
+        ],
+      },
+      isFetching: false,
+      refetch: preflightRefetch,
+    };
+
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    const ui = () => (
+      <QueryClientProvider client={client}>
+        <BuildEnvironmentDialog
+          agent={{ ...AGENT, activeVersionId: null }}
+          open
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(ui());
+
+    expect(screen.getByRole("combobox")).toHaveTextContent(
+      "No ready version yet",
+    );
+    const rerunBtn = within(
+      screen.getByTestId("build-env-preflight"),
+    ).getByRole("button", { name: "Re-run" });
+    expect(rerunBtn).toBeEnabled();
+
+    fireEvent.click(rerunBtn);
+    expect(preflightRefetch).toHaveBeenCalledTimes(1);
+    expect(versionsPage.refetch).toHaveBeenCalledTimes(1);
+
+    versionsPage.isFetching = true;
+    rerender(ui());
+    expect(
+      within(screen.getByTestId("build-env-preflight")).getByRole("button", {
+        name: "Re-run",
+      }),
+    ).toBeDisabled();
   });
 });
