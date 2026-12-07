@@ -101,9 +101,23 @@ def redirecting_client(timeout: float) -> httpx.Client:
     )
 
 
+class RPCError(Exception):
+    """The MCP server answered with a JSON-RPC ``error`` instead of a result.
+
+    Only the numeric error code is kept; the server's own text is not."""
+
+    def __init__(self, code=None):
+        self.code = code if type(code) is int else None
+        super().__init__(f"JSON-RPC error {self.code}")
+
+
 def failure_message(exc: BaseException) -> str:
     """What a caller may be told about a failed request, without echoing the
     remote server's or the network's own text."""
+    if isinstance(exc, RPCError):
+        if exc.code is None:
+            return "The MCP server answered with an error."
+        return f"The MCP server answered with error {exc.code}."
     if isinstance(exc, SsrfBlocked):
         return URL_NOT_ALLOWED
     if isinstance(exc, httpx.HTTPStatusError):

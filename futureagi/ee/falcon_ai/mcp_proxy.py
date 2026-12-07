@@ -389,6 +389,7 @@ class MCPConnectorProxy:
             url, data = await self._async_post_with_fallback(
                 connector, payload, headers
             )
+            self._raise_on_rpc_error(data)
 
             tools = data.get("result", {}).get("tools", [])
 
@@ -429,6 +430,7 @@ class MCPConnectorProxy:
             }
 
             url, data = self._post_with_fallback(connector, payload, headers)
+            self._raise_on_rpc_error(data)
 
             tools = data.get("result", {}).get("tools", [])
             if not self._save_discovery(connector, tools, loaded_target):
@@ -467,6 +469,7 @@ class MCPConnectorProxy:
                     url, data = await self._async_post_with_fallback(
                         connector, payload, headers
                     )
+                    self._raise_on_rpc_error(data)
 
                     result = data.get("result", {})
                     # MCP returns content as array of {type, text} blocks
@@ -530,6 +533,7 @@ class MCPConnectorProxy:
             for attempt in range(3):
                 try:
                     url, data = self._post_with_fallback(connector, payload, headers)
+                    self._raise_on_rpc_error(data)
 
                     result = data.get("result", {})
                     content_blocks = result.get("content", [])
@@ -589,6 +593,7 @@ class MCPConnectorProxy:
             url, data = self._post_with_fallback(
                 connector, payload, headers, timeout=10.0
             )
+            self._raise_on_rpc_error(data)
             return {"success": True, "status_code": 200}
         except ConnectorChanged:
             return {"success": False, "error": CONNECTOR_CHANGED}
@@ -597,6 +602,15 @@ class MCPConnectorProxy:
                 "mcp_test_connection_failed", connector=connector.name, error=str(e)
             )
             return {"success": False, "error": outbound.failure_message(e)}
+
+    @staticmethod
+    def _raise_on_rpc_error(data):
+        """Raise ``outbound.RPCError`` when a JSON-RPC answer carries a
+        top-level ``error``, whatever the HTTP status was."""
+        if isinstance(data, dict) and data.get("error") is not None:
+            error = data["error"]
+            code = error.get("code") if isinstance(error, dict) else None
+            raise outbound.RPCError(code)
 
     @staticmethod
     def _connector_changed_tool_result(connector, tool_name):
