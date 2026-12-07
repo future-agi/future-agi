@@ -334,6 +334,7 @@ PRIVATE_PREFIXES = (
     "harness-sealed/",
     "harness-assembled/",
     "harness-bundles/",
+    "harness-bundle-uploads/",
     "harness-releases/",
     "harness-diagnostics/",
     # Source files and design documents chosen for an environment.

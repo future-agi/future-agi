@@ -48,6 +48,37 @@ def test_compare_reports_new_unchanged_different(environment, workspace):
     }
 
 
+def test_service_returns_typed_names_and_statuses(environment):
+    result = versions.compare_credentials(
+        environment=environment,
+        secret_values={
+            "SAME": "private-same",
+            "CHANGED": "private-new",
+            "NEW": "added",
+        },
+    )
+    assert isinstance(result, versions.CredentialComparison)
+    assert result.statuses == {
+        "SAME": "unchanged",
+        "CHANGED": "different",
+        "NEW": "new",
+    }
+    assert set(vars(result)) == {"statuses"}
+
+
+def test_service_accepts_empty_values(environment):
+    result = versions.compare_credentials(environment=environment, secret_values={})
+    assert result.statuses == {}
+
+
+def test_service_without_a_version_reports_new(environment):
+    environment.agent_version_id = None
+    result = versions.compare_credentials(
+        environment=environment, secret_values={"TOKEN": "sample"}
+    )
+    assert result.statuses == {"TOKEN": "new"}
+
+
 def test_compare_never_echoes_values(environment, workspace):
     secret_values = {"SAME": "private-same", "NEW": "private-added"}
     response = _compare(environment, workspace, secret_values)
@@ -87,7 +118,6 @@ def test_version_not_runnable_lists_changed_names(environment):
     assert error.value.code == "version_not_runnable"
     assert error.value.as_dict()["detail"] == {
         "names_added": ["NEW"],
-        "names_removed": [],
     }
 
 
@@ -149,3 +179,29 @@ def test_compare_ignores_failed_outstanding_request(environment, workspace):
     response = _compare(environment, workspace, {"SAME": "private-same"})
     assert response.status_code == 200
     assert response.json() == {"SAME": "unchanged"}
+
+
+def test_secret_compare_is_throttled(environment, workspace):
+    from django.core.cache import cache
+
+    from simulate.throttles import HarnessSecretCompareThrottle
+
+    # One user for both calls: the throttle budget is per user.
+    client = _member_client(environment.organization, workspace)
+    cache.clear()
+    try:
+        with patch.object(HarnessSecretCompareThrottle, "rate", "1/min"):
+            assert (
+                _compare(
+                    environment, workspace, {"NEW": "private"}, lambda *_: client
+                ).status_code
+                == 200
+            )
+            response = _compare(
+                environment, workspace, {"NEW": "private"}, lambda *_: client
+            )
+        assert response.status_code == 429
+        assert "Retry-After" in response
+        assert b"private" not in response.content
+    finally:
+        cache.clear()

@@ -62,6 +62,7 @@ from simulate.services.harness_credentials import (
 )
 from simulate.services.harness_provider import _scoped_job, get_harness_provider
 from simulate.services.sandbox_logs import build_job_sandbox_logs
+from simulate.throttles import HarnessBundleUploadThrottle
 from simulate.views.sandbox_logs import (
     filters_from_request,
     refuse_coding_agent_logs,
@@ -148,6 +149,7 @@ class HarnessJobViewSet(viewsets.ViewSet):
         methods=["post"],
         url_path="bundles",
         parser_classes=[MultiPartParser],
+        throttle_classes=[HarnessBundleUploadThrottle],
     )
     @validated_request(
         request_serializer=HarnessBundleUploadSerializer,
@@ -162,7 +164,7 @@ class HarnessJobViewSet(viewsets.ViewSet):
 
         organization, workspace = request_scope(request)
         uploaded = request.validated_data["file"]
-        limit = getattr(settings, "HARNESS_BUNDLE_UPLOAD_MAX_BYTES", 200 * 1024 * 1024)
+        limit = settings.HARNESS_BUNDLE_UPLOAD_MAX_BYTES
         try:
             if organization is None:
                 raise HostedHarnessError(
@@ -175,13 +177,13 @@ class HarnessJobViewSet(viewsets.ViewSet):
                     status_code=422,
                 )
             result = store_uploaded_bundle(
-                organization.id,
-                getattr(workspace, "id", None),
-                uploaded.read(limit + 1),
+                organization_id=organization.id,
+                workspace_id=getattr(workspace, "id", None),
+                archive=uploaded.read(limit + 1),
             )
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
-        return Response(result, status=201)
+        return Response(HarnessBundleUploadResponseSerializer(result).data, status=201)
 
     @viewer_denied("add or change secrets")
     @action(
@@ -209,12 +211,15 @@ class HarnessJobViewSet(viewsets.ViewSet):
                 {"detail": "an organization is required"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        from simulate.serializers.harness_job import check_credential_values
+        from simulate.credential_validation import check_credential_values
         from simulate.services.harness_credentials import encode_credential_file
 
         problems = check_credential_values({environment_name: ""})
         if problems:
-            return Response({"detail": problems}, status=400)
+            return Response(
+                build_error_envelope("; ".join(problems), status_code=400),
+                status=400,
+            )
         if get_harness_provider().name == "hosted":
             secret_content = uploaded.read(5 * 1024 * 1024 + 1)
             if len(secret_content) > 5 * 1024 * 1024:

@@ -2075,7 +2075,9 @@ class HarnessVersionSerializer(serializers.Serializer):
     created_at = serializers.DateTimeField()
     created_by = HarnessVersionPersonSerializer(allow_null=True)
     origin = serializers.CharField(allow_null=True)
-    source_kind = serializers.CharField(required=False, allow_null=True)
+    source_kind = serializers.ChoiceField(
+        choices=("bundle", "platform"), required=False, allow_null=True
+    )
     bundle_digest = serializers.CharField(required=False, allow_null=True)
     built_at = serializers.DateTimeField(required=False, allow_null=True)
 
@@ -4222,7 +4224,7 @@ class HarnessSecretCompareSerializer(serializers.Serializer):
     )
 
     def validate_values(self, secret_values):
-        from simulate.serializers.harness_job import check_credential_values
+        from simulate.credential_validation import check_credential_values
 
         problems = check_credential_values(secret_values)
         if problems:

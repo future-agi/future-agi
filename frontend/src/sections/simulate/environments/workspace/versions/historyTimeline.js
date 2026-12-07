@@ -29,7 +29,6 @@ const originLineOf = (version) => {
       ? `Uploaded bundle (built locally at ${fDateTime(version.builtAt)})`
       : "Uploaded bundle";
   }
-  if (version.sourceKind === "platform") return "Built on the platform";
   if (!version.origin) return null;
   const commit =
     version.origin === "push" && version.source?.commit_sha?.slice(0, 7);

@@ -1238,24 +1238,33 @@ def change_agent_source(
             )
         previous_id = (facts.source or {}).get("archive_artifact_id")
         previous_key = _source_object_key(environment.organization_id, str(previous_id))
+        source = {"kind": "archive", "archive_artifact_id": str(archive_artifact_id)}
+        fingerprint = uploaded_fingerprint(environment.organization_id, source)
+        previous_fingerprint = facts.source_fingerprint or uploaded_fingerprint(
+            environment.organization_id,
+            {"kind": "archive", "archive_artifact_id": previous_id},
+        )
         # Uploads inherit this parent's entire credential set. Matching archive
         # bytes therefore mean the source and credentials are both unchanged,
         # even when a fresh upload has a different artifact ID. Return before
         # _made so an outstanding check is neither restarted nor queued again.
         if str(archive_artifact_id) == str(previous_id) or (
             previous_id
-            and archive_exists(previous_key)
-            and sha256_hex(get_archive(previous_key))
-            == sha256_hex(
-                get_archive(
-                    _source_object_key(
-                        environment.organization_id, str(archive_artifact_id)
+            and (
+                fingerprint == previous_fingerprint
+                if fingerprint and previous_fingerprint
+                else archive_exists(previous_key)
+                and sha256_hex(get_archive(previous_key))
+                == sha256_hex(
+                    get_archive(
+                        _source_object_key(
+                            environment.organization_id, str(archive_artifact_id)
+                        )
                     )
                 )
             )
         ):
             return parent
-        source = {"kind": "archive", "archive_artifact_id": str(archive_artifact_id)}
         return _made(
             parent,
             environment,
@@ -1263,9 +1272,7 @@ def change_agent_source(
             make_default=make_default,
             source=source,
             trigger=Trigger.UPLOAD,
-            source_fingerprint=uploaded_fingerprint(
-                environment.organization_id, source
-            ),
+            source_fingerprint=fingerprint,
         )
 
     edit = edit_agent_config(

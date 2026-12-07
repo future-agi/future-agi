@@ -2,8 +2,8 @@ import re
 
 from rest_framework import serializers
 
+from simulate.credential_validation import RUNNER_RESERVED_ENVIRONMENT
 from simulate.models.run_policy import MAX_RUN_CREDITS
-from simulate.serializers.harness_job import RUNNER_RESERVED_ENVIRONMENT
 
 
 class TestExecutionCancelSerializer(serializers.Serializer):

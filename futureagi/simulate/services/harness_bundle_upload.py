@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import re
 import tarfile
+import zlib
 from dataclasses import dataclass
 from uuid import UUID, uuid4
 
@@ -15,6 +15,7 @@ from minio.error import S3Error
 
 from simulate.services.harness_versioning import archives
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.types import BundleJobMetadata
 
 
 @dataclass(frozen=True)
@@ -24,6 +25,25 @@ class UploadedBundle:
     generator_version: str
     files: int
 
+    def job_metadata(self) -> BundleJobMetadata:
+        """The admitted provenance; uploaded metadata cannot override these keys."""
+        return {
+            "provided_bundle": True,
+            "bundle_digest": self.digest,
+            "generator_version": self.generator_version,
+            "bundle_source_digest": self.source_digest,
+        }
+
+
+@dataclass(frozen=True)
+class StoredBundle:
+    """Workspace-scoped upload identity and the validated manifest provenance."""
+
+    bundle_artifact_id: str
+    digest: str
+    source_digest: str
+    generator_version: str
+
 
 def _error(code):
     return HostedHarnessError(
@@ -32,37 +52,50 @@ def _error(code):
 
 
 def _read(archive):
-    if len(archive) > getattr(
-        settings, "HARNESS_BUNDLE_UPLOAD_MAX_BYTES", 200 * 1024 * 1024
-    ):
+    if len(archive) > settings.HARNESS_BUNDLE_UPLOAD_MAX_BYTES:
         raise _error("bundle_too_large")
     try:
-        files = archives.read_archive(archive)
-        # Include empty directory entries, which read_archive intentionally omits.
-        with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
-            for member in tar:
-                path = archives._member_path(member.name)
-                if path.split("/", 1)[0] in {"runs", "generic-harness"}:
-                    raise _error("bundle_unexpected_path")
-        return files
+        return archives.read_archive(
+            archive,
+            max_inflated_bytes=min(
+                settings.HARNESS_BUNDLE_UPLOAD_MAX_INFLATED_BYTES,
+                settings.HARNESS_BUNDLE_UPLOAD_MAX_BYTES,
+            ),
+            forbidden_roots=("runs", "generic-harness"),
+        )
     except HostedHarnessError as exc:
-        if exc.code == "bundle_unexpected_path":
-            raise
-        raise _error(
-            "bundle_too_large"
-            if exc.code == "archive_too_large"
-            else "bundle_unsafe_path"
-        ) from None
+        code = {
+            "archive_too_large": "bundle_too_large",
+            "archive_unexpected_path": "bundle_unexpected_path",
+            "archive_invalid": "bundle_archive_invalid",
+        }.get(exc.code, "bundle_unsafe_path")
+        raise _error(code) from None
+    except (
+        EOFError,
+        OSError,
+        tarfile.TarError,
+        zlib.error,
+        ValueError,
+        RecursionError,
+    ):
+        raise _error("bundle_archive_invalid") from None
 
 
 def _canonical(value):
-    return json.dumps(
-        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False
-    ).encode()
+    try:
+        return json.dumps(
+            value, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        ).encode()
+    except (UnicodeError, ValueError, RecursionError):
+        raise _error("bundle_schema_unsupported") from None
 
 
 def check_uploaded_bundle(archive: bytes) -> UploadedBundle:
-    tree = _read(archive)
+    """Check the archive's seal and file records before guest certification."""
+    return _check_tree(_read(archive))
+
+
+def _check_tree(tree: dict[str, bytes]) -> UploadedBundle:
     if "contract.json" not in tree:
         raise _error("bundle_authoring_missing")
     files = {
@@ -73,7 +106,7 @@ def check_uploaded_bundle(archive: bytes) -> UploadedBundle:
     }
     try:
         manifest = json.loads(files.get("manifest.json", b""))
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, UnicodeError, RecursionError):
         raise _error("bundle_schema_unsupported") from None
     if (
         not isinstance(manifest, dict)
@@ -131,18 +164,24 @@ def check_uploaded_bundle(archive: bytes) -> UploadedBundle:
     )
 
 
-def _index_key(organization_id, workspace_id, artifact_id):
+def _index_key(
+    organization_id: UUID, workspace_id: UUID | None, artifact_id: UUID | str
+) -> str:
     artifact_id = str(UUID(str(artifact_id)))
     return f"harness-bundle-uploads/{organization_id}/{workspace_id or 'none'}/{artifact_id}.tar.gz"
 
 
-def store_uploaded_bundle(organization_id, workspace_id, archive: bytes) -> dict:
-    bundle = check_uploaded_bundle(archive)
+def store_uploaded_bundle(
+    *, organization_id: UUID, workspace_id: UUID | None, archive: bytes
+) -> StoredBundle:
+    """Admit an upload and store a sanitized archive behind a scoped artifact ID."""
     files = _read(archive)
+    bundle = _check_tree(files)
     files = {
         path: data
         for path, data in files.items()
         if path.rsplit("/", 1)[-1] != "runtime-validation.json"
+        and path not in {"scenario-proofs.json", "proofs.json", "coverage.json"}
     }
     body = archives.pack_archive(files)
     artifact_id = str(uuid4())
@@ -152,35 +191,46 @@ def store_uploaded_bundle(organization_id, workspace_id, archive: bytes) -> dict
         _index_key(organization_id, workspace_id, artifact_id),
         archives.pack_archive({"object_key": key.encode()}),
     )
-    return {
-        "bundle_artifact_id": artifact_id,
-        "digest": bundle.digest,
-        "source_digest": bundle.source_digest,
-        "generator_version": bundle.generator_version,
-    }
+    return StoredBundle(
+        bundle_artifact_id=artifact_id,
+        digest=bundle.digest,
+        source_digest=bundle.source_digest,
+        generator_version=bundle.generator_version,
+    )
 
 
-def load_uploaded_bundle(organization_id, workspace_id, artifact_id) -> bytes:
+def load_uploaded_bundle(
+    organization_id: UUID, workspace_id: UUID | None, artifact_id: UUID | str
+) -> bytes:
+    """Resolve an admitted artifact only within its organization and workspace."""
     try:
         index = archives.read_archive(
             archives.get_archive(_index_key(organization_id, workspace_id, artifact_id))
         )
         return archives.get_archive(index["object_key"].decode())
-    except (ValueError, KeyError, S3Error):
+    except S3Error as exc:
+        if exc.code != "NoSuchKey":
+            raise
+        raise HostedHarnessError(
+            "bundle_not_found", "Uploaded bundle not found", status_code=404
+        ) from None
+    except (ValueError, KeyError):
         raise HostedHarnessError(
             "bundle_not_found", "Uploaded bundle not found", status_code=404
         ) from None
 
 
-def prepare_bundle_job(organization_id, workspace_id, payload: dict) -> UploadedBundle:
+def prepare_bundle_job(
+    *,
+    organization_id: UUID,
+    workspace_id: UUID | None,
+    bundle_artifact_id: UUID | str,
+) -> UploadedBundle:
     """Resolve this workspace's upload and preserve its authoring archive unchanged."""
-    body = load_uploaded_bundle(
-        organization_id, workspace_id, payload["source"]["bundle_artifact_id"]
-    )
+    body = load_uploaded_bundle(organization_id, workspace_id, bundle_artifact_id)
     bundle = check_uploaded_bundle(body)
     accepted = settings.HARNESS_BUNDLE_GENERATOR_VERSIONS
-    expected = ",".join(accepted)
-    if not expected:
+    if not accepted:
         raise HostedHarnessError(
             "bundle_version_unconfigured",
             "The accepted bundle generator versions are not configured",
@@ -191,26 +241,24 @@ def prepare_bundle_job(organization_id, workspace_id, payload: dict) -> Uploaded
             "bundle_version_mismatch",
             "Rebuild the bundle with an accepted bundle generator version",
             status_code=409,
-            details={"expected": expected, "got": bundle.generator_version},
+            details={"expected": list(accepted), "got": bundle.generator_version},
         )
-    payload["metadata"] = {
-        **(payload.get("metadata") or {}),
-        "provided_bundle": True,
-        "bundle_digest": bundle.digest,
-        "generator_version": bundle.generator_version,
-        "bundle_source_digest": bundle.source_digest,
-    }
     return bundle
 
 
-def store_bundle_authoring(job) -> None:
+def store_bundle_authoring(
+    organization_id: UUID,
+    workspace_id: UUID | None,
+    artifact_id: UUID | str,
+    job_id: UUID,
+) -> str:
     """File the uploaded authoring archive under the job's own path, the only place
     a launch reads it from (archives.own_authoring_key)."""
     body = load_uploaded_bundle(
-        job.organization_id,
-        job.workspace_id,
-        job.payload["source"]["bundle_artifact_id"],
+        organization_id,
+        workspace_id,
+        artifact_id,
     )
-    key = archives.pair_key(job.organization_id, job.id, body)
+    key = archives.pair_key(organization_id, job_id, body)
     archives.put_archive(key, body)
-    job.payload["metadata"]["authoring_object_key"] = key
+    return key

@@ -6,6 +6,16 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, NotRequired, Required, TypedDict
 
+
+class BundleJobMetadata(TypedDict):
+    """Server-owned provenance attached after admitting an uploaded bundle."""
+
+    provided_bundle: Literal[True]
+    bundle_digest: str
+    generator_version: str
+    bundle_source_digest: str
+
+
 WorkerEventType = Literal["delegated", "transferred", "tool_call", "returned"]
 WorkerStatus = Literal["ok", "error"]
 WorkerRelationship = Literal["observed", "unknown"]

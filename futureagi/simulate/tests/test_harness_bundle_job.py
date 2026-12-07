@@ -31,11 +31,13 @@ def submit(organization, workspace, settings, storage):
     settings.ALK_SANDBOX_VERSION = "unrelated-package-version"
     settings.HARNESS_PUBLIC_BASE_URL = "https://harness.example.test"
     uploaded = bundles.store_uploaded_bundle(
-        organization.id, workspace.id, bundle_archive(generator_version="2")
+        organization_id=organization.id,
+        workspace_id=workspace.id,
+        archive=bundle_archive(generator_version="2"),
     )
     source = {
         "kind": "bundle",
-        "bundle_artifact_id": uploaded["bundle_artifact_id"],
+        "bundle_artifact_id": uploaded.bundle_artifact_id,
         "archive_artifact_id": str(uuid4()),
     }
 
@@ -73,14 +75,14 @@ def test_bundle_job_sets_provided_bundle_and_authoring_key(submit, storage):
     # Launch reads an authoring archive only from the job's own storage path.
     assert archives.own_authoring_key(job) == metadata["authoring_object_key"]
     uploaded_body = bundles.load_uploaded_bundle(
-        job.organization_id, job.workspace_id, uploaded["bundle_artifact_id"]
+        job.organization_id, job.workspace_id, uploaded.bundle_artifact_id
     )
     assert storage[metadata["authoring_object_key"]] == uploaded_body
     packed = archives.read_archive(storage[metadata["authoring_object_key"]])
     assert packed == authoring_files(generator_version="2")
     assert (
         json.loads(packed["environment-bundle/manifest.json"])["digest"]
-        == uploaded["digest"]
+        == uploaded.digest
     )
 
 
@@ -90,7 +92,7 @@ def test_bundle_job_records_digest_and_generator_version(submit):
     response = create()
     assert response.status_code == 202, response.data
     job = HostedHarnessJob.no_workspace_objects.get(id=response.data["id"])
-    assert job.bundle_digest == uploaded["digest"]
+    assert job.bundle_digest == uploaded.digest
     assert job.payload["metadata"]["generator_version"] == "2"
     assert job.payload["metadata"]["bundle_source_digest"] == "a" * 64
 
@@ -101,7 +103,7 @@ def test_version_mismatch_requests_rebuild(submit, settings):
     response = submit[0]()
     assert response.status_code == 409
     assert response.data["error"] == "bundle_version_mismatch"
-    assert response.data["expected"] == "unsupported"
+    assert response.data["expected"] == ["unsupported"]
     assert response.data["got"] == "2"
     assert not HostedHarnessJob.no_workspace_objects.exists()
 
@@ -164,3 +166,19 @@ def test_bundle_rejects_unconfigured_generator_versions(submit, settings):
     assert response.status_code == 503
     assert response.data["error"] == "bundle_version_unconfigured"
     assert not HostedHarnessJob.no_workspace_objects.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_bundle_storage_io_precedes_job_transaction(submit):
+    from django.db import connection
+
+    original = bundles.store_bundle_authoring
+
+    def store(*args, **kwargs):
+        assert not connection.in_atomic_block
+        return original(*args, **kwargs)
+
+    with patch.object(bundles, "store_bundle_authoring", side_effect=store) as stored:
+        response = submit[0]()
+    assert response.status_code == 202
+    stored.assert_called_once()

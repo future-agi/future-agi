@@ -244,11 +244,12 @@ def encode_credential_file(alias: str, secret_content: bytes) -> str:
     )
 
 
-def decode_credential_file(secret_value: str):
+def decode_credential_file(secret_value: str) -> tuple[str, bytes] | None:
+    """Decode a stored envelope, rejecting aliases the upload boundary disallows."""
     import base64
     import json
 
-    from simulate.serializers.harness_job import check_credential_values
+    from simulate.credential_validation import check_credential_values
     from simulate.services.hosted_harness import HostedHarnessError
 
     if not secret_value.startswith(_CREDENTIAL_FILE_PREFIX):

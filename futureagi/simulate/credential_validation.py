@@ -1,0 +1,60 @@
+"""Credential names and values shared by transport and stored-file decoding."""
+
+from collections.abc import Mapping
+
+RUNNER_RESERVED_ENVIRONMENT = {
+    "DOCKER_HOST",
+    "FI_API_KEY",
+    "FI_BASE_URL",
+    "FI_SECRET_KEY",
+    "HARNESS_PLATFORM_API_KEY",
+    "HARNESS_PLATFORM_SECRET_KEY",
+    "HARNESS_PLATFORM_URL",
+    "HOME",
+    "PATH",
+    "PYTHONPATH",
+}
+
+
+def check_variable_values(values: Mapping[str, object]) -> list[str]:
+    """What is wrong with a map of variable values, by name; never a value."""
+    if len(values) > 100:
+        return ["at most 100 values may be stored at once"]
+    invalid = [
+        name
+        for name in values
+        if not name
+        or not name.replace("_", "").isalnum()
+        or name[0].isdigit()
+        or name in RUNNER_RESERVED_ENVIRONMENT
+    ]
+    if invalid:
+        return [
+            "invalid or runner-reserved environment names: "
+            f"{', '.join(sorted(invalid))}"
+        ]
+    secret_bytes = sum(
+        len(value.encode("utf-8"))
+        for value in values.values()
+        if isinstance(value, str)
+    )
+    if secret_bytes > 1_048_576:
+        return ["environment values may not exceed 1 MiB"]
+    return []
+
+
+def check_credential_values(values: Mapping[str, object]) -> list[str]:
+    """Credential input problems by name, without exposing any values."""
+    problems = check_variable_values(values)
+    reserved = sorted(name for name in values if str(name).startswith("SIMULATOR_"))
+    if reserved:
+        problems.append(
+            "SIMULATOR_ names are reserved for platform-managed credentials: "
+            f"{', '.join(reserved)}"
+        )
+    not_text = sorted(
+        name for name, value in values.items() if not isinstance(value, str)
+    )
+    if not_text:
+        problems.append(f"values must be strings: {', '.join(not_text)}")
+    return problems

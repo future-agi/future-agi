@@ -161,6 +161,16 @@ class CredentialSet:
         return sorted({*self.env, *self.files})
 
 
+CredentialComparisonStatus = Literal["new", "unchanged", "different"]
+
+
+@dataclass(frozen=True)
+class CredentialComparison:
+    """Names and statuses only; no credential values or fingerprints cross out."""
+
+    statuses: dict[str, CredentialComparisonStatus]
+
+
 @dataclass(frozen=True)
 class PreflightResult:
     status: str
@@ -1936,6 +1946,46 @@ def _outstanding_request(
     return None
 
 
+def compare_credentials(
+    *, environment: HostedHarnessJob, secret_values: Mapping[str, str]
+) -> CredentialComparison:
+    """Compare against the outstanding request, falling back to the default version.
+
+    Only names and comparison statuses leave this boundary.
+    """
+    import hmac
+
+    version = AgentVersion.no_workspace_objects.filter(
+        id=environment.agent_version_id,
+        organization_id=environment.organization_id,
+    ).first()
+    if version is not None:
+        version = _outstanding_request(environment, version) or version
+    runtime = (
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=version.id if version else None,
+            organization_id=environment.organization_id,
+        )
+        .only("credential_fingerprints")
+        .first()
+    )
+    fingerprints = runtime.credential_fingerprints if runtime else {}
+    statuses: dict[str, CredentialComparisonStatus] = {
+        name: (
+            "new"
+            if name not in fingerprints
+            else "unchanged"
+            if hmac.compare_digest(
+                fingerprints[name],
+                hashing.credential_fingerprint(environment.organization_id, value),
+            )
+            else "different"
+        )
+        for name, value in secret_values.items()
+    }
+    return CredentialComparison(statuses=statuses)
+
+
 def change_credentials(
     environment: HostedHarnessJob,
     *,
@@ -1984,7 +2034,6 @@ def change_credentials(
             details={
                 "detail": {
                     "names_added": sorted(set(names) - held),
-                    "names_removed": [],
                 }
             },
         )

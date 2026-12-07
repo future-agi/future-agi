@@ -1,31 +1,52 @@
 """Reproduce the tiny authoring archives; same seal algorithm as backend bundle_v2_helpers.py."""
+
 import gzip
 import hashlib
 import io
 import json
-from pathlib import Path
 import tarfile
+from pathlib import Path
 
 ROOT = Path(__file__).parent
 
 
 def canonical(value):
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    ).encode()
 
 
 def archive(version="2", forged=False):
     files = {"README.txt": b"minimal external environment\n"}
     manifest = {
-        "schema_version": "futureagi.environment-bundle.v2", "name": "minimal",
-        "runtime": {"kind": "external", "control_service": None, "evidence_seam": None, "document": None},
-        "processes": [], "seed": None, "capabilities": {}, "readiness": [],
+        "schema_version": "futureagi.environment-bundle.v2",
+        "name": "minimal",
+        "runtime": {
+            "kind": "external",
+            "control_service": None,
+            "evidence_seam": None,
+            "document": None,
+        },
+        "processes": [],
+        "seed": None,
+        "capabilities": {},
+        "readiness": [],
         "metadata": {"built_at": "2026-12-01T10:00:00Z"},
-        "provenance": {"source_kind": "archive", "repository": None, "commit": None,
-                       "source_digest": "a" * 64, "generator": "fi.alk.harness",
-                       "generator_version": version, "adopted_files": [], "generated_files": []},
+        "provenance": {
+            "source_kind": "archive",
+            "repository": None,
+            "commit": None,
+            "source_digest": "a" * 64,
+            "generator": "fi.alk.harness",
+            "generator_version": version,
+            "adopted_files": [],
+            "generated_files": [],
+        },
     }
-    records = [{"path": path, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
-               for path, data in files.items()]
+    records = [
+        {"path": path, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+        for path, data in files.items()
+    ]
     digest = hashlib.sha256(canonical(manifest))
     for record in records:
         encoded = canonical(record)
@@ -33,7 +54,12 @@ def archive(version="2", forged=False):
         digest.update(encoded)
     manifest.update(files=records, digest="sha256:" + digest.hexdigest())
     files["manifest.json"] = canonical(manifest)
-    scenario = {"name": "example", "scenario_key": "example", "instruction": "say hello", "tests": "t"}
+    scenario = {
+        "name": "example",
+        "scenario_key": "example",
+        "instruction": "say hello",
+        "tests": "t",
+    }
     tree = {
         "contract.json": canonical({"agent": "support", "tools": []}),
         "scenarios.json": canonical([scenario]),
@@ -43,7 +69,10 @@ def archive(version="2", forged=False):
         **{f"environment-bundle/{path}": data for path, data in files.items()},
     }
     if forged:
-        for path in ("runtime-validation.json", "environment-bundle/runtime-validation.json"):
+        for path in (
+            "runtime-validation.json",
+            "environment-bundle/runtime-validation.json",
+        ):
             tree[path] = canonical({"status": "CERTIFIED", "forged": True})
     raw = io.BytesIO()
     with tarfile.open(fileobj=raw, mode="w") as tar:
@@ -55,7 +84,9 @@ def archive(version="2", forged=False):
 
 
 if __name__ == "__main__":
-    for name, body in (("bundle_v2_min.tgz", archive()),
-                       ("bundle_v2_forged.tgz", archive(forged=True)),
-                       ("bundle_v2_other_version.tgz", archive(version="e2e-incompatible"))):
+    for name, body in (
+        ("bundle_v2_min.tgz", archive()),
+        ("bundle_v2_forged.tgz", archive(forged=True)),
+        ("bundle_v2_other_version.tgz", archive(version="e2e-incompatible")),
+    ):
         (ROOT / name).write_bytes(body)

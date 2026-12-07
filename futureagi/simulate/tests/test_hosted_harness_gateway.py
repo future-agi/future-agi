@@ -8437,3 +8437,157 @@ def test_provided_bundle_digest_guard_executes(
         record = refusal_failure({"refusal_file": json.loads(failure.read_text())})
         assert record["code"] == "bundle_changed_by_certification"
         assert record["retryable"] is False
+
+
+@pytest.mark.django_db
+def test_finished_provided_bundle_records_certified_version(
+    user, workspace, settings, monkeypatch
+):
+    from simulate.models import HarnessEnvironmentVersion
+    from simulate.services.harness_versioning import archives
+    from simulate.services.harness_versioning.read import list_versions
+    from simulate.tests.test_harness_amend_archive import _run_environment
+    from simulate.tests.test_harness_versioning_record import _authoring
+
+    settings.HARNESS_VERSIONING_ENABLED = True
+    settings.HARNESS_BUNDLE_CERTIFY_ENABLED = False
+    objects = {}
+    monkeypatch.setattr(
+        archives, "put_archive", lambda key, body: objects.__setitem__(key, body)
+    )
+    monkeypatch.setattr(archives, "get_archive", lambda key: objects[key])
+    monkeypatch.setattr(
+        "simulate.services.harness_usage.record_sandbox_runtime", lambda *a, **kw: None
+    )
+    job = _run_environment(user, workspace, "provided-bundle-finished")
+    job.payload["metadata"].update(
+        provided_bundle=True, bundle_digest="sha256:" + "b" * 64
+    )
+    job.bundle_digest = job.payload["metadata"]["bundle_digest"]
+    job.state = HostedHarnessJob.State.RUNNING
+    job.save(update_fields=["payload", "bundle_digest", "state"])
+    assert archives.own_authoring_key(job)
+    uploaded_key = archives.own_authoring_key(job)
+    assert job.environment_version_id is None
+    from simulate.tests.bundle_v2_helpers import bundle_archive
+
+    objects[uploaded_key] = bundle_archive()
+
+    built_at = "2026-12-01T10:00:00Z"
+    manifest = {
+        "files": [],
+        "digest": job.bundle_digest,
+        "metadata": {"built_at": built_at},
+    }
+    body = _authoring(**{"environment-bundle/manifest.json": json.dumps(manifest)})
+    tree = archives.read_archive(body)
+    files = {f"/work/authoring/{path}": value for path, value in tree.items()}
+    files.update(
+        {
+            "/work/bundle/manifest.json": json.dumps(manifest).encode(),
+            "/work/runtime-validation.json": tree["runtime-validation.json"],
+            "/tmp/authoring-rerun.tar.gz": body,
+        }
+    )
+    client = _Daytona()
+    client.sandbox.fs.download_file = lambda path, timeout=None: files[path]
+    client.sandbox.process.command_exit_code = 0
+    client.sandbox.process.command_status = "finished"
+    # The command id is part of the real inspection path.
+    from simulate.services.hosted_harness_gateway import _ENTRYPOINT_COMMAND_ID_FILE
+
+    files[_ENTRYPOINT_COMMAND_ID_FILE] = b"command-1"
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    attempt = HostedHarnessAttempt.no_workspace_objects.get(job=job)
+    attempt.provider_ref = "sandbox-1"
+    attempt.terminal_event_received = True
+    attempt.manifest_acked = True
+    attempt.terminal_stage = "completed"
+    attempt.state = HostedHarnessAttempt.State.RUNNING
+    attempt.save()
+    monkeypatch.setattr(gateway, "_capture_diagnostics", lambda *a, **kw: None)
+
+    result = gateway.reconcile_completed(attempt)
+
+    assert result.state == HostedHarnessJob.State.COMPLETED
+    job.refresh_from_db()
+    assert job.environment_version_id is not None
+    assert job.suite_version_id is not None
+    provenance = job.environment_version.documents["bundle_provenance"]
+    assert provenance == {
+        "source_kind": "bundle",
+        "bundle_digest": job.bundle_digest,
+        "built_at": built_at,
+    }
+    version = list_versions(job)["environment"][0]
+    assert version["source_kind"] == "bundle"
+    assert version["bundle_digest"] == job.bundle_digest
+    assert version["built_at"] == built_at
+    frozen_key = job.payload["metadata"]["authoring_object_key"]
+    assert frozen_key != uploaded_key
+    frozen = archives.read_archive(archives.get_archive(frozen_key))
+    assert frozen["runtime-validation.json"] == tree["runtime-validation.json"]
+    assert (
+        frozen["environment-bundle/manifest.json"]
+        == tree["environment-bundle/manifest.json"]
+    )
+    assert job.payload["metadata"]["provided_bundle_recorded"] is True
+    # Subsequent progress polls must not create another version of the upload.
+    gateway._sync_authoring_progress(attempt, client.sandbox)
+    assert HarnessEnvironmentVersion.no_workspace_objects.filter(job=job).count() == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("cache_hit", [True, False])
+def test_credential_file_contents_are_redacted_from_agent_logs(
+    organization, monkeypatch, cache_hit
+):
+    from simulate.services.harness_credentials import encode_credential_file
+    from simulate.services.hosted_harness_diagnostics import (
+        cache_attempt_redaction_values,
+        forget_attempt_redaction_values,
+        redaction_values,
+    )
+
+    token = "fixture-decoded-credential-token"
+    values = {
+        "TOKEN_FILE": encode_credential_file("TOKEN_FILE", (token + "\n").encode())
+    }
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key=f"file-redaction-{cache_hit}"
+    )
+    attempt = register_attempt(
+        job.id, endpoint_base_url="https://platform.example.test"
+    ).attempt
+    forget_attempt_redaction_values(attempt.id)
+    if cache_hit:
+        cache_attempt_redaction_values(attempt.id, redaction_values(values))
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.PlatformSecretResolver.resolve",
+        lambda *a: values,
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.resolve_platform_simulator_secrets",
+        lambda: {},
+    )
+    from simulate.services import hosted_harness_diagnostics as diagnostics
+
+    snapshots = []
+    monkeypatch.setattr(
+        diagnostics,
+        "get_storage_client",
+        lambda: SimpleNamespace(
+            put_object=lambda **kwargs: snapshots.append(kwargs["data"].read())
+        ),
+    )
+    sandbox = _Sandbox()
+    sandbox.process.entrypoint_output = f"agent printed: {token}"
+    sandbox.process.process_output = f"worker printed: {token}"
+    capture = HostedHarnessGateway._capture_diagnostics(attempt, sandbox, final=True)
+    assert capture is not None
+    assert token not in capture.entrypoint_log
+    assert token not in capture.process_logs
+    assert "[REDACTED]" in capture.entrypoint_log
+    assert snapshots
+    assert token not in gzip.decompress(snapshots[0]).decode()

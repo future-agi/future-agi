@@ -123,19 +123,26 @@ def _member_path(name: str) -> str:
     return "/".join(parts)
 
 
-def read_archive(body: bytes) -> dict[str, bytes]:
+def read_archive(
+    body: bytes,
+    *,
+    max_inflated_bytes: int = MAX_ARCHIVE_INFLATED_BYTES,
+    forbidden_roots: tuple[str, ...] = (),
+) -> dict[str, bytes]:
     """Every regular file in a tar.gz, after the workspace member rules and size caps."""
     files: dict[str, bytes] = {}
     inflated = 0
     try:
         with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
-            for path, member in _regular_members(archive):
+            for path, member in _regular_members(
+                archive, forbidden_roots=forbidden_roots
+            ):
                 if not path or path in files:
                     raise _invalid(member.name)
                 if len(files) >= MAX_ARCHIVE_FILES:
                     raise _too_large()
                 inflated += member.size
-                if inflated > MAX_ARCHIVE_INFLATED_BYTES:
+                if inflated > max_inflated_bytes:
                     raise _too_large()
                 source = archive.extractfile(member)
                 files[path] = source.read() if source is not None else b""
@@ -169,20 +176,20 @@ def archive_stats(body: bytes) -> dict[str, int | bool]:
 
 def pack_archive(files: Files) -> bytes:
     """A deterministic tar.gz: sorted members, fixed modes, owners and timestamps."""
-    raw = io.BytesIO()
-    with tarfile.open(fileobj=raw, mode="w", format=tarfile.PAX_FORMAT) as archive:
-        for path in sorted(files, key=PurePosixPath):
-            data = files[path]
-            info = tarfile.TarInfo(path)
-            info.size = len(data)
-            info.mode = 0o644
-            info.mtime = 0
-            info.uid = info.gid = 0
-            info.uname = info.gname = ""
-            archive.addfile(info, io.BytesIO(data))
     out = io.BytesIO()
     with gzip.GzipFile(fileobj=out, mode="wb", mtime=0, filename="") as zipped:
-        zipped.write(raw.getvalue())
+        with tarfile.open(
+            fileobj=zipped, mode="w|", format=tarfile.PAX_FORMAT
+        ) as archive:
+            for path in sorted(files, key=PurePosixPath):
+                data = files[path]
+                info = tarfile.TarInfo(path)
+                info.size = len(data)
+                info.mode = 0o644
+                info.mtime = 0
+                info.uid = info.gid = 0
+                info.uname = info.gname = ""
+                archive.addfile(info, io.BytesIO(data))
     return out.getvalue()
 
 
@@ -337,13 +344,21 @@ def archive_size(key: str) -> int | None:
     return int(getattr(stat, "size", 0) or 0)
 
 
-def _regular_members(archive: tarfile.TarFile):
+def _regular_members(
+    archive: tarfile.TarFile, *, forbidden_roots: tuple[str, ...] = ()
+):
     for count, member in enumerate(archive, start=1):
         if count > MAX_ARCHIVE_ENTRIES:
             raise _too_large()
         if member.issym() or member.islnk() or member.isdev():
             raise _invalid(member.name)
         path = _member_path(member.name)
+        if path.split("/", 1)[0] in forbidden_roots:
+            raise HostedHarnessError(
+                "archive_unexpected_path",
+                "the archive holds a runtime directory",
+                status_code=422,
+            )
         if member.isfile():
             yield path, member
 

@@ -157,7 +157,16 @@ class SandboxDiagnostics:
 def redaction_values(
     values: Mapping[str, Any], *, extra: Iterable[str] = ()
 ) -> tuple[str, ...]:
+    from simulate.services.harness_credentials import decode_credential_file
+
     selected = [str(value) for value in values.values() if value]
+    for value in tuple(selected):
+        credential_file = decode_credential_file(value)
+        if credential_file is not None:
+            # Both launch-time and cache-miss diagnostics call this helper before
+            # mount_credential_files replaces the envelope with a private path.
+            text = credential_file[1].decode("utf-8", errors="replace")
+            selected.extend((text, text.strip()))
     selected.extend(str(value) for value in extra if value)
     return tuple(selected)
 

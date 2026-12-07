@@ -2686,9 +2686,15 @@ class HostedHarnessProvider:
             if replayed is None and source.get("kind") == "bundle":
                 from simulate.services.harness_bundle_upload import prepare_bundle_job
 
-                prepare_bundle_job(
-                    organization.id, getattr(workspace, "id", None), payload
+                bundle = prepare_bundle_job(
+                    organization_id=organization.id,
+                    workspace_id=getattr(workspace, "id", None),
+                    bundle_artifact_id=source["bundle_artifact_id"],
                 )
+                payload["metadata"] = {
+                    **(payload.get("metadata") or {}),
+                    **bundle.job_metadata(),
+                }
             if replayed is None and connected_build:
                 from simulate.services.harness_agent_versions import (
                     refuse_rejected_values,
@@ -2777,6 +2783,20 @@ class HostedHarnessProvider:
                 source_fingerprint = uploaded_fingerprint(
                     organization.id, payload.get("source") or {}
                 )
+            prepared_job_id = None
+            bundle_authoring_key = None
+            if replayed is None and source.get("kind") == "bundle":
+                from simulate.services.harness_bundle_upload import (
+                    store_bundle_authoring,
+                )
+
+                prepared_job_id = uuid.uuid4()
+                bundle_authoring_key = store_bundle_authoring(
+                    organization.id,
+                    getattr(workspace, "id", None),
+                    source["bundle_artifact_id"],
+                    prepared_job_id,
+                )
             with transaction.atomic():
                 # A same-key create waits here and then replays the first's job, so
                 # credentials are checked once; a replay never reads them again.
@@ -2832,6 +2852,7 @@ class HostedHarnessProvider:
                     workspace=workspace,
                     on_create=on_create,
                     request_digest=client_digest,
+                    job_id=prepared_job_id,
                     state=(
                         HostedHarnessJob.State.RECEIVED
                         if review_pending
@@ -2839,11 +2860,9 @@ class HostedHarnessProvider:
                     ),
                 )
                 if created and source.get("kind") == "bundle":
-                    from simulate.services.harness_bundle_upload import (
-                        store_bundle_authoring,
+                    job.payload["metadata"]["authoring_object_key"] = (
+                        bundle_authoring_key
                     )
-
-                    store_bundle_authoring(job)
                     job.bundle_digest = payload["metadata"]["bundle_digest"]
                     job.save(update_fields=["payload", "bundle_digest", "updated_at"])
                 if selection and created:

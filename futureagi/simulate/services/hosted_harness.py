@@ -311,6 +311,7 @@ def create_hosted_job(
     on_create: Callable[[HostedHarnessJob], None] | None = None,
     request_digest: str | None = None,
     state: str = HostedHarnessJob.State.QUEUED,
+    job_id: uuid.UUID | None = None,
 ) -> tuple[HostedHarnessJob, bool]:
     """Create the job, or return the one this idempotency key already made.
 
@@ -355,6 +356,7 @@ def create_hosted_job(
         now = timezone.now()
         duration = normalized["runtime"]["max_duration_seconds"]
         job = HostedHarnessJob.no_workspace_objects.create(
+            **({"id": job_id} if job_id is not None else {}),
             organization=organization,
             workspace=workspace,
             run_id=run_id,
@@ -400,6 +402,7 @@ RUN_DROPPED_METADATA = (
     "source_review_receipt",
     "assigned_source_cases",
     "scenario_extend",
+    "provided_bundle_recorded",
     "usage_limit",
     "harness_spend",
     "authoring_usage_reports",
@@ -844,6 +847,9 @@ def create_selected_harness_run(
                 planned.plan.view, planned.plan.held, released
             )
         if pins is not None:
+            # Only the initial upload certifies the supplied archive. Runs assemble
+            # their recorded pair, including explicit environment and suite picks.
+            child_metadata.pop("provided_bundle", None)
             child_metadata["version_pins"] = pins.as_metadata()
             if pins.assembly is not None:
                 child_metadata["assembly"] = pins.assembly.as_metadata()

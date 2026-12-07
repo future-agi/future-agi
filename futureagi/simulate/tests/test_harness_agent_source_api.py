@@ -98,6 +98,42 @@ def _refused(response, code, status=422):
 
 
 class TestUpload:
+    @pytest.mark.parametrize("same", [True, False])
+    def test_stored_fingerprints_avoid_archive_downloads(
+        self, user, workspace, storage, scheduled, same
+    ):
+        environment = _environment(
+            user, workspace, "src-fingerprints", storage, edit=_archive
+        )
+        parent = _a1(environment)
+        runtime = _side(parent)
+        runtime.source_fingerprint = "a" * 64
+        runtime.save(update_fields=["source_fingerprint"])
+        artifact = _uploaded(storage, user)
+        with (
+            patch(
+                "simulate.services.harness_agent_changes.uploaded_fingerprint",
+                return_value=("a" if same else "b") * 64,
+            ),
+            patch(
+                "simulate.services.harness_versioning.archives.get_archive",
+                side_effect=AssertionError("archive download"),
+            ),
+            patch(
+                "simulate.services.harness_agent_changes._made", return_value=parent
+            ) as made,
+        ):
+            assert (
+                change_agent_source(
+                    environment, archive_artifact_id=artifact, make_default=False
+                )
+                == parent
+            )
+        if same:
+            made.assert_not_called()
+        else:
+            assert made.call_args.kwargs["source_fingerprint"] == "b" * 64
+
     def test_a_new_upload(self, auth_client, user, workspace, storage, scheduled):
         environment = _environment(user, workspace, "src-up", storage, edit=_archive)
         new = uuid.uuid4()

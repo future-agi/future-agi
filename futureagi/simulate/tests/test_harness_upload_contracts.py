@@ -64,6 +64,40 @@ def test_compare_response_accepts_only_statuses():
     ).is_valid()
 
 
+@pytest.mark.parametrize(
+    ("alias", "valid"),
+    [
+        ("TOKEN_FILE", True),
+        ("GOOGLE_APPLICATION_CREDENTIALS_JSON", True),
+        ("SIMULATOR_TOKEN", False),
+        ("PATH", False),
+        ("1TOKEN", False),
+        ("TOKEN-FILE", False),
+        ("", False),
+    ],
+)
+def test_stored_file_and_request_share_credential_name_rules(alias, valid):
+    from simulate.serializers.harness_environment import HarnessSecretCompareSerializer
+    from simulate.services.harness_credentials import (
+        decode_credential_file,
+        encode_credential_file,
+    )
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    serializer = HarnessSecretCompareSerializer(data={"values": {alias: ""}})
+    assert serializer.is_valid() is valid
+    envelope = encode_credential_file(alias, b"\x00\xff")
+    if valid:
+        assert decode_credential_file(envelope) == (alias, b"\x00\xff")
+    else:
+        with pytest.raises(HostedHarnessError) as error:
+            decode_credential_file(envelope)
+        assert (error.value.code, error.value.status_code) == (
+            "credential_file_invalid",
+            422,
+        )
+
+
 def test_generated_upload_and_compare_contracts():
     import json
     from pathlib import Path
