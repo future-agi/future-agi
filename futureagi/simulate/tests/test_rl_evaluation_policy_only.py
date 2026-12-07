@@ -1534,3 +1534,28 @@ def test_interrupted_usage_skips_moves_without_customer_turn_and_release_removed
 
     rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
     assert emitted == []
+
+
+def test_read_bounded_fails_closed_without_accessing_response_content():
+    import time
+
+    content_accessed = False
+
+    class _UnreadableResponse:
+        raw = object()
+
+        @property
+        def content(self) -> bytes:
+            nonlocal content_accessed
+            content_accessed = True
+            raise AssertionError("response.content must not be accessed")
+
+    with pytest.raises(rl_test_trials._CheckpointFault) as exc:
+        rl_test_trials._read_bounded(
+            _UnreadableResponse(),
+            deadline=time.monotonic() + 5.0,
+            max_bytes=1024,
+        )
+
+    assert exc.value.code == "checkpoint_unreadable"
+    assert content_accessed is False
