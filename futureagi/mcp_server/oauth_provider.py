@@ -243,10 +243,15 @@ def _mark_access_token_revoked(token: str, expires_at: int | None) -> None:
     _mark_access_hash_revoked(_access_token_hash(token), expires_at)
 
 
-def _record_access_token_live(token: str, expires_at: int, connection_id) -> None:
+def _record_access_token_live(
+    token: str, expires_at: int | None, connection_id
+) -> None:
     # Kept for the rest of the token's life, rounded up as the marker is. The
     # value is the connection the grant is bound to.
-    ttl = max(int(expires_at - time.time()) + 2, 1)
+    if expires_at:
+        ttl = max(int(expires_at - time.time()) + 2, 1)
+    else:
+        ttl = ACCESS_TTL
     key = f"{ACCESS_LIVE_PREFIX}{_access_token_hash(token)}"
     cache.set(key, str(connection_id or ""), ttl)
 
