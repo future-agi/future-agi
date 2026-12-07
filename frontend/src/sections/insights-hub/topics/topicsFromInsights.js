@@ -70,6 +70,10 @@ function outcomesOf(stats) {
 const resolution = (outcomes, sessions) =>
   outcomes && sessions ? outcomes.resolved / sessions : null;
 
+/** A report category's resolution rate (0–1), or null without outcomes. */
+export const categoryResolution = (category) =>
+  resolution(outcomesOf(category?.stats), category?.stats?.count ?? 0);
+
 // N is the sessions sampled; a lens may leave some out of its topics, so the
 // topics' sessions can add up to less than N.
 export const sampleOf = (config, run) => ({

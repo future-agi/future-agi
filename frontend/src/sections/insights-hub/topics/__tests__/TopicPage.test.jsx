@@ -3,7 +3,7 @@ import PropTypes from "prop-types";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import configsFixture from "src/sections/projects/Insights/__tests__/fixtures/configs.json";
@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
   rows: [],
   denied: new Set(),
   explorer: null,
+  closeLoop: null,
   project: undefined,
 }));
 vi.mock("../topicsApi", () => ({
@@ -49,6 +50,18 @@ vi.mock("src/sections/projects/Insights/CategoryExplorer", () => {
 vi.mock("src/sections/projects/Insights/ExamplePanel", () => ({
   default: () => null,
 }));
+// The fix plan card has its own suite (topic/__tests__/CloseLoop.test.jsx).
+vi.mock("../topic/CloseLoop", () => {
+  const Card = (props) => {
+    state.closeLoop = props;
+    return (
+      <section id="close-the-loop" tabIndex={-1}>
+        fix plan card
+      </section>
+    );
+  };
+  return { default: Card, CLOSE_LOOP_ID: "close-the-loop" };
+});
 vi.mock("src/components/loading-screen", () => ({
   LoadingScreen: () => <div>loading</div>,
 }));
@@ -60,6 +73,8 @@ vi.mock("src/utils/Mixpanel", async (importOriginal) => ({
 import { collectRunUnits } from "src/sections/projects/Insights/insightsApi";
 import { readHandoff } from "src/sections/projects/observeHandoff";
 import { Events, trackEvent } from "src/utils/Mixpanel";
+import { setTopicsTabOverride } from "../../topicsTabFlag";
+import { setTopicsCloseLoopOverride } from "../closeLoopFlag";
 import TopicPage from "../TopicPage";
 import { sampleOf, sampleText } from "../topicsFromInsights";
 
@@ -119,10 +134,17 @@ beforeEach(() => {
   state.rows = ["u1", "u2", "u3"].map((id) => ({ unit_id: id, time: "t" }));
   state.denied = new Set();
   state.explorer = null;
+  state.closeLoop = null;
   state.project = { id: "p1", name: "Support bot" };
   vi.mocked(trackEvent).mockClear();
   vi.mocked(collectRunUnits).mockClear();
   vi.mocked(collectRunUnits).mockImplementation(async () => state.rows);
+});
+
+afterEach(() => {
+  setTopicsCloseLoopOverride(null);
+  setTopicsTabOverride(null);
+  delete Element.prototype.scrollIntoView;
 });
 
 describe("TopicPage", () => {
@@ -352,5 +374,79 @@ describe("TopicPage", () => {
       LENS_PATH,
     );
     check();
+  });
+
+  describe("fix plan", () => {
+    const turnOn = () => {
+      setTopicsTabOverride(true);
+      setTopicsCloseLoopOverride(true);
+    };
+
+    it("shows no fix plan card or button with the flag off", () => {
+      setTopicsTabOverride(true);
+      renderAt();
+      expect(screen.queryByRole("button", { name: "Fix plan" })).toBeNull();
+      expect(screen.queryByText("fix plan card")).toBeNull();
+      expect(state.closeLoop).toBeNull();
+    });
+
+    it("needs the Topics flag as well as its own", () => {
+      setTopicsCloseLoopOverride(true);
+      setTopicsTabOverride(false);
+      renderAt();
+      expect(screen.queryByRole("button", { name: "Fix plan" })).toBeNull();
+      expect(state.closeLoop).toBeNull();
+    });
+
+    it("puts the card under the header, on the topic's report", () => {
+      turnOn();
+      renderAt();
+      expect(screen.getByText("fix plan card")).toBeInTheDocument();
+      expect(state.closeLoop).toMatchObject({
+        projectId: "p1",
+        lensId: "short",
+        topic: expect.objectContaining({ id: TOPIC, name: NAME }),
+        config,
+        run,
+        sample: sampleOf(config, run),
+        askDenied: false,
+      });
+      // Between the header and the topic's categories.
+      const card = screen.getByText("fix plan card");
+      const explorer = screen.getByText(`explorer ${TOPIC}`);
+      expect(
+        card.compareDocumentPosition(explorer) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    });
+
+    it("passes on a denied Instant eval, so the card hides its steps", () => {
+      turnOn();
+      state.denied = new Set(["instant_eval"]);
+      renderAt();
+      expect(state.closeLoop.askDenied).toBe(true);
+    });
+
+    it("scrolls to the card from the header's Fix plan button", () => {
+      turnOn();
+      const scroll = vi.fn();
+      Element.prototype.scrollIntoView = scroll;
+      renderAt();
+      fireEvent.click(screen.getByRole("button", { name: "Fix plan" }));
+      expect(scroll).toHaveBeenCalledTimes(1);
+      expect(scroll.mock.contexts[0]).toBe(
+        document.getElementById("close-the-loop"),
+      );
+      expect(document.activeElement).toBe(
+        document.getElementById("close-the-loop"),
+      );
+    });
+
+    it("keeps the card off a topic that isn't found", () => {
+      turnOn();
+      renderAt("gone");
+      expect(screen.queryByRole("button", { name: "Fix plan" })).toBeNull();
+      expect(state.closeLoop).toBeNull();
+    });
   });
 });

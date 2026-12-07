@@ -22,6 +22,11 @@ const PICK_TITLE = 'Pick a project';
 const INSIGHTS_TITLE = 'Upgrade to use Insights';
 // Topics reads Insights reports (sections/insights-hub/topics/topicsApi.js).
 const INSIGHTS_API = '/tracer/insights/';
+// A topic page's fix plan (topics/topic/CloseLoop.jsx) reads the eval task list
+// and the Instant eval estimate; its Fix plan button is in the topic header.
+const EVAL_TASK_API = '/tracer/eval-task/';
+const INSTANT_EVAL_API = '/tracer/instant-eval/';
+const FIX_PLAN = 'Fix plan';
 const UI_READY = 60_000;
 const ui = expect.configure({ timeout: UI_READY });
 
@@ -82,9 +87,11 @@ test('INSIGHTSHUB-E2E-003: the hub shows a Topics tab first, behind the Insights
   });
 });
 
-// The topic page and its hand-offs (Check every session, New report) need an
-// Insights licence, so on this stack the flow covers the route, gate and tab row of a
-// topic page link; Vitest covers the page and both hand-offs.
+// The topic page, its hand-offs (Check every session, New report) and its fix plan
+// need an Insights licence, so on this stack the flow covers the route, gate and tab
+// row of a topic page link; Vitest covers the page, both hand-offs and the fix plan.
+// The fix plan's flag (topicsCloseLoop) is off in the E2E build, and the gate holds
+// the page back anyway: the flow checks that nothing of it shows or reads.
 test('INSIGHTSHUB-E2E-004: a topic page link opens under the Topics tab, behind the Insights gate', {
   tag: ['@flow'],
   annotation: flowAnnotation({
@@ -95,14 +102,18 @@ test('INSIGHTSHUB-E2E-004: a topic page link opens under the Topics tab, behind 
     backendChecks: ['the project row exists in PG tracer_project under the actor org'],
     browserChecks: [
       'the topic page stays on its URL, keeping the query string, with the Insights upgrade page and the tab row Topics, Ask, Reports',
+      'the topic page shows no Fix plan button, since the fix plan flag is off and the gate denies Insights',
       'the Topics tab goes back to the project\'s topics on the same lens',
       'the browser never requests an Insights endpoint, since the gate denies Insights',
+      'the browser never reads the eval task list or an Instant eval estimate for a fix plan, since the gate denies Insights',
     ],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
   test.setTimeout(180_000); // Two UI_READY browser stages share 120 s; API/PG and headroom 60 s.
   page.setDefaultTimeout(UI_READY);
   const insightsRequests = recordRequests(page, INSIGHTS_API);
+  const evalTaskRequests = recordRequests(page, EVAL_TASK_API);
+  const instantEvalRequests = recordRequests(page, INSTANT_EVAL_API);
 
   const project = await test.step('seed: an Observe project in the actor org',
     async () => (await seedProject(actor, probe, testInfo, 'topic')).id);
@@ -112,6 +123,7 @@ test('INSIGHTSHUB-E2E-004: a topic page link opens under the Topics tab, behind 
     await ui(page.getByRole('heading', { name: INSIGHTS_TITLE, exact: true })).toBeVisible();
     await expect(page).toHaveURL(new RegExp(`${HUB}/${project}/topics/short/t1\\?example=u1$`));
     await expectTabs(page, ['Topics', 'Ask', 'Reports']);
+    await expect(page.getByRole('button', { name: FIX_PLAN, exact: true })).toHaveCount(0);
   });
 
   await test.step('UI: the Topics tab goes back to the topics of that lens', async () => {
@@ -123,5 +135,10 @@ test('INSIGHTSHUB-E2E-004: a topic page link opens under the Topics tab, behind 
 
   await test.step('browser check: nothing read Insights reports', async () => {
     expect(insightsRequests).toEqual([]);
+  });
+
+  await test.step('browser check: no fix plan read eval tasks or an estimate', async () => {
+    expect(evalTaskRequests).toEqual([]);
+    expect(instantEvalRequests).toEqual([]);
   });
 });
