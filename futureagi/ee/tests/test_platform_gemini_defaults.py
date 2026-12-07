@@ -20,6 +20,7 @@ DEFAULT = "vertex_ai/gemini-3.7-flash"
 FLASH_3_8 = "vertex_ai/gemini-3.8-flash"
 LITE = "vertex_ai/gemini-3.1-flash-lite"
 NEXT_LITE = "vertex_ai/gemini-3.5-flash-lite"
+HYDROGEN = "vertex_ai/gemini-4-hydrogen"
 
 
 @pytest.mark.parametrize(
@@ -33,6 +34,8 @@ NEXT_LITE = "vertex_ai/gemini-3.5-flash-lite"
         json.dumps({"standard": LITE}),
         json.dumps({"lite": FLASH_3_8}),
         '{"standard":"gemini-3.8-flash"}',
+        # Not fully configured for the general lookups, so not selectable.
+        json.dumps({"standard": FLASH_3_8}),
     ],
 )
 def test_invalid_deployment_setting_is_rejected(raw):
@@ -52,7 +55,7 @@ def test_packaged_defaults_are_the_existing_models():
 
 def test_tiers_are_independent_and_historical_lookups_are_unchanged():
     existing = ModelConfigs.VERTEX_GEMINI_3_5_FLASH_LITE
-    standard_only = PlatformGeminiDefaults.parse(json.dumps({"standard": FLASH_3_8}))
+    standard_only = PlatformGeminiDefaults.parse(json.dumps({"standard": HYDROGEN}))
     assert standard_only.lite.model_name == LITE
     assert standard_only.lite_for(existing) is existing
     lite_only = PlatformGeminiDefaults.parse(json.dumps({"lite": NEXT_LITE}))
@@ -60,19 +63,25 @@ def test_tiers_are_independent_and_historical_lookups_are_unchanged():
     assert lite_only.lite_for(ModelConfigs.VERTEX_GEMINI_3_1_FLASH_LITE) is existing
     pinned = PlatformGeminiDefaults.parse(json.dumps({"lite": LITE}))
     assert pinned.lite_for(existing).model_name == LITE
-    for model in (DEFAULT, FLASH_3_8, LITE, NEXT_LITE):
+    for model in (DEFAULT, LITE, NEXT_LITE):
         config = ModelConfigs.get_config(model.split("/")[1])
         assert config is not None and config.model_name == model
         assert config.vertex_location == "global"
         assert config.supports_audio and config.supports_pdf
+    # The general lookups, like dev's, do not know 3.8 Flash.
+    for model in (FLASH_3_8, "gemini-3.8-flash"):
+        assert ModelConfigs.get_config(model) is None
 
 
 @pytest.mark.parametrize(
     "override,standard,lite,legacy_lite",
     [
         (None, DEFAULT, LITE, NEXT_LITE),
-        ({"standard": FLASH_3_8, "lite": NEXT_LITE}, FLASH_3_8, NEXT_LITE, NEXT_LITE),
+        # The rollback value, set explicitly, with both tiers overridden.
+        ({"standard": DEFAULT, "lite": NEXT_LITE}, DEFAULT, NEXT_LITE, NEXT_LITE),
         ({"lite": LITE}, DEFAULT, LITE, LITE),
+        # The documented opt-in boots every routed site.
+        ({"standard": HYDROGEN}, HYDROGEN, LITE, NEXT_LITE),
     ],
 )
 def test_worker_starts_with_selected_defaults(override, standard, lite, legacy_lite):
@@ -98,6 +107,11 @@ def test_worker_starts_with_selected_defaults(override, standard, lite, legacy_l
     )
 
 
+def _classification_cap(standard):
+    # Short classification calls get room for LOW thinking on Gemini 4 only.
+    return 2048 if standard == HYDROGEN else 400
+
+
 def _check_agent_defaults(standard, lite):
     from django.conf import settings
 
@@ -113,13 +127,10 @@ def _check_agent_defaults(standard, lite):
     policy = settings.FI_PLATFORM_GEMINI_DEFAULTS
     assert policy.standard.model_name == standard
     assert policy.lite.model_name == lite
-    # Every allowed standard model stays addressable, whichever one is selected.
-    flash_3_8 = ModelConfigs.get_config(FLASH_3_8)
-    assert flash_3_8 is not None and flash_3_8.provider == "vertex_ai"
-    assert flash_3_8.vertex_location == "global" and flash_3_8.max_tokens == 50_000
-    assert ModelConfigs.get_max_tokens(FLASH_3_8) == 65_536
-    assert flash_3_8.supports_audio and flash_3_8.supports_pdf
-    assert ModelConfigs.get_config("gemini/gemini-3.8-flash") is None
+    # The general lookups answer as on dev, where 3.8 Flash is unknown, and
+    # resolve the selected default to the same config.
+    for model in (FLASH_3_8, "gemini-3.8-flash", "gemini/gemini-3.8-flash"):
+        assert ModelConfigs.get_config(model) is None
     assert ModelConfigs.get_config(standard) is policy.standard
     assert policy.lite.max_tokens == 8100
     for module, cls in (
@@ -142,7 +153,16 @@ def _check_agent_defaults(standard, lite):
     with patch.object(llm_factory, "LLM") as llm:
         llm_factory.create_llm()
         llm.assert_called_once_with(
-            model_name=standard, provider="vertex_ai", temperature=0.3, max_tokens=400
+            model_name=standard,
+            provider="vertex_ai",
+            temperature=0.3,
+            max_tokens=_classification_cap(standard),
+            thinking_level="LOW",
+        )
+        llm.reset_mock()
+        llm_factory.create_llm(max_tokens=4000)
+        llm.assert_called_once_with(
+            model_name=standard, provider="vertex_ai", temperature=0.3, max_tokens=4000
         )
     assert MediaRegistry().expand({"model": WIRE_MODEL})["model"] == standard
     os.environ.pop("FALCON_AI_MODEL", None)
@@ -391,7 +411,8 @@ def _check_inference_routes(standard):
         agent = graph.EnhancedScenariosAgent(agent_definition=Mock())
         agent._create_thread_local_llm()
         assert llm.call_args.kwargs["model_name"] == standard
-        assert llm.call_args.kwargs["max_tokens"] == 400
+        assert llm.call_args.kwargs["max_tokens"] == _classification_cap(standard)
+        assert llm.call_args.kwargs["thinking_level"] == "LOW"
     with patch.object(error_localizer, "LLM") as llm:
         localizer = error_localizer.ErrorLocalizer(
             None, None, None, None, None, None, None

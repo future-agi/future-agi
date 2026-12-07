@@ -220,6 +220,27 @@ class TestGenerateSimulatorResponseRoleFlip:
         )
         assert sent[-1]["role"] == "user"
 
+    @pytest.mark.parametrize(
+        "messages",
+        [
+            # The agent's last reply was tool calls only, so it was not forwarded.
+            [{"role": "user", "content": "I need help with my order."}],
+            [
+                {"role": "user", "content": "Hi."},
+                {"role": "assistant", "content": "Hello, how can I help?"},
+                {"role": "user", "content": "Where is my refund?"},
+            ],
+        ],
+    )
+    def test_context_never_ends_on_the_persona_own_line(self, messages):
+        sent, _ = self._run(messages)
+        assert sent[-2]["role"] == "assistant"
+        assert sent[-2]["content"] == messages[-1]["content"]
+        assert sent[-1] == {
+            "role": "user",
+            "content": "(The agent replied without text. Continue as the customer.)",
+        }
+
     def test_unknown_roles_pass_through(self):
         sent, _ = self._run(
             [

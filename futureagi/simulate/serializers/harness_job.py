@@ -239,7 +239,11 @@ HOSTED_AGENT = "hosted_agent"
 # (`simulate.services.harness_code_agents`).
 MCP_CLIENT = "mcp_client"
 HOSTED_AGENT_CONFIG = ("name", "instructions", "model")
-HOSTED_AGENT_MODELS = ("vertex_ai/gemini-3.7-flash", "vertex_ai/gemini-3.8-flash")
+HOSTED_AGENT_MODELS = (
+    "vertex_ai/gemini-3.7-flash",
+    "vertex_ai/gemini-3.8-flash",
+    "vertex_ai/gemini-4-hydrogen",
+)
 
 
 def names_agent_version(agent, metadata) -> bool:

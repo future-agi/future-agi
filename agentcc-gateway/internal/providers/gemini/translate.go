@@ -491,7 +491,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 	// `thinking_budget` (int tokens) or `reasoning_effort` (low|medium|high).
 	// includeThoughts is REQUIRED for summaries to be returned. Callers that
 	// pass neither are unaffected — no thinkingConfig, no added latency/cost.
-	if tc := buildThinkingConfig(req.Extra); tc != nil {
+	if tc := buildThinkingConfig(req.Extra, model); tc != nil {
 		gc.ThinkingConfig = tc
 	}
 
@@ -554,7 +554,12 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 // extras. Returns nil when the caller did not request thinking, leaving other
 // Gemini traffic untouched. `thinking_budget` (int) maps to thinkingBudget;
 // `reasoning_effort` (low|medium|high|minimal) maps to thinkingLevel.
-func buildThinkingConfig(extra map[string]json.RawMessage) *geminiThinkingConfig {
+//
+// Gemini 4 takes a level only and rejects thinkingBudget and "minimal", so for
+// gemini-4-* models a budget becomes a level and minimal becomes low. Even
+// there, a request with neither extra gets no thinkingConfig: the gateway
+// never adds a level the caller did not ask for.
+func buildThinkingConfig(extra map[string]json.RawMessage, model string) *geminiThinkingConfig {
 	if extra == nil {
 		return nil
 	}
@@ -577,7 +582,34 @@ func buildThinkingConfig(extra map[string]json.RawMessage) *geminiThinkingConfig
 	if !set {
 		return nil
 	}
+	if isGemini4(model) {
+		levelOnlyThinking(tc)
+	}
 	return tc
+}
+
+// gemini4LowBudgetMax is the largest thinking budget sent to Gemini 4 as the
+// low level; larger budgets become medium.
+const gemini4LowBudgetMax = 1024
+
+func isGemini4(model string) bool {
+	return strings.HasPrefix(strings.ToLower(model), "gemini-4-")
+}
+
+// levelOnlyThinking rewrites tc into the level-only form Gemini 4 accepts.
+func levelOnlyThinking(tc *geminiThinkingConfig) {
+	if tc.ThinkingBudget != nil {
+		if *tc.ThinkingBudget <= gemini4LowBudgetMax {
+			tc.ThinkingLevel = "low"
+		} else {
+			tc.ThinkingLevel = "medium"
+		}
+		tc.ThinkingBudget = nil
+	}
+	switch tc.ThinkingLevel {
+	case "minimal", "none":
+		tc.ThinkingLevel = "low"
+	}
 }
 
 // isFunctionResponseContent reports whether c is a Gemini user turn whose

@@ -23,6 +23,10 @@ class ModelConfig:
     # When set, explicit budgets may exceed max_tokens (the platform default)
     # up to this provider limit. Other models retain their historical cap.
     max_output_tokens: int | None = None
+    # Default Gemini thinking level for models that take a level instead of a
+    # token budget (Gemini 4). The request policy in core/llm/gemini4_policy.py
+    # applies it; other models ignore it.
+    thinking_level: str | None = None
 
     @property
     def bare_model_name(self) -> str:
@@ -295,10 +299,12 @@ class ModelConfigs:
                 if cfg.model_name.split("/")[-1] == clean_name:
                     return cfg
 
-        # Explicit platform model IDs resolve even when the deployment chooses
-        # another default. A different provider's qualified ID is not a Vertex alias.
+        # Gemini 4 ids are new, so they resolve here, bare or vertex_ai/-qualified.
+        # Every id that existed before resolves exactly as it did: 3.8 Flash, for
+        # one, stays unknown to these lookups. A different provider's qualified
+        # ID is not a Vertex alias.
         key = model_name if "/" in model_name else f"vertex_ai/{model_name}"
-        return _PLATFORM_MODELS.get(key)
+        return _GEMINI_4_MODELS.get(key)
 
     @classmethod
     def get_max_tokens(cls, model_name: str) -> Optional[int]:
@@ -367,14 +373,35 @@ _VERTEX_GEMINI_3_8_FLASH: Final[ModelConfig] = ModelConfig(
     supports_pdf=True,
     vertex_location="global",
 )
+# Gemini 4 is served only from the global, us and eu endpoints. It takes a
+# thinking level, never a budget; max_output_tokens covers thinking and answer.
+_VERTEX_GEMINI_4_HYDROGEN: Final[ModelConfig] = ModelConfig(
+    provider=LiteLlmProvider.VERTEX_AI.value,
+    model_name="vertex_ai/gemini-4-hydrogen",
+    temperature=0.2,
+    max_tokens=50000,
+    max_output_tokens=65536,
+    supports_audio=True,
+    supports_pdf=True,
+    vertex_location="global",
+    thinking_level="MEDIUM",
+)
 _PLATFORM_MODELS = {
     config.model_name: config
     for config in (
         ModelConfigs.VERTEX_GEMINI_3_7_FLASH,
         _VERTEX_GEMINI_3_8_FLASH,
+        _VERTEX_GEMINI_4_HYDROGEN,
         ModelConfigs.VERTEX_GEMINI_3_1_FLASH_LITE,
         ModelConfigs.VERTEX_GEMINI_3_5_FLASH_LITE,
     )
+}
+# The only platform models the general ModelConfigs lookups may see. The rest
+# of _PLATFORM_MODELS (3.8 Flash) is visible only to PlatformGeminiDefaults.
+_GEMINI_4_MODELS = {
+    name: config
+    for name, config in _PLATFORM_MODELS.items()
+    if name.startswith("vertex_ai/gemini-4-")
 }
 # The frontend has its own Docker build context. Its packaged copy of this
 # manifest is checked for parity in the deployment tests.

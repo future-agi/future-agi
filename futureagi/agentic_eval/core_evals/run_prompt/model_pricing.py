@@ -4,6 +4,23 @@ from typing import Optional
 from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
 # (available_models always available)
 
+try:
+    from ee.prompts.additional_models import EE_PRICING_ONLY_MODELS
+except ImportError:
+    EE_PRICING_ONLY_MODELS = []
+
+
+def _pricing_only_index(models) -> dict[str, dict]:
+    # Exact names only, with or without the provider prefix: these models are
+    # not in AVAILABLE_MODELS, so pickers never offer them and the fuzzy
+    # matcher never sees them.
+    index: dict[str, dict] = {}
+    for model in models:
+        name = _normalize_model_name(model["model_name"])
+        index[name] = model
+        index.setdefault(name.split("/", 1)[-1], model)
+    return index
+
 
 _MATCH_BOUNDARY_CHARS = {"-", "/", ".", "@", ":"}
 _ROUTER_PROVIDERS = {"openrouter"}
@@ -20,6 +37,9 @@ _PROVIDER_PRIORITY = (
 
 def _normalize_model_name(name: str) -> str:
     return name.strip().lower()
+
+
+_PRICING_ONLY_MODELS = _pricing_only_index(EE_PRICING_ONLY_MODELS)
 
 
 def _extract_provider_hint(model_name_normalized: str) -> Optional[str]:
@@ -351,6 +371,10 @@ def get_model_pricing(model_name: str) -> Optional[dict]:
     model_info = get_model_info(model_name)
     if model_info and "pricing" in model_info:
         return model_info["pricing"].copy()  # Return a copy to prevent mutations
+    # Only names the catalog does not price, so every catalog lookup is unchanged.
+    pricing_only = _PRICING_ONLY_MODELS.get(_normalize_model_name(model_name))
+    if pricing_only is not None:
+        return dict(pricing_only["pricing"])
     return None
 
 

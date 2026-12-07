@@ -14,7 +14,9 @@ vi.mock("src/api/harness/releases", () => ({
 }));
 
 const packaged = "vertex_ai/gemini-3.7-flash";
-const override = "vertex_ai/gemini-3.8-flash";
+// Not a platform default, but still a hosted-agent model a user can pick.
+const picked = "vertex_ai/gemini-3.8-flash";
+const hydrogen = "vertex_ai/gemini-4-hydrogen";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -23,8 +25,10 @@ afterEach(() => {
 
 it.each([
   [undefined, "Gemini 3.7 Flash", false, packaged],
-  [override, "Gemini 3.8 Flash", false, override],
-  [undefined, "Gemini 3.7 Flash", true, override],
+  // The rollback override selects 3.7 explicitly.
+  [packaged, "Gemini 3.7 Flash", false, packaged],
+  [undefined, "Gemini 3.7 Flash", true, picked],
+  [hydrogen, "Gemini 4 Hydrogen", false, hydrogen],
 ])(
   "preselects %s and submits the form's model",
   async (standard, label, change, expected) => {

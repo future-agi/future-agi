@@ -46,6 +46,9 @@ import numpy as np
 from model_hub.views.utils.evals import run_eval_func
 
 
+from agentic_eval.core.llm.gemini4_policy import (  # noqa: E402
+    classification_max_tokens,
+)
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.model_config import PLATFORM_GEMINI  # noqa: E402
 from model_hub.models.evals_metric import EvalTemplate
@@ -912,11 +915,16 @@ class SimulationEvaluator(Evaluator):
         if not self.issues:
             return 0.5
 
+        # A short score: low thinking, and room for it on models that count
+        # thinking against the output cap.
         llm = LLM(
             model_name=PLATFORM_GEMINI.standard.bare_model_name,
-            max_tokens=100,
+            max_tokens=classification_max_tokens(
+                PLATFORM_GEMINI.standard.model_name, 100
+            ),
             provider="vertex_ai",
             temperature=0.4,
+            thinking_level="LOW",
         )
 
         def evaluate_single_issue(issue: Dict[str, Any]) -> float:

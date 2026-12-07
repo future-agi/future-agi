@@ -8,7 +8,9 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-OVERRIDE = {"standard": "vertex_ai/gemini-3.8-flash"}
+# An explicit standard: the rollback value once Hydrogen is the default.
+OVERRIDE = {"standard": "vertex_ai/gemini-3.7-flash"}
+HYDROGEN = {"standard": "vertex_ai/gemini-4-hydrogen"}
 LITE_ONLY = {"lite": "vertex_ai/gemini-3.5-flash-lite"}
 IMAGE = os.environ.get("FRONTEND_IMAGE")
 
@@ -18,7 +20,7 @@ def test_web_image_packages_the_same_model_policy():
     assert (ROOT / "frontend/platform-gemini.json").read_bytes() == backend.read_bytes()
 
 
-@pytest.mark.parametrize("overrides", [{}, LITE_ONLY, OVERRIDE])
+@pytest.mark.parametrize("overrides", [{}, LITE_ONLY, OVERRIDE, HYDROGEN])
 def test_bootstrap_projects_only_an_explicit_standard(tmp_path, overrides):
     result, path = _bootstrap(tmp_path, overrides)
     assert result.returncode == 0
@@ -34,6 +36,8 @@ def test_bootstrap_projects_only_an_explicit_standard(tmp_path, overrides):
     "overrides",
     [
         {"standard": "not-a-hosted-model"},
+        # Not a fully configured platform model, so not selectable.
+        {"standard": "vertex_ai/gemini-3.8-flash"},
         {"lite": None},
         {**OVERRIDE, "lite": "not-a-lite-model"},
         {"typo": "not-public"},
@@ -66,7 +70,7 @@ def _bootstrap(tmp_path, overrides):
 @pytest.mark.parametrize(
     "overrides,read_only,expected_code,expected_output",
     [
-        (OVERRIDE, False, 0, 'PLATFORM_GEMINI_STANDARD: "vertex_ai/gemini-3.8-flash"'),
+        (OVERRIDE, False, 0, 'PLATFORM_GEMINI_STANDARD: "vertex_ai/gemini-3.7-flash"'),
         (OVERRIDE, True, 1, "a platform model override needs a writable config.js"),
         (LITE_ONLY, True, 0, "window.__FUTURE_AGI_CONFIG__ = {};"),
     ],

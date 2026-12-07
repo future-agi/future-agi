@@ -57,6 +57,7 @@ const AGENTS_LIMIT = 100;
 const HOSTED_AGENT_MODELS = [
   { value: "vertex_ai/gemini-3.7-flash", label: "Gemini 3.7 Flash" },
   { value: "vertex_ai/gemini-3.8-flash", label: "Gemini 3.8 Flash" },
+  { value: "vertex_ai/gemini-4-hydrogen", label: "Gemini 4 Hydrogen" },
 ];
 
 const originSummary = (origins = {}) =>

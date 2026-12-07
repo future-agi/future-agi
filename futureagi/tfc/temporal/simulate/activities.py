@@ -47,6 +47,9 @@ try:
     from ee.usage.utils.event_properties import token_usage_properties
 except ImportError:
     token_usage_properties = lambda token_usage: {}
+from agentic_eval.core.llm.gemini4_policy import (  # noqa: E402
+    classification_max_tokens,
+)
 from agentic_eval.core.llm.llm import LLM
 from model_hub.models.choices import (
     CellStatus,
@@ -1750,12 +1753,17 @@ def _create_dataset_scenario_sync(
             # Categorize each branch using LLM (in parallel)
             branch_to_category = {}
             if branch_to_situations:
+                # Short classification: low thinking, and room for it on models
+                # that count thinking against the output cap.
                 llm = LLM(
                     model_name=PLATFORM_GEMINI.standard.model_name,
                     temperature=0.3,
-                    max_tokens=400,
+                    max_tokens=classification_max_tokens(
+                        PLATFORM_GEMINI.standard.model_name, 400
+                    ),
                     provider="vertex_ai",
                     api_key=None,
+                    thinking_level="LOW",
                 )
 
                 async def categorize_single_branch(

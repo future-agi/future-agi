@@ -650,7 +650,7 @@ keeps its default below, so parallelism stays off until you turn it on.
     keys = ["FI_PLATFORM_GEMINI_DEFAULTS"]
     default = "standard: `vertex_ai/gemini-3.7-flash`; lite: `vertex_ai/gemini-3.1-flash-lite`"
     setups = ["S", "D", "H", "dev"]
-    text = 'JSON object with optional `standard` and `lite` keys. To use 3.8 Flash for standard defaults, set `{"standard":"vertex_ai/gemini-3.8-flash"}`. Omitting `lite` keeps synthetic prompt generation on 3.1 Flash-Lite and leaves features already on 3.5 Flash-Lite unchanged. To opt into the higher-priced 3.5 Flash-Lite for synthetic prompts, set `{"lite":"vertex_ai/gemini-3.5-flash-lite"}`. Set the same value on the API, workers and frontend and restart. Saved agents, explicit choices and feature-specific overrides are unchanged.'
+    text = 'JSON object with optional `standard` and `lite` keys. The standard default may be `vertex_ai/gemini-3.7-flash` or Gemini 4 Hydrogen: opt in with `{"standard":"vertex_ai/gemini-4-hydrogen"}`, and roll back with `{"standard":"vertex_ai/gemini-3.7-flash"}` or by removing the setting. It is served only from the `global`, `us` or `eu` Vertex locations, never a single region such as `us-central1`; the platform calls it on `global`, and any AgentCC gateway provider that serves it must use one of those locations. Omitting `lite` keeps synthetic prompt generation on 3.1 Flash-Lite and leaves features already on 3.5 Flash-Lite unchanged. To opt into the higher-priced 3.5 Flash-Lite for synthetic prompts, set `{"lite":"vertex_ai/gemini-3.5-flash-lite"}`. Set the same value on the API, workers and frontend and restart. Saved agents, explicit choices and feature-specific overrides are unchanged.'
 
     [[part.section.row]]
     keys = ["ALK_HOSTED_AGENTCC_MODEL"]
@@ -674,7 +674,7 @@ keeps its default below, so parallelism stays off until you turn it on.
     keys = ["SIMULATOR_LLM_THINKING"]
     default = "empty: the least deliberation the model accepts by default"
     setups = ["S", "D", "H"]
-    text = "That LLM's thinking level or token budget. Set it to go lower where the model allows, e.g. `minimal` on `gemini-3.5-flash-lite` (`gemini-3.7-flash` refuses it)."
+    text = "That LLM's thinking level or token budget. Set it to go lower where the model allows, e.g. `minimal` on `gemini-3.5-flash-lite` (`gemini-3.7-flash` refuses it). Gemini 4 models such as `gemini-4-hydrogen` reject `minimal` and token budgets; use `low`, `medium` or `high`."
 
     [[part.section.row]]
     keys = ["HARNESS_CALLER_BARGE_IN_RATE"]

@@ -36,6 +36,7 @@ from ee.agenthub.scenario_graph.graph_generator import (
 from ee.agenthub.scenario_graph.persona_configurator import (
     PersonaConfigurator,
 )
+from agentic_eval.core.llm.gemini4_policy import classification_max_tokens
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.model_config import PLATFORM_GEMINI
 
@@ -140,12 +141,17 @@ class EnhancedScenariosAgent:
         self.intent_dict: Optional[Dict[str, str]] = None
         self.configuration_snapshot: Optional[Dict] = None
         # Store LLM config for creating thread-local instances
+        # Short classification calls: low thinking, and room for it on models
+        # that count thinking against the output cap.
         self._llm_config = {
             "model_name": PLATFORM_GEMINI.standard.model_name,
             "temperature": 0.3,
-            "max_tokens": 400,
+            "max_tokens": classification_max_tokens(
+                PLATFORM_GEMINI.standard.model_name, 400
+            ),
             "provider": "vertex_ai",
             "api_key": None,
+            "thinking_level": "LOW",
         }
         self.llm = LLM(**self._llm_config)
 

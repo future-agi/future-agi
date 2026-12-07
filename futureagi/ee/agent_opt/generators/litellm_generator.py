@@ -1,6 +1,9 @@
 import litellm
 from typing import Dict, List, Optional
 
+from agentic_eval.core.llm.gemini4_policy import apply_gemini4_policy, is_gemini4
+from agentic_eval.core.utils.model_config import ModelConfigs
+
 from ..types import LLMMessage
 from ..base.base_generator import BaseGenerator
 
@@ -61,14 +64,25 @@ class LiteLLMGenerator(BaseGenerator):
             # Extract api_key separately to ensure it's never dropped
             # drop_params=True will drop unsupported model params but not authentication params
             api_key = litellm_kwargs.pop("api_key", None)
-
-            response = litellm.completion(
-                model=self.model,
-                messages=messages_for_litellm,
-                api_key=api_key,
-                drop_params=True,
-                **litellm_kwargs,
+            # As in LLM.call_llm: Gemini 4 platform calls only. It is served only
+            # from global, us or eu, while LiteLLM would otherwise use
+            # VERTEXAI_LOCATION or us-central1. Other models keep that
+            # deployment-chosen location, a customer key keeps its own routing,
+            # and an explicit location wins.
+            location = ModelConfigs.get_vertex_location(self.model)
+            if location and api_key is None and is_gemini4(self.model):
+                litellm_kwargs.setdefault("vertex_location", location)
+            request = apply_gemini4_policy(
+                {
+                    "model": self.model,
+                    "messages": messages_for_litellm,
+                    "api_key": api_key,
+                    "drop_params": True,
+                    **litellm_kwargs,
+                }
             )
+
+            response = litellm.completion(**request)
             return response.choices[0].message.content
         except Exception as e:
             if user_provided_api_key:

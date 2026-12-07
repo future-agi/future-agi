@@ -17,6 +17,7 @@ providers:
     credentials_file: "${GOOGLE_APPLICATION_CREDENTIALS}"
     models:
       - vertex_ai/gemini-3.8-flash
+      - vertex_ai/gemini-4-hydrogen
 
 auth:
   enabled: true
