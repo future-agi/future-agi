@@ -1,8 +1,11 @@
 """Comprehensive tests for GraphViewSet."""
 
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from time import monotonic, sleep
 
 import pytest
+from django.db import connection, connections, transaction
 from django.urls import reverse
 from rest_framework import status
 
@@ -654,6 +657,14 @@ class TestGraphDirectDetailRoutes:
         assert referenced_graph.deleted is False
 
 
+def _delete_graph(client, route, graph):
+    if route == "single":
+        return client.delete(reverse("graph-detail", kwargs={"pk": str(graph.pk)}))
+    return client.post(
+        reverse("graph-bulk-delete"), data={"ids": [str(graph.pk)]}, format="json"
+    )
+
+
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("route", ["single", "bulk"])
 def test_graph_delete_enumerates_versions_on_writer(
@@ -664,28 +675,160 @@ def test_graph_delete_enumerates_versions_on_writer(
     lagging_replica,  # noqa: F811
     settings,
 ):
-    settings.READ_REPLICA_OPT_IN = ["GraphVersion"]
+    graph_version.status = GraphVersionStatus.ACTIVE
+    graph_version.save()
     lagging_replica.freeze()
+    graph_version.status = GraphVersionStatus.INACTIVE
+    graph_version.save()
     fresh_version = GraphVersion.no_workspace_objects.create(
-        graph=graph, version_number=2
+        graph=graph, version_number=2, status=GraphVersionStatus.ACTIVE
     )
 
+    settings.READ_REPLICA_OPT_IN = ["GraphVersion"]
     routed_versions = GraphVersion.no_workspace_objects.filter(graph=graph)
     assert routed_versions.db == lagging_replica.alias
-    assert list(routed_versions.values_list("pk", flat=True)) == [graph_version.pk]
+    assert list(routed_versions.values_list("pk", "status")) == [
+        (graph_version.pk, GraphVersionStatus.ACTIVE)
+    ]
 
-    if route == "single":
-        url = reverse("graph-detail", kwargs={"pk": str(graph.pk)})
-        response = authenticated_client.delete(url)
-    else:
-        response = authenticated_client.post(
-            reverse("graph-bulk-delete"), data={"ids": [str(graph.pk)]}, format="json"
-        )
-
+    response = _delete_graph(authenticated_client, route, graph)
     assert response.status_code == status.HTTP_200_OK, response.data
     for version in (graph_version, fresh_version):
         version.refresh_from_db(using="default")
         assert version.deleted is True
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("route", ["single", "bulk"])
+def test_graph_delete_rejects_writer_only_reference(
+    route,
+    authenticated_client,
+    graph_version,
+    referenced_graph,
+    lagging_replica,  # noqa: F811
+    settings,
+):
+    lagging_replica.freeze()
+    target = GraphVersion.no_workspace_objects.create(
+        graph=referenced_graph, version_number=1, status=GraphVersionStatus.ACTIVE
+    )
+    reference = Node.no_workspace_objects.create(
+        graph_version=graph_version,
+        type=NodeType.SUBGRAPH,
+        name="Subgraph",
+        ref_graph_version=target,
+    )
+    settings.READ_REPLICA_OPT_IN = ["Node", "GraphVersion"]
+    assert not Node.no_workspace_objects.filter(pk=reference.pk).exists()
+
+    response = _delete_graph(authenticated_client, route, referenced_graph)
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.data
+    assert referenced_graph.name in response.data["result"]
+    for instance in (referenced_graph, target, reference):
+        instance.refresh_from_db(using="default")
+        assert not instance.deleted
+
+
+@pytest.mark.django_db(transaction=True)
+def test_version_delete_checks_remaining_versions_on_writer(
+    authenticated_client,
+    graph_version,
+    active_graph_version,
+    lagging_replica,  # noqa: F811
+    settings,
+):
+    lagging_replica.freeze()
+    graph_version.delete()
+    settings.READ_REPLICA_OPT_IN = ["GraphVersion"]
+    url = reverse(
+        "graph-version-detail",
+        kwargs={
+            "pk": active_graph_version.graph_id,
+            "version_id": active_graph_version.pk,
+        },
+    )
+    response = authenticated_client.delete(url)
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.data
+    active_graph_version.refresh_from_db(using="default")
+    assert not active_graph_version.deleted
+
+
+@pytest.mark.django_db(transaction=True)
+def test_select_all_includes_writer_only_graph(
+    authenticated_client,
+    graph,
+    workspace,
+    organization,
+    user,
+    lagging_replica,  # noqa: F811
+    settings,
+):
+    lagging_replica.freeze()
+    fresh = Graph.no_workspace_objects.create(
+        name="New graph",
+        workspace=workspace,
+        organization=organization,
+        created_by=user,
+    )
+    version = GraphVersion.no_workspace_objects.create(graph=fresh, version_number=1)
+    settings.READ_REPLICA_OPT_IN = ["Graph"]
+    assert not Graph.no_workspace_objects.filter(pk=fresh.pk).exists()
+
+    response = authenticated_client.post(
+        reverse("graph-bulk-delete"),
+        data={"select_all": True, "exclude_ids": [str(graph.pk)]},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    for instance in (fresh, version):
+        instance.refresh_from_db(using="default")
+        assert instance.deleted
+    graph.refresh_from_db(using="default")
+    assert not graph.deleted
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("route", ["single", "bulk"])
+def test_graph_delete_waits_for_version_creation(authenticated_client, graph, route):
+    def delete_graph():
+        try:
+            return _delete_graph(authenticated_client, route, graph)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        # The new version is not visible to the competing request yet.
+        with transaction.atomic():
+            created = authenticated_client.post(
+                reverse("graph-versions", kwargs={"pk": graph.pk}), format="json"
+            )
+            assert created.status_code == status.HTTP_201_CREATED, created.data
+            pending = pool.submit(delete_graph)
+            deadline = monotonic() + 15
+            with connection.cursor() as cursor:
+                while not pending.done():
+                    cursor.execute(
+                        "SELECT 1 FROM pg_locks WHERE NOT granted "
+                        "AND pg_backend_pid() = ANY(pg_blocking_pids(pid))"
+                    )
+                    if cursor.fetchone():
+                        break
+                    assert monotonic() < deadline, "delete did not reach parent lock"
+                    sleep(0.02)
+                else:
+                    pytest.fail("delete finished before the version committed")
+        response = pending.result(timeout=15)
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    graph.refresh_from_db(using="default")
+    assert graph.deleted
+    version = GraphVersion.all_objects.using("default").get(
+        pk=created.data["result"]["id"]
+    )
+    assert version.deleted
 
 
 # ==================== Graph Bulk Delete Tests ====================

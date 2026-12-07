@@ -51,6 +51,7 @@ from agent_playground.utils.version_content import update_version_content
 from common.utils.pagination import paginate_queryset
 from model_hub.models.choices import DatasetSourceChoices
 from model_hub.models.develop_dataset import Dataset
+from tfc.routers import primary_required
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 
@@ -144,8 +145,14 @@ class GraphViewSet(ModelViewSet):
             return GraphUpdateSerializer
         return GraphListSerializer
 
-    def get_object(self):
-        queryset = self.filter_queryset(self.get_queryset())
+    def _locked_graphs(self):
+        # Serialize version creation with deletion, locking only the live parent,
+        # not the nullable created_by join in the scoped queryset.
+        return self.get_queryset().using("default").select_for_update(of=("self",))
+
+    def get_object(self, *, for_update=False):
+        queryset = self._locked_graphs() if for_update else self.get_queryset()
+        queryset = self.filter_queryset(queryset)
         lookup_url_kwarg = self.lookup_url_kwarg or self.lookup_field
         filter_kwargs = {self.lookup_field: self.kwargs[lookup_url_kwarg]}
         obj = queryset.get(**filter_kwargs)
@@ -262,19 +269,20 @@ class GraphViewSet(ModelViewSet):
                 get_error_message("FAILED_TO_RETRIEVE_GRAPH")
             )
 
-    def _blocking_reference_message(self, graphs_to_delete):
+    def _blocking_reference_message(self, graph_ids):
         version_ids = GraphVersion.no_workspace_objects.filter(
-            graph__in=graphs_to_delete
+            graph_id__in=graph_ids
         ).values_list("id", flat=True)
 
-        blocking_nodes = (
-            Node.no_workspace_objects.filter(ref_graph_version_id__in=version_ids)
-            .exclude(graph_version__graph__in=graphs_to_delete)
+        node = (
+            Node.no_workspace_objects.using("default")
+            .filter(ref_graph_version_id__in=version_ids)
+            .exclude(graph_version__graph_id__in=graph_ids)
             .select_related("graph_version__graph", "ref_graph_version__graph")
+            .first()
         )
 
-        if blocking_nodes.exists():
-            node = blocking_nodes.first()
+        if node is not None:
             deleted_name = node.ref_graph_version.graph.name
             referencing_name = node.graph_version.graph.name
             return f"Unable to delete {deleted_name}: referenced by {referencing_name}"
@@ -326,14 +334,11 @@ class GraphViewSet(ModelViewSet):
         Soft-delete a graph through the router detail route with cascade validation.
         """
         try:
-            graph = self.get_object()
-            graphs_to_delete = self.get_queryset().filter(id=graph.id)
-
-            blocking_message = self._blocking_reference_message(graphs_to_delete)
-            if blocking_message:
-                return self._gm.bad_request(blocking_message)
-
             with transaction.atomic():
+                graph = self.get_object(for_update=True)
+                blocking_message = self._blocking_reference_message([graph.pk])
+                if blocking_message:
+                    return self._gm.bad_request(blocking_message)
                 cascade_soft_delete_graph(graph)
 
             return self._gm.success_response({"message": "Graph deleted successfully"})
@@ -366,30 +371,31 @@ class GraphViewSet(ModelViewSet):
             exclude_ids = serializer.validated_data.get("exclude_ids", [])
             requested_ids = serializer.validated_data.get("ids", [])
 
-            if select_all:
-                graphs_to_delete = self.get_queryset()
-                if exclude_ids:
-                    graphs_to_delete = graphs_to_delete.exclude(id__in=exclude_ids)
-            else:
-                graphs_to_delete = self.get_queryset().filter(id__in=requested_ids)
-                found_ids = set(graphs_to_delete.values_list("id", flat=True))
-                missing_ids = [
-                    str(rid) for rid in requested_ids if rid not in found_ids
-                ]
-
-                if missing_ids:
-                    return self._gm.not_found(
-                        {
-                            "message": "Some graphs were not found.",
-                            "missing_ids": missing_ids,
-                        }
-                    )
-
-            blocking_message = self._blocking_reference_message(graphs_to_delete)
-            if blocking_message:
-                return self._gm.bad_request(blocking_message)
-
             with transaction.atomic():
+                queryset = self._locked_graphs().order_by("pk")
+                if select_all:
+                    queryset = queryset.exclude(pk__in=exclude_ids)
+                else:
+                    queryset = queryset.filter(pk__in=requested_ids)
+
+                graphs_to_delete = list(queryset)
+                graph_ids = {graph.pk for graph in graphs_to_delete}
+                if not select_all:
+                    missing_ids = [
+                        str(rid) for rid in requested_ids if rid not in graph_ids
+                    ]
+                    if missing_ids:
+                        return self._gm.not_found(
+                            {
+                                "message": "Some graphs were not found.",
+                                "missing_ids": missing_ids,
+                            }
+                        )
+
+                blocking_message = self._blocking_reference_message(graph_ids)
+                if blocking_message:
+                    return self._gm.bad_request(blocking_message)
+
                 for graph in graphs_to_delete:
                     cascade_soft_delete_graph(graph)
 
@@ -443,18 +449,19 @@ class GraphViewSet(ModelViewSet):
         Create a new draft version (version_number = max + 1) with optional nodes and edges.
         """
         try:
-            graph = self.get_object()
-            requested_status = request.data.get("status", GraphVersionStatus.DRAFT)
-            serializer = VersionCreateSerializer(
-                data=request.data,
-                context={"version_status": requested_status},
-            )
-            if not serializer.is_valid():
-                return self._gm.bad_request(serializer.errors)
-
             with transaction.atomic():
+                graph = self.get_object(for_update=True)
+                requested_status = request.data.get("status", GraphVersionStatus.DRAFT)
+                serializer = VersionCreateSerializer(
+                    data=request.data,
+                    context={"version_status": requested_status},
+                )
+                if not serializer.is_valid():
+                    return self._gm.bad_request(serializer.errors)
+
                 max_version = (
-                    GraphVersion.no_workspace_objects.filter(graph=graph)
+                    GraphVersion.no_workspace_objects.using("default")
+                    .filter(graph=graph)
                     .order_by("-version_number")
                     .values_list("version_number", flat=True)
                     .first()
@@ -577,6 +584,7 @@ class GraphViewSet(ModelViewSet):
                 get_error_message("FAILED_TO_UPDATE_VERSION")
             )
 
+    @primary_required
     def delete_version(self, request, pk=None, version_id=None):
         """
         Soft-delete a specific version and its content (nodes, ports, edges).
