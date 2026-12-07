@@ -1499,6 +1499,11 @@ def test_engine_failure_after_rows_exist_is_replayed_without_engine_text(
     assert second.status_code == 400, second.data
     assert second.json()["code"] == first.json()["code"]
     assert "private text" not in second.content.decode()
+    # The replay keeps the batch fields, so a caller can still resume.
+    assert second.json()["failed_index"] == first.json()["failed_index"] == 1
+    assert len(second.json()["completed_results"]) == len(
+        first.json()["completed_results"]
+    )
     assert _counts(billing, workflow, eval_template) == after_first
 
 

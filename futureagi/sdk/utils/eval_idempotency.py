@@ -95,6 +95,17 @@ CODE_ORIGINAL_FAILED = "idempotency_original_failed"
 IDEMPOTENCY_KEY_MAX_LENGTH = 255
 CODE_KEY_INVALID = "idempotency_key_invalid"
 
+# A batch stopped by an item that could not be evaluated carries
+# completed_results like a policy denial, but its message is the evaluator's
+# own text, which could echo inputs. The view marks such a response so only
+# its code and failed_index are stored.
+_BATCH_ERROR_ATTR = "_idempotency_batch_error"
+
+
+def mark_batch_error(response):
+    setattr(response, _BATCH_ERROR_ATTR, True)
+    return response
+
 # Atomic compare-and-delete of a claim on Redis. KEYS[1] is the full key as
 # Django stores it (prefix and version included). ARGV: owner token, the
 # claim's started_at, now, and the release window (LEASE - MARGIN). started_at
@@ -472,6 +483,18 @@ class EvalIdempotencyClaim:
 
 def _error_record(response):
     data = getattr(response, "data", None)
+    if (
+        isinstance(data, dict)
+        and "completed_results" in data
+        and getattr(response, _BATCH_ERROR_ATTR, False)
+    ):
+        code = data.get("code")
+        failed_index = data.get("failed_index")
+        return {
+            "kind": "batch_error",
+            "code": code if isinstance(code, str) else None,
+            "failed_index": failed_index if isinstance(failed_index, int) else None,
+        }
     if isinstance(data, dict) and "completed_results" in data:
         # A denial part-way through a batch: policy metadata only (code,
         # message, window/limit/reset_at or usage stats, failed_index). The
@@ -652,6 +675,18 @@ def replay_response(gm, claim, stored, organization, workspace):
         body["completed_results"] = _sync_results(rows, stored.get("value_types") or [])
         return Response(body, status=status)
 
+    if error.get("kind") == "batch_error":
+        response = gm.custom_error_response(
+            status,
+            _BATCH_ERROR_MESSAGE,
+            code=error.get("code") or CODE_ORIGINAL_FAILED,
+        )
+        response.data.update(
+            completed_results=_sync_results(rows, stored.get("value_types") or []),
+            failed_index=error.get("failed_index"),
+        )
+        return response
+
     if error.get("code") == CODE_ORIGINAL_FAILED and not eval_ids:
         # The terminal record of a request that failed past its release
         # window with nothing created. A stored 5xx must not replay as a
@@ -676,6 +711,13 @@ def replay_response(gm, claim, stored, organization, workspace):
         code=error.get("code") or CODE_ORIGINAL_FAILED,
     )
 
+
+_BATCH_ERROR_MESSAGE = (
+    "The original request with this Idempotency-Key stopped at failed_index "
+    "because that item could not be evaluated, so it is not run again under "
+    "this key. completed_results holds the earlier items; send the items from "
+    "failed_index on with a new Idempotency-Key."
+)
 
 _ORIGINAL_FAILED_MESSAGE = (
     "The original request with this Idempotency-Key failed, so it is not run "

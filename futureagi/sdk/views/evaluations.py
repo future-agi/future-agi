@@ -52,6 +52,7 @@ from sdk.utils.eval_idempotency import (
     IdempotencyUnavailable,
     InvalidIdempotencyKey,
     expected_item_count,
+    mark_batch_error,
     read_idempotency_key,
     replay_response,
     request_body_hash,
@@ -339,6 +340,7 @@ def _standalone_error_response(gm, error):
             completed_results=error.completed_results,
             failed_index=error.failed_index,
         )
+        mark_batch_error(response)
     return response
 
 
