@@ -1428,6 +1428,50 @@ class TestRunnerAndRunEvalFuncSwitch:
                 for r in records
             )
 
+    def test_dataset_runner_load_and_effective_config_survive_outage_when_off_pinned(
+        self,
+    ):
+        from structlog.testing import capture_logs
+
+        from model_hub.models.develop_dataset import Dataset
+        from model_hub.models.evals_metric import UserEvalMetric
+        from model_hub.views.eval_runner import EvaluationRunner
+
+        org, workspace, _user, template, v1 = _make_diverged_llm_template()
+        dataset = Dataset.objects.create(
+            name="err-runner-load-ds", organization=org, workspace=workspace
+        )
+        metric = UserEvalMetric.objects.create(
+            name="err-runner-load-metric",
+            dataset=dataset,
+            organization=org,
+            workspace=workspace,
+            template=template,
+            pinned_version=v1,
+            config={"mapping": {}},
+        )
+
+        with (
+            override_settings(**{SETTING_NAME: 0}),
+            _fail_version_reads(),
+            capture_logs() as records,
+        ):
+            runner = EvaluationRunner(
+                user_eval_metric_id=metric.id, update_metric_status=False
+            )
+            runner.load_user_eval_metric()
+            effective_config = runner._get_effective_eval_config()
+
+        assert runner._resolved_version is None
+        assert runner.version_number is None
+        assert effective_config["eval_type_id"] == template.config["eval_type_id"]
+        assert effective_config["rule_prompt"] == template.config["rule_prompt"]
+        assert any(
+            r.get("event") == "effective_config_version_resolution_failed"
+            and r.get("path") == "eval_runner"
+            for r in records
+        )
+
     def test_dataset_runner_keeps_pinned_version_join_when_on(self):
         from django.test.utils import CaptureQueriesContext
 
