@@ -400,3 +400,65 @@ def test_meteor_one_empty_reports_missing():
     r = _meteor_full_path("the cat sat", "")
     assert r["score"] == 0.0
     assert "missing" in r["reason"].lower()
+
+
+# ---------------------------------------------------------------------------
+# gleu_score
+#
+# The seeded YAML body and `calculate_gleu` share one computation, so every
+# case runs on both paths.
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(params=["yaml", "python"])
+def gleu(request):
+    """Return a score(reference, hypothesis) callable for one GLEU path."""
+    if request.param == "python":
+        from agentic_eval.core_evals.fi_evals.function.functions import (
+            calculate_gleu,
+        )
+
+        return lambda ref, hyp: calculate_gleu(ref, hyp)["result"]
+    ev = _load_eval("gleu_score")
+    return lambda ref, hyp: ev(None, hyp, ref, None)["score"]
+
+
+def test_gleu_pools_ngram_orders_jointly(gleu):
+    # Matches 4+3+2+1 over 5+4+3+2 n-grams = 10/14. A per-order geometric
+    # mean would give 0.2 ** 0.25 ~= 0.669.
+    r = gleu("the quick brown fox jumps", "the quick brown fox runs")
+    assert r == pytest.approx(5 / 7)
+
+
+def test_gleu_partial_match_without_shared_four_gram(gleu):
+    # No shared 4-gram used to force 0.0; pooled matches are 9 of 18.
+    r = gleu("the cat sat on the mat", "the cat is on the mat")
+    assert r == pytest.approx(0.5)
+
+
+def test_gleu_symmetric(gleu):
+    a = "the dog barked at the mailman"
+    b = "the dog barked at the postman"
+    assert gleu(a, b) == pytest.approx(gleu(b, a))
+    assert gleu(a, b) == pytest.approx(7 / 9)
+
+
+def test_gleu_identical_strings_score_one(gleu):
+    assert gleu("the quick brown fox", "the quick brown fox") == pytest.approx(1.0)
+    assert gleu("yes", "yes") == pytest.approx(1.0)
+
+
+def test_gleu_empty_hypothesis_scores_zero(gleu):
+    assert gleu("some text", "") == 0.0
+    assert gleu("some text", "   ") == 0.0
+
+
+def test_gleu_disjoint_text_scores_zero(gleu):
+    assert gleu("apples oranges", "cars trucks") == 0.0
+
+
+def test_gleu_reference_shorter_than_max_order(gleu):
+    # The reference has no 3- or 4-grams, but the hypothesis's still count:
+    # matches 2+1 over max(3+2+1, 2+1) = 3/6. Clamping to bigrams gave
+    # (2/3 * 1/2) ** 0.5 ~= 0.577.
+    assert gleu("the cat", "the cat sat") == pytest.approx(0.5)

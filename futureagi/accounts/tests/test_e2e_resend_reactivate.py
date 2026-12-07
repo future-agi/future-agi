@@ -1604,6 +1604,23 @@ class TestFirstActivationStillWorks:
         assert invitee.activated_at is not None
         assert _has_active_membership(invitee, org)
 
+    def test_the_session_from_an_accepted_invite_signs_in(
+        self, owner_client, org, default_ws
+    ):
+        from accounts.authentication import decode_token
+
+        email = "first_time_session@test.com"
+        _invite_user(owner_client, [email], Level.MEMBER, _member_access(default_ws))
+        invitee = User.objects.get(email=email)
+
+        resp = _anonymous().post(
+            _accept_url(invitee, _invite_token(invitee)), ACCEPT_BODY, format="json"
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        signed_in, _token, _scope = decode_token(resp.json()["access"])
+        assert signed_in.pk == invitee.pk
+
     def test_new_invitee_with_an_expired_invite_still_activates(
         self, owner_client, org, default_ws
     ):
