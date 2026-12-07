@@ -58,10 +58,21 @@ _EXPLANATION_RE = re.compile(
 )
 _FLASH_OUTPUT_RE = re.compile(r".*:(.*)\n.*:(.*)\n.*:(.*)")
 
+# Longest rule name repeated back in an unsupported-rule message.
+_MAX_RULE_NAME_IN_ERROR = 64
+
 
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
+
+
+class UnsupportedProtectRule(ValueError):
+    """The requested rule has no Protect model (for example, tone).
+
+    A client error: the request names a rule Protect cannot evaluate, so
+    callers reject it instead of reporting an internal failure.
+    """
 
 
 class ProtectHelper:
@@ -93,12 +104,18 @@ class ProtectHelper:
     def resolve_metric(eval_name: str) -> str:
         """Map an eval name to a metric key.
 
-        Raises ValueError if the eval name is not a valid protect metric.
+        Raises UnsupportedProtectRule (a ValueError) if the eval name is not a
+        valid protect metric.
         """
         key = (eval_name or "").strip().lower()
         metric = _UI_TO_METRIC.get(key)
         if metric is None:
-            raise ValueError(
+            # eval_name can fall back to a rule prompt: keep the echo short.
+            rule = " ".join(key.split())
+            if len(rule) > _MAX_RULE_NAME_IN_ERROR:
+                rule = rule[:_MAX_RULE_NAME_IN_ERROR] + "..."
+            raise UnsupportedProtectRule(
+                f"Unsupported Protect rule: {rule or '(none)'}. "
                 "Protect model supports only toxicity, bias_detection, "
                 "pii, and prompt_injection evals."
             )

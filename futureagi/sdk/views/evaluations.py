@@ -294,6 +294,17 @@ class StandaloneEvalView(APIView):
         except EvaluationDenied as denial:
             logger.warning("sdk_evaluation_denied", code=denial.code)
             return denial.response(self._gm)
+        except StandaloneEvaluationError as e:
+            unsupported = _unsupported_protect_rule(e)
+            if unsupported is not None:
+                # A rule Protect has no model for is the caller's error, not an
+                # outage: reject it with no verdict rather than return a 500.
+                logger.warning("sdk_protect_rule_unsupported")
+                return self._gm.bad_request(str(unsupported))
+            logger.exception(f"Error in running standalone eval: {str(e)}")
+            return self._gm.internal_server_error_response(
+                get_error_message("FAILED_TO_RUN_STANDALONE_EVAL")
+            )
         except Exception as e:
             logger.exception(f"Error in running standalone eval: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -328,6 +339,20 @@ def _standalone_error_response(gm, error):
             failed_index=error.failed_index,
         )
     return response
+
+
+def _unsupported_protect_rule(error):
+    """Return the UnsupportedProtectRule a Protect run was rejected with, if any.
+
+    _run_protect wraps the engine's exception as the first argument of
+    StandaloneEvaluationError; only that direct cause counts.
+    """
+    try:
+        from ee.protect.helper import UnsupportedProtectRule
+    except ImportError:
+        return None
+    cause = error.args[0] if error.args else None
+    return cause if isinstance(cause, UnsupportedProtectRule) else None
 
 
 class StandaloneEvalView_v2(APIView):
