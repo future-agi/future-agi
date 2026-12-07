@@ -1163,7 +1163,7 @@ class BackendWorkflowTest(unittest.TestCase):
                     text=True,
                 )
                 keys.append(result.stdout.strip())
-            self.assertRegex(keys[0], r"^migrated-db-v3-[0-9a-f]{40}-[0-9a-f]{16}$")
+            self.assertRegex(keys[0], r"^migrated-db-v4-[0-9a-f]{40}-[0-9a-f]{16}$")
             self.assertEqual(keys[0], keys[1])
             self.assertEqual(keys[0].rpartition("-")[0], db_dump.inputs_key(ROOT))
 

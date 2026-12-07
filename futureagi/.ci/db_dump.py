@@ -20,7 +20,7 @@ from pathlib import Path
 
 # Raise this to stop using every existing dump, for example after `compare`
 # reports that a saved dump no longer equals a fresh migrate.
-VERSION = 3
+VERSION = 4
 # Reserved for a completed comparison of two valid, different dumps. Ordinary
 # tool failures (including an unexpected Python exception) must not mean drift.
 COMPARE_DIFFERENT = 3
