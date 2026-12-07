@@ -9,21 +9,48 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
 )
 
-// Use only an isolated disposable DB. Never flush a DB or change server config.
-func budgetDB(t *testing.T) (*redis.Client, context.Context) {
+// budgetTestDB is the Redis the budget proofs run against.
+type budgetTestDB struct {
+	r *redis.Client
+	// probe is the stores' memory probe: nil (the default INFO probe) on a
+	// real Redis, a fixed sample on miniredis, which has no INFO memory.
+	probe func(context.Context) (int64, int64, error)
+	// real is true on a real Redis server.
+	real bool
+}
+
+// memoryUsage is MEMORY USAGE of key: exact (SAMPLES 0) on a real Redis.
+// miniredis rejects any SAMPLES argument and reports its own, smaller sizes.
+func (db budgetTestDB) memoryUsage(ctx context.Context, key string) (int64, error) {
+	if db.real {
+		return db.r.MemoryUsage(ctx, key, 0).Result()
+	}
+	return db.r.MemoryUsage(ctx, key).Result()
+}
+
+// budgetDB runs the proofs on miniredis, so they run in every `go test ./...`
+// (the CI unit job). With SEEN_BUDGET_TEST_REDIS set to a disposable loopback
+// Redis they run on its DB 12 instead, where MEMORY USAGE is Redis's own
+// accounting. Use only an isolated disposable DB. Never flush a DB or change
+// server config.
+func budgetDB(t *testing.T) (budgetTestDB, context.Context) {
 	t.Helper()
+	ctx := context.Background()
 	addr := os.Getenv("SEEN_BUDGET_TEST_REDIS")
 	if addr == "" {
-		t.Skip("SEEN_BUDGET_TEST_REDIS (disposable loopback Redis) not set")
+		mr := miniredis.RunT(t)
+		r := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+		t.Cleanup(func() { _ = r.Close() })
+		return budgetTestDB{r: r, probe: seenTestMemoryProbe}, ctx
 	}
 	if !strings.HasPrefix(addr, "127.0.0.1:") {
 		t.Fatal("loopback required")
 	}
 	r := redis.NewClient(&redis.Options{Addr: addr, DB: 12})
-	ctx := context.Background()
 	n, err := r.DBSize(ctx).Result()
 	if err != nil || n != 0 {
 		t.Fatalf("need empty test DB 12: size %d err %v", n, err)
@@ -35,20 +62,37 @@ func budgetDB(t *testing.T) (*redis.Client, context.Context) {
 		}
 		r.Close()
 	})
-	return r, ctx
+	return budgetTestDB{r: r, real: true}, ctx
 }
+
 func TestBudgetExpiredBatch(t *testing.T) {
-	r, ctx := budgetDB(t)
-	s := NewSeenStoreWithOptions(r, SeenOptions{RedisMaxFraction: -1})
+	db, ctx := budgetDB(t)
+	r := db.r
+	s := NewSeenStoreWithOptions(r, SeenOptions{RedisMaxFraction: -1, MemoryProbe: db.probe})
 	s.Commit(ctx, []Item{{ProjectID: "p", ScopeID: "s", ItemHash: "a"}, {ProjectID: "p", ScopeID: "s", ItemHash: "b"}}, SeenStamp{At: time.Unix(100, 0)})
 	if ks := r.Keys(ctx, seenKeyPrefix+"*").Val(); len(ks) != 0 {
 		t.Fatalf("expired multi-field batch recreated %v (TTL %v)", ks, r.TTL(ctx, ks[0]).Val())
 	}
+	if st := s.Stats(); st.BudgetSkips == 0 || st.RedisErrors != 0 {
+		t.Fatalf("expired batch must be refused by admission, not fail: %+v", st)
+	}
+	// Positive control: the same store admits a current commit, so the
+	// refusal above is the expiry check, not a store that writes nothing.
+	s.Commit(ctx, []Item{{ProjectID: "p", ScopeID: "s", ItemHash: "c"}}, SeenStamp{})
+	ks := r.Keys(ctx, seenKeyPrefix+"*").Val()
+	if len(ks) != 1 || r.HGet(ctx, ks[0], "c").Val() != SeenAnyCommitter || r.TTL(ctx, ks[0]).Val() <= 0 {
+		t.Fatalf("current commit not admitted: keys %v", ks)
+	}
+	if st := s.Stats(); st.RedisErrors != 0 {
+		t.Fatalf("control commit failed: %+v", st)
+	}
 }
+
 func TestBudgetAttribution(t *testing.T) {
-	r, ctx := budgetDB(t)
+	db, ctx := budgetDB(t)
+	r := db.r
 	const capBytes = 64 << 10
-	opts := SeenOptions{RedisMaxBytes: capBytes, RedisMaxFraction: -1}
+	opts := SeenOptions{RedisMaxBytes: capBytes, RedisMaxFraction: -1, MemoryProbe: db.probe}
 	a := NewSeenStoreWithOptions(r, opts)
 	b := NewSeenStoreWithOptions(r, opts)
 	item := func(i int) Item { return Item{ProjectID: "p", ScopeID: "s", ItemHash: fmt.Sprintf("%032x", i)} }
@@ -95,9 +139,15 @@ func TestBudgetAttribution(t *testing.T) {
 	if n <= 2 || n >= 2050 || a.Stats().BudgetSkips+b.Stats().BudgetSkips == 0 {
 		t.Fatalf("own growth not limited: n=%d", n)
 	}
+	// On miniredis MEMORY USAGE is miniredis's own estimate, smaller than
+	// Redis's; the exact attribution proof needs SEEN_BUDGET_TEST_REDIS.
 	var measured int64
 	for _, k := range r.Keys(ctx, "traj:*").Val() {
-		measured += r.MemoryUsage(ctx, k, 0).Val()
+		n, err := db.memoryUsage(ctx, k)
+		if err != nil || n <= 0 {
+			t.Fatalf("MEMORY USAGE %s = %d, %v", k, n, err)
+		}
+		measured += n
 	}
 	if measured > capBytes {
 		t.Fatalf("attributable MEMORY USAGE %d exceeds %d", measured, capBytes)
