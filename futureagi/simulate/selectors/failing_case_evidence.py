@@ -403,9 +403,7 @@ def failing_cases_picker(
         include_failure_context=True,
         environment=environment,
     )
-    failing_rows = [
-        {**row, "call_ids": _row_call_ids(row)} for row in enriched["rows"]
-    ]
+    failing_rows = [{**row, "call_ids": _row_call_ids(row)} for row in enriched["rows"]]
     for run_item in runs:
         if run_item["test_execution_id"] == selected_id:
             run_item["outcome_failed"] = len(failing_rows)
