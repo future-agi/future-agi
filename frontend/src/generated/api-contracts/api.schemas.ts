@@ -42033,6 +42033,7 @@ export interface RlEvaluationApi {
   passed: number;
   failed: number;
   ungraded: number;
+  running: number;
   waiting: number;
   ungraded_by: RlEvaluationApiUngradedBy;
   pass_rate: number;

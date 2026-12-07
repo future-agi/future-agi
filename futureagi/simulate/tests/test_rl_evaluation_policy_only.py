@@ -726,5 +726,13 @@ def test_trials_waiting_for_a_test_place_are_shown_as_waiting(
     pending = RlEvaluationTrial.no_workspace_objects.filter(
         evaluation=evaluation, state="pending"
     ).count()
+    running = RlEvaluationTrial.no_workspace_objects.filter(
+        evaluation=evaluation, state="running"
+    ).count()
     assert pending > 0
+    assert running == 1
     assert view["waiting"] == pending
+    assert view["running"] == running
+    # Trials still playing or not started are not ungraded: none has finished yet.
+    assert view["ungraded"] == 0
+    assert view["graded"] + view["ungraded"] + view["running"] + view["waiting"] == view["total"]

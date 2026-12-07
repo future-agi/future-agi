@@ -106244,6 +106244,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "passed",
         "failed",
         "ungraded",
+        "running",
         "waiting",
         "ungraded_by",
         "pass_rate",
@@ -106320,6 +106321,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         ungraded: {
           title: "Ungraded",
+          type: "integer",
+        },
+        running: {
+          title: "Running",
           type: "integer",
         },
         waiting: {

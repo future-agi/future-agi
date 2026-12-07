@@ -114,6 +114,7 @@ def test_no_task_appears_in_the_answer(trainer, chat_agent, started):
         "passed",
         "failed",
         "ungraded",
+        "running",
         "waiting",
         "ungraded_by",
         "pass_rate",
