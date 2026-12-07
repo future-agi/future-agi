@@ -1,6 +1,7 @@
 import Section from "src/components/section";
 import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
+import { enqueueSnackbar } from "notistack";
 import {
   Alert,
   Box,
@@ -19,10 +20,14 @@ import {
 } from "@mui/material";
 import { Link as RouterLink } from "react-router-dom";
 import Iconify from "src/components/iconify";
+import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import { paths } from "src/routes/paths";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import QuestionEditor from "../QuestionEditor";
 import {
+  ANSWER_TYPES,
   MAX_QUESTIONS,
+  cleanCategories,
   readOption,
   readsFor,
   validateInstantEval,
@@ -87,6 +92,34 @@ const RESERVE_ALL_DETAIL =
 const RESERVE_ALL_NOTE = "You confirm the cost here before it begins.";
 // A sample size typed in rather than picked from the menu.
 const CUSTOM = "custom";
+
+// Inside the hub, what Ask reads, costs and saves is a tooltip on the button
+// rather than a line under it. The span takes the hover while it's disabled.
+function HubAskTip({ inHub, lines, children }) {
+  if (!inHub) return children;
+  return (
+    <CustomTooltip
+      show
+      placement="top"
+      describeChild
+      title={lines.map((line) => (
+        <Box key={line} component="span" sx={{ display: "block" }}>
+          {line}
+        </Box>
+      ))}
+    >
+      <Box component="span" sx={{ display: "inline-flex" }}>
+        {children}
+      </Box>
+    </CustomTooltip>
+  );
+}
+
+HubAskTip.propTypes = {
+  inHub: PropTypes.bool,
+  lines: PropTypes.arrayOf(PropTypes.string).isRequired,
+  children: PropTypes.node,
+};
 
 function ChoiceCard({
   selected,
@@ -815,6 +848,7 @@ export default function AskComposer({
   const phone = useMediaQuery(theme.breakpoints.down("sm"));
   const jev = useJevAvailability();
   const canRun = useCanStartRuns();
+  const { inHub } = useInsightsHub();
   // A sample size typed in, read before the scope's estimate is known so
   // the server can cost it too.
   const [customText, setCustomText] = useState("");
@@ -1017,7 +1051,35 @@ export default function AskComposer({
       return [...prev, draft];
     });
 
+  // Inside the hub, Ask looks disabled until a question has words, and a
+  // press says what is missing rather than doing nothing.
+  const noQuestion = !questions.some((question) => question.question.trim());
+  const askDimmed = inHub && noQuestion;
+  const questionsRef = useRef(null);
+  const hubBlocked = () => {
+    if (noQuestion) {
+      enqueueSnackbar("Write a question first", { variant: "info" });
+      questionsRef.current?.querySelector("textarea, input")?.focus();
+      return true;
+    }
+    const fewLabels = questions.some(
+      (question) =>
+        question.question.trim() &&
+        question.answerType === ANSWER_TYPES.CATEGORY &&
+        cleanCategories(question.categories).length < 2,
+    );
+    if (fewLabels) {
+      setTouched(true);
+      enqueueSnackbar("A Categories question needs at least 2 labels", {
+        variant: "info",
+      });
+      return true;
+    }
+    return false;
+  };
+
   const ask = (confirmed = false) => {
+    if (inHub && hubBlocked()) return;
     setTouched(true);
     if (errors.some(Boolean) || !count || !cost?.allowed) return;
     if (population.isUpdating || costing) return;
@@ -1049,6 +1111,21 @@ export default function AskComposer({
     ? `${cost.rows.toLocaleString()} ${unit === "users" ? "sessions" : meta.plural}`
     : "";
   const questionWords = `${filled} question${filled === 1 ? "" : "s"}`;
+  // The hub's Ask tooltip: what it reads, costs and takes, and what it saves.
+  const askTip = canRun
+    ? [
+        cost &&
+          [
+            rowWords,
+            cost.credits != null && creditWords(cost.credits),
+            durationWords(cost.seconds),
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        "Saved as a reusable Jev evaluator",
+        "TypeSafe bills its tokens to your own key",
+      ].filter(Boolean)
+    : [VIEWER_CANT_RUN];
 
   // The examples stay put once a question has text, so the Ask button below
   // doesn't move; one already asked, or with no room left, is disabled.
@@ -1151,7 +1228,7 @@ export default function AskComposer({
 
       {!phone && scopeCard}
 
-      <Stack spacing={1.25}>
+      <Stack spacing={1.25} ref={questionsRef}>
         {questions.map((value, index) => (
           <QuestionEditor
             key={index}
@@ -1389,65 +1466,73 @@ export default function AskComposer({
 
         <Box>
           {!confirmShown && (
-            <Button
-              ref={askRef}
-              size="small"
-              variant="contained"
-              color="primary"
-              disabled={
-                !canRun ||
-                !jev.available ||
-                jev.isLoading ||
-                starting ||
-                population.isLoading ||
-                population.isUpdating ||
-                costing ||
-                nothingInView ||
-                !cost?.allowed
-              }
-              onClick={() => ask(false)}
-              sx={{
-                "&:focus-visible": {
-                  outline: "2px solid",
-                  outlineColor: "border.focus",
-                  outlineOffset: 2,
-                },
-              }}
-              startIcon={
-                starting ? (
-                  <CircularProgress size={16} color="inherit" />
-                ) : (
-                  <Iconify icon="solar:magic-stick-3-linear" width={18} />
-                )
-              }
-            >
-              {starting
-                ? "Starting…"
-                : population.isLoading || population.isUpdating
-                  ? `Counting the ${meta.plural}…`
-                  : cost
-                    ? `Ask Jev about ${sampleSize ? "a sample of " : ""}${asked.toLocaleString()} ${
-                        asked === 1 ? meta.noun : meta.plural
-                      }`
-                    : `Ask Jev`}
-            </Button>
+            <HubAskTip inHub={inHub} lines={askTip}>
+              <Button
+                ref={askRef}
+                size="small"
+                variant="contained"
+                color="primary"
+                disabled={
+                  !canRun ||
+                  !jev.available ||
+                  jev.isLoading ||
+                  starting ||
+                  population.isLoading ||
+                  population.isUpdating ||
+                  costing ||
+                  nothingInView ||
+                  !cost?.allowed
+                }
+                aria-disabled={askDimmed || undefined}
+                onClick={() => ask(false)}
+                sx={{
+                  "&:focus-visible": {
+                    outline: "2px solid",
+                    outlineColor: "border.focus",
+                    outlineOffset: 2,
+                  },
+                  // Pressable while dimmed, so a press can say what's missing.
+                  ...(askDimmed && { opacity: 0.5 }),
+                }}
+                startIcon={
+                  starting ? (
+                    <CircularProgress size={16} color="inherit" />
+                  ) : (
+                    <Iconify icon="solar:magic-stick-3-linear" width={18} />
+                  )
+                }
+              >
+                {starting
+                  ? "Starting…"
+                  : population.isLoading || population.isUpdating
+                    ? `Counting the ${meta.plural}…`
+                    : cost
+                      ? `Ask Jev about ${sampleSize ? "a sample of " : ""}${asked.toLocaleString()} ${
+                          asked === 1 ? meta.noun : meta.plural
+                        }`
+                      : `Ask Jev`}
+              </Button>
+            </HubAskTip>
           )}
-          <Typography
-            variant="caption"
-            color="text.secondary"
-            component="p"
-            sx={{ mt: 1, maxWidth: 640 }}
-          >
-            {canRun ? (
-              <>
-                Each question is saved as a Jev evaluator you can reuse or edit.
-                {billed ? " Every answer is billed as one eval run;" : ""}{" "}
-                TypeSafe bills its tokens to your own key.
-              </>
-            ) : (
-              VIEWER_CANT_RUN
-            )}
-          </Typography>
+          {!inHub && (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              component="p"
+              sx={{ mt: 1, maxWidth: 640 }}
+            >
+              {canRun ? (
+                <>
+                  Each question is saved as a Jev evaluator you can reuse or
+                  edit.
+                  {billed ? " Every answer is billed as one eval run;" : ""}{" "}
+                  TypeSafe bills its tokens to your own key.
+                </>
+              ) : (
+                VIEWER_CANT_RUN
+              )}
+            </Typography>
+          )}
         </Box>
       </Stack>
     </Stack>
