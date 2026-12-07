@@ -4349,6 +4349,14 @@ def test_stop_and_retryable_cleanup_cancel_the_run_in_either_order(
 ):
     attempt = _delivered_run(organization, "stop-retry-cleanup", receipts=0)
     job = attempt.job
+    sandbox_payload = {
+        **job.payload,
+        "agent": {**(job.payload.get("agent") or {}), "connector": "auto"},
+    }
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        payload=sandbox_payload
+    )
+    job.payload = sandbox_payload
     attempt.terminal_stage = "failed"
     attempt.save(update_fields=["terminal_stage"])
     if stop_first:
@@ -4720,7 +4728,8 @@ def test_offline_replay_on_a_stop_ends_with_its_window(monkeypatch, slow):
         f"{ingestion}.ingest_artifact", lambda *_args, digest, **_kwargs: ran(digest)
     )
     monkeypatch.setattr(
-        f"{ingestion}.ingest_event_batch", lambda _attempt, batch: ran(len(batch))
+        f"{ingestion}.ingest_event_batch",
+        lambda _attempt, batch, **_kwargs: ran(len(batch)),
     )
     monkeypatch.setattr(
         f"{ingestion}.ingest_result_receipt",

@@ -3415,7 +3415,13 @@ class HostedHarnessGateway:
         reviewed = reviewed_builds.launch_material(job)
         _mark_stage(job, "acquiring_source")
         source_archive, commit_sha = HostedSourceAcquirer().acquire(job)
-        check_launch_cancelled(job.id)
+        cancel_event = _LAUNCH_CANCEL_EVENT.get()
+        if cancel_event is not None and cancel_event.is_set():
+            raise LaunchCancelledError("launch cancelled during source acquisition")
+        if HostedHarnessJob.no_workspace_objects.filter(
+            id=job.id, cancel_requested_at__isnull=False
+        ).exists():
+            raise LaunchStopped()
         # A pinned run replays its assembled pair; on a cache miss it certifies it first.
         assembled, assembly_error = (None, None) if reviewed else _prepare_assembly(job)
         if (
