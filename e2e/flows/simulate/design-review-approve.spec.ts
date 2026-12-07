@@ -9,8 +9,10 @@ const ENVIRONMENTS = '/simulate/api/harness-environments';
 // Button and line copy from frontend/.../designReview/designReview.constants.js (REVIEW_COPY).
 const APPROVE = 'Approve and build';
 const removeNamed = (name: string) => `Remove ${name}`;
-const removedFromPlan = (name: string) => `${name} was removed from the plan.`;
-const EDIT = 'Edit';
+// A removed item keeps its row, marked Removed, with its own Undo (REVIEW_COPY.removed).
+const REMOVED = 'Removed';
+// Rule buttons name the rule by its place: REVIEW_COPY.editNamed(REVIEW_COPY.ruleN(1)).
+const EDIT_FIRST_RULE = 'Edit rule 1';
 const SAVE = 'Save';
 const RULE_FIELD = 'Rule';
 // MAX_RULE_LENGTH and REVIEW_COPY.ruleTooLong in the same file; the API's own limit is
@@ -53,7 +55,7 @@ test('SIM-E2E-051: a person reviews a read design, removes and restores items, r
     steps: ['seed an environment whose read design waits for approval (e2e/lib/design-review-seed.ts)',
             'open the environment', 'remove the Change address use case from the design',
             'remove the notify tool from the design',
-            'undo removing Change address from the Removed list',
+            'undo removing Change address on its own row',
             'read the design again (GET harness-environments/<id>/design-review/)',
             'reword the first rule past 2000 characters, then to a shorter wording, and save it',
             'read the design again (GET harness-environments/<id>/design-review/)',
@@ -63,9 +65,9 @@ test('SIM-E2E-051: a person reviews a read design, removes and restores items, r
                     'the approved design is stored on the environment, apart from the copy the review opened with',
                     'the design read back after approval marks notify removed, holds the new rule-1 wording, '
                       + 'and is approved'],
-    browserChecks: ['notify leaves the design and the page says once that it was removed',
-                    'the Removed list shows both removals, each with its own Undo',
-                    'undoing the first removal brings Change address back and leaves notify listed with its own Undo',
+    browserChecks: ['notify stays in its place, marked Removed, with its own Undo instead of Remove',
+                    'both removals show on their own rows, each with its own Undo',
+                    'undoing the first removal brings Change address back and leaves notify with its own Undo',
                     'a rule over 2000 characters says so, keeps every character, and cannot be saved',
                     'approve sends the revision the page shows'],
   }),
@@ -101,14 +103,15 @@ test('SIM-E2E-051: a person reviews a read design, removes and restores items, r
     await expect(page.getByRole('button', { name: removeNamed('notify') })).toHaveCount(0, { timeout: UI_READY });
     await expect(page.getByRole('button', { name: removeNamed('issue_refund') }).first())
       .toBeVisible({ timeout: UI_READY });
-    await expect.poll(removedListed, { timeout: UI_READY })
-      .toEqual([undoRemoving(USE_CASE), undoRemoving('notify')]);
-    const removedLine = page.getByText(removedFromPlan('notify'));
-    await expect(removedLine.first()).toBeVisible({ timeout: UI_READY });
-    expect(await removedLine.count()).toBe(1);
+    await expect.poll(async () => (await removedListed()).sort(), { timeout: UI_READY })
+      .toEqual([undoRemoving(USE_CASE), undoRemoving('notify')].sort());
+    const notifyRow = page.locator('div')
+      .filter({ has: page.getByRole('button', { name: undoRemoving('notify'), exact: true }) })
+      .last();
+    await expect(notifyRow.getByText(REMOVED, { exact: true })).toBeVisible({ timeout: UI_READY });
   });
 
-  await test.step('browser: undo the first removal from the Removed list', async () => {
+  await test.step('browser: undo the first removal on its own row', async () => {
     await page.getByRole('button', { name: undoRemoving(USE_CASE) }).click({ timeout: UI_READY });
     await expect.poll(removedListed, { timeout: UI_READY }).toEqual([undoRemoving('notify')]);
     await expect(useCaseRemove).toBeVisible({ timeout: UI_READY });
@@ -124,7 +127,7 @@ test('SIM-E2E-051: a person reviews a read design, removes and restores items, r
   });
 
   await test.step('browser: an over-long rule is refused on the page, a shorter one is saved', async () => {
-    await page.getByRole('button', { name: EDIT, exact: true }).first().click({ timeout: UI_READY });
+    await page.getByRole('button', { name: EDIT_FIRST_RULE, exact: true }).click({ timeout: UI_READY });
     const field = page.getByRole('textbox', { name: RULE_FIELD, exact: true });
     await expect(field).toHaveValue(RULE_TEXT, { timeout: UI_READY });
     const tooLong = 'x'.repeat(MAX_RULE_LENGTH + 1);
