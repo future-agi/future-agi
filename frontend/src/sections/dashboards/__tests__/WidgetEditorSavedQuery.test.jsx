@@ -1,13 +1,17 @@
 import { palette } from "src/theme/palette";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor } from "src/utils/test-utils";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import axios from "src/utils/axios";
+import { setSkillTracesOverride } from "src/sections/skills/runtime/skillTracesFlag";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import WidgetEditorView, * as editor from "../WidgetEditorView";
 
 const h = vi.hoisted(() => ({
   dashboard: null,
   query: { mutate: vi.fn(), reset: vi.fn() },
-  write: { mutate: vi.fn() },
+  write: { mutate: vi.fn(), mutateAsync: vi.fn() },
+  genericResolver: vi.fn(() => ({ options: [] })),
   catalog: {
     metrics: [],
     isLoading: false,
@@ -35,8 +39,10 @@ vi.mock("react-router-dom", async (original) => ({
   useNavigate: () => vi.fn(),
 }));
 vi.mock("src/contexts/WorkspaceContext", () => ({
-  useWorkspace: () => ({ currentWorkspaceId: "workspace" }),
+  useWorkspace: () => ({ currentWorkspaceId: "workspace", isReady: true }),
 }));
+vi.mock("src/auth/hooks", () => ({ useAuthContext: () => ({ authenticated: true, user: { id: "reader" } }) }));
+vi.mock("src/contexts/OrganizationContext", () => ({ useOrganization: () => ({ currentOrganizationId: "org", isReady: true }) }));
 vi.mock("../hooks/useCanEditDashboard", () => ({
   default: () => ({ canDelete: true, isReadOnly: false }),
 }));
@@ -59,7 +65,7 @@ vi.mock("../ChartLegend", () => ({
 }));
 vi.mock("src/components/filter-value-label", () => ({
   default: () => null,
-  useResolvedFilterOptions: () => ({ options: [] }),
+  useResolvedFilterOptions: h.genericResolver,
   shouldShowFilterValueContinuation: () => false,
 }));
 vi.mock("src/sections/projects/LLMTracing/useCursorAttributeInventory", () => ({
@@ -190,11 +196,11 @@ const camelItem = (item) => {
   );
 };
 
-async function captureReopen(queryConfig, chartType = "table") {
-  const original = structuredClone(queryConfig);
+function renderSavedWidget(queryConfig, chartType = "table") {
   h.dashboard = freeze({
     id: "dashboard",
     name: "Saved identities",
+    workspace: "workspace",
     widgets: [
       {
         id: "saved-widget",
@@ -204,7 +210,12 @@ async function captureReopen(queryConfig, chartType = "table") {
       },
     ],
   });
-  render(<WidgetEditorView />);
+  render(<QueryClientProvider client={new QueryClient()}><WidgetEditorView /></QueryClientProvider>);
+}
+
+async function captureReopen(queryConfig, chartType = "table") {
+  const original = structuredClone(queryConfig);
+  renderSavedWidget(queryConfig, chartType);
   // Run the real initialization effect, debounce and buildQueryConfig. Only
   // the data hooks are mocked; no serializer or hydration implementation is.
   await waitFor(() => expect(h.query.mutate).toHaveBeenCalledOnce(), {
@@ -239,11 +250,271 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  setSkillTracesOverride(null);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
 describe("saved WidgetEditor actual reopen payload", () => {
+  const project = PROJECT_FILTER.filter_config.filter_value[0];
+  const start = "2026-01-01T00:00:00.000Z";
+  const end = "2026-01-02T00:00:00.000Z";
+  it.each(["global", "metric"].flatMap((entry) => [
+    [entry, "Skill", "skill.name", "skill.id", COLUMN, "Refund"],
+    [entry, "Skill version", "skill.version_id", "skill.version_id", EVAL, "Refund v3"],
+    [entry, "Skill agent", "skill.agent", "skill.agent", "", "Unnamed agent"],
+  ]))("selects %s %s through the scoped runtime read and saves its value", async (entry, name, field, column, value, label) => {
+    setSkillTracesOverride(true);
+    const get = vi.spyOn(axios, "get").mockResolvedValue({ data: { result: { values: [{ value, label: value === "" ? "" : label }] } } });
+    const perMetric = entry === "metric";
+    const saved = queryWith(perMetric ? { ...TRACES, filters: [PROJECT_FILTER] } : TRACES);
+    saved.time_range = { custom_start: start, custom_end: end };
+    saved.project_ids = perMetric ? [project, EVAL] : [project];
+    if (perMetric) saved.metrics.push({ ...TRACES, filters: [{ ...PROJECT_FILTER, filter_config: { ...PROJECT_FILTER.filter_config, filter_value: [EVAL] } }] });
+    await captureReopen(saved);
+    expect(get).not.toHaveBeenCalled();
+    fireEvent.click(perMetric ? screen.getAllByRole("button", { name: "Add filter to this metric" })[0] : screen.getByText("Filter", { selector: ".filter-section-title" }));
+    fireEvent.click(await screen.findByRole("button", { name: `${name} (Traces)` }));
+    fireEvent.click(await screen.findByRole("button", { name: label }));
+    fireEvent.click(screen.getByRole("button", { name: "Add", exact: true }));
+    expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(get).toHaveBeenCalledWith("/model-hub/skills/filter-values/", expect.objectContaining({
+      headers: { "X-Organization-Id": "org", "X-Workspace-Id": "workspace" },
+      params: { field, project_id: project, from: start, to: end, limit: 10 },
+    }));
+    expect(h.genericResolver).not.toHaveBeenCalled();
+    const expected = structuredClone(saved);
+    (perMetric ? expected.metrics[0].filters : expected.filters).push({ column_id: column, source: "traces", filter_config: {
+      col_type: "SKILL", filter_type: "text", filter_op: "in", filter_value: [value],
+    } });
+    await waitFor(() => expect(h.query.mutate.mock.lastCall[0].queryConfig).toEqual(expected), { timeout: 2500 });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(h.write.mutateAsync.mock.lastCall[0].data.query_config).toEqual(expected);
+  });
+
+  it.each(["global", "metric"].flatMap((owner) => [
+    [owner, "nested", true], [owner, "canonical alias", false], [owner, "flattened alias", true],
+    [owner, "native alias", false], [owner, "implicit trace alias", false],
+  ]))("reopens %s %s without disclosing the saved agent", async (owner, shape, scoped) => {
+    setSkillTracesOverride(true);
+    const get = vi.spyOn(axios, "get").mockRejectedValue({ statusCode: 403, code: "permission_denied" });
+    const nested = shape === "nested";
+    const canonical = {
+      column_id: nested ? "skill.agent" : "skill_agent", ...(shape !== "implicit trace alias" && { source: "traces" }), ...(nested && { group: 4 }),
+      filter_config: { col_type: nested ? "SKILL" : shape === "native alias" ? "NORMAL" : "SYSTEM_METRIC", filter_type: "text", filter_op: "equals", filter_value: "hidden agent" },
+    };
+    const stored = !nested && shape !== "flattened alias" ? canonical : {
+      metric_name: canonical.column_id, metric_type: "system_metric", operator: "equal_to", source: "traces",
+      value: nested ? "hidden outer operand" : "hidden agent", ...(nested && { canonical_filter: canonical }),
+    };
+    const metric = shape === "implicit trace alias" ? { ...TRACES, source: "both" } : TRACES;
+    const query = (item) => ({ ...queryWith(owner === "metric" ? { ...metric, filters: [item] } : metric),
+      filters: owner === "global" ? [item] : [], project_ids: scoped ? [project] : [] });
+    const saved = query(stored);
+    if (shape === "implicit trace alias") saved.workflow = "simulation";
+    expect(await captureReopen(saved)).toEqual(query(canonical));
+    fireEvent.click(screen.getByRole("button", { name: "1 selected" }));
+    await screen.findByText(scoped ? "You cannot view skill values for this project." : "Select one observability project to see skill values.");
+    expect(get).toHaveBeenCalledTimes(scoped ? 1 : 0);
+    expect(screen.queryByText(/hidden agent|hidden outer operand/)).toBeNull();
+    expect(screen.queryByDisplayValue(/hidden agent|hidden outer operand/)).toBeNull();
+    expect(h.genericResolver).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(h.write.mutateAsync.mock.lastCall[0].data.query_config).toEqual(query(canonical));
+  });
+
+  it.each([
+    ["simulation", "simulation", "call_count", "status"],
+    ["dataset", "datasets", "row_count", "cell_status"],
+  ])(
+    "restores source-less global and metric filters from the %s workflow",
+    async (workflow, source, metric, column) => {
+      const canonical = {
+        column_id: column,
+        filter_config: {
+          col_type: "SYSTEM_METRIC",
+          filter_type: "text",
+          filter_op: "not_equals",
+          filter_value: "failed",
+        },
+      };
+      const filters = [
+        {
+          metric_name: column,
+          metric_type: "system_metric",
+          operator: "contains",
+          value: ["completed"],
+        },
+        canonical,
+      ];
+      const saved = queryWith({
+        name: metric,
+        type: "system_metric",
+        aggregation: "count",
+        filters,
+      });
+      const reopened = await captureReopen({ ...saved, workflow, filters });
+      const expected = [
+        { column_id: column, source },
+        { ...canonical, source },
+      ];
+      expect(reopened.filters).toMatchObject(expected);
+      expect(reopened.metrics[0].filters).toMatchObject(expected);
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      expect(h.write.mutateAsync.mock.lastCall[0].data.query_config).toEqual(
+        reopened,
+      );
+    },
+  );
+
+  it("keeps an explicit span attribute distinct from the same-named native skill alias", async () => {
+    const saved = { ...queryWith(TRACES), filters: [{ column_id: "skill_agent", display_name: "Custom agent attribute",
+      filter_config: { col_type: "SPAN_ATTRIBUTE", filter_type: "text", filter_op: "equals", filter_value: "custom value" } }] };
+    expect(await captureReopen(saved)).toEqual(saved);
+    expect(screen.getByText("Custom agent attribute")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "1 selected" })).toBeNull();
+  });
+
+  it.each([["greater_than", 3], ["between", [1, 3]]])("infers number for an untyped historical skill_version %s", async (operator, value) => {
+    const stored = { metric_name: "skill_version", metric_type: "system_metric", operator, value };
+    const expected = { ...queryWith(TRACES), filters: [{ column_id: "skill_version", filter_config: {
+      col_type: "SYSTEM_METRIC", filter_type: "number", filter_op: operator, filter_value: value,
+    } }] };
+    expect(await captureReopen({ ...queryWith(TRACES), filters: [stored] })).toEqual(expected);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(h.write.mutateAsync.mock.lastCall[0].data.query_config).toEqual(expected);
+  });
+
+  it.each(["global", "metric"].flatMap((owner) => ["no project", "denied", "dismissed"].map((result) => [owner, result])))(
+    "preserves the %s predicate and preview when field replacement is %s", async (owner, result) => {
+      setSkillTracesOverride(true);
+      const get = vi.spyOn(axios, "get");
+      if (result === "denied") get.mockRejectedValue({ statusCode: 403, code: "permission_denied" });
+      else get.mockResolvedValue({ data: { result: { values: [{ value: EVAL, label: "Available skill" }] } } });
+      const item = { column_id: "skill.id", source: "traces", group: 2, filter_config: {
+        col_type: "SKILL", filter_type: "text", filter_op: "equals", filter_value: COLUMN,
+      } };
+      const saved = queryWith(owner === "metric" ? { ...TRACES, filters: [item] } : TRACES);
+      if (owner === "global") saved.filters = [item];
+      if (result !== "no project") saved.project_ids = [project];
+      await renderBreakdownPreview("line", saved);
+      fireEvent.click(screen.getByText("Skill", { exact: true }));
+      fireEvent.click(await screen.findByRole("button", { name: "Skill (Traces)" }));
+      const message = { "no project": "Select one observability project to see skill values.", denied: "You cannot view skill values for this project.", dismissed: "Available skill" }[result];
+      const choice = await screen.findByText(message);
+      if (result === "dismissed") fireEvent.click(choice);
+      expect(get).toHaveBeenCalledTimes(result === "no project" ? 0 : 1);
+      expect(screen.getByRole("button", { name: "1 selected" })).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId("preview-chart"));
+      await waitFor(() => expect(screen.queryByText(message)).toBeNull());
+      expect(screen.getByTestId("preview-chart")).toBeInTheDocument();
+      expect(h.query.mutate).toHaveBeenCalledOnce();
+      expect(h.query.mutate.mock.lastCall[0].queryConfig).toEqual(saved);
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      expect(h.write.mutateAsync.mock.lastCall[0].data.query_config).toEqual(saved);
+    },
+  );
+
+  it.each([["old label", "chip"], [EVAL, "chip"], ["old label", "field"]])("previews explicit scoped reselection of %s via the %s", async (historical, opener) => {
+    setSkillTracesOverride(true);
+    vi.spyOn(axios, "get").mockResolvedValue({ data: { result: { values: [{ value: EVAL, label: "Observed version" }] } } });
+    const saved = { ...queryWith(TRACES), project_ids: [project], filters: [{ column_id: "skill_version", source: "traces",
+      filter_config: { col_type: "SYSTEM_METRIC", filter_type: "text", filter_op: "equals", filter_value: historical } }] };
+    await captureReopen(saved);
+    if (opener === "field") {
+      fireEvent.click(screen.getByText("Skill version", { exact: true }));
+      fireEvent.click(await screen.findByRole("button", { name: "Skill version (Traces)" }));
+    } else fireEvent.click(screen.getByRole("button", { name: "1 selected" }));
+    const version = await screen.findByRole("button", { name: "Observed version" });
+    expect(screen.queryByText(historical)).toBeNull();
+    expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
+    fireEvent.click(version);
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    const expected = [{ column_id: "skill.version_id", source: "traces",
+      filter_config: { col_type: "SKILL", filter_type: "text", filter_op: "in", filter_value: [EVAL] } }];
+    await waitFor(() => expect(h.query.mutate.mock.lastCall[0].queryConfig.filters).toEqual(expected));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(h.write.mutateAsync.mock.lastCall[0].data.query_config.filters).toEqual(expected);
+  });
+
+  it.each([
+    ["URL", start, end],
+    ["saved", "2026-01-01T00:00:00.123450Z", "2026-01-01T00:00:00.123451Z"],
+    ["saved", "2026-01-01T00:00:00.123456Z", "2026-01-02T00:00:00.654321Z"],
+  ])("keeps %s bounds %s to %s identical in preview, scoped lookup and Save", async (origin, from, to) => {
+    setSkillTracesOverride(true);
+    const get = vi.spyOn(axios, "get").mockResolvedValue({ data: { result: { values: [{ value: COLUMN, label: "Refund" }] } } });
+    const saved = queryWith(TRACES);
+    saved.filters = [
+      { column_id: "project", source: "traces", filter_config: { filter_type: "text", filter_op: "equals", filter_value: project } },
+      { column_id: "skill.id", source: "traces", filter_config: { col_type: "SKILL", filter_type: "text", filter_op: "equals", filter_value: COLUMN } },
+    ];
+    const time_range = { custom_start: from, custom_end: to };
+    if (origin === "URL") window.history.replaceState({}, "", `?${new URLSearchParams({ timePreset: "custom", ...time_range })}`);
+    else saved.time_range = time_range;
+    await renderBreakdownPreview("line", saved);
+    expect(h.query.mutate.mock.lastCall[0].queryConfig.time_range).toEqual(time_range);
+    await screen.findByTestId("preview-chart");
+    fireEvent.click(screen.getByText(/^[A-Za-z]{3} \d{2} - [A-Za-z]{3} \d{2}$/));
+    const done = await screen.findByRole("button", { name: "Done" });
+    expect(done).toBeEnabled();
+    fireEvent.click(done);
+    fireEvent.click(await screen.findByRole("button", { name: "1 selected" }));
+    await screen.findByRole("button", { name: "Refund" });
+    expect(get.mock.lastCall[1].params).toMatchObject({ project_id: project, from, to });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect(screen.getByTestId("preview-chart")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(h.write.mutateAsync.mock.lastCall[0].data.query_config).toMatchObject({ time_range, filters: saved.filters });
+    expect(h.query.mutate).toHaveBeenCalledOnce();
+  });
+
+  it("does not save or refresh with an incomplete custom override", async () => {
+    window.history.replaceState({}, "", `?timePreset=custom&custom_start=${start}`);
+    renderSavedWidget(queryWith(TRACES));
+    fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+    expect(h.write.mutateAsync).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Widget actions" }));
+    expect(await screen.findByRole("menuitem", { name: "Refresh Data" })).toHaveAttribute("aria-disabled", "true");
+    expect(h.query.mutate).not.toHaveBeenCalled();
+  });
+
+  it("uses the effective load result per group for field choices and agent lookups", async () => {
+    setSkillTracesOverride(true);
+    const get = vi.spyOn(axios, "get").mockImplementation((_, { params }) => Promise.resolve({ data: { result: { values: [
+      { value: "agent", label: params.load_result === "failed" ? "Failed-only agent" : "Loaded agent" },
+    ] } } }));
+    const local = { column_id: "skill.agent", group: 2, source: "traces", filter_config: {
+      col_type: "SKILL", filter_type: "text", filter_op: "in", filter_value: ["first", "second"],
+    } };
+    const saved = queryWith({ ...TRACES, filters: [local] });
+    saved.project_ids = [project];
+    saved.filters = [{ column_id: "skill.load_result", source: "traces", filter_config: {
+      col_type: "SKILL", filter_type: "text", filter_op: "equals", filter_value: "failed",
+    } }];
+    await captureReopen(saved);
+    fireEvent.click(screen.getByText("Filter", { selector: ".filter-section-title" }));
+    expect(await screen.findByRole("button", { name: "Skill agent (Traces)" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Skill version (Traces)" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Skill agent (Traces)" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Failed-only agent" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByRole("button", { name: "2 selected" }));
+    await screen.findByRole("button", { name: "Loaded agent" });
+    expect(get.mock.calls.map(([, { params }]) => params.load_result ?? "loaded")).toEqual(["failed", "loaded"]);
+  });
+
+  it("preserves a saved project bound, correlation group, scalar and blank agent on reopen", async () => {
+    const filter = { column_id: "skill.id", group: 7, source: "traces", filter_config: { col_type: "SKILL", filter_type: "text", filter_op: "equals", filter_value: COLUMN } };
+    const saved = queryWith({ ...TRACES, filters: [{ ...filter, column_id: "skill.agent", filter_config: { ...filter.filter_config, filter_value: "" } }] });
+    saved.filters = [filter, PROJECT_FILTER];
+    delete saved.project_ids;
+    saved.projectIds = [project];
+    const { projectIds, ...rest } = saved;
+    expect(await captureReopen(saved)).toEqual({ ...rest, project_ids: projectIds });
+  });
+
   it.each(["avg", "count", "count_distinct"])(
     "preserves the requested text annotation operation %s on reopen",
     async (aggregation) => {
@@ -700,8 +971,8 @@ describe("restoreWidgetQueryItem typed saved contract", () => {
   );
 });
 
-async function renderBreakdownPreview(chartType) {
-  await captureReopen(SAVED_NUMERIC, chartType);
+async function renderBreakdownPreview(chartType, config = SAVED_NUMERIC) {
+  await captureReopen(config, chartType);
   const response = {
     data: {
       result: {
@@ -709,7 +980,7 @@ async function renderBreakdownPreview(chartType) {
         query_status: "complete",
         query_sampled: false,
         query_completed_at: "2026-07-09T01:00:00Z",
-        metrics: SAVED_NUMERIC.metrics.map((metric, index) => ({
+        metrics: config.metrics.map((metric, index) => ({
           ...metric,
           query_complete: true,
           query_status: "complete",

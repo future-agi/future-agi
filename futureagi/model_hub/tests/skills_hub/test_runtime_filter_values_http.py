@@ -122,6 +122,22 @@ def test_invalid_queries_are_typed_before_ch(
     assert response.data["code"] == "invalid_runtime_query"
 
 
+def test_window_can_end_at_server_time_but_not_after(
+    user, organization, workspace, query, monkeypatch
+):
+    now = timezone.now()
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    statements = service(monkeypatch, [])
+    response = get(user, organization, workspace, {**query, "to": now.isoformat()})
+    assert response.status_code == 200, response.data
+
+    future = now + timedelta(microseconds=1)
+    response = get(user, organization, workspace, {**query, "to": future.isoformat()})
+    assert response.status_code == 400, response.data
+    assert response.data["code"] == "invalid_runtime_query"
+    assert len(statements) == 1
+
+
 def test_foreign_project_denied(
     user, organization, workspace, query, project, monkeypatch
 ):
@@ -138,6 +154,71 @@ def test_foreign_project_denied(
     response = get(user, organization, workspace, query)
     assert response.status_code == 403
     assert response.data["code"] == "project_not_readable"
+
+
+def test_missing_project_does_not_widen_read(
+    user, organization, workspace, query, monkeypatch
+):
+    statements = service(monkeypatch, [])
+    query.pop("project_id")
+    response = get(user, organization, workspace, query)
+    assert response.status_code == 400
+    assert response.data["code"] == "invalid_runtime_query"
+    assert not statements
+
+
+@pytest.mark.parametrize("legacy_null_workspace", [False, True])
+def test_default_workspace_never_includes_another_organization(
+    user,
+    organization,
+    workspace,
+    query,
+    project,
+    hub_other_org_workspace,
+    monkeypatch,
+    legacy_null_workspace,
+):
+    assert workspace.is_default
+    # Exercise both compatibility branches: a foreign default and a legacy
+    # project with no workspace. Neither is part of this organization.
+    hub_other_org_workspace.is_default = True
+    hub_other_org_workspace.save(update_fields=["is_default"])
+    Project.no_workspace_objects.filter(pk=project.pk).update(
+        organization_id=hub_other_org_workspace.organization_id,
+        workspace=None if legacy_null_workspace else hub_other_org_workspace,
+    )
+    statements = service(monkeypatch, [])
+    response = get(user, organization, workspace, query)
+    assert response.status_code == 403
+    assert response.data["code"] == "project_not_readable"
+    assert not statements
+
+
+def test_cursor_cannot_be_replayed_in_another_readable_project(
+    user, organization, workspace, query, monkeypatch
+):
+    other = Project.objects.create(
+        organization=organization,
+        workspace=workspace,
+        name="Second project",
+        trace_type="observe",
+        model_type="GenerativeLLM",
+    )
+    statements = service(monkeypatch, [{"value": "a"}, {"value": "b"}])
+    query = {**query, "limit": 1}
+    first = get(user, organization, workspace, query)
+    assert first.status_code == 200
+    cursor = first.data["result"]["next_cursor"]
+    assert cursor
+    response = get(
+        user,
+        organization,
+        workspace,
+        {**query, "project_id": str(other.pk), "cursor": cursor},
+    )
+    assert response.status_code == 400
+    assert response.data["code"] == "invalid_runtime_query"
+    assert len(statements) == 1
 
 
 def test_foreign_skill_denied(user, organization, workspace, query, monkeypatch):

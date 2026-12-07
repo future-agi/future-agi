@@ -28,8 +28,10 @@ import {
 
 // Keep the real dashboard, calendar, WidgetChart, React Query and Axios request
 // path. MSW replaces only the server; metric cards render without a chart stub.
+const navigate = vi.hoisted(() => vi.fn());
 vi.mock("react-router-dom", async (original) => ({
   ...(await original()),
+  useNavigate: () => navigate,
   useParams: () => ({ dashboardId: "date-dashboard" }),
 }));
 vi.mock("../hooks/useCanEditDashboard", () => ({
@@ -260,6 +262,16 @@ describe("dashboard date request integration", () => {
     await advance(0);
     expect(requests).toHaveLength(3);
     expect(requests[2].body.time_range).toEqual(customDay);
+  });
+
+  it("carries the dashboard's exact custom day into the widget editor", async () => {
+    await openDashboard();
+    setCustomDay();
+    await advance(0);
+    fireEvent.click(screen.getByText(widget.name));
+    const url = new URL(navigate.mock.lastCall[0], "https://example.invalid");
+    expect(url.pathname).toBe(`/dashboard/dashboards/date-dashboard/widget/${widget.id}`);
+    expect(Object.fromEntries(url.searchParams)).toEqual({ timePreset: "custom", ...customDay });
   });
 
   it("does not query an intermediate preset when the pending selection returns to Default", async () => {

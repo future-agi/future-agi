@@ -8,9 +8,16 @@ import {
   waitFor,
   within,
 } from "src/utils/test-utils";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import axios from "src/utils/axios";
+import DashboardSkillValuePicker from "../DashboardSkillValuePicker";
 import { getFilterValueReadState } from "src/utils/queryReadState";
 
 const useResolvedFilterOptionsMock = vi.fn();
+const tenant = vi.hoisted(() => ({ workspace: "ws-a" }));
+vi.mock("src/auth/hooks", () => ({ useAuthContext: () => ({ authenticated: true, user: { id: "reader" } }) }));
+vi.mock("src/contexts/OrganizationContext", () => ({ useOrganization: () => ({ isReady: true, currentOrganizationId: "org-a" }) }));
+vi.mock("src/contexts/WorkspaceContext", () => ({ useWorkspace: () => ({ isReady: true, currentWorkspaceId: tenant.workspace }) }));
 
 vi.mock("src/components/filter-value-label", () => ({
   default: () => null,
@@ -673,6 +680,182 @@ describe("WidgetEditor property-catalog loading state", () => {
         propertyCatalogNotReady: false,
       }),
     ).toBe(false);
+  });
+});
+
+describe("dashboard skill value picker", () => {
+  const projectId = "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa";
+  const page = (values = [], next_cursor = null) => ({ data: { result: { values, next_cursor, truncated: false } } });
+  const mount = (patch = {}) => {
+    const client = new QueryClient({ defaultOptions: { queries: { gcTime: 0 } } });
+    const props = { filter: { type: "skill", id: "skill_version", value: [] }, enabled: true, projectId, timePreset: "7D",
+      onClick: vi.fn(), onApply: vi.fn(), innerRef: vi.fn(), onClose: vi.fn(), open: true, ...patch };
+    const view = (extra) => <QueryClientProvider client={client}><DashboardSkillValuePicker {...props} {...extra} /></QueryClientProvider>;
+    const result = render(view());
+    return { onApply: props.onApply, update: (extra) => result.rerender(view(extra)) };
+  };
+  afterEach(() => {
+    tenant.workspace = "ws-a";
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["today", null, "2026-02-03T00:00:00.000Z"],
+    [
+      "custom",
+      ["2026-02-03T00:00:00.000123Z", "2026-02-03T00:00:10Z"],
+      "2026-02-03T00:00:00.000123Z",
+    ],
+  ])("recovers a %s window and freezes it", async (preset, range, from) => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-02-03T00:00:10Z"));
+      const get = vi
+        .spyOn(axios, "get")
+        .mockResolvedValueOnce(page([{ value: "one", label: "First" }], "next"))
+        .mockResolvedValueOnce(page());
+      mount({ timePreset: preset, customDateRange: range });
+      const advance = (ms) => act(() => vi.advanceTimersByTimeAsync(ms));
+      await advance(50_000);
+      expect(get).not.toHaveBeenCalled();
+      await advance(1);
+      expect(get).toHaveBeenCalledTimes(1);
+      const first = get.mock.calls[0][1].params;
+      expect(first).toMatchObject({ from, to: "2026-02-03T00:00:00.001Z" });
+      await advance(60_000);
+      fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+      expect(get).toHaveBeenCalledTimes(2);
+      expect(get.mock.lastCall[1].params).toEqual({ ...first, cursor: "next" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("uses server-side version-label matches and freezes the window across cursor pages", async () => {
+    const get = vi.spyOn(axios, "get").mockResolvedValueOnce(page())
+      .mockResolvedValueOnce(page([{ value: "v1", label: "Refund v1" }], "opaque"))
+      .mockResolvedValueOnce(page([{ value: "v2", label: "Refund v2" }]));
+    const { onApply } = mount();
+    await screen.findByText("No values found");
+    fireEvent.change(screen.getByLabelText("Search skill values"), { target: { value: "production" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Refund v1" }));
+    expect(screen.queryByText(/Specify:/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Refund v2" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect(onApply).toHaveBeenCalledWith(["v1", "v2"]);
+    const first = get.mock.calls[0][1].params;
+    expect(Date.parse(first.to) - Date.parse(first.from)).toBe(
+      7 * 86_400_000 - 60_000,
+    );
+    expect(get.mock.calls.map(([url, { params }]) => [url, params])).toEqual([
+      ["/model-hub/skills/filter-values/", first],
+      ["/model-hub/skills/filter-values/", { ...first, q: "production" }],
+      ["/model-hub/skills/filter-values/", { ...first, q: "production", cursor: "opaque" }],
+    ]);
+  });
+
+  it("restarts an expired cursor without reusing it or changing the bounds", async () => {
+    const get = vi.spyOn(axios, "get")
+      .mockResolvedValueOnce(page([{ value: "one", label: "First" }], "expired"))
+      .mockRejectedValueOnce({ response: { status: 400, data: { code: "invalid_runtime_query" } } })
+      .mockResolvedValueOnce(page([{ value: "two", label: "Fresh page" }]));
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: "Next page" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Restart at first page" }));
+    await screen.findByRole("button", { name: "Fresh page" });
+    expect(get.mock.calls.map(([, config]) => config.params.cursor)).toEqual([undefined, "expired", undefined]);
+    expect(get.mock.lastCall[1].params).toEqual(get.mock.calls[0][1].params);
+  });
+
+  it("does not replace current results with a late answer for an old search", async () => {
+    const old = deferred();
+    const get = vi.spyOn(axios, "get").mockReturnValueOnce(old.promise).mockResolvedValueOnce(page());
+    mount();
+    await waitFor(() => expect(get).toHaveBeenCalledOnce());
+    fireEvent.change(screen.getByLabelText("Search skill values"), { target: { value: "x".repeat(201) } });
+    await screen.findByText("No values found");
+    expect(get.mock.lastCall[1].params.q).toBe("x".repeat(200));
+    await act(async () => old.resolve(page([{ value: "old", label: "Old result" }])));
+    expect(screen.queryByText("Old result")).toBeNull();
+    expect(screen.queryByText(/Specify:/)).toBeNull();
+  });
+
+  it.each([
+    { statusCode: 403, code: "permission_denied", detail: "private detail" },
+    { response: { status: 403, data: { detail: "private detail" } } },
+  ])("does not show saved agents, diagnostics or retry on denial", async (error) => {
+    const get = vi.spyOn(axios, "get").mockRejectedValue(error);
+    mount({ filter: { id: "skill_agent", type: "skill", value: ["private agent"] } });
+    await screen.findByText("You cannot view skill values for this project.");
+    expect(screen.getByRole("button", { name: "1 selected" })).toBeInTheDocument();
+    expect(screen.queryByText(/private agent|private detail|Specify:|No values found/)).toBeNull();
+    expect(screen.queryByTitle(/private agent/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(get.mock.calls[0][0]).toBe("/model-hub/skills/filter-values/");
+  });
+
+  it("allows the 64th selection but not a 65th, including across pages", async () => {
+    const retained = Array.from({ length: 63 }, (_, i) => `v${i}`);
+    vi.spyOn(axios, "get").mockResolvedValueOnce(page([{ value: "a", label: "Version A" }], "next"))
+      .mockResolvedValueOnce(page([{ value: "a", label: "Version A" }, { value: "b", label: "Version B" }]));
+    const { onApply } = mount({ filter: { id: "skill_version", value: retained } });
+    fireEvent.click(await screen.findByRole("button", { name: "Version A" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(await screen.findByRole("button", { name: "Version B" })).toBeDisabled();
+    expect(screen.getByText("Select up to 64 values per filter.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Version A" }));
+    fireEvent.click(screen.getByRole("button", { name: "Version B" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect(onApply).toHaveBeenCalledWith([...retained, "b"]);
+  });
+
+  it("measures agent values in UTF-8 bytes without truncating identities", async () => {
+    const fits = "é".repeat(2048);
+    vi.spyOn(axios, "get").mockResolvedValue(page([{ value: fits, label: "Fits" }, { value: `${fits}x`, label: "Too long" }]));
+    const { onApply } = mount({ filter: { id: "skill_agent", value: [] } });
+    expect(await screen.findByRole("button", { name: "Too long" })).toBeDisabled();
+    expect(screen.getByText(/4096 UTF-8 bytes/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Fits" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect(onApply).toHaveBeenCalledWith([fits]);
+  });
+
+  it("retries an unavailable read, distinguishing pending and successful empty", async () => {
+    const retry = deferred();
+    const get = vi.spyOn(axios, "get").mockRejectedValueOnce({ response: { status: 503 } }).mockReturnValueOnce(retry.promise);
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText("No values found")).toBeNull();
+    await act(async () => retry.resolve(page()));
+    await screen.findByText("No values found");
+    expect(get.mock.calls[1][1].params).toEqual(get.mock.calls[0][1].params);
+  });
+
+  it.each([{ enabled: false }, { projectId: null }, { timePreset: "custom", customDateRange: [null, null] }])(
+    "does not read with incomplete or disabled scope %j", (patch) => {
+      const get = vi.spyOn(axios, "get");
+      mount(patch);
+      expect(screen.getByText(/Select one observability project|Skill values are unavailable|Select a valid time range/)).toBeInTheDocument();
+      expect(get).not.toHaveBeenCalled();
+    },
+  );
+
+  it("drops an in-flight response when project and workspace change", async () => {
+    const first = deferred();
+    const get = vi.spyOn(axios, "get").mockReturnValueOnce(first.promise).mockResolvedValueOnce(page());
+    const { update } = mount();
+    await screen.findByText("Loading skill values…");
+    await waitFor(() => expect(get).toHaveBeenCalledOnce());
+    tenant.workspace = "ws-b";
+    update({ projectId: "bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb" });
+    await screen.findByText("No values found");
+    await act(async () => first.resolve(page([{ value: "old-id", label: "Old tenant" }])));
+    expect(screen.queryByText("Old tenant")).toBeNull();
+    expect(get.mock.calls[0][1].signal.aborted).toBe(true);
+    expect(get.mock.calls[1][1].headers["X-Workspace-Id"]).toBe("ws-b");
   });
 });
 

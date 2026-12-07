@@ -164,18 +164,11 @@ describe("buildTimeRangePayload", () => {
     expect(buildTimeRangePayload("7D")).toEqual({ preset: "7D" });
   });
 
-  it("custom without a range → falls back to the default preset", () => {
-    expect(buildTimeRangePayload("custom", null)).toEqual({
-      preset: DEFAULT_DATE_PRESET,
-    });
-  });
-
-  it("custom with a malformed date → falls back to the default preset", () => {
-    const good = new Date("2026-03-26T00:00:00.000Z");
-    expect(buildTimeRangePayload("custom", [good, new Date("nope")])).toEqual({
-      preset: DEFAULT_DATE_PRESET,
-    });
-  });
+  it.each([{ range: null }, { range: [NOW, new Date("nope")] }, { range: [NOW, NOW] }, { range: [NOW, new Date(+NOW - DAY)] }])(
+    "does not substitute a preset for invalid custom dates", ({ range }) => {
+      expect(buildTimeRangePayload("custom", range)).toBeNull();
+    },
+  );
 
   it("an off-contract preset → normalized to the default (no off-enum value ships)", () => {
     expect(buildTimeRangePayload("not-a-preset")).toEqual({
@@ -185,15 +178,14 @@ describe("buildTimeRangePayload", () => {
 });
 
 describe("resolveInitialTimeRange", () => {
-  it("saved custom range (no url preset) → custom UI state with Date objects", () => {
+  it("retains saved wire bounds in custom state until an edit", () => {
     const saved = {
       custom_start: "2026-03-26T00:00:00.000Z",
       custom_end: "2026-04-29T00:00:00.000Z",
     };
     const r = resolveInitialTimeRange(saved, null);
     expect(r.timePreset).toBe("custom");
-    expect(r.customDateRange[0].toISOString()).toBe(saved.custom_start);
-    expect(r.customDateRange[1].toISOString()).toBe(saved.custom_end);
+    expect(r.customDateRange).toEqual([saved.custom_start, saved.custom_end]);
   });
 
   it("url preset overrides a saved custom range", () => {
@@ -221,10 +213,10 @@ describe("resolveInitialTimeRange", () => {
     });
   });
 
-  it("malformed saved custom range → default preset (no Invalid Date crash)", () => {
+  it("malformed saved custom range stays incomplete instead of changing scope", () => {
     const saved = { custom_start: "garbage", custom_end: "also-garbage" };
     expect(resolveInitialTimeRange(saved, null)).toEqual({
-      timePreset: DEFAULT_DATE_PRESET,
+      timePreset: "custom",
       customDateRange: null,
     });
   });

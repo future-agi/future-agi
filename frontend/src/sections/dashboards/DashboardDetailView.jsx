@@ -60,7 +60,7 @@ import { useSnackbar } from "src/components/snackbar";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import WidgetChart from "./WidgetChart";
 import SQLQueryWidget from "src/sections/projects/SQLQuery/SQLQueryWidget";
-import { resolveGlobalDateRange } from "./dashboardDateRange";
+import { dashboardCustomDates, dashboardDisplayDates, dashboardTimeSearch, resolveGlobalDateRange } from "./dashboardDateRange";
 import useCanEditDashboard from "./hooks/useCanEditDashboard";
 import TruncatedTooltipText from "./TruncatedTooltipText";
 import {
@@ -97,10 +97,10 @@ function computeRows(widgets) {
   return rows;
 }
 
-const widgetEditPath = (widget, dashboardId, datePreset) =>
+const widgetEditPath = (widget, dashboardId, timeSearch) =>
   widget.query_config?.source === "sql"
     ? `/dashboard/observe/${encodeURIComponent(widget.query_config.project_id)}/query?saved=${encodeURIComponent(widget.query_config.saved_query_id)}`
-    : `/dashboard/dashboards/${dashboardId}/widget/${widget.id}${datePreset ? `?timePreset=${datePreset}` : ""}`;
+    : `/dashboard/dashboards/${dashboardId}/widget/${widget.id}${timeSearch}`;
 
 const widgetPropType = PropTypes.shape({
   id: PropTypes.oneOfType([PropTypes.string, PropTypes.number]).isRequired,
@@ -490,7 +490,7 @@ function DraggableWidgetCard({
   globalDateRange,
   _isDragActive,
   rowHeight,
-  datePreset,
+  timeSearch,
   isReadOnly,
   refreshRequestId,
   onQuerySettled,
@@ -579,7 +579,7 @@ function DraggableWidgetCard({
                 }}
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={() =>
-                  navigate(widgetEditPath(widget, dashboardId, datePreset))
+                  navigate(widgetEditPath(widget, dashboardId, timeSearch))
                 }
               >
                 {widget.name}
@@ -599,7 +599,7 @@ function DraggableWidgetCard({
                       size="small"
                       onClick={() =>
                         navigate(
-                          widgetEditPath(widget, dashboardId, datePreset),
+                          widgetEditPath(widget, dashboardId, timeSearch),
                         )
                       }
                     >
@@ -685,7 +685,7 @@ DraggableWidgetCard.propTypes = {
   globalDateRange: PropTypes.object,
   _isDragActive: PropTypes.bool,
   rowHeight: PropTypes.number,
-  datePreset: PropTypes.string,
+  timeSearch: PropTypes.string,
   isReadOnly: PropTypes.bool,
   refreshRequestId: PropTypes.number,
   onQuerySettled: PropTypes.func,
@@ -771,7 +771,9 @@ export default function DashboardDetailView() {
   const [datePreset, setDatePreset] = useState(
     () => searchParams.get("timePreset") || null,
   );
-  const [customDateRange, setCustomDateRange] = useState(null); // [start, end]
+  const [customDateRange, setCustomDateRange] = useState(() => dashboardCustomDates(searchParams));
+  const displayDates = useMemo(() => dashboardDisplayDates(customDateRange), [customDateRange]);
+  const timeSearch = dashboardTimeSearch(datePreset, customDateRange);
   const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
   const customDateAnchorRef = useRef(null);
   const [appliedDatePreset, setAppliedDatePreset] = useState(datePreset);
@@ -1401,7 +1403,7 @@ export default function DashboardDetailView() {
               }
               label={
                 datePreset === "custom" && customDateRange
-                  ? `${format(customDateRange[0], "MMM dd")} - ${format(getDateRangeDisplayEnd(customDateRange), "MMM dd")}`
+                  ? `${format(displayDates[0], "MMM dd")} - ${format(getDateRangeDisplayEnd(displayDates), "MMM dd")}`
                   : "Custom"
               }
               size="small"
@@ -1440,10 +1442,9 @@ export default function DashboardDetailView() {
             onClose={() => setIsDatePickerOpen(false)}
             anchorEl={customDateAnchorRef.current}
             value={customDateRange}
+            displayValue={displayDates}
             setDateFilter={(filter) => {
-              if (filter && filter[0] && filter[1]) {
-                setCustomDateRange([new Date(filter[0]), new Date(filter[1])]);
-              }
+              if (filter?.[0] && filter[1]) setCustomDateRange([...filter]);
             }}
             setDateOption={applyCustomDatePreset}
           />
@@ -1514,7 +1515,7 @@ export default function DashboardDetailView() {
                     disabled={isReadOnly}
                     onClick={() =>
                       navigate(
-                        `/dashboard/dashboards/${dashboardId}/widget/new${datePreset ? `?timePreset=${datePreset}` : ""}`,
+                        `/dashboard/dashboards/${dashboardId}/widget/new${timeSearch}`,
                       )
                     }
                   >
@@ -1620,7 +1621,7 @@ export default function DashboardDetailView() {
                               globalDateRange={globalDateRange}
                               isDragActive={!!activeWidget}
                               rowHeight={rowHeight}
-                              datePreset={datePreset}
+                              timeSearch={timeSearch}
                               isReadOnly={isReadOnly}
                               refreshRequestId={refreshRequestId}
                               onQuerySettled={handleWidgetQuerySettled}
@@ -1683,7 +1684,7 @@ export default function DashboardDetailView() {
                   startIcon={<Iconify icon="solar:add-linear" />}
                   onClick={() =>
                     navigate(
-                      `/dashboard/dashboards/${dashboardId}/widget/new${datePreset ? `?timePreset=${datePreset}` : ""}`,
+                      `/dashboard/dashboards/${dashboardId}/widget/new${timeSearch}`,
                     )
                   }
                   sx={{ borderStyle: "dashed" }}
@@ -1708,7 +1709,7 @@ export default function DashboardDetailView() {
         <MenuItem
           onClick={() => {
             if (menuWidget) {
-              navigate(widgetEditPath(menuWidget, dashboardId, datePreset));
+              navigate(widgetEditPath(menuWidget, dashboardId, timeSearch));
             }
             closeWidgetMenu();
           }}
