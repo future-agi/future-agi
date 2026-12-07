@@ -10,6 +10,7 @@ addIcon('solar:copy-linear', { width: 24, height: 24, body: '<g fill="none" stro
 addIcon('solar:info-circle-linear', { width: 24, height: 24, body: '<g fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><path stroke-linecap="round" d="M12 11v6"/></g><circle cx="12" cy="7" r="1" fill="currentColor"/>' });
 addIcon('solar:wallet-linear', { width: 24, height: 24, body: '<g fill="none" stroke="currentColor" stroke-width="1.5"><path stroke-linejoin="round" d="M20 8V6a3 3 0 0 0-3-3H6a4 4 0 0 0-4 4v10a4 4 0 0 0 4 4h12a4 4 0 0 0 4-4v-5a4 4 0 0 0-4-4H6a2 2 0 0 1 0-4"/><path d="M22 12h-5a2 2 0 0 0 0 4h5"/></g><circle cx="17" cy="14" r="1" fill="currentColor"/>' });
 addIcon('solar:archive-linear', { width: 24, height: 24, body: '<g fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="18" height="5" rx="2"/><path d="M5 8v10a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3V8"/><path stroke-linecap="round" d="M10 12h4"/></g>' });
+addIcon('solar:link-round-linear', { width: 24, height: 24, body: '<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/></g>' });
 
 // Official Solar linear definitions, bundled locally so skill navigation works
 // on offline/self-hosted installations. The preferred magic-stick icon is not

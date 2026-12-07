@@ -211,6 +211,10 @@ describe("Skills integration boundaries", () => {
     expect(routePaths.indexOf("reviews")).toBeLessThan(
       routePaths.indexOf(":skillId"),
     );
+    expect(routePaths.indexOf("webhooks")).toBeGreaterThan(-1);
+    expect(routePaths.indexOf("webhooks")).toBeLessThan(
+      routePaths.indexOf(":skillId"),
+    );
     const allowance = children.elements.find((node) =>
       node.properties.some(
         (property) =>
@@ -242,6 +246,7 @@ describe("Skills integration boundaries", () => {
       [paths.dashboard.skills.reviews, "reviews"],
       [paths.dashboard.skills.archived, "archived"],
       [paths.dashboard.skills.allowance, "allowance"],
+      [paths.dashboard.skills.webhooks, "webhooks"],
       [paths.dashboard.skills.edit("skill-id"), ":skillId/edit"],
     ]) {
       expect(matchRoutes(routes, url).at(-1).route.path).toBe(expected);

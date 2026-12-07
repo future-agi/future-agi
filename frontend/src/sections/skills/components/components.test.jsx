@@ -174,9 +174,11 @@ it('registers shared controls and tree arrows locally for offline use', () => {
   for (const icon of [SKILLS_NAV_ICON, 'solar:alt-arrow-right-linear', 'solar:alt-arrow-down-linear', 'solar:copy-linear', 'solar:menu-dots-bold', 'solar:info-circle-linear', 'solar:wallet-linear', 'solar:archive-linear']) expect(iconExists(icon)).toBe(true);
 });
 
-const navigation = vi.hoisted(() => ({ bindings: {}, enabled: true, campaigns: false, contract: true, allowance: true, archived: true, role: { ready: false, isViewer: false } }));
+const navigation = vi.hoisted(() => ({ bindings: {}, enabled: true, campaigns: false, contract: true, allowance: true, archived: true, webhooks: false, role: { ready: false, isViewer: false } }));
 vi.mock('src/api/skills/testing', () => ({ useSkillV11Scope: () => ({ enabled: navigation.enabled, identity: 'workspace-a' }) }));
 vi.mock('src/api/skills/r3-spend', () => ({ spendPolicyReady: () => navigation.allowance }));
+// Webhook settings stay out of these menus whatever the generated contract holds; SkillsWebhooksPage.test.jsx covers them.
+vi.mock('src/api/skills/webhooks', () => ({ webhooksReady: () => navigation.webhooks }));
 vi.mock('src/api/skills/context-campaigns', () => ({ campaignsContractReady: () => navigation.contract, useContextCampaignAvailability: () => ({ data: { enabled: navigation.campaigns } }) }));
 vi.mock('../contexts/ContextLibraryView', () => ({ useContextAuthoring: () => ({ bindings: navigation.bindings }) }));
 vi.mock('../utils/access', () => ({ useSkillsAccess: () => navigation.role }));
