@@ -1,0 +1,269 @@
+import { request } from '@playwright/test';
+import { test, expect } from '../../lib/licensed-customer';
+import type { TestActor } from '../../lib/provisioning';
+import { sendTrace } from '../../lib/otlp';
+import { E2E } from '../../lib/env';
+import { POLL } from '../../lib/state-probe';
+import type { StateProbe } from '../../lib/state-probe';
+import { flowAnnotation } from '../../lib/flow-meta';
+
+// The E2E frontend is built with VITE_INSIGHTS_HUB=on (README "The Insights hub build
+// flag"), and the licensed-customer org may use Instant eval, so the hub's Ask tab
+// opens the composer itself rather than its upgrade page (INSIGHTSHUB-E2E-001).
+
+// README's browser first-paint ceiling, not the default 10-second expect budget.
+const UI_READY = 60_000;
+const ui = expect.configure({ timeout: UI_READY });
+
+// frontend/src/routes/paths.js insightsHub and routes/sections/dashboard.jsx.
+const HUB = '/dashboard/insights';
+// INSTANT_EVAL_CONFIRM_ROWS=3 on the test backend (e2e/stack/docker-compose.e2e.yml):
+// four traces are one past the confirm size. A fifth lands while the confirm is open,
+// so the server's count at the start is past what was confirmed.
+const TRACES = 4;
+const CONFIRM_ROWS = 3;
+// The largest sample that starts without a confirm: the confirm size, under the view's 4.
+const SAMPLE = CONFIRM_ROWS;
+// useInstantEval.js estimateAsk / startAskRun (tracer/views/instant_eval_scale.py).
+const ESTIMATE = '/tracer/instant-eval/estimate/';
+const START = '/tracer/instant-eval/start/';
+// src/utils/axios.js endpoints.develop.apiKey.status / .create, and the body
+// AIProviders.jsx posts for a first TypeSafe key (as OBS-E2E-064 sends it).
+const PROVIDER_STATUS = '/model-hub/develops/provider-status/';
+const API_KEYS = '/model-hub/api-keys/';
+const TYPESAFE_KEY_BODY = { provider: 'typesafe', key: 'e2e-decision-typesafe-key', has_key: false };
+// HubFrame.jsx: the tab row; FixedTab names an allowed tab by its label alone.
+const TAB_ROW = 'Insights tabs';
+const ASK_TAB = 'Ask';
+// AskPage.jsx Welcome: the new question about traces, with nothing run yet.
+const ASK_ABOUT_TRACES = 'Ask about recent traces';
+// DateRangePill.jsx DATE_OPTIONS, as observeScope.js datePresetOf sends them. The
+// composer starts on the past week (askScope.js seedScope).
+const PRESETS = ['Today', 'Yesterday', '7D', '30D', '3M', '6M', '12M'];
+const ROLLING = ['7D', '30D', '3M', '6M', '12M'];
+const DATE_PILL = 'Past 7D';
+// page/AskComposer.jsx ConfirmDrawer: the hub's confirm, with the sample it offers.
+const SAMPLE_LINE = new RegExp(
+  `^A sample of ${SAMPLE}: .+\\. You can pause or stop it while it runs\\.$`);
+
+interface Estimate { result: { population: number; rows_to_read: number; needs_confirm: boolean; confirm_rows: number } }
+interface Started { result: { task_id: string; rows_requested: number; population: number; is_sample: boolean } }
+interface ProviderStatus { result: { providers: { provider: string; has_key: boolean }[] } }
+interface EstimateBody { date_preset?: string }
+
+/** Saves the org's TypeSafe key the way AI Providers does, unless a flow
+ * earlier in this worker already saved it (the licensed actor is shared). */
+async function ensureTypesafeKey(actor: TestActor): Promise<void> {
+  const typesafe = async () => (await actor.api.get<ProviderStatus>(PROVIDER_STATUS))
+    .result.providers.filter(p => p.provider === TYPESAFE_KEY_BODY.provider);
+  if (!(await typesafe())[0]?.has_key) await actor.api.post(API_KEYS, TYPESAFE_KEY_BODY);
+  expect(await typesafe()).toEqual([expect.objectContaining({ has_key: true })]);
+}
+
+/** Sends `count` traces to the project, numbered from `from`. */
+async function sendTraces(actor: TestActor, projectName: string, tag: string,
+  from: number, count: number): Promise<string[]> {
+  const req = await request.newContext();
+  const traceIds: string[] = [];
+  try {
+    for (let i = from; i < from + count; i++) {
+      const seeded = await sendTrace(req, { collectorUrl: E2E.collectorUrl, apiKey: actor.apiKey,
+        secretKey: actor.secretKey, projectName, resourceAttributes: { project_type: 'observe' },
+        rootAttributes: { 'input.value': `${tag}-in-${i}`, 'output.value': `${tag}-out-${i}` } });
+      traceIds.push(seeded.traceId);
+    }
+  } finally {
+    await req.dispose();
+  }
+  return traceIds;
+}
+
+/** Each project the traces landed in, with how many of them it holds. */
+function tracesByProject(probe: StateProbe, traceIds: string[]) {
+  return probe.ch<{ project_id: string; traces: string }>(
+    `SELECT toString(project_id) AS project_id, toString(uniqExact(trace_id)) AS traces FROM spans FINAL
+      WHERE trace_id IN (SELECT arrayJoin(JSONExtract({ids:String}, 'Array(String)'))) GROUP BY project_id`,
+    { ids: JSON.stringify(traceIds) });
+}
+
+test('INSIGHTSHUB-E2E-002: ask about a project\'s traces in the Insights hub, with each date preset counted and a run past the confirm size confirmed in a drawer that offers a sample', {
+  tag: ['@flow'],
+  annotation: flowAnnotation({
+    id: 'INSIGHTSHUB-E2E-002', area: 'insights-hub',
+    userGoal: 'In the Insights hub, ask Jev a question about a project\'s traces: see how many traces each date preset holds, confirm a read past the confirm size in a side drawer, and read a sample instead when the server counts more traces at the start than were confirmed',
+    steps: [
+      'send 4 traces to a new Observe project',
+      'save the org TypeSafe key through the endpoint AI Providers uses',
+      'open the project\'s Ask tab in the Insights hub and choose Ask about recent traces',
+      'open the date menu, read each preset\'s count, and close the menu with Escape',
+      'type a question and click Ask Jev',
+      'send a fifth trace to the project while the confirm drawer is open',
+      'click Read all 4 in the drawer',
+      'click Read a sample in the drawer the server\'s count opens',
+    ],
+    backendChecks: [
+      'POST /tracer/instant-eval/estimate/ answers population 4, rows_to_read 4, needs_confirm true and confirm_rows 3 for the project\'s past week',
+      'no POST /tracer/instant-eval/estimate/ is sent for another date preset before the date menu opens, and one is sent for each of the seven presets, with its date_preset, once it opens',
+      'POST /tracer/instant-eval/start/ sent confirmed for 4 rows answers 409 INSTANT_EVAL_CONFIRM with rows_to_read 5',
+      'POST /tracer/instant-eval/start/ sent unconfirmed with sample_size 3 returns a task_id for 3 of 5 rows, as a sample',
+      'PG holds exactly one tracer_instant_eval_run for the project in the actor org, that task\'s, with rows_requested 3, sample_size 3 and population 5, and its tracer_eval_task has spans_limit 3',
+    ],
+    browserChecks: [
+      'the hub\'s tab row shows Ask, not marked Enterprise, and the composer opens at /dashboard/insights/:id/ask',
+      'the date menu shows each of Past 7D to Past 12M with 4, Today and Yesterday each with a count, and Custom range with none',
+      'Ask Jev opens a side drawer "Read all 4 traces?" offering a sample of 3, with Back, Read a sample and Read all 4, no inline Start, and no start request sent',
+      'the server\'s count opens the drawer again as "Read all 5 traces?", with Read all 5 and the same sample of 3',
+      'Read a sample opens the run in the hub, at /dashboard/insights/:id/ask?run=<task_id>',
+    ],
+  }),
+}, async ({ page, actor, probe }, testInfo) => {
+  // Two SPAN_VISIBLE waits 30 + seven UI_READY browser stages 420 + API/PG and headroom 30.
+  test.setTimeout(480_000);
+  page.setDefaultTimeout(UI_READY);
+  const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
+  const projectName = `e2e-hub-ask-${suffix}`;
+  const tag = `e2e-hub-ask-${suffix}`;
+  const question = `Did the agent answer ${tag}?`;
+
+  const { projectId, traceIds } = await test.step('seed: 4 traces in a new project', async () => {
+    const traceIds = await sendTraces(actor, projectName, tag, 0, TRACES);
+    let rows: { project_id: string; traces: string }[] = [];
+    await expect.poll(async () => {
+      rows = await tracesByProject(probe, traceIds);
+      return rows.map(row => Number(row.traces));
+    }, POLL.SPAN_VISIBLE).toEqual([TRACES]);
+    const projectId = rows[0].project_id;
+    await testInfo.attach('seeded', { contentType: 'application/json',
+      body: JSON.stringify({ projectId, projectName, traceIds, organizationId: actor.organizationId }) });
+    return { projectId, traceIds };
+  });
+
+  await test.step('seed: the org TypeSafe key', () => ensureTypesafeKey(actor));
+
+  // Every count the page asks for, in order, and every start.
+  const estimates: EstimateBody[] = [];
+  const starts: unknown[] = [];
+  page.on('request', r => {
+    if (r.method() !== 'POST') return;
+    const { pathname } = new URL(r.url());
+    if (pathname === ESTIMATE) estimates.push(r.postDataJSON() as EstimateBody);
+    if (pathname === START) starts.push(r.postDataJSON());
+  });
+
+  await test.step('UI + API: the hub\'s Ask tab opens a new question about the project\'s traces', async () => {
+    await page.goto(`${HUB}/${projectId}/ask`, { waitUntil: 'domcontentloaded' });
+    await ui(page.getByRole('navigation', { name: TAB_ROW })
+      .getByRole('button', { name: ASK_TAB, exact: true })).toBeVisible();
+    const estimated = page.waitForResponse(r => new URL(r.url()).pathname === ESTIMATE
+      && r.request().method() === 'POST', { timeout: UI_READY });
+    await page.getByRole('button', { name: ASK_ABOUT_TRACES, exact: true }).click();
+    await ui(page).toHaveURL(new RegExp(`${HUB}/${projectId}/ask\\?new=1&unit=traces(&|$)`));
+    const response = await estimated;
+    expect(response.request().postDataJSON()).toMatchObject({ project_id: projectId, unit: 'traces', date_preset: '7D' });
+    const estimate = (await response.json() as Estimate).result;
+    await testInfo.attach('estimate', { contentType: 'application/json', body: JSON.stringify(estimate) });
+    expect(estimate).toMatchObject({ population: TRACES, rows_to_read: TRACES, needs_confirm: true,
+      confirm_rows: CONFIRM_ROWS });
+    await ui(page.getByRole('radiogroup', { name: 'How many to read' })).toBeVisible();
+  });
+
+  await test.step('UI + API: the date menu counts each preset once it opens', async () => {
+    // Before the menu opens, only the past week (the scope's own) is counted.
+    expect(estimates.filter(body => body.date_preset !== '7D')).toEqual([]);
+    const before = estimates.length;
+    await page.getByRole('button', { name: DATE_PILL, exact: true }).click();
+    for (const key of ROLLING) {
+      await ui(page.getByRole('menuitem', { name: `Past ${key}, ${TRACES}`, exact: true })).toBeVisible();
+    }
+    await ui(page.getByRole('menuitem', { name: /^Today, \d+$/ })).toBeVisible();
+    await ui(page.getByRole('menuitem', { name: /^Yesterday, \d+$/ })).toBeVisible();
+    await ui(page.getByRole('menuitem', { name: 'Custom range', exact: true })).toBeVisible();
+    const presets = estimates.slice(before).map(body => body.date_preset);
+    await testInfo.attach('preset-counts', { contentType: 'application/json', body: JSON.stringify(presets) });
+    expect([...presets].sort()).toEqual([...PRESETS].sort());
+    await testInfo.attach('date-menu', { body: await page.screenshot(), contentType: 'image/png' });
+    await page.keyboard.press('Escape');
+    await ui(page.getByRole('menuitem')).toHaveCount(0);
+  });
+
+  const actions = page.getByTestId('ask-actions');
+  const askJev = actions.getByRole('button', { name: `Ask Jev about ${TRACES} traces`, exact: true });
+  const drawer = page.getByTestId('ask-confirm-drawer');
+
+  await test.step('UI: Ask Jev opens the confirm drawer, with a sample of 3 offered', async () => {
+    await page.getByRole('textbox', { name: 'Question 1' }).fill(question);
+    await ui(askJev).toBeEnabled();
+    await askJev.click();
+    await ui(drawer.getByRole('heading', { name: `Read all ${TRACES} traces?`, exact: true })).toBeVisible();
+    await ui(drawer.getByText(SAMPLE_LINE)).toBeVisible();
+    for (const name of ['Back', 'Read a sample', `Read all ${TRACES}`]) {
+      await ui(drawer.getByRole('button', { name, exact: true })).toBeEnabled();
+    }
+    // The drawer replaces the inline confirm Observe shows. The modal drawer hides
+    // the page from the accessibility tree, so hidden buttons are counted too.
+    await ui(actions.getByRole('button', { name: 'Start', exact: true, includeHidden: true })).toHaveCount(0);
+    await ui(actions.getByRole('button', { name: 'Back', exact: true, includeHidden: true })).toHaveCount(0);
+    await testInfo.attach('confirm-drawer', { body: await page.screenshot(), contentType: 'image/png' });
+    expect(starts).toEqual([]);
+  });
+
+  const allIds = await test.step('seed: a fifth trace lands while the drawer is open', async () => {
+    const added = await sendTraces(actor, projectName, tag, TRACES, 1);
+    const allIds = [...traceIds, ...added];
+    await expect.poll(async () => (await tracesByProject(probe, allIds))
+      .map(row => [row.project_id, Number(row.traces)]), POLL.SPAN_VISIBLE).toEqual([[projectId, TRACES + 1]]);
+    return allIds;
+  });
+  await testInfo.attach('all-traces', { contentType: 'application/json', body: JSON.stringify(allIds) });
+
+  await test.step('UI + API: Read all 4 is held by the server, which counts 5, and the drawer restates them', async () => {
+    const held = page.waitForResponse(r => new URL(r.url()).pathname === START
+      && r.request().method() === 'POST', { timeout: UI_READY });
+    await drawer.getByRole('button', { name: `Read all ${TRACES}`, exact: true }).click();
+    const response = await held;
+    const body = await response.json();
+    await testInfo.attach('held-start', { contentType: 'application/json',
+      body: JSON.stringify({ request: response.request().postDataJSON(), status: response.status(), body }) });
+    expect(response.status()).toBe(409);
+    expect(response.request().postDataJSON()).toMatchObject({ project_id: projectId, unit: 'traces',
+      sample_size: null, confirm: true, confirmed_rows: TRACES });
+    expect(JSON.stringify(body)).toContain('"error_code":"INSTANT_EVAL_CONFIRM"');
+    expect(JSON.stringify(body)).toContain(`"rows_to_read":${TRACES + 1}`);
+    await ui(drawer.getByRole('heading', { name: `Read all ${TRACES + 1} traces?`, exact: true })).toBeVisible();
+    await ui(drawer.getByText(SAMPLE_LINE)).toBeVisible();
+    for (const name of ['Back', 'Read a sample', `Read all ${TRACES + 1}`]) {
+      await ui(drawer.getByRole('button', { name, exact: true })).toBeEnabled();
+    }
+    await testInfo.attach('held-drawer', { body: await page.screenshot(), contentType: 'image/png' });
+  });
+
+  const taskId = await test.step('UI + API: Read a sample starts 3 of the 5 traces, unconfirmed, and opens the run', async () => {
+    const started = page.waitForResponse(r => new URL(r.url()).pathname === START
+      && r.request().method() === 'POST', { timeout: UI_READY });
+    await drawer.getByRole('button', { name: 'Read a sample', exact: true }).click();
+    const response = await started;
+    const body = await response.json() as Started;
+    const sent = response.request().postDataJSON() as Record<string, unknown>;
+    await testInfo.attach('start', { contentType: 'application/json',
+      body: JSON.stringify({ request: sent, status: response.status(), body }) });
+    expect(response.status()).toBe(200);
+    expect(sent).toMatchObject({ project_id: projectId, unit: 'traces', sample_size: SAMPLE, confirm: false });
+    expect(sent).not.toHaveProperty('confirmed_rows');
+    expect(body.result).toMatchObject({ rows_requested: SAMPLE, population: TRACES + 1, is_sample: true });
+    expect(starts).toHaveLength(2);
+    await ui(page).toHaveURL(new RegExp(`${HUB}/${projectId}/ask\\?run=${body.result.task_id}(&|$)`));
+    await ui(drawer).toHaveCount(0);
+    return body.result.task_id;
+  });
+
+  await test.step('storage: one Instant eval run, the sample\'s, in the actor org', async () => {
+    const rows = await probe.pg<{ task_id: string; spans_limit: number; unit: string; rows_requested: number;
+      sample_size: number; population: number }>(
+      `SELECT r.eval_task_id::text AS task_id, t.spans_limit, r.unit, r.rows_requested, r.sample_size, r.population
+         FROM tracer_instant_eval_run r JOIN tracer_eval_task t ON t.id = r.eval_task_id
+        WHERE r.project_id = $1 AND r.organization_id = $2`,
+      [projectId, actor.organizationId]);
+    expect(rows).toEqual([{ task_id: taskId, spans_limit: SAMPLE, unit: 'traces', rows_requested: SAMPLE,
+      sample_size: SAMPLE, population: TRACES + 1 }]);
+  });
+});

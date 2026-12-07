@@ -383,13 +383,23 @@ export function usePresetCounts({ projectId, unit, scope, enabled }) {
     filters: scope?.filters || [],
     search: users ? scope?.search || "" : "",
   });
+  // Each window is resolved now, as a pick of it would be, and is part of
+  // its count's key: a count read before midnight is never shown for the
+  // next day's window.
+  const windows = COUNTED_PRESETS.map((key) => presetWindow(key));
   const results = useQueries({
-    queries: COUNTED_PRESETS.map((key) => ({
-      queryKey: ["ask-preset-count", projectId, unit, key, baseKey],
+    queries: COUNTED_PRESETS.map((key, index) => ({
+      queryKey: [
+        "ask-preset-count",
+        projectId,
+        unit,
+        key,
+        baseKey,
+        windows[index],
+      ],
       enabled: Boolean(enabled && projectId),
-      // The window is resolved when it is read, as a pick of it would be.
       queryFn: ({ signal }) => {
-        const next = withDate(scope, key, presetWindow(key));
+        const next = withDate(scope, key, windows[index]);
         return estimateAsk({
           projectId,
           unit,
@@ -400,9 +410,12 @@ export function usePresetCounts({ projectId, unit, scope, enabled }) {
         });
       },
       staleTime: 60_000,
-      // Users still being counted: read again until the count is exact.
+      // Users still being counted: read again until the count is exact, or
+      // a read fails.
       refetchInterval: (current) =>
-        users && current.state.data?.population_is_lower_bound
+        users &&
+        current.state.status !== "error" &&
+        current.state.data?.population_is_lower_bound
           ? COUNTING_POLL_MS
           : false,
       retry: false,
@@ -411,7 +424,7 @@ export function usePresetCounts({ projectId, unit, scope, enabled }) {
   });
   const counts = {};
   COUNTED_PRESETS.forEach((key, index) => {
-    const estimate = results[index]?.data;
+    const estimate = results[index]?.isError ? null : results[index]?.data;
     if (estimate)
       counts[key] = formatCount(
         estimate.population ?? 0,

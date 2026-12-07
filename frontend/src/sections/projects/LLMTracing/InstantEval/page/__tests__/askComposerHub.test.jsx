@@ -1,8 +1,9 @@
 /* eslint-disable react/prop-types */
-import React, { useState } from "react";
+import React, { useCallback, useState } from "react";
 import {
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
   within,
@@ -10,10 +11,15 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { MemoryRouter } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthContext } from "src/auth/context/jwt/auth-context";
 import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
-import { makeScope, withFilters } from "src/sections/projects/observeScope";
+import {
+  makeScope,
+  presetWindow,
+  windowItem,
+  withFilters,
+} from "src/sections/projects/observeScope";
 import { palette } from "src/theme/palette";
 
 const fakes = vi.hoisted(() => ({ estimate: vi.fn(), project: vi.fn() }));
@@ -42,6 +48,7 @@ vi.mock("../../useInstantEval", async (importOriginal) => ({
 }));
 
 import AskComposer from "../AskComposer";
+import { COUNTING_POLL_MS, usePresetCounts } from "../askPopulation";
 
 const theme = createTheme({ palette: palette("light") });
 
@@ -83,6 +90,16 @@ const BIG = {
     { sample_size: 1000, rows_to_read: 1000, seconds_estimate: 240 },
     { sample_size: 5000, rows_to_read: 5000, seconds_estimate: 1000 },
     { sample_size: null, rows_to_read: 20000, seconds_estimate: 4000 },
+  ],
+};
+
+// A view of 4,000 billed rows: every one is within the confirm size.
+const MID = {
+  ...BIG,
+  population: 4000,
+  choices: [
+    { sample_size: 1000, rows_to_read: 1000, seconds_estimate: 240 },
+    { sample_size: null, rows_to_read: 4000, seconds_estimate: 800 },
   ],
 };
 
@@ -135,11 +152,47 @@ function Stateful({ unit, onAsk }) {
   );
 }
 
-function renderComposer({ hub = false, unit = "sessions", onAsk = vi.fn() }) {
+// The page's part when the server, counting again at the start, finds more
+// rows than were confirmed: it holds the run until its numbers are confirmed.
+function ServerHeld({ onAsk }) {
+  const [scope, setScope] = useState(SCOPES.sessions);
+  const [held, setHeld] = useState(null);
+  const drop = useCallback(() => setHeld(null), []);
+  return (
+    <AskComposer
+      projectId="project-1"
+      unit="sessions"
+      scope={scope}
+      onScopeChange={setScope}
+      serverConfirm={held}
+      onServerConfirm={() => {
+        setHeld(null);
+        onAsk({ ...held.args, confirm: true, rows: held.rows });
+      }}
+      onServerConfirmCancel={drop}
+      onAsk={(args) => {
+        onAsk(args);
+        if (!args.confirm && args.sampleSize == null)
+          setHeld({ args, rows: 6000, credits: 300 });
+      }}
+    />
+  );
+}
+
+function renderComposer({
+  hub = false,
+  unit = "sessions",
+  onAsk = vi.fn(),
+  serverHolds = false,
+}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  const composer = <Stateful unit={unit} onAsk={onAsk} />;
+  const composer = serverHolds ? (
+    <ServerHeld onAsk={onAsk} />
+  ) : (
+    <Stateful unit={unit} onAsk={onAsk} />
+  );
   render(
     <AuthContext.Provider
       value={{ authenticated: true, user: {}, role: "workspace_member" }}
@@ -197,8 +250,12 @@ describe("date preset counts", () => {
       population: PRESET_COUNTS[datePreset] ?? 4,
     }));
   });
+  afterEach(() => vi.useRealTimers());
 
   it("are read in the hub only once the date menu opens", async () => {
+    const now = new Date(2026, 10, 2, 15, 30);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
     renderComposer({ hub: true });
     await screen.findByRole("button", { name: "Ask Jev about 4 sessions" });
     await settle();
@@ -219,14 +276,42 @@ describe("date preset counts", () => {
     expect(
       screen.getByRole("menuitem", { name: "Custom range" }),
     ).toHaveTextContent(/^Custom range$/);
-    // Each is counted over its own window, with the scope's filters.
-    const month = fakes.estimate.mock.calls
+    // Each is counted over its own window, with the scope's filters (the
+    // first read is the scope's own count).
+    const counted = fakes.estimate.mock.calls.slice(1).map(([args]) => args);
+    Object.keys(PRESET_COUNTS).forEach((key) => {
+      const args = counted.find((call) => call.datePreset === key);
+      expect(args).toMatchObject({ projectId: "project-1", unit: "sessions" });
+      expect(args.filters).toEqual([windowItem(presetWindow(key, now))]);
+    });
+  });
+
+  it("are read again for a window midnight moved, though still fresh", async () => {
+    const before = new Date(2026, 10, 2, 23, 59, 40);
+    const after = new Date(2026, 10, 3, 0, 0, 10);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(before);
+    renderComposer({ hub: true });
+    await screen.findByRole("button", { name: "Ask Jev about 4 sessions" });
+    fireEvent.click(screen.getByRole("button", { name: "Past 7D" }));
+    await waitFor(() => expect(fakes.estimate).toHaveBeenCalledTimes(8));
+
+    // Closed without a pick, and opened again 30 seconds later, a new day.
+    fireEvent.keyDown(screen.getByRole("menuitem", { name: /^Today/ }), {
+      key: "Escape",
+      code: "Escape",
+    });
+    await waitFor(() =>
+      expect(screen.queryAllByRole("menuitem")).toHaveLength(0),
+    );
+    vi.setSystemTime(after);
+    fireEvent.click(await screen.findByRole("button", { name: "Past 7D" }));
+    await waitFor(() => expect(fakes.estimate).toHaveBeenCalledTimes(15));
+    const today = fakes.estimate.mock.calls
+      .slice(8)
       .map(([args]) => args)
-      .find((args) => args.datePreset === "30D");
-    expect(month).toMatchObject({ projectId: "project-1", unit: "sessions" });
-    expect(month.filters).toEqual([
-      expect.objectContaining({ column_id: "created_at" }),
-    ]);
+      .find((args) => args.datePreset === "Today");
+    expect(today.filters).toEqual([windowItem(presetWindow("Today", after))]);
   });
 
   it("stop being read once the menu closes, until it opens again", async () => {
@@ -274,6 +359,61 @@ describe("date preset counts", () => {
       "Past 12M",
       "Custom range",
     ]);
+  });
+});
+
+describe("Users date preset counts", () => {
+  const usersScope = makeScope({ unit: "users", dateOption: "7D" });
+  const reads = (key) =>
+    fakes.estimate.mock.calls.filter(([args]) => args.datePreset === key);
+  afterEach(() => vi.useRealTimers());
+
+  it("are read again while still counting, but not once a read fails", async () => {
+    // A fixed clock, so no preset's window moves to the next hour mid-test.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 2, 15, 30));
+    // Every preset is still being counted; Past 30D's second read fails.
+    let monthReads = 0;
+    fakes.estimate.mockImplementation(async ({ datePreset }) => {
+      if (datePreset === "30D" && ++monthReads > 1)
+        throw new Error("The count failed.");
+      return { ...SMALL, population: 40, population_is_lower_bound: true };
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const wrapper = ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(
+      () =>
+        usePresetCounts({
+          projectId: "project-1",
+          unit: "users",
+          scope: usersScope,
+          enabled: true,
+        }),
+      { wrapper },
+    );
+    await waitFor(() =>
+      expect(result.current).toMatchObject({ "7D": "40+", "30D": "40+" }),
+    );
+
+    // The failed read hides its count, though an earlier one was read.
+    await waitFor(() => expect(result.current["30D"]).toBeUndefined(), {
+      timeout: COUNTING_POLL_MS * 2,
+    });
+    expect(reads("30D")).toHaveLength(2);
+    const weekReads = reads("7D").length;
+
+    // Two more intervals: the failed count isn't read again, the others are.
+    await new Promise((resolve) =>
+      setTimeout(resolve, COUNTING_POLL_MS * 2 + 500),
+    );
+    expect(reads("30D")).toHaveLength(2);
+    expect(reads("7D").length).toBeGreaterThan(weekReads);
+    expect(result.current["7D"]).toBe("40+");
+    expect(result.current["30D"]).toBeUndefined();
   });
 });
 
@@ -366,6 +506,28 @@ describe("a run past the confirm size", () => {
     });
   });
 
+  it("offers a sample within the confirm size when no offered size is", async () => {
+    // Both offered sizes are past a confirm size of 500 rows.
+    fakes.estimate.mockResolvedValue({ ...BIG, confirm_rows: 500 });
+    const onAsk = renderComposer({ hub: true });
+    await askForEveryRow();
+    const drawer = await screen.findByTestId("ask-confirm-drawer");
+    expect(
+      within(drawer).getByText(
+        "A sample of 500: about 25 credits · about 2 min. You can pause or stop it while it runs.",
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      within(drawer).getByRole("button", { name: "Read a sample" }),
+    );
+    expect(onAsk).toHaveBeenCalledTimes(1);
+    expect(onAsk.mock.calls[0][0]).toMatchObject({
+      sampleSize: 500,
+      confirm: false,
+      rows: 500,
+    });
+  });
+
   it("goes back without starting", async () => {
     const onAsk = renderComposer({ hub: true });
     await askForEveryRow();
@@ -391,6 +553,92 @@ describe("a run past the confirm size", () => {
   });
 });
 
+describe("a run the server counts past the confirm size at its start", () => {
+  beforeEach(() => fakes.estimate.mockResolvedValue(MID));
+
+  const askForEveryRow = async () => {
+    fireEvent.click(await screen.findByRole("radio", { name: /^All 4,000/ }));
+    await typeQuestion();
+    await clickAsk("Ask Jev about 4,000 sessions");
+  };
+
+  it("is confirmed in the hub's drawer with the server's numbers", async () => {
+    const onAsk = renderComposer({ hub: true, serverHolds: true });
+    await askForEveryRow();
+    expect(onAsk).toHaveBeenCalledTimes(1);
+    expect(onAsk.mock.calls[0][0]).toMatchObject({
+      sampleSize: null,
+      confirm: false,
+    });
+    const drawer = await screen.findByTestId("ask-confirm-drawer");
+    expect(
+      within(drawer).getByRole("heading", { name: "Read all 6,000 sessions?" }),
+    ).toBeInTheDocument();
+    expect(within(drawer).getByText("about 300 credits")).toBeInTheDocument();
+    expect(
+      within(drawer).getByText(
+        "A sample of 1,000: about 50 credits · about 4 min. You can pause or stop it while it runs.",
+      ),
+    ).toBeInTheDocument();
+    // Not the inline confirm Observe shows.
+    expect(screen.queryByText(/Start it\?/)).toBeNull();
+
+    fireEvent.click(
+      within(drawer).getByRole("button", { name: "Read all 6,000" }),
+    );
+    expect(onAsk).toHaveBeenCalledTimes(2);
+    expect(onAsk.mock.calls[1][0]).toMatchObject({
+      sampleSize: null,
+      confirm: true,
+      rows: 6000,
+    });
+  });
+
+  it("starts a separate sample from the drawer, unconfirmed", async () => {
+    const onAsk = renderComposer({ hub: true, serverHolds: true });
+    await askForEveryRow();
+    const drawer = await screen.findByTestId("ask-confirm-drawer");
+    fireEvent.click(
+      within(drawer).getByRole("button", { name: "Read a sample" }),
+    );
+    expect(onAsk).toHaveBeenCalledTimes(2);
+    expect(onAsk.mock.calls[1][0]).toMatchObject({
+      sampleSize: 1000,
+      confirm: false,
+      rows: 1000,
+    });
+    await waitFor(() =>
+      expect(screen.queryByTestId("ask-confirm-drawer")).toBeNull(),
+    );
+  });
+
+  it("goes back without starting", async () => {
+    const onAsk = renderComposer({ hub: true, serverHolds: true });
+    await askForEveryRow();
+    const drawer = await screen.findByTestId("ask-confirm-drawer");
+    fireEvent.click(within(drawer).getByRole("button", { name: "Back" }));
+    await waitFor(() =>
+      expect(screen.queryByTestId("ask-confirm-drawer")).toBeNull(),
+    );
+    expect(onAsk).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays an inline confirm on Observe", async () => {
+    const onAsk = renderComposer({ hub: false, serverHolds: true });
+    await askForEveryRow();
+    expect(
+      await screen.findByText(/This reads 6,000 sessions: about 300 credits\./),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("ask-confirm-drawer")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    expect(onAsk.mock.calls[1][0]).toMatchObject({
+      sampleSize: null,
+      confirm: true,
+      rows: 6000,
+    });
+  });
+});
+
 describe("what Jev reads", () => {
   const pickRead = async (name) => {
     fireEvent.mouseDown(screen.getByRole("combobox", { name: /Jev reads/ }));
@@ -402,7 +650,31 @@ describe("what Jev reads", () => {
     const onAsk = renderComposer({ hub: true, unit: "traces" });
     await screen.findByRole("button", { name: "Ask Jev about 4 traces" });
     expect(fakes.project).toHaveBeenCalledWith("project-1", true);
-    await pickRead(/The whole call/);
+    // Its steps, not the whole call: the steps needn't hold the transcript.
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: /Jev reads/ }));
+    expect(
+      await screen.findByRole("option", { name: /The call's steps/ }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /The whole call/ })).toBeNull();
+    fireEvent.click(screen.getByRole("option", { name: /The call's steps/ }));
+    await typeQuestion();
+    await clickAsk("Ask Jev about 4 traces");
+    expect(onAsk.mock.calls[0][0].reads).toBe("trace_tree");
+  });
+
+  it("keeps a trace's words for a hub project that isn't voice", async () => {
+    fakes.project.mockReturnValue({ data: { source: "observe" } });
+    const onAsk = renderComposer({ hub: true, unit: "traces" });
+    await screen.findByRole("button", { name: "Ask Jev about 4 traces" });
+    expect(fakes.project).toHaveBeenCalledWith("project-1", true);
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: /Jev reads/ }));
+    const whole = await screen.findByRole("option", {
+      name: /The whole trace/,
+    });
+    expect(
+      screen.queryByRole("option", { name: /The call's steps/ }),
+    ).toBeNull();
+    fireEvent.click(whole);
     await typeQuestion();
     await clickAsk("Ask Jev about 4 traces");
     expect(onAsk.mock.calls[0][0].reads).toBe("trace_tree");
@@ -427,7 +699,9 @@ describe("what Jev reads", () => {
     const whole = await screen.findByRole("option", {
       name: /The whole trace/,
     });
-    expect(screen.queryByRole("option", { name: /The whole call/ })).toBeNull();
+    expect(
+      screen.queryByRole("option", { name: /The call's steps/ }),
+    ).toBeNull();
     fireEvent.click(whole);
     await typeQuestion();
     await clickAsk("Ask Jev about 4 traces");

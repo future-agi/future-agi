@@ -1196,19 +1196,50 @@ export default function AskComposer({
         return sized?.allowed && !sized.needsConfirm;
       })
     : [];
+  // Where none does, the largest sample of the view's rows that does:
+  // within the confirm size, the run's row limit and the credits left.
+  // Rows handed over by id are read as they are.
+  const fitSize =
+    inHub &&
+    !quickSizes.length &&
+    estimate &&
+    !population.handedOver &&
+    !population.fallback
+      ? Math.min(
+          Math.floor(
+            (estimate.confirm_rows ?? 0) / (estimate.sessions_per_user || 1),
+          ),
+          maxSampleSize(estimate),
+          choiceCost(estimate, null, filled)?.fitsSize ?? Infinity,
+          count - 1,
+        )
+      : 0;
+  const fitCost = fitSize >= 1 ? choiceCost(estimate, fitSize, filled) : null;
+  const fits = Boolean(fitCost?.allowed && !fitCost.needsConfirm);
   const quickSize = quickSizes.includes(defaultChoice(estimate))
     ? defaultChoice(estimate)
     : quickSizes.length
       ? Math.max(...quickSizes)
-      : null;
+      : fits
+        ? fitSize
+        : null;
   const quickCost = quickSize ? choiceCost(estimate, quickSize, filled) : null;
   // The size changes only once the sample starts, so a run held back
-  // leaves the drawer as it was.
+  // leaves the drawer as it was. A size the view doesn't offer is kept as
+  // a typed one.
   const askSample = () => {
     if (!ask(false, { size: quickSize, cost: quickCost })) return;
+    onServerConfirmCancel?.();
     setSizeNotice(null);
-    setPicked(quickSize);
-    setLastSample(quickSize);
+    if (sizes.includes(quickSize)) {
+      setPicked(quickSize);
+      setLastSample(quickSize);
+      return;
+    }
+    setCustomText(String(quickSize));
+    setSmallOpen(true);
+    setPicked(CUSTOM);
+    setLastSample(CUSTOM);
   };
 
   // The confirm's words: the rows read (a user question reads sessions).
@@ -1281,7 +1312,61 @@ export default function AskComposer({
   // Back, not Start: a second Enter, or a held one, must not spend the run.
   // In the hub the confirm is a drawer over the page, and Ask Jev stays.
   const inlineConfirm = !inHub && Boolean(confirming && cost);
-  const confirmShown = Boolean(inlineConfirm || serverConfirm);
+  const inlineServerConfirm = !inHub && Boolean(serverConfirm);
+  const confirmShown = inlineConfirm || inlineServerConfirm;
+  // The server's count at the start is confirmed in the hub's drawer too:
+  // its rows and credits, started as the held request; a sample is offered
+  // only when it reads less.
+  const held = inHub ? serverConfirm : null;
+  const heldSize = held?.args?.sampleSize ?? null;
+  const heldRows = Number(held?.rows ?? 0).toLocaleString();
+  const heldNoun =
+    unit === "users"
+      ? "sessions"
+      : Number(held?.rows) === 1
+        ? meta.noun
+        : meta.plural;
+  const heldWhat =
+    unit === "users" ? "up to " : heldSize == null ? "all " : "a sample of ";
+  const drawerSample = Boolean(
+    quickCost && (!held || heldSize == null || quickSize < heldSize),
+  );
+  const drawer = held
+    ? {
+        open: true,
+        title: `Read ${heldWhat}${heldRows} ${heldNoun}?`,
+        cost: [
+          held.credits != null ? creditWords(held.credits) : null,
+          filled > 1 ? questionWords : null,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        // A user question's sessions are only the most it can read.
+        startLabel:
+          unit === "users"
+            ? "Start"
+            : heldSize == null
+              ? `Read all ${heldRows}`
+              : `Read ${heldRows}`,
+        onBack: () => onServerConfirmCancel?.(),
+        onStart: () => onServerConfirm?.(),
+      }
+    : {
+        open: Boolean(confirming && cost),
+        title:
+          sampleSize == null
+            ? `Read all ${asked.toLocaleString()} ${askedNoun}?`
+            : `Read a sample of ${asked.toLocaleString()} ${askedNoun}?`,
+        cost: cost
+          ? `${costWords(cost)}${filled > 1 ? ` · ${questionWords}` : ""}`
+          : "",
+        startLabel:
+          sampleSize == null
+            ? `Read all ${asked.toLocaleString()}`
+            : `Read ${asked.toLocaleString()}`,
+        onBack: () => setConfirming(false),
+        onStart: () => ask(true),
+      };
   const confirmWasShown = useRef(confirmShown);
   const askRef = useRef(null);
   const backRef = useRef(null);
@@ -1500,31 +1585,14 @@ export default function AskComposer({
 
         {inHub && (
           <ConfirmDrawer
-            open={Boolean(confirming && cost)}
-            title={
-              sampleSize == null
-                ? `Read all ${asked.toLocaleString()} ${askedNoun}?`
-                : `Read a sample of ${asked.toLocaleString()} ${askedNoun}?`
-            }
-            cost={
-              cost
-                ? `${costWords(cost)}${filled > 1 ? ` · ${questionWords}` : ""}`
-                : ""
-            }
+            {...drawer}
             sample={
-              quickCost
+              drawerSample
                 ? `A sample of ${quickSize.toLocaleString()}: ${costWords(quickCost)}`
                 : null
             }
-            startLabel={
-              sampleSize == null
-                ? `Read all ${asked.toLocaleString()}`
-                : `Read ${asked.toLocaleString()}`
-            }
             starting={starting}
-            onBack={() => setConfirming(false)}
-            onSample={quickCost ? askSample : null}
-            onStart={() => ask(true)}
+            onSample={drawerSample ? askSample : null}
           />
         )}
 
@@ -1562,7 +1630,7 @@ export default function AskComposer({
           </Alert>
         )}
 
-        {serverConfirm && (
+        {inlineServerConfirm && (
           <Alert
             severity="warning"
             icon={<Iconify icon="solar:wallet-money-linear" width={20} />}
@@ -1681,7 +1749,9 @@ AskComposer.propTypes = {
   onUseView: PropTypes.func,
   starting: PropTypes.bool,
   error: PropTypes.node,
+  // The server's count at a start it held back, and that request's args.
   serverConfirm: PropTypes.shape({
+    args: PropTypes.object,
     rows: PropTypes.number,
     credits: PropTypes.number,
   }),

@@ -204,8 +204,9 @@ describe("helpers", () => {
   });
 
   it("words a voice project's reads for a call, and only the names", () => {
+    // A call's trace tree is its steps, which needn't hold the transcript.
     expect(readOption("traces", "trace_tree", PROJECT_KINDS.VOICE).label).toBe(
-      "The whole call",
+      "The call's steps",
     );
     expect(readOption("sessions", "transcript", PROJECT_KINDS.VOICE)).toEqual(
       expect.objectContaining({
