@@ -33,21 +33,53 @@ class ExportCredentials(NamedTuple):
     enabled: bool
 
 
+def _workspace_of_organization(
+    organization_id: str, workspace_id: str | uuid.UUID | None
+) -> str | None:
+    """Return ``workspace_id`` when it names a workspace of ``organization_id``.
+
+    A key is bound to a workspace only inside its own organisation; any other
+    id, including one that is not a UUID, gives None.
+    """
+    if not workspace_id:
+        return None
+    try:
+        workspace_uuid = uuid.UUID(str(workspace_id))
+    except ValueError:
+        return None
+    from accounts.models.workspace import Workspace
+
+    if Workspace.objects.filter(
+        id=workspace_uuid, organization_id=organization_id
+    ).exists():
+        return str(workspace_uuid)
+    return None
+
+
 def resolve_system_emit_credentials(
     organization_id: str, workspace_id: str | None
 ) -> tuple[str, str] | None:
     """Resolve the org's system (api_key, secret_key) for the platform's own emission.
 
     Reuses the org's system key (one per org); else creates it carrying the
-    workspace so the collector resolves projects there. The system key acts as
-    the organisation: never hand it to customer code, which gets
-    ``get_or_create_export_credentials`` instead.
+    workspace so the collector resolves projects there, but only a workspace
+    of the same organisation: for any other workspace the key is created
+    without one. The system key acts as the organisation: never hand it to
+    customer code, which gets ``get_or_create_export_credentials`` instead.
     """
     if not organization_id:
         return None
     from django.db import IntegrityError
 
     from accounts.models.user import OrgApiKey
+
+    own_workspace_id = _workspace_of_organization(organization_id, workspace_id)
+    if workspace_id and own_workspace_id is None:
+        logger.warning(
+            "collector_emit_workspace_not_in_organization",
+            organization_id=organization_id,
+            key_type="system",
+        )
 
     # IntegrityError catch re-fetches the winner of a create/create race.
     # Disabled keys are returned as-is so the collector surfaces the misconfig.
@@ -58,7 +90,7 @@ def resolve_system_emit_credentials(
     }
     try:
         key, _ = OrgApiKey.no_workspace_objects.get_or_create(
-            defaults={"workspace_id": workspace_id, "name": _SYSTEM_KEY_NAME},
+            defaults={"workspace_id": own_workspace_id, "name": _SYSTEM_KEY_NAME},
             **lookup,
         )
     except IntegrityError:
@@ -81,13 +113,24 @@ def resolve_workspace_emit_credentials(
     workspace when the key has none, and creates a missing project name there.
     The org's system key is one per org, so a project in any other workspace
     needs this key, which names the project's own workspace. It cannot call the
-    API and is never listed to users.
+    API and is never listed to users. A workspace of another organisation gets
+    no key.
     """
     if not organization_id or not workspace_id:
         return None
     from django.db import IntegrityError
 
     from accounts.models.user import OrgApiKey
+
+    own_workspace_id = _workspace_of_organization(organization_id, workspace_id)
+    if own_workspace_id is None:
+        logger.warning(
+            "collector_emit_workspace_not_in_organization",
+            organization_id=organization_id,
+            key_type=_WORKSPACE_EMIT_KEY_TYPE,
+        )
+        return None
+    workspace_id = own_workspace_id
 
     # IntegrityError catch re-fetches the winner of a create/create race.
     # Disabled keys are returned as-is so the collector surfaces the misconfig.
@@ -150,6 +193,16 @@ def get_or_create_export_credentials(
     from accounts.models.user import OrgApiKey
 
     agent_id = str(uuid.UUID(str(agent_definition_id)))
+    # A workspace of another organisation gets no key.
+    own_workspace_id = _workspace_of_organization(organization_id, workspace_id)
+    if own_workspace_id is None:
+        logger.warning(
+            "collector_emit_workspace_not_in_organization",
+            organization_id=organization_id,
+            key_type="ingest",
+        )
+        return None
+    workspace_id = own_workspace_id
     lookup = {
         "organization_id": organization_id,
         "workspace_id": workspace_id,

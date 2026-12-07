@@ -7,13 +7,16 @@ import pytest
 from django.db import connection
 from django.db.models.query import QuerySet
 
+from accounts.models.organization import Organization
 from accounts.models.user import OrgApiKey
 from accounts.models.workspace import Workspace
 from simulate.models.agent_definition import AgentDefinition
-from tfc.middleware.workspace_context import workspace_context
+from tfc.middleware.workspace_context import clear_workspace_context, workspace_context
 from tracer.services.collector_ingest import (
     ExportCredentials,
     get_or_create_export_credentials,
+    resolve_system_emit_credentials,
+    resolve_workspace_emit_credentials,
 )
 
 # The collector's key lookup (fi-collector/pkg/auth/pgresolver.go, ValidateKey)
@@ -427,3 +430,115 @@ def test_collector_validate_key_query_keeps_the_row_of_a_hard_deleted_agent(
     assert str(agent_id) == str(agent.id)
     assert agent_organization_id is None
     assert agent_deleted is None
+
+
+def _foreign_workspace(user):
+    other = Organization.objects.create(name="Other Organization")
+    return Workspace.objects.create(
+        name="Other Workspace",
+        organization=other,
+        is_default=True,
+        is_active=True,
+        created_by=user,
+    )
+
+
+def _system_rows(organization):
+    return OrgApiKey.no_workspace_objects.filter(
+        organization=organization, type="system", deleted=False
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_system_key_takes_a_workspace_of_its_own_organization(
+    user, organization, workspace
+):
+    clear_workspace_context()
+    own = _second_workspace(organization, user)
+
+    credentials = resolve_system_emit_credentials(str(organization.id), str(own.id))
+
+    key = _system_rows(organization).get()
+    assert credentials == (key.api_key, key.secret_key)
+    assert key.workspace_id == own.id
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_system_key_never_takes_a_workspace_of_another_organization(
+    user, organization, workspace
+):
+    # No request context, as in the workers that emit spans: nothing else
+    # assigns a workspace to the new key.
+    clear_workspace_context()
+    foreign = _foreign_workspace(user)
+
+    credentials = resolve_system_emit_credentials(str(organization.id), str(foreign.id))
+
+    key = _system_rows(organization).get()
+    assert credentials == (key.api_key, key.secret_key)
+    assert key.workspace_id is None
+    assert not OrgApiKey.no_workspace_objects.filter(workspace=foreign).exists()
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_system_key_ignores_a_workspace_id_that_is_not_a_uuid(
+    user, organization, workspace
+):
+    clear_workspace_context()
+
+    credentials = resolve_system_emit_credentials(str(organization.id), "not-a-uuid")
+
+    key = _system_rows(organization).get()
+    assert credentials == (key.api_key, key.secret_key)
+    assert key.workspace_id is None
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_workspace_emit_key_is_made_only_for_a_workspace_of_the_organization(
+    user, organization, workspace
+):
+    clear_workspace_context()
+    foreign = _foreign_workspace(user)
+
+    assert (
+        resolve_workspace_emit_credentials(str(organization.id), str(foreign.id))
+        is None
+    )
+    assert not OrgApiKey.no_workspace_objects.filter(workspace=foreign).exists()
+    assert not OrgApiKey.no_workspace_objects.filter(
+        organization=organization, type="platform_emit"
+    ).exists()
+
+    credentials = resolve_workspace_emit_credentials(
+        str(organization.id), str(workspace.id)
+    )
+    key = OrgApiKey.no_workspace_objects.get(
+        organization=organization, type="platform_emit"
+    )
+    assert credentials == (key.api_key, key.secret_key)
+    assert key.workspace_id == workspace.id
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_export_key_is_made_only_for_a_workspace_of_the_organization(
+    user, organization, workspace
+):
+    clear_workspace_context()
+    foreign = _foreign_workspace(user)
+    agent = _agent_definition(organization, workspace)
+
+    assert (
+        get_or_create_export_credentials(
+            organization_id=str(organization.id),
+            workspace_id=str(foreign.id),
+            agent_definition_id=str(agent.id),
+        )
+        is None
+    )
+    assert not _ingest_rows(organization).exists()
+    assert not OrgApiKey.no_workspace_objects.filter(workspace=foreign).exists()
