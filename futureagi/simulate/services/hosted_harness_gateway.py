@@ -2699,6 +2699,29 @@ def _provider_egress_domains(secrets_map: Mapping[str, Any]) -> set[str]:
             # A configured-but-refused base (e.g. self-hosted private URL) must fail
             # closed rather than falling back to the cloud gateway.
             domains.add(AGENTCC_DEFAULT_HOST)
+    # A base URL the agent sets under a name of its own (LLM_BASE_URL) is a host it calls. Only a
+    # public https host named by a domain opens. The names above keep their own rules, and the
+    # collector's host (FI_BASE_URL) stays closed.
+    owned = {
+        *OPENAI_BASE_ALIASES,
+        *ANTHROPIC_BASE_ALIASES,
+        *AGENTCC_BASE_ALIASES,
+        "FI_BASE_URL",
+    }
+    for name, value in values.items():
+        if (
+            not name.endswith("_BASE_URL")
+            or name.removeprefix("SIMULATOR_") in owned
+            or not str(value or "").strip().lower().startswith("https://")
+        ):
+            continue
+        host = _base_url_host(values, (name,))
+        if not host:
+            continue
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            domains.add(host)
     return domains
 
 
