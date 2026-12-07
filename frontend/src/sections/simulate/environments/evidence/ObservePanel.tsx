@@ -118,8 +118,10 @@ export function NotLinkedProject({
       ) : null}
       {write.error ? (
         <Alert severity="error" sx={{ mt: 1.5, maxWidth: 480, mx: "auto" }}>
-          {errorMessage(write.error) ||
-            (hosted ? OBSERVE_COPY.turnOnError : HANDOFF_COPY.linkError)}
+          {errorMessage(
+            write.error,
+            hosted ? OBSERVE_COPY.turnOnError : HANDOFF_COPY.linkError,
+          )}
         </Alert>
       ) : null}
     </Box>
