@@ -61,6 +61,34 @@ describe("after a reload", () => {
   });
 });
 
+// Storage full: reading still works, writing doesn't. The page's copy holds
+// the key, so the same request keeps its key until the session takes writes.
+describe("when the session can't be written", () => {
+  it("keeps a run's launch key and its unanswered launch in the page", () => {
+    const setItem = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new Error("QuotaExceededError");
+      });
+    try {
+      const key = launchKeyOf("full-run-1", '{"q":1}');
+      expect(launchKeyOf("full-run-1", '{"q":1}')).toBe(key);
+      markUnanswered("full-run-1");
+      expect(unansweredOn("full-run-1")).toBe(true);
+    } finally {
+      setItem.mockRestore();
+    }
+    // Writable again: the page's copy is what gets written.
+    const key = launchKeyOf("full-run-1", '{"q":1}');
+    launchKeyOf("full-run-2", '{"q":1}');
+    expect(
+      JSON.parse(
+        window.sessionStorage.getItem("futureagi.simulate.askLaunches"),
+      ).keys[`full-run-1\n{"q":1}`],
+    ).toBe(key);
+  });
+});
+
 // A launch with no answer that did start shows in the run's list as an ask
 // that wasn't there when it was sent: then nothing is in doubt any more.
 describe("settleListed", () => {
