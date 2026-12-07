@@ -2,6 +2,7 @@
 
 import base64
 import copy
+import gzip
 import io
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -10,9 +11,18 @@ from threading import Thread
 from urllib.parse import urlsplit
 
 import pytest
+import requests
 from PIL import Image
+from requests.structures import CaseInsensitiveDict
+from urllib3 import HTTPResponse
 
-from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator, EvalLLMClient
+from ee.evals.llm.agent_evaluator import evaluator as evaluator_module
+from ee.evals.llm.agent_evaluator.evaluator import (
+    AgentEvaluator,
+    EvalLLMClient,
+    _build_openai_media_blocks,
+    _sniff_and_keep_url,
+)
 
 
 @pytest.fixture
@@ -244,6 +254,138 @@ def test_kept_media_never_reads_a_video_body(monkeypatch):
 
     assert urls == [] and kept == {}
     assert response.bytes_read <= _URL_SNIFF_BYTES + 1024
+
+
+def _png():
+    image = io.BytesIO()
+    Image.new("RGB", (2, 2), "blue").save(image, format="PNG")
+    return image.getvalue()
+
+
+class _CountingResponse(requests.Response):
+    """A real requests response over an in-memory body (no network).
+
+    requests decodes Content-Encoding exactly as it does for a live socket.
+    ``decoded_bytes`` counts the decoded bytes handed to the caller.
+    """
+
+    def __init__(self, raw_body, headers):
+        super().__init__()
+        self.status_code = 200
+        self.headers = CaseInsensitiveDict(headers)
+        self.raw = HTTPResponse(
+            body=io.BytesIO(raw_body),
+            headers=headers,
+            status=200,
+            preload_content=False,
+        )
+        self.decoded_bytes = 0
+
+    def iter_content(self, chunk_size=1, decode_unicode=False):
+        for chunk in super().iter_content(chunk_size, decode_unicode):
+            self.decoded_bytes += len(chunk)
+            yield chunk
+
+
+def test_kept_media_stops_at_the_cap_for_an_encoded_body(monkeypatch):
+    from agentic_eval.core.utils.functions import _URL_SNIFF_BYTES
+
+    cap = 64 * 1024
+    monkeypatch.setattr(evaluator_module, "_KEPT_MEDIA_MAX_BYTES", cap)
+    decoded = _png() + b"\x00" * (4 * 1024 * 1024)
+    encoded = gzip.compress(decoded)
+    assert len(encoded) < cap < len(decoded)
+    response = _CountingResponse(
+        encoded, {"Content-Type": "image/png", "Content-Encoding": "gzip"}
+    )
+    monkeypatch.setattr("requests.get", lambda url, **kwargs: response)
+    kept = {}
+
+    kind = _sniff_and_keep_url("https://media.example.invalid/p", kept)
+
+    assert kind == "image"
+    assert kept == {}
+    # Reading stopped one chunk past the cap, not at the decoded end.
+    assert response.decoded_bytes <= cap + _URL_SNIFF_BYTES
+    assert response.decoded_bytes < len(decoded)
+
+
+def _patterned_png(size):
+    head = _png()
+    return head + bytes(i % 251 for i in range(size - len(head)))
+
+
+def test_kept_media_keeps_a_body_past_the_sniff_budget_intact(monkeypatch):
+    from agentic_eval.core.utils.functions import _URL_SNIFF_BYTES
+
+    data = _patterned_png(3 * _URL_SNIFF_BYTES + 1234)
+    response = _CountingResponse(data, {"Content-Type": "application/octet-stream"})
+    monkeypatch.setattr("requests.get", lambda url, **kwargs: response)
+    kept = {}
+    url = "https://media.example.invalid/p"
+
+    assert _sniff_and_keep_url(url, kept) == "image"
+    body, header = kept[url]
+    assert bytes(body) == data
+    assert header == "application/octet-stream"
+
+
+@pytest.mark.parametrize("over", [0, 1])
+def test_kept_media_cap_boundary(monkeypatch, over):
+    data = _patterned_png(20_000)
+    monkeypatch.setattr(evaluator_module, "_KEPT_MEDIA_MAX_BYTES", len(data) - over)
+    response = _CountingResponse(data, {"Content-Type": "image/png"})
+    monkeypatch.setattr("requests.get", lambda url, **kwargs: response)
+    kept = {}
+    url = "https://media.example.invalid/p"
+
+    assert _sniff_and_keep_url(url, kept) == "image"
+    if over:
+        assert kept == {}
+    else:
+        assert bytes(kept[url][0]) == data
+
+
+def test_kept_media_drops_a_body_truncated_mid_stream(monkeypatch):
+    from agentic_eval.core.utils.functions import _URL_SNIFF_BYTES
+
+    data = _patterned_png(2 * _URL_SNIFF_BYTES)
+
+    class Truncated:
+        status_code = 200
+        headers = {"Content-Type": "image/png"}
+
+        def iter_content(self, chunk_size=1):
+            yield data[:_URL_SNIFF_BYTES]
+            yield data[_URL_SNIFF_BYTES:]
+            # What requests raises when the connection ends early.
+            raise requests.exceptions.ChunkedEncodingError("connection broken")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr("requests.get", lambda url, **kwargs: Truncated())
+    kept = {}
+
+    # Sniffed as an image from the first chunk; the broken read is not kept.
+    assert _sniff_and_keep_url("https://media.example.invalid/p", kept) == "image"
+    assert kept == {}
+
+
+def test_media_blocks_release_the_kept_body():
+    png = _png()
+    url = "https://media.example.invalid/p"
+    kept = {url: (bytearray(png), "image/png")}
+
+    blocks = _build_openai_media_blocks([url], {url: "image"}, kept_media=kept)
+
+    assert kept == {}
+    data_url = blocks[0]["image_url"]["url"]
+    assert data_url.startswith("data:image/png;base64,")
+    assert base64.b64decode(data_url.split(",", 1)[1]) == png
 
 
 def test_protect_keeps_the_sniff_only_read(monkeypatch):

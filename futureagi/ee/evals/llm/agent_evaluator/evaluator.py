@@ -451,7 +451,8 @@ def _build_openai_media_blocks(
             if not url.startswith(("http://", "https://")):
                 continue
 
-            kept = (kept_media or {}).get(img_url)
+            # Popped so the raw body is not held after its block is built.
+            kept = kept_media.pop(img_url, None) if kept_media else None
             if kept is not None:
                 raw_bytes, header = kept
             else:
@@ -484,6 +485,12 @@ def _build_openai_media_blocks(
 
 _KEPT_MEDIA_TYPES = {"image", "audio", "pdf"}
 
+# Most decoded bytes kept from one sniff response. requests decodes
+# Content-Encoding, so a small compressed response can expand far past its
+# size on the wire. A longer body is dropped and fetched by the media blocks
+# as before.
+_KEPT_MEDIA_MAX_BYTES = 32 * 1024 * 1024
+
 
 def _sniff_and_keep_url(url: str, kept_media: dict) -> str | None:
     """Classify ``url`` exactly as ``detect_input_type`` does, from one GET.
@@ -491,7 +498,9 @@ def _sniff_and_keep_url(url: str, kept_media: dict) -> str | None:
     Same request, byte budget and classification as the shared sniff. When
     the URL is image, audio or PDF (media the judge downloads anyway), the
     rest of that response is kept in ``kept_media`` so the media blocks need
-    no second request. Other types still stop at the sniff budget.
+    no second request. Other types still stop at the sniff budget. A body
+    over ``_KEPT_MEDIA_MAX_BYTES`` decoded bytes, or one whose read fails,
+    is not kept; the media blocks fetch that URL as before.
     """
     import requests
 
@@ -514,13 +523,21 @@ def _sniff_and_keep_url(url: str, kept_media: dict) -> str | None:
             kind = classify_sniffed_media(
                 bytes(body[:_URL_SNIFF_BYTES]), (header or "").lower()
             )
-            if kind in _KEPT_MEDIA_TYPES:
+            if kind in _KEPT_MEDIA_TYPES and len(body) <= _KEPT_MEDIA_MAX_BYTES:
+                # Not kept on an over-cap or failed read: the media blocks
+                # fetch the URL as before.
                 try:
                     for chunk in chunks:
-                        body.extend(chunk or b"")
-                    kept_media[url] = (bytes(body), header)
+                        if not chunk:
+                            continue
+                        if len(body) + len(chunk) > _KEPT_MEDIA_MAX_BYTES:
+                            break
+                        body.extend(chunk)
+                    else:
+                        # The buffer itself is kept (no copy); base64 reads it.
+                        kept_media[url] = (body, header)
                 except Exception:
-                    pass  # Not kept: the media blocks fetch it as before.
+                    pass
             return kind
     except Exception:
         return "text"
