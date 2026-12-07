@@ -477,10 +477,66 @@ class MCPConnectorProxy:
             return connector.server_url, data
         raise last_error
 
+    MAX_TOOL_PAGES = 100
+
+    def _tools_list_payload(self, cursor=None):
+        """A ``tools/list`` request, for the page after ``cursor`` if given."""
+        params = {"cursor": cursor} if cursor else {}
+        return {
+            "jsonrpc": "2.0",
+            "id": self._next_id(),
+            "method": "tools/list",
+            "params": params,
+        }
+
+    def _tools_page(self, data, cursors):
+        """Return ``(tools, next_cursor)`` from one ``tools/list`` answer.
+
+        ``next_cursor`` is ``None`` on the last page. Raises on a JSON-RPC
+        error, and ``ValueError`` when the catalog does not end: a cursor
+        seen before (recorded in ``cursors``) or more than
+        ``MAX_TOOL_PAGES`` pages.
+        """
+        self._raise_on_rpc_error(data)
+        result = data.get("result") or {}
+        cursor = result.get("nextCursor")
+        if not isinstance(cursor, str) or not cursor:
+            cursor = None
+        elif cursor in cursors or len(cursors) + 1 >= self.MAX_TOOL_PAGES:
+            raise ValueError("The MCP server's tool list does not end")
+        else:
+            cursors.add(cursor)
+        return result.get("tools") or [], cursor
+
+    def _list_tools_sync(self, connector, headers):
+        """Every page of the server's tool catalog, following ``nextCursor``."""
+        tools, cursor, cursors = [], None, set()
+        while True:
+            payload = self._tools_list_payload(cursor)
+            _url, data = self._post_with_fallback(connector, payload, headers)
+            page, cursor = self._tools_page(data, cursors)
+            tools.extend(page)
+            if cursor is None:
+                return tools
+
+    async def _list_tools(self, connector, headers):
+        """Async version of ``_list_tools_sync``."""
+        tools, cursor, cursors = [], None, set()
+        while True:
+            payload = self._tools_list_payload(cursor)
+            _url, data = await self._async_post_with_fallback(
+                connector, payload, headers
+            )
+            page, cursor = self._tools_page(data, cursors)
+            tools.extend(page)
+            if cursor is None:
+                return tools
+
     async def discover_tools(self, connector):
         """Discover available tools from an external MCP server.
 
-        Sends a JSON-RPC tools/list request and caches the result.
+        Sends JSON-RPC tools/list requests, following ``nextCursor`` until
+        the catalog ends, and saves the tools only once every page arrived.
         Tries streamable HTTP first, falls back to SSE endpoint. If the
         connector is pointed at another server meanwhile, nothing is saved
         and the result is a failure.
@@ -488,19 +544,7 @@ class MCPConnectorProxy:
         loaded_target = (connector.server_url, connector.transport)
         try:
             headers = self._build_headers(connector)
-            payload = {
-                "jsonrpc": "2.0",
-                "id": self._next_id(),
-                "method": "tools/list",
-                "params": {},
-            }
-
-            url, data = await self._async_post_with_fallback(
-                connector, payload, headers
-            )
-            self._raise_on_rpc_error(data)
-
-            tools = data.get("result", {}).get("tools", [])
+            tools = await self._list_tools(connector, headers)
 
             # Update connector with discovered tools
             from channels.db import database_sync_to_async
@@ -531,17 +575,7 @@ class MCPConnectorProxy:
         loaded_target = (connector.server_url, connector.transport)
         try:
             headers = self._build_headers(connector)
-            payload = {
-                "jsonrpc": "2.0",
-                "id": self._next_id(),
-                "method": "tools/list",
-                "params": {},
-            }
-
-            url, data = self._post_with_fallback(connector, payload, headers)
-            self._raise_on_rpc_error(data)
-
-            tools = data.get("result", {}).get("tools", [])
+            tools = self._list_tools_sync(connector, headers)
             if not self._save_discovery(connector, tools, loaded_target):
                 return {"success": False, "error": CONNECTOR_CHANGED}
             return {"success": True, "tools": tools, "count": len(tools)}
