@@ -3043,10 +3043,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
 
         job = self._job(request, pk, designs=True)
         if job is None:
-            return Response(
-                {"detail": "Environment not found"},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+            return self._not_found()
         from simulate.services.public_benchmarks import assert_benchmark_mutable
 
         assert_benchmark_mutable(job)
