@@ -454,6 +454,23 @@ describe("InsightsHubPage with the topicsTab flag", () => {
     expect(state.mounted).toEqual(["topic"]);
   });
 
+  it.each(["loading", "error"])(
+    "leaves a topic page's %s preview to the topic page",
+    (preview) => {
+      setTopicsTabOverride(true);
+      renderHub(`/dashboard/insights/p1/topics/short/t1?state=${preview}`);
+      expect(state.mounted).toEqual(["topic"]);
+      expect(screen.queryByText("Could not load this project")).toBeNull();
+    },
+  );
+
+  it("still previews its own states on the Topics tab", () => {
+    setTopicsTabOverride(true);
+    renderHub("/dashboard/insights/p1/topics?state=error");
+    expect(screen.getByText("Could not load this project")).toBeInTheDocument();
+    expect(state.mounted).toEqual([]);
+  });
+
   it("goes back to the topic's lens from a topic page through the Topics tab", () => {
     setTopicsTabOverride(true);
     renderHub("/dashboard/insights/p1/topics/short/t1");

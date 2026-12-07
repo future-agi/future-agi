@@ -17,6 +17,7 @@ import HubFrame from "./HubFrame";
 import { forgetProject, rememberProject } from "./hubContext";
 import { useTopicsTabEnabled } from "./topicsTabFlag";
 import {
+  HUB_TABS,
   defaultHubTab,
   hubPath,
   hubTabsFor,
@@ -28,7 +29,9 @@ import {
 // bad or deleted project in a link never mounts a tab.
 //
 // ?state=loading|error previews those states. There is no "empty" preview
-// here: one project's hub has no empty state (the pick pages have one).
+// here: one project's hub has no empty state (the pick pages have one). A
+// topic page previews its own states, under its breadcrumb, once the project
+// and tab checks below pass.
 
 const Loader = () => (
   <LoadingScreen
@@ -41,7 +44,11 @@ export default function InsightsHubPage() {
   const { observeId } = useParams();
   const { pathname, search } = useLocation();
   const [searchParams] = useSearchParams();
-  const preview = searchParams.get("state");
+  // The segments after the project: a topic page sits under Topics.
+  const [segment, topicLensSegment] =
+    pathname.split(`/${observeId}/`)[1]?.split("/") ?? [];
+  const topicPage = segment === HUB_TABS.TOPICS && Boolean(topicLensSegment);
+  const preview = topicPage ? null : searchParams.get("state");
   const { currentWorkspaceId } = useWorkspace();
   const {
     data: project,
@@ -55,8 +62,6 @@ export default function InsightsHubPage() {
   const unavailable = getResourceUnavailableKind(error, {
     acceptLegacy400: !project,
   });
-  // The segment after the project: a topic page sits under Topics.
-  const segment = pathname.split(`/${observeId}/`)[1]?.split("/")[0];
   const requestedTab = isHubTab(segment) ? segment : null;
   const source = project?.source;
   const topics = useTopicsTabEnabled();
