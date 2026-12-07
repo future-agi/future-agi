@@ -2082,7 +2082,7 @@ def test_keeper_start_failure_still_releases_the_fenced_refresh_claim(monkeypatc
 
     monkeypatch.setattr(task_module, "Thread", ThreadThatCannotStart)
     monkeypatch.setattr(task_module, "Event", lambda: SimpleNamespace(set=lambda: None))
-    monkeypatch.setattr(task_module, "activate_exact_refresh", lambda *_args: True)
+    monkeypatch.setattr(task_module, "start_exact_refresh", lambda *_args: "started")
     monkeypatch.setattr(
         task_module,
         "finish_exact_refresh",
@@ -2261,6 +2261,218 @@ def test_terminal_status_racing_with_activity_promotion_cannot_clear_running_cla
     assert refresh_claim_is_current(namespace, identity, token) is True
 
 
+def _refuse_exact_refresh_admission(monkeypatch):
+    from tracer.services import exact_aggregation_cache as cache_module
+
+    def refuse(*_args, **_kwargs):
+        return False
+
+    monkeypatch.setattr(cache_module, "_renew_exact_refresh_admission", refuse)
+    monkeypatch.setattr(cache_module, "_claim_exact_refresh_admission", refuse)
+
+
+@pytest.mark.unit
+@pytest.mark.django_db
+def test_refused_activation_releases_claim_for_the_next_poll(monkeypatch):
+    from tracer.services import exact_aggregation_cache as cache_module
+    from tracer.tasks import exact_aggregation as task_module
+
+    cache.clear()
+    namespace = "test-deferred-start"
+    identity = {"organization_id": "org", "metric": "traffic"}
+    token = begin_exact_refresh(namespace, identity)
+    assert token
+
+    activity = task_module.refresh_exact_aggregation_snapshot
+    with (
+        patch.object(activity, "apply_async") as enqueue,
+        patch.object(cache_module, "logger") as log,
+    ):
+        with monkeypatch.context() as full_scope:
+            _refuse_exact_refresh_admission(full_scope)
+            activity.run_sync(
+                namespace=namespace, identity=identity, refresh_token=token
+            )
+        log.info.assert_called_once_with(
+            "exact_aggregation_refresh_activation_deferred", namespace=namespace
+        )
+        assert exact_refresh_state(namespace, identity) is None
+        assert not refresh_claim_is_current(namespace, identity, token)
+        enqueue.assert_not_called()
+
+        polled = read_or_schedule_exact_snapshot(
+            namespace, identity, refresh=False, pending_payload={}
+        )
+
+    enqueue.assert_called_once()
+    new_token = enqueue.call_args.kwargs["kwargs"]["refresh_token"]
+    assert new_token != token
+    assert refresh_claim_is_current(namespace, identity, new_token)
+    assert polled["query_refreshing"] is True
+
+
+@pytest.mark.unit
+@pytest.mark.django_db
+def test_activation_error_still_records_a_failed_refresh(monkeypatch):
+    """Only a refused admission is a deferral; a promotion error still fails."""
+
+    from tracer.services import exact_aggregation_cache as cache_module
+    from tracer.tasks import exact_aggregation as task_module
+
+    cache.clear()
+    namespace = "test-activation-error"
+    identity = {"organization_id": "org", "metric": "traffic"}
+    token = begin_exact_refresh(namespace, identity)
+    assert token
+
+    def promotion_unavailable():
+        raise RuntimeError("cache unavailable")
+
+    monkeypatch.setattr(cache_module, "_refresh_lock_seconds", promotion_unavailable)
+    monkeypatch.setattr(
+        task_module,
+        "_load_exact_payload",
+        lambda *_args: pytest.fail("an unpromoted claim must not query ClickHouse"),
+    )
+
+    task_module.refresh_exact_aggregation_snapshot.run_sync(
+        namespace=namespace,
+        identity=identity,
+        refresh_token=token,
+    )
+
+    assert exact_refresh_state(namespace, identity) == "failed"
+    assert refresh_claim_is_current(namespace, identity, token) is False
+
+
+@pytest.mark.unit
+@pytest.mark.django_db
+@pytest.mark.parametrize("failed_read", [1, 2], ids=["renew", "claim"])
+def test_activation_admission_store_error_records_a_failed_refresh(
+    monkeypatch, failed_read
+):
+    from tracer.services import exact_aggregation_cache as cache_module
+    from tracer.tasks import exact_aggregation as task_module
+
+    cache.clear()
+    namespace = "test-admission-error"
+    identity = {"organization_id": "org", "metric": "traffic"}
+    token = begin_exact_refresh(namespace, identity)
+    assert token
+
+    # With no admission member, renewal reads the scope first, then claim does.
+    admission_key = cache_module._scope_admission_key(identity)
+    real_get = cache.get
+    admission_reads = 0
+
+    def get_with_one_error(key, *args, **kwargs):
+        nonlocal admission_reads
+        if key == admission_key:
+            admission_reads += 1
+            if admission_reads == failed_read:
+                raise RuntimeError("admission store unavailable")
+        return real_get(key, *args, **kwargs)
+
+    monkeypatch.setattr(cache, "get", get_with_one_error)
+    monkeypatch.setattr(
+        task_module,
+        "_load_exact_payload",
+        lambda *_args: pytest.fail("an admission error must not start a query"),
+    )
+    with patch.object(cache_module, "logger") as log:
+        task_module.refresh_exact_aggregation_snapshot.run_sync(
+            namespace=namespace, identity=identity, refresh_token=token
+        )
+        log.info.assert_not_called()
+        log.warning.assert_called_once_with(
+            "exact_aggregation_refresh_activation_failed",
+            namespace=namespace,
+            exc_info=True,
+        )
+
+    assert exact_refresh_state(namespace, identity) == "failed"
+    assert not refresh_claim_is_current(namespace, identity, token)
+
+
+@pytest.mark.unit
+@pytest.mark.django_db
+def test_start_with_a_replaced_token_is_not_current_and_leaves_the_new_claim():
+    from tracer.services import exact_aggregation_cache as cache_module
+
+    cache.clear()
+    namespace = "test-start-not-current"
+    identity = {"organization_id": "org", "metric": "traffic"}
+    token = begin_exact_refresh(namespace, identity)
+    assert token
+    state_key = cache_module._refresh_state_key(namespace, identity)
+    state_before = cache.get(state_key)
+
+    assert (
+        cache_module.start_exact_refresh(namespace, identity, "replaced-token")
+        == "not_current"
+    )
+    assert refresh_claim_is_current(namespace, identity, token)
+    assert cache.get(state_key) == state_before
+
+
+@pytest.mark.unit
+@pytest.mark.django_db
+def test_refused_keepalive_renewal_preserves_the_running_claim(monkeypatch):
+    from tracer.services import exact_aggregation_cache as cache_module
+    from tracer.tasks import exact_aggregation as task_module
+
+    cache.clear()
+    namespace = "test-refused-renewal"
+    identity = {"organization_id": "org", "metric": "traffic"}
+    token = begin_exact_refresh(namespace, identity)
+    assert token
+    assert cache_module.activate_exact_refresh(namespace, identity, token)
+
+    with monkeypatch.context() as full_scope:
+        _refuse_exact_refresh_admission(full_scope)
+        assert not cache_module.activate_exact_refresh(namespace, identity, token)
+    assert refresh_claim_is_current(namespace, identity, token)
+    assert exact_refresh_state(namespace, identity) == "running"
+    activity = task_module.refresh_exact_aggregation_snapshot
+    with patch.object(activity, "apply_async") as enqueue:
+        polled = read_or_schedule_exact_snapshot(
+            namespace, identity, refresh=False, pending_payload={}
+        )
+    enqueue.assert_not_called()
+    assert polled["query_refreshing"] is True
+
+
+@pytest.mark.unit
+@pytest.mark.django_db
+def test_deferral_cleanup_error_keeps_the_nonfailure_disposition(monkeypatch):
+    from tracer.services import exact_aggregation_cache as cache_module
+    from tracer.tasks import exact_aggregation as task_module
+
+    cache.clear()
+    namespace = "test-deferred-cleanup"
+    identity = {"organization_id": "org", "metric": "traffic"}
+    token = begin_exact_refresh(namespace, identity)
+    assert token
+    _refuse_exact_refresh_admission(monkeypatch)
+    dispositions = []
+
+    def finish_with_one_error(namespace, identity, token, *, succeeded):
+        dispositions.append(succeeded)
+        if len(dispositions) == 1:
+            raise RuntimeError("cleanup unavailable")
+        finish_exact_refresh(namespace, identity, token, succeeded=succeeded)
+
+    monkeypatch.setattr(cache_module, "finish_exact_refresh", finish_with_one_error)
+    monkeypatch.setattr(task_module, "finish_exact_refresh", finish_with_one_error)
+    task_module.refresh_exact_aggregation_snapshot.run_sync(
+        namespace=namespace, identity=identity, refresh_token=token
+    )
+
+    assert dispositions == [True, True]
+    assert exact_refresh_state(namespace, identity) is None
+    assert not refresh_claim_is_current(namespace, identity, token)
+
+
 @pytest.mark.unit
 @pytest.mark.django_db
 def test_expired_unstarted_dispatch_is_reclaimed_by_an_ordinary_poll(monkeypatch):
@@ -2316,12 +2528,16 @@ def test_expired_unstarted_dispatch_is_reclaimed_by_an_ordinary_poll(monkeypatch
         "_load_exact_payload",
         lambda *_args: pytest.fail("expired activity must not query ClickHouse"),
     )
+    state_key = cache_module._refresh_state_key(namespace, identity)
+    replacement_state = cache.get(state_key)
+    assert replacement_state["token"] == second_token
     task_module.refresh_exact_aggregation_snapshot.run_sync(
         namespace=namespace,
         identity=identity,
         refresh_token=first_token,
     )
     assert refresh_claim_is_current(namespace, identity, second_token) is True
+    assert cache.get(state_key) == replacement_state
 
 
 @pytest.mark.unit
