@@ -12639,7 +12639,7 @@
             "post": {
                 "operationId": "agentcc_provider-credentials_fetch_models",
                 "summary": "Fetch available models from a provider's API.",
-                "description": "Two modes:\n- provider_name: look up stored credential by provider name for this org.\n- api_key + base_url + api_format: use raw values (for create-mode).",
+                "description": "Two modes:\n- provider_name: look up the saved credential of that name that this\n  request reads (see ``get_queryset``).\n- api_key + base_url + api_format: use raw values (for create-mode).",
                 "parameters": [
                     {
                         "name": "data",
