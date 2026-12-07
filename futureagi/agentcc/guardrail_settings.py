@@ -134,7 +134,7 @@ def _named_entries(value):
 
 def _policy_links(stored):
     """{check name: saved _policy}; a name saved with different links maps to None."""
-    links = {}
+    links: dict[str, object] = {}
     for name, entry in _named_entries(stored):
         if not isinstance(entry, dict) or not isinstance(name, str):
             continue

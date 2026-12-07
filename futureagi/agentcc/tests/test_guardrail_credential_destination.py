@@ -274,9 +274,9 @@ def test_a_single_rule_update_keeps_only_the_saved_link(policy):
     saved = {"rules": [{"name": CHECK, "_policy": str(policy.id), "config": {}}]}
     submitted = {"_policy": "00000000-0000-0000-0000-000000000001", "config": {}}
 
-    kept = without_client_policy_refs(
-        {"rules": [{**submitted, "name": CHECK}]}, saved
-    )["rules"][0]
+    kept = without_client_policy_refs({"rules": [{**submitted, "name": CHECK}]}, saved)[
+        "rules"
+    ][0]
     same = without_client_policy_refs(
         {"rules": [{**submitted, "_policy": str(policy.id), "name": CHECK}]}, saved
     )["rules"][0]
