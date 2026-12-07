@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -211,11 +212,11 @@ func (g *Gate) ReportItemsFailure(err error) {
 	until := g.cfg.Now().Add(g.cfg.BreakerHold)
 	g.breakerUntil.Store(until.UnixNano())
 	g.cfg.Log.Warn("trajectory dedup paused after a trajectory_items insert failure",
-		"event", "trajectory_breaker_open", "until", until.UTC().Format(time.RFC3339), "err", errString(err))
+		"event", "trajectory_breaker_open", "until", until.UTC().Format(time.RFC3339), "reason", itemsFailureReason(err))
 }
 
 // ReportSpansSchemaError closes the gate for SchemaErrorHold.
-func (g *Gate) ReportSpansSchemaError(err error) {
+func (g *Gate) ReportSpansSchemaError(_ error) {
 	if g == nil {
 		return
 	}
@@ -223,7 +224,7 @@ func (g *Gate) ReportSpansSchemaError(err error) {
 	g.schemaErrUntil.Store(until.UnixNano())
 	g.cfg.Log.Error("trajectory dedup closed: ClickHouse refused pointer columns on the spans insert",
 		"event", "trajectory_dedup_gate_closed", "reason", "spans_schema_error",
-		"until", until.UTC().Format(time.RFC3339), "err", errString(err))
+		"until", until.UTC().Format(time.RFC3339))
 }
 
 // Run checks at once, then every Interval (UnknownInterval while no check
@@ -264,15 +265,19 @@ func (g *Gate) Check(ctx context.Context) {
 	now := g.cfg.Now()
 	if err != nil {
 		state := GateState(g.state.Load())
+		fields := []any{"event", "trajectory_dedup_gate_check_failed", "reason", "probe_failed", "state", state.String()}
+		var diagnostic interface{ ClickHouseStatus() (int, int) }
+		if errors.As(err, &diagnostic) {
+			status, code := diagnostic.ClickHouseStatus()
+			fields = append(fields, "status", status, "code", code)
+		}
 		switch {
 		case state == GateUnknown:
-			g.cfg.Log.Warn("trajectory dedup gate check failed; dedup stays off until a check succeeds",
-				"event", "trajectory_dedup_gate_check_failed", "err", err.Error())
+			g.cfg.Log.Warn("trajectory dedup gate check failed; dedup stays off until a check succeeds", fields...)
 		case state == GateOpen && now.Sub(g.lastSuccess) > 2*g.cfg.Interval:
 			g.setLocked(GateClosed, "checks_failing")
 		default:
-			g.cfg.Log.Debug("trajectory dedup gate check failed; keeping the last state",
-				"event", "trajectory_dedup_gate_check_failed", "state", state.String(), "err", err.Error())
+			g.cfg.Log.Debug("trajectory dedup gate check failed; keeping the last state", fields...)
 		}
 		return
 	}
@@ -378,11 +383,27 @@ func ItemsInsertSettingsFor(quorum string, attemptTimeout time.Duration) url.Val
 	}
 }
 
-func errString(err error) string {
-	if err == nil {
-		return ""
+// An insert error may quote a row. Emit only fixed labels, whether the
+// caller provides the typed failure or the drain's preclassified diagnostic.
+func itemsFailureReason(err error) string {
+	var diagnostic interface{ ClickHouseStatus() (int, int) }
+	switch {
+	case errors.As(err, &diagnostic):
+		return "clickhouse_error"
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return "context_ended"
+	case err != nil:
+		msg := err.Error()
+		switch msg {
+		case "clickhouse_error", "context_ended", "dead_letter_write_failed", "not_inserted":
+			return msg
+		}
+		// gateWriteError appends numeric status and code to this class.
+		if strings.HasPrefix(msg, "clickhouse_error [status ") {
+			return "clickhouse_error"
+		}
 	}
-	return err.Error()
+	return "items_insert_failed"
 }
 
 // FixedGate returns a gate that is always open or always closed, for tests
