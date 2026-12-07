@@ -81,6 +81,31 @@ const byWhatOf = (grid) =>
 export const countLevel = (n, peak) =>
   n > 0 ? shareLevel(n / Math.max(1, peak)) : 0;
 
+/**
+ * A Count grid's totals and scale over the rows × columns it shows (a long
+ * run shows its last 31 days): each row's and column's total, their sum
+ * (`all`), whether cells not shown hold more (`partial`), and the busiest
+ * shown cell (`peak`, at least 1). One pass, the peak kept as it goes: a
+ * Model × Day grid of thousands of models is mostly empty cells, too many to
+ * hand to one call.
+ */
+export function countStats({ rows, columns, cells, overall }) {
+  const colTotals = columns.map(() => 0);
+  let peak = 1;
+  const rowTotals = rows.map((row) => {
+    let sum = 0;
+    columns.forEach((col, c) => {
+      const n = cells.get(`${row.key}|${col.key}`)?.n || 0;
+      sum += n;
+      colTotals[c] += n;
+      if (n > peak) peak = n;
+    });
+    return sum;
+  });
+  const all = rowTotals.reduce((sum, n) => sum + n, 0);
+  return { rowTotals, colTotals, all, partial: all < overall.n, peak };
+}
+
 // The legend of a shading scale: 0% to its top, in the answer's own hue.
 function ScaleLegend({ ramp, peak, answer, extra }) {
   return (
@@ -394,26 +419,10 @@ function CountGrid({ grid, onSelect, unit, sample }) {
   const { rows, columns, cells, overall } = grid;
   // Totals and the scale cover the cells shown (a long run shows its last 31
   // days), and say so when some are not.
-  const stats = useMemo(() => {
-    const nAt = (row, col) => cells.get(`${row.key}|${col.key}`)?.n || 0;
-    const rowTotals = rows.map((row) =>
-      columns.reduce((sum, col) => sum + nAt(row, col), 0),
-    );
-    const colTotals = columns.map((col) =>
-      rows.reduce((sum, row) => sum + nAt(row, col), 0),
-    );
-    const all = rowTotals.reduce((sum, n) => sum + n, 0);
-    return {
-      rowTotals,
-      colTotals,
-      all,
-      partial: all < overall.n,
-      peak: Math.max(
-        1,
-        ...rows.flatMap((row) => columns.map((col) => nAt(row, col))),
-      ),
-    };
-  }, [rows, columns, cells, overall]);
+  const stats = useMemo(
+    () => countStats({ rows, columns, cells, overall }),
+    [rows, columns, cells, overall],
+  );
   const cellW =
     width && columns.length
       ? (width - LABEL_COL - TOTAL_COL - columns.length * GRID_GAP) /

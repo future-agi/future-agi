@@ -17,6 +17,7 @@ import {
   formatShare,
   isYesNo,
   problemAnswer,
+  questionLabels,
 } from "./askAnswers";
 import { chartQuestions, runTally } from "./askSummary";
 import {
@@ -114,13 +115,17 @@ ShareTrack.propTypes = {
 
 /**
  * Whether a group's gap is good or bad news: "worse" when the answer you want
- * less of is more common (or the other answer less common), "better" the
- * other way, and "flat" when the question names no such answer.
+ * less of is more common, "better" when it is less common, and "flat" when
+ * the question names no such answer. Another answer's gap mirrors the
+ * problem's only when the question has two answers (`labels`); with more,
+ * it can rise beside the problem, so it stays "flat".
  */
-export function deltaTone(label, delta, problem) {
+export function deltaTone(label, delta, problem, labels = []) {
   if (!problem || !delta) return "flat";
   const rises = delta > 0;
-  return rises === (label === problem) ? "worse" : "better";
+  if (label === problem) return rises ? "worse" : "better";
+  if (labels.length !== 2 || !labels.includes(label)) return "flat";
+  return rises ? "better" : "worse";
 }
 
 const TONE = {
@@ -130,11 +135,11 @@ const TONE = {
 };
 
 // The group's share against the whole run's, in points: "+12", "−8".
-function DeltaChip({ pattern, problem }) {
+function DeltaChip({ pattern, problem, labels }) {
   const delta = pattern.rate - pattern.overallRate;
   const points = Math.round(Math.abs(delta) * 100);
   const text = points ? `${delta > 0 ? "+" : "−"}${points}` : "0";
-  const tone = deltaTone(pattern.label, points ? delta : 0, problem);
+  const tone = deltaTone(pattern.label, points ? delta : 0, problem, labels);
   return (
     <Tooltip
       arrow
@@ -165,6 +170,7 @@ function DeltaChip({ pattern, problem }) {
 DeltaChip.propTypes = {
   pattern: PropTypes.object.isRequired,
   problem: PropTypes.string,
+  labels: PropTypes.arrayOf(PropTypes.string),
 };
 
 // "Margin of error ±7 points (12 of 40)": how far a group this size could
@@ -190,6 +196,7 @@ function PatternRow({
   dense,
   hub,
   problem,
+  labels,
   onShowRows,
 }) {
   const head = `${quoted(pattern.label)} ${pattern.where}`;
@@ -268,7 +275,7 @@ function PatternRow({
         restRate={hub ? pattern.overallRate : pattern.restRate}
         color={color}
       />
-      {hub && <DeltaChip pattern={pattern} problem={problem} />}
+      {hub && <DeltaChip pattern={pattern} problem={problem} labels={labels} />}
       <Button
         size="small"
         variant="outlined"
@@ -301,6 +308,7 @@ PatternRow.propTypes = {
   dense: PropTypes.bool,
   hub: PropTypes.bool,
   problem: PropTypes.string,
+  labels: PropTypes.arrayOf(PropTypes.string),
   onShowRows: PropTypes.func,
 };
 
@@ -474,6 +482,7 @@ export default function AskPatterns({
   const tooFew = result.answered < MIN_ANSWERED;
   const inSample = sample.isSample ? " in the sample" : "";
   const problem = inHub ? problemAnswer(question) : null;
+  const labels = questionLabels(question);
   const rowProps = (pattern) => ({
     pattern,
     color: colorOf(question, pattern.label),
@@ -481,7 +490,7 @@ export default function AskPatterns({
     inSample,
     counted: result.counted,
     onSelect,
-    ...(inHub ? { hub: true, problem, onShowRows } : {}),
+    ...(inHub ? { hub: true, problem, labels, onShowRows } : {}),
   });
 
   // The caption says what the callouts below show; with none to show, it

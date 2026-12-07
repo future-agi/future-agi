@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -38,7 +39,7 @@ vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
 vi.mock("../../results/KeepAnswering", () => ({ default: () => null }));
 
 import AskRunView from "../AskRunView";
-import AskRowsTable, { FIRST_ROWS, MORE_ROWS } from "../AskRowsTable";
+import { FIRST_ROWS, MORE_ROWS } from "../AskRowsTable";
 import { ROWS_PAGE } from "../useAskRows";
 import { summarizeRecords } from "../viz/askSummary";
 import {
@@ -192,38 +193,56 @@ describe("the hub's answers table", () => {
     expect(shownRows()).toBe(40);
   });
 
-  it("shows 25 more of the rows on screen after a next page fails", () => {
-    // The next page is asked for and never arrives.
-    const loadMore = vi.fn();
-    const rowsOf = (n) => Array.from({ length: n }, (_, i) => row(i));
-    const view = (records) => (
-      <InsightsHubContext.Provider value={HUB}>
-        <ThemeProvider theme={theme}>
-          <AskRowsTable
-            records={records}
-            questions={[QUESTION]}
-            unit="sessions"
-            onOpen={() => {}}
-            total={120}
-            hasMore
-            onLoadMore={loadMore}
-          />
-        </ThemeProvider>
-      </InsightsHubContext.Provider>
-    );
-    const { rerender } = render(view(rowsOf(50)));
+  it("keeps the rows read when the next page fails, and Show reads it again", async () => {
+    // 120 rows: a first page of 50, then a next page that fails once.
+    const cursors = [];
+    let fail;
+    http.get.mockImplementation((url, { params }) => {
+      expect(params.page_size).toBe(ROWS_PAGE);
+      if (!params.cursor)
+        return Promise.resolve(
+          response(
+            Array.from({ length: ROWS_PAGE }, (_, i) => row(i)),
+            120,
+            "page-2",
+          ),
+        );
+      cursors.push(params.cursor);
+      if (cursors.length === 1)
+        return new Promise((_, reject) => {
+          fail = reject;
+        });
+      return Promise.resolve(
+        response(
+          Array.from({ length: ROWS_PAGE }, (_, i) => row(ROWS_PAGE + i)),
+          120,
+          "page-3",
+        ),
+      );
+    });
+    renderRun(runOf({ total: 120, answered: 120 }));
+    await waitFor(() => expect(shownRows()).toBe(10));
     const more = () =>
       within(table()).getByRole("button", { name: "Show 25 more" });
     fireEvent.click(more());
     expect(shownRows()).toBe(35);
+    expect(cursors).toEqual([]);
+
+    // Past the 50 read: the next page is asked for, and fails.
     fireEvent.click(more());
-    expect(loadMore).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(cursors).toEqual(["page-2"]));
+    await waitFor(() => expect(more()).toBeDisabled());
+    await act(async () => {
+      fail({ statusCode: 429 });
+    });
+    // The 50 read stay on screen, and Show can be clicked again.
+    await waitFor(() => expect(more()).toBeEnabled());
     expect(shownRows()).toBe(50);
-    // Show again asks for the page again, for 25 more than are shown.
+
+    // It asks for the same page again, for 25 more than are shown.
     fireEvent.click(more());
-    expect(loadMore).toHaveBeenCalledTimes(2);
-    rerender(view(rowsOf(100)));
-    expect(shownRows()).toBe(75);
+    await waitFor(() => expect(shownRows()).toBe(75));
+    expect(cursors).toEqual(["page-2", "page-2"]);
   });
 
   it("goes back to 10 rows for a new selection, and when it is cleared", async () => {

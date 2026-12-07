@@ -4,6 +4,7 @@ import {
   SKIPPED_ANSWER,
 } from "../../instantEvalAnswers";
 import { ANSWER_TYPES } from "../../instantEvalPayloads";
+import { exampleProblemAnswer } from "../askExamples";
 
 // What one row's answer to one question is right now, for the charts:
 //   "waiting"   no answer yet (the key is missing)
@@ -74,15 +75,21 @@ export function defaultAnswer(question, records = []) {
 
 /**
  * The answer you want less of, only when the question names it
- * (`problemAnswer`, one of its labels). Otherwise no answer is marked as
+ * (`problemAnswer`, one of its labels) or is one of the composer's examples
+ * asked as offered, which name theirs. Otherwise no answer is marked as
  * better or worse: "No" is not always the bad one ("Is this a repeat
  * customer?").
  */
-export const problemAnswer = (question) =>
-  question?.problemAnswer &&
-  questionLabels(question).includes(question.problemAnswer)
-    ? question.problemAnswer
-    : null;
+export function problemAnswer(question) {
+  if (!question) return null;
+  const labels = questionLabels(question);
+  if (question.problemAnswer && labels.includes(question.problemAnswer))
+    return question.problemAnswer;
+  return exampleProblemAnswer(
+    [question.question, question.fullQuestion],
+    labels,
+  );
+}
 
 /** The question being coloured, and the answer in focus (or the default). */
 export function resolveFocus(focus, questions, records) {

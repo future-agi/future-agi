@@ -8,10 +8,12 @@ import { typography } from "src/theme/typography";
 import { seriesColor } from "src/theme/data-colors";
 import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import { answerColor } from "../../../results/answerColors";
-import { itemFromConfig } from "../../../useInstantEval";
+import { draftsFromQuestions } from "../../../instantEvalUnits";
+import { itemFromConfig, startAskRun } from "../../../useInstantEval";
+import { EXAMPLES } from "../../askExamples";
 import { summaryQuestions } from "../../useAskRun";
 import { AskHeatmap, AskPatterns, AskTimeline } from "../index";
-import { countLevel } from "../AskHeatmap";
+import { countLevel, countStats } from "../AskHeatmap";
 import { deltaTone } from "../AskPatterns";
 import { problemAnswer } from "../askAnswers";
 import { findPatterns, marginOfError } from "../askStats";
@@ -25,6 +27,11 @@ import {
 } from "./fixtures/syntheticRun";
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
+const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+vi.mock("src/utils/axios", async (importOriginal) => ({
+  ...(await importOriginal()),
+  default: { get: http.get, post: http.post },
+}));
 
 // The charts stop a window at "now"; pin it to the synthetic run's evening.
 beforeAll(() => {
@@ -138,6 +145,54 @@ const savedWith = (answer) => ({
     },
   }),
 });
+// Asks one question the way the composer does (its draft saved as a new
+// evaluator, then started), and reads it back as reopening the finished run
+// does: the run's summary and the project's saved questions. Returns the
+// run's questions, the asked one in place of the Yes/No question.
+async function askAndReopen(text) {
+  const example = EXAMPLES.sessions.find((item) => item.question === text);
+  const [draft] = draftsFromQuestions([
+    example || { question: text, answerType: "yes_no" },
+  ]);
+  http.get.mockReset().mockResolvedValue({ data: { result: [] } });
+  http.post.mockReset().mockImplementation((url, body) =>
+    Promise.resolve({
+      data: {
+        result: body.config_ids
+          ? { task_id: "task-1", rows_requested: run.records.length }
+          : { id: body.eval_template ? RESOLVED : "template-1" },
+      },
+    }),
+  );
+  await startAskRun({
+    projectId: "project-1",
+    unit: "sessions",
+    questions: [draft],
+  });
+  const [, saved] = http.post.mock.calls.find(([, body]) => body.eval_template);
+  const meta = saved.config.instant_eval;
+  const [reopened] = summaryQuestions(
+    {
+      questions: [
+        {
+          config_id: RESOLVED,
+          question: meta.question,
+          answer_type: meta.answer_type,
+          labels: meta.labels,
+        },
+      ],
+    },
+    {
+      [RESOLVED]: itemFromConfig({
+        id: RESOLVED,
+        name: saved.name,
+        eval_template: saved.eval_template,
+        config: saved.config,
+      }),
+    },
+  );
+  return [reopened, QUESTIONS[1]];
+}
 
 describe("the problem answer", () => {
   it("comes from the run's summary or the saved question", () => {
@@ -165,6 +220,77 @@ describe("the problem answer", () => {
     ).toBeNull();
     expect(problemAnswer(QUESTIONS[1])).toBeNull();
     expect(problemAnswer(null)).toBeNull();
+  });
+
+  it("is the one an example question names, when asked as offered", () => {
+    const [got, repeat, ending] = EXAMPLES.sessions;
+    const asked = (example, extra = {}) =>
+      normalizeQuestion({
+        config_id: "config-1",
+        question: example.question,
+        answer_type: example.answerType || "yes_no",
+        labels: example.categories || ["Yes", "No"],
+        ...extra,
+      });
+    expect(problemAnswer(asked(got))).toBe("No");
+    expect(problemAnswer(asked(repeat))).toBe("Yes");
+    expect(problemAnswer(asked(ending))).toBe("Abandoned");
+    // Whatever its case or spacing.
+    const shouted = ` ${got.question.toUpperCase()}  `;
+    expect(problemAnswer(asked(got, { question: shouted }))).toBe("No");
+    // The same words with other answers are another question.
+    const partly = { answer_type: "category", labels: ["Yes", "No", "Partly"] };
+    expect(problemAnswer(asked(got, partly))).toBeNull();
+    // A question the examples don't offer names none.
+    expect(
+      problemAnswer(asked({ question: "Is this a repeat customer?" })),
+    ).toBeNull();
+  });
+});
+
+describe("an example question asked from the composer, reopened", () => {
+  const outageChip = () =>
+    screen.getByText(/2–5 PM/).closest("li").querySelector("[data-delta]");
+
+  it.each([
+    ["Did the customer get what they came for?", "No", "Yes", "worse"],
+    ["Did the customer have to repeat themselves?", "Yes", "No", "better"],
+  ])(
+    "“%s” rings %s, not %s, and a rise in No reads %s",
+    async (text, problem, other, tone) => {
+      const questions = await askAndReopen(text);
+      const { unmount } = renderViz(AskTimeline, { questions });
+      const ringed = screen.getByRole("button", {
+        name: new RegExp(`^${problem} \\d+% · \\d+$`),
+      });
+      expect(ringed).toHaveAttribute("data-problem", "true");
+      expect(ringed.firstElementChild).toHaveStyle({
+        outline: `1.5px solid ${DANGER}`,
+      });
+      expect(
+        screen.getByRole("button", {
+          name: new RegExp(`^${other} \\d+% · \\d+$`),
+        }),
+      ).not.toHaveAttribute("data-problem");
+      unmount();
+      renderViz(AskPatterns, { questions });
+      expect(outageChip().dataset.delta).toBe(tone);
+    },
+  );
+
+  it("marks nothing for a question asked in its own words", async () => {
+    const questions = await askAndReopen(QUESTIONS[0].question);
+    const { container, unmount } = renderViz(AskTimeline, { questions });
+    expect(container.querySelector("[data-problem]")).toBeNull();
+    unmount();
+    renderViz(AskPatterns, { questions });
+    expect(outageChip().dataset.delta).toBe("flat");
+  });
+
+  it("marks nothing on Observe", async () => {
+    const questions = await askAndReopen(EXAMPLES.sessions[0].question);
+    const { container } = renderViz(AskTimeline, { hub: false, questions });
+    expect(container.querySelector("[data-problem]")).toBeNull();
   });
 });
 
@@ -283,11 +409,23 @@ describe("AskPatterns in the hub", () => {
   });
 
   it("colours the chip by the problem answer and the sign", () => {
-    expect(deltaTone("No", 0.2, "No")).toBe("worse");
-    expect(deltaTone("No", -0.2, "No")).toBe("better");
-    expect(deltaTone("Yes", 0.2, "No")).toBe("better");
-    expect(deltaTone("Yes", -0.1, "No")).toBe("worse");
-    expect(deltaTone("Refund", 0.3, null)).toBe("flat");
+    const yesNo = ["Yes", "No"];
+    expect(deltaTone("No", 0.2, "No", yesNo)).toBe("worse");
+    expect(deltaTone("No", -0.2, "No", yesNo)).toBe("better");
+    expect(deltaTone("Yes", 0.2, "No", yesNo)).toBe("better");
+    expect(deltaTone("Yes", -0.1, "No", yesNo)).toBe("worse");
+    expect(deltaTone("Refund", 0.3, null, ["Refund", "Other"])).toBe("flat");
+  });
+
+  it("reads another answer's gap against the problem only with two answers", () => {
+    const ends = EXAMPLES.sessions[2].categories;
+    expect(EXAMPLES.sessions[2].problemAnswer).toBe("Abandoned");
+    // More handovers can come with more abandonment: neither good nor bad.
+    expect(deltaTone("Handed to a human", 0.2, "Abandoned", ends)).toBe("flat");
+    expect(deltaTone("Resolved", -0.2, "Abandoned", ends)).toBe("flat");
+    // The problem answer's own gap still reads.
+    expect(deltaTone("Abandoned", 0.2, "Abandoned", ends)).toBe("worse");
+    expect(deltaTone("Abandoned", -0.2, "Abandoned", ends)).toBe("better");
   });
 
   it("gives the margin of error for the group's size at the run's share", () => {
@@ -588,6 +726,37 @@ describe("AskHeatmap in the hub", () => {
     const fills = fillsOf(svg);
     expect(fills).toContain(neutral[neutral.length - 1]);
     expect(fills).not.toContain(neutral[1]);
+  });
+
+  it("scales Count over a wide Model × Day grid without a value per cell", () => {
+    // 10,000 models over 31 days, each seen on one day: 310,000 cells, all
+    // but 10,000 of them empty. One model has 7 rows, the rest 1.
+    const columns = Array.from({ length: 31 }, (_, c) => ({ key: `day-${c}` }));
+    const rows = Array.from({ length: 10000 }, (_, r) => ({ key: `m-${r}` }));
+    const cells = new Map();
+    rows.forEach((row, r) =>
+      cells.set(`${row.key}|day-${r % 31}`, { n: r === 4321 ? 7 : 1 }),
+    );
+    const max = vi.spyOn(Math, "max");
+    let stats;
+    let widest = 0;
+    try {
+      stats = countStats({ rows, columns, cells, overall: { n: 10006 } });
+      max.mock.calls.forEach((args) => {
+        if (args.length > widest) widest = args.length;
+      });
+    } finally {
+      max.mockRestore();
+    }
+    // No call is handed the grid's cells one argument each.
+    expect(widest).toBeLessThanOrEqual(2);
+    expect(stats.peak).toBe(7);
+    expect(stats.all).toBe(10006);
+    expect(stats.partial).toBe(false);
+    expect(stats.rowTotals[4321]).toBe(7);
+    // Day 12 holds 323 models, the busy one among them; day 30 holds 322.
+    expect(stats.colTotals[12]).toBe(329);
+    expect(stats.colTotals[30]).toBe(322);
   });
 
   it("leaves Count when an answer is focused elsewhere", () => {
