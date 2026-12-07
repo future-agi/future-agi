@@ -10,7 +10,7 @@ import { ROLES } from "../workspace/sources/sources.constants";
 import ChatMarkdown from "../buildEnvironment/console/ChatMarkdown";
 import { LineActions } from "../workspace/designReview/ReviewLine";
 import RuleEditor from "../workspace/designReview/RuleEditor";
-import RemovedList from "../workspace/designReview/RemovedList";
+import UndoButton from "../workspace/designReview/UndoButton";
 import RemoveImpactDialog from "../workspace/designReview/RemoveImpactDialog";
 import {
   REVIEW_COPY,
@@ -19,6 +19,7 @@ import {
 import useScratchDesignEdits, {
   SCRATCH_COPY,
   answersApprove,
+  ruleParts,
 } from "./useScratchDesignEdits";
 
 const shortName = (item) => String(item).split("(")[0].trim();
@@ -83,11 +84,23 @@ function ProposedPlan({
     (Boolean(proposal) &&
       !proposal.modality &&
       (question.options || []).some((o) => TYPE_IDS.includes(o?.id)));
-  const kept = (section) => (item) => !edits.isRemoved(section, item.index);
+  // A removed item keeps its place, with its Undo, until the design is approved.
+  const removalAt = (section, index) =>
+    edits.removedItems.find(
+      (one) => one.section === section && one.index === index,
+    ) || null;
   const names = (items = [], section) =>
-    items.map((name, index) => ({ name, index })).filter(kept(section));
+    items.map((name, index) => ({
+      name,
+      index,
+      removed: removalAt(section, index),
+    }));
   const texts = (items = [], section) =>
-    items.map((text, index) => ({ text, index })).filter(kept(section));
+    items.map((text, index) => ({
+      text,
+      index,
+      removed: removalAt(section, index),
+    }));
   const review = useEnvironmentSourceReview(sourceReviewId);
   const sources = (
     review.data?.state === "accepted" ? review.data.preview?.sources || [] : []
@@ -102,9 +115,15 @@ function ProposedPlan({
     }));
   const rules = texts(proposal?.rules, "rules").map((rule) => {
     const { index } = rule;
+    const { text, kind } = ruleParts(rule.text);
+    const withKind = (src) => [src, kind].filter(Boolean).join(" · ");
     const reworded = edits.ruleText(index);
     if (reworded !== undefined)
-      return { ...rule, text: reworded, src: SOURCE_LABEL.your_change };
+      return {
+        ...rule,
+        text: reworded,
+        src: withKind(SOURCE_LABEL.your_change),
+      };
     const locations = (proposal.rule_sources || []).filter(
       (ref) =>
         ref.rule_index === index &&
@@ -118,13 +137,16 @@ function ProposedPlan({
     );
     return {
       ...rule,
+      text,
       sourceIds: locations.map((ref) => ref.source_id),
-      src: locations
-        .map(
-          (ref) =>
-            `From ${sources.find((source) => source.id === ref.source_id).name} · page ${ref.page}`,
-        )
-        .join(", "),
+      src: withKind(
+        locations
+          .map(
+            (ref) =>
+              `From ${sources.find((source) => source.id === ref.source_id).name} · page ${ref.page}`,
+          )
+          .join(", "),
+      ),
     };
   });
   const fileNames = sources.map((source) => source.name).join(", ");
@@ -166,7 +188,9 @@ function ProposedPlan({
     tools: names(proposal?.tools, "tools"),
     rules,
     people: names(proposal?.people, "people"),
-    scenarios: texts(proposal?.use_cases, "use_cases"),
+    scenarios: texts(proposal?.use_cases, "use_cases").filter(
+      (one) => !one.removed,
+    ),
     deps: (proposal?.dependencies || []).map((request) => ({
       id: request,
       request,
@@ -192,7 +216,17 @@ function ProposedPlan({
     if (!edits.editable) return null;
     const name = NAMED.has(section)
       ? shortName(item.name)
-      : SCRATCH_COPY.kind[section].toLowerCase();
+      : section === "rules"
+        ? REVIEW_COPY.ruleN(item.index + 1)
+        : SCRATCH_COPY.kind[section].toLowerCase();
+    if (item.removed)
+      return (
+        <UndoButton
+          label={name}
+          busy={edits.pending}
+          onClick={() => edits.undo(item.removed.editId)}
+        />
+      );
     return (
       <LineActions
         onEdit={
@@ -200,6 +234,7 @@ function ProposedPlan({
             ? () => edits.setEditingRule(item.index)
             : undefined
         }
+        editLabel={REVIEW_COPY.editNamed(name)}
         onRemove={() => edits.remove(section, item.index, name)}
         removeLabel={REVIEW_COPY.removeNamed(name)}
         disabled={edits.pending}
@@ -236,20 +271,12 @@ function ProposedPlan({
         rowActions={rowActions}
         rowEditor={rowEditor}
         afterParts={
-          <>
-            <RemovedList
-              items={edits.removedItems}
-              editable={edits.editable}
-              busy={edits.pending}
-              onUndo={edits.undo}
-            />
-            <RemoveImpactDialog
-              pending={edits.confirmRemove}
-              busy={edits.pending}
-              onClose={edits.closeConfirm}
-              onConfirm={edits.confirm}
-            />
-          </>
+          <RemoveImpactDialog
+            pending={edits.confirmRemove}
+            busy={edits.pending}
+            onClose={edits.closeConfirm}
+            onConfirm={edits.confirm}
+          />
         }
         onApprove={edits.approve}
         onDepChoice={(dependency, choice) =>

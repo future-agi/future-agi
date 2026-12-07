@@ -7,6 +7,7 @@ import {
   answersApprove,
   foldEdits,
   removedLines,
+  ruleParts,
 } from "../useScratchDesignEdits";
 
 const api = vi.hoisted(() => ({
@@ -175,7 +176,7 @@ describe("Inline edits on a scratch design", () => {
   it("rewords a rule inline", () => {
     renderPage();
 
-    fireEvent.click(screen.getAllByRole("button", { name: "Edit" })[1]);
+    fireEvent.click(screen.getByRole("button", { name: "Edit rule 2" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Rule" }), {
       target: { value: "Refunds over 500 need a manager" },
     });
@@ -195,7 +196,7 @@ describe("Inline edits on a scratch design", () => {
     );
   });
 
-  it("lists removed items with undo and shows a reworded rule", () => {
+  it("keeps a removed item in its place with its own undo, and shows a reworded rule", () => {
     api.data = edits([
       {
         edit_id: "e1",
@@ -224,7 +225,7 @@ describe("Inline edits on a scratch design", () => {
     expect(screen.getByText("Book from the list only")).toBeInTheDocument();
     expect(screen.getByText("From your change")).toBeInTheDocument();
     fireEvent.click(
-      screen.getByRole("button", { name: "Undo removing book_room(id)" }),
+      screen.getByRole("button", { name: "Undo removing book_room" }),
     );
     expect(api.undo).toHaveBeenCalledWith("e1", expect.any(Object));
   });
@@ -351,7 +352,7 @@ describe("Inline edits on a scratch design", () => {
     renderPage({ canEdit: false });
 
     expect(screen.queryByRole("button", { name: /^Remove/ })).toBe(null);
-    expect(screen.queryByRole("button", { name: "Edit" })).toBe(null);
+    expect(screen.queryByRole("button", { name: /^Edit/ })).toBe(null);
     expect(
       screen.getByRole("button", { name: "Approve and build" }),
     ).toBeDisabled();
@@ -371,7 +372,7 @@ describe("Inline edits on a scratch design", () => {
     renderPage(props);
 
     expect(screen.queryByRole("button", { name: /^Remove/ })).toBe(null);
-    expect(screen.queryByRole("button", { name: "Edit" })).toBe(null);
+    expect(screen.queryByRole("button", { name: /^Edit/ })).toBe(null);
   });
 
   it("approves the old way when the builder offers no edits", () => {
@@ -426,6 +427,17 @@ describe("Inline edit helpers", () => {
         [{ edit_id: "e1", op: "remove", section: "people", index: 0 }],
         proposal,
       ),
-    ).toEqual([{ editId: "e1", kindLabel: "Person", label: "Guest" }]);
+    ).toEqual([{ editId: "e1", section: "people", index: 0, label: "Guest" }]);
+  });
+
+  it("turns the builder's rule kind tag into a plain label and drops it from the text", () => {
+    expect(ruleParts("Speak briefly. (agent_policy)")).toEqual({
+      text: "Speak briefly.",
+      kind: "Agent rule",
+    });
+    expect(ruleParts("Keep (this) text")).toEqual({
+      text: "Keep (this) text",
+      kind: null,
+    });
   });
 });

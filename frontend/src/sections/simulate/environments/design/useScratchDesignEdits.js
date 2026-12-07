@@ -23,7 +23,22 @@ export const SCRATCH_COPY = {
     people: "Person",
     use_cases: "Use case",
   },
+  ruleKind: {
+    agent_policy: "Agent rule",
+    system_invariant: "World rule",
+    configurable_environment_policy: "Setting",
+  },
 };
+
+// The builder ends a rule with its kind in brackets: "… a phone call. (agent_policy)".
+export function ruleParts(text) {
+  const raw = String(text);
+  const match = /\s*\(([a-z_]+)\)\s*$/.exec(raw);
+  const kind = match && SCRATCH_COPY.ruleKind[match[1]];
+  return kind
+    ? { text: raw.slice(0, match.index), kind }
+    : { text: raw, kind: null };
+}
 
 const IMPACT_SECTIONS = new Set(["records", "tools"]);
 
@@ -56,8 +71,10 @@ export function removedLines(edits = [], proposal = {}) {
         ? null
         : {
             editId: edit.edit_id,
-            kindLabel: SCRATCH_COPY.kind[edit.section],
-            label: String(label),
+            section: edit.section,
+            index: edit.index,
+            label:
+              edit.section === "rules" ? ruleParts(label).text : String(label),
           };
     })
     .filter(Boolean);

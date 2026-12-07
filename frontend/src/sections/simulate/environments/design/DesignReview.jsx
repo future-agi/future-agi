@@ -68,9 +68,10 @@ const READS = {
 function FilePreview({ file, summary, onClose }) {
   const from = `From ${file?.name}`;
   const fromIt = (x) =>
-    file?.reviewed
+    !x.removed &&
+    (file?.reviewed
       ? x.sourceIds?.includes(file.id)
-      : x.src === from || x.src?.startsWith(`${from} ·`);
+      : x.src === from || x.src?.startsWith(`${from} ·`));
   const gave = [
     ...(summary.records || [])
       .filter(fromIt)
@@ -517,6 +518,7 @@ export default function DesignReview({
                 key={t.index ?? t.name}
                 src={t.src}
                 actions={rowActions?.("records", t)}
+                removed={Boolean(t.removed)}
               >
                 <Box component="span" sx={{ fontWeight: 500 }}>
                   {t.name}
@@ -549,6 +551,7 @@ export default function DesignReview({
                 key={t.index ?? t.name}
                 src={t.src}
                 actions={rowActions?.("tools", t)}
+                removed={Boolean(t.removed)}
               >
                 <Box component="span" sx={{ fontWeight: 500 }}>
                   {t.name}
@@ -582,6 +585,8 @@ export default function DesignReview({
                     key={r.index ?? `${r.src}-${r.text}`}
                     src={r.src}
                     actions={rowActions?.("rules", r)}
+                    removed={Boolean(r.removed)}
+                    wrap
                   >
                     {r.text}
                   </PlanLine>
@@ -598,6 +603,7 @@ export default function DesignReview({
               key={p.index ?? p.name}
               src={p.src}
               actions={rowActions?.("people", p)}
+              removed={Boolean(p.removed)}
             >
               {p.name}
               {p.note && <Quiet>{p.note}</Quiet>}

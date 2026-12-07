@@ -121,27 +121,20 @@ export const REVIEW_COPY = {
   edit: "Edit",
   remove: "Remove",
   removeNamed: (name) => `Remove ${name}`,
+  editNamed: (name) => `Edit ${name}`,
+  ruleN: (n) => `rule ${n}`,
   save: "Save",
   cancel: "Cancel",
   ruleLabel: "Rule",
   ruleEmpty: "The rule needs some text",
   ruleTooLong: `A rule can be at most ${MAX_RULE_LENGTH} characters`,
   ruleLength: (count) => `${count} of ${MAX_RULE_LENGTH} characters`,
-  theRule: "The rule",
-  theUseCase: "The use case",
   keepOneUseCase: "A design needs at least one use case",
-  removedFromPlan: (label) => `${label} was removed from the plan.`,
   agentStillCalls:
     "Your agent still calls it, so the world won't answer and those calls fail. Keep it unless you're testing that.",
   undo: "Undo",
   undoNamed: (label) => `Undo removing ${label}`,
   removed: "Removed",
-  removedKind: {
-    table: "Record",
-    tool: "Tool",
-    rule: "Rule",
-    use_case: "Use case",
-  },
   removeTitle: (name) => `Remove ${name}?`,
   removeContent: ({ tools, rules }) =>
     [
@@ -210,4 +203,15 @@ export const elapsedWords = (ms) => {
   const seconds = Math.max(0, Math.floor(ms / 1000));
   const minutes = Math.floor(seconds / 60);
   return minutes ? `${minutes}m ${seconds % 60}s` : `${seconds}s`;
+};
+
+// A small outlined action on a review row (Undo, Leave out).
+export const undoActionSx = {
+  height: 24,
+  px: 1,
+  minWidth: 0,
+  typography: "s3",
+  color: "text.primary",
+  borderColor: "divider",
+  flexShrink: 0,
 };
