@@ -108,6 +108,7 @@ Observe at least two representative busy windows. Track arrivals/backlog, eligib
 **Default: not applied.** Committing the file changes no setting. It describes one repository branch ruleset for `refs/heads/chore/devflow-train-*`, the batch train's rollup branches (`.github/scripts/devflow_train.py`). It blocks creation, update, force-push and deletion for everyone except the train App (`futureagi-devflow-train`, App ID 5937067, bypass `always`).
 
 - Apply it before `DEVFLOW_TRAIN_AUTO_APPROVE=true`. Without it, anyone with write access can push to a rollup branch. The train also checks each rollup commit (GitHub-signed `web-flow` merges authored by the train App, `merge_chain.signed_by`), but the ruleset keeps a person off the branch in the first place.
+- Also promote this change to `main` before `DEVFLOW_TRAIN_AUTO_APPROVE=true`. The approval sweep and `admin-pr-approval.yml` run main's copy. Until main has the rollup skip in `devflow_approval.py`, the sweep in `APPROVAL_MODE=devflow` dismisses the approver App's approval of a rollup every 10 minutes.
 - Read the App ID back from the org installation before applying; the file pins the ID read back on 7 Dec 2026.
 - Apply with `gh api -X POST repos/<repo>/rulesets --input .github/merge-queue/train-branches.ruleset.json`, then read it back. To roll back, set its `enforcement` to `disabled`; do not delete it.
 - With the deletion rule, GitHub's automatic head-branch deletion after a merge may leave landed rollup branches behind. The train deletes the branch of every rollup it closes.

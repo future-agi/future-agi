@@ -29,8 +29,8 @@ One tick reads GitHub, plans, and (live mode only) acts:
    the rollup wait. A rollup whose required checks failed has its failed
    jobs re-run once on the same head (a pass is recorded as passed on
    retry); one the queue removed red is enqueued again once. After that it
-   splits in halves; a half below DEVFLOW_TRAIN_MIN_BATCH goes to the queue
-   alone, and a red single member leaves with train:red. A red single
+   splits in halves of any size (bisection must reach the red member), and
+   a red single member leaves with train:red. A red single
    member whose failed job also fails on dev's newest finished push run is
    held instead (the breaker may not have tripped yet): no train:red, and
    its rollup is rebuilt once dev passes that job. A rollup removed for a
@@ -56,9 +56,10 @@ One tick reads GitHub, plans, and (live mode only) acts:
    auto-merge (merge commit) once per head.
 3. Batches. As many rollups as the free slots allow (DEVFLOW_TRAIN_MAX_ROLLUPS
    minus the open rollups) while each keeps MIN_BATCH members; size B =
-   min(MAX_BATCH, ceil(eligible / rollups)). A candidate left
-   over waits up to DEVFLOW_TRAIN_MAX_WAIT_MIN from the later of its
-   approval and its last check, then goes to the queue alone. Two members
+   min(MAX_BATCH, ceil(eligible / rollups)). A remainder too small for a
+   free slot waits up to DEVFLOW_TRAIN_MAX_WAIT_MIN from the later of its
+   approval and its last check, then goes to the queue alone; with every
+   slot taken it waits for one. Two members
    that each add a migration to the same app never share a tick's batches:
    together they would leave two migration leaves.
 
@@ -971,13 +972,14 @@ def classify_failure(logs: list, signatures: list) -> str:
     return "infra"
 
 
-def on_red(manifest: dict, failure: str, signal: str = "checks", min_batch: int = 1) -> dict:
+def on_red(manifest: dict, failure: str, signal: str = "checks") -> dict:
     """Try the same head once, then split; a red single member leaves.
 
     A queue red is enqueued again once (an entry ahead may have been the
     cause). A red of the rollup's own required checks re-runs its failed jobs
-    once, infra or not (`failure` only names the class for the record). A
-    half below `min_batch` goes to the queue alone instead of a rollup."""
+    once, infra or not (`failure` only names the class for the record). The
+    halves are rollups of any size: the minimum batch is for new batches, and
+    bisection must reach the red member, never send it to the queue."""
     members = manifest["members"]
     if signal == "queue" and manifest.get("requeues", 0) < 1:
         return {"action": "requeue"}
@@ -990,11 +992,9 @@ def on_red(manifest: dict, failure: str, signal: str = "checks", min_batch: int 
             "sha": members[0]["head_sha"],
         }
     mid = (len(members) + 1) // 2
-    halves = [[m["pr"] for m in members[:mid]], [m["pr"] for m in members[mid:]]]
     return {
         "action": "split",
-        "halves": [h for h in halves if len(h) >= min_batch],
-        "solo": [pr for h in halves if len(h) < min_batch for pr in h],
+        "halves": [[m["pr"] for m in members[:mid]], [m["pr"] for m in members[mid:]]],
     }
 
 
@@ -1094,7 +1094,7 @@ def rollup_action(
             return {"action": "hold", "jobs": held}
         return {"action": "rebuild", "drop": [], "why": "dev passes the held jobs"}
     if signal:
-        act = on_red(manifest, failure or "red", signal, cfg.min_batch)
+        act = on_red(manifest, failure or "red", signal)
         if act["action"] == "evict" and dev_red:
             return {"action": "hold", "signal": signal, "jobs": dev_red, "new": True}
         act["signal"] = signal
@@ -1271,9 +1271,6 @@ def plan(
                     held[member["pr"]] = number
         elif act["action"] == "evict":
             evicted[act["pr"]] = act["sha"]
-        for pr in act.get("solo") or ():
-            if pr in live:
-                solo.append(solo_entry(live[pr], f"red rollup #{number} split below a batch"))
     still_open = sum(
         1 for a in actions if a["action"] in ("wait", "enqueue", "retry", "requeue", "hold")
     )
@@ -1927,9 +1924,9 @@ class Live:
 
     def open_rollup(self, members: list, parent: str | None = None) -> dict:
         """Branch from the dev tip, merge each member head server-side, open
-        the rollup, unless conflicts leave it below the minimum batch. It
-        never approves: a person or the approver App does, then execute
-        enqueues."""
+        the rollup, unless conflicts leave a new batch below the minimum (a
+        half of a split, `parent`, opens at any size). It never approves: a
+        person or the approver App does, then execute enqueues."""
         base_sha = self.app.call("GET", f"repos/{self.repo}/branches/{BASE}")["commit"][
             "sha"
         ]
@@ -1971,7 +1968,8 @@ class Live:
         views = {m["number"]: m for m in members}
         for pr in conflicts:
             self.conflict(views[pr], base_sha)
-        if len(included) < max(1, min(self.cfg.min_batch, self.cfg.max_batch)):
+        least = 1 if parent else max(1, min(self.cfg.min_batch, self.cfg.max_batch))
+        if len(included) < least:
             # Too few to pay for a rollup's run: they re-batch next tick.
             self.app.call("DELETE", f"repos/{self.repo}/git/refs/heads/{branch}")
             return {"opened": None, "conflicts": conflicts}
@@ -2243,10 +2241,9 @@ def execute(result: dict, live: Live, red_runs: dict):
                 chosen = [members[pr] for pr in half if pr in members]
                 if chosen:
                     live.open_rollup(chosen, parent=rollup["manifest"]["id"])
-            alone = f"; to the queue alone: {act['solo']}" if act["solo"] else ""
             live.close(
                 rollup,
-                f"Closed by the batch train: red ({act['signal']}), split into {act['halves']}{alone}.",
+                f"Closed by the batch train: red ({act['signal']}), split into {act['halves']}.",
             )
         elif kind == "evict":
             live.evict(
@@ -2261,7 +2258,10 @@ def execute(result: dict, live: Live, red_runs: dict):
         if act.get("passed_on_retry"):
             live.note_pass(rollup, act["passed_on_retry"])
         if act.get("ask_approval"):
-            live.ask_approval(rollup)
+            try:
+                live.ask_approval(rollup)
+            except RuntimeError as err:  # a person can still approve; ask again next tick
+                print(f"::warning title=train approval #{rollup['number']}::{err}", flush=True)
     for change in result["label_changes"]:
         live.unlabel(change["pr"], change["remove"])
     # One pull request's failed write must not stop the others or the batches.
@@ -2300,6 +2300,7 @@ def summary(result: dict) -> str:
     for a in result["rollup_actions"]:
         lines.append(
             f"- Rollup #{a['rollup']}: {a['action']} {a.get('drop') or a.get('halves') or ''}"
+            + (f" ({a['why']})" if a.get("why") else "")
         )
         if a.get("passed_on_retry"):
             lines.append(f"- Rollup #{a['rollup']}: passed on retry ({a['passed_on_retry']})")
@@ -2435,7 +2436,7 @@ def tick(
         red_runs[number] = runs
         jobs = reader.failed_jobs(runs, required)
         failures[number] = classify_failure(reader.job_logs(jobs), cfg.signatures)
-        if on_red(manifest, failures[number], signal, cfg.min_batch)["action"] == "evict":
+        if on_red(manifest, failures[number], signal)["action"] == "evict":
             dev_red[number] = shared(
                 [{"workflow": j["workflow"], "job": j["name"]} for j in jobs]
             )

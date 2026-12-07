@@ -799,20 +799,32 @@ class MinBatch(unittest.TestCase):
         m = view(self.node(1))
         self.assertEqual(train.ready_since(m, cfg()), "2026-11-26T11:50:00Z")
 
-    def test_a_split_below_the_minimum_goes_alone(self):
-        manifest = {"members": [{"pr": i, "head_sha": sha(i)} for i in (1, 2, 3)], "retries": 1}
-        self.assertEqual(
-            train.on_red(manifest, "red", "checks", 3), {"action": "split", "halves": [], "solo": [1, 2, 3]}
-        )
-        manifest["members"] += [{"pr": i, "head_sha": sha(i)} for i in (4, 5, 6)]
-        self.assertEqual(
-            train.on_red(manifest, "red", "checks", 3),
-            {"action": "split", "halves": [[1, 2, 3], [4, 5, 6]], "solo": []},
-        )
-        node = rollup_node(70, [(1, sha(1)), (2, sha(2)), (3, sha(3))], retries=1, checks=RED_CHECKS)
-        out = train.plan(data([pr_node(n) for n in (1, 2, 3)], [node]), REQUIRED, cfg(min_batch=3))
-        self.assertEqual(sorted(s["pr"] for s in out["solo"]), [1, 2, 3])
-        self.assertEqual(out["batches"], [])
+    def test_bisection_ignores_the_minimum_and_still_evicts_or_holds(self):
+        # The minimum is for new batches. A red rollup's halves are rollups of
+        # any size, so the red member is found and never sent to the queue.
+        c = cfg(min_batch=3)
+        three = [(1, sha(1)), (2, sha(2)), (3, sha(3))]
+        node = rollup_node(70, three, retries=1, checks=RED_CHECKS)
+        out = train.plan(data([pr_node(n) for n in (1, 2, 3)], [node]), REQUIRED, c, {70: "red"})
+        self.assertEqual(out["rollup_actions"][0]["halves"], [[1, 2], [3]])
+        self.assertEqual(out["solo"], [])
+        lone = rollup_node(71, [(3, sha(3))], retries=1, checks=RED_CHECKS)
+        jobs = held_on(("backend-ci.yml", SHARD))
+        held = train.plan(data([pr_node(3)], [lone]), REQUIRED, c, {71: "red"}, {71: jobs})
+        self.assertEqual(held["rollup_actions"][0]["action"], "hold")
+        evict = train.plan(data([pr_node(3)], [lone]), REQUIRED, c, {71: "red"})
+        self.assertEqual(evict["rollup_actions"][0]["action"], "evict")
+        self.assertEqual(evict["solo"], [])
+
+    def test_a_half_of_a_split_opens_below_the_minimum(self):
+        app = FakeGitHub({
+            ("GET", "repos/o/r/branches/dev"): (200, {"commit": {"sha": DEV}}),
+            ("POST", "repos/o/r/merges"): (201, signed_merge("c1")),
+            ("POST", "repos/o/r/pulls"): (201, {"number": 80, "node_id": "PR_80", "head": {"sha": "c1"}}),
+        })
+        live = train.Live("o/r", app, FakeGitHub({}), cfg(min_batch=3))
+        out = live.open_rollup([view(pr_node(1))], parent="r70")
+        self.assertEqual(out, {"opened": 80, "conflicts": []})
 
     def test_open_rollup_below_the_minimum_after_conflicts_opens_nothing(self):
         def merge(body):
@@ -1528,7 +1540,7 @@ class RedHandling(unittest.TestCase):
             self.assertEqual(
                 train.on_red(self.manifest(6), failure), {"action": "retry", "failure": failure}
             )
-        split = {"action": "split", "halves": [[1, 2, 3], [4, 5, 6]], "solo": []}
+        split = {"action": "split", "halves": [[1, 2, 3], [4, 5, 6]]}
         self.assertEqual(train.on_red(self.manifest(6, retries=1), "infra"), split)
         # B6: a queue red is enqueued again once, never re-run.
         self.assertEqual(train.on_red(self.manifest(6), "red", "queue"), {"action": "requeue"})
@@ -1823,7 +1835,7 @@ class Plan(unittest.TestCase):
         )
         self.assertEqual(
             out["rollup_actions"][0],
-            {"action": "split", "halves": [[1], [2]], "solo": [], "signal": "checks", "rollup": 70},
+            {"action": "split", "halves": [[1], [2]], "signal": "checks", "rollup": 70},
         )
         self.assertEqual(out["train_slots"], 2, "two halves take two of the four slots")
 
