@@ -6,6 +6,12 @@ checked on each connection, and each redirect hop checked the same way. A
 self-hosted install that runs its MCP servers on a private network can allow
 private addresses with ``FALCON_MCP_ALLOW_PRIVATE_URLS``; loopback and
 link-local addresses stay refused either way.
+
+The JSON-RPC replies of a connector's server are read with ``read_body`` or
+``aread_body``, which stop at ``MAX_RESPONSE_BYTES``. Those requests ask for
+an unencoded reply, and a reply sent with a content encoding is refused before
+any of it is read: one compressed chunk could expand past any limit before it
+is counted. ``status_of`` checks a URL's status without reading any body.
 """
 
 import os
@@ -42,6 +48,7 @@ _FORBIDDEN_HEADER_NAMES = frozenset(
         "forwarded",
         "via",
         "accept",
+        "accept-encoding",
         "mcp-session-id",
         "metadata",
         "metadata-flavor",
@@ -57,6 +64,35 @@ HEADER_NOT_ALLOWED = (
     "This header name cannot be used for the connector's credential; use "
     "Authorization or another API key header."
 )
+
+# The most one response body from a connector's server may hold. Bodies are
+# read as sent, never decoded; a longer one is refused and not read further.
+MAX_RESPONSE_BYTES = 25 * 1024 * 1024
+
+# Content-Encoding values under which a body is read as sent.
+_UNENCODED = frozenset({"", "identity"})
+
+# Redirects ``status_of`` follows before it gives up.
+MAX_REDIRECTS = 5
+
+RESPONSE_TOO_LARGE = "The MCP server's answer was too large to read."
+RESPONSE_ENCODED = (
+    "The MCP server sent a compressed answer; only uncompressed answers are read."
+)
+
+
+class ResponseTooLarge(ValueError):
+    """A response body went past ``MAX_RESPONSE_BYTES``."""
+
+    def __init__(self) -> None:
+        super().__init__(RESPONSE_TOO_LARGE)
+
+
+class ResponseEncoded(ValueError):
+    """A response declared a content encoding other than identity."""
+
+    def __init__(self) -> None:
+        super().__init__(RESPONSE_ENCODED)
 
 
 def private_targets_allowed() -> bool:
@@ -101,6 +137,46 @@ def redirecting_client(timeout: float) -> httpx.Client:
     )
 
 
+def _declared_too_large(response: httpx.Response, limit: int) -> bool:
+    """Whether the response's Content-Length already says it is too long."""
+    try:
+        declared = int(response.headers.get("content-length", ""))
+    except ValueError:
+        return False
+    return declared > limit
+
+
+def read_body(response: httpx.Response) -> bytes:
+    """The body of a response opened with ``client(...).stream(...)``.
+
+    Raises ``ResponseTooLarge`` as soon as the body passes
+    ``MAX_RESPONSE_BYTES``, or before reading it when its Content-Length
+    does; the rest is never read.
+    """
+    limit = MAX_RESPONSE_BYTES
+    if _declared_too_large(response, limit):
+        raise ResponseTooLarge()
+    body = bytearray()
+    for chunk in response.iter_bytes():
+        body.extend(chunk)
+        if len(body) > limit:
+            raise ResponseTooLarge()
+    return bytes(body)
+
+
+async def aread_body(response: httpx.Response) -> bytes:
+    """``read_body`` for a response opened with ``async_client(...).stream``."""
+    limit = MAX_RESPONSE_BYTES
+    if _declared_too_large(response, limit):
+        raise ResponseTooLarge()
+    body = bytearray()
+    async for chunk in response.aiter_bytes():
+        body.extend(chunk)
+        if len(body) > limit:
+            raise ResponseTooLarge()
+    return bytes(body)
+
+
 def failure_message(exc: BaseException) -> str:
     """What a caller may be told about a failed request, without echoing the
     remote server's or the network's own text."""
@@ -112,6 +188,8 @@ def failure_message(exc: BaseException) -> str:
         return "The MCP server did not answer in time."
     if isinstance(exc, httpx.HTTPError):
         return "Could not reach the MCP server."
+    if isinstance(exc, ResponseTooLarge):
+        return RESPONSE_TOO_LARGE
     if isinstance(exc, ValueError):
         return "The MCP server's answer could not be read."
     return "The request to the MCP server failed."
