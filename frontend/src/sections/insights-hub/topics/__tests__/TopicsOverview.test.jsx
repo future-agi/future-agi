@@ -199,6 +199,8 @@ describe("TopicsOverview", () => {
   it("runs every trend to the last day of the report's window", () => {
     const { topics } = topicsOverview("want", config, {
       ...run,
+      // Run after the window closed, so the window alone sets its last day.
+      created_at: "2026-10-16T09:00:00Z",
       // An end at midnight closes Oct 15.
       scope: {
         label: "Custom",
@@ -226,6 +228,67 @@ describe("TopicsOverview", () => {
     // Both went quiet days before the window ended.
     expect(early).toEqual([3, 0, 0, 0, 0, 0, 0]);
     expect(later).toEqual([0, 0, 2, 0, 0, 0, 0]);
+  });
+
+  it("ends a report run today at today, not at the window's end", () => {
+    // Today at noon in UTC-7: the window runs to the next local midnight.
+    const { topics } = topicsOverview("want", config, {
+      ...run,
+      created_at: "2026-10-15T19:00:00Z",
+      scope: {
+        label: "Today",
+        preset: "Today",
+        window: ["2026-10-15T07:00:00+00:00", "2026-10-16T07:00:00+00:00"],
+      },
+      result: {
+        totals: { count: 3, daily: { "2026-10-15": 3 } },
+        categories: [
+          {
+            id: "x",
+            name: "Billing",
+            level: 1,
+            stats: { count: 3, daily: { "2026-10-15": 3 } },
+          },
+        ],
+      },
+    });
+    // One day seen so far: no drop to 0 on a day yet to come.
+    expect(topics[0].sparkline).toEqual([{ date: "2026-10-15", value: 3 }]);
+    expect(trendValues(topics[0].sparkline)).toEqual([3]);
+  });
+
+  it("leaves out sessions dated before a one-day report's window", () => {
+    // A session's first turn can come days before the turn the report read.
+    const { topics } = topicsOverview("want", config, {
+      ...run,
+      created_at: "2026-10-16T09:00:00Z",
+      scope: {
+        label: "Custom",
+        window: ["2026-10-15T00:00:00+00:00", "2026-10-16T00:00:00+00:00"],
+      },
+      result: {
+        totals: { count: 2, daily: { "2026-10-09": 1, "2026-10-15": 1 } },
+        categories: [
+          {
+            id: "x",
+            name: "Billing",
+            level: 1,
+            stats: { count: 1, daily: { "2026-10-15": 1 } },
+          },
+          {
+            id: "y",
+            name: "Login",
+            level: 1,
+            stats: { count: 1, daily: { "2026-10-09": 1 } },
+          },
+        ],
+      },
+    });
+    const trendOf = (id) =>
+      trendValues(topics.find((t) => t.id === id).sparkline);
+    // The report's one day only, so neither draws a line.
+    expect(trendOf("x")).toEqual([1]);
+    expect(trendOf("y")).toEqual([0]);
   });
 
   it("draws no trend for a report without daily counts", () => {

@@ -99,28 +99,44 @@ const newIds = (run) =>
   );
 
 // The UTC day ("2026-10-15") of a time, as the report keys its daily counts.
-const utcDay = (ms) =>
-  Number.isFinite(ms) ? new Date(ms).toISOString().slice(0, 10) : null;
+const utcDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 
-// The first and last day of the [from, to] the run read; an end at midnight
-// closes the day before. None when the run kept no window.
+// The first and last day of the [from, to) the run read; an end at midnight
+// closes the day before. Null when the run kept no usable window.
 const windowDays = (scope) => {
   const [from, to] = Array.isArray(scope?.window) ? scope.window : [];
-  return [utcDay(Date.parse(from ?? "")), utcDay(Date.parse(to ?? "") - 1)];
+  const start = Date.parse(from ?? "");
+  const end = Date.parse(to ?? "");
+  return start < end ? [utcDay(start), utcDay(end - 1)] : null;
 };
 
-// Every day the report has counts for, oldest first, so all topics share one
-// time range and a quiet day reads as 0. The run's window, when known, sets
-// the ends, so a topic that went quiet still runs to the report's last day.
-const reportDays = (totals, categories, scope) =>
-  [
-    ...new Set([
-      ...[totals, ...categories.map((c) => c.stats)].flatMap((stats) =>
-        Object.keys(stats?.daily ?? {}),
-      ),
-      ...windowDays(scope).filter(Boolean),
-    ]),
+// The window's last day, or the day the run drew its sample if that came
+// first: a report run today has no counts for tomorrow.
+const lastShownDay = (first, last, drawnAt) => {
+  const drawn = Date.parse(drawnAt ?? "");
+  if (!Number.isFinite(drawn)) return last;
+  const day = utcDay(drawn);
+  if (day < first) return first;
+  return day < last ? day : last;
+};
+
+// Every day the trend can show, oldest first, so all topics share one time
+// range and a quiet day reads as 0. A run with a window shows the window's
+// days up to the day it drew its sample, so a topic that went quiet still runs
+// to the report's last day, and a session dated before the window (by an
+// earlier first turn) stays out. Without a window, the days with counts.
+const reportDays = (totals, categories, scope, drawnAt) => {
+  const observed = [totals, ...categories.map((c) => c.stats)].flatMap(
+    (stats) => Object.keys(stats?.daily ?? {}),
+  );
+  const bounds = windowDays(scope);
+  if (!bounds) return [...new Set(observed)].sort();
+  const [first, last] = bounds;
+  const inside = observed.filter((day) => day >= first && day <= last);
+  return [
+    ...new Set([...inside, first, lastShownDay(first, last, drawnAt)]),
   ].sort();
+};
 
 // A topic with no daily counts keeps an empty series.
 const sparklineOf = (daily, days) =>
@@ -163,7 +179,8 @@ export function topicsOverview(lensId, config, run) {
   const sessions = totals.count ?? run.analysed_count ?? 0;
   const fresh = newIds(run);
   const listed = tops.filter((c) => !isMutedCategory(c));
-  const days = reportDays(totals, listed, run.scope);
+  // The sample is drawn just before the run is created.
+  const days = reportDays(totals, listed, run.scope, run.created_at);
   return {
     lens: lensId,
     taxonomy_version: null,
