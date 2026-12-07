@@ -156,12 +156,13 @@ class TuringClient:
 
     def _accumulate_response_usage(self, response: Dict[str, Any]) -> None:
         usage = response.get("usage") or {}
+        prompt = usage.get("prompt_tokens", 0)
+        completion = usage.get("completion_tokens", 0)
+        total = usage.get("total_tokens") or (prompt + completion)
         self._usage = {
-            "prompt_tokens": self._usage["prompt_tokens"]
-            + usage.get("prompt_tokens", 0),
-            "completion_tokens": self._usage["completion_tokens"]
-            + usage.get("completion_tokens", 0),
-            "total_tokens": self._usage["total_tokens"] + usage.get("total_tokens", 0),
+            "prompt_tokens": self._usage["prompt_tokens"] + prompt,
+            "completion_tokens": self._usage["completion_tokens"] + completion,
+            "total_tokens": self._usage["total_tokens"] + total,
         }
 
     def chat_completion(
