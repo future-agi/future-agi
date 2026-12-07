@@ -6,6 +6,7 @@ import uuid
 
 import pytest
 
+from accounts.models.workspace import Workspace
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import (
     CompositeEvalChild,
@@ -524,6 +525,29 @@ class TestCompositeViewsWiringAndBoundaries:
             workspace=workspace,
             make_default=True,
         )
+        sibling_workspace = Workspace.objects.create(
+            name=f"Sibling WS {uuid.uuid4().hex[:6]}",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        in_workspace_child = EvalTemplate.no_workspace_objects.create(
+            name=f"wire-set-def-in-ws-{uuid.uuid4().hex[:6]}",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config={"output": "Pass/Fail"},
+            visible_ui=True,
+        )
+        sibling_workspace_child = EvalTemplate.no_workspace_objects.create(
+            name=f"wire-set-def-sib-ws-{uuid.uuid4().hex[:6]}",
+            organization=organization,
+            workspace=sibling_workspace,
+            owner=OwnerChoices.USER.value,
+            config={"output": "Pass/Fail"},
+            visible_ui=True,
+        )
         calls = []
 
         def ok_service(parent, version, *, organization, user_child_scope):
@@ -534,6 +558,14 @@ class TestCompositeViewsWiringAndBoundaries:
         assert resp.status_code == 200, resp.data
         assert len(calls) == 1
         assert calls[0][:3] == (composite.id, v1.id, organization.id)
+        scoped_ids = set(
+            EvalTemplate.no_workspace_objects.filter(
+                id__in=[in_workspace_child.id, sibling_workspace_child.id]
+            )
+            .filter(calls[0][3])
+            .values_list("id", flat=True)
+        )
+        assert scoped_ids == {in_workspace_child.id}
         assert resp.data["result"] == {
             "id": str(v1.id),
             "version_number": 1,
@@ -622,10 +654,41 @@ class TestCompositeViewsWiringAndBoundaries:
             workspace=workspace,
             make_default=True,
         )
+        sibling_workspace = Workspace.objects.create(
+            name=f"Sibling WS {uuid.uuid4().hex[:6]}",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        in_workspace_child = EvalTemplate.no_workspace_objects.create(
+            name=f"wire-restore-in-ws-{uuid.uuid4().hex[:6]}",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config={"output": "Pass/Fail"},
+            visible_ui=True,
+        )
+        sibling_workspace_child = EvalTemplate.no_workspace_objects.create(
+            name=f"wire-restore-sib-ws-{uuid.uuid4().hex[:6]}",
+            organization=organization,
+            workspace=sibling_workspace,
+            owner=OwnerChoices.USER.value,
+            config={"output": "Pass/Fail"},
+            visible_ui=True,
+        )
         calls = []
 
         def ok_restore(parent, source_version, *, organization, user_child_scope, user):
-            calls.append((parent.id, source_version.id, organization.id, user.id))
+            calls.append(
+                (
+                    parent.id,
+                    source_version.id,
+                    organization.id,
+                    user.id,
+                    user_child_scope,
+                )
+            )
             return v2
 
         monkeypatch.setattr(
@@ -633,7 +696,16 @@ class TestCompositeViewsWiringAndBoundaries:
         )
         resp = auth_client.post(_restore_url(composite.id, v1.id), {}, format="json")
         assert resp.status_code == 200, resp.data
-        assert calls == [(composite.id, v1.id, organization.id, user.id)]
+        assert len(calls) == 1
+        assert calls[0][:4] == (composite.id, v1.id, organization.id, user.id)
+        scoped_ids = set(
+            EvalTemplate.no_workspace_objects.filter(
+                id__in=[in_workspace_child.id, sibling_workspace_child.id]
+            )
+            .filter(calls[0][4])
+            .values_list("id", flat=True)
+        )
+        assert scoped_ids == {in_workspace_child.id}
         assert resp.data["result"] == {
             "id": str(v2.id),
             "version_number": 2,
