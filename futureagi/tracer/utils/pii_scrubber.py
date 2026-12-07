@@ -206,6 +206,8 @@ _CONTENT_KEYS_EXACT = frozenset(
         "gen_ai.evaluation.explanation",
         "gen_ai.guardrail.result",
         "gen_ai.guardrail.modified_output",
+        # A skill name taken from a tool call's arguments, which are content.
+        "fi.external.skill_read.name",
         # Names other conventions use for the attributes above.
         "llm.tools",
         "audio.transcript",

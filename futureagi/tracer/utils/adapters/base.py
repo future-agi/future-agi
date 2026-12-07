@@ -55,6 +55,10 @@ class BaseTraceAdapter(ABC):
         """Remap foreign attribute keys to fi.* convention. Returns modified dict."""
         ...
 
+    def normalize_span_data(self, span_data: dict[str, Any]) -> dict[str, Any]:
+        """Normalize one parsed span; override when its name or status matters."""
+        return self.normalize(span_data["attributes"])
+
 
 # ---------------------------------------------------------------------------
 # Shared utilities — used by multiple adapters
@@ -299,7 +303,7 @@ def normalize_span_attributes(otel_data_list: list[dict[str, Any]]) -> None:
 
         adapter = _detect_adapter(attributes)
         if adapter is not None:
-            span_data["attributes"] = adapter.normalize(attributes)
+            span_data["attributes"] = adapter.normalize_span_data(span_data)
 
         normalize_span(span_data)  # legacy adapters must not restore summary aliases
 

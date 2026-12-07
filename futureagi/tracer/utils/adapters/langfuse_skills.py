@@ -12,8 +12,10 @@ MAX_METADATA_BYTES = 65536
 def normalize_langfuse_skills(attributes: dict) -> dict:
     """Call before the Langfuse adapter strips its source namespace.
 
-    Retain external identities and availability as external metadata. No Hub ID is
-    inferred from a name, and no skill.load span or receipt is synthesized here.
+    Retain external identities and availability as external metadata, including
+    Langfuse's native ``langfuse.observation.skills_available`` value as sent. No
+    Hub ID is inferred from a name, and no skill.load span or receipt is
+    synthesized here.
     """
     kept = {}
     for key, value in attributes.items():
@@ -21,6 +23,7 @@ def normalize_langfuse_skills(attributes: dict) -> dict:
             "langfuse.project.id",
             "langfuse.trace.id",
             "langfuse.observation.id",
+            "langfuse.observation.skills_available",
         } or key.startswith(("langfuse.skill.", "langfuse.skills.")):
             kept[key] = value
     raw = attributes.get("langfuse.observation.metadata")
