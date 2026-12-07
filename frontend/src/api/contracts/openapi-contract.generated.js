@@ -64054,6 +64054,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/APIKeyBulkItem",
           },
         },
+        complete: {
+          title: "Complete",
+          description:
+            "True after a successful full export with no live hashless keys. An explicit empty result then represents an empty control-plane key set. Omitted while live hashless keys exist or by older control planes.",
+          type: "boolean",
+        },
       },
     },
     AWSMarketplaceSignupRequest: {
