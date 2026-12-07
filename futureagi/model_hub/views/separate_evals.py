@@ -165,6 +165,7 @@ from tfc.utils.error_codes import get_error_message
 from tfc.utils.evaluation_denials import EvaluationDenied
 from tfc.utils.functions import calculate_eval_average
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.workspace_scope import closed_without_workspace, no_rows_q
 from tracer.models.custom_eval_config import CustomEvalConfig, InlineEval, ModelChoices
 from tracer.models.external_eval_config import ExternalEvalConfig
 from tracer.models.observation_span import EvalLogger
@@ -2084,6 +2085,9 @@ class EvalMetricView(APIView):
                 getattr(request, "organization", None) or request.user.organization
             )
             workspace = _eval_metric_workspace(request)
+            if closed_without_workspace(workspace):
+                # The metric read below filters by organization alone.
+                return self._gm.bad_request("EvalTemplate not found")
 
             with _bounded_eval_metric_read(deadline):
                 eval_template = _get_eval_metric_template(request, eval_template_id)
@@ -4280,7 +4284,9 @@ def _request_organization(request):
 def _request_workspace_filter(request, field_name="workspace"):
     workspace = getattr(request, "workspace", None) or get_current_workspace()
     if not workspace:
-        return Q()
+        # The flag authentication set, not the request object: a background
+        # refresh passes a stand-in request with no level.
+        return no_rows_q() if closed_without_workspace() else Q()
 
     if getattr(workspace, "is_default", False):
         return (
@@ -6070,6 +6076,10 @@ class EvalUsageStatsView(APIView):
                 getattr(request, "organization", None) or request.user.organization
             )
             workspace = getattr(request, "workspace", None)
+            if closed_without_workspace(workspace):
+                # Before any read or cached snapshot: the no-workspace cache
+                # identity is shared with organization-wide reads.
+                return self._gm.not_found("Eval template not found.")
 
             # System templates are global (organization=NULL) and must stay
             # readable — only user-owned templates are org- and

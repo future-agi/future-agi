@@ -155,18 +155,20 @@ def lock_owner_memberships(organization, target_membership_id):
     return target, active_owner_count
 
 
-def lock_account_and_membership(organization, target_user):
+def lock_account_and_membership(organization, target_user, *, no_key=False):
     """Lock ``target_user``'s account row, then their membership row in
     ``organization``, and return that row (active or not) or ``None``.
 
     For callers that read neither the Owner rows nor the legacy role: nothing
     else is locked, so two of them working on different members never wait on
     each other's rows. The order, account row then membership, is the one
-    ``lock_account_and_owner_memberships`` takes.
+    ``lock_account_and_owner_memberships`` takes. With ``no_key`` the
+    membership is locked FOR NO KEY UPDATE, which an insert that references
+    the row does not wait on.
     """
     target_user.lock_row()
     return (
-        OrganizationMembership.no_workspace_objects.select_for_update()
+        OrganizationMembership.no_workspace_objects.select_for_update(no_key=no_key)
         .filter(user=target_user, organization=organization)
         .order_by("pk")
         .first()

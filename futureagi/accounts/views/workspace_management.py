@@ -103,6 +103,7 @@ from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 from tfc.utils.parse_errors import parse_serialized_errors
+from tfc.utils.workspace_scope import workspace_reads_closed
 
 try:
     from ee.usage.models.usage import (
@@ -779,6 +780,9 @@ class UserListAPIView(APIView):
             # Resolve workspace context: prefer explicit query param, else request-global, else org default
             workspace_id = query.get("workspace_id")
             current_workspace = None
+            # Authentication gave this caller no workspace and an organization
+            # level below Admin: never fall back to the default it declined.
+            reads_closed = workspace_reads_closed(request)
             if workspace_id:
                 try:
                     current_workspace = Workspace.objects.get(
@@ -788,6 +792,12 @@ class UserListAPIView(APIView):
                     return self._gm.bad_request(
                         "Invalid workspace_id or workspace not in your organization"
                     )
+                if reads_closed and not user.can_access_workspace(current_workspace):
+                    return self._gm.forbidden_response(
+                        get_error_message("UNAUTHORIZED_ACCESS")
+                    )
+            elif reads_closed:
+                return self._gm.bad_request("No workspace context available")
             else:
                 current_workspace = get_current_workspace()
                 if not current_workspace:

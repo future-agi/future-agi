@@ -1,6 +1,50 @@
 from django.core.exceptions import FieldDoesNotExist
 from django.db import models
 
+from tfc.utils.workspace_scope import workspace_reads_closed
+
+
+def _workspace_lookup(model):
+    """The lookup that names a row's workspace, or None when there is none."""
+    if hasattr(model, "workspace"):
+        return "workspace"
+    try:
+        related_field_names = [
+            f.name for f in model._meta.get_fields() if getattr(f, "is_relation", False)
+        ]
+        if "project" in related_field_names:
+            return "project__workspace"
+    except Exception:
+        pass
+    return None
+
+
+def _apply_workspace_scope(queryset, model, request, no_workspace_read_allowed=None):
+    """Limit ``queryset`` to the request's workspace.
+
+    With no workspace, a request whose organization level is below Admin
+    sees no rows of a model that has a workspace lookup. A caller that
+    passes ``no_workspace_read_allowed`` (a function of the request) lets it
+    decide that case instead: the rows stay only when it returns True.
+    """
+    workspace = getattr(request, "workspace", None)
+    workspace_lookup = _workspace_lookup(model)
+    if not workspace_lookup:
+        return queryset
+    if workspace:
+        if getattr(workspace, "is_default", False):
+            return queryset.filter(
+                _default_workspace_q(workspace, workspace_lookup, model)
+            )
+        return queryset.filter(**{workspace_lookup: workspace})
+    if no_workspace_read_allowed is not None:
+        if no_workspace_read_allowed(request):
+            return queryset
+        return queryset.none()
+    if workspace_reads_closed(request):
+        return queryset.none()
+    return queryset
+
 
 def _has_organization_id(model):
     return any(
@@ -52,24 +96,6 @@ def _default_workspace_q(workspace, workspace_lookup, model):
             }
         )
     return q
-
-
-def _workspace_lookup_for(model):
-    """The lookup that ties a row of ``model`` to a workspace, or None.
-
-    Same detection the viewset mixins use for their workspace filter: the
-    model's own ``workspace``, else the workspace of its ``project``.
-    """
-    if hasattr(model, "workspace"):
-        return "workspace"
-    try:
-        fields = model._meta.get_fields()
-    except Exception:
-        return None
-    for field in fields:
-        if getattr(field, "is_relation", False) and field.name == "project":
-            return "project__workspace"
-    return None
 
 
 def _reads_every_workspace(request):
@@ -134,30 +160,9 @@ class BaseModelViewSetMixin:
             )
 
         # Apply workspace filtering from the per-request attribute
-        workspace = getattr(getattr(self, "request", None), "workspace", None)
-        if workspace:
-            workspace_lookup = None
-            if hasattr(model, "workspace"):
-                workspace_lookup = "workspace"
-            else:
-                try:
-                    related_field_names = [
-                        f.name
-                        for f in model._meta.get_fields()
-                        if getattr(f, "is_relation", False)
-                    ]
-                    if "project" in related_field_names:
-                        workspace_lookup = "project__workspace"
-                except Exception:
-                    pass
-
-            if workspace_lookup:
-                if getattr(workspace, "is_default", False):
-                    queryset = queryset.filter(
-                        _default_workspace_q(workspace, workspace_lookup, model)
-                    )
-                else:
-                    queryset = queryset.filter(**{workspace_lookup: workspace})
+        queryset = _apply_workspace_scope(
+            queryset, model, getattr(self, "request", None)
+        )
 
         # Apply organization filtering (request.organization first, membership fallback)
         if hasattr(model, "organization"):
@@ -185,15 +190,28 @@ class BaseModelViewSetMixinWithUserOrg(BaseModelViewSetMixin):
     For a model tied to a workspace (its own ``workspace`` or its project's),
     a request that resolved no workspace reads nothing, unless the user is an
     organization Admin or Owner, who reads every workspace of the organization.
-    A viewset whose rows are organization-level settings that every member
-    reads sets ``allow_org_wide_without_workspace = True``.
+    Both the level authentication recorded on the request and the user's
+    membership must say Admin or Owner. A viewset whose rows are
+    organization-level settings sets ``allow_org_wide_without_workspace = True``:
+    an Admin or Owner then needs only the recorded level, not the membership
+    check. A member below Admin with no workspace still reads no rows, even
+    on such a viewset.
     """
 
-    #: Keep organization-wide reads for a request with no workspace. Only for
-    #: organization-level resources, never for workspace content.
+    #: For organization-level resources only, never workspace content: an
+    #: Admin or Owner with no workspace reads them on the recorded level
+    #: alone. A member below Admin with no workspace still reads none.
     allow_org_wide_without_workspace = False
 
     def _no_workspace_read_allowed(self, request):
+        """True when ``request``, which has no workspace, may read every workspace.
+
+        A request whose recorded level is below Admin never may. Otherwise
+        ``allow_org_wide_without_workspace`` allows it, and without that flag
+        the user's membership must also grant access to every workspace.
+        """
+        if workspace_reads_closed(request):
+            return False
         if self.allow_org_wide_without_workspace:
             return True
         return _reads_every_workspace(request)
@@ -223,22 +241,15 @@ class BaseModelViewSetMixinWithUserOrg(BaseModelViewSetMixin):
         else:
             model = self.serializer_class.Meta.model
 
-        # Apply workspace filtering from the per-request attribute
-        request = getattr(self, "request", None)
-        workspace = getattr(request, "workspace", None)
-        workspace_lookup = _workspace_lookup_for(model)
-        if workspace_lookup:
-            if workspace:
-                if getattr(workspace, "is_default", False):
-                    queryset = queryset.filter(
-                        _default_workspace_q(workspace, workspace_lookup, model)
-                    )
-                else:
-                    queryset = queryset.filter(**{workspace_lookup: workspace})
-            elif not self._no_workspace_read_allowed(request):
-                # No workspace resolved for this request: without one, the
-                # organization filter alone would span every workspace.
-                return queryset.none()
+        # Apply workspace filtering from the per-request attribute. The
+        # no-workspace check is looked up only when the request has no
+        # workspace.
+        queryset = _apply_workspace_scope(
+            queryset,
+            model,
+            getattr(self, "request", None),
+            lambda request: self._no_workspace_read_allowed(request),
+        )
 
         # Apply soft delete filter
         queryset = queryset.filter(deleted=False)

@@ -22,6 +22,7 @@ from tfc.middleware.workspace_context import (
     get_current_organization,
     get_current_user,
     get_current_workspace,
+    get_workspace_reads_closed,
     set_workspace_context,
 )
 from tfc.utils.api_contracts import validated_request
@@ -570,13 +571,20 @@ def _in_link_workspace(link, build, *args):
         get_current_workspace(),
         get_current_organization(),
         get_current_user(),
+        get_workspace_reads_closed(),
     )
-    set_workspace_context(workspace=link.workspace, organization=link.organization)
+    # The viewer's own read scope does not apply to the link's content.
+    set_workspace_context(
+        workspace=link.workspace, organization=link.organization, reads_closed=False
+    )
     try:
         return build(*args)
     finally:
         set_workspace_context(
-            workspace=previous[0], organization=previous[1], user=previous[2]
+            workspace=previous[0],
+            organization=previous[1],
+            user=previous[2],
+            reads_closed=previous[3],
         )
 
 

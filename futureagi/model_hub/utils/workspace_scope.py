@@ -10,6 +10,7 @@ from tfc.middleware.workspace_context import (
     get_current_organization,
     get_current_workspace,
 )
+from tfc.utils.workspace_scope import closed_without_workspace, no_rows_q
 
 
 def request_organization(request=None):
@@ -40,10 +41,12 @@ def workspace_filter(workspace, field_name="workspace"):
     """Return the visibility filter for rows owned through ``field_name``.
 
     A default workspace also sees rows from the organization's other default
-    workspaces and rows with no workspace. ``None`` returns an empty filter.
+    workspaces and rows with no workspace. ``None`` returns an empty filter,
+    except in a request whose reads with no workspace are closed
+    (``tfc.utils.workspace_scope``), where it matches nothing.
     """
     if workspace is None:
-        return Q()
+        return no_rows_q() if closed_without_workspace() else Q()
 
     if getattr(workspace, "is_default", False):
         scope = Q(**{field_name: workspace})
@@ -134,9 +137,9 @@ def scoped_optimize_dataset_queryset(request=None):
     scope = Q()
 
     if organization is not None:
-        direct_scope = Q(organization=organization)
-        if workspace is not None:
-            direct_scope &= request_workspace_filter(request)
+        # With no workspace this adds nothing, or matches nothing when the
+        # request's reads with no workspace are closed.
+        direct_scope = Q(organization=organization) & request_workspace_filter(request)
         scope |= direct_scope
 
         model_scope = Q(model__organization=organization, model__deleted=False)

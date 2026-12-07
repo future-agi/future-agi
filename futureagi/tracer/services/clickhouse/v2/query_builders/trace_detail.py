@@ -133,8 +133,10 @@ def retrieve_trace_detail_ch(
     from tracer.views.trace import _project_workspace_scope_q
 
     run_scope = None
+    run_denied = False
     if test_execution_id is not None or call_execution_id is not None:
         from tracer.services.simulation_project import (
+            run_read_denied,
             run_scope_project_ids,
             simulation_scope_for_run,
         )
@@ -144,8 +146,17 @@ def retrieve_trace_detail_ch(
             test_execution_id=test_execution_id,
             call_execution_id=call_execution_id,
         )
+        run_denied = run_scope is None and run_read_denied(
+            request,
+            test_execution_id=test_execution_id,
+            call_execution_id=call_execution_id,
+        )
 
-    if run_scope is not None:
+    if run_denied:
+        # A run the caller may not read reads like a missing trace; it never
+        # falls back to the caller's own projects.
+        authorized_project_ids = []
+    elif run_scope is not None:
         authorized_project_ids = run_scope_project_ids(run_scope, project_id)
     else:
         # Resolve the caller's authorized project scope *before* touching CH.

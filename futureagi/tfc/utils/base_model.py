@@ -6,6 +6,7 @@ from tfc.middleware.workspace_context import (
     get_current_organization,
     get_current_user,
     get_current_workspace,
+    get_workspace_reads_closed,
 )
 
 
@@ -38,6 +39,23 @@ def workspace_scope_q(model, workspace) -> models.Q:
     return models.Q(workspace=workspace)
 
 
+def _scope_to_current_workspace(queryset, model):
+    """Apply the request's workspace scope to ``queryset`` of ``model``.
+
+    With no workspace, a request whose organization level is below Admin
+    (recorded by authentication) reads no row of a model with a workspace
+    field. Outside a request nothing is recorded and nothing changes.
+    """
+    if not _has_db_field(model, "workspace"):
+        return queryset
+    current_workspace = get_current_workspace()
+    if current_workspace:
+        return queryset.filter(workspace_scope_q(model, current_workspace))
+    if get_workspace_reads_closed():
+        return queryset.none()
+    return queryset
+
+
 class WorkspaceAutoAssignMixin:
     """
     Mixin to automatically assign workspace from workspace context.
@@ -60,15 +78,7 @@ class WorkspaceAutoAssignMixin:
 
 class BaseModelManager(models.Manager):
     def get_queryset(self):
-        queryset = super().get_queryset()
-
-        # Get the model class for field checking
-        model = self.model
-
-        # Apply workspace filtering if workspace context is set
-        current_workspace = get_current_workspace()
-        if current_workspace and _has_db_field(model, "workspace"):
-            queryset = queryset.filter(workspace_scope_q(model, current_workspace))
+        queryset = _scope_to_current_workspace(super().get_queryset(), self.model)
 
         # Apply soft delete filter
         return queryset.filter(deleted=False)
@@ -76,18 +86,8 @@ class BaseModelManager(models.Manager):
 
 class AllObjectsManager(models.Manager):
     def get_queryset(self):
-        queryset = super().get_queryset()
-
-        # Get the model class for field checking
-        model = self.model
-
-        # Apply workspace filtering if workspace context is set
-        current_workspace = get_current_workspace()
-        if current_workspace and _has_db_field(model, "workspace"):
-            queryset = queryset.filter(workspace_scope_q(model, current_workspace))
-
         # Note: No soft delete filter for all_objects
-        return queryset
+        return _scope_to_current_workspace(super().get_queryset(), self.model)
 
 
 class NoWorkspaceFilterManager(models.Manager):

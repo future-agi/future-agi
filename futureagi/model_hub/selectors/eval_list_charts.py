@@ -14,6 +14,7 @@ from django.core.cache import cache
 from django.utils import timezone
 
 from tfc.constants.api_calls import APICallStatusChoices
+from tfc.utils.workspace_scope import closed_without_workspace
 from tracer.services.clickhouse.application_read_policy import (
     application_read_context,
     application_read_settings,
@@ -158,7 +159,8 @@ def read_eval_list_charts(
     start_day = today - timedelta(days=30)
     end_day = today + timedelta(days=1)
     empty = _empty_charts(normalized_ids, start_day=start_day)
-    if not normalized_ids:
+    # Before the cache: an organization-wide entry shares the no-workspace key.
+    if not normalized_ids or closed_without_workspace(workspace):
         return _result(empty, query_complete=True, query_status="complete")
 
     workspace_id = str(workspace.id) if workspace is not None else None

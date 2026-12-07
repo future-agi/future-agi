@@ -51,6 +51,7 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.workspace_scope import closed_without_workspace, no_rows_q
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import (
     EndUser,
@@ -671,6 +672,8 @@ def _project_workspace_scope_q(request, project_prefix="project__"):
     organization = _get_request_organization(request)
     scope = Q(**{f"{project_prefix}organization": organization})
     workspace = getattr(request, "workspace", None)
+    if closed_without_workspace(workspace):
+        return scope & no_rows_q()
     if workspace:
         if getattr(workspace, "is_default", False):
             scope &= (

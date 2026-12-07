@@ -300,6 +300,7 @@ def test_request_without_workspace_sees_only_its_organization_configs(
         user=user,
         organization=organization,
         workspace=None,
+        organization_level=user.get_membership_level(organization),
         query_params={},
     )
     view = CustomEvalConfigView()

@@ -11,6 +11,7 @@ from model_hub.models.prompt_base_template import PromptBaseTemplate
 from model_hub.serializers.prompt_base_template import PromptBaseTemplateSerializer
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.workspace_scope import closed_without_workspace, no_rows_q
 
 
 class PromptBaseTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
@@ -37,7 +38,7 @@ class PromptBaseTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
     def _workspace_filter(self, field_name="workspace"):
         workspace = getattr(self.request, "workspace", None)
         if workspace is None:
-            return models.Q()
+            return no_rows_q() if closed_without_workspace() else models.Q()
         if getattr(workspace, "is_default", False):
             organization = getattr(workspace, "organization", None)
             query = models.Q(**{field_name: workspace})

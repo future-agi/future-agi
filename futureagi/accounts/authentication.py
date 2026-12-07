@@ -56,6 +56,7 @@ from tfc.utils.client_ip import (  # noqa: F401 (re-exported for existing caller
     get_client_ip,
 )
 from tfc.utils.error_codes import get_error_message
+from tfc.utils.workspace_scope import workspace_reads_closed
 
 logger = structlog.get_logger(__name__)
 security_logger = structlog.get_logger("saml2_auth.security")
@@ -511,6 +512,7 @@ class APIKeyAuthentication(BaseAuthentication):
                 raise PermissionDenied(NO_ORGANIZATION_WRITE_DENIED)
             request.workspace = None
             request.organization = None
+            request.organization_level = None
             return
 
         org_level = user.get_membership_level(organization)
@@ -558,15 +560,22 @@ class APIKeyAuthentication(BaseAuthentication):
                     )
                 raise workspace_write_denied(request)
 
-        # Per-request attributes (safe, no race condition)
+        # Per-request attributes (safe, no race condition). The organization
+        # level decides what a request with no workspace may read
+        # (tfc.utils.workspace_scope).
         request.workspace = workspace
         request.organization = organization
+        request.organization_level = org_level
 
-        # Thread-local for model-layer code
+        # Thread-local for model-layer code. The managers read the closed flag
+        # rather than the live workspace, so code that drops the workspace for
+        # a moment (an organization-wide key read) keeps working.
         set_workspace_context(
             workspace=workspace,
             organization=organization,
             user=user,
+            organization_level=org_level,
+            reads_closed=workspace_reads_closed(request),
         )
 
     def _resolve_organization(self, request, user):

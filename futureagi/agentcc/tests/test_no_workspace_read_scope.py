@@ -63,12 +63,34 @@ def _org_user(organization, level, role, workspaces=()):
     return user
 
 
-def _get(viewset, action, path, user, *, organization, workspace, **view_kwargs):
-    """Call ``viewset`` as authentication left it: this organization and workspace."""
+_MEMBERSHIP_LEVEL = object()
+
+
+def _get(
+    viewset,
+    action,
+    path,
+    user,
+    *,
+    organization,
+    workspace,
+    organization_level=_MEMBERSHIP_LEVEL,
+    **view_kwargs,
+):
+    """Call ``viewset`` as authentication left it: this organization and workspace.
+
+    ``organization_level`` defaults to what authentication records: the user's
+    membership level in ``organization``, or None with no organization.
+    """
+    if organization_level is _MEMBERSHIP_LEVEL:
+        organization_level = (
+            user.get_membership_level(organization) if organization else None
+        )
     clear_workspace_context()
     request = APIRequestFactory().get(path)
     request.organization = organization
     request.workspace = workspace
+    request.organization_level = organization_level
     force_authenticate(request, user=user)
     return viewset.as_view({"get": action})(request, **view_kwargs)
 
@@ -178,6 +200,7 @@ class TestRequestLogsWithoutWorkspace:
             member_without_workspace,
             organization=auth_request.organization,
             workspace=auth_request.workspace,
+            organization_level=auth_request.organization_level,
         )
 
         assert response.status_code == status.HTTP_200_OK
@@ -347,11 +370,80 @@ class TestSharedMixinWithoutWorkspace:
         assert response.status_code == status.HTTP_200_OK
         assert _session_ids(response) == {"scope-session-a", "scope-session-b"}
 
-    def test_organization_settings_stay_readable_without_workspace(
+    def test_admin_level_without_full_membership_lists_no_sessions(
+        self, organization, member_without_workspace, sessions_in_two_workspaces
+    ):
+        # The recorded level says Admin, but the membership does not grant
+        # every workspace: without a workspace the list stays empty.
+        response = _get(
+            AgentccSessionViewSet,
+            "list",
+            "/agentcc/sessions/",
+            member_without_workspace,
+            organization=organization,
+            workspace=None,
+            organization_level=Level.ADMIN,
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["count"] == 0
+        assert _session_ids(response) == set()
+
+    def test_member_without_workspace_lists_no_config_versions(
         self, organization, two_workspaces, member_without_workspace
     ):
-        # Gateway config versions are organization settings; the viewset opts
-        # out and keeps its organization-wide list.
+        # Gateway config versions are organization settings. A member below
+        # Admin with no workspace lists none of them; the ``active`` action
+        # serves the active config to every member.
+        workspace_a, _ = two_workspaces
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace_a,
+            version=1,
+            is_active=True,
+        )
+
+        response = _get(
+            AgentccOrgConfigViewSet,
+            "list",
+            "/agentcc/org-configs/",
+            member_without_workspace,
+            organization=organization,
+            workspace=None,
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["result"] == []
+
+    def test_admin_without_workspace_lists_config_versions(
+        self, organization, two_workspaces, admin_without_workspace
+    ):
+        workspace_a, _ = two_workspaces
+        config = AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace_a,
+            version=1,
+            is_active=True,
+        )
+
+        response = _get(
+            AgentccOrgConfigViewSet,
+            "list",
+            "/agentcc/org-configs/",
+            admin_without_workspace,
+            organization=organization,
+            workspace=None,
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert [row["id"] for row in response.data["result"]] == [str(config.id)]
+
+    def test_admin_level_without_full_membership_lists_config_versions(
+        self, organization, two_workspaces, member_without_workspace
+    ):
+        # Config versions are organization settings: with an Admin level
+        # recorded, the list does not also need a membership that grants
+        # every workspace.
         workspace_a, _ = two_workspaces
         config = AgentccOrgConfig.no_workspace_objects.create(
             organization=organization,
@@ -367,6 +459,7 @@ class TestSharedMixinWithoutWorkspace:
             member_without_workspace,
             organization=organization,
             workspace=None,
+            organization_level=Level.ADMIN,
         )
 
         assert response.status_code == status.HTTP_200_OK

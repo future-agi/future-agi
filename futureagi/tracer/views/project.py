@@ -25,6 +25,7 @@ from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.workspace_scope import closed_without_workspace, no_rows_q
 from tracer.db_routing import DATABASE_FOR_PROJECT_LIST
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.monitor import UserAlertMonitor
@@ -337,7 +338,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     def _workspace_scope_q(self):
         workspace = getattr(self.request, "workspace", None)
         if not workspace:
-            return models.Q()
+            return no_rows_q() if closed_without_workspace() else models.Q()
 
         if getattr(workspace, "is_default", False):
             return (

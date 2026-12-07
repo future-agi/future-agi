@@ -26,6 +26,7 @@ from tfc.utils.api_contracts import (
 )
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.workspace_scope import closed_without_workspace, no_rows_q
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.span_notes import SpanNotes
@@ -59,6 +60,8 @@ def _project_workspace_scope_q(request, project_prefix="project__"):
     workspace = getattr(request, "workspace", None)
     organization = _get_request_organization(request)
     scope = Q(**{f"{project_prefix}organization": organization})
+    if closed_without_workspace(workspace):
+        return scope & no_rows_q()
 
     if workspace:
         workspace_field = f"{project_prefix}workspace"
@@ -83,6 +86,8 @@ def _annotation_label_workspace_scope_q(request):
     workspace = getattr(request, "workspace", None)
     organization = _get_request_organization(request)
     scope = Q(organization=organization)
+    if closed_without_workspace(workspace):
+        return scope & no_rows_q()
 
     if workspace:
         if getattr(workspace, "is_default", False):

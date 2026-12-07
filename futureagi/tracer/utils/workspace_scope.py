@@ -1,5 +1,6 @@
 from django.db.models import Q
 
+from tfc.utils.workspace_scope import closed_without_workspace, no_rows_q
 from tracer.models.project import Project
 
 
@@ -12,6 +13,9 @@ def get_request_organization(request):
 def project_workspace_scope_q(request, project_prefix="project__"):
     organization = get_request_organization(request)
     scope = Q(**{f"{project_prefix}organization": organization})
+    if closed_without_workspace(getattr(request, "workspace", None)):
+        # Not the user's saved workspace either: authentication declined it.
+        return scope & no_rows_q()
 
     workspace = getattr(request, "workspace", None) or getattr(
         getattr(request, "user", None), "workspace", None
