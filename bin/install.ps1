@@ -245,7 +245,16 @@ function Show-TelemetryNotice {
 # install, and of which stack. Deletion happens only behind the explicit
 # -WipeVolumes switch and targets exact Compose volume names; no wildcard or
 # broad Docker cleanup command is used.
-# The environment, then .env, then the compose files' `name:`.
+# The environment, then .env, then the compose files' `name:`. Exported but
+# empty, COMPOSE_PROJECT_NAME still wins over .env, and Compose then names the
+# project after the compose files or the directory: with a name in .env,
+# another project than the one .env records, whose volumes -WipeVolumes would
+# delete. That is refused, as bin/update and bin/uninstall refuse it.
+$shellProjectName = [Environment]::GetEnvironmentVariable('COMPOSE_PROJECT_NAME')
+$recordedProjectName = Get-EnvValue 'COMPOSE_PROJECT_NAME'
+if ($null -ne $shellProjectName -and $shellProjectName -ceq '' -and $recordedProjectName) {
+  Die "COMPOSE_PROJECT_NAME is set but empty in your shell, so Docker Compose ignores .env's COMPOSE_PROJECT_NAME=$recordedProjectName and names the project after the compose file or the directory: the installer would act on that project, not the one .env records. If this is an unrelated export, run 'Remove-Item Env:COMPOSE_PROJECT_NAME' (and remove it wherever your profile or system settings set it) to use the name recorded in .env. If this checkout really belongs to that fallback project, write its name, non-empty, as COMPOSE_PROJECT_NAME in .env and remove the empty export."
+}
 $projectName = Get-ComposeEnvValue 'COMPOSE_PROJECT_NAME' 'futureagi'
 $persistentVolumeSuffixes = @(
   'app-data',

@@ -1629,6 +1629,8 @@ SHELL_PASSWORD = "ch-shell-7d3e"
 # Compose reads `$$`, and \$ in double quotes, as `$` in .env.
 DOLLAR_PASSWORD = "ch-dollar$5e8a"
 TWO_DOLLAR_PASSWORD = "ch-dollar$$5e8a"
+# Compose reads "ch-octal-\0101-2e7c" in .env as this: \0101 is A.
+OCTAL_PASSWORD = "ch-octal-A-2e7c"
 # Names a variable: the installers do not resolve it, so they do not compare.
 UNRESOLVED_CH_PASSWORD = "ch-${HOME}-0c4d"
 
@@ -1684,6 +1686,14 @@ CLICKHOUSE_PASSWORD_CASES = [
         True,
         id="shell-differs",
     ),
+    # Exported but empty, it still wins over .env.
+    pytest.param(
+        _clickhouse_running(DOT_ENV_PASSWORD),
+        DOT_ENV_PASSWORD,
+        "",
+        True,
+        id="shell-empty",
+    ),
     # No container to tell by (after `docker compose down`).
     pytest.param("", DOT_ENV_PASSWORD, None, False, id="no-container"),
     # Compared as Compose hands it to the container.
@@ -1723,6 +1733,13 @@ CLICKHOUSE_PASSWORD_CASES = [
         id="dollar-pair-in-single-quotes",
     ),
     pytest.param(
+        _clickhouse_running(OCTAL_PASSWORD),
+        '"ch-octal-\\0101-2e7c"',
+        None,
+        False,
+        id="octal-escape-in-double-quotes",
+    ),
+    pytest.param(
         _clickhouse_running(DOT_ENV_PASSWORD),
         UNRESOLVED_CH_PASSWORD,
         None,
@@ -1738,16 +1755,21 @@ CLICKHOUSE_PASSWORD_UNCHECKED = (
 )
 
 
-def _no_password_in(output: str) -> None:
+def _no_password_in(output: str, *also: str) -> None:
     for password in (
         RUNNING_PASSWORD,
         DOT_ENV_PASSWORD,
         SHELL_PASSWORD,
         DOLLAR_PASSWORD,
+        TWO_DOLLAR_PASSWORD,
+        OCTAL_PASSWORD,
         UNRESOLVED_CH_PASSWORD,
+        *also,
     ):
-        assert password not in output
-        assert password.upper() not in output
+        # An empty one cannot be looked for.
+        if password:
+            assert password not in output
+            assert password.upper() not in output
 
 
 @pytest.mark.parametrize(
@@ -1780,7 +1802,7 @@ def test_a_clickhouse_password_never_changes_an_existing_install_silently(
     assert (CLICKHOUSE_PASSWORD_REFUSAL in stderr) == refused
     unchecked = dot_env_password == UNRESOLVED_CH_PASSWORD
     assert (CLICKHOUSE_PASSWORD_UNCHECKED in stderr) == unchecked
-    _no_password_in(stdout + stderr)
+    _no_password_in(stdout + stderr, dot_env_password)
     assert _env_values(repo)["CH_PASSWORD"] == dot_env_password
     if refused:
         code, _, stderr = _run_installer(script, environment, "--force", "--no-up")
@@ -1871,7 +1893,7 @@ def test_power_shell_installer_compares_the_clickhouse_password_the_same_way(
     assert (CLICKHOUSE_PASSWORD_REFUSAL in result.stdout) == refused
     unchecked = dot_env_password == UNRESOLVED_CH_PASSWORD
     assert (CLICKHOUSE_PASSWORD_UNCHECKED in result.stdout) == unchecked
-    _no_password_in(result.stdout + result.stderr)
+    _no_password_in(result.stdout + result.stderr, dot_env_password)
     assert _env_values(tmp_path)["CH_PASSWORD"] == dot_env_password
 
 
@@ -2159,6 +2181,60 @@ def test_power_shell_installer_takes_the_project_name_exported_in_the_shell(
         "custom_app-data",
         "custom_postgres-data",
     ]
+
+
+def test_power_shell_installer_refuses_a_project_name_exported_empty_over_dotenv(
+    tmp_path: Path,
+) -> None:
+    """As bin/update and bin/uninstall: exported but empty, COMPOSE_PROJECT_NAME
+    makes Compose fall back to another project than the futureagi-2 .env
+    records, whose volumes -WipeVolumes would delete. Refused before any
+    docker call."""
+    if shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+    stub = tmp_path / "docker"
+    stub.write_text(
+        '#!/bin/bash\nprintf \'%s\\n\' "$*" >> "$FAGI_STUB_STATE/calls"\nexit 0\n',
+        encoding="utf-8",
+    )
+    stub.chmod(0o755)
+    (tmp_path / ".env").write_text(
+        "COMPOSE_PROJECT_NAME=futureagi-2\n", encoding="utf-8"
+    )
+    script = "\n".join(
+        [
+            "$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 3.0",
+            f". '{INSTALL_LIB / 'env.ps1'}'; . '{INSTALL_LIB / 'secrets.ps1'}'",
+            "function Invoke-Probe { param($Command) & $Command }",
+            "function Die { param($m) Write-Output $m; exit 1 }",
+            "$WipeVolumes = $true",
+            _power_shell_section(_read(INSTALL_PS1), "this project's existing state"),
+            "Write-Output 'not refused'",
+        ]
+    )
+
+    result = subprocess.run(
+        ["pwsh", "-NoProfile", "-Command", script],
+        cwd=tmp_path,
+        env={
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "HOME": str(tmp_path),
+            "FAGI_STUB_STATE": str(tmp_path),
+            "COMPOSE_PROJECT_NAME": "",
+        },
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "COMPOSE_PROJECT_NAME is set but empty in your shell" in result.stdout
+    assert ".env's COMPOSE_PROJECT_NAME=futureagi-2" in result.stdout
+    assert "run 'Remove-Item Env:COMPOSE_PROJECT_NAME'" in result.stdout
+    assert "non-empty, as COMPOSE_PROJECT_NAME in .env" in result.stdout
+    assert "not refused" not in result.stdout
+    assert _lines(tmp_path / "calls") == []
 
 
 def test_a_new_instance_next_to_existing_volumes_gets_fresh_secrets(
@@ -2815,6 +2891,57 @@ def test_uninstall_purges_its_own_project_in_either_stack(
     assert not (repo / ".env").exists()
 
 
+def test_uninstall_refuses_a_project_name_exported_empty_over_dotenv(
+    tmp_path: Path,
+) -> None:
+    """Exported but empty, COMPOSE_PROJECT_NAME still wins over .env's, and
+    Compose falls back to the compose files' name, futureagi: another install
+    than the futureagi-2 .env records. As bin/update does, uninstall refuses
+    it before any docker call, even under -y with --wipe-data."""
+    repo = tmp_path / "repo"
+    (repo / "bin").mkdir(parents=True)
+    script = repo / "bin" / "uninstall"
+    script.write_bytes(UNINSTALL_SH.read_bytes())
+    shutil.copytree(INSTALL_LIB, repo / "bin" / "lib")
+    (repo / ".env").write_text("COMPOSE_PROJECT_NAME=futureagi-2\n", encoding="utf-8")
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    (stubs / "docker").write_text(STUB_UNINSTALL_DOCKER, encoding="utf-8")
+    (stubs / "docker").chmod(0o755)
+    state = tmp_path / "state"
+    state.mkdir()
+
+    result = subprocess.run(
+        ["bash", str(script), "--wipe-data", "-y"],
+        cwd=repo,
+        env={
+            "PATH": f"{stubs}:/usr/bin:/bin:/usr/sbin:/sbin",
+            "HOME": str(state),
+            "FAGI_STUB_STATE": str(state),
+            "FAGI_STUB_TAG": "latest",
+            "COMPOSE_PROJECT_NAME": "",
+        },
+        check=False,
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        timeout=60,
+    )
+
+    output = result.stdout + result.stderr
+    assert result.returncode == 1, output
+    assert "COMPOSE_PROJECT_NAME is set but empty in your shell" in result.stderr
+    assert ".env's COMPOSE_PROJECT_NAME=futureagi-2" in result.stderr
+    assert "run 'unset COMPOSE_PROJECT_NAME'" in result.stderr
+    assert "non-empty, as COMPOSE_PROJECT_NAME in .env" in result.stderr
+    calls = _lines(state / "calls")
+    assert not [call for call in calls if "down" in call.split()]
+    assert not [call for call in calls if call.startswith("volume rm")]
+    # Refused before compose detection: docker is never run at all.
+    assert calls == []
+    assert (repo / ".env").exists()
+
+
 def test_startup_guard_admits_create_user_and_still_blocks_unlisted_commands() -> None:
     guarded_management_command = _guarded_management_command()
 
@@ -3454,6 +3581,23 @@ DOTENV_READ_CASES = [
         f"KEY={NBSP}x y{NBSP}{chr(0x2003)}{chr(0x3000)}{chr(0x85)}\n".encode(),
         "x y",
     ),
+    # Before a value Compose skips only tab, VT, FF, CR, space, U+0085 and
+    # U+00A0: another Unicode space starts it, so a quote after one is kept.
+    (
+        "leading-ideographic-space",
+        f"KEY={chr(0x3000)}x\n".encode(),
+        f"{chr(0x3000)}x",
+    ),
+    (
+        "em-space-before-quotes",
+        f"KEY={chr(0x2003)}'x'\n".encode(),
+        f"{chr(0x2003)}'x'",
+    ),
+    (
+        "ideographic-space-before-quotes",
+        f"KEY={chr(0x3000)}'1'\n".encode(),
+        f"{chr(0x3000)}'1'",
+    ),
     ("double-quoted", b'KEY="double"\n', "double"),
     ("single-quoted", b"KEY='single'\n", "single"),
     ("hash-in-double-quotes", b'KEY="a # b"\n', "a # b"),
@@ -3461,6 +3605,12 @@ DOTENV_READ_CASES = [
     ("empty-double-quotes", b'KEY=""\n', ""),
     ("escaped-double-quote", b'KEY="say \\"hi\\""\n', 'say "hi"'),
     ("double-quote-escapes", b'KEY="a\\\\b\\$c\\td\\qe"\n', "a\\b$c\td\\qe"),
+    # As compose-go's expandEscapes: \0 and three octal digits up to 0377 give
+    # that code point; with fewer digits, or above 0377, the 0 is dropped.
+    ("octal-escape", b'KEY="a\\0101"\n', "aA"),
+    ("octal-escape-above-ascii", b'KEY="\\0351"\n', "\u00e9"),
+    ("short-octal-escape", b'KEY="a\\012"\n', "a\\12"),
+    ("octal-escape-above-0377", b'KEY="a\\04001"\n', "a\\4001"),
     ("single-quotes-literal", b"KEY='back\\slash $HOME'\n", "back\\slash $HOME"),
     # A backslash keeps a quote of either kind from ending the value.
     ("escaped-single-quote", b"KEY='it\\'s'\n", "it's"),
@@ -3682,48 +3832,123 @@ def test_installers_write_one_dotenv_line_that_reads_back_as_the_value(
     assert (tmp_path / ".env").read_bytes() == DOTENV_DECOY
 
 
-MINIO_PASSWORD = 'pa ss # x"y'
-MINIO_DOTENV = (
-    "MINIO_ROOT_PASSWORD='pa ss # x\"y'\nS3_SECRET_KEY=CHANGEME-set-by-bin-install\n"
+# compose_env_value KEY fallback, then compose_env_interpolated KEY, for EMPTY
+# (exported but empty) and UNEXPORTED (set but not exported), read in the one
+# directory given, NUL-terminated.
+DOTENV_BASH_EXPORTED = r"""set -Eeuo pipefail
+trap 'echo "failed at line $LINENO" >&2; exit 97' ERR
+source "$1"
+cd "$2"
+UNEXPORTED=from-shell
+for key in EMPTY UNEXPORTED; do
+  compose_env_value "$key" fallback
+  printf '\0'
+  compose_env_interpolated "$key"
+  printf '\0'
+done
+"""
+
+DOTENV_POWER_SHELL_EXPORTED = "\n".join(
+    [
+        "$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 3.0",
+        f". '{INSTALL_LIB / 'env.ps1'}'",
+        "Set-Location -LiteralPath $env:FAGI_DIRS",
+        "$value = Get-ComposeEnvValue 'EMPTY' 'fallback'",
+        "$interpolated = Get-ComposeEnvInterpolated 'EMPTY'",
+        "ConvertTo-Json -InputObject @($value, $interpolated) -Compress",
+    ]
 )
 
 
-def test_s3_secret_key_takes_a_minio_password_with_spaces_quotes_and_a_hash(
-    tmp_path: Path,
+@pytest.mark.parametrize("shell", ["bash", "pwsh"])
+def test_a_variable_exported_empty_overrides_dotenv_as_in_compose(
+    tmp_path: Path, shell: str
+) -> None:
+    if shell == "pwsh" and shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+    directory = tmp_path / "repo"
+    directory.mkdir()
+    (directory / ".env").write_text(
+        "EMPTY=from-dotenv\nUNEXPORTED=from-dotenv\n", encoding="utf-8"
+    )
+    script = DOTENV_BASH_EXPORTED if shell == "bash" else DOTENV_POWER_SHELL_EXPORTED
+
+    values = _dotenv_harness(shell, script, [directory], {"EMPTY": ""})
+
+    # Compose resolves ${EMPTY:-fallback} to fallback and ${EMPTY} to "".
+    expected = ["fallback", ""]
+    if shell == "bash":
+        # A shell variable that is not exported never reaches Compose.
+        expected += ["from-dotenv", "from-dotenv"]
+    assert values == expected
+
+
+# MINIO_ROOT_PASSWORD as .env holds it, and the value Compose resolves it to,
+# which S3_SECRET_KEY gets in single quotes that keep it literal. None: it
+# names a variable, so S3_SECRET_KEY is left as it was.
+MINIO_PASSWORD_CASES = [
+    pytest.param("'pa ss # x\"y'", 'pa ss # x"y', id="spaces-quotes-hash"),
+    pytest.param("'p$HOME x'", "p$HOME x", id="single-quoted-dollar"),
+    pytest.param("p$$x", "p$x", id="dollar-pair"),
+    pytest.param('"p\\$x"', "p$x", id="escaped-dollar-in-double-quotes"),
+    pytest.param('"p$$x"', "p$x", id="dollar-pair-in-double-quotes"),
+    pytest.param("p$HOME", None, id="names-a-variable"),
+]
+S3_PLACEHOLDER = "CHANGEME-set-by-bin-install"
+MINIO_PASSWORD_UNRESOLVED = "so S3_SECRET_KEY was left as it is"
+
+
+def _minio_dotenv(password: str) -> str:
+    return f"MINIO_ROOT_PASSWORD={password}\nS3_SECRET_KEY={S3_PLACEHOLDER}\n"
+
+
+def _assert_s3_secret_key_copied(
+    directory: Path, password: str, resolved: str | None, output: str
+) -> None:
+    """DIRECTORY's .env and the installer's OUTPUT after the copy."""
+    lines = (directory / ".env").read_text(encoding="utf-8").split("\n")
+    assert f"MINIO_ROOT_PASSWORD={password}" in lines
+    s3_secret_key = S3_PLACEHOLDER if resolved is None else f"'{resolved}'"
+    written = [line for line in lines if line.startswith("S3_SECRET_KEY=")]
+    assert written == [f"S3_SECRET_KEY={s3_secret_key}"]
+    aligned = "Aligned S3_SECRET_KEY with MINIO_ROOT_PASSWORD" in output
+    assert aligned == (resolved is not None)
+    assert (MINIO_PASSWORD_UNRESOLVED in output) == (resolved is None)
+    for secret in (password, resolved):
+        if secret:
+            assert secret not in output
+
+
+@pytest.mark.parametrize(("password", "resolved"), MINIO_PASSWORD_CASES)
+def test_s3_secret_key_takes_the_minio_password_compose_resolves(
+    tmp_path: Path, password: str, resolved: str | None
 ) -> None:
     script, environment, _ = _installer_sandbox(tmp_path, CI="1")
     repo = script.parents[1]
     (repo / ".env.example").write_text(
-        SANDBOX_ENV_EXAMPLE + MINIO_DOTENV, encoding="utf-8"
+        SANDBOX_ENV_EXAMPLE + _minio_dotenv(password), encoding="utf-8"
     )
 
     code, stdout, stderr = _run_installer(script, environment, "--no-up")
 
     assert code == 0, stderr
-    assert "Aligned S3_SECRET_KEY with MINIO_ROOT_PASSWORD" in stdout
-    assert _bash_env_values(repo, "MINIO_ROOT_PASSWORD", "S3_SECRET_KEY") == [
-        MINIO_PASSWORD,
-        MINIO_PASSWORD,
-    ]
-    assert MINIO_PASSWORD not in stdout + stderr
+    _assert_s3_secret_key_copied(repo, password, resolved, stdout + stderr)
 
 
+@pytest.mark.parametrize(("password", "resolved"), MINIO_PASSWORD_CASES)
 def test_power_shell_installer_aligns_the_same_minio_password(
-    tmp_path: Path,
+    tmp_path: Path, password: str, resolved: str | None
 ) -> None:
     if shutil.which("pwsh") is None:
         pytest.skip("pwsh is unavailable")
-    (tmp_path / ".env").write_text(MINIO_DOTENV, encoding="utf-8")
+    (tmp_path / ".env").write_text(_minio_dotenv(password), encoding="utf-8")
 
     result = _power_shell_write_secrets(tmp_path, True, "")
 
     assert result.returncode == 0, result.stderr
-    assert "Aligned S3_SECRET_KEY with MINIO_ROOT_PASSWORD" in result.stdout
-    assert _bash_env_values(tmp_path, "MINIO_ROOT_PASSWORD", "S3_SECRET_KEY") == [
-        MINIO_PASSWORD,
-        MINIO_PASSWORD,
-    ]
-    assert MINIO_PASSWORD not in result.stdout + result.stderr
+    _assert_s3_secret_key_copied(
+        tmp_path, password, resolved, result.stdout + result.stderr
+    )
 
 
 # Keys .env already holds the way Compose reads them, which the example must

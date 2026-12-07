@@ -4,17 +4,23 @@
 #
 # .env is read the way Docker Compose reads it (compose-go's dotenv parser),
 # so the installer and the containers see the same values:
-# - A line assigns KEY when it is, after any blanks and an optional `export `,
-#   KEY, optional blanks, then `=`. A UTF-8 BOM before the first line, and the
-#   CR of a CRLF line end, are not part of it. The last such line wins.
+# - A line assigns KEY when it is, after any whitespace and an optional
+#   `export` with blanks after it, KEY, optional blanks, then `=`. A UTF-8 BOM
+#   before the first line, and the CR of a CRLF line end, are not part of it.
+#   The last such line wins.
+# - The value starts after the blanks that follow `=`. There, and after
+#   `export`, only Compose's isSpace is skipped (tab, VT, FF, CR, space, U+0085
+#   and U+00A0): any other Unicode space, such as U+3000, starts the value.
 # - An unquoted value runs to the end of the line, is cut at the first ` #`
 #   (a space, then #; a tab before # starts no comment) and loses the
-#   whitespace at both ends, Unicode spaces such as U+00A0 included.
+#   whitespace at its end, Unicode spaces such as U+3000 included.
 # - A quoted value runs to the next quote of its kind not preceded by a
 #   backslash: \' inside single quotes and \" inside double quotes are a quote
 #   that does not end it. A value in single quotes is then the text between
 #   them, \' giving ' and any other \x left as written; in double quotes,
-#   \" \\ \$ \a \b \f \n \r \t \v are decoded and any other \x stays as written.
+#   \" \\ \$ \a \b \f \n \r \t \v are decoded, \0 and three octal digits up to
+#   0377 give that code point, \0 and other digits lose the 0, and any other
+#   \x stays as written.
 # Not done here: `$VAR`/`${VAR}`/`$$` in unquoted and double-quoted values,
 # which Compose interpolates, are returned as written by env_value
 # (compose_env_interpolated resolves `$$` and refuses the rest); a quoted
@@ -23,13 +29,17 @@
 # closing quote is ignored; `KEY: value` and a bare `KEY` line assign nothing
 # here.
 
+# Compose's isSpace, which it skips after `export` and before a value: these
+# blanks, then U+0085 and U+00A0 as UTF-8 bytes.
+_ENV_IS_SPACE_BLANKS=$' \t\v\f\r'
+_ENV_IS_SPACE=($'\xc2\x85' $'\xc2\xa0')
 # Whitespace as Go's unicode.IsSpace (Compose's parser) defines it, the set
 # bin/lib/env.ps1 lists too: the ASCII blanks, then U+0085, U+00A0, U+1680,
 # U+2000-U+200A, U+2028, U+2029, U+202F, U+205F and U+3000 as UTF-8 bytes,
 # matched as strings so the locale does not matter.
 _ENV_BLANKS=$' \t\n\v\f\r'
 _ENV_SPACES=(
-  $'\xc2\x85' $'\xc2\xa0' $'\xe1\x9a\x80'
+  "${_ENV_IS_SPACE[@]}" $'\xe1\x9a\x80'
   $'\xe2\x80\x80' $'\xe2\x80\x81' $'\xe2\x80\x82' $'\xe2\x80\x83'
   $'\xe2\x80\x84' $'\xe2\x80\x85' $'\xe2\x80\x86' $'\xe2\x80\x87'
   $'\xe2\x80\x88' $'\xe2\x80\x89' $'\xe2\x80\x8a'
@@ -42,18 +52,23 @@ _ENV_BOM=$'\xef\xbb\xbf'
 _ENV_CR=$'\r'
 _ENV_LF=$'\n'
 
-# Sets _ENV_TRIMMED to VALUE without the whitespace at its start (l) or end (r).
-_env_trim() { # l|r VALUE
+# Sets _ENV_TRIMMED to VALUE without the whitespace at its start (l) or end
+# (r), or without Compose's isSpace at its start (s).
+_env_trim() { # l|r|s VALUE
   local v="$2" before sp
   while :; do
     before="$v"
-    if [[ "$1" == l ]]; then
-      v="${v#[$_ENV_BLANKS]}"
-      for sp in "${_ENV_SPACES[@]}"; do v="${v#"$sp"}"; done
-    else
-      v="${v%[$_ENV_BLANKS]}"
-      for sp in "${_ENV_SPACES[@]}"; do v="${v%"$sp"}"; done
-    fi
+    case "$1" in
+      l)
+        v="${v#[$_ENV_BLANKS]}"
+        for sp in "${_ENV_SPACES[@]}"; do v="${v#"$sp"}"; done ;;
+      s)
+        v="${v#[$_ENV_IS_SPACE_BLANKS]}"
+        for sp in "${_ENV_IS_SPACE[@]}"; do v="${v#"$sp"}"; done ;;
+      *)
+        v="${v%[$_ENV_BLANKS]}"
+        for sp in "${_ENV_SPACES[@]}"; do v="${v%"$sp"}"; done ;;
+    esac
     if [[ "$v" == "$before" ]]; then break; fi
   done
   _ENV_TRIMMED="$v"
@@ -68,7 +83,7 @@ _env_split_line() { # LINE
   _env_trim l "$1"
   line="$_ENV_TRIMMED"
   if [[ "$line" == export[$_ENV_EXPORT_GAP]* ]]; then
-    _env_trim l "${line#export}"
+    _env_trim s "${line#export}"
     line="$_ENV_TRIMMED"
   fi
   if [[ "$line" == \#* || "$line" != *=* ]]; then return 1; fi
@@ -78,11 +93,24 @@ _env_split_line() { # LINE
   return 0
 }
 
+# Sets _ENV_CHAR to the code point CODE (below 256) in UTF-8. A NUL, which
+# a shell string cannot hold, gives "".
+_env_code_point() { # CODE
+  local escapes
+  if (( $1 < 128 )); then
+    printf -v escapes '\\0%03o' "$1"
+  else
+    printf -v escapes '\\0%03o\\0%03o' $((0xc0 | ($1 >> 6))) $((0x80 | ($1 & 0x3f)))
+  fi
+  printf -v _ENV_CHAR '%b' "$escapes"
+  return 0
+}
+
 # Sets _ENV_UNESCAPED to TEXT (inside double quotes) with Compose's escapes
 # decoded. \$ gives DOLLAR, by default $: Compose turns it into $$, which
 # interpolation reads as $.
 _env_unescape() { # TEXT [DOLLAR]
-  local s="$1" out="" c i=0 dollar='$'
+  local s="$1" out="" c i=0 dollar='$' digits
   if (( $# > 1 )); then dollar="$2"; fi
   while (( i < ${#s} )); do
     c="${s:i:1}"
@@ -99,6 +127,20 @@ _env_unescape() { # TEXT [DOLLAR]
         v) out+=$'\v' ;;
         \\) out+="$c" ;;
         \$) out+="$dollar" ;;
+        0)
+          # As compose-go's expandEscapes: \0 takes up to three digits; three
+          # octal ones up to 0377 give that code point, else the 0 is dropped.
+          digits=""
+          while (( ${#digits} < 3 )) && [[ "${s:i:1}" == [0123456789] ]]; do
+            digits+="${s:i:1}"
+            i=$((i + 1))
+          done
+          if [[ "$digits" == [0123][01234567][01234567] ]]; then
+            _env_code_point $((8#$digits))
+            out+="$_ENV_CHAR"
+          else
+            out+="\\$digits"
+          fi ;;
         *) out+="\\$c" ;;
       esac
     else
@@ -116,7 +158,7 @@ _env_unescape() { # TEXT [DOLLAR]
 _env_parse_value() { # RAW [DOLLAR]
   local v="${1%"$_ENV_CR"}" q c chars="" i=1 escaped=0 dollar='$'
   if (( $# > 1 )); then dollar="$2"; fi
-  _env_trim l "$v"
+  _env_trim s "$v"
   v="$_ENV_TRIMMED"
   q="${v:0:1}"
   if [[ "$q" == "'" || "$q" == '"' ]]; then
@@ -187,11 +229,25 @@ env_value() { # VAR [DEFAULT]
   printf '%s' "${value:-${2:-}}"
 }
 
-# VAR as Compose resolves it: exported in the shell, else from .env, else
-# DEFAULT.
+# Succeeds when VAR is set and exported, even empty: then Compose takes it
+# over .env. A shell variable that is not exported never reaches Compose.
+_env_exported() { # VAR
+  local declared
+  declared=$(declare -p "$1" 2>/dev/null || :)
+  declared="${declared#declare -}"
+  [[ "${declared%% *}" == *x* && -n "${!1+set}" ]]
+}
+
+# VAR as Compose resolves it: exported in the shell (even empty), else from
+# .env; DEFAULT when that is empty.
 compose_env_value() { # VAR [DEFAULT]
-  local value="${!1:-}"
-  printf '%s' "${value:-$(env_value "$1" "${2:-}")}"
+  local value
+  if _env_exported "$1"; then
+    value="${!1}"
+  else
+    value=$(env_value "$1")
+  fi
+  printf '%s' "${value:-${2:-}}"
 }
 
 # Sets _ENV_RESOLVED to TEXT after Compose's interpolation, when TEXT names
@@ -210,27 +266,53 @@ _env_resolve_dollars() { # TEXT
   return 0
 }
 
-# VAR as Compose hands it to a container: exported in the shell, else .env's
-# value after interpolation, of which only `$$` (and \$ in double quotes),
-# giving `$`, is done here; single-quoted values are taken as they are.
-# Fails, printing nothing, when .env's value holds any other `$`.
-compose_env_interpolated() { # VAR
-  local value="${!1:-}"
-  if [[ -z "$value" ]] && _env_raw "$1"; then
-    # \$ becomes $$ here, as in Compose, so the step below reads it as $.
-    _env_parse_value "$_ENV_RAW" '$$'
-    value="$_ENV_VALUE"
-    if [[ "$_ENV_QUOTE" != "'" ]]; then
-      _env_resolve_dollars "$value" || return 1
-      value="$_ENV_RESOLVED"
-    fi
+# Sets _ENV_RESOLVED to VAR's value in .env after Compose's interpolation, of
+# which only `$$` (and \$ in double quotes), giving `$`, is done here;
+# single-quoted values are taken as they are, and no line assigning VAR
+# gives "". Returns 1 when the value holds any other `$`.
+_env_interpolated() { # VAR
+  _ENV_RESOLVED=""
+  _env_raw "$1" || return 0
+  # \$ becomes $$ here, as in Compose, so the step below reads it as $.
+  _env_parse_value "$_ENV_RAW" '$$'
+  if [[ "$_ENV_QUOTE" == "'" ]]; then
+    _ENV_RESOLVED="$_ENV_VALUE"
+    return 0
   fi
-  printf '%s' "$value"
+  _env_resolve_dollars "$_ENV_VALUE"
+}
+
+# VAR as Compose hands it to a container: exported in the shell (even
+# empty), else .env's value as _env_interpolated reads it. Fails, printing
+# nothing, when .env's value holds a `$` that is not resolved here.
+compose_env_interpolated() { # VAR
+  if _env_exported "$1"; then
+    printf '%s' "${!1}"
+    return 0
+  fi
+  _env_interpolated "$1" || return 1
+  printf '%s' "$_ENV_RESOLVED"
 }
 
 # The Compose project: the environment, then .env, then the compose files'
 # `name:`. bin/install --new-instance writes futureagi-2, -3, ... to .env.
+# Exported but empty, COMPOSE_PROJECT_NAME still wins over .env, and Compose
+# then names the project after the compose files or the directory: with a
+# name in .env, another project than the one .env records. That is refused,
+# as bin/update refuses it: the reason goes to stderr (through the caller's
+# die when it has one) and this exits 1, which stops a caller running
+# PROJECT=$(compose_project_name) under set -e.
 compose_project_name() {
+  local recorded message
+  if _env_exported COMPOSE_PROJECT_NAME && [[ -z "${COMPOSE_PROJECT_NAME:-}" ]]; then
+    recorded=$(env_value COMPOSE_PROJECT_NAME)
+    if [[ -n "$recorded" ]]; then
+      message="COMPOSE_PROJECT_NAME is set but empty in your shell, so Docker Compose ignores .env's COMPOSE_PROJECT_NAME=${recorded} and names the project after the compose file or the directory: this would act on that project, not the one .env records. If this is an unrelated shell export, run 'unset COMPOSE_PROJECT_NAME' to use the name recorded in .env. If this checkout really belongs to that fallback project, write its name, non-empty, as COMPOSE_PROJECT_NAME in .env and unset the empty shell export."
+      if declare -F die >/dev/null; then die "$message"; fi
+      printf '%s\n' "$message" >&2
+      exit 1
+    fi
+  fi
   compose_env_value COMPOSE_PROJECT_NAME futureagi
 }
 

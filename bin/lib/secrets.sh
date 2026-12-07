@@ -77,14 +77,20 @@ write_secrets() { # fresh (0|1), distributed (0|1), project
       fill_secret "$var" gen_secret
     done
     # S3_SECRET_KEY must match MINIO_ROOT_PASSWORD (S3 client speaks to MinIO).
-    # Read and written as Compose reads them, so any password survives.
+    # It gets the value Compose resolves the password to, `$$` read as `$`,
+    # which set_env_var writes so Compose reads it literally. A password that
+    # names a variable is not copied.
     if [[ "$(env_value S3_SECRET_KEY "")" == CHANGEME-* ]]; then
-      minio_pwd=$(env_value MINIO_ROOT_PASSWORD "")
-      set_env_var S3_SECRET_KEY "$minio_pwd"
-      if [[ "$(env_value S3_SECRET_KEY "")" == "$minio_pwd" ]]; then
-        ok "Aligned S3_SECRET_KEY with MINIO_ROOT_PASSWORD"
+      if ! _env_interpolated MINIO_ROOT_PASSWORD; then
+        warn "MINIO_ROOT_PASSWORD in .env holds a \$ the installer does not resolve, so S3_SECRET_KEY was left as it is. Set S3_SECRET_KEY to the same value by hand."
       else
-        warn "S3_SECRET_KEY in .env does not read back as MINIO_ROOT_PASSWORD. Set it to the same value by hand."
+        minio_pwd="$_ENV_RESOLVED"
+        set_env_var S3_SECRET_KEY "$minio_pwd"
+        if _env_interpolated S3_SECRET_KEY && [[ "$_ENV_RESOLVED" == "$minio_pwd" ]]; then
+          ok "Aligned S3_SECRET_KEY with MINIO_ROOT_PASSWORD"
+        else
+          warn "S3_SECRET_KEY in .env does not read back as MINIO_ROOT_PASSWORD. Set it to the same value by hand."
+        fi
       fi
     fi
   else

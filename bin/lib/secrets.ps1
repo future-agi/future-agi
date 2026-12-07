@@ -62,13 +62,17 @@ function Write-Secrets {
         Ok "Generated $var"
       }
     }
-    # S3 client speaks to MinIO; the secret must match. Read and written as
-    # Compose reads them, so any password survives.
+    # S3 client speaks to MinIO; the secret must match. It gets the value
+    # Compose resolves the password to, `$$` read as `$`, which Set-EnvValue
+    # writes so Compose reads it literally. A password that names a variable
+    # is not copied.
     if (Test-Placeholder 'S3_SECRET_KEY') {
-      $minio = Get-EnvValue 'MINIO_ROOT_PASSWORD'
-      if ($minio) {
+      $minio = Get-EnvInterpolatedValue 'MINIO_ROOT_PASSWORD'
+      if ($null -eq $minio) {
+        Warn "MINIO_ROOT_PASSWORD in .env holds a `$ the installer does not resolve, so S3_SECRET_KEY was left as it is. Set S3_SECRET_KEY to the same value by hand."
+      } elseif ($minio) {
         Set-EnvValue 'S3_SECRET_KEY' $minio
-        if ((Get-EnvValue 'S3_SECRET_KEY') -ceq $minio) {
+        if ((Get-EnvInterpolatedValue 'S3_SECRET_KEY') -ceq $minio) {
           Ok "Aligned S3_SECRET_KEY with MINIO_ROOT_PASSWORD"
         } else {
           Warn "S3_SECRET_KEY in .env does not read back as MINIO_ROOT_PASSWORD. Set it to the same value by hand."

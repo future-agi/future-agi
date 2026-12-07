@@ -3,10 +3,12 @@
 #
 # .env is read the way Docker Compose reads it, as bin/lib/env.sh describes
 # (the same rules and the same limits): an optional `export ` and blanks
-# around the key, ` #` comments on unquoted values, whitespace at both ends of
-# an unquoted value trimmed (Unicode spaces included), a backslash-escaped
-# quote not ending a quoted value, single quotes otherwise literal, Compose's
-# escapes decoded in double quotes, the last line wins. Get-EnvValue never
+# around the key, only Compose's isSpace (tab, VT, FF, CR, space, U+0085,
+# U+00A0) skipped after `export` and before a value, ` #` comments on
+# unquoted values, whitespace at the end of an unquoted value trimmed
+# (Unicode spaces included), a backslash-escaped quote not ending a quoted
+# value, single quotes otherwise literal, Compose's escapes (\0 octal ones
+# too) decoded in double quotes, the last line wins. Get-EnvValue never
 # expands `$`; Get-ComposeEnvInterpolated resolves `$$` and refuses the rest.
 # ReadAllLines drops a UTF-8 BOM and the CR of CRLF line ends.
 
@@ -36,13 +38,21 @@ function Get-EnvSpaceChars {
   return , [char[]]$codes
 }
 
+# Compose's isSpace, which it skips after `export` and before a value: these
+# blanks, U+0085 and U+00A0, but no other Unicode space.
+function Get-EnvIsSpaceChars {
+  $codes = @(0x09, 0x0B, 0x0C, 0x0D, 0x20, 0x85, 0xA0)
+  return , [char[]]$codes
+}
+
 # The key a .env line assigns and the text after its `=` (Key, Rest), or
 # $null for blank lines, comments and other lines that assign nothing.
 function Split-EnvLine {
   param([string]$Line)
   $spaces = Get-EnvSpaceChars
+  $isSpace = Get-EnvIsSpaceChars
   $text = $Line.TrimStart($spaces)
-  if ($text -cmatch '^export[ \t\f\r]') { $text = $text.Substring(6).TrimStart($spaces) }
+  if ($text -cmatch '^export[ \t\f\r]') { $text = $text.Substring(6).TrimStart($isSpace) }
   $eq = $text.IndexOf([char]'=')
   if ($text.StartsWith('#', [StringComparison]::Ordinal) -or $eq -lt 0) { return $null }
   [pscustomobject]@{ Key = $text.Substring(0, $eq).TrimEnd($spaces); Rest = $text.Substring($eq + 1) }
@@ -68,6 +78,20 @@ function ConvertFrom-EnvEscapes {
         'v' { $out += [char]11 }
         '\' { $out += '\' }
         '$' { $out += $Dollar }
+        '0' {
+          # As compose-go's expandEscapes: \0 takes up to three digits; three
+          # octal ones up to 0377 give that code point, else the 0 is dropped.
+          $digits = ''
+          while ($digits.Length -lt 3 -and $i + 1 -lt $Text.Length -and [string]$Text[$i + 1] -cmatch '^[0-9]$') {
+            $i++
+            $digits += $Text[$i]
+          }
+          if ($digits -cmatch '^[0-3][0-7][0-7]$') {
+            $out += [char][Convert]::ToInt32($digits, 8)
+          } else {
+            $out += '\' + $digits
+          }
+        }
         default { $out += '\' + $next }
       }
     } else {
@@ -100,7 +124,8 @@ function Resolve-EnvDollars {
 function ConvertFrom-EnvRawValue {
   param([string]$Raw, [switch]$Interpolate)
   $spaces = Get-EnvSpaceChars
-  $value = $Raw.TrimStart($spaces)
+  $isSpace = Get-EnvIsSpaceChars
+  $value = $Raw.TrimStart($isSpace)
   if ($value.Length -gt 0 -and ($value[0] -ceq [char]"'" -or $value[0] -ceq [char]'"')) {
     $quote = $value[0]
     $chars = ''
@@ -153,26 +178,34 @@ function Get-EnvValue {
   return (ConvertFrom-EnvRawValue $raw)
 }
 
-# Var as Compose resolves it: exported in the shell, else from .env, else
-# Default.
+# Var as Compose resolves it: exported in the shell (even empty), else from
+# .env; Default when that is empty.
 function Get-ComposeEnvValue {
   param([string]$Var, [string]$Default = '')
   $value = [Environment]::GetEnvironmentVariable($Var)
-  if (-not $value) { $value = Get-EnvValue $Var }
+  if ($null -eq $value) { $value = Get-EnvValue $Var }
   if (-not $value) { $value = $Default }
   $value
 }
 
-# Var as Compose hands it to a container: exported in the shell, else .env's
-# value after interpolation, of which only `$$` (and \$ in double quotes),
-# giving `$`, is done here. $null when .env's value holds any other `$`.
-function Get-ComposeEnvInterpolated {
+# Var's value in .env after Compose's interpolation, of which only `$$` (and
+# \$ in double quotes), giving `$`, is done here; single-quoted values are
+# taken as they are, and no line assigning Var gives ''. $null when the value
+# holds any other `$`.
+function Get-EnvInterpolatedValue {
   param([string]$Var)
-  $value = [Environment]::GetEnvironmentVariable($Var)
-  if ($value) { return $value }
   $raw = Get-EnvRawValue $Var
   if ($null -eq $raw) { return '' }
   return (ConvertFrom-EnvRawValue $raw -Interpolate)
+}
+
+# Var as Compose hands it to a container: exported in the shell (even empty),
+# else .env's value as Get-EnvInterpolatedValue reads it, $null included.
+function Get-ComposeEnvInterpolated {
+  param([string]$Var)
+  $value = [Environment]::GetEnvironmentVariable($Var)
+  if ($null -ne $value) { return $value }
+  return (Get-EnvInterpolatedValue $Var)
 }
 
 # Value written so that Get-EnvValue and Compose both read it back, by the
