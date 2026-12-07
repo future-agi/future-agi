@@ -51,6 +51,12 @@ const sourceIdentity = (draft) =>
  *     workspace (`/environments/:jobId`), which hosts the build experience and
  *     then becomes the live workspace. There is no separate /build page.
  */
+// shortcut: kept for the page session only, a reload asks preflight again.
+let knownParallelism = null;
+export const rememberParallelism = (enabled) => {
+  knownParallelism = enabled;
+};
+
 export default function usePanelBuild() {
   const navigate = useNavigate();
   const setDraft = useEnvironmentsStore((s) => s.setDraft);
@@ -94,7 +100,14 @@ export default function usePanelBuild() {
   const runSeq = useRef(0);
   const [parallelismInput, setParallelismInput] = useState("1");
   const parallelism = clampParallelism(parallelismInput);
-  const parallelismEnabled = preflight.data?.parallelism_enabled !== false;
+  // Whether parallel worlds are on is a property of the deployment, not of the
+  // form, so the last preflight's answer holds after an edit resets preflight
+  // and in the next form. Unknown (null) until a preflight answers: the field
+  // starts greyed rather than editable-then-greyed.
+  const answered = preflight.data?.parallelism_enabled;
+  if (typeof answered === "boolean") knownParallelism = answered;
+  const parallelismEnabled =
+    typeof answered === "boolean" ? answered : knownParallelism;
 
   const dropStaleTyped = useCallback((draft, formValues) => {
     const identity = sourceIdentity(draft);

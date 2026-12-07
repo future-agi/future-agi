@@ -2,11 +2,21 @@ import PropTypes from "prop-types";
 import { Stack, TextField, Typography } from "@mui/material";
 import { MAX_PARALLELISM, PARALLELISM_COPY } from "../parallelism.constants";
 
-export default function ParallelismField({ value, input, onChange, enabled = true, admitted }) {
+export default function ParallelismField({
+  value,
+  input,
+  onChange,
+  enabled = true,
+  admitted,
+}) {
   const shown = enabled ? value : 1;
   return (
     <Stack spacing={0.5}>
-      <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} alignItems={{ sm: "center" }}>
+      <Stack
+        direction={{ xs: "column", sm: "row" }}
+        spacing={1.5}
+        alignItems={{ sm: "center" }}
+      >
         <TextField
           size="small"
           type="number"
@@ -15,11 +25,15 @@ export default function ParallelismField({ value, input, onChange, enabled = tru
           onChange={(event) => onChange(event.target.value)}
           disabled={!enabled}
           inputProps={{ min: 1, max: MAX_PARALLELISM }}
-          helperText={enabled && String(input ?? "") !== String(value) ? `Will use ${value}` : undefined}
+          helperText={
+            enabled && String(input ?? "") !== String(value)
+              ? `Will use ${value}`
+              : undefined
+          }
           sx={{ width: 140, flexShrink: 0 }}
         />
         <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
-          {enabled ? PARALLELISM_COPY.enabledHint : PARALLELISM_COPY.disabledHint}
+          {PARALLELISM_COPY.hint(enabled)}
         </Typography>
       </Stack>
       {enabled && typeof admitted === "number" && (

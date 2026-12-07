@@ -47,12 +47,14 @@ const {
 } = await import("src/api/harness/harness");
 const { default: RepoForm } = await import("../forms/RepoForm");
 const { default: UploadForm } = await import("../forms/UploadForm");
+const { rememberParallelism } = await import("../../hooks/usePanelBuild");
 const { resetEnvironmentsStore } = await import(
   "../../store/useEnvironmentsStore"
 );
 
 const PASS = {
   ready_to_submit: true,
+  parallelism_enabled: true,
   credentials: {
     scanned_files: 2,
     detected_connectors: [],
@@ -111,6 +113,7 @@ async function capture(ui, fill) {
 }
 
 beforeEach(() => {
+  rememberParallelism(null);
   preflightHarnessJob.mockReset();
   preflightHarnessJob.mockResolvedValue(PASS);
   storeHarnessSecretValues.mockReset();
@@ -143,12 +146,16 @@ describe("the drawer sends what the Build tab sent", () => {
       scenarios: "25",
       parallel: "3",
     };
+    // An earlier preflight on this deployment said parallel worlds are on.
+    rememberParallelism(true);
     const drawer = await capture(<RepoForm />, async () => {
       change(box("Repository link"), values.repo);
       change(box("Branch or tag"), values.branch);
       change(box("Entry path (optional)"), values.entry);
       fireEvent.click(screen.getByRole("button", { name: "Run preflight" }));
-      expect(await screen.findByText(/code builds need a single agent/i)).toBeInTheDocument();
+      expect(
+        await screen.findByText(/code builds need a single agent/i),
+      ).toBeInTheDocument();
       expect(preflightHarnessJob).not.toHaveBeenCalled();
       change(box("Entry path (optional)"), "");
       fireEvent.click(screen.getByRole("button", { name: "Private" }));
@@ -180,13 +187,16 @@ describe("the drawer sends what the Build tab sent", () => {
       pick(container);
       await waitFor(() => expect(box("Entry file")).toBeInTheDocument());
       await waitFor(() => expect(uploadHarnessSource).toHaveBeenCalled());
+      // Nothing has said yet whether parallel worlds are on here.
+      expect(box("Parallel worlds")).toBeDisabled();
       fireEvent.click(screen.getByRole("button", { name: "Run preflight" }));
-      expect(await screen.findByText(/code builds need a single agent/i)).toBeInTheDocument();
+      expect(
+        await screen.findByText(/code builds need a single agent/i),
+      ).toBeInTheDocument();
       expect(preflightHarnessJob).not.toHaveBeenCalled();
       change(box("Entry file"), "");
       change(box("Additional egress domains"), "api.example.com");
     });
     expect(drawer.preflight).toEqual(BUILD_TAB.upload.preflight);
   });
-
 });

@@ -498,9 +498,7 @@ export function ParallelRow({ build }) {
       title={PARALLELISM_COPY.label}
       line={
         <>
-          {enabled
-            ? PARALLELISM_COPY.enabledHint
-            : PARALLELISM_COPY.disabledHint}
+          {PARALLELISM_COPY.hint(enabled)}
           {notes.map((n) => (
             <Box
               key={n}

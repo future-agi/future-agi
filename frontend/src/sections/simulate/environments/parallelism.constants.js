@@ -16,6 +16,15 @@ export const PARALLELISM_COPY = {
     "Requested concurrent scenarios in one sandbox. Resources and certified limits may reduce the effective value; remaining scenarios wait for a free world.",
   disabledHint:
     "Parallel execution is not yet enabled for this environment, so runs use a single world.",
+  unknownHint:
+    "Preflight checks whether parallel worlds are available. Until then, runs use a single world.",
+  // `enabled` is true, false, or null before any preflight has answered.
+  hint: (enabled) =>
+    enabled
+      ? PARALLELISM_COPY.enabledHint
+      : enabled === false
+        ? PARALLELISM_COPY.disabledHint
+        : PARALLELISM_COPY.unknownHint,
   admitted: (admitted, requested) =>
     admitted < requested
       ? `Preflight admits ${admitted} of ${requested} requested.`
