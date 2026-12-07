@@ -2196,6 +2196,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Run test executions as Temporal workflows."
 
     [[part.section.row]]
+    keys = ["TEMPORAL_MARKS_FAILED_WORKFLOW_ENABLED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "Mark a run summary or Fix My Agent job failed when its worker dies. Turn on only after every worker runs this release; before rolling workers back, turn it off and wait out the longest job (about two hours)."
+
+    [[part.section.row]]
     keys = ["ERROR_LOCALIZER_BACKEND"]
     default = { S = "`legacy`", "D H" = "`claude_agent_sdk`" }
     setups = ["S", "D", "H"]
@@ -2395,6 +2401,12 @@ read these keys.
     default = "`turing_flash`, `turing_large`"
     setups = ["S", "D", "H"]
     text = "Models Insights uses: the fast one reads every trace or session, the thinking one names the categories and writes the report. The Turing defaults run on Future AGI's keys, which a licensed self-hosted install reaches through Future AGI's managed service; any other model goes through your gateway on your own provider key."
+
+    [[part.section.row]]
+    keys = ["INSIGHTS_HUB"]
+    default = "`off`"
+    setups = ["S", "D", "H"]
+    text = "`on` (or `true`, `1`) turns on the API reads only the Insights hub makes, such as the recent Instant eval questions across projects. Off, they answer 404. Self-hosted installs that build the web app with `VITE_INSIGHTS_HUB=on` must set this to `on` as well. Ignored when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region. Helm: set it with `config.extraEnv`."
 
     [[part.section.row]]
     keys = ["INSIGHTS_AGENT_URL", "INSIGHTS_AGENT_SECRET"]
