@@ -97,7 +97,7 @@ def _policy(policy: Mapping[str, str]) -> tuple[str, str]:
     except (HostedHarnessError, ValueError) as exc:
         raise _refuse(
             "policy_endpoint_private",
-            "policy.base_url must be a public host: the sandbox reaches only public"
+            "policy.base_url must be a public host: your environment reaches only public"
             " HTTPS endpoints, never a private network.",
         ) from exc
     return base_url.rstrip("/"), api_key
@@ -160,9 +160,10 @@ def _authored_lock(request, env_name: str | None) -> HarnessLockedVersion:
             # environment from the catalogue does not give us.
             raise _refuse(
                 "environment_not_runnable",
-                f"{env_name!r} is a ready environment. Training sessions can use it, but runs"
-                " need an environment you locked: start the run on one of your"
-                " organization's locked environments.",
+                f"{env_name!r} is a ready environment. Training sessions and policy_only"
+                " evaluations can use it, but a run or a hosted_agent evaluation plays your"
+                " environment's own agent, so it needs an environment you locked: use one of"
+                " your organization's locked environments.",
                 422,
             )
         raise not_found

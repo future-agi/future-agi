@@ -207,6 +207,8 @@ def test_a_ready_environment_is_refused_with_its_own_code_and_keeps_no_key(
         422,
         "environment_not_runnable",
     )
+    # The same refusal serves hosted_agent evaluations, so it names both callers.
+    assert "hosted_agent evaluation" in response.json()["message"]
     assert started == []
     assert not HostedHarnessSecret.no_workspace_objects.exists()
 
@@ -398,6 +400,8 @@ def test_a_private_or_plain_http_endpoint_is_refused_with_a_clear_code(
 
     assert response.status_code == 400
     assert response.json()["error"] == code
+    # Customers know environments, not the sandboxes they run in.
+    assert "sandbox" not in response.json()["message"]
     assert not HostedHarnessSecret.no_workspace_objects.exists()
     assert started == []
 
