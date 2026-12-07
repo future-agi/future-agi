@@ -27,6 +27,8 @@ _REDIRECTABLE_METHODS = frozenset({"HEAD", "GET"})
 _METHODS = _REDIRECTABLE_METHODS | {"POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
 _DEFAULT_TIMEOUT_SECONDS = 5
 _DEFAULT_MAX_BODY_BYTES = 25 * 1024 * 1024
+# Checked addresses dialled at most per connection, in their checked order.
+MAX_CONNECT_CANDIDATES = 4
 _monotonic = time.monotonic
 
 
@@ -182,6 +184,20 @@ def _reject_unsafe_ip(ip_str: str, host: str, allow_private: bool = False) -> No
     raise SsrfBlocked(f"URL host '{host}' resolves to a private/internal address.")
 
 
+class CheckedAddress(str):
+    """An address to dial first; ``addresses`` holds every checked answer, so a
+    caller whose TCP connection fails can dial the next without a new lookup."""
+
+    addresses: tuple[str, ...] = ()
+
+
+def checked_addresses(address: str) -> tuple[str, ...]:
+    """Every checked address to try for ``address``, in dialling order."""
+    if isinstance(address, CheckedAddress) and address.addresses:
+        return address.addresses
+    return (address,)
+
+
 def _resolve_pinned_ip(host: str, allow_private: bool = False) -> str:
     """Resolve `host` and validate every A/AAAA record. Returns one pinned IP.
     ``allow_private`` also lets private/LAN addresses through, never the others."""
@@ -196,7 +212,9 @@ def _resolve_pinned_ip(host: str, allow_private: bool = False) -> str:
 
     for ip_str in resolved_ips:
         _reject_unsafe_ip(ip_str, host, allow_private)
-    return resolved_ips[0]
+    pinned = CheckedAddress(resolved_ips[0])
+    pinned.addresses = tuple(resolved_ips)
+    return pinned
 
 
 def assert_url_host_public(url: str, *, deadline: float | None = None) -> None:
@@ -502,34 +520,49 @@ def safe_fetch(
                 hop_headers.pop(sensitive, None)
                 hop_headers.pop(sensitive.lower(), None)
 
-        # The CA bundle is passed only when there is one, so fakes of
-        # _open_pinned_pool that predate it keep working.
-        pool_args = (parsed.scheme, pinned_ip, host, port, timeout)
-        pool = (
-            _open_pinned_pool(*pool_args, ca_cert_data=ca_cert_data)
-            if ca_cert_data
-            else _open_pinned_pool(*pool_args)
-        )
-        if deadline is not None:
-            pool.ConnectionCls = (
-                _DeadlineHTTPSConnection
-                if parsed.scheme == "https"
-                else _DeadlineHTTPConnection
-            )
-            pool.conn_kw["deadline"] = deadline
         response = None
+        pool = None
         # The body is passed only when there is one, so callers and fakes of
         # pool.request that predate it keep working.
         body_kwargs: dict[str, Any] = {} if body is None else {"body": body}
+        candidates = checked_addresses(pinned_ip)[:MAX_CONNECT_CANDIDATES]
         try:
-            response = pool.request(
-                method,
-                path,
-                headers={"Host": host_header, **hop_headers},
-                redirect=False,
-                preload_content=False,
-                **body_kwargs,
-            )
+            for attempt, candidate in enumerate(candidates, start=1):
+                if pool is not None:
+                    pool.close()
+                # The CA bundle is passed only when there is one, so fakes of
+                # _open_pinned_pool that predate it keep working.
+                pool_args = (parsed.scheme, candidate, host, port, timeout)
+                pool = (
+                    _open_pinned_pool(*pool_args, ca_cert_data=ca_cert_data)
+                    if ca_cert_data
+                    else _open_pinned_pool(*pool_args)
+                )
+                if deadline is not None:
+                    pool.ConnectionCls = (
+                        _DeadlineHTTPSConnection
+                        if parsed.scheme == "https"
+                        else _DeadlineHTTPConnection
+                    )
+                    pool.conn_kw["deadline"] = deadline
+                try:
+                    response = pool.request(
+                        method,
+                        path,
+                        headers={"Host": host_header, **hop_headers},
+                        redirect=False,
+                        preload_content=False,
+                        **body_kwargs,
+                    )
+                    break
+                except urllib3.exceptions.NewConnectionError:
+                    # No TCP connection, so nothing was sent: dial the next
+                    # checked address, only within an overall deadline.
+                    if attempt == len(candidates) or deadline is None:
+                        raise
+                    _remaining(deadline)
+            if response is None:  # the loop above sets a response or raises
+                raise ValueError("Cannot access URL.")
 
             if deadline is not None:
                 _remaining(deadline)
@@ -577,6 +610,7 @@ def safe_fetch(
             if response is not None:
                 response.close()
                 response.release_conn()
-            pool.close()
+            if pool is not None:
+                pool.close()
 
     raise ValueError("Too many redirects.")
