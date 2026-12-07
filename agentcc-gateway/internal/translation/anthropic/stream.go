@@ -334,7 +334,7 @@ func emitStreamError(ctx context.Context, events chan<- []byte, err error) {
 		Type: "error",
 		Error: StreamError{
 			Type:    "api_error",
-			Message: err.Error(),
+			Message: models.RedactForCaller(err.Error()),
 		},
 	}
 	emit(ctx, events, sseFrame("error", evt))

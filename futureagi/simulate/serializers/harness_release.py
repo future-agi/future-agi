@@ -7,6 +7,9 @@ from simulate.constants.harness_environment import (
     AGENT_TYPE_CHAT,
     AGENT_TYPE_VOICE,
 )
+from simulate.serializers.harness_image_world import (
+    HarnessReleaseContainerImageSerializer,
+)
 from simulate.serializers.harness_job import (
     CREDENTIAL_VALUE_MAX_CHARS,
     HOSTED_AGENT_MODELS,
@@ -120,6 +123,11 @@ class HarnessReleaseSerializer(serializers.Serializer):
     derived_from = HarnessReleaseSourceSerializer(
         allow_null=True,
         help_text="For a private copy, the ready environment it was customized from.",
+    )
+    container_image = HarnessReleaseContainerImageSerializer(
+        allow_null=True,
+        required=False,
+        help_text="Pinned container image provenance when built from a container image.",
     )
     benchmark_release = serializers.DictField(
         allow_null=True,

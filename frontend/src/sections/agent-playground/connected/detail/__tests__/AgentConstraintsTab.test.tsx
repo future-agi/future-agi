@@ -1,0 +1,350 @@
+import { describe, it, expect, beforeEach, vi } from "vitest";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { SnackbarProvider } from "notistack";
+import AgentConstraintsTab from "../AgentConstraintsTab";
+import { DEFAULT_EPOCH_CONSTRAINTS } from "../agentConstraints";
+
+const axiosGet = vi.fn();
+const axiosPut = vi.fn();
+
+vi.mock("src/utils/axios", () => ({
+  default: {
+    get: (...args: unknown[]) => axiosGet(...args),
+    put: (...args: unknown[]) => axiosPut(...args),
+  },
+  endpoints: {
+    agentDefinitions: {
+      detail: (id: string) => `/simulate/agent-definitions/${id}/`,
+      edit: (id: string) => `/simulate/agent-definitions/${id}/edit/`,
+      codeTree: (id: string, versionId: string) =>
+        `/simulate/agent-definitions/${id}/versions/${versionId}/code/tree/`,
+    },
+  },
+}));
+
+const authState = vi.hoisted(() => ({
+  role: "Owner",
+}));
+
+vi.mock("src/auth/hooks", () => ({
+  useAuthContext: () => ({ role: authState.role }),
+}));
+
+const BASE_CODE_AGENT = {
+  id: "agent-1",
+  agent_name: "Support Bot",
+  agent_kind: "source",
+  agent_type: "text",
+  source: "github",
+  provider: null,
+  model: "openai/gpt-4o-mini",
+  active_version: { id: "ver-1", version_number: 1 },
+  version_count: 1,
+  environment_count: 2,
+  tested_by_environment: true,
+  observability_enabled: true,
+  connected: true,
+  epoch_constraints: null,
+  must_pass_summary: {
+    total: 9,
+    environments: [
+      { id: "env-1", name: "Checkout QA", count: 6 },
+      { id: "env-2", name: "Refund Policy", count: 3 },
+    ],
+  },
+};
+
+const CODE_TREE_RESPONSE = {
+  subfolder: "",
+  files: [
+    { path: "agent.py", size: 120 },
+    { path: "prompts/system.md", size: 80 },
+    { path: "src/billing.py", size: 240 },
+  ],
+  truncated: false,
+};
+
+function serveAgent(
+  overrides: Record<string, unknown> = {},
+  codeTree: unknown = CODE_TREE_RESPONSE,
+) {
+  let current: Record<string, unknown> = { ...BASE_CODE_AGENT, ...overrides };
+  axiosGet.mockImplementation((url: string) => {
+    if (url.includes("/code/tree/")) {
+      return Promise.resolve({ data: codeTree });
+    }
+    return Promise.resolve({ data: { result: current } });
+  });
+  axiosPut.mockImplementation((_url: string, body: Record<string, unknown>) => {
+    const patch = body.epoch_constraints as Record<string, unknown> | null;
+    if (patch === null) {
+      current = {
+        ...current,
+        epoch_constraints: DEFAULT_EPOCH_CONSTRAINTS,
+      };
+    } else {
+      const existing = (current.epoch_constraints ??
+        DEFAULT_EPOCH_CONSTRAINTS) as unknown as Record<string, unknown>;
+      current = {
+        ...current,
+        epoch_constraints: {
+          ...existing,
+          ...patch,
+        },
+      };
+    }
+    return Promise.resolve({
+      data: { message: "Agent updated", agent: current },
+    });
+  });
+}
+
+function renderTab(agentId = "agent-1") {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <SnackbarProvider>
+        <MemoryRouter
+          initialEntries={[
+            `/dashboard/agents/connected/${agentId}/constraints`,
+          ]}
+        >
+          <Routes>
+            <Route
+              path="/dashboard/agents/connected/:agentId/constraints"
+              element={<AgentConstraintsTab />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </SnackbarProvider>
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  axiosGet.mockReset();
+  axiosPut.mockReset();
+  authState.role = "Owner";
+});
+
+describe("AgentConstraintsTab", () => {
+  it("renders safe defaults (Prompt and Tools only), unavailable Skills/Memory, never-edited line, and must-pass links", async () => {
+    serveAgent();
+    renderTab();
+
+    await screen.findByTestId("tab-constraints");
+
+    expect(
+      screen.getByRole("checkbox", { name: "Prompt may change" }),
+    ).toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "Tools may change" }),
+    ).toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "Settings may change" }),
+    ).not.toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "Code may change" }),
+    ).not.toBeChecked();
+
+    expect(screen.getByText(/Skills, Memory/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Epochs can't change this yet/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Evaluators, Hidden scenarios, Frozen world inputs/),
+    ).toBeInTheDocument();
+
+    expect(screen.getByTestId("constraints-must-pass-total")).toHaveTextContent(
+      "9",
+    );
+    expect(screen.getByText(/9 across 2 environments/)).toBeInTheDocument();
+    const checkoutLink = screen.getByRole("link", { name: "Checkout QA" });
+    expect(checkoutLink).toHaveAttribute(
+      "href",
+      "/dashboard/simulate/environments/env-1?tab=scenarios",
+    );
+
+    // At safe defaults, Reset button stays hidden.
+    expect(screen.queryByTestId("constraints-reset-defaults")).toBeNull();
+  });
+
+  it("auto-saves surface toggle and lets the user reset to safe defaults", async () => {
+    const user = userEvent.setup();
+    serveAgent();
+    renderTab();
+
+    const toolsSwitch = await screen.findByRole("checkbox", {
+      name: "Tools may change",
+    });
+    await user.click(toolsSwitch);
+
+    await waitFor(() => expect(axiosPut).toHaveBeenCalledTimes(1));
+    expect(axiosPut).toHaveBeenCalledWith(
+      "/simulate/agent-definitions/agent-1/edit/",
+      { epoch_constraints: { surfaces: ["prompt"] } },
+    );
+
+    const resetBtn = await screen.findByTestId("constraints-reset-defaults");
+    await user.click(resetBtn);
+
+    await waitFor(() => expect(axiosPut).toHaveBeenCalledTimes(2));
+    expect(axiosPut).toHaveBeenLastCalledWith(
+      "/simulate/agent-definitions/agent-1/edit/",
+      { epoch_constraints: null },
+    );
+  });
+
+  it("applies consecutive edits cleanly from the {message, agent} PUT response before background refetch resolves", async () => {
+    const user = userEvent.setup();
+    let current: Record<string, unknown> = { ...BASE_CODE_AGENT };
+    let getCount = 0;
+    axiosGet.mockImplementation((url: string) => {
+      if (url.includes("/code/tree/")) {
+        return Promise.resolve({ data: CODE_TREE_RESPONSE });
+      }
+      getCount += 1;
+      if (getCount === 1) {
+        return Promise.resolve({ data: { result: current } });
+      }
+      // Keep background invalidation GETs pending so consecutive edits must rely on setQueryData.
+      return new Promise(() => {});
+    });
+    axiosPut.mockImplementation(
+      (_url: string, body: Record<string, unknown>) => {
+        const patch = body.epoch_constraints as Record<string, unknown>;
+        const existing = (current.epoch_constraints ??
+          DEFAULT_EPOCH_CONSTRAINTS) as unknown as Record<string, unknown>;
+        current = {
+          ...current,
+          epoch_constraints: { ...existing, ...patch },
+        };
+        return Promise.resolve({
+          data: { message: "Agent updated", agent: current },
+        });
+      },
+    );
+
+    renderTab();
+    const toolsToggle = await screen.findByRole("checkbox", {
+      name: "Tools may change",
+    });
+    await user.click(toolsToggle);
+    await waitFor(() => expect(toolsToggle).not.toBeChecked());
+
+    await user.click(
+      screen.getByRole("checkbox", { name: "Settings may change" }),
+    );
+    await waitFor(() => expect(axiosPut).toHaveBeenCalledTimes(2));
+    expect(axiosPut).toHaveBeenLastCalledWith(
+      "/simulate/agent-definitions/agent-1/edit/",
+      { epoch_constraints: { surfaces: ["prompt", "settings"] } },
+    );
+  });
+
+  it("protects and unprotects files from the version's code tree (files only)", async () => {
+    const user = userEvent.setup();
+    serveAgent();
+    renderTab();
+
+    await screen.findByTestId("protected-files-picker");
+    const picker = within(screen.getByTestId("protected-files-picker"));
+    await user.click(await picker.findByRole("combobox"));
+
+    expect(
+      await screen.findByRole("option", { name: "src/billing.py" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("option", { name: "prompts/system.md" }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("option", { name: "src/billing.py" }));
+
+    await waitFor(() =>
+      expect(axiosPut).toHaveBeenCalledWith(
+        "/simulate/agent-definitions/agent-1/edit/",
+        { epoch_constraints: { locked_paths: ["src/billing.py"] } },
+      ),
+    );
+
+    const chip = await screen.findByTestId(
+      "protected-file-chip-src/billing.py",
+    );
+    await user.click(within(chip).getByTestId("CancelIcon"));
+
+    await waitFor(() =>
+      expect(axiosPut).toHaveBeenLastCalledWith(
+        "/simulate/agent-definitions/agent-1/edit/",
+        { epoch_constraints: { locked_paths: [] } },
+      ),
+    );
+  });
+
+  it("switches model policy to Approved list, keeps current model locked, and adds an approved model", async () => {
+    const user = userEvent.setup();
+    serveAgent();
+    renderTab();
+
+    await screen.findByTestId("tab-constraints");
+    await user.click(screen.getByRole("button", { name: "Approved list" }));
+
+    await waitFor(() =>
+      expect(axiosPut).toHaveBeenCalledWith(
+        "/simulate/agent-definitions/agent-1/edit/",
+        { epoch_constraints: { model: { mode: "approved", approved: [] } } },
+      ),
+    );
+
+    await screen.findByTestId("constraints-approved-models");
+    const addInput = screen.getByLabelText("Add an approved model");
+    await user.type(addInput, "openai/gpt-4o{Enter}");
+
+    await waitFor(() =>
+      expect(axiosPut).toHaveBeenLastCalledWith(
+        "/simulate/agent-definitions/agent-1/edit/",
+        {
+          epoch_constraints: {
+            model: { mode: "approved", approved: ["openai/gpt-4o"] },
+          },
+        },
+      ),
+    );
+  });
+
+  it("renders read-only banner and disables controls for hosted agents", async () => {
+    serveAgent({
+      agent_kind: null,
+      agent_type: "voice",
+      source: "vapi",
+      provider: "vapi",
+      active_version: null,
+    });
+    renderTab();
+
+    const banner = await screen.findByTestId("constraints-readonly-banner");
+    expect(banner).toHaveTextContent(/Built on Vapi/i);
+    expect(
+      screen.queryByRole("checkbox", { name: "Prompt may change" }),
+    ).toBeNull();
+    expect(screen.getByRole("button", { name: "Locked" })).toBeDisabled();
+    expect(axiosPut).not.toHaveBeenCalled();
+  });
+
+  it("disables controls when the user lacks update permission", async () => {
+    authState.role = "Viewer";
+    serveAgent();
+    renderTab();
+
+    await screen.findByTestId("tab-constraints");
+    expect(
+      screen.getByRole("checkbox", { name: "Prompt may change" }),
+    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Locked" })).toBeDisabled();
+    expect(axiosPut).not.toHaveBeenCalled();
+  });
+});

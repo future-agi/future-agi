@@ -52,8 +52,8 @@ it('shows members the summary and who can change it, with no form', () => {
   fireEvent.click(screen.getByRole('button', { name: 'More Skills pages' }));
   fireEvent.click(screen.getByRole('menuitem', { name: 'Workspace allowance' }));
   expect(screen.getByText('Paid test runs are off for this workspace.')).toBeVisible();
-  expect(screen.getByRole('heading', { name: 'Only workspace admins can set the allowance' })).toBeVisible();
-  expect(screen.queryByText('Only workspace admins can change this.')).not.toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Only workspace or organization admins can set the allowance' })).toBeVisible();
+  expect(screen.queryByText('Only workspace or organization admins can change this.')).not.toBeInTheDocument();
   expect(screen.queryByLabelText('Monthly allowance (USD)')).not.toBeInTheDocument();
   expect(screen.queryByLabelText('Allowance per period (USD)')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Save', exact: true })).not.toBeInTheDocument();

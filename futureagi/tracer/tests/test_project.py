@@ -898,6 +898,49 @@ class TestProjectDeleteAPI:
 
 @pytest.mark.integration
 @pytest.mark.api
+class TestProjectPartialUpdateCacheInvalidation:
+    """PATCH /tracer/project/{id}/ and the collector's project cache."""
+
+    def test_trace_type_change_publishes_cache_invalidation(
+        self, auth_client, project, django_capture_on_commit_callbacks, mocker
+    ):
+        """A trace_type change publishes a collector cache-invalidation."""
+        publish = mocker.patch(
+            "tracer.services.project_deletion.publish_project_invalidation"
+        )
+        with django_capture_on_commit_callbacks(execute=True):
+            response = auth_client.patch(
+                f"/tracer/project/{project.id}/",
+                {"trace_type": "observe"},
+                format="json",
+            )
+        assert response.status_code == status.HTTP_200_OK
+        project.refresh_from_db()
+        assert project.trace_type == "observe"
+        publish.assert_called_once_with([str(project.id)])
+
+    @pytest.mark.parametrize(
+        "payload",
+        [{"name": "Renamed Project"}, {"trace_type": "experiment"}],
+        ids=["other-field", "same-trace-type"],
+    )
+    def test_update_without_trace_type_change_does_not_publish(
+        self, auth_client, project, django_capture_on_commit_callbacks, mocker, payload
+    ):
+        """Only a real trace_type change invalidates the collector cache."""
+        publish = mocker.patch(
+            "tracer.services.project_deletion.publish_project_invalidation"
+        )
+        with django_capture_on_commit_callbacks(execute=True):
+            response = auth_client.patch(
+                f"/tracer/project/{project.id}/", payload, format="json"
+            )
+        assert response.status_code == status.HTTP_200_OK
+        publish.assert_not_called()
+
+
+@pytest.mark.integration
+@pytest.mark.api
 class TestProjectUpdateNameAPI:
     """Tests for POST /tracer/project/update_project_name/ endpoint."""
 

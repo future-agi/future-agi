@@ -162,6 +162,7 @@ def submit_outside_attempt(
             suite_version_id=previous.suite_version_id if previous else None,
             attempt_of=previous,
             fix_run_id=fix_run_id,
+            seen_models=request.allowed_models,
         )
     logger.info(
         "agent_fix_outside_attempt_submitted",

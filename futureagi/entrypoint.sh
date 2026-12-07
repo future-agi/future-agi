@@ -211,23 +211,54 @@ mkdir -p logs media static
 # Signal handling for graceful shutdown
 trap 'echo "Received shutdown signal, exiting gracefully..."; exit 0' TERM INT
 
+# Reduce failed database check output to one short line with credentials
+# removed: whole connection URIs, every password value (password=, passwd=,
+# pwd=, PGPASSWORD=, DSN pairs, 'password': '...') and user:secret@host.
+# Quoted values may contain escaped quotes; an unquoted or unterminated value
+# is redacted to the end of the line.
+db_error_summary() {
+    local output=$1
+    local line
+    # Prefer the final exception or FATAL line; libpq often ends with a hint.
+    line=$(printf '%s\n' "$output" \
+        | LC_ALL=C sed -n -E '/^[A-Za-z_][A-Za-z0-9_.]*(Error|Exception|ImproperlyConfigured)|FATAL/p' \
+        | LC_ALL=C tail -n 1)
+    if [ -z "$line" ]; then
+        line=$(printf '%s\n' "$output" | LC_ALL=C sed -E '/^[[:space:]]*$/d' | LC_ALL=C tail -n 1)
+    fi
+    # Order matters: the user:secret@ rule runs last so it cannot consume a
+    # password key before the password rule sees it.
+    line=$(printf '%s\n' "$line" | LC_ALL=C sed -E \
+        -e 's#[A-Za-z][A-Za-z0-9+.-]*://[^[:space:]]*#***#g' \
+        -e "s#(([Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Pp][Aa][Ss][Ss][Ww][Dd]|[Pp][Ww][Dd])['\"]?[[:space:]]*[=:][[:space:]]*)('([^'\\\\]|\\\\.)*('|\\\\?\$)|\"([^\"\\\\]|\\\\.)*(\"|\\\\?\$)|[^'\"[:space:]].*)#\1***#g" \
+        -e 's#[^[:space:]"/@]+:[^[:space:]"@]*@#***@#g')
+    if [ -z "$line" ]; then
+        line="no output"
+    fi
+    printf '%s\n' "${line:0:300}"
+}
+
 # Function to wait for database with retry logic
 wait_for_db() {
     echo "Waiting for database connection..."
     local timeout=$DB_WAIT_TIMEOUT
     local count=0
+    local db_output
+    local db_error="no output"
 
     while [ $count -lt $timeout ]; do
-        if python manage.py check --database default >/dev/null 2>&1; then
+        if db_output=$(python manage.py check --database default 2>&1); then
             echo "Database is ready!"
             return 0
         fi
-        echo "Database not ready, waiting... ($count/$timeout)"
+        db_error=$(db_error_summary "$db_output")
+        printf 'Database not ready, waiting... (%ss/%ss): %s\n' "$count" "$timeout" "$db_error"
         sleep 2
         count=$((count + 2))
     done
 
     echo "ERROR: Database connection timeout after ${timeout}s"
+    printf 'Last database error: %s\n' "$db_error"
     exit 1
 }
 
@@ -337,6 +368,7 @@ if [ "$FAST_STARTUP" != "true" ]; then
             run_migrations
             if [ "$SERVICE_TYPE" = "bootstrap" ]; then
                 python manage.py seed_system_evals
+                python manage.py seed_system_personas
                 # Advisory, as in bootstrap_install: a ready environment that cannot be
                 # fetched or registered stays off the shelf until the next run.
                 python manage.py seed_ready_environments \
@@ -421,7 +453,11 @@ case "$SERVICE_TYPE" in
         # On TERM Granian finishes in-flight requests but closes idle
         # keep-alive connections and leaves new ones unanswered, so the pod
         # needs a preStop delay to leave the load balancer first. The gRPC
-        # server has no TERM handler and exits at once.
+        # server has no TERM handler and exits at once. An HTTP server still
+        # draining BACKEND_DRAIN_TIMEOUT_SECONDS (default 40) after TERM, for
+        # example a long WebSocket or stream, is stopped with KILL, so the
+        # drain ends before the pod's grace period and its SIGKILL. The bound
+        # is one deadline for the whole server, whatever the worker count.
         cleanup() {
             echo "Shutting down services..."
             if [ ! -z "$HTTP_PID" ]; then
@@ -431,6 +467,17 @@ case "$SERVICE_TYPE" in
             if [ ! -z "$GRPC_PID" ]; then
                 echo "Stopping gRPC server (PID: $GRPC_PID)..."
                 kill -TERM $GRPC_PID 2>/dev/null || true
+            fi
+            if [ ! -z "$HTTP_PID" ]; then
+                drain_deadline=$((SECONDS + ${BACKEND_DRAIN_TIMEOUT_SECONDS:-40}))
+                while kill -0 $HTTP_PID 2>/dev/null \
+                    && [ "$SECONDS" -lt "$drain_deadline" ]; do
+                    sleep 0.2
+                done
+                if kill -0 $HTTP_PID 2>/dev/null; then
+                    echo "HTTP server still draining at the deadline, stopping it"
+                    kill -KILL $HTTP_PID 2>/dev/null || true
+                fi
             fi
             wait $HTTP_PID $GRPC_PID 2>/dev/null || true
             exit 0

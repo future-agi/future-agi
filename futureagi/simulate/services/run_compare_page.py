@@ -18,6 +18,7 @@ from typing import Any
 from django.core.cache import cache
 from django.utils import timezone
 
+from simulate.constants.run_outcome import SCENARIO_RESULTS
 from simulate.models import (
     CallExecution,
     HostedHarnessScenario,
@@ -31,6 +32,14 @@ from simulate.services.run_call_match import (
     filter_rows,
     read_call_facts,
     sub_goal_facet,
+)
+from simulate.services.run_reliability_v3 import (
+    cause_trial,
+    run_ended,
+    run_scenario_totals,
+    scenario_counts,
+    scenario_result,
+    trial_cause,
 )
 from simulate.services.run_results_v3 import (
     build_call_rows,
@@ -525,6 +534,63 @@ def _trial_outcomes(
     ]
 
 
+def _scenario_result(
+    call_ids: list[str],
+    facts: dict[str, Any],
+    values: dict[str, dict[str, Any]],
+    *,
+    ended: bool,
+) -> dict[str, Any]:
+    """A scenario's result in one run over all its trials, and the trial its cause
+    is read from: the first failed trial, else the first that did not pass."""
+    ordered = sorted(
+        (
+            {"id": call_id, "trial_index": facts[call_id]["trial_index"]}
+            for call_id in call_ids
+        ),
+        key=_trial_order,
+    )
+    outcomes = [(call["id"], values[call["id"]]["result_outcome"]) for call in ordered]
+    passed = sum(outcome == "passed" for _, outcome in outcomes)
+    return {
+        "result": (
+            scenario_result((outcome for _, outcome in outcomes), ended=ended)
+            if outcomes
+            else "not_run"
+        ),
+        "trials_passed": passed,
+        "trials_scored": passed + sum(outcome == "failed" for _, outcome in outcomes),
+        "trials_run": len(outcomes),
+        "cause_call": cause_trial(outcomes),
+    }
+
+
+def _with_cause(
+    result: dict[str, Any], built: dict[str, dict[str, Any]]
+) -> dict[str, Any]:
+    shown = {key: value for key, value in result.items() if key != "cause_call"}
+    shown["cause"] = trial_cause(built.get(result["cause_call"] or ""))
+    return shown
+
+
+def _trials(calls: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """Each run's calls of a scenario split by trial, in trial order."""
+    indexes = sorted(
+        {call["trial_index"] for run_calls in calls.values() for call in run_calls},
+        key=lambda index: _trial_order({"trial_index": index, "id": ""}),
+    )
+    return [
+        {
+            "trial_index": index,
+            "calls": {
+                run_id: [call for call in run_calls if call["trial_index"] == index]
+                for run_id, run_calls in calls.items()
+            },
+        }
+        for index in indexes
+    ]
+
+
 def build_compare_page(
     executions: list[TestExecution],
     query: dict[str, Any],
@@ -537,6 +603,10 @@ def build_compare_page(
     a run not comparable with the baseline keeps its calls and numbers, and
     gives no verdict.
     """
+    # The scenario-result filter applies after the rollup; the call filters never see it.
+    filters = dict(query.get("filters") or {})
+    wanted_results = set(filters.pop("scenario_result", None) or [])
+    query = {**query, "filters": filters}
     baseline = executions[0]
     comparability = {
         execution.id: run_compare.comparability(
@@ -608,21 +678,18 @@ def build_compare_page(
         run_id: {row["id"]: row for row in rows} for run_id, rows in rows_by_run.items()
     }
 
-    # Rows in first-seen order, one per scenario trial: each holds every run's
-    # call of that trial, so runs line up call for call.
+    # Rows in first-seen order, one per scenario: each holds every run's calls
+    # of all its trials, which the page lines up trial by trial.
     scenario_rows: dict[str, dict[str, Any]] = {}
     for execution in executions:
         facts = compare_facts[execution.id]
         for row in rows_by_run[execution.id]:
             row_id = facts["row_ids"][row["id"]]
-            trial = facts["calls"][row["id"]]["trial_index"]
-            entry_id = row_id if trial is None else f"{row_id}:{trial}"
             entry = scenario_rows.setdefault(
-                entry_id,
+                row_id,
                 {
-                    "id": entry_id,
+                    "id": row_id,
                     "row_id": row_id,
-                    "trial_index": trial,
                     "shown": facts["rows"][row_id],
                     "calls": {one.id: [] for one in executions},
                     "kept": False,
@@ -631,32 +698,46 @@ def build_compare_page(
             entry["calls"][execution.id].append(row["id"])
             entry["kept"] |= row["id"] in matched_ids[execution.id]
     kept = [entry for entry in scenario_rows.values() if entry["kept"]]
-    # A verdict needs every trial of the scenario, so it is the scenario's,
-    # shown on each of its trial rows.
-    scenario_calls: dict[str, dict[Any, list[str]]] = defaultdict(
-        lambda: defaultdict(list)
-    )
-    for entry in scenario_rows.values():
-        for run_id, ids in entry["calls"].items():
-            scenario_calls[entry["row_id"]][run_id].extend(ids)
-    movements: dict[str, str] = {}
-    for row_id, calls_by_run in scenario_calls.items():
-        trials = {
-            run_id: _trial_outcomes(
-                calls_by_run[run_id], compare_facts[run_id]["calls"], values[run_id]
+    # Each matching scenario's result in each run, over all of its trials.
+    ended = {execution.id: run_ended(execution) for execution in executions}
+    scenario_results = {
+        entry["row_id"]: {
+            run_id: _scenario_result(
+                ids, compare_facts[run_id]["calls"], values[run_id], ended=ended[run_id]
             )
-            for run_id in (one.id for one in executions)
+            for run_id, ids in entry["calls"].items()
         }
-        movements[row_id] = _movement(
-            _counts([outcome for _, outcome in trials[baseline.id]]),
-            [_counts([outcome for _, outcome in trials[one.id]]) for one in judged],
+        for entry in kept
+    }
+    # A scenario counts under every result one of its runs has, under every
+    # filter but the scenario-result one.
+    result_counts: Counter[str] = Counter()
+    for entry in kept:
+        result_counts.update(
+            {one["result"] for one in scenario_results[entry["row_id"]].values()}
         )
+    scenario_status_counts: dict[str, int] = {
+        "all": len(kept),
+        **{result: result_counts[result] for result in SCENARIO_RESULTS},
+    }
+    if wanted_results:
+        kept = [
+            entry
+            for entry in kept
+            if any(
+                one["result"] in wanted_results
+                for one in scenario_results[entry["row_id"]].values()
+            )
+        ]
     for entry in kept:
         outcomes = {
             run_id: _trial_outcomes(ids, compare_facts[run_id]["calls"], values[run_id])
             for run_id, ids in entry["calls"].items()
         }
-        entry["movement"] = movements[entry["row_id"]]
+        entry["movement"] = _movement(
+            _counts([outcome for _, outcome in outcomes[baseline.id]]),
+            [_counts([outcome for _, outcome in outcomes[one.id]]) for one in judged],
+        )
         # Outcomes that differ, not trial counts: a rate moved, or a trial
         # ended unlike the baseline's.
         entry["changed"] = entry["movement"] != "same" or _changed(
@@ -669,7 +750,6 @@ def build_compare_page(
             str(shown["scenario"]).lower(),
             shown["scenario_key"],
             entry["row_id"],
-            *_trial_order({"trial_index": entry["trial_index"], "id": ""}),
         )
 
     if query.get("ordering") == "scenario":
@@ -784,9 +864,22 @@ def build_compare_page(
             if run_matched is rows_by_run[execution.id]
             else summarize_call_values(run_matched)
         )
+        # The run's scenarios by result over all their trials, as its runs list row.
+        run_scenarios = scenario_counts(
+            scenario_result(
+                (values[execution.id][call_id]["result_outcome"] for call_id in ids),
+                ended=ended[execution.id],
+            )
+            for entry in scenario_rows.values()
+            if (ids := entry["calls"][execution.id])
+        )
         runs.append(
             {
                 "execution_summary": execution_summary,
+                # The run's unfiltered scenarios, as its calls page's execution.
+                "scenario_totals": run_scenario_totals(
+                    rows_by_run[execution.id], ended=ended[execution.id]
+                ),
                 "is_baseline": execution.id == baseline.id,
                 "comparability": comparability[execution.id],
                 "summary": {
@@ -825,6 +918,17 @@ def build_compare_page(
                     else matched_summary
                 )["outcomes"],
                 "histograms": _histograms(run_matched, columns_shown[execution.id]),
+                "scenario_pass_rate": run_scenarios["scenario_pass_rate"],
+                "scenario_result_counts": {
+                    "passed": run_scenarios["scenarios_passed"],
+                    "flaky": run_scenarios["scenarios_flaky"],
+                    "failed": run_scenarios["scenarios_failed"],
+                    "running": run_scenarios["scenarios_running"],
+                    "not_scored": run_scenarios["scenarios_not_scored"],
+                    "scored": run_scenarios["scenarios_passed"]
+                    + run_scenarios["scenarios_flaky"]
+                    + run_scenarios["scenarios_failed"],
+                },
             }
         )
 
@@ -843,17 +947,10 @@ def build_compare_page(
         one for facts in compare_facts.values() for one in facts["calls"].values()
     )
     count = len(kept)
-    # Marks are the scenario's, like its movement, so every trial row agrees.
-    scenario_marks = {
-        row_id: _run_marks(
-            {"row_id": row_id, "calls": scenario_calls[row_id]},
-            executions,
-            compare_facts,
-            sub_goal_digests,
-        )
-        for row_id in {entry["row_id"] for entry in page_entries}
+    marks = {
+        entry["id"]: _run_marks(entry, executions, compare_facts, sub_goal_digests)
+        for entry in page_entries
     }
-    marks = {entry["id"]: scenario_marks[entry["row_id"]] for entry in page_entries}
     return {
         "baseline_execution_id": str(baseline.id),
         "runs": runs,
@@ -861,6 +958,7 @@ def build_compare_page(
         "facets": facets,
         "level_labels": facet_level_labels(facets),
         "changed_count": sum(entry["changed"] for entry in kept),
+        "scenario_status_counts": scenario_status_counts,
         "count": count,
         "page": page,
         "page_size": page_size,
@@ -877,7 +975,6 @@ def build_compare_page(
         "rows": [
             {
                 "row_id": entry["id"],
-                "trial_index": entry["trial_index"],
                 "scenario_key": entry["shown"]["scenario_key"],
                 "scenario": entry["shown"]["scenario"],
                 "use_case": entry["shown"]["goal"],
@@ -885,18 +982,26 @@ def build_compare_page(
                 "persona_details": entry["shown"]["persona_details"],
                 "situation": entry["shown"]["scenario_details"],
                 "ideal_outcome": entry["shown"]["ideal_outcome"],
-                "calls": _with_diffs(
-                    {
-                        str(run_id): sorted(
-                            (built[call_id] for call_id in ids if call_id in built),
-                            key=_trial_order,
-                        )
-                        for run_id, ids in entry["calls"].items()
-                    },
-                    str(baseline.id),
-                    {str(one.id) for one in judged},
+                # Diffed over all trials, so a trial the baseline did not
+                # play meets the baseline's first.
+                "trials": _trials(
+                    _with_diffs(
+                        {
+                            str(run_id): sorted(
+                                (built[call_id] for call_id in ids if call_id in built),
+                                key=_trial_order,
+                            )
+                            for run_id, ids in entry["calls"].items()
+                        },
+                        str(baseline.id),
+                        {str(one.id) for one in judged},
+                    )
                 ),
                 "movement": entry["movement"],
+                "results": {
+                    str(run_id): _with_cause(one, built)
+                    for run_id, one in scenario_results[entry["row_id"]].items()
+                },
                 "edited_run_ids": marks[entry["id"]][0],
                 "unverified_run_ids": marks[entry["id"]][1],
             }

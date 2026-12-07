@@ -94,10 +94,12 @@ from simulate.services.public_benchmark_runtime import (
 )
 from simulate.services.public_benchmarks import (
     assert_benchmark_rl_allowed,
+    assert_import_ready_to_lock,
     benchmark_upstream_update,
     compute_run_official_benchmark_score,
     get_benchmark_spec,
     grade_benchmark_trial,
+    lock_benchmark_import,
     register_org_private_benchmark_listing,
     superseded_latest_environment_ids,
 )
@@ -863,6 +865,76 @@ class TestE2BThinControlPlaneBenchmarkFlow:
                 idempotency_key=f"bench-run-bad-{uuid.uuid4()}",
             )
         assert exc_info.value.code == "benchmark_repeats_locked"
+
+    def test_lock_refused_while_parity_job_is_queued_or_running(
+        self, auth_client, dispatch_spy
+    ):
+        created = auth_client.post(
+            IMPORTS_URL,
+            {"benchmark_id": "tau-bench-retail", "task_selection_mode": "all"},
+            format="json",
+        )
+        assert created.status_code == 201, created.content
+        import_id = created.json()["id"]
+
+        parity = auth_client.post(
+            f"{IMPORTS_URL}{import_id}/parity-check/", {}, format="json"
+        )
+        assert parity.status_code == 202, parity.content
+        parity_body = parity.json()
+        assert parity_body["status"] == BenchmarkImportStatus.CHECKING_PARITY
+        assert parity_body["parity_job_status"] == HostedHarnessJob.State.QUEUED
+        parity_job_id = parity_body["parity_job_id"]
+        assert len(dispatch_spy) == 1
+
+        def assert_lock_refused_in_progress() -> None:
+            # API: POST /lock/ answers 409 parity_check_in_progress.
+            refused = auth_client.post(
+                f"{IMPORTS_URL}{import_id}/lock/", {}, format="json"
+            )
+            assert refused.status_code == 409, refused.content
+            assert refused.json()["error"] == "parity_check_in_progress"
+
+            # Service: a fresh read, so parity_job is not a cached instance.
+            imp = HarnessBenchmarkImport.no_workspace_objects.get(id=import_id)
+            with pytest.raises(HostedHarnessError) as guard_exc:
+                assert_import_ready_to_lock(imp)
+            assert (guard_exc.value.code, guard_exc.value.status_code) == (
+                "parity_check_in_progress",
+                409,
+            )
+            with pytest.raises(HostedHarnessError) as lock_exc:
+                lock_benchmark_import(
+                    imp, endpoint_base_url="https://platform.test.futureagi.com"
+                )
+            assert (lock_exc.value.code, lock_exc.value.status_code) == (
+                "parity_check_in_progress",
+                409,
+            )
+
+            # Nothing was dispatched and the import still waits on its parity job.
+            after = HarnessBenchmarkImport.no_workspace_objects.get(id=import_id)
+            assert after.status == BenchmarkImportStatus.CHECKING_PARITY
+            assert str(after.parity_job_id) == parity_job_id
+            assert after.lock_job_id is None
+            assert len(dispatch_spy) == 1
+
+        # Parity job freshly queued.
+        assert (
+            HostedHarnessJob.no_workspace_objects.get(id=parity_job_id).state
+            == HostedHarnessJob.State.QUEUED
+        )
+        assert_lock_refused_in_progress()
+
+        # Parity job picked up by a worker and running.
+        HostedHarnessJob.no_workspace_objects.filter(id=parity_job_id).update(
+            state=HostedHarnessJob.State.RUNNING, current_attempt_number=1
+        )
+        assert (
+            HostedHarnessJob.no_workspace_objects.get(id=parity_job_id).state
+            == HostedHarnessJob.State.RUNNING
+        )
+        assert_lock_refused_in_progress()
 
 
 # =============================================================================================

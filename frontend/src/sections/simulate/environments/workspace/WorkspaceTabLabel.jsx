@@ -1,16 +1,28 @@
 import PropTypes from "prop-types";
 import { Box, Stack, Typography } from "@mui/material";
 
-// A tab's label: its name, an optional item count, and — when the tab owns a
+// A rail tab's or second-row view's label: its name, an optional item count, and — when the tab owns a
 // blocking setup gap — an amber attention dot. The count is hidden while the
 // builder is streaming (the parent passes a null count), and a zero count never
 // shows a badge.
-export default function WorkspaceTabLabel({ label, count, gaps }) {
+export default function WorkspaceTabLabel({
+  label,
+  count,
+  gaps,
+  small = false,
+}) {
   const hasGaps = gaps && gaps.length > 0;
 
   return (
     <Stack direction="row" alignItems="center" spacing={0.75}>
-      <Typography component="span" sx={{ typography: "s1", color: "inherit" }}>
+      <Typography
+        component="span"
+        sx={{
+          typography: small ? "s3" : "s1",
+          ...(small && { fontWeight: "inherit" }),
+          color: "inherit",
+        }}
+      >
         {label}
       </Typography>
       {count != null && count > 0 && (
@@ -42,6 +54,8 @@ export default function WorkspaceTabLabel({ label, count, gaps }) {
 WorkspaceTabLabel.propTypes = {
   label: PropTypes.string.isRequired,
   count: PropTypes.number,
+  // The smaller type of a group's second row.
+  small: PropTypes.bool,
   gaps: PropTypes.arrayOf(
     PropTypes.shape({ id: PropTypes.string, title: PropTypes.string }),
   ),

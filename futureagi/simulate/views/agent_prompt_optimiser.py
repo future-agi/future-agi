@@ -11,6 +11,7 @@ from rest_framework.viewsets import ModelViewSet
 
 from model_hub.utils.dataset_optimization import calculate_percentage_point_change
 from model_hub.utils.llm_providers import get_provider_logo_url
+from model_hub.utils.not_measured import not_measured_listing
 from model_hub.utils.workspace_scope import (
     request_organization,
     request_workspace_filter,
@@ -575,6 +576,7 @@ class AgentPromptOptimiserRunViewSet(BaseModelViewSetMixin, ModelViewSet):
             eval_configs = {}
             table_data = []
 
+            listed = []
             for item in trial_items:
                 row = {
                     "id": str(item.id),
@@ -591,6 +593,13 @@ class AgentPromptOptimiserRunViewSet(BaseModelViewSetMixin, ModelViewSet):
                         else None
                     )
 
+                listed.append(
+                    {
+                        "id": str(item.id),
+                        "row_id": str(item.call_execution_id),
+                        "metadata": item.metadata,
+                    }
+                )
                 table_data.append(row)
 
             eval_columns = [
@@ -605,6 +614,9 @@ class AgentPromptOptimiserRunViewSet(BaseModelViewSetMixin, ModelViewSet):
                     **header,
                     "table": table_data,
                     "column_config": column_config,
+                    # What was run but not graded: calls with every eval
+                    # refused unsent (not in the table) and refused evals.
+                    "not_measured": not_measured_listing(trial.metadata, listed),
                 }
             )
         except Http404:

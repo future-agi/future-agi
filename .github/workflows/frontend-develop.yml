@@ -8,9 +8,13 @@ on:
       - ".github/workflows/frontend-develop.yml"
   pull_request:
     # Every base branch, so stacked PRs into feature branches get CI too.
-    paths:
-      - "frontend/**"
-      - ".github/workflows/frontend-develop.yml"
+    # No paths filter: Frontend Develop Pass is meant to be a required check,
+    # and a path-filtered workflow never reports it on a PR that does not touch
+    # the frontend, which would leave that PR waiting forever. The changes job
+    # applies the push path list to the PR's own diff instead.
+    # The default activity types plus ready_for_review: a draft's runs skip
+    # the tests and the build, and marking it ready starts the full run.
+    types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
     types: [checks_requested]
   schedule:
@@ -36,61 +40,104 @@ permissions:
 
 concurrency:
   # One active run per pull request: a newer push cancels the older run.
+  # A re-run of a pull request run (attempt 2 or later) gets its own group,
+  # keyed by its run ID, and never cancels: otherwise re-running an older run
+  # would join the pull request's group and cancel the run for the current
+  # head, leaving that head without a passing Frontend Develop Pass. Only one
+  # attempt of a run is active at a time, so a group per run never queues
+  # behind another run, and a newer push does not cancel the re-run either.
   # Independent push, scheduled and manual runs do not cancel one another.
-  # Merge-group runs are grouped by the group head SHA and never cancel one another.
-  group: frontend-develop-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.event.merge_group.head_sha || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Merge-group runs, re-runs included, are grouped by the group head SHA and
+  # never cancel one another.
+  group: frontend-develop-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || github.event.merge_group.head_sha || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}
 
 jobs:
   changes:
     name: Frontend changes
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     outputs:
       frontend: ${{ steps.filter.outputs.frontend }}
     steps:
+      # Only workflow files are checked out, and nothing from the checkout is
+      # executed: the job needs the head commit object to diff against.
       - uses: actions/checkout@v4
-        if: github.event_name == 'merge_group'
+        if: github.event_name == 'merge_group' || github.event_name == 'pull_request'
         with:
-          ref: ${{ github.event.merge_group.head_sha }}
+          ref: ${{ github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
           fetch-depth: 1
           sparse-checkout: .github/workflows
+          persist-credentials: false
       - name: Resolve landed base
         id: landed
-        if: github.event_name == 'merge_group'
+        if: github.event_name == 'merge_group' || github.event_name == 'pull_request'
         uses: actions/github-script@v7
         with:
           retries: 3
           result-encoding: string
           script: |
-            const { head_sha, base_ref } = context.payload.merge_group;
-            const branchPrefix = 'refs/heads/';
-            if (!base_ref?.startsWith(branchPrefix) || base_ref === branchPrefix) {
-              throw new Error(`Invalid merge group target ref: ${base_ref}`);
+            const commitSha = /^[0-9a-f]{40}$/;
+            const { merge_group: group, pull_request: pr } = context.payload;
+            let basehead;
+            if (group) {
+              const { head_sha, base_ref } = group;
+              const branchPrefix = 'refs/heads/';
+              if (!base_ref?.startsWith(branchPrefix) || base_ref === branchPrefix) {
+                throw new Error(`Invalid merge group target ref: ${base_ref}`);
+              }
+              // The preceding queue entry may itself contain unlanded frontend changes.
+              const branch = base_ref.slice(branchPrefix.length);
+              basehead = `${branch}...${head_sha}`;
+            } else if (pr) {
+              const base = pr.base?.sha;
+              const head = pr.head?.sha;
+              if (!commitSha.test(base ?? '') || !commitSha.test(head ?? '')) {
+                throw new Error('Invalid pull request base or head SHA');
+              }
+              // The PR's own changes, as GitHub's path filters saw them: from the
+              // merge base, not the base tip, so frontend work that landed on the
+              // base branch after this PR branched does not count as this PR's.
+              basehead = `${base}...${head}`;
+            } else {
+              throw new Error('Expected a merge_group or pull_request event');
             }
-            // The preceding queue entry may itself contain unlanded frontend changes.
-            const branch = base_ref.slice(branchPrefix.length);
+            // Only merge_base_commit is read. One commit per page keeps the response
+            // small on large PRs such as dev-to-main promotions (as admission.yml does).
             const { data: comparison } = await github.request('GET /repos/{owner}/{repo}/compare/{basehead}', {
-              ...context.repo, basehead: `${branch}...${head_sha}`,
+              ...context.repo, basehead, per_page: 1,
             });
             const landedBase = comparison.merge_base_commit?.sha;
-            if (!landedBase) throw new Error('Cannot resolve landed base for merge group');
+            if (!landedBase) throw new Error('Cannot resolve merge base');
+            if (!commitSha.test(landedBase)) throw new Error(`Invalid merge base: ${landedBase}`);
             // A head already on the target has no diff; do not report a passing path-filter skip.
-            if (landedBase === head_sha) throw new Error('Empty merge group: head already landed on target branch');
+            if (group && landedBase === group.head_sha) throw new Error('Empty merge group: head already landed on target branch');
+            // An empty PR (head already on its base) has nothing to test either, but
+            // the PR still needs a verdict: the filter reports frontend=false for it.
             return landedBase;
       - name: Select frontend checks
         id: filter
         env:
           BASE_SHA: ${{ steps.landed.outputs.result }}
-          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          # Push and PR events already have path filters; schedule and dispatch run unconditionally.
-          if [[ $GITHUB_EVENT_NAME != merge_group ]]; then
-            echo 'frontend=true' >> "$GITHUB_OUTPUT"
-            exit 0
+          # Push events keep their own path filter; schedule and dispatch run unconditionally.
+          case $GITHUB_EVENT_NAME in
+            merge_group|pull_request) ;;
+            *)
+              echo 'frontend=true' >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+          esac
+          [[ $HEAD_SHA =~ ^[0-9a-f]{40}$ && $BASE_SHA =~ ^[0-9a-f]{40}$ ]]
+          if [[ $GITHUB_EVENT_NAME == merge_group ]]; then
+            # The group head is the commit this run tests.
+            [[ $HEAD_SHA == "$GITHUB_SHA" ]]
+          else
+            # GITHUB_SHA is the test merge here; the checkout must be the PR head.
+            [[ $(git rev-parse HEAD) == "$HEAD_SHA" ]]
           fi
-          [[ $HEAD_SHA == "$GITHUB_SHA" && $HEAD_SHA =~ ^[0-9a-f]{40}$ && $BASE_SHA =~ ^[0-9a-f]{40}$ ]]
           git fetch --no-tags --depth=1 --filter=blob:none origin "$BASE_SHA"
           frontend_paths=(
             'frontend/**'
@@ -104,6 +151,71 @@ jobs:
             frontend=true
           fi
           echo "frontend=$frontend" >> "$GITHUB_OUTPUT"
+      # Draft pull requests: quality-and-tests and build-check carry the draft
+      # condition and skip. "Frontend Develop Pass" still runs and fails on
+      # every draft's run, never skipped: its check sits on the head commit,
+      # which another pull request can share. Marking the pull request ready
+      # for review starts a full run, which becomes the newest suite for the
+      # head commit.
+      - name: Draft pull request, heavy suites wait for ready for review
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft
+        run: |
+          echo "::notice title=Draft pull request::Frontend Develop Pass fails and the frontend tests and the build are skipped while this pull request is a draft. Mark it ready for review to start the full run."
+      - name: One latest migration per app
+        # A merge group whose app has two latest migrations cannot merge: the
+        # required Backend and E2E checks say no within minutes. This pipeline
+        # is not a required check on dev today (the note at the top is about
+        # why it has no paths filter), so it went on building and testing for
+        # about 45 minutes per such group (6 Dec 2026), on runners the queue
+        # needed.
+        # A "no" here fails this job, so no frontend job starts and Frontend
+        # Develop Pass fails. The same check as E2E CI's changes job: the
+        # script comes from the landed base and reads the group's migration
+        # files as text out of Git, so nothing of the candidate runs, and a
+        # doubt passes. Merge groups only: a pull request's backend clash is
+        # Backend CI's to report.
+        if: github.event_name == 'merge_group'
+        timeout-minutes: 6
+        env:
+          BASE_SHA: ${{ steps.landed.outputs.result }}
+        run: |
+          set -euo pipefail
+          script=futureagi/.ci/migration_leaves.py
+          if [[ -z $(git ls-tree "$BASE_SHA" -- "$script") ]]; then
+            echo "::notice title=Migration check::The landed base has no migration check; Backend CI decides."
+            exit 0
+          fi
+          # Blobs come on demand from this blobless checkout, about 830 of
+          # them. A failed or slow read leaves nothing to judge, and a doubt
+          # passes: Backend CI's makemigrations conflict check (in the required
+          # Backend Tests Pass) is the authority on a real double leaf. Each
+          # read is stopped after 150 seconds so a slow read cannot hold the
+          # job, and the time the reads took is logged.
+          # git archive leaves out every path marked export-ignore in
+          # .gitattributes, so a migration could hide from the check.
+          # $GIT_DIR/info/attributes outranks every .gitattributes, so this
+          # line makes git archive keep every path (it turns off only export-ignore
+          # and export-subst; eol or filter attributes still apply, and none of
+          # them can leave a file out).
+          attributes=$(git rev-parse --git-path info/attributes)
+          mkdir "$RUNNER_TEMP/candidate"
+          status=0; started=$SECONDS
+          timeout 150 git show "$BASE_SHA:$script" > "$RUNNER_TEMP/migration-leaves.py" &&
+            mkdir -p "${attributes%/*}" && echo '* -export-ignore -export-subst' >> "$attributes" &&
+            timeout 150 git archive HEAD ':(glob)futureagi/**/migrations/*.py' ':(glob)futureagi/**/apps.py' \
+              > "$RUNNER_TEMP/candidate.tar" &&
+            tar -x -C "$RUNNER_TEMP/candidate" -f "$RUNNER_TEMP/candidate.tar" ||
+            status=$?
+          echo "Migration files read in $((SECONDS - started)) s (status $status)."
+          if [[ $status == 124 ]]; then
+            echo "::warning title=Migration check::Reading the migration files out of Git took over 150 seconds and was stopped; Backend CI's migration conflict check (required) decides."
+            exit 0
+          elif [[ $status != 0 ]]; then
+            echo "::warning title=Migration check::Could not read the migration files out of Git; Backend CI decides."
+            exit 0
+          fi
+          cd "$RUNNER_TEMP/candidate"
+          python3 -I "$RUNNER_TEMP/migration-leaves.py" futureagi
 
   # Quality checks and the whole test suite, once. `test:run` is every test:
   # `test:unit` and `test:integration` only filter the same files by test name,
@@ -111,7 +223,7 @@ jobs:
   # coverage job for why the verdict must not come from a coverage run.
   quality-and-tests:
     needs: changes
-    if: needs.changes.outputs.frontend == 'true'
+    if: needs.changes.outputs.frontend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -148,7 +260,49 @@ jobs:
           cache-dependency-path: frontend/yarn.lock
 
       - name: Install dependencies
+        id: install
         run: yarn install --frozen-lockfile
+
+      # A dependency change that leaves yarn.lock out of date with package.json
+      # gets the lockfile regenerated here, with this job's Node and yarn, as a
+      # patch the author applies instead of running yarn locally. Only after a
+      # failed install, and only for same-repository PRs: fork artifacts would
+      # be public and the queue re-tests merged code. The re-lock runs no
+      # package scripts, and the PR checkout is the test merge commit, so the
+      # patch is cut against that commit.
+      - name: Re-lock the frontend dependencies
+        id: relock
+        if: failure() && steps.install.outcome == 'failure' && github.event_name == 'pull_request' && github.workflow == 'Frontend Develop Branch Pipeline' && github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          set -euo pipefail
+          yarn install --non-interactive --ignore-scripts
+          changed=$(git diff --name-only -- yarn.lock)
+          if [ -z "$changed" ]; then
+            echo "::notice::Re-locking left frontend/yarn.lock unchanged, so the install failed for a reason other than a stale lockfile; no patch."
+            exit 0
+          fi
+          git diff --binary -- yarn.lock > "$RUNNER_TEMP/frontend-lock.patch"
+          echo "patch=true" >> "$GITHUB_OUTPUT"
+          echo "File that differs after re-locking:"
+          sed 's/^/  /' <<<"$changed"
+          tee -a "$GITHUB_STEP_SUMMARY" <<'EOF'
+          ### Frontend lockfile patch
+
+          `frontend/yarn.lock` is out of date with `frontend/package.json`. Download the `frontend-lock-patch` artifact and apply it from the repository root:
+
+              git apply frontend-lock.patch
+
+          The patch is cut against this pull request's merge commit. If the base branch has moved, merge it first or use `git apply -3`.
+          EOF
+          echo "::error file=frontend/yarn.lock::frontend/yarn.lock is out of date with frontend/package.json. Apply the frontend-lock-patch artifact with git apply frontend-lock.patch from the repository root."
+      - name: Upload the frontend lockfile patch
+        if: failure() && steps.install.outcome == 'failure' && github.event_name == 'pull_request' && github.workflow == 'Frontend Develop Branch Pipeline' && github.event.pull_request.head.repo.full_name == github.repository && steps.relock.outputs.patch == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: frontend-lock-patch
+          path: ${{ runner.temp }}/frontend-lock.patch
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Design system lint (changed lines)
         if: github.event_name == 'pull_request'
@@ -288,7 +442,7 @@ jobs:
   # Build validation, in parallel with the tests: neither needs the other.
   build-check:
     needs: changes
-    if: needs.changes.outputs.frontend == 'true'
+    if: needs.changes.outputs.frontend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
@@ -558,6 +712,9 @@ jobs:
 
   frontend-develop-pass:
     name: Frontend Develop Pass
+    # Never skipped, a draft's run included: a skipped check counts as
+    # passing for every pull request on this head commit. On a draft the
+    # checks skipped, so the last step fails the gate.
     if: ${{ always() }}
     needs: [changes, quality-and-tests, build-check]
     runs-on: ubuntu-latest
@@ -575,3 +732,8 @@ jobs:
             success:true:success:success|success:false:skipped:skipped) exit 0 ;;
             *) exit 1 ;;
           esac
+      - name: Fail while the pull request is a draft
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.draft }}
+        run: |
+          echo "::error title=Draft pull request::The checks are skipped while this pull request is a draft. Mark it ready for review to run them."
+          exit 1

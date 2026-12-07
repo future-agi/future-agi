@@ -4,6 +4,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // ProviderHealth holds aggregated health data for a single provider.
@@ -178,7 +180,9 @@ func (hm *HealthMonitor) RecordError(providerID string, err error) {
 	now := time.Now()
 	errMsg := ""
 	if err != nil {
-		errMsg = err.Error()
+		// Served on the provider health endpoints: no credential the upstream
+		// quoted back.
+		errMsg = models.RedactSecrets(err.Error())
 	}
 	s.mu.Lock()
 	s.lastError = errMsg

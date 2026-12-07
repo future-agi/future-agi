@@ -73,7 +73,8 @@ export default function SettingsPanel({ env, backed = false, locked = false }) {
   return (
     <Box sx={{ p: 2 }}>
       {!backed ? (
-        <SectionCard title="Settings">
+        // The drawer header already says Settings, so no card title here.
+        <SectionCard>
           <Box sx={{ p: 1.5 }}>
             <Typography sx={{ typography: "s1", color: "text.secondary" }}>
               Settings appear once this environment has been built.

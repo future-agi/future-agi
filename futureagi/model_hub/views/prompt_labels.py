@@ -24,7 +24,12 @@ from model_hub.serializers.prompt_label import PromptLabelSerializer
 from model_hub.serializers.prompt_template import (
     PromptTemplateSerializer,
 )
-from model_hub.services.prompt_label import assign_labels_to_version
+from model_hub.services.prompt_label import (
+    assign_labels_to_version,
+    label_assignments,
+    label_event_actor_kind,
+    record_label_changes,
+)
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.general_methods import GeneralMethods
 
@@ -150,10 +155,14 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         # The template is resolved the way assign-label-by-id resolves it: through the
         # workspace-scoped manager, in the caller's organization. Both paths then accept
         # and refuse the same templates (a same-org template with no workspace is visible
-        # from the default workspace only).
-        template = PromptTemplate.objects.filter(
-            id=version.original_template_id, organization=org, deleted=False
-        ).first()
+        # from the default workspace only). Its row is locked first, as in
+        # assign_labels_to_version, so label changes on one template run one at
+        # a time and each records only its own events.
+        template = (
+            PromptTemplate.objects.select_for_update(of=("self",))
+            .filter(id=version.original_template_id, organization=org, deleted=False)
+            .first()
+        )
         if template is None:
             return self.gm.bad_request(
                 "You don't have permission to modify this template"
@@ -161,9 +170,16 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
         # Direct through-table delete so system labels (workspace=NULL) are not
         # filtered out by the M2M manager
-        version.labels.through.objects.filter(
+        removed, _ = version.labels.through.objects.filter(
             promptversion_id=version.id, promptlabel_id=label.id
         ).delete()
+        if removed:
+            record_label_changes(
+                {(version.id, label.id)},
+                set(),
+                request.user,
+                label_event_actor_kind(request),
+            )
         return self.gm.success_response({"detail": "Label removed successfully"})
 
     @action(detail=False, methods=["post"], url_path="create-system-labels")
@@ -276,8 +292,11 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 "'template_id', 'version' and 'label_id' are required"
             )
 
+        # Lock the template row first, as assign_labels_to_version does, so label
+        # changes on one template run one at a time and the before/after reads
+        # below see only this request's writes.
         template = get_object_or_404(
-            PromptTemplate.objects.filter(
+            PromptTemplate.objects.select_for_update(of=("self",)).filter(
                 id=template_id,
                 organization=getattr(request, "organization", None)
                 or request.user.organization,
@@ -314,6 +333,7 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         ):
             return self.gm.bad_request("You don't have permission to use this label")
 
+        before = label_assignments(template.id, label_ids=[label_obj.id])
         # Remove from other versions under same template (direct through-table delete
         # so system labels with workspace=NULL are not filtered out by the M2M manager)
         other_versions = PromptVersion.objects.filter(
@@ -331,6 +351,10 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             ).delete()
 
         target_version.labels.add(label_obj)
+        after = label_assignments(template.id, label_ids=[label_obj.id])
+        record_label_changes(
+            before, after, request.user, label_event_actor_kind(request)
+        )
 
         return self.gm.success_response(
             {
@@ -464,7 +488,11 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             label_ids = list(set(label_ids))
 
             assign_labels_to_version(
-                template_version_id, label_ids, request.user, request.workspace
+                template_version_id,
+                label_ids,
+                request.user,
+                request.workspace,
+                actor_kind=label_event_actor_kind(request),
             )
 
             return self.gm.success_response("Labels assigned successfully")
