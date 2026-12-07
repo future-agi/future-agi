@@ -1,8 +1,19 @@
 /* eslint-disable react/prop-types */
 import React from "react";
-import { describe, expect, it, vi } from "vitest";
-import { render, screen, userEvent, within } from "src/utils/test-utils";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  render,
+  screen,
+  userEvent,
+  waitFor,
+  within,
+} from "src/utils/test-utils";
 import TestPlayground from "../TestPlayground";
+
+const mocks = vi.hoisted(() => ({
+  setDefault: vi.fn(),
+  notify: vi.fn(),
+}));
 
 // Two saved versions: V2 is the default, V1 is older.
 const versions = [
@@ -15,7 +26,11 @@ vi.mock("src/auth/hooks", () => ({
 }));
 vi.mock("../../hooks/useEvalVersions", () => ({
   useEvalVersions: () => ({ data: { versions } }),
-  useSetDefaultVersion: () => ({ mutateAsync: vi.fn() }),
+  useSetDefaultVersion: () => ({ mutateAsync: mocks.setDefault }),
+}));
+vi.mock("notistack", async (original) => ({
+  ...(await original()),
+  useSnackbar: () => ({ enqueueSnackbar: mocks.notify }),
 }));
 vi.mock("../../hooks/useCompositeEval", () => ({
   useExecuteCompositeEval: () => ({}),
@@ -46,13 +61,28 @@ vi.mock("../SimulationTestMode", async () => ({
   }),
 }));
 
-async function openOlderVersionMenu({ isComposite }) {
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.setDefault.mockResolvedValue({
+    id: "version-1",
+    version_number: 1,
+    is_default: true,
+  });
+});
+
+async function openOlderVersionMenu({
+  isComposite,
+  unsavedChanges = false,
+  onVersionSelect = vi.fn(),
+}) {
   const user = userEvent.setup();
   render(
     <TestPlayground
       templateId="template-1"
       evalType="llm"
       isComposite={isComposite}
+      unsavedChanges={unsavedChanges}
+      onVersionSelect={onVersionSelect}
     />,
   );
   await user.click(screen.getByText("Versions"));
@@ -60,12 +90,12 @@ async function openOlderVersionMenu({ isComposite }) {
   expect(actions).toHaveLength(versions.length);
   // The second row is V1, the older, non-default version.
   await user.click(actions[1]);
-  return screen.getByRole("menu");
+  return { user, menu: screen.getByRole("menu") };
 }
 
 describe("Version menu", () => {
   it("offers Set as Default and Restore Version on a single evaluator's older version", async () => {
-    const menu = await openOlderVersionMenu({ isComposite: false });
+    const { menu } = await openOlderVersionMenu({ isComposite: false });
 
     expect(
       within(menu).getByRole("menuitem", { name: "Set as Default" }),
@@ -75,14 +105,106 @@ describe("Version menu", () => {
     ).toBeInTheDocument();
   });
 
-  it("does not offer Set as Default on a composite's older version, and keeps Restore Version", async () => {
-    const menu = await openOlderVersionMenu({ isComposite: true });
+  it("offers Set as Default and Restore Version on a composite's older version", async () => {
+    const { menu } = await openOlderVersionMenu({ isComposite: true });
 
     expect(
-      within(menu).queryByRole("menuitem", { name: "Set as Default" }),
-    ).not.toBeInTheDocument();
+      within(menu).getByRole("menuitem", { name: "Set as Default" }),
+    ).toBeInTheDocument();
     expect(
       within(menu).getByRole("menuitem", { name: "Restore Version" }),
     ).toBeInTheDocument();
+  });
+
+  it("sets a composite's version as default, then views it", async () => {
+    const onVersionSelect = vi.fn();
+    const { user, menu } = await openOlderVersionMenu({
+      isComposite: true,
+      onVersionSelect,
+    });
+
+    await user.click(
+      within(menu).getByRole("menuitem", { name: "Set as Default" }),
+    );
+
+    await waitFor(() =>
+      expect(onVersionSelect).toHaveBeenCalledWith(versions[1]),
+    );
+    expect(mocks.setDefault).toHaveBeenCalledWith("version-1");
+  });
+
+  it("sets a single evaluator's version as default without changing what the page views", async () => {
+    const onVersionSelect = vi.fn();
+    const { user, menu } = await openOlderVersionMenu({
+      isComposite: false,
+      onVersionSelect,
+    });
+
+    await user.click(
+      within(menu).getByRole("menuitem", { name: "Set as Default" }),
+    );
+
+    await waitFor(() =>
+      expect(mocks.notify).toHaveBeenCalledWith("V1 set as default", {
+        variant: "success",
+      }),
+    );
+    expect(mocks.setDefault).toHaveBeenCalledWith("version-1");
+    expect(onVersionSelect).not.toHaveBeenCalled();
+  });
+
+  it("shows the server's reason when it refuses, and doesn't view the version", async () => {
+    const reason = "V1 can't be the default: its evaluator Tone was deleted.";
+    mocks.setDefault.mockRejectedValue({
+      statusCode: 400,
+      status: false,
+      message: reason,
+      result: reason,
+    });
+    const onVersionSelect = vi.fn();
+    const { user, menu } = await openOlderVersionMenu({
+      isComposite: true,
+      onVersionSelect,
+    });
+
+    await user.click(
+      within(menu).getByRole("menuitem", { name: "Set as Default" }),
+    );
+
+    await waitFor(() =>
+      expect(mocks.notify).toHaveBeenCalledWith(reason, { variant: "error" }),
+    );
+    expect(onVersionSelect).not.toHaveBeenCalled();
+  });
+
+  it("shows the fixed text when the server fails", async () => {
+    mocks.setDefault.mockRejectedValue({
+      statusCode: 500,
+      message: "Internal Server Error",
+    });
+    const { user, menu } = await openOlderVersionMenu({ isComposite: true });
+
+    await user.click(
+      within(menu).getByRole("menuitem", { name: "Set as Default" }),
+    );
+
+    await waitFor(() =>
+      expect(mocks.notify).toHaveBeenCalledWith(
+        "Failed to set default version",
+        { variant: "error" },
+      ),
+    );
+  });
+
+  it("disables Set as Default on a composite while its form has unsaved changes, and says why", async () => {
+    const { menu } = await openOlderVersionMenu({
+      isComposite: true,
+      unsavedChanges: true,
+    });
+
+    const item = within(menu).getByRole("menuitem", { name: /Set as Default/ });
+    expect(item).toHaveAttribute("aria-disabled", "true");
+    expect(item).toHaveTextContent("Save or discard your changes first");
+    expect(mocks.setDefault).not.toHaveBeenCalled();
   });
 });
