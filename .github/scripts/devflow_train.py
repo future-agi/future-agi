@@ -1829,17 +1829,24 @@ class GitHub:
         return runs
 
     def attach_checks(self, data: dict, required: list, cfg: Config):
-        """Read checks for every rollup (always fresh: a red one may be
-        re-run), and for each candidate that every other rule lets ride or
-        go alone."""
+        """Read checks for every rollup out of the queue (always fresh: a red
+        one may be re-run), and for each candidate that every other rule lets
+        ride or go alone. In the queue, neither a rollup's own checks nor its
+        members' decide anything (rollup_action, stale_members): none read."""
         repo = data["repository"]
-        riding = set()
+        riding, queued = set(), set()
         for node in repo["rollups"]["nodes"]:
+            members = {pr for pr, _ in node.get("_chain") or []}
+            if node.get("isInMergeQueue"):
+                queued |= members
+                continue
             node["_check_runs"] = self.check_runs(node["headRefOid"], required)
-            riding |= {pr for pr, _ in node.get("_chain") or []}
+            riding |= members
         heads = set()
         for node in repo["admitted"]["nodes"]:
             heads.add(node["headRefOid"])
+            if node["number"] in queued - riding:
+                continue
             if node["number"] in riding:
                 # Inside a rollup a member's red must drop it now: no cache.
                 node["_check_runs"] = self.check_runs(node["headRefOid"], required)
@@ -2467,7 +2474,8 @@ def approve_rollup(reader: GitHub, approver: GitHub, required: list, cfg: Config
     }
     if not rollup["chain_ok"] or rollup["head_sha"] != rollup["manifest"].get("head_sha"):
         return f"#{number}: its head is not the chain the train built: nothing approved"
-    stale = stale_members(rollup["manifest"], live, cfg)
+    # In the queue its members' checks are not read (attach_checks).
+    stale = stale_members(rollup["manifest"], live, cfg, rollup["in_queue"])
     if stale:
         return f"#{number}: members {stale} no longer qualify: nothing approved"
     if rollup["app_approved"]:
@@ -2764,7 +2772,9 @@ def run_cmd(args: argparse.Namespace) -> int:
             public = {k: v for k, v in result.items() if not k.startswith("_")}
             print(json.dumps(public, indent=2, sort_keys=True), flush=True)
             if os.environ.get("GITHUB_STEP_SUMMARY"):
-                with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+                # The latest tick only: 220 ticks appended pass GitHub's 1 MiB
+                # summary limit. Every tick's JSON stays in the log.
+                with open(os.environ["GITHUB_STEP_SUMMARY"], "w") as out:
                     out.write(summary(result))
             if not keep_looping(time.monotonic(), deadline, args.interval):
                 return 0

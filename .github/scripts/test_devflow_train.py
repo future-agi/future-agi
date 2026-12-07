@@ -435,6 +435,13 @@ class Checks(unittest.TestCase):
         gh.attach_checks(payload, REQUIRED, cfg())
         # A member inside a rollup is read fresh every tick too: no cache.
         self.assertEqual(reads, [sha(70), sha(1), sha(70), sha(1)])
+        # In the queue nothing reads them: the queue's run on the union decides.
+        reads.clear()
+        queued = data([pr_node(1), pr_node(2)], [rollup_node(70, [(1, sha(1))], in_queue=True)])
+        gh.attach_checks(queued, REQUIRED, cfg())
+        self.assertEqual(reads, [sha(2)], "only the candidate outside the rollup")
+        out = train.plan(queued, REQUIRED, cfg())
+        self.assertEqual(out["rollup_actions"][0]["action"], "wait")
 
     def test_backoff_waits_for_the_low_resource_reset(self):
         limits = {
