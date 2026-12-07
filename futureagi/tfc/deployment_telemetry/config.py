@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import functools
+import json
 import os
+import re
 import tempfile
 from pathlib import Path
 
@@ -169,6 +172,48 @@ def is_self_hosted_deployment() -> bool:
 # image as SERVICE_VERSION or GIT_SHA.
 _PLACEHOLDER_VERSIONS = frozenset({"", "unknown", "latest"})
 
+# Installs that run straight from a source checkout (bare metal) set none of
+# the variables above. release-please keeps the repository-root manifest at
+# the last release the checkout contains, so it is the best version source
+# left for them. Only reached when no variable names a real version: images
+# bake SERVICE_VERSION, and they copy only futureagi/, so the file is not
+# there anyway.
+_RELEASE_MANIFEST_NAME = ".release-please-manifest.json"
+_RELEASE_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+_RELEASE_MANIFEST_MAX_BYTES = 4096
+
+
+def _repository_root_manifest() -> Path | None:
+    parents = Path(__file__).resolve().parents
+    # config.py sits at <root>/futureagi/tfc/deployment_telemetry/.
+    if len(parents) <= 3:
+        return None
+    return parents[3] / _RELEASE_MANIFEST_NAME
+
+
+_RELEASE_MANIFEST = _repository_root_manifest()
+
+
+@functools.lru_cache(maxsize=4)
+def _manifest_release_version(path: Path | None) -> str | None:
+    if path is None:
+        return None
+    try:
+        with path.open("rb") as handle:
+            raw = handle.read(_RELEASE_MANIFEST_MAX_BYTES + 1)
+    except OSError:
+        return None
+    if len(raw) > _RELEASE_MANIFEST_MAX_BYTES:
+        return None
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return None
+    value = data.get(".") if isinstance(data, dict) else None
+    if not isinstance(value, str) or not _RELEASE_VERSION.fullmatch(value):
+        return None
+    return f"v{value}"
+
 
 def get_version() -> str:
     candidates = [
@@ -178,6 +223,9 @@ def get_version() -> str:
     for value in candidates:
         if value.lower() not in _PLACEHOLDER_VERSIONS:
             return value
+    manifest_version = _manifest_release_version(_RELEASE_MANIFEST)
+    if manifest_version:
+        return manifest_version
     return next((value for value in candidates if value), "unknown")
 
 

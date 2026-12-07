@@ -1,7 +1,10 @@
+import json
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
+from tfc.deployment_telemetry import config as config_module
 from tfc.deployment_telemetry.config import (
     detect_deployment_type,
     get_telemetry_interval_hours,
@@ -120,7 +123,12 @@ def test_version_placeholders_do_not_hide_a_baked_version(monkeypatch, placehold
     assert get_version() == "1.8.0"
 
 
-def test_version_keeps_a_placeholder_when_nothing_better_exists(monkeypatch):
+def test_version_keeps_a_placeholder_when_nothing_better_exists(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setattr(
+        config_module, "_RELEASE_MANIFEST", tmp_path / "missing-manifest.json"
+    )
     monkeypatch.setenv("FUTURE_AGI_VERSION", "latest")
     monkeypatch.delenv("SERVICE_VERSION", raising=False)
     monkeypatch.delenv("GIT_SHA", raising=False)
@@ -128,6 +136,128 @@ def test_version_keeps_a_placeholder_when_nothing_better_exists(monkeypatch):
 
     monkeypatch.delenv("FUTURE_AGI_VERSION")
     assert get_version() == "unknown"
+
+
+def _clear_version_env(monkeypatch):
+    for name in ("FUTURE_AGI_VERSION", "SERVICE_VERSION", "GIT_SHA"):
+        monkeypatch.delenv(name, raising=False)
+
+
+def _use_manifest(monkeypatch, tmp_path, content):
+    manifest = tmp_path / ".release-please-manifest.json"
+    if isinstance(content, bytes):
+        manifest.write_bytes(content)
+    else:
+        manifest.write_text(content, encoding="utf-8")
+    monkeypatch.setattr(config_module, "_RELEASE_MANIFEST", manifest)
+    return manifest
+
+
+def test_source_install_reports_the_release_manifest_version(
+    monkeypatch, tmp_path
+):
+    """A source or bare-metal install sets no version variable; the
+    checkout's release manifest names the release it contains."""
+    _clear_version_env(monkeypatch)
+    _use_manifest(monkeypatch, tmp_path, '{\n  ".": "1.63.0"\n}\n')
+    assert get_version() == "v1.63.0"
+
+
+@pytest.mark.parametrize("placeholder", ["unknown", "latest", "", "  "])
+def test_release_manifest_beats_a_placeholder(monkeypatch, tmp_path, placeholder):
+    _clear_version_env(monkeypatch)
+    monkeypatch.setenv("FUTURE_AGI_VERSION", placeholder)
+    _use_manifest(monkeypatch, tmp_path, '{".": "1.63.0"}')
+    assert get_version() == "v1.63.0"
+
+
+@pytest.mark.parametrize(
+    "name", ["FUTURE_AGI_VERSION", "SERVICE_VERSION", "GIT_SHA"]
+)
+def test_a_real_version_variable_beats_the_release_manifest(
+    monkeypatch, tmp_path, name
+):
+    _clear_version_env(monkeypatch)
+    monkeypatch.setenv(name, "v1.59.1")
+    _use_manifest(monkeypatch, tmp_path, '{".": "1.63.0"}')
+    assert get_version() == "v1.59.1"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "",
+        "not json",
+        "[]",
+        '"1.63.0"',
+        "{}",
+        '{".": 163}',
+        '{".": null}',
+        '{".": "v1.63.0"}',
+        '{".": "1.63"}',
+        '{".": "1.63.0-rc.1"}',
+        '{".": " 1.63.0"}',
+        '{".": "1.63.0\\n"}',
+        '{".": "1.63.0; echo"}',
+        '{".": "١.63.0"}',
+        '{"futureagi": "1.63.0"}',
+        b"\xff\xfe\x00",
+    ],
+)
+def test_an_unusable_release_manifest_is_ignored(monkeypatch, tmp_path, content):
+    _clear_version_env(monkeypatch)
+    _use_manifest(monkeypatch, tmp_path, content)
+    assert get_version() == "unknown"
+
+
+def test_an_oversized_release_manifest_is_ignored(monkeypatch, tmp_path):
+    _clear_version_env(monkeypatch)
+    padding = " " * config_module._RELEASE_MANIFEST_MAX_BYTES
+    _use_manifest(monkeypatch, tmp_path, '{".": "1.63.0"}' + padding)
+    assert get_version() == "unknown"
+
+
+def test_a_directory_in_place_of_the_manifest_is_ignored(monkeypatch, tmp_path):
+    _clear_version_env(monkeypatch)
+    manifest = tmp_path / ".release-please-manifest.json"
+    manifest.mkdir()
+    monkeypatch.setattr(config_module, "_RELEASE_MANIFEST", manifest)
+    assert get_version() == "unknown"
+
+
+def test_no_manifest_location_reports_unknown(monkeypatch):
+    _clear_version_env(monkeypatch)
+    monkeypatch.setattr(config_module, "_RELEASE_MANIFEST", None)
+    assert get_version() == "unknown"
+
+
+def test_release_manifest_path_is_the_repository_root():
+    """config.py sits at <root>/futureagi/tfc/deployment_telemetry/; the
+    manifest lookup must point at <root>, not at the futureagi/ directory
+    an image copies to its working directory."""
+    here = Path(config_module.__file__).resolve()
+    if here.parents[2].name != "futureagi":
+        pytest.skip("not running from a repository checkout")
+    manifest = config_module._RELEASE_MANIFEST
+    assert manifest is not None
+    assert manifest.name == ".release-please-manifest.json"
+    assert here.relative_to(manifest.parent).parts == (
+        "futureagi",
+        "tfc",
+        "deployment_telemetry",
+        "config.py",
+    )
+
+
+def test_checkout_manifest_matches_the_reported_version(monkeypatch):
+    """Running from a repository checkout, the shipped lookup reads the
+    real root manifest."""
+    manifest = config_module._RELEASE_MANIFEST
+    if manifest is None or not manifest.is_file():
+        pytest.skip("not running from a repository checkout")
+    _clear_version_env(monkeypatch)
+    expected = json.loads(manifest.read_text(encoding="utf-8"))["."]
+    assert get_version() == f"v{expected}"
 
 
 def test_deployment_detection(monkeypatch):
