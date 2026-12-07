@@ -1487,6 +1487,7 @@ export const endpoints = {
     insightsRunAsk: (runId) =>
       apiPath("/tracer/insights/runs/{run_id}/ask/", { run_id: runId }),
     instantEvalRuns: () => apiPath("/tracer/instant-eval/runs/"),
+    instantEvalRecent: () => apiPath("/tracer/instant-eval/recent/"),
     instantEvalEstimate: () => apiPath("/tracer/instant-eval/estimate/"),
     instantEvalStart: () => apiPath("/tracer/instant-eval/start/"),
     instantEvalSummary: () => apiPath("/tracer/instant-eval/summary/"),

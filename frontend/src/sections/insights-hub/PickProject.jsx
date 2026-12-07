@@ -19,10 +19,12 @@ import VolumeBarChart from "src/sections/project/VolumeBarChart";
 import HubFrame from "./HubFrame";
 import { rememberProject } from "./hubContext";
 import { HUB_TABS, hubPath, hubTabsFor } from "./insightsHubLinks";
+import RecentQuestions from "./RecentQuestions.jsx";
 import { useTopicsTabEnabled } from "./topicsTabFlag";
 
 // /dashboard/insights/{topics,ask,reports}: a tab with no project yet. Each
 // project is a card that opens this tab for it; the header's picker does too.
+// Ask also lists the latest questions asked across the projects.
 //
 // ?state=loading|error|empty previews those states.
 const PREVIEW_STATES = ["loading", "error", "empty"];
@@ -173,6 +175,7 @@ function ProjectCards({ projects, tab }) {
           </Box>
         ))}
       </Box>
+      {tab === HUB_TABS.ASK && <RecentQuestions />}
     </Box>
   );
 }

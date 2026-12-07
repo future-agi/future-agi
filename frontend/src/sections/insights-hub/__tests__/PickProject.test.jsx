@@ -15,6 +15,7 @@ import { palette } from "src/theme/palette";
 const state = vi.hoisted(() => ({
   projects: { data: [], isLoading: false, isError: false },
   workspace: { currentWorkspaceId: "ws-1", isReady: true },
+  recent: { runs: [], isLoading: false, isError: false, hidden: false },
 }));
 
 // One fixture of catalog rows for both hooks, as they share one query.
@@ -32,6 +33,17 @@ vi.mock("notistack", async (importOriginal) => ({
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
   useFeatureDenied: () => false,
+  useFeatureAllowed: () => ({
+    allowed: true,
+    reasonCode: null,
+    isLoading: false,
+    isError: false,
+  }),
+}));
+// The card's own read and states are in RecentQuestions.test.jsx.
+vi.mock("../recentQuestions.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useRecentQuestions: () => state.recent,
 }));
 vi.mock("src/utils/Mixpanel", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -48,6 +60,7 @@ import { enqueueSnackbar } from "notistack";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import PickProject from "../PickProject";
 import InsightsHubLanding from "../InsightsHubLanding";
+import { recentRun } from "../recentQuestions.js";
 import { setTopicsTabOverride } from "../topicsTabFlag";
 
 const theme = createTheme({ palette: palette("light") });
@@ -124,6 +137,7 @@ beforeEach(() => {
     refetch,
   };
   state.workspace = { currentWorkspaceId: "ws-1", isReady: true };
+  state.recent = { runs: [], isLoading: false, isError: false, hidden: false };
   refetch.mockClear();
   vi.mocked(trackEvent).mockClear();
   vi.mocked(enqueueSnackbar).mockClear();
@@ -264,6 +278,67 @@ describe("PickProject", () => {
     expect(screen.getByText(text)).toBeInTheDocument();
     expect(screen.queryByText("Pick a project")).toBeNull();
   });
+});
+
+describe("Recent questions on the pick pages", () => {
+  beforeEach(() => {
+    state.recent = {
+      ...state.recent,
+      runs: [
+        recentRun({
+          task_id: "t1",
+          project_id: "p2",
+          project_name: "Beta",
+          name: "Instant eval · Was the issue resolved?",
+          created_at: "2026-12-07T09:00:00Z",
+          status: "completed",
+          run_type: "historical",
+          unit: "sessions",
+          config_ids: ["c1"],
+          questions: ["Was the issue resolved?"],
+          counts: { c1: { Yes: 3, No: 1 } },
+          answered: 4,
+          pending: 0,
+          answer_type: "yes_no",
+          labels: ["Yes", "No"],
+        }),
+      ],
+    };
+  });
+
+  afterEach(() => {
+    // Unmount first, so no mounted flag listener updates state outside act().
+    cleanup();
+    setTopicsTabOverride(null);
+  });
+
+  it("lists them under the project cards on the Ask pick page", () => {
+    renderAt("/dashboard/insights/ask");
+    expect(screen.getByRole("list", { name: "Projects" })).toBeInTheDocument();
+    const list = screen.getByRole("list", { name: "Recent questions" });
+    const [row] = within(list).getAllByRole("link");
+    expect(row).toHaveAttribute(
+      "href",
+      "/dashboard/insights/p2/ask?run=t1&unit=sessions",
+    );
+    fireEvent.click(row);
+    expect(location()).toBe("/dashboard/insights/p2/ask");
+    expect(screen.getByText("project hub")).toBeInTheDocument();
+  });
+
+  it.each(["reports", "topics"])(
+    "does not list them on the %s pick page",
+    (tab) => {
+      setTopicsTabOverride(true);
+      renderAt(`/dashboard/insights/${tab}`);
+      expect(location()).toBe(`/dashboard/insights/${tab}`);
+      expect(
+        screen.getByRole("list", { name: "Projects" }),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("Recent questions")).toBeNull();
+      expect(screen.queryByText("Was the issue resolved?")).toBeNull();
+    },
+  );
 });
 
 describe("InsightsHubLanding", () => {
