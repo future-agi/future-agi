@@ -1577,3 +1577,15 @@ def test_unlock_of_an_unknown_locked_version_is_not_found(user, workspace, stora
 
     assert refused.value.code == "locked_version_not_found"
     assert refused.value.message == "This lock doesn't exist."
+
+
+def test_a_blocked_non_latin_key_excludes_only_its_own_member():
+    from simulate.selectors.environment_documents import registration_key
+    from simulate.services.harness_versioning.locked_versions import _blocked_members
+
+    refund, cancel, order = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    members = [(refund, "退款", None), (cancel, "取消", None), (order, "Order", None)]
+
+    assert _blocked_members(members, {registration_key("退款")}) == {refund}
+    # The empty key blocks nothing.
+    assert _blocked_members([*members, (order, "", None)], {""}) == set()

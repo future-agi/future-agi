@@ -198,8 +198,9 @@ def _blocked_members(
     keys = {registration_key(key) for _, key, _ in members}
     excluded: set[UUID] = set()
     for scenario_id, key, name in members:
+        by_key = registration_key(key)
         by_name = registration_key(name)
-        if registration_key(key) in blocked or (
+        if (by_key and by_key in blocked) or (
             by_name and by_name in blocked and by_name not in keys
         ):
             excluded.add(scenario_id)
