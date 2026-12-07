@@ -175,6 +175,7 @@ def rollup_node(
     reason="failed_checks",
     checks=None,
     held=None,
+    retried_at=None,
 ):
     manifest = {
         "schema": train.SCHEMA,
@@ -197,6 +198,8 @@ def rollup_node(
     }
     if held is not None:
         manifest["held"] = held
+    if retried_at is not None:
+        manifest["retried_at"] = retried_at
     node = pr_node(
         number,
         author=author,
@@ -1839,15 +1842,57 @@ class Plan(unittest.TestCase):
             first["rollup_actions"][0],
             {"action": "retry", "failure": "red", "signal": "checks", "rollup": 70},
         )
-        node = rollup_node(70, self.MEMBERS, checks=red, retries=1)
+        # Only a red that finished after the re-run splits.
+        retried = "2026-11-26T10:00:00Z"
+        rerun_red = red[:2] + [
+            dict(red[2], completedAt="2026-11-26T09:58:00Z"),
+            dict(run("Python Lint Pass", "FAILURE", started="2026-11-26T10:20:00Z"),
+                 completedAt="2026-11-26T10:31:00Z"),
+        ]
+        node = rollup_node(70, self.MEMBERS, checks=rerun_red, retries=1, retried_at=retried)
         out = train.plan(
-            data([pr_node(1), pr_node(2)], [node]), REQUIRED, cfg(), {70: "red"}
+            data([pr_node(1), pr_node(2)], [node], now=train.iso_seconds("2026-11-26T10:32:00Z")),
+            REQUIRED, cfg(), {70: "red"},
         )
         self.assertEqual(
             out["rollup_actions"][0],
             {"action": "split", "halves": [[1], [2]], "signal": "checks", "rollup": 70},
         )
         self.assertEqual(out["train_slots"], 2, "two halves take two of the four slots")
+
+    def test_a_rerun_in_progress_waits_for_its_own_result(self):
+        # 90 s after the re-run, GitHub has not created the required
+        # aggregate check again: its newest run is still the old failure.
+        retried = "2026-11-26T10:00:00Z"
+        old_red = green()[:2] + [dict(run("Python Lint Pass", "FAILURE"), completedAt="2026-11-26T09:58:00Z")]
+        prs = [pr_node(1), pr_node(2)]
+
+        def act(checks, at, **over):
+            node = rollup_node(70, self.MEMBERS, checks=checks, retries=1, retried_at=retried, **over)
+            result = train.plan(data(prs, [node], now=train.iso_seconds(at)), REQUIRED, cfg(), {70: "red"})
+            return result["rollup_actions"][0]
+
+        waiting = act(old_red, "2026-11-26T10:01:30Z")
+        self.assertEqual(waiting["action"], "wait")
+        self.assertEqual(waiting["why"], "the rollup's required checks are running")
+        # The re-run's aggregate exists and runs.
+        running = old_red + [run("Python Lint Pass", status="IN_PROGRESS", started="2026-11-26T10:29:00Z")]
+        self.assertEqual(act(running, "2026-11-26T10:29:30Z")["action"], "wait")
+        # It passes: the rollup goes on, recorded as a pass on retry.
+        passed = old_red + [dict(run("Python Lint Pass", started="2026-11-26T10:29:00Z"),
+                                 completedAt="2026-11-26T10:31:00Z")]
+        self.assertEqual(act(passed, "2026-11-26T10:32:00Z")["action"], "enqueue")
+        # The re-run never reported (nothing re-ran): the old red counts.
+        late = act(old_red, "2026-11-26T13:00:01Z")
+        self.assertEqual((late["action"], late["signal"]), ("split", "checks"))
+        # Before any re-run, a red waits while another required check runs,
+        # so one re-run covers every failed job.
+        partial = [run("Backend Tests Pass", status="IN_PROGRESS")] + old_red[1:]
+        first = train.plan(data(prs, [rollup_node(70, self.MEMBERS, checks=partial)]), REQUIRED, cfg(), {70: "red"})
+        self.assertEqual(first["rollup_actions"][0]["action"], "wait")
+        missing = old_red[1:]
+        first = train.plan(data(prs, [rollup_node(70, self.MEMBERS, checks=missing)]), REQUIRED, cfg(), {70: "red"})
+        self.assertEqual(first["rollup_actions"][0]["action"], "wait")
 
     def test_queue_removal_retries_once_and_is_seen_once(self):
         prs = [pr_node(1), pr_node(2)]
@@ -2307,6 +2352,7 @@ class LiveWrites(unittest.TestCase):
             next(c[2]["body"] for c in app.calls if c[0] == "PATCH")
         )
         self.assertEqual((patched["retries"], patched["retried"]), (1, "flake"))
+        self.assertIsNotNone(train.iso_seconds(patched["retried_at"]), "red_signal reads it")
 
     def test_execute_split_opens_halves_then_closes(self):
         node = rollup_node(

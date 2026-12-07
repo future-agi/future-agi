@@ -227,6 +227,10 @@ RATE_FLOOR = 200
 CONFIG_SECONDS = 600
 # Consecutive failed ticks before a live loop stops with the error.
 MAX_FAILED_TICKS = 3
+# How long a re-run red rollup waits for its required checks to report again
+# before the old failure counts (red_signal). Well above the slowest
+# required workflow's run (50 to 80 min for a full suite).
+RETRY_WAIT_SECONDS = 3 * 3600
 
 
 def env_int(name: str, default: int) -> int:
@@ -532,6 +536,19 @@ def checks_done_at(contexts: list, required: list) -> str:
     """When the last required check on the head finished, "" if unknown."""
     runs = [newest_run(contexts, req) for req in required]
     return max((r.get("completedAt") or "" for r in runs if r), default="")
+
+
+def failed_at(contexts: list, required: list) -> str:
+    """When the last failed required check on the head finished, "" if none."""
+    runs = [newest_run(contexts, req) for req in required]
+    return max(
+        (
+            r.get("completedAt") or ""
+            for r in runs
+            if r and r.get("status") == "COMPLETED" and r.get("conclusion") != "SUCCESS"
+        ),
+        default="",
+    )
 
 
 def by_train(comment: dict, train_login: str | None) -> bool:
@@ -1003,19 +1020,35 @@ def on_red(manifest: dict, failure: str, signal: str = "checks") -> dict:
     }
 
 
-def red_signal(rollup: dict) -> str | None:
+def red_signal(rollup: dict, now: float | None = None) -> str | None:
     """Where a rollup went red: 'queue' (removed), 'checks' (a required check
     of its own PR run) or None. A red check that is not required blames no
-    member: the rollup waits (rollup_action)."""
+    member: the rollup waits (rollup_action).
+
+    A required red counts once every required check has finished, so one
+    re-run covers every failed job. After the re-run it counts only if it
+    finished after `retried_at`: a required check is an aggregate job that
+    GitHub creates again only when the re-run jobs it needs finish (about
+    30 min), and until then its newest run is the old failure. Past
+    RETRY_WAIT_SECONDS the old failure counts: the re-run never came."""
     if rollup["in_queue"]:
         return None
-    if rollup["removals"] > rollup["manifest"].get("removals_seen", 0):
+    manifest = rollup["manifest"]
+    if rollup["removals"] > manifest.get("removals_seen", 0):
         if removal_kind(rollup["last_removal_reason"]) == "red":
             return "queue"
         return None
-    if "failure" in rollup["checks"].values():
-        return "checks"
-    return None
+    states = set(rollup["checks"].values())
+    if "failure" not in states or states & {"pending", "missing"}:
+        return None
+    retried = iso_seconds(manifest.get("retried_at"))
+    if (
+        retried is not None
+        and rollup["failed_at"] <= manifest["retried_at"]
+        and (now or time.time()) - retried < RETRY_WAIT_SECONDS
+    ):
+        return None
+    return "checks"
 
 
 def stale_members(manifest: dict, live: dict, cfg: Config, in_queue: bool = False) -> list:
@@ -1062,6 +1095,7 @@ def rollup_action(
     paused: bool = False,
     dev_red: list | None = None,
     no_queue: bool = False,
+    now: float | None = None,
 ) -> dict:
     """What one tick does with one open rollup pull request.
 
@@ -1069,7 +1103,9 @@ def rollup_action(
     not evicted: its red says nothing about its members, which re-batch
     once dev is fixed. `dev_red` is the rollup's failed (or held) jobs that
     dev's newest finished push run also fails: a red single member is held,
-    not evicted, until dev passes them, and then its rollup is rebuilt."""
+    not evicted, until dev passes them, and then its rollup is rebuilt.
+    `now` is the tick's time in epoch seconds (default: now)."""
+    now = now or time.time()
     manifest = rollup["manifest"]
     if not rollup["chain_ok"] or rollup["head_sha"] != manifest.get("head_sha"):
         # A commit that is not a signed member merge: someone pushed to it.
@@ -1089,7 +1125,7 @@ def rollup_action(
             return {"action": "rebuild", "drop": []}
         if kind == "manual":
             return {"action": "release"}
-    signal = red_signal(rollup)
+    signal = red_signal(rollup, now)
     held = manifest.get("held")
     if paused and (signal or held):
         return {"action": "close-red", "signal": signal or "held"}
@@ -1175,6 +1211,7 @@ def rollup_view(node: dict, cfg: Config, required: list) -> dict | None:
         },
         "app_approved": bool(cfg.approver) and "bot:" + cfg.approver in approvals,
         "checks": check_states(head_contexts(node), required),
+        "failed_at": failed_at(head_contexts(node), required),
         "rollup_state": rollup_state(node),
         "removals": len(removals),
         "last_removal_reason": removals[-1].get("reason") if removals else None,
@@ -1264,7 +1301,7 @@ def plan(
         number = rollup["number"]
         act = rollup_action(
             rollup, live, failures.get(number), cfg, bool(paused), dev_red.get(number),
-            no_queue,
+            no_queue, now,
         )
         act["rollup"] = number
         actions.append(act)
@@ -2055,11 +2092,13 @@ class Live:
         )
 
     def retry(self, rollup: dict, runs: list, failure: str):
-        """Re-run the failed jobs of the rollup's own red head, once."""
+        """Re-run the failed jobs of the rollup's own red head, once.
+        `retried_at` keeps the old failure from counting (red_signal)."""
         self.write_manifest(
             rollup,
             retries=rollup["manifest"].get("retries", 0) + 1,
             retried="infra" if failure == "infra" else "flake",
+            retried_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             removals_seen=rollup["removals"],
         )
         for run in runs:
