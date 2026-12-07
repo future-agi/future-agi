@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
 import axios, { endpoints } from "src/utils/axios";
 import { askLink, readHandoff } from "src/sections/projects/observeHandoff";
+import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import { EXAMPLES } from "../askExamples";
 
 const fakes = vi.hoisted(() => ({
@@ -258,13 +259,23 @@ const where = () => {
   return { path: url.pathname, params: Object.fromEntries(url.searchParams) };
 };
 
-function renderAt(path) {
+// `hub`: mounted as the Insights hub mounts it.
+function renderAt(path, { hub = false } = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+  const hubContext = {
+    inHub: hub,
+    projectId: hub ? PROJECT : null,
+    setProject: () => {},
+  };
   const Shell = ({ children }) => (
     <QueryClientProvider client={client}>
-      <ThemeProvider theme={theme}>{children}</ThemeProvider>
+      <ThemeProvider theme={theme}>
+        <InsightsHubContext.Provider value={hubContext}>
+          {children}
+        </InsightsHubContext.Provider>
+      </ThemeProvider>
     </QueryClientProvider>
   );
   Shell.propTypes = { children: PropTypes.node };
@@ -3511,6 +3522,47 @@ describe("Keep answering", () => {
     );
     renderAt(OPEN);
     expect(fakes.keep.at(-1).billed).toBe(false);
+  });
+
+  describe("for a sessions run", () => {
+    const OPEN_SESSIONS = `/dashboard/observe/${PROJECT}/ask?run=task-sessions&unit=sessions&tab=sessions`;
+    const sessionRun = (state = {}) => {
+      const run = runOf(state);
+      return {
+        ...run,
+        knownUnit: "sessions",
+        creditsUsed: 0.18,
+        summary: {
+          ...run.summary,
+          scope: { ...run.summary.scope, filters: [STATUS] },
+        },
+      };
+    };
+
+    it("is offered in the Insights hub once the run is done", () => {
+      fakes.askRuns["task-sessions"] = sessionRun();
+      renderAt(OPEN_SESSIONS, { hub: true });
+      expect(fakes.keep.at(-1)).toMatchObject({
+        unit: "sessions",
+        billed: true,
+        run: { items: QUESTIONS, scopeFilters: [STATUS] },
+      });
+    });
+
+    it("isn't offered on the Observe Ask page", () => {
+      fakes.askRuns["task-sessions"] = sessionRun();
+      renderAt(OPEN_SESSIONS);
+      expect(fakes.keep).toEqual([]);
+    });
+
+    it("isn't offered in the hub before the run is done", () => {
+      fakes.askRuns["task-sessions"] = sessionRun({
+        status: "running",
+        answered: 1,
+      });
+      renderAt(OPEN_SESSIONS, { hub: true });
+      expect(fakes.keep).toEqual([]);
+    });
   });
 });
 

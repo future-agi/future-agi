@@ -1,0 +1,223 @@
+import { request } from '@playwright/test';
+import { test, expect } from '../../lib/licensed-customer';
+import type { TestActor } from '../../lib/provisioning';
+import { sendTrace } from '../../lib/otlp';
+import { E2E } from '../../lib/env';
+import { POLL } from '../../lib/state-probe';
+import { flowAnnotation } from '../../lib/flow-meta';
+
+// The E2E frontend is built with VITE_INSIGHTS_HUB=on (e2e-ci.yml, docker-bake.hcl),
+// and the licensed customer's org may use Instant eval, so the hub's Ask tab mounts
+// the Ask page itself. A session question keeps answering only there.
+
+// README's browser first-paint ceiling, not the default 10-second expect budget.
+const UI_READY = 60_000;
+const ui = expect.configure({ timeout: UI_READY });
+
+// useInstantEval.js startAskRun and page/useAskRun.js (tracer/views/instant_eval_scale.py).
+const START = '/tracer/instant-eval/start/';
+const SUMMARY = '/tracer/instant-eval/summary/';
+// src/utils/axios.js endpoints.project.createEvalTask / getEvalTaskList.
+const CREATE_TASK = '/tracer/eval-task/';
+const LIST_TASKS = '/tracer/eval-task/list_eval_tasks/';
+// useInstantEval.js LIVE_TASK_PREFIX: every live task Keep answering saves is named so.
+const LIVE_TASK_PREFIX = 'Instant eval (live)';
+// src/utils/axios.js endpoints.develop.apiKey.status / .create.
+const PROVIDER_STATUS = '/model-hub/develops/provider-status/';
+const API_KEYS = '/model-hub/api-keys/';
+// The body AI Providers posts for a first TypeSafe key, as OBS-E2E-065 sends it;
+// e2e/stack/mock-llm/server.mjs accepts this TypeSafe key only.
+const TYPESAFE_KEY_BODY = { provider: 'typesafe', key: 'e2e-decision-typesafe-key', has_key: false };
+// InstantEval/EvaluateMenu.jsx action title.
+const ASK_A_QUESTION = /Ask a question/;
+// results/KeepAnswering.jsx: the button, its confirm and its outcomes.
+const KEEP_ANSWERING = 'Keep answering new sessions';
+const ANSWERED_ONCE = /Each session is answered once, soon after it starts\./;
+const SAVED = 'Task saved. Check its status on the task page.';
+const ALREADY_SAVED = 'A matching task is already saved. Check its status on the task page.';
+// page/AskRunView.jsx: sits in the same action row as Keep answering once a run is done.
+const RUN_AGAIN = 'Run again';
+
+// Two sessions: one of two traces, one of a single trace.
+const SEED = [
+  { key: 'a1', session: 'a' },
+  { key: 'a2', session: 'a' },
+  { key: 'b1', session: 'b' },
+] as const;
+const SESSIONS = new Set(SEED.map(({ session }) => session)).size;
+const DONE_LINE = new RegExp(`^${SESSIONS} sessions answered( in .+)?$`);
+
+interface ProviderStatus { result: { providers: { provider: string; has_key: boolean }[] } }
+interface Summary { result: { status: string; total: number; answered: number; failed: number } }
+interface LiveTask { id: string; name: string; status: string; run_type: string; row_type: string;
+  evals_applied: string[]; filters_applied: { filters?: unknown[] } | null }
+interface TaskList { result: { table: LiveTask[] } }
+
+/** Saves the org's TypeSafe key the way AI Providers does, unless a flow
+ * earlier in this worker already saved it (the licensed actor is shared). */
+async function ensureTypesafeKey(actor: TestActor): Promise<void> {
+  const typesafe = async () => (await actor.api.get<ProviderStatus>(PROVIDER_STATUS))
+    .result.providers.filter(p => p.provider === TYPESAFE_KEY_BODY.provider);
+  if (!(await typesafe())[0]?.has_key) await actor.api.post(API_KEYS, TYPESAFE_KEY_BODY);
+  expect(await typesafe()).toEqual([expect.objectContaining({ has_key: true })]);
+}
+
+test('INSIGHTSHUB-E2E-011: keep answering a session question in the Insights hub, once', {
+  tag: ['@flow'],
+  annotation: flowAnnotation({
+    id: 'INSIGHTSHUB-E2E-011', area: 'insights-hub',
+    userGoal: 'Ask Jev a question about my sessions, then from the Insights hub keep answering it for every new session, without saving the same live task twice',
+    steps: [
+      'send 3 traces in 2 sessions to a new Observe project',
+      'save the org TypeSafe key through the endpoint AI Providers uses',
+      'open the project\'s Sessions view, its Evaluate menu, and choose Ask a question',
+      'type a question and click Ask Jev about 2 sessions',
+      'watch the run finish on the Observe Ask page',
+      'open the same run in the Insights hub\'s Ask tab',
+      'click Keep answering new sessions, read the confirm, and click Start',
+      'reload the run, click Keep answering new sessions and Start again',
+    ],
+    backendChecks: [
+      'CH trace_sessions holds exactly the 2 seeded sessions for the project',
+      'POST /tracer/instant-eval/start/ is sent with unit sessions and reaches status completed with every session answered',
+      'POST /tracer/eval-task/ is sent once, with run_type continuous, row_type sessions and the run\'s evaluator, and answers 200',
+      'GET /tracer/eval-task/list_eval_tasks/ lists exactly one live sessions task for the project, before and after the second click',
+    ],
+    browserChecks: [
+      'the Observe Ask page shows the run done, with Run again and no Keep answering button',
+      'the hub shows Keep answering new sessions beside Run again, and its confirm says each session is answered once',
+      'the first Start says the task is saved; the second says a matching task is already saved and posts nothing',
+    ],
+  }),
+}, async ({ page, actor, probe }, testInfo) => {
+  // 2 SPAN_VISIBLE 30 + EVAL_RESULT 90 + eight UI_READY browser waits 480 + headroom 30.
+  test.setTimeout(630_000);
+  page.setDefaultTimeout(UI_READY);
+  const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
+  const projectName = `e2e-hub11-${suffix}`;
+  const question = `Did the user get help in e2e-hub11-${suffix}?`;
+  const sessionOf = (session: string) => `e2e-hub11-${suffix}-session-${session}`;
+  const creates: string[] = [];
+  page.on('request', req => {
+    if (new URL(req.url()).pathname === CREATE_TASK && req.method() === 'POST') creates.push(req.url());
+  });
+  // Keep answering's confirm, so its Start is never another Start on the page.
+  const confirm = () => page.getByRole('alert').filter({ hasText: /Jev will answer/ });
+  const liveSessionTasks = async (projectId: string) => (await actor.api.get<TaskList>(LIST_TASKS,
+    { project_id: projectId, name: LIVE_TASK_PREFIX, page_number: 0, page_size: 50 }))
+    .result.table.filter(task => task.run_type === 'continuous' && task.row_type === 'sessions');
+
+  const { projectId } = await test.step('seed: 3 traces in 2 sessions', async () => {
+    const req = await request.newContext();
+    const traceIds: string[] = [];
+    try {
+      for (const { key, session } of SEED) {
+        const attrs = { 'session.id': sessionOf(session) };
+        const seeded = await sendTrace(req, { collectorUrl: E2E.collectorUrl, apiKey: actor.apiKey,
+          secretKey: actor.secretKey, projectName, resourceAttributes: { project_type: 'observe' },
+          rootAttributes: { ...attrs, 'input.value': `e2e-hub11-${suffix}-${key}`,
+            'output.value': `plain reply ${suffix}` },
+          childAttributes: attrs });
+        traceIds.push(seeded.traceId);
+      }
+    } finally {
+      await req.dispose();
+    }
+    let rows: { project_id: string; traces: string }[] = [];
+    await expect.poll(async () => {
+      rows = await probe.ch<{ project_id: string; traces: string }>(
+        `SELECT toString(project_id) AS project_id, toString(uniqExact(trace_id)) AS traces FROM spans FINAL
+          WHERE trace_id IN (SELECT arrayJoin(JSONExtract({ids:String}, 'Array(String)'))) GROUP BY project_id`,
+        { ids: JSON.stringify(traceIds) });
+      return rows.map(row => Number(row.traces));
+    }, POLL.SPAN_VISIBLE).toEqual([SEED.length]);
+    const projectId = rows[0].project_id;
+    await expect.poll(async () => (await probe.ch<{ external_session_id: string }>(
+      `SELECT external_session_id FROM trace_sessions FINAL
+        WHERE project_id = {p:UUID} AND is_deleted = 0 ORDER BY external_session_id`,
+      { p: projectId })).map(row => row.external_session_id), POLL.SPAN_VISIBLE)
+      .toEqual([...new Set(SEED.map(({ session }) => sessionOf(session)))].sort());
+    await testInfo.attach('seeded', { contentType: 'application/json',
+      body: JSON.stringify({ projectId, projectName, traceIds, organizationId: actor.organizationId }) });
+    return { projectId };
+  });
+
+  await test.step('seed: the org TypeSafe key', () => ensureTypesafeKey(actor));
+
+  const { taskId, configId } = await test.step('UI: ask the question about the 2 sessions', async () => {
+    await page.goto(`/dashboard/observe/${projectId}/sessions?tab=sessions`, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: 'Evaluate', exact: true }).click();
+    await page.getByRole('menu').getByRole('menuitem').filter({ hasText: ASK_A_QUESTION }).click();
+    await page.getByRole('textbox', { name: 'Question 1' }).fill(question);
+    const started = page.waitForResponse(r => new URL(r.url()).pathname === START
+      && r.request().method() === 'POST', { timeout: UI_READY });
+    await page.getByTestId('ask-actions')
+      .getByRole('button', { name: `Ask Jev about ${SESSIONS} sessions`, exact: true }).click();
+    const response = await started;
+    const sent = response.request().postDataJSON() as { config_ids: string[] };
+    const body = await response.json() as { result: { task_id: string } };
+    await testInfo.attach('start', { contentType: 'application/json',
+      body: JSON.stringify({ request: sent, status: response.status(), body }) });
+    expect(response.status()).toBe(200);
+    expect(sent).toMatchObject({ project_id: projectId, unit: 'sessions' });
+    expect(sent.config_ids).toHaveLength(1);
+    return { taskId: body.result.task_id, configId: sent.config_ids[0] };
+  });
+
+  await test.step('API: the run completes with every session answered', async () => {
+    let summary: Summary['result'] | undefined;
+    await expect.poll(async () => {
+      summary = (await actor.api.get<Summary>(SUMMARY,
+        { project_id: projectId, eval_task_id: taskId, tz: 'UTC' })).result;
+      return summary.status;
+    }, POLL.EVAL_RESULT).toBe('completed');
+    await testInfo.attach('summary', { contentType: 'application/json',
+      body: JSON.stringify({ ...summary, timeline: undefined }) });
+    expect(summary).toMatchObject({ total: SESSIONS, answered: SESSIONS, failed: 0 });
+  });
+
+  await test.step('UI: the Observe Ask page offers no Keep answering for sessions', async () => {
+    await ui(page).toHaveURL(new RegExp(`/dashboard/observe/${projectId}/ask\\?(.*&)?run=${taskId}(&|$)`));
+    await ui(page.getByText(DONE_LINE)).toBeVisible();
+    await ui(page.getByRole('button', { name: RUN_AGAIN, exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: KEEP_ANSWERING })).toHaveCount(0);
+  });
+
+  await test.step('UI + API: in the hub, Keep answering saves one live sessions task', async () => {
+    await page.goto(`/dashboard/insights/${projectId}/ask?run=${taskId}`, { waitUntil: 'domcontentloaded' });
+    await ui(page.getByText(DONE_LINE)).toBeVisible();
+    await ui(page).toHaveURL(new RegExp(`/dashboard/insights/${projectId}/ask\\?(.*&)?run=${taskId}(&|$)`));
+    await ui(page.getByRole('button', { name: RUN_AGAIN, exact: true })).toBeVisible();
+    await page.getByRole('button', { name: KEEP_ANSWERING, exact: true }).click();
+    await ui(confirm().getByText(ANSWERED_ONCE)).toBeVisible();
+    const created = page.waitForResponse(r => new URL(r.url()).pathname === CREATE_TASK
+      && r.request().method() === 'POST', { timeout: UI_READY });
+    await confirm().getByRole('button', { name: 'Start', exact: true }).click();
+    const response = await created;
+    const sent = response.request().postDataJSON() as Record<string, unknown>;
+    await testInfo.attach('create', { contentType: 'application/json',
+      body: JSON.stringify({ request: sent, status: response.status() }) });
+    expect(response.status()).toBe(200);
+    expect(sent).toMatchObject({ project: projectId, evals: [configId],
+      run_type: 'continuous', row_type: 'sessions' });
+    await ui(page.getByText(SAVED, { exact: true })).toBeVisible();
+    const tasks = await liveSessionTasks(projectId);
+    await testInfo.attach('live-tasks', { contentType: 'application/json', body: JSON.stringify(tasks) });
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0]).toMatchObject({ run_type: 'continuous', row_type: 'sessions' });
+    expect(tasks[0].evals_applied).toHaveLength(1);
+  });
+
+  await test.step('UI + API: asking again finds the saved task and saves none', async () => {
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await ui(page.getByRole('button', { name: RUN_AGAIN, exact: true })).toBeVisible();
+    await ui(page).toHaveURL(new RegExp(`/dashboard/insights/${projectId}/ask\\?`));
+    await page.getByRole('button', { name: KEEP_ANSWERING, exact: true }).click();
+    await confirm().getByRole('button', { name: 'Start', exact: true }).click();
+    await ui(page.getByText(ALREADY_SAVED, { exact: true })).toBeVisible();
+    expect(creates).toHaveLength(1);
+    const tasks = await liveSessionTasks(projectId);
+    expect(tasks).toHaveLength(1);
+    await testInfo.attach('hub', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
+  });
+});

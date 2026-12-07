@@ -421,8 +421,13 @@ const LIVE_TASK_PREFIX = "Instant eval (live)";
 const LIVE_TASK_PAGE_SIZE = 50;
 const LIVE_TASK_MAX_PAGES = 20;
 
+// The eval task row type that answers a view's new rows: spans and sessions
+// keep their own; anything else is answered per trace.
+const liveRowType = (unit) =>
+  unit === "spans" || unit === "sessions" ? unit : "traces";
+
 // Same evaluators, same view filters, no date window: answers every new trace
-// (or span) that matches this view as it arrives.
+// (or span, or session) that matches this view as it arrives.
 export async function createContinuousTask({
   projectId,
   items,
@@ -436,7 +441,7 @@ export async function createContinuousTask({
     evals: items.map((item) => item.configId),
     filters: filters.length ? { filters } : {},
     run_type: "continuous",
-    row_type: unit === "spans" ? "spans" : "traces",
+    row_type: liveRowType(unit),
     sampling_rate: 100,
   });
   // A task id is an acknowledgement of saving, not of workflow startup.
@@ -562,7 +567,7 @@ export async function findContinuousTask({
   )
     throw new LiveTaskUnchecked();
   const view = filtersKey(filters, userId ?? null);
-  const rowType = unit === "spans" ? "spans" : "traces";
+  const rowType = liveRowType(unit);
   const matches = (task) =>
     task.run_type === "continuous" &&
     task.row_type === rowType &&

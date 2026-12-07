@@ -27,6 +27,7 @@ import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import { insightsReportLink } from "src/sections/projects/observeHandoff";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import {
   VIEWER_CANT_RUN,
   useCanStartRuns,
@@ -721,6 +722,7 @@ export default function AskRunView({
 }) {
   const navigate = useNavigate();
   const canRun = useCanStartRuns();
+  const { inHub } = useInsightsHub();
   const meta = unitMeta(unit);
   // What a run reads: a user question reads its users' sessions.
   const rowNoun = unit === "users" ? "sessions" : meta.plural;
@@ -1057,6 +1059,10 @@ export default function AskRunView({
   const liveFilters = summary?.scope?.ids?.length
     ? null
     : scope?.filters ?? summary?.scope?.filters ?? null;
+  // Traces and spans keep answering everywhere; sessions only in the
+  // Insights hub.
+  const keepsAnswering =
+    unit === "traces" || unit === "spans" || (unit === "sessions" && inHub);
 
   // Charts: the server's counts always; every row as well when there are
   // few enough to draw one square each.
@@ -1195,18 +1201,16 @@ export default function AskRunView({
                         : "Run again"}
                 </Button>
               )}
-              {(unit === "traces" || unit === "spans") &&
-                liveFilters &&
-                run.status === "done" && (
-                  <KeepAnswering
-                    projectId={projectId}
-                    run={{ items: questions, scopeFilters: liveFilters }}
-                    navigate={navigate}
-                    unit={unit}
-                    billed={run.creditsUsed != null}
-                    disabled={!canRun}
-                  />
-                )}
+              {keepsAnswering && liveFilters && run.status === "done" && (
+                <KeepAnswering
+                  projectId={projectId}
+                  run={{ items: questions, scopeFilters: liveFilters }}
+                  navigate={navigate}
+                  unit={unit}
+                  billed={run.creditsUsed != null}
+                  disabled={!canRun}
+                />
+              )}
               <MoreMenu questions={questions} onCopyLink={copyLink} />
             </Stack>
           </Stack>
