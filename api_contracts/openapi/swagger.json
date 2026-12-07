@@ -226440,6 +226440,7 @@
                 "passed",
                 "failed",
                 "ungraded",
+                "waiting",
                 "ungraded_by",
                 "pass_rate",
                 "pass_rate_wilson_95",
@@ -226515,6 +226516,10 @@
                 },
                 "ungraded": {
                     "title": "Ungraded",
+                    "type": "integer"
+                },
+                "waiting": {
+                    "title": "Waiting",
                     "type": "integer"
                 },
                 "ungraded_by": {

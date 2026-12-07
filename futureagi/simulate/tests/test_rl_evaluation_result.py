@@ -115,8 +115,10 @@ def test_a_platform_only_failure_gives_its_cap_place_back(
 
     from simulate.services.rl_evaluations import _counted, exposures_of
 
+    # hosted_agent: no trial rows, so only the codes decide.
     evaluation = _evaluation(
         workspace,
+        mode="hosted_agent",
         state="failed",
         graded=graded,
         passed=graded,
@@ -128,4 +130,33 @@ def test_a_platform_only_failure_gives_its_cap_place_back(
 
     assert places == (1 if counted else 0)
     # The test split was still put in front of the checkpoint.
+    assert exposures_of(evaluation) == 1
+
+
+@pytest.mark.parametrize("started", [False, True])
+def test_a_timeout_before_any_trial_started_gives_its_place_back(workspace, started):
+    from django.utils import timezone
+
+    from simulate.models import RlEvaluationTrial
+    from simulate.services.rl_evaluations import _counted, exposures_of
+
+    evaluation = _evaluation(
+        workspace,
+        state="failed",
+        stop_reason="evaluation_timeout",
+        ungraded_by={"evaluation_timeout": 30},
+        started_at=timezone.now(),
+    )
+    RlEvaluationTrial.no_workspace_objects.create(
+        evaluation=evaluation,
+        task="t1",
+        trial_index=0,
+        state="ungraded",
+        ungraded_code="evaluation_timeout",
+        claimed_at=timezone.now() if started else None,
+    )
+
+    places = _counted(RlEvaluation.no_workspace_objects.all()).count()
+
+    assert places == (1 if started else 0)
     assert exposures_of(evaluation) == 1

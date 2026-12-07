@@ -28,7 +28,7 @@ from typing import Any
 import structlog
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from simulate.models import HostedHarnessJob, HostedHarnessSecret, RlEvaluation
@@ -192,7 +192,17 @@ def _counted(queryset):
         & ~Q(ungraded_by__has_any_keys=_TRAINER_SIDE_CODES)
         & ~Q(stop_reason__in=["out_of_credits", "evaluation_timeout"])
     )
-    return _exposed(queryset).exclude(platform_failed)
+    # A policy_only evaluation that timed out before any trial started (the org's test places were
+    # full, or admissions were closed): its checkpoint saw nothing, so the place comes back.
+    from simulate.models import RlEvaluationTrial
+
+    started_trial = RlEvaluationTrial.no_workspace_objects.filter(
+        evaluation_id=OuterRef("pk")
+    ).filter(Q(claimed_at__isnull=False) | Q(attempts__gt=0) | Q(session__isnull=False))
+    never_played = Q(
+        state=RlEvaluation.State.FAILED, mode=RlEvaluation.Mode.POLICY_ONLY
+    ) & ~Exists(started_trial)
+    return _exposed(queryset).exclude(platform_failed).exclude(never_played)
 
 
 def _require_caps(organization, target_key: str) -> None:
@@ -637,6 +647,15 @@ def exposures_of(evaluation: RlEvaluation) -> int:
     ).count()
 
 
+def _waiting_of(evaluation: RlEvaluation) -> int:
+    if (
+        evaluation.mode != RlEvaluation.Mode.POLICY_ONLY
+        or evaluation.state != RlEvaluation.State.RUNNING
+    ):
+        return 0
+    return evaluation.trial_rows.filter(state="pending").count()
+
+
 def evaluation_view(evaluation: RlEvaluation) -> dict[str, Any]:
     """What a trainer reads: counts, a rate and a range. Never a task, transcript, judge reason
     or per-task outcome."""
@@ -673,6 +692,9 @@ def evaluation_view(evaluation: RlEvaluation) -> dict[str, Any]:
         "passed": counts.passed,
         "failed": counts.failed,
         "ungraded": max(0, total - counts.graded),
+        # Trials not started yet: waiting for a test place in the org, for admissions, or for
+        # this evaluation's parallelism. Always 0 for hosted_agent.
+        "waiting": _waiting_of(evaluation),
         "ungraded_by": dict(sorted(counts.ungraded_by.items())),
         "pass_rate": pass_rate,
         "pass_rate_wilson_95": interval,

@@ -56,6 +56,7 @@ class RlEvaluationSerializer(serializers.Serializer):
     passed = serializers.IntegerField()
     failed = serializers.IntegerField()
     ungraded = serializers.IntegerField()
+    waiting = serializers.IntegerField()
     ungraded_by = serializers.DictField(child=serializers.IntegerField())
     pass_rate = serializers.FloatField(allow_null=True)
     pass_rate_wilson_95 = serializers.ListField(
