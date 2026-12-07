@@ -1835,6 +1835,45 @@ jobs:
           [ -s /tmp/e2e-pull.status ] || { echo "::error::The vendor image prefetch did not finish."; exit 1; }
           exit "$(cat /tmp/e2e-pull.status)"
 
+      # The saved database (futureagi/.ci/e2e_db.py), as on the ordinary legs:
+      # restored here before the boot when this run restores the stack. The
+      # run's e2e shard 2 still boots from zero and its shard 3 still checks
+      # the dump, so every cohort here restores. Not the native cohort, whose
+      # driver boots its own stack, nor the JavaScript executor's leg.
+      - name: Download the saved database dump
+        if: ${{ matrix.cohort != 'campaign-executor' && matrix.cohort != 'native' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true }}
+        # A missing copy makes the restore fall back; it never fails the leg.
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.changes.outputs.db_artifact }}
+          path: ${{ runner.temp }}/e2e-db-record
+      - name: Restore the saved database dump
+        id: db-restore
+        # Only Postgres is up: the stack's own database gets the saved dump,
+        # and the boot's migrate below has nothing to apply. On any failure,
+        # or after ten minutes, the stack is taken down with its volumes and
+        # the boot migrates from zero. The leg fails here only when a volume
+        # is left after that (exit 5): its boot would run on the database
+        # that was refused. The e2e job's count of each leg's result reads
+        # the ordinary legs alone, so no result is uploaded from here.
+        if: ${{ matrix.cohort != 'campaign-executor' && matrix.cohort != 'native' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].restore == true }}
+        env:
+          KEY: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].key }}
+          STACK: ${{ matrix.stack }}
+          RESTORE: "true"
+          ROLE: restore
+          RECORD: ${{ runner.temp }}/e2e-db-record/${{ matrix.stack }}
+          RESULT: ${{ runner.temp }}/e2e-db-result
+        run: |
+          status=0
+          timeout 600 bash futureagi/.ci/e2e-db-restore.sh || status=$?
+          if [[ $status != 0 && $status != 5 ]]; then
+            status=0
+            bash futureagi/.ci/e2e-db-restore.sh undo "the restore step stopped" || status=$?
+          fi
+          exit "$status"
+
       - name: Boot the e2e stack
         if: matrix.cohort != 'native' # the serial native driver builds its guest before boot
         id: boot
@@ -1868,6 +1907,65 @@ jobs:
           overwrite: true
           retention-days: 7
           if-no-files-found: error
+      - name: Check Temporal's eval-task search attributes
+        # As on the ordinary legs: in a run where Distributed restores, each
+        # cohort that booted lists them after its suite and fails if one the
+        # product defines is missing: without them every eval-task workflow
+        # hangs. A cohort that restored gets them from the bridge in
+        # e2e-db-restore.sh; one that fell back, from migration tracer 0093.
+        # Not the JavaScript executor's leg, which restores nothing.
+        if: ${{ !cancelled() && steps.boot.outcome == 'success' && matrix.cohort != 'campaign-executor' && matrix.stack == 'distributed' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].restore == true }}
+        timeout-minutes: 3
+        env:
+          RESULT: ${{ runner.temp }}/e2e-db-result
+        run: |
+          if ! names=$(python3 -I futureagi/.ci/e2e_db.py search-attributes futureagi/tfc/temporal/eval_tasks/search_attributes.py); then
+            # A leg whose restore read the same file fell back for it and
+            # registered nothing; only a leg that restored cannot be trusted.
+            reason=${names#*::error title=E2E database dump::}
+            if [[ $(head -n 1 "$RESULT" 2> /dev/null) == restored ]]; then
+              echo "::error title=E2E database reuse::Cannot check Temporal's eval-task search attributes on a leg that restored: ${reason//$'\n'/ }"
+              exit 1
+            fi
+            echo "::warning title=E2E database reuse::Temporal's eval-task search attributes were not checked on this leg: ${reason//$'\n'/ }"
+            exit 0
+          fi
+          errors=$(mktemp)
+          for try in 1 2 3; do
+            if listed=$(bin/e2e compose exec -T temporal temporal operator search-attribute list --address temporal:7233 --namespace default 2> "$errors"); then
+              break
+            fi
+            if [[ $try == 3 ]]; then
+              echo "::error title=E2E database reuse::Could not list Temporal's search attributes in 3 tries. The last one printed:"
+              tail -n 20 "$errors"
+              exit 1
+            fi
+            sleep 5
+          done
+          missing=()
+          for name in $names; do
+            line=$(grep -w -- "$name" <<< "$listed" || true)
+            if grep -qw Keyword <<< "$line"; then
+              echo "Temporal search attribute on this leg: $(tr -s ' \t|' ' ' <<< "$line" | sed 's/^ //; s/ $//')"
+            else
+              missing+=("$name")
+            fi
+          done
+          if ((${#missing[@]})); then
+            echo "::error title=E2E database reuse::Temporal on this leg lacks the eval-task search attributes ${missing[*]} (as Keyword). Every eval-task workflow would hang."
+            exit 1
+          fi
+      - name: Fail a dev push whose leg could not restore the saved dump
+        # After the suite and the uploads: the leg's tests ran on a database
+        # migrated from zero. A pull request or queue entry is never failed
+        # for this; a dev push shows it.
+        if: ${{ always() && steps.db-restore.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
+        run: |
+          result=$(head -n 1 "$RUNNER_TEMP/e2e-db-result")
+          if [[ $result == "fell back:"* ]]; then
+            echo "::error title=E2E database reuse::This leg could not restore the saved dump ($result). Its suite ran on a database migrated from zero."
+            exit 1
+          fi
 
   # The JavaScript executor needs no package pin, so it does not wait for the pair.
   campaign-executor:
@@ -2129,6 +2227,45 @@ jobs:
           [ -s /tmp/e2e-pull.status ] || { echo "::error::The vendor image prefetch did not finish."; exit 1; }
           exit "$(cat /tmp/e2e-pull.status)"
 
+      # The saved database (futureagi/.ci/e2e_db.py), as on the ordinary legs:
+      # restored here before the boot when this run restores the stack. The
+      # run's e2e shard 2 still boots from zero and its shard 3 still checks
+      # the dump, so every cohort here restores. Not the native cohort, whose
+      # driver boots its own stack, nor the JavaScript executor's leg.
+      - name: Download the saved database dump
+        if: ${{ matrix.cohort != 'campaign-executor' && matrix.cohort != 'native' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true }}
+        # A missing copy makes the restore fall back; it never fails the leg.
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.changes.outputs.db_artifact }}
+          path: ${{ runner.temp }}/e2e-db-record
+      - name: Restore the saved database dump
+        id: db-restore
+        # Only Postgres is up: the stack's own database gets the saved dump,
+        # and the boot's migrate below has nothing to apply. On any failure,
+        # or after ten minutes, the stack is taken down with its volumes and
+        # the boot migrates from zero. The leg fails here only when a volume
+        # is left after that (exit 5): its boot would run on the database
+        # that was refused. The e2e job's count of each leg's result reads
+        # the ordinary legs alone, so no result is uploaded from here.
+        if: ${{ matrix.cohort != 'campaign-executor' && matrix.cohort != 'native' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].restore == true }}
+        env:
+          KEY: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].key }}
+          STACK: ${{ matrix.stack }}
+          RESTORE: "true"
+          ROLE: restore
+          RECORD: ${{ runner.temp }}/e2e-db-record/${{ matrix.stack }}
+          RESULT: ${{ runner.temp }}/e2e-db-result
+        run: |
+          status=0
+          timeout 600 bash futureagi/.ci/e2e-db-restore.sh || status=$?
+          if [[ $status != 0 && $status != 5 ]]; then
+            status=0
+            bash futureagi/.ci/e2e-db-restore.sh undo "the restore step stopped" || status=$?
+          fi
+          exit "$status"
+
       - name: Boot the e2e stack
         if: matrix.cohort != 'native' # the serial native driver builds its guest before boot
         id: boot
@@ -2162,6 +2299,65 @@ jobs:
           overwrite: true
           retention-days: 7
           if-no-files-found: error
+      - name: Check Temporal's eval-task search attributes
+        # As on the ordinary legs: in a run where Distributed restores, each
+        # cohort that booted lists them after its suite and fails if one the
+        # product defines is missing: without them every eval-task workflow
+        # hangs. A cohort that restored gets them from the bridge in
+        # e2e-db-restore.sh; one that fell back, from migration tracer 0093.
+        # Not the JavaScript executor's leg, which restores nothing.
+        if: ${{ !cancelled() && steps.boot.outcome == 'success' && matrix.cohort != 'campaign-executor' && matrix.stack == 'distributed' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].restore == true }}
+        timeout-minutes: 3
+        env:
+          RESULT: ${{ runner.temp }}/e2e-db-result
+        run: |
+          if ! names=$(python3 -I futureagi/.ci/e2e_db.py search-attributes futureagi/tfc/temporal/eval_tasks/search_attributes.py); then
+            # A leg whose restore read the same file fell back for it and
+            # registered nothing; only a leg that restored cannot be trusted.
+            reason=${names#*::error title=E2E database dump::}
+            if [[ $(head -n 1 "$RESULT" 2> /dev/null) == restored ]]; then
+              echo "::error title=E2E database reuse::Cannot check Temporal's eval-task search attributes on a leg that restored: ${reason//$'\n'/ }"
+              exit 1
+            fi
+            echo "::warning title=E2E database reuse::Temporal's eval-task search attributes were not checked on this leg: ${reason//$'\n'/ }"
+            exit 0
+          fi
+          errors=$(mktemp)
+          for try in 1 2 3; do
+            if listed=$(bin/e2e compose exec -T temporal temporal operator search-attribute list --address temporal:7233 --namespace default 2> "$errors"); then
+              break
+            fi
+            if [[ $try == 3 ]]; then
+              echo "::error title=E2E database reuse::Could not list Temporal's search attributes in 3 tries. The last one printed:"
+              tail -n 20 "$errors"
+              exit 1
+            fi
+            sleep 5
+          done
+          missing=()
+          for name in $names; do
+            line=$(grep -w -- "$name" <<< "$listed" || true)
+            if grep -qw Keyword <<< "$line"; then
+              echo "Temporal search attribute on this leg: $(tr -s ' \t|' ' ' <<< "$line" | sed 's/^ //; s/ $//')"
+            else
+              missing+=("$name")
+            fi
+          done
+          if ((${#missing[@]})); then
+            echo "::error title=E2E database reuse::Temporal on this leg lacks the eval-task search attributes ${missing[*]} (as Keyword). Every eval-task workflow would hang."
+            exit 1
+          fi
+      - name: Fail a dev push whose leg could not restore the saved dump
+        # After the suite and the uploads: the leg's tests ran on a database
+        # migrated from zero. A pull request or queue entry is never failed
+        # for this; a dev push shows it.
+        if: ${{ always() && steps.db-restore.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
+        run: |
+          result=$(head -n 1 "$RUNNER_TEMP/e2e-db-result")
+          if [[ $result == "fell back:"* ]]; then
+            echo "::error title=E2E database reuse::This leg could not restore the saved dump ($result). Its suite ran on a database migrated from zero."
+            exit 1
+          fi
 
   skills-journeys:
     needs: [changes, skill-packages, application-wheels]
