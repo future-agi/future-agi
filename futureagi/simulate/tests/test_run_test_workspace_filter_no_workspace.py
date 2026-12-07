@@ -5,6 +5,7 @@ the organization-wide filter. A request with a workspace, or with no
 organization, keeps its existing filter.
 """
 
+from dataclasses import dataclass
 from types import SimpleNamespace
 
 from django.db.models import Q
@@ -14,6 +15,14 @@ from tfc.constants.levels import Level
 
 ORGANIZATION = SimpleNamespace(id="org-1")
 NO_ROWS = Q(pk__in=[])
+
+
+@dataclass(frozen=True)
+class _Workspace:
+    """A hashable workspace stand-in: Q equality hashes its values."""
+
+    is_default: bool
+    organization_id: str
 
 
 def _request(workspace=None, organization=ORGANIZATION, **extra):
@@ -46,7 +55,7 @@ def test_no_organization_is_unchanged():
 
 
 def test_workspace_request_is_unchanged():
-    workspace = SimpleNamespace(is_default=False, organization_id="org-1")
+    workspace = _Workspace(is_default=False, organization_id="org-1")
     request = _request(workspace=workspace, organization_level=Level.MEMBER)
     assert run_test_workspace_filter(request) == Q(workspace=workspace)
     assert run_test_workspace_filter(request, "run_test") == Q(
