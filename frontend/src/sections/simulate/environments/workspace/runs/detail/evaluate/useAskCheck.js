@@ -131,7 +131,7 @@ export default function useAskCheck({
       if (mayHaveStarted(failed)) {
         // The key is kept, so sending it again returns the ask if it started.
         setNotice(MAY_HAVE_STARTED);
-        markUnanswered(executionId);
+        markUnanswered(executionId, bodyKey);
         onMaybeLaunched?.();
       } else {
         setNotice(failureTextOf(failed, launchFailed));
