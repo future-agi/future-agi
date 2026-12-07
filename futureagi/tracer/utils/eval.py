@@ -2914,7 +2914,8 @@ def _find_anchor_span(trace: Trace):
     from django.db.models import Case, IntegerField, When
 
     return (
-        trace.observation_spans.annotate(
+        trace.observation_spans.filter(project_id=trace.project_id)
+        .annotate(
             _root_rank=Case(
                 When(parent_span_id__isnull=True, then=0),
                 default=1,
@@ -3274,7 +3275,13 @@ def _ordered_trace_spans(trace: Trace) -> list:
             key=lambda s: (s.start_time is None, s.start_time, str(s.id)),
         )
     else:
-        spans = list(trace.observation_spans.order_by("start_time", "id"))
+        # Pinned to the trace's project: spans of another project can name the
+        # same trace id.
+        spans = list(
+            trace.observation_spans.filter(project_id=trace.project_id).order_by(
+                "start_time", "id"
+            )
+        )
     if memo is not None:
         memo[memo_key] = spans
     return spans
@@ -3553,10 +3560,18 @@ def _resolve_session_path(trace_session: TraceSession, path: str):
                 .order_by("start_time")
                 .values("start_time")[:1]
             )
-            traces = list(
-                Trace.objects.filter(id__in=_trace_ids, deleted=False)
-                .annotate(_root_start=Coalesce(Subquery(root_start), "created_at"))
-                .order_by("_root_start", "id")
+            # Pinned to the session's project: a trace id is chosen by the
+            # client and can belong to another project's trace row.
+            traces = (
+                list(
+                    Trace.objects.filter(
+                        project_id=_project_id, id__in=_trace_ids, deleted=False
+                    )
+                    .annotate(_root_start=Coalesce(Subquery(root_start), "created_at"))
+                    .order_by("_root_start", "id")
+                )
+                if _project_id is not None
+                else []
             )
         if transcript_requested:
             return _render_session(transcript_requested, traces)

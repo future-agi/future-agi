@@ -21,7 +21,7 @@ from enum import Enum
 from typing import TYPE_CHECKING, Any, Literal
 
 from django.db import IntegrityError, transaction
-from django.db.models import JSONField, Max, Q
+from django.db.models import Exists, JSONField, Max, OuterRef, Q
 from django.db.models.expressions import RawSQL
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -48,7 +48,7 @@ from simulate.services.harness_credentials import (  # noqa: F401 - re-exported
     is_names_only_ref,
 )
 from simulate.services.harness_versioning import diffs, hashing
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import HostedHarnessError, current_agent_versions
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import (
     MARKER,
@@ -136,6 +136,7 @@ _TRIGGER_LABELS = {
     Trigger.BACKFILL: "Backfilled",
     Trigger.CONNECT: "Connected",
     Trigger.SYNC: "Synced",
+    Trigger.SKILLS: "Skills changed",
 }
 
 
@@ -558,16 +559,31 @@ def apply_agent_version(
     """
     stored = runtime.agent_payload or {}
     agent = dict(payload.get("agent") or {})
+    from simulate.services.harness_releases import COMPOSABLE
+
     requested_connector = agent.get("connector")
+    connector = _normalized_runtime_connector(
+        runtime,
+        stored.get("connector"),
+        requested_connector=requested_connector,
+    )
+    metadata = payload.get("metadata") or {}
+    # A ready-world binding imports a provider copy so its tools reach the world.
+    # Keep that execution mode while taking the connected version's own settings.
+    keep_provider_import = (
+        bool(metadata.get("adaptation") or metadata.get("release_composition"))
+        and agent.get("mode") == "provider_import"
+        and stored.get("mode") == "connect_only"
+        and connector == requested_connector
+        and (connector, "provider_import") in COMPOSABLE
+    )
     own_config = agent.get("config") or {}
     for name in _RUN_AGENT_FIELDS:
         if name in stored or name in agent:
             agent[name] = copy.deepcopy(stored.get(name))
-    agent["connector"] = _normalized_runtime_connector(
-        runtime,
-        agent.get("connector"),
-        requested_connector=requested_connector,
-    )
+    agent["connector"] = connector
+    if keep_provider_import:
+        agent["mode"] = "provider_import"
     agent["config"] = copy.deepcopy(stored.get("config") or {})
     _restore_redacted(agent["config"], own_config, runtime, environment_id)
     agent["secret_refs"] = {
@@ -1240,17 +1256,23 @@ def _runtime_hash(runtime: HarnessAgentVersionRuntime, *, after: Any = None) -> 
     from simulate.services.canonical_json import canonical_digest
     from simulate.services.harness_versioning.assembly import runtime_identity
 
+    skills_digest = (runtime.agent_payload or {}).get("library_skills_digest")
     return canonical_digest(
         {
             "agent": hashing.agent_hash(runtime_identity(runtime)),
             "source_access": (runtime.agent_payload or {}).get("source_access"),
+            **({"library_skills_digest": skills_digest} if skills_digest else {}),
             **({"after": str(after)} if after else {}),
         }
     )
 
 
 def _match(
-    runtime: HarnessAgentVersionRuntime, parent: AgentVersion | None, *, values: bool
+    runtime: HarnessAgentVersionRuntime,
+    parent: AgentVersion | None,
+    *,
+    values: bool,
+    force_new: bool = False,
 ) -> HarnessAgentVersionRuntime | None:
     """The live version that stands for ``runtime``'s content: production where it has
     it, else the newest one. A ``values`` change takes only what an earlier click made:
@@ -1269,7 +1291,7 @@ def _match(
     production = production_of(runtime.agent_definition_id)
     own = live.exclude(preflight_status=Status.LEGACY)
     today = own.filter(agent_version=production or parent).first()
-    if today is not None and _runtime_hash(today) == runtime.hash:
+    if not force_new and today is not None and _runtime_hash(today) == runtime.hash:
         return today
     every = (
         HarnessAgentVersionRuntime.no_workspace_objects.filter(
@@ -1292,11 +1314,14 @@ def _match(
             # Set aside: never taken, and it does not hide a newer one.
             continue
         stored = match.agent_payload or {}
-        if not values or (
-            match.parent_id == getattr(today, "id", None)
-            and match.agent_version.status == AgentVersion.StatusChoices.DRAFT
-            and not stored.get("requested_by_environments")
-            and not stored.get("created_for_environment")
+        if not force_new and (
+            not values
+            or (
+                match.parent_id == getattr(today, "id", None)
+                and match.agent_version.status == AgentVersion.StatusChoices.DRAFT
+                and not stored.get("requested_by_environments")
+                and not stored.get("created_for_environment")
+            )
         ):
             found = match
         runtime.hash = after
@@ -1329,6 +1354,11 @@ def create_agent_version(
     activate: bool = True,
     explicit_reuse: bool = True,
     source_fingerprint: str | None = None,
+    library_skills: Mapping[uuid.UUID, Mapping[str, str]] | None = None,
+    commit_message_override: str | None = None,
+    force_new: bool = False,
+    copy_parent_preflight: bool = False,
+    raise_on_promotion_error: bool = False,
 ) -> AgentVersion:
     """The next agent version of ``definition``, asked for by environment ``env``, as a
     draft whose preflight is queued.
@@ -1348,6 +1378,11 @@ def create_agent_version(
     ``source_fingerprint`` is ``uploaded_fingerprint`` of ``source``, read by the caller
     before its transaction; a version that keeps its parent's source keeps its value.
     """
+    from simulate.services.agent_skills import (
+        canonical_bindings_digest,
+        version_bindings_map,
+        write_version_skills,
+    )
     from simulate.services.harness_versioning.assembly import legacy_runtime
     from simulate.services.harness_versioning.backfill import (
         effective_runtime,
@@ -1361,6 +1396,7 @@ def create_agent_version(
     }
     reused = None
     unchanged = False
+    should_promote_skills = False
     with transaction.atomic():
         definition = AgentDefinition.no_workspace_objects.select_for_update().get(
             id=definition.id
@@ -1575,6 +1611,21 @@ def create_agent_version(
             and parent_runtime.required_variable_names is not None
         ):
             payload[REQUIRED_NAMES_FROM_PARENT] = True
+        resolved_skills = (
+            {k: dict(v) for k, v in library_skills.items()}
+            if library_skills is not None
+            else version_bindings_map(parent, exclude_deleted=True)
+        )
+        skills_digest = canonical_bindings_digest(resolved_skills)
+        if skills_digest:
+            payload["library_skills_digest"] = skills_digest
+        else:
+            payload.pop("library_skills_digest", None)
+        inherit_preflight = (
+            (trigger == Trigger.SKILLS or copy_parent_preflight)
+            and parent_runtime is not None
+            and parent_runtime.preflight_status in (Status.PASSED, Status.LEGACY)
+        )
         runtime = HarnessAgentVersionRuntime(
             agent_definition=definition,
             organization=organization,
@@ -1593,8 +1644,24 @@ def create_agent_version(
                 if parent_runtime is not None
                 else None
             ),
-            preflight_status=Status.PENDING,
-            check_started_at=requested_at if activate else None,
+            preflight_status=(
+                parent_runtime.preflight_status
+                if inherit_preflight and parent_runtime is not None
+                else Status.PENDING
+            ),
+            preflight_report=(
+                copy.deepcopy(parent_runtime.preflight_report)
+                if inherit_preflight and parent_runtime is not None
+                else None
+            ),
+            preflighted_at=(
+                parent_runtime.preflighted_at
+                if inherit_preflight and parent_runtime is not None
+                else None
+            ),
+            check_started_at=(
+                None if inherit_preflight else (requested_at if activate else None)
+            ),
             parent=parent_runtime,
             trigger=trigger,
             created_by=user,
@@ -1604,6 +1671,7 @@ def create_agent_version(
             runtime,
             parent,
             values=env is None and activate and trigger == Trigger.CREDENTIALS,
+            force_new=force_new or trigger == Trigger.SKILLS,
         )
         if existing is not None:
             # Today's production already has this content: nothing to decide.
@@ -1662,9 +1730,11 @@ def create_agent_version(
                 else None
             )
             summary = _summary(diff)
-            commit_message = f"{_TRIGGER_LABELS.get(trigger, trigger)}: {summary}"[
-                :1024
-            ]
+            commit_message = (
+                commit_message_override[:1024]
+                if commit_message_override
+                else f"{_TRIGGER_LABELS.get(trigger, trigger)}: {summary}"[:1024]
+            )
             version = AgentVersion.no_workspace_objects.create(
                 agent_definition=definition,
                 organization=organization,
@@ -1712,9 +1782,26 @@ def create_agent_version(
             except IntegrityError:
                 # A retry made a version with this identity live meanwhile.
                 raise _duplicate(_live_duplicate(runtime)) from None
-            # TODO: one draft per definition: discard the previous pending or failed
-            # draft.
-            if activate:
+            write_version_skills(version, resolved_skills)
+            if inherit_preflight and parent_runtime is not None:
+                from simulate.services.agent_version_steps import _reuse_parent_reading
+
+                _reuse_parent_reading(runtime, parent_runtime)
+                has_active = AgentVersion.no_workspace_objects.filter(
+                    agent_definition=definition,
+                    status=AgentVersion.StatusChoices.ACTIVE,
+                    deleted=False,
+                ).exists()
+                should_promote_skills = (
+                    trigger == Trigger.SKILLS
+                    and activate
+                    and env is None
+                    and has_active
+                    and runtime.preflight_status in (Status.PASSED, Status.LEGACY)
+                )
+            elif activate:
+                # TODO: one draft per definition: discard the previous pending or failed
+                # draft.
                 transaction.on_commit(lambda: _schedule_preflight(version.id))
     if reused is not None:
         logger.info(
@@ -1745,6 +1832,18 @@ def create_agent_version(
                     type(exc).__name__,
                 )
         return reused.agent_version
+    if should_promote_skills:
+        try:
+            promote_to_production(version)
+            version.refresh_from_db()
+        except HostedHarnessError as exc:
+            if raise_on_promotion_error:
+                raise
+            logger.warning(
+                "harness_agent_skills_version_promotion_skipped version=%s code=%s",
+                version.id,
+                exc.code,
+            )
     logger.info(
         "harness_agent_version_created version=%s definition=%s trigger=%s parent=%s"
         " names=%d",
@@ -2051,6 +2150,7 @@ def _run_preflight(
             list(scan.get("required_files") or []),
             int(scan.get("scanned_files") or 0),
             list(scan.get("api_keys") or []),
+            list(scan.get("optional_api_keys") or []),
         )
         if scan is not None
         else None
@@ -2060,7 +2160,7 @@ def _run_preflight(
             organization, secret_payload, analysis, workspace_id=workspace_id
         )
     )
-    detected, required_files, scanned, api_keys = analysis
+    detected, required_files, scanned, api_keys, optional_api_keys = analysis
     passed = not any(check["status"] == "failed" for check in secret_checks)
     error = source_error.code if source_error is not None else None
     found = (
@@ -2069,6 +2169,7 @@ def _run_preflight(
             "required_files": sorted(str(name) for name in required_files),
             "scanned_files": int(scanned or 0),
             "api_keys": sorted(str(name) for name in api_keys),
+            "optional_api_keys": sorted(str(name) for name in optional_api_keys),
         }
         if source_error is None
         else None
@@ -2375,8 +2476,8 @@ def _agent_refusal_reason(
     for an agent environments share), else a check that has not passed, else a
     legacy or pre-versioning version outside the default's lineage."""
     from simulate.services.harness_versioning.read import (
-        _agent_definition_id,
         agent_in_lineage,
+        environment_agent_definition_id,
     )
     from simulate.services.hosted_harness import (
         PICK_HELD_BY_OTHER_ENV,
@@ -2388,7 +2489,7 @@ def _agent_refusal_reason(
         definition_id = runtime.agent_definition_id if runtime is not None else None
         if (
             definition_id is not None
-            and str(definition_id) == str(_agent_definition_id(environment))
+            and str(definition_id) == str(environment_agent_definition_id(environment))
             and _outside_own_lineage(environment, version_id, definition_id)
         ):
             return PICK_HELD_BY_OTHER_ENV
@@ -3220,8 +3321,22 @@ def discard_agent_version(version: AgentVersion, *, by_environment: Any = None) 
                 status_code=422,
                 details={"piece": "agent"},
             )
+        held = Q(agent_version_id=version.id) | Q(
+            agent_version__isnull=True, run_test__agent_version_id=version.id
+        )
+        followed = current_agent_versions([version.agent_definition_id]).get(
+            version.agent_definition_id
+        )
+        if followed is not None and followed.id == version.id:
+            held |= Q(
+                agent_version__isnull=True,
+                run_test__agent_version__isnull=True,
+                run_test__agent_definition_id=version.agent_definition_id,
+            )
         if HostedHarnessJob.no_workspace_objects.filter(
-            environment__isnull=True, agent_version_id=version.id
+            held,
+            Q(run_test__isnull=True) | Q(run_test__deleted=False),
+            environment__isnull=True,
         ).exists():
             raise HostedHarnessError(
                 "agent_version_in_use",
@@ -3867,16 +3982,18 @@ def check_creation_credentials(
         scan_parts,
     )
 
-    detected, required_files, scanned, api_keys = scan_parts(
+    detected, required_files, scanned, api_keys, optional_api_keys = scan_parts(
         source_analysis
-        if isinstance(source_analysis, tuple | list) and len(source_analysis) in (3, 4)
-        else ([], [], 0, [])
+        if isinstance(source_analysis, tuple | list)
+        and len(source_analysis) in (3, 4, 5)
+        else ([], [], 0, [], [])
     )
     scan = {
         "detected_connectors": sorted(str(name) for name in detected or []),
         "required_files": sorted(str(name) for name in required_files or []),
         "scanned_files": int(scanned or 0),
         "api_keys": sorted(str(name) for name in api_keys or []),
+        "optional_api_keys": sorted(str(name) for name in optional_api_keys or []),
     }
     try:
         passed, report = _run_preflight(
@@ -4118,8 +4235,8 @@ def provider_agent(
     lock: bool = True,
 ) -> AgentDefinition | None:
     """The agent of this assistant or LiveKit agent in the workspace, connected on the
-    Agents page or made by an environment, oldest first; with ``lock``, under a lock
-    no other making of it passes until this transaction commits."""
+    Agents page or made by an environment, connected first, then oldest; with ``lock``,
+    under a lock no other making of it passes until this transaction commits."""
     from django.db.models import Q
 
     from accounts.models import Workspace
@@ -4149,6 +4266,10 @@ def provider_agent(
         if provider == "livekit"
         else Q(assistant_id=target)
     )
+    connected = HarnessAgentVersionRuntime._base_manager.filter(
+        agent_definition_id=OuterRef("pk"),
+        agent_payload__definition_owner=CONNECTED_OWNER,
+    )
     return (
         AgentDefinition.no_workspace_objects.filter(
             number,
@@ -4160,7 +4281,8 @@ def provider_agent(
             deleted=False,
             id__in=owned,
         )
-        .order_by("created_at")
+        .alias(_connected=Exists(connected))
+        .order_by("-_connected", "created_at")
         .first()
     )
 

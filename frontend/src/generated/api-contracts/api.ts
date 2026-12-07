@@ -762,6 +762,11 @@ import type {
   HarnessHistoryResponseApi,
   HarnessHostedAgentRequestApi,
   HarnessHostedAgentResponseApi,
+  HarnessImageWorldInspectRequestApi,
+  HarnessImageWorldListResponseApi,
+  HarnessImageWorldPublishRequestApi,
+  HarnessImageWorldResponseApi,
+  HarnessImageWorldReviewRequestApi,
   HarnessIngressRequestApi,
   HarnessIngressResponseApi,
   HarnessJobActionApi,
@@ -1126,6 +1131,7 @@ import type {
   ModelHubSkillsContextsConsumersListParams,
   ModelHubSkillsContextsCredentialsListParams,
   ModelHubSkillsContextsDraftCheckpointsListParams,
+  ModelHubSkillsContextsDraftDeleteParams,
   ModelHubSkillsContextsDraftFilesListParams,
   ModelHubSkillsContextsListParams,
   ModelHubSkillsContextsResolveListParams,
@@ -2030,6 +2036,7 @@ import type {
   TracerUserAlertsListParams,
   TracerUserAlertsMetricOptionsParams,
   TracerUsersListParams,
+  TracerWhyEventsListParams,
   TracesTabApiResponseApi,
   TrendsTabApiResponseApi,
   TrialRoutesResponseApi,
@@ -2130,6 +2137,7 @@ import type {
   WebAuthnCredentialApi,
   WebhookIngestResponseApi,
   WebhookLogsRequestApi,
+  WhyEventsResponseApi,
   WorkspaceConfigPlansListParams,
   WorkspaceConfigStateResponseApi,
   WorkspaceCreateRequestApi,
@@ -9740,9 +9748,14 @@ export type agentPlaygroundGraphsFromTraceCreateResponse500 = {
   status: 500;
 };
 
+export type agentPlaygroundGraphsFromTraceCreateResponse503 = {
+  data: AgentPlaygroundErrorResponseApi;
+  status: 503;
+};
+
 export type agentPlaygroundGraphsFromTraceCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 201 | 400 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 404 | 500 | 503>;
 };
 
 export type agentPlaygroundGraphsFromTraceCreateResponseSuccess =
@@ -9753,6 +9766,7 @@ export type agentPlaygroundGraphsFromTraceCreateResponseError = (
   | agentPlaygroundGraphsFromTraceCreateResponse400
   | agentPlaygroundGraphsFromTraceCreateResponse404
   | agentPlaygroundGraphsFromTraceCreateResponse500
+  | agentPlaygroundGraphsFromTraceCreateResponse503
   | agentPlaygroundGraphsFromTraceCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -60163,22 +60177,42 @@ export type modelHubSkillsContextsDraftDeleteResponse =
   | modelHubSkillsContextsDraftDeleteResponseSuccess
   | modelHubSkillsContextsDraftDeleteResponseError;
 
-export const getModelHubSkillsContextsDraftDeleteUrl = (contextId: string) => {
-  return `/model-hub/skills/contexts/${contextId}/draft/`;
+export const getModelHubSkillsContextsDraftDeleteUrl = (
+  contextId: string,
+  params: ModelHubSkillsContextsDraftDeleteParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/skills/contexts/${contextId}/draft/?${stringifiedParams}`
+    : `/model-hub/skills/contexts/${contextId}/draft/`;
 };
 
 export const modelHubSkillsContextsDraftDelete = async (
   contextId: string,
-  skillsContextRevisionApi: SkillsContextRevisionApi,
+  skillsHubEmptyRequestApi: SkillsHubEmptyRequestApi,
+  params: ModelHubSkillsContextsDraftDeleteParams,
   options?: RequestInit,
 ): Promise<modelHubSkillsContextsDraftDeleteResponse> => {
   return apiMutator<modelHubSkillsContextsDraftDeleteResponse>(
-    getModelHubSkillsContextsDraftDeleteUrl(contextId),
+    getModelHubSkillsContextsDraftDeleteUrl(contextId, params),
     {
       ...options,
       method: "DELETE",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(skillsContextRevisionApi),
+      body: JSON.stringify(skillsHubEmptyRequestApi),
     },
   );
 };
@@ -91352,6 +91386,427 @@ export const simulateApiHarnessHostedAgentsCreate = async (
   );
 };
 
+export type simulateApiHarnessImageWorldsListResponse200 = {
+  data: HarnessImageWorldListResponseApi;
+  status: 200;
+};
+
+export type simulateApiHarnessImageWorldsListResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
+export type simulateApiHarnessImageWorldsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 503>;
+};
+
+export type simulateApiHarnessImageWorldsListResponseSuccess =
+  simulateApiHarnessImageWorldsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessImageWorldsListResponseError = (
+  | simulateApiHarnessImageWorldsListResponse503
+  | simulateApiHarnessImageWorldsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessImageWorldsListResponse =
+  | simulateApiHarnessImageWorldsListResponseSuccess
+  | simulateApiHarnessImageWorldsListResponseError;
+
+export const getSimulateApiHarnessImageWorldsListUrl = () => {
+  return `/simulate/api/harness-image-worlds/`;
+};
+
+export const simulateApiHarnessImageWorldsList = async (
+  options?: RequestInit,
+): Promise<simulateApiHarnessImageWorldsListResponse> => {
+  return apiMutator<simulateApiHarnessImageWorldsListResponse>(
+    getSimulateApiHarnessImageWorldsListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessImageWorldsInspectResponse201 = {
+  data: HarnessImageWorldResponseApi;
+  status: 201;
+};
+
+export type simulateApiHarnessImageWorldsInspectResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type simulateApiHarnessImageWorldsInspectResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessImageWorldsInspectResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type simulateApiHarnessImageWorldsInspectResponse422 = {
+  data: ApiTextErrorResponseApi;
+  status: 422;
+};
+
+export type simulateApiHarnessImageWorldsInspectResponse502 = {
+  data: ApiTextErrorResponseApi;
+  status: 502;
+};
+
+export type simulateApiHarnessImageWorldsInspectResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
+export type simulateApiHarnessImageWorldsInspectResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 403 | 409 | 422 | 502 | 503>;
+};
+
+export type simulateApiHarnessImageWorldsInspectResponseSuccess =
+  simulateApiHarnessImageWorldsInspectResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessImageWorldsInspectResponseError = (
+  | simulateApiHarnessImageWorldsInspectResponse400
+  | simulateApiHarnessImageWorldsInspectResponse403
+  | simulateApiHarnessImageWorldsInspectResponse409
+  | simulateApiHarnessImageWorldsInspectResponse422
+  | simulateApiHarnessImageWorldsInspectResponse502
+  | simulateApiHarnessImageWorldsInspectResponse503
+  | simulateApiHarnessImageWorldsInspectResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessImageWorldsInspectResponse =
+  | simulateApiHarnessImageWorldsInspectResponseSuccess
+  | simulateApiHarnessImageWorldsInspectResponseError;
+
+export const getSimulateApiHarnessImageWorldsInspectUrl = () => {
+  return `/simulate/api/harness-image-worlds/inspect/`;
+};
+
+export const simulateApiHarnessImageWorldsInspect = async (
+  harnessImageWorldInspectRequestApi: HarnessImageWorldInspectRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessImageWorldsInspectResponse> => {
+  return apiMutator<simulateApiHarnessImageWorldsInspectResponse>(
+    getSimulateApiHarnessImageWorldsInspectUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessImageWorldInspectRequestApi),
+    },
+  );
+};
+
+export type simulateApiHarnessImageWorldsReadResponse200 = {
+  data: HarnessImageWorldResponseApi;
+  status: 200;
+};
+
+export type simulateApiHarnessImageWorldsReadResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessImageWorldsReadResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
+export type simulateApiHarnessImageWorldsReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 404 | 503>;
+};
+
+export type simulateApiHarnessImageWorldsReadResponseSuccess =
+  simulateApiHarnessImageWorldsReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessImageWorldsReadResponseError = (
+  | simulateApiHarnessImageWorldsReadResponse404
+  | simulateApiHarnessImageWorldsReadResponse503
+  | simulateApiHarnessImageWorldsReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessImageWorldsReadResponse =
+  | simulateApiHarnessImageWorldsReadResponseSuccess
+  | simulateApiHarnessImageWorldsReadResponseError;
+
+export const getSimulateApiHarnessImageWorldsReadUrl = (id: string) => {
+  return `/simulate/api/harness-image-worlds/${id}/`;
+};
+
+export const simulateApiHarnessImageWorldsRead = async (
+  id: string,
+  options?: RequestInit,
+): Promise<simulateApiHarnessImageWorldsReadResponse> => {
+  return apiMutator<simulateApiHarnessImageWorldsReadResponse>(
+    getSimulateApiHarnessImageWorldsReadUrl(id),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessImageWorldsProveResponse200 = {
+  data: HarnessImageWorldResponseApi;
+  status: 200;
+};
+
+export type simulateApiHarnessImageWorldsProveResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessImageWorldsProveResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessImageWorldsProveResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type simulateApiHarnessImageWorldsProveResponse422 = {
+  data: ApiTextErrorResponseApi;
+  status: 422;
+};
+
+export type simulateApiHarnessImageWorldsProveResponse502 = {
+  data: ApiTextErrorResponseApi;
+  status: 502;
+};
+
+export type simulateApiHarnessImageWorldsProveResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
+export type simulateApiHarnessImageWorldsProveResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 403 | 404 | 409 | 422 | 502 | 503>;
+};
+
+export type simulateApiHarnessImageWorldsProveResponseSuccess =
+  simulateApiHarnessImageWorldsProveResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessImageWorldsProveResponseError = (
+  | simulateApiHarnessImageWorldsProveResponse403
+  | simulateApiHarnessImageWorldsProveResponse404
+  | simulateApiHarnessImageWorldsProveResponse409
+  | simulateApiHarnessImageWorldsProveResponse422
+  | simulateApiHarnessImageWorldsProveResponse502
+  | simulateApiHarnessImageWorldsProveResponse503
+  | simulateApiHarnessImageWorldsProveResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessImageWorldsProveResponse =
+  | simulateApiHarnessImageWorldsProveResponseSuccess
+  | simulateApiHarnessImageWorldsProveResponseError;
+
+export const getSimulateApiHarnessImageWorldsProveUrl = (id: string) => {
+  return `/simulate/api/harness-image-worlds/${id}/prove/`;
+};
+
+export const simulateApiHarnessImageWorldsProve = async (
+  id: string,
+  emptyRequestApi: EmptyRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessImageWorldsProveResponse> => {
+  return apiMutator<simulateApiHarnessImageWorldsProveResponse>(
+    getSimulateApiHarnessImageWorldsProveUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(emptyRequestApi),
+    },
+  );
+};
+
+export type simulateApiHarnessImageWorldsPublishResponse201 = {
+  data: HarnessImageWorldResponseApi;
+  status: 201;
+};
+
+export type simulateApiHarnessImageWorldsPublishResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type simulateApiHarnessImageWorldsPublishResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessImageWorldsPublishResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessImageWorldsPublishResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type simulateApiHarnessImageWorldsPublishResponse422 = {
+  data: ApiTextErrorResponseApi;
+  status: 422;
+};
+
+export type simulateApiHarnessImageWorldsPublishResponse502 = {
+  data: ApiTextErrorResponseApi;
+  status: 502;
+};
+
+export type simulateApiHarnessImageWorldsPublishResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
+export type simulateApiHarnessImageWorldsPublishResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    201 | 400 | 403 | 404 | 409 | 422 | 502 | 503
+  >;
+};
+
+export type simulateApiHarnessImageWorldsPublishResponseSuccess =
+  simulateApiHarnessImageWorldsPublishResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessImageWorldsPublishResponseError = (
+  | simulateApiHarnessImageWorldsPublishResponse400
+  | simulateApiHarnessImageWorldsPublishResponse403
+  | simulateApiHarnessImageWorldsPublishResponse404
+  | simulateApiHarnessImageWorldsPublishResponse409
+  | simulateApiHarnessImageWorldsPublishResponse422
+  | simulateApiHarnessImageWorldsPublishResponse502
+  | simulateApiHarnessImageWorldsPublishResponse503
+  | simulateApiHarnessImageWorldsPublishResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessImageWorldsPublishResponse =
+  | simulateApiHarnessImageWorldsPublishResponseSuccess
+  | simulateApiHarnessImageWorldsPublishResponseError;
+
+export const getSimulateApiHarnessImageWorldsPublishUrl = (id: string) => {
+  return `/simulate/api/harness-image-worlds/${id}/publish/`;
+};
+
+export const simulateApiHarnessImageWorldsPublish = async (
+  id: string,
+  harnessImageWorldPublishRequestApi: HarnessImageWorldPublishRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessImageWorldsPublishResponse> => {
+  return apiMutator<simulateApiHarnessImageWorldsPublishResponse>(
+    getSimulateApiHarnessImageWorldsPublishUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessImageWorldPublishRequestApi),
+    },
+  );
+};
+
+export type simulateApiHarnessImageWorldsReviewResponse200 = {
+  data: HarnessImageWorldResponseApi;
+  status: 200;
+};
+
+export type simulateApiHarnessImageWorldsReviewResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type simulateApiHarnessImageWorldsReviewResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessImageWorldsReviewResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessImageWorldsReviewResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type simulateApiHarnessImageWorldsReviewResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
+export type simulateApiHarnessImageWorldsReviewResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 503>;
+};
+
+export type simulateApiHarnessImageWorldsReviewResponseSuccess =
+  simulateApiHarnessImageWorldsReviewResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessImageWorldsReviewResponseError = (
+  | simulateApiHarnessImageWorldsReviewResponse400
+  | simulateApiHarnessImageWorldsReviewResponse403
+  | simulateApiHarnessImageWorldsReviewResponse404
+  | simulateApiHarnessImageWorldsReviewResponse409
+  | simulateApiHarnessImageWorldsReviewResponse503
+  | simulateApiHarnessImageWorldsReviewResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessImageWorldsReviewResponse =
+  | simulateApiHarnessImageWorldsReviewResponseSuccess
+  | simulateApiHarnessImageWorldsReviewResponseError;
+
+export const getSimulateApiHarnessImageWorldsReviewUrl = (id: string) => {
+  return `/simulate/api/harness-image-worlds/${id}/review/`;
+};
+
+export const simulateApiHarnessImageWorldsReview = async (
+  id: string,
+  harnessImageWorldReviewRequestApi: HarnessImageWorldReviewRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessImageWorldsReviewResponse> => {
+  return apiMutator<simulateApiHarnessImageWorldsReviewResponse>(
+    getSimulateApiHarnessImageWorldsReviewUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessImageWorldReviewRequestApi),
+    },
+  );
+};
+
 export type simulateApiHarnessJobsListResponse200 = {
   data: HarnessJobReadApi[];
   status: 200;
@@ -100212,8 +100667,7 @@ export const getSimulateTestExecutionsEvalExplanationSummaryListUrl = (
 };
 
 /**
- * Fetch the evaluation explanation summary from the database.
-If not present, trigger async calculation and return empty response.
+ * Return the stored summary and its status; write and queue nothing.
  */
 export const simulateTestExecutionsEvalExplanationSummaryList = async (
   testExecutionId: string,
@@ -100240,16 +100694,28 @@ export type simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponse404
     status: 404;
   };
 
+export type simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponse409 =
+  {
+    data: ApiTextErrorResponseApi;
+    status: 409;
+  };
+
 export type simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponse500 =
   {
     data: ApiTextErrorResponseApi;
     status: 500;
   };
 
+export type simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponse503 =
+  {
+    data: ApiTextErrorResponseApi;
+    status: 503;
+  };
+
 export type simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponseDefault =
   {
     data: ManagementAPIErrorResponseApi;
-    status: Exclude<HTTPStatusCodes, 200 | 404 | 500>;
+    status: Exclude<HTTPStatusCodes, 200 | 404 | 409 | 500 | 503>;
   };
 
 export type simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponseSuccess =
@@ -100259,7 +100725,9 @@ export type simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponseSuc
 export type simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponseError =
   (
     | simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponse404
+    | simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponse409
     | simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponse500
+    | simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponse503
     | simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponseDefault
   ) & {
     headers: ApiResponseHeaders;
@@ -122056,6 +122524,98 @@ export const tracerV1HealthList = async (
     ...options,
     method: "GET",
   });
+};
+
+export type tracerWhyEventsListResponse200 = {
+  data: WhyEventsResponseApi;
+  status: 200;
+};
+
+export type tracerWhyEventsListResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerWhyEventsListResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type tracerWhyEventsListResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerWhyEventsListResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerWhyEventsListResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerWhyEventsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 503>;
+};
+
+export type tracerWhyEventsListResponseSuccess =
+  tracerWhyEventsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerWhyEventsListResponseError = (
+  | tracerWhyEventsListResponse400
+  | tracerWhyEventsListResponse402
+  | tracerWhyEventsListResponse403
+  | tracerWhyEventsListResponse404
+  | tracerWhyEventsListResponse503
+  | tracerWhyEventsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerWhyEventsListResponse =
+  | tracerWhyEventsListResponseSuccess
+  | tracerWhyEventsListResponseError;
+
+export const getTracerWhyEventsListUrl = (
+  params: TracerWhyEventsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/tracer/why/events/?${stringifiedParams}`
+    : `/tracer/why/events/`;
+};
+
+/**
+ * Prompt and model changes in a window, and which lanes were checked.
+ */
+export const tracerWhyEventsList = async (
+  params: TracerWhyEventsListParams,
+  options?: RequestInit,
+): Promise<tracerWhyEventsListResponse> => {
+  return apiMutator<tracerWhyEventsListResponse>(
+    getTracerWhyEventsListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
 };
 
 export type usageAdminCustomPlanListResponse200 = {

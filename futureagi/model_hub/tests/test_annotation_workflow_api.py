@@ -5679,6 +5679,7 @@ class TestAssignItems:
             organization=organization,
             organization_role=OrganizationRoles.MEMBER,
         )
+        _add_member_rows(manager, organization, workspace)
         queue = AnnotationQueue.objects.create(
             name="Explicit Member Assignment Queue",
             dataset=dataset,
@@ -5740,6 +5741,7 @@ class TestAssignItems:
             organization=organization,
             organization_role=OrganizationRoles.MEMBER,
         )
+        _add_member_rows(manager, organization, workspace)
         workspace_admin = _create_workspace_admin_user(
             organization, workspace, email_prefix="ws-admin-assign"
         )
@@ -6360,34 +6362,69 @@ class TestFullAnnotationWorkflow:
 # ===========================================================================
 
 
+def _add_member_rows(member, organization, workspace):
+    """Give ``member`` active organization and workspace memberships.
+
+    Queue assignment, mentions and notifications only reach users who are
+    still active members of the queue's organization and workspace.
+    """
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    org_membership, _ = OrganizationMembership.no_workspace_objects.update_or_create(
+        user=member,
+        organization=organization,
+        defaults={
+            "role": OrganizationRoles.MEMBER,
+            "level": Level.MEMBER,
+            "is_active": True,
+        },
+    )
+    WorkspaceMembership.no_workspace_objects.update_or_create(
+        user=member,
+        workspace=workspace,
+        defaults={
+            "role": OrganizationRoles.WORKSPACE_MEMBER,
+            "level": Level.WORKSPACE_MEMBER,
+            "organization_membership": org_membership,
+            "is_active": True,
+        },
+    )
+    return member
+
+
 @pytest.fixture
-def second_user(organization):
+def second_user(organization, workspace):
     """Second user for assignment tests."""
     from accounts.models.user import User
     from tfc.constants.roles import OrganizationRoles
 
-    return User.objects.create_user(
+    member = User.objects.create_user(
         email="annotator2@futureagi.com",
         password="testpassword123",
         name="Annotator Two",
         organization=organization,
         organization_role=OrganizationRoles.MEMBER,
     )
+    return _add_member_rows(member, organization, workspace)
 
 
 @pytest.fixture
-def third_user(organization):
+def third_user(organization, workspace):
     """Third user for assignment tests."""
     from accounts.models.user import User
     from tfc.constants.roles import OrganizationRoles
 
-    return User.objects.create_user(
+    member = User.objects.create_user(
         email="annotator3@futureagi.com",
         password="testpassword123",
         name="Annotator Three",
         organization=organization,
         organization_role=OrganizationRoles.MEMBER,
     )
+    return _add_member_rows(member, organization, workspace)
 
 
 @pytest.mark.django_db
@@ -6965,3 +7002,275 @@ class TestBulkReviewQueryCount:
         )
         assert resp.status_code == status.HTTP_200_OK, resp.data
         send.assert_not_called()
+
+
+# ===========================================================================
+# Members removed from the organization keep their queue row
+# ===========================================================================
+
+
+def _remove_from_organization(member, organization):
+    """Deactivate ``member``'s organization and workspace rows the way member
+    removal does. The account stays active (it may belong to other
+    organizations) and the queue row is left in place."""
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import WorkspaceMembership
+
+    OrganizationMembership.no_workspace_objects.filter(
+        user=member, organization=organization
+    ).update(is_active=False)
+    WorkspaceMembership.no_workspace_objects.filter(
+        user=member, workspace__organization=organization
+    ).update(is_active=False)
+    member.refresh_from_db()
+    assert member.is_active
+
+
+def _add_queue_role(queue_id, member, role=AnnotatorRole.ANNOTATOR.value):
+    AnnotationQueueAnnotator.objects.update_or_create(
+        queue_id=queue_id,
+        user=member,
+        defaults={"role": role, "roles": [role]},
+    )
+
+
+@pytest.mark.django_db
+class TestRemovedMemberIsNotReached:
+    def test_assign_refuses_removed_member_but_remove_still_works(
+        self, auth_client, queue_with_items, organization, second_user
+    ):
+        queue_id, item_ids, _ = queue_with_items
+        _add_queue_role(queue_id, second_user)
+        QueueItemAssignment.objects.create(queue_item_id=item_ids[1], user=second_user)
+        _remove_from_organization(second_user, organization)
+
+        for action in ("add", "set"):
+            resp = auth_client.post(
+                assign_url(queue_id),
+                {
+                    "item_ids": [str(item_ids[0])],
+                    "user_ids": [str(second_user.id)],
+                    "action": action,
+                },
+                format="json",
+            )
+            assert resp.status_code == status.HTTP_400_BAD_REQUEST, (action, resp.data)
+            assert "is not an annotator in this queue" in str(resp.data)
+        assert not QueueItemAssignment.objects.filter(
+            queue_item_id=item_ids[0], user=second_user
+        ).exists()
+        assert QueueItem.objects.get(pk=item_ids[0]).assigned_to_id is None
+
+        # A manager can still take the removed member off existing items.
+        remove = auth_client.post(
+            assign_url(queue_id),
+            {
+                "item_ids": [str(item_ids[1])],
+                "user_ids": [str(second_user.id)],
+                "action": "remove",
+            },
+            format="json",
+        )
+        assert remove.status_code == status.HTTP_200_OK, remove.data
+        assert not QueueItemAssignment.objects.filter(
+            queue_item_id=item_ids[1], user=second_user, deleted=False
+        ).exists()
+
+    def test_round_robin_skips_removed_member(
+        self, auth_client, user, second_user, organization, label, dataset_rows
+    ):
+        resp = auth_client.post(
+            QUEUE_URL,
+            {
+                "name": "RR Removed Member Queue",
+                "assignment_strategy": "round_robin",
+                "label_ids": [str(label.id)],
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_201_CREATED, resp.data
+        queue_id = resp.data["id"]
+        _add_queue_role(queue_id, second_user)
+        _remove_from_organization(second_user, organization)
+
+        _, rows = dataset_rows
+        resp = auth_client.post(
+            add_items_url(queue_id),
+            {
+                "items": [
+                    {"source_type": "dataset_row", "source_id": str(r.id)}
+                    for r in rows[:4]
+                ]
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+
+        assigned = list(
+            QueueItem.objects.filter(queue_id=queue_id, deleted=False).values_list(
+                "assigned_to_id", flat=True
+            )
+        )
+        assert len(assigned) == 4
+        assert set(assigned) == {user.id}
+
+    def test_assign_to_all_skips_removed_member(
+        self,
+        auth_client,
+        queue_id,
+        user,
+        second_user,
+        third_user,
+        organization,
+        dataset_rows,
+    ):
+        AnnotationQueue.objects.filter(pk=queue_id).update(auto_assign=True)
+        _add_queue_role(queue_id, second_user)
+        _add_queue_role(queue_id, third_user)
+        _remove_from_organization(third_user, organization)
+
+        _, rows = dataset_rows
+        resp = auth_client.post(
+            add_items_url(queue_id),
+            {
+                "items": [
+                    {"source_type": "dataset_row", "source_id": str(r.id)}
+                    for r in rows[:2]
+                ]
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+
+        assignees = set(
+            QueueItemAssignment.objects.filter(
+                queue_item__queue_id=queue_id, deleted=False
+            ).values_list("user_id", flat=True)
+        )
+        assert second_user.id in assignees
+        assert user.id in assignees
+        assert third_user.id not in assignees
+
+    def test_mention_and_target_refuse_removed_member(
+        self, auth_client, queue_with_items, organization, second_user
+    ):
+        queue_id, item_ids, _ = queue_with_items
+        _add_queue_role(queue_id, second_user)
+        _remove_from_organization(second_user, organization)
+
+        with (
+            patch(
+                "model_hub.views.annotation_queues.transaction.on_commit"
+            ) as on_commit,
+            patch("model_hub.views.annotation_queues.email_helper") as email_helper,
+            patch("model_hub.views.annotation_queues.send_message_to_channel"),
+        ):
+            on_commit.side_effect = lambda callback: callback()
+            mention_resp = auth_client.post(
+                discussion_url(queue_id, item_ids[0]),
+                {
+                    "comment": f"Please check @[Former](user:{second_user.id}).",
+                    "mentioned_user_ids": [str(second_user.id)],
+                },
+                format="json",
+            )
+            email_mention_resp = auth_client.post(
+                discussion_url(queue_id, item_ids[0]),
+                {"comment": f"Please check this @{second_user.email}."},
+                format="json",
+            )
+            target_resp = auth_client.post(
+                discussion_url(queue_id, item_ids[0]),
+                {
+                    "comment": "Only for you.",
+                    "target_annotator_id": str(second_user.id),
+                },
+                format="json",
+            )
+
+        assert mention_resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert "must be members of this queue" in str(mention_resp.data)
+        assert target_resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert "must be a member of this queue" in str(target_resp.data)
+        # A typed email mention of a removed member resolves to nobody.
+        assert email_mention_resp.status_code == status.HTTP_200_OK
+        assert _result(email_mention_resp)["comment"]["mentioned_users"] == []
+        for call in email_helper.call_args_list:
+            *_, recipients = call.args
+            assert second_user.email not in recipients
+
+    def test_reply_does_not_email_member_removed_after_mention(
+        self, auth_client, queue_with_items, organization, second_user
+    ):
+        queue_id, item_ids, _ = queue_with_items
+        _add_queue_role(queue_id, second_user)
+
+        with (
+            patch(
+                "model_hub.views.annotation_queues.transaction.on_commit"
+            ) as on_commit,
+            patch("model_hub.views.annotation_queues.email_helper") as email_helper,
+            patch("model_hub.views.annotation_queues.send_message_to_channel"),
+        ):
+            on_commit.side_effect = lambda callback: callback()
+            root_resp = auth_client.post(
+                discussion_url(queue_id, item_ids[0]),
+                {
+                    "comment": f"Please check @[Annotator](user:{second_user.id}).",
+                    "mentioned_user_ids": [str(second_user.id)],
+                },
+                format="json",
+            )
+            assert root_resp.status_code == status.HTTP_200_OK, root_resp.data
+            thread_id = _result(root_resp)["comment"]["thread_id"]
+            # Control: the mention emailed them while they were a member.
+            email_helper.assert_called_once()
+            *_, recipients = email_helper.call_args.args
+            assert recipients == [second_user.email]
+            email_helper.reset_mock()
+
+            _remove_from_organization(second_user, organization)
+            reply_resp = auth_client.post(
+                discussion_url(queue_id, item_ids[0]),
+                {"thread_id": thread_id, "comment": "Following up on this."},
+                format="json",
+            )
+
+        assert reply_resp.status_code == status.HTTP_200_OK, reply_resp.data
+        for call in email_helper.call_args_list:
+            *_, recipients = call.args
+            assert second_user.email not in recipients
+
+    def test_reply_on_thread_targeting_removed_member_is_accepted(
+        self, auth_client, queue_with_items, organization, second_user
+    ):
+        queue_id, item_ids, _ = queue_with_items
+        _add_queue_role(queue_id, second_user)
+        with (
+            patch("model_hub.views.annotation_queues.transaction.on_commit"),
+            patch("model_hub.views.annotation_queues.email_helper"),
+            patch("model_hub.views.annotation_queues.send_message_to_channel"),
+        ):
+            root_resp = auth_client.post(
+                discussion_url(queue_id, item_ids[0]),
+                {
+                    "comment": "Only for you.",
+                    "target_annotator_id": str(second_user.id),
+                },
+                format="json",
+            )
+            assert root_resp.status_code == status.HTTP_200_OK, root_resp.data
+            thread_id = _result(root_resp)["comment"]["thread_id"]
+
+            _remove_from_organization(second_user, organization)
+            reply_resp = auth_client.post(
+                discussion_url(queue_id, item_ids[0]),
+                {"thread_id": thread_id, "comment": "Closing this out."},
+                format="json",
+            )
+
+        assert reply_resp.status_code == status.HTTP_200_OK, reply_resp.data
+        reply = QueueItemReviewComment.objects.get(
+            id=_result(reply_resp)["comment"]["id"]
+        )
+        assert not reply.mentioned_users.filter(id=second_user.id).exists()
