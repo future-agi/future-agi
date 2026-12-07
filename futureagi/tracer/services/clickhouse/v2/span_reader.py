@@ -323,9 +323,7 @@ def _active_select_sql(
     if include_heavy:
         return _TRAJECTORY_SELECT_SQL if _projects_pointers() else _SELECT_SQL
     if not include_simulation_mark:
-        return (
-            _TRAJECTORY_LEAN_SELECT_SQL if _projects_pointers() else _LEAN_SELECT_SQL
-        )
+        return _TRAJECTORY_LEAN_SELECT_SQL if _projects_pointers() else _LEAN_SELECT_SQL
     from tracer.services.simulation_visibility import (
         RESOURCE_MARK_KEY,
         SIMULATION_ORIGIN_VALUE,
