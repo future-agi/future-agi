@@ -51,11 +51,13 @@ const LISTED = (over = {}) => ({
   error: null,
   ...over,
 });
+// A check of an evaluation: graded by the agent evaluator, so priced on what
+// it uses (no estimate) and held to the answers it shows.
 const CHECK = {
   requested: 3,
   answers: 2,
-  credits_estimate: 0.33,
-  priced_by_use: [],
+  credits_estimate: null,
+  priced_by_use: ["Task success v2"],
   refusal: null,
   questions: [
     {
@@ -151,16 +153,23 @@ describe("UseEvaluationComposer", () => {
       screen.getByRole("button", { name: "Show missing inputs" }),
     ).toBeInTheDocument();
 
+    expect(screen.getByText(/priced on what it uses/)).toBeInTheDocument();
+
     expect(evaluateButton()).toBeEnabled();
     await user.click(evaluateButton());
     await waitFor(() => expect(onLaunched).toHaveBeenCalledWith("ask-new"));
-    const [, body, check] = launchAsk.mock.calls[0];
-    expect(body.questions[0].configured_eval.name).toBe("Task success v2");
-    expect(check.launchKey).toBeTruthy();
+    // The body it checked, and the check it showed, with its launch key.
+    expect(launchAsk).toHaveBeenCalledTimes(1);
+    expect(launchAsk).toHaveBeenCalledWith(
+      "ex1",
+      checkAsk.mock.calls[0][1],
+      { ...CHECK, launchKey: expect.any(String) },
+    );
   });
 
   it("checks again when the launch is refused because the number of answers changed", async () => {
     launchAsk.mockRejectedValueOnce({
+      statusCode: 409,
       code: "answers_changed",
       message: "The number of answers this ask would make changed.",
     });
@@ -254,6 +263,7 @@ describe("UseEvaluationComposer", () => {
   // refusal says why and is not offered again as it stands.
   it("shows a coded refusal from the check with no Check again", async () => {
     checkAsk.mockRejectedValueOnce({
+      statusCode: 409,
       code: "AGENT_EVALUATOR_UNAVAILABLE",
       message: "This install can't run configured evaluations.",
     });
@@ -272,6 +282,7 @@ describe("UseEvaluationComposer", () => {
   // its path; sent again unchanged it would fail the same way.
   it("shows a field error from the check as its sentence, with no Check again", async () => {
     checkAsk.mockRejectedValueOnce({
+      statusCode: 400,
       status: false,
       type: "validation_error",
       code: "invalid",
@@ -287,6 +298,139 @@ describe("UseEvaluationComposer", () => {
       screen.queryByRole("button", { name: "Check again" }),
     ).not.toBeInTheDocument();
     expect(evaluateButton()).toBeDisabled();
+  });
+
+  it.each([
+    ["the server failed", { statusCode: 500, code: "server_error" }],
+    ["too many checks", { statusCode: 429, code: "throttled" }],
+    [
+      "parts not readable yet",
+      { statusCode: 409, code: "evidence_unavailable" },
+    ],
+  ])("offers Check again when %s", async (_, failure) => {
+    checkAsk.mockRejectedValueOnce({ ...failure, message: "Try once more." });
+    const user = userEvent.setup();
+    renderComposer();
+
+    expect(await screen.findByTestId("eval-error", {}, SLOW)).toHaveTextContent(
+      "Try once more.",
+    );
+    await user.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(evaluateButton()).toBeEnabled(), SLOW);
+    expect(checkAsk).toHaveBeenCalledTimes(2);
+  });
+
+  // A launch with no answer may have started an ask: the same evaluation of
+  // the same trials, sent again from a new composer, carries the same key, so
+  // it returns that ask rather than charging for another.
+  it("says a launch with no answer may have started, reads the results again, and sends the same ask from a new composer", async () => {
+    launchAsk.mockRejectedValueOnce({ message: "Network Error" });
+    const user = userEvent.setup();
+    const onMaybeLaunched = vi.fn();
+    const first = renderComposer({ executionId: "eval-key-1", onMaybeLaunched });
+
+    await waitFor(() => expect(evaluateButton()).toBeEnabled(), SLOW);
+    await user.click(evaluateButton());
+    expect(await screen.findByTestId("eval-error", {}, SLOW)).toHaveTextContent(
+      /may have started/,
+    );
+    expect(onMaybeLaunched).toHaveBeenCalledTimes(1);
+    expect(first.onLaunched).not.toHaveBeenCalled();
+    first.unmount();
+
+    const second = renderComposer({ executionId: "eval-key-1" });
+    await waitFor(() => expect(evaluateButton()).toBeEnabled(), SLOW);
+    await user.click(evaluateButton());
+    await waitFor(
+      () => expect(second.onLaunched).toHaveBeenCalledWith("ask-new"),
+      SLOW,
+    );
+    expect(launchAsk.mock.calls[1][2].launchKey).toBe(
+      launchAsk.mock.calls[0][2].launchKey,
+    );
+  });
+
+  // The server holds an evaluation to the calls its grading time fits, and
+  // says how many in its refusal: the screen states no limit of its own.
+  it("checks a choice over 500 trials and shows the server's refusal", async () => {
+    checkAsk.mockRejectedValueOnce({
+      statusCode: 409,
+      code: "too_long",
+      message: "At most 136 calls fit them, and this selection has 600.",
+      fits: 136,
+    });
+    renderComposer({ calls: { ...CALLS, count: 600 } });
+
+    expect(await screen.findByTestId("eval-error", {}, SLOW)).toHaveTextContent(
+      "At most 136 calls fit them",
+    );
+    expect(checkAsk).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/up to 500 trials/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Check again" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("says an applied evaluation grades with its own settings", async () => {
+    const user = userEvent.setup();
+    renderComposer();
+    expect(screen.getByText(/its own settings/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("combobox", { name: "Evaluation" }));
+    await user.click(screen.getByRole("option", { name: /Audio quality/ }));
+    expect(screen.queryByText(/its own settings/)).not.toBeInTheDocument();
+  });
+
+  it("asks again with the evaluation and mapping a result used", async () => {
+    renderComposer({
+      initial: {
+        questions: [
+          {
+            configured_eval: {
+              name: "Task success v2",
+              mapping: { output: "tool_calls", expected: "scenario" },
+            },
+          },
+        ],
+      },
+    });
+
+    expect(
+      screen.getByRole("combobox", { name: "Output reads" }),
+    ).toHaveTextContent("Tool calls");
+    await waitFor(() => expect(checkAsk).toHaveBeenCalledTimes(1), SLOW);
+    expect(checkAsk.mock.calls[0][1].questions[0].mapping).toEqual({
+      output: "tool_calls",
+      expected: "scenario",
+    });
+  });
+
+  it("says so when the evaluation a result used is no longer offered, and picks none", async () => {
+    renderComposer({
+      initial: { questions: [{ configured_eval: { name: "Retired eval" } }] },
+    });
+
+    expect(screen.getByText(/Retired eval/)).toBeInTheDocument();
+    expect(
+      screen.getByRole("combobox", { name: "Evaluation" }),
+    ).not.toHaveTextContent("Task success v2");
+    expect(evaluateButton()).toBeDisabled();
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    expect(checkAsk).not.toHaveBeenCalled();
+  });
+
+  it("names a missing part as the mapping does", async () => {
+    const user = userEvent.setup();
+    renderComposer();
+    await user.click(
+      await screen.findByRole(
+        "button",
+        { name: "Show missing inputs" },
+        SLOW,
+      ),
+    );
+    expect(screen.getAllByText("Caller's goal").length).toBeGreaterThan(1);
+    expect(screen.queryByText("Scenario")).not.toBeInTheDocument();
   });
 
   it("calls Cancel without checking or launching anything more", async () => {
