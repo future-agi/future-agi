@@ -269,8 +269,11 @@ class TfcAdminSite(admin.AdminSite):
             return None
         if pending.get("backend") not in settings.AUTHENTICATION_BACKENDS:
             return None
+        user_id = pending.get("user_id")
+        if not isinstance(user_id, str):
+            return None
         try:
-            user = User.objects.filter(pk=pending.get("user_id")).first()
+            user = User.objects.filter(pk=user_id).first()
         except (ValidationError, ValueError):
             return None
         if user is None or not (user.is_active and user.is_staff):
