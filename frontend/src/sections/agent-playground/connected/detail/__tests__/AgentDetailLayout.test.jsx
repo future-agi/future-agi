@@ -39,6 +39,16 @@ vi.mock("src/utils/axios", () => ({
 const auth = { role: "Owner" };
 vi.mock("src/auth/hooks", () => ({ useAuthContext: () => auth }));
 
+let epochsAllowed = true;
+vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useFeatureAllowed: (feature) => ({
+    allowed: feature === "fix_my_agent" ? epochsAllowed : true,
+    isLoading: false,
+    isError: false,
+  }),
+}));
+
 const enqueueSnackbar = vi.fn();
 vi.mock("notistack", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -76,6 +86,9 @@ const renderAt = (url) => {
                 path="environments"
                 element={<Tab name="environments" />}
               />
+              <Route path="epochs" element={<Tab name="epochs" />} />
+              <Route path="constraints" element={<Tab name="constraints" />} />
+              <Route path="connections" element={<Tab name="connections" />} />
             </Route>
             <Route path="*" element={<div data-testid="elsewhere" />} />
           </Routes>
@@ -89,11 +102,20 @@ const renderAt = (url) => {
 
 // The agent detail, its paginated versions list (newest first, `pageSize`
 // per page) and each version's own detail.
-const serve = (detail, { pageSize = 10 } = {}) => {
+const serve = (detail, { pageSize = 10, epochsAllowed = false } = {}) => {
   const all = [...(detail.versions ?? [])].sort(
     (a, b) => b.version_number - a.version_number,
   );
   axios.get.mockImplementation((url, config) => {
+    if (url.includes("/api/capabilities")) {
+      return Promise.resolve({
+        data: {
+          features: {
+            fix_my_agent: { allowed: epochsAllowed },
+          },
+        },
+      });
+    }
     if (!url.includes(detail.id)) {
       return Promise.reject(new Error(`unexpected ${url}`));
     }
@@ -124,6 +146,7 @@ beforeEach(() => {
   axios.delete.mockReset();
   enqueueSnackbar.mockReset();
   auth.role = "Owner";
+  epochsAllowed = true;
 });
 
 describe("agentDetailTabs", () => {
@@ -370,7 +393,8 @@ describe("AgentDetailLayout", () => {
   it("goes back to Connected agents", async () => {
     serve(HOSTED);
     renderAt(`${base(HOSTED)}/overview`);
-    fireEvent.click(await screen.findByRole("button", { name: "Back" }));
+    await screen.findByText(HOSTED.agent_name);
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(currentLocation.pathname).toBe("/dashboard/agents/connected");
   });
 
@@ -387,15 +411,43 @@ describe("AgentDetailLayout", () => {
     ).toBeInTheDocument();
   });
 
-  it("does not show the Constraints, Improvements and Connections tabs", async () => {
+  it("shows Connections and hides Epochs and Constraints when fix_my_agent is not allowed", async () => {
+    epochsAllowed = false;
     serve(HOSTED);
     renderAt(`${base(HOSTED)}/overview`);
     await screen.findByRole("tab", { name: "Overview" });
-    ["Constraints", "Improvements", "Connections"].forEach((name) => {
+    expect(
+      screen.getByRole("tab", { name: "Connections" }),
+    ).toBeInTheDocument();
+    ["Epochs", "Constraints", "Improvements"].forEach((name) => {
       expect(
         screen.queryByRole("tab", { name: new RegExp(name) }),
       ).not.toBeInTheDocument();
     });
+  });
+
+  it("opens Connections on a hosted agent", async () => {
+    serve(HOSTED);
+    renderAt(`${base(HOSTED)}/connections`);
+    await screen.findByTestId("tab-connections");
+    expect(currentLocation.pathname).toBe(`${base(HOSTED)}/connections`);
+  });
+
+  it("shows the Epochs tab when fix_my_agent is allowed and opens it by path", async () => {
+    serve(HOSTED);
+    renderAt(`${base(HOSTED)}/overview?v=v1-id`);
+    fireEvent.click(await screen.findByRole("tab", { name: "Epochs" }));
+    await screen.findByTestId("tab-epochs");
+    expect(currentLocation.pathname).toBe(`${base(HOSTED)}/epochs`);
+    expect(currentLocation.search).toBe("?v=v1-id");
+  });
+
+  it("shows the Constraints tab when fix_my_agent is allowed and navigates to it", async () => {
+    serve(CODE);
+    renderAt(`${base(CODE)}/overview`);
+    fireEvent.click(await screen.findByRole("tab", { name: "Constraints" }));
+    await screen.findByTestId("tab-constraints");
+    expect(currentLocation.pathname).toBe(`${base(CODE)}/constraints`);
   });
 
   it("opens Environments on a hosted agent", async () => {
@@ -462,6 +514,18 @@ describe("AgentDetailLayout", () => {
     renderAt(`${base(HOSTED)}/overview?v=v1-id`);
     fireEvent.click(await screen.findByRole("tab", { name: "Definition" }));
     await screen.findByTestId("tab-definition");
+    expect(currentLocation.search).toBe("?v=v1-id");
+  });
+
+  it("drops tab-local filters and keeps only ?v= when leaving the Epochs tab", async () => {
+    serve(HOSTED);
+    renderAt(
+      `${base(HOSTED)}/epochs?v=v1-id&environment=env-1&status=ready&search=flight&page=2`,
+    );
+    await screen.findByTestId("tab-epochs");
+    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+    await screen.findByTestId("tab-overview");
+    expect(currentLocation.pathname).toBe(`${base(HOSTED)}/overview`);
     expect(currentLocation.search).toBe("?v=v1-id");
   });
 

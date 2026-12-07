@@ -1902,7 +1902,7 @@ def calculate_meteor(reference, hypothesis, **kwargs):
 def calculate_gleu(reference, hypothesis, **kwargs):
     """
     Compute Google BLEU (GLEU) score.
-    GLEU = min(precision, recall) over all n-grams (1-4).
+    GLEU = min(precision, recall) over the n-gram counts (1-4) pooled jointly.
     More balanced than BLEU for sentence-level evaluation.
 
     Args:
@@ -1912,7 +1912,6 @@ def calculate_gleu(reference, hypothesis, **kwargs):
     Returns:
         dict: {"result": float, "reason": str}
     """
-    import math
     from collections import Counter
 
     ref_str = str(reference).lower().strip()
@@ -1928,27 +1927,16 @@ def calculate_gleu(reference, hypothesis, **kwargs):
     def _ngrams(tokens, n):
         return [tuple(tokens[i : i + n]) for i in range(len(tokens) - n + 1)]
 
-    max_n = min(4, len(ref_tokens), len(hyp_tokens))
-    if max_n == 0:
-        return {"result": 0.0, "reason": "GLEU: 0.0 (tokens too short for n-grams)"}
-
-    log_gleu_prec = 0.0
-    for n in range(1, max_n + 1):
+    total_matches = total_hyp = total_ref = 0
+    for n in range(1, 5):
         ref_ng = Counter(_ngrams(ref_tokens, n))
         hyp_ng = Counter(_ngrams(hyp_tokens, n))
-        total_ref = sum(ref_ng.values())
-        total_hyp = sum(hyp_ng.values())
-        if total_hyp == 0 or total_ref == 0:
-            return {"result": 0.0, "reason": f"GLEU: 0.0 (no {n}-grams)"}
-        clipped = sum(min(hyp_ng[ng], ref_ng[ng]) for ng in hyp_ng)
-        precision = clipped / total_hyp
-        recall = clipped / total_ref
-        gleu_n = min(precision, recall)
-        if gleu_n == 0:
-            return {"result": 0.0, "reason": f"GLEU: 0.0 (zero {n}-gram overlap)"}
-        log_gleu_prec += math.log(gleu_n)
+        total_hyp += sum(hyp_ng.values())
+        total_ref += sum(ref_ng.values())
+        total_matches += sum(min(hyp_ng[ng], ref_ng[ng]) for ng in hyp_ng)
 
-    score = math.exp(log_gleu_prec / max_n)
+    n_all = max(total_hyp, total_ref)
+    score = (total_matches / n_all) if n_all > 0 else 0.0
     score = max(0.0, min(1.0, score))
     return {"result": score, "reason": f"GLEU: {score:.4f}"}
 
@@ -3000,10 +2988,11 @@ def calculate_code_bleu(reference, hypothesis, **kwargs):
     }
     ref_kw = set(t for t in ref_tokens if t in code_keywords)
     hyp_kw = set(t for t in hyp_tokens if t in code_keywords)
-    if ref_kw:
-        kw_score = len(ref_kw & hyp_kw) / len(ref_kw)
-    else:
-        kw_score = 1.0
+    if not ref_kw:
+        # No reference keywords to match: score on BLEU alone, no free keyword credit.
+        score = max(0.0, min(1.0, bleu))
+        return {"result": score, "reason": f"CodeBLEU: {score:.4f} (BLEU={bleu:.4f}, no reference keywords)"}
+    kw_score = len(ref_kw & hyp_kw) / len(ref_kw)
 
     # Combined score (weighted average)
     score = 0.7 * bleu + 0.3 * kw_score
@@ -3052,6 +3041,11 @@ def calculate_accuracy(output, expected, **kwargs):
     return {"result": accuracy, "reason": f"Accuracy: {accuracy:.4f} ({correct}/{len(labels)} correct)"}
 
 
+def _resolve_positive_label(labels, positive_label):
+    """Default to the lexicographically last normalized expected label."""
+    return str(positive_label).lower() if positive_label is not None else max(labels)
+
+
 def calculate_precision_score(output, expected, positive_label=None, **kwargs):
     """
     Compute precision for binary/multiclass classification.
@@ -3060,7 +3054,7 @@ def calculate_precision_score(output, expected, positive_label=None, **kwargs):
     Args:
         output: Predicted label(s).
         expected: Expected label(s).
-        positive_label: The label considered as positive (default: auto-detect).
+        positive_label: The positive class (default: last sorted expected label).
 
     Returns:
         dict: {"result": float (0-1), "reason": str}
@@ -3086,11 +3080,7 @@ def calculate_precision_score(output, expected, positive_label=None, **kwargs):
     if len(preds) != len(labels) or not labels:
         return {"result": 0.0, "reason": f"Invalid input: {len(preds)} preds vs {len(labels)} labels"}
 
-    if positive_label is not None:
-        pos = str(positive_label).lower()
-    else:
-        unique = set(labels)
-        pos = sorted(unique)[0] if unique else ""
+    pos = _resolve_positive_label(labels, positive_label)
 
     tp = sum(1 for p, l in zip(preds, labels) if p == pos and l == pos)
     fp = sum(1 for p, l in zip(preds, labels) if p == pos and l != pos)
@@ -3693,7 +3683,7 @@ def calculate_balanced_accuracy(output, expected, **kwargs):
 
 
 def calculate_f_beta_score(output, expected, beta=1.0, positive_label=None, **kwargs):
-    """Compute F-beta score with configurable beta."""
+    """Compute F-beta for the given positive label or the last sorted expected label."""
     def _parse(val):
         if isinstance(val, list):
             return [str(v).lower() for v in val]
@@ -3711,7 +3701,7 @@ def calculate_f_beta_score(output, expected, beta=1.0, positive_label=None, **kw
     if len(preds) != len(labels) or not labels:
         return {"result": 0.0, "reason": "Invalid input"}
     beta = float(beta)
-    pos = str(positive_label).lower() if positive_label else sorted(set(labels))[0]
+    pos = _resolve_positive_label(labels, positive_label)
     tp = sum(1 for p, l in zip(preds, labels) if p == pos and l == pos)
     fp = sum(1 for p, l in zip(preds, labels) if p == pos and l != pos)
     fn = sum(1 for p, l in zip(preds, labels) if p != pos and l == pos)

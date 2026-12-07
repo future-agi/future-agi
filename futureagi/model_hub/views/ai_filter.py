@@ -821,6 +821,7 @@ def _resolve_simulation_scope(
         raise _grounding_too_broad()
 
     from simulate.models import AgentDefinition, RunTest, TestExecution
+    from simulate.services.voice_binding import workspace_scope_q
 
     organization = workspace.organization
     scope = {
@@ -828,10 +829,10 @@ def _resolve_simulation_scope(
         "workspace_id": str(workspace.id),
     }
     if agent_definition_id:
-        if not AgentDefinition.objects.filter(
+        if not AgentDefinition.no_workspace_objects.filter(
+            workspace_scope_q(workspace, organization.id),
             id=agent_definition_id,
             organization=organization,
-            workspace=workspace,
             deleted=False,
         ).exists():
             raise _grounding_too_broad()

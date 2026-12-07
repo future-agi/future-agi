@@ -42,7 +42,7 @@ type errorBody struct {
 func newErrorBody(code int, status, message string) errorBody {
 	var body errorBody
 	body.Error.Code = code
-	body.Error.Message = models.RedactCredentials(message)
+	body.Error.Message = models.RedactForCaller(message)
 	body.Error.Status = status
 	return body
 }

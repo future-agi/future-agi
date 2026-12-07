@@ -120,8 +120,8 @@ class GetUserTool(BaseTool):
                 f"Workspace Memberships ({len(ws_rows)})", ws_table
             )
 
-        # Organization membership: this organization's only. Memberships of
-        # other organizations are not shown.
+        # Organization membership, limited to the caller's organization. Other
+        # organizations the user belongs to are not shown here.
         org_memberships = [org_membership] if org_membership else []
         org_rows = []
         org_data = []
