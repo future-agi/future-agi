@@ -1,9 +1,8 @@
 import json
 
-from django.db.models import Q
 from django.utils import timezone
 
-from model_hub.models.choices import OwnerChoices, StatusType
+from model_hub.models.choices import StatusType
 from model_hub.models.develop_dataset import Dataset, KnowledgeBaseFile
 from model_hub.models.eval_groups import EvalGroup, History
 from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
@@ -11,6 +10,7 @@ from model_hub.models.experiments import ExperimentsTable
 from model_hub.models.run_prompt import PromptEvalConfig, PromptTemplate
 from model_hub.schema.eval_group import PageType
 from model_hub.serializers.eval_group import EvalGroupSerializer
+from model_hub.utils.eval_template_visibility import visible_eval_template_q
 from model_hub.utils.function_eval_params import (
     get_function_params_schema,
     normalize_eval_runtime_config,
@@ -34,8 +34,15 @@ from tracer.serializers.custom_eval_config import CustomEvalConfigSerializer
 # =============================================================================
 
 
-def _get_eval_templates_for_group(eval_group, deselected_evals=None):
-    """Get filtered eval templates for an eval group."""
+def _get_eval_templates_for_group(
+    eval_group, deselected_evals, organization, workspace
+):
+    """Get the group's eval templates that the caller may read in full.
+
+    A sample group is shared with every organization, so its members are
+    matched against the caller's organization and workspace (see
+    ``visible_eval_template_q``).
+    """
     template_ids = list(
         eval_group.eval_templates.through.objects.filter(
             evalgroup_id=eval_group.id
@@ -43,8 +50,8 @@ def _get_eval_templates_for_group(eval_group, deselected_evals=None):
     )
     templates = filter_eval_templates_for_group_scope(
         EvalTemplate.no_workspace_objects.filter(id__in=template_ids),
-        eval_group.organization,
-        eval_group.workspace,
+        organization,
+        workspace,
     )
     if deselected_evals:
         templates = templates.exclude(id__in=deselected_evals)
@@ -71,10 +78,9 @@ def _filter_global_params_for_template(eval_template, global_params):
 
 
 def _accessible_eval_template_filter(organization, workspace):
-    user_filter = Q(owner=OwnerChoices.USER.value, organization=organization)
-    if workspace:
-        user_filter &= Q(workspace=workspace) | Q(workspace__isnull=True)
-    return Q(owner=OwnerChoices.SYSTEM.value) | user_filter
+    """Same rule as the read side: built-in templates, plus the templates of
+    ``workspace`` and the organization-level rows of ``organization``."""
+    return visible_eval_template_q(getattr(organization, "id", None), workspace)
 
 
 def filter_eval_templates_for_group_scope(queryset, organization, workspace):
@@ -330,7 +336,9 @@ def apply_eval_group_to_observation_span(
     except Project.DoesNotExist as e:
         raise ValueError("Project not found") from e
 
-    eval_templates = _get_eval_templates_for_group(eval_group, deselected_evals)
+    eval_templates = _get_eval_templates_for_group(
+        eval_group, deselected_evals, _org, workspace
+    )
 
     kb_id = filters.get("kb_id", None)
     model = filters.get("model", None)
@@ -442,7 +450,9 @@ def apply_eval_group_to_prompt_template(
     except PromptTemplate.DoesNotExist as e:
         raise Exception("Prompt template not found") from e
 
-    eval_templates = _get_eval_templates_for_group(eval_group, deselected_evals)
+    eval_templates = _get_eval_templates_for_group(
+        eval_group, deselected_evals, _org, workspace
+    )
 
     kb_id = filters.get("kb_id", None)
     error_localizer = filters.get("error_localizer", False)
@@ -536,6 +546,7 @@ def apply_eval_group_to_prompt_template(
 def apply_eval_group_to_dataset(
     eval_group, filters, mapping, user, deselected_evals, workspace, params
 ):
+    _org = get_current_organization() or user.organization
     dataset_id = filters.get("dataset_id", None)
     if not dataset_id:
         raise Exception("Dataset id is required")
@@ -545,7 +556,9 @@ def apply_eval_group_to_dataset(
     except Dataset.DoesNotExist as e:
         raise Exception("Dataset not found") from e
 
-    eval_templates = _get_eval_templates_for_group(eval_group, deselected_evals)
+    eval_templates = _get_eval_templates_for_group(
+        eval_group, deselected_evals, _org, workspace
+    )
 
     # Count existing configs per template for versioning
     current_metrics = UserEvalMetric.objects.filter(
@@ -616,7 +629,9 @@ def apply_eval_group_to_simulate(
     except RunTest.DoesNotExist as e:
         raise Exception("Run test not found") from e
 
-    eval_templates = _get_eval_templates_for_group(eval_group, deselected_evals)
+    eval_templates = _get_eval_templates_for_group(
+        eval_group, deselected_evals, _org, workspace
+    )
 
     # Count existing configs per template for versioning
     current_configs = SimulateEvalConfig.objects.filter(
@@ -693,7 +708,9 @@ def apply_eval_group_to_experiment(
         raise ValueError("Experiment not found") from e
     experiment.dataset = dataset
 
-    eval_templates = _get_eval_templates_for_group(eval_group, deselected_evals)
+    eval_templates = _get_eval_templates_for_group(
+        eval_group, deselected_evals, _org, workspace
+    )
 
     # Count existing configs per template for versioning
     current_metrics = UserEvalMetric.objects.filter(

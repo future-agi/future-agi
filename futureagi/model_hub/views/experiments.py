@@ -101,7 +101,10 @@ from model_hub.services.dataset_table_snapshot import (
 from model_hub.services.lifecycle import bulk_soft_delete
 from model_hub.tasks.experiment_runner import process_experiments
 from model_hub.utils.eval_result_columns import infer_eval_result_column_data_type
-from model_hub.utils.eval_template_visibility import visible_eval_template_ids
+from model_hub.utils.eval_template_visibility import (
+    visible_eval_template_ids,
+    visible_eval_template_q,
+)
 from model_hub.utils.function_eval_params import (
     has_function_params_schema,
     normalize_eval_runtime_config,
@@ -205,10 +208,12 @@ def _scoped_eval_metric_queryset(request, dataset, organization=None):
 
 
 def _scoped_eval_template(organization, template_id):
-    """Return the eval template if it is built-in or owned by the organization."""
+    """Return the eval template if ``organization`` may use it from the current
+    workspace (see ``visible_eval_template_q``)."""
     return EvalTemplate.no_workspace_objects.filter(
-        Q(organization=organization)
-        | Q(owner=OwnerChoices.SYSTEM.value, organization__isnull=True),
+        visible_eval_template_q(
+            getattr(organization, "id", None), get_current_workspace()
+        ),
         id=template_id,
     ).first()
 
@@ -958,6 +963,17 @@ class DatasetExperimentsView(APIView):
             deleted_eval_metric_ids = [
                 metric.id for metric in attached_metrics if metric.template.deleted
             ]
+            # Template choices, output settings and descriptions are shown
+            # only for templates the caller may read in full.
+            caller_organization = (
+                getattr(request, "organization", None) or request.user.organization
+            )
+            deadline.before_query()
+            readable_template_ids = visible_eval_template_ids(
+                [metric.template_id for metric in attached_metrics],
+                getattr(caller_organization, "id", None),
+                getattr(request, "workspace", None) or get_current_workspace(),
+            )
 
             # ── Determine dataset context ─────────────────────────────
             # V2 experiments use a snapshot dataset (rows/columns copied
@@ -1190,8 +1206,12 @@ class DatasetExperimentsView(APIView):
                         em = eval_metric_map.get(eval_id)
                         if em and not em.deleted:
                             col_status = em.status
-                            choices_map = em.template.config.get("choices_map", {})
-                            eval_output_type = em.template.config.get("output", "score")
+                            if str(em.template_id) in readable_template_ids:
+                                template_config = em.template.config
+                                choices_map = template_config.get("choices_map", {})
+                                eval_output_type = template_config.get(
+                                    "output", "score"
+                                )
                             eval_template_id = str(em.template.id)
 
                 column_config.append(
@@ -1402,7 +1422,10 @@ class DatasetExperimentsView(APIView):
                                 data_type = infer_eval_result_column_data_type(
                                     em.template
                                 )
-                                choices_map = em.template.config.get("choices_map", {})
+                                if str(em.template_id) in readable_template_ids:
+                                    choices_map = em.template.config.get(
+                                        "choices_map", {}
+                                    )
                                 group = {
                                     "id": str(eval_id),
                                     "name": em.name,
@@ -1592,6 +1615,7 @@ class DatasetExperimentsView(APIView):
                 for eval in experiment.user_eval_template_ids.select_related("template")
                 .filter(deleted=False, template__deleted=False)
                 .all()
+                if str(eval.template_id) in readable_template_ids
             }
             response_data = {
                 "column_config": column_config,
@@ -4727,6 +4751,30 @@ class _EvalTemplateOutOfScope(ValueError):
     """An eval template that is neither built-in nor owned by the organization."""
 
 
+def _kept_stored_metric(entry, stored_by_id, organization):
+    """Stored metric ``entry`` sends back unchanged (template, config, model,
+    error_localizer, kb_id) on a live template that is built-in or of
+    ``organization``, or None. Anything else takes the scoped lookup."""
+    stored = stored_by_id.get(str(entry.get("id")))
+    if stored is None:
+        return None
+    # json.dumps, not ==, so that true and 1 differ.
+    config = json.dumps(entry.get("config"), sort_keys=True)
+    if (
+        str(stored.template_id) != str(entry["template_id"])
+        or config != json.dumps(stored.config, sort_keys=True)
+        or (stored.model or "") != (entry.get("model") or "")
+        or bool(stored.error_localizer) != bool(entry.get("error_localizer", False))
+        or str(stored.kb_id or "") != str(entry.get("kb_id") or "")
+    ):
+        return None
+    template = stored.template
+    org_id, ws_id = template.organization_id, template.workspace_id
+    built_in = template.owner == OwnerChoices.SYSTEM.value and not (org_id or ws_id)
+    own = org_id is not None and org_id == organization.id
+    return stored if not template.deleted and (built_in or own) else None
+
+
 def _check_eval_entries_before_write(
     eval_entries: list[dict[str, Any]],
     organization: Any,
@@ -4742,6 +4790,10 @@ def _check_eval_entries_before_write(
     Returns the templates keyed by template id. Raises ValueError on the first
     refusal; a template refusal raises _EvalTemplateOutOfScope.
     """
+    if stored_by_id is not None:  # an update lists each metric id at most once
+        ids = [str(entry["id"]) for entry in eval_entries if entry.get("id")]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Duplicate eval metric id")
     stored_by_id = stored_by_id or {}
     for entry in eval_entries:
         stored = stored_by_id.get(str(entry["id"])) if entry.get("id") else None
@@ -4754,7 +4806,10 @@ def _check_eval_entries_before_write(
     templates: dict[str, EvalTemplate] = {}
     for entry in eval_entries:
         template_key = str(entry["template_id"])
-        if template_key in templates:
+        kept = _kept_stored_metric(entry, stored_by_id, organization)
+        if kept:  # write and rerun the stored config, not an equal copy
+            entry["config"] = kept.config
+        if template_key in templates or kept:
             continue
         template = _scoped_eval_template(organization, entry["template_id"])
         if template is None:
@@ -4764,9 +4819,9 @@ def _check_eval_entries_before_write(
     # Mapping translation to snapshot column ids keeps keys and empty values,
     # so checking the incoming mapping gives the same answer as the helpers.
     for entry in eval_entries:
-        _validate_eval_metric_mapping(
-            templates[str(entry["template_id"])], entry.get("config")
-        )
+        kept = _kept_stored_metric(entry, stored_by_id, organization)
+        template = kept.template if kept else templates[str(entry["template_id"])]
+        _validate_eval_metric_mapping(template, entry.get("config"))
     return templates
 
 
@@ -5543,12 +5598,16 @@ def _diff_and_update_evals(
             seen_ids.add(entry_id)
             keep_ids.append(metric.id)
 
+            template = _scoped_eval_template(organization, entry["template_id"])
+            kept = _kept_stored_metric(entry, old_by_id, organization)
+            if kept:  # write and rerun the stored config, not an equal copy
+                entry["config"] = kept.config
+            if template is None and not kept:
+                raise ValueError("Eval template not found")
+            template = template or metric.template
             # FE gets snapshot UUIDs from GET detail, so incoming mapping
             # is already in snapshot UUIDs — no translation needed.
             incoming_mapping = (entry.get("config") or {}).get("mapping", {})
-            template = _scoped_eval_template(organization, entry["template_id"])
-            if template is None:
-                raise ValueError("Eval template not found")
             _validate_eval_metric_mapping(template, {"mapping": incoming_mapping})
 
             if _has_eval_changed(metric, entry, incoming_mapping):

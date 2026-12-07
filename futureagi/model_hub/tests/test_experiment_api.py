@@ -3604,6 +3604,232 @@ class TestExperimentDetailV2TemplateDetails:
         self._assert_hidden(items[str(hidden_metric.id)], hidden)
         self._assert_shown(items[str(shown_metric.id)], shown)
 
+    @pytest.mark.parametrize(
+        "case",
+        ["hidden_switched", "hidden_config_changed", "shown_switched", "new_on_hidden"],
+    )
+    def test_hidden_template_switch_or_config_change_is_refused(
+        self,
+        case,
+        auth_client,
+        experiment,
+        organization,
+        workspace,
+        dataset,
+        sibling_workspace,
+    ):
+        """A stored metric keeps a hidden template only as stored. A PUT that
+        switches a hidden metric to another hidden template, changes a hidden
+        metric's config, switches a visible metric to a hidden template, or adds
+        a new metric on a hidden template is refused, and every stored metric
+        stays as it was."""
+        experiment.snapshot_dataset = dataset
+        experiment.save(update_fields=["snapshot_dataset"])
+        hidden, hidden_metric = self._attach(
+            experiment, organization, workspace, dataset, workspace=sibling_workspace
+        )
+        other_hidden, other_hidden_metric = self._attach(
+            experiment, organization, workspace, dataset, workspace=sibling_workspace
+        )
+        shown, shown_metric = self._attach(experiment, organization, workspace, dataset)
+        metrics = (hidden_metric, other_hidden_metric, shown_metric)
+        stored = UserEvalMetric.no_workspace_objects.values_list(
+            "template_id", "config"
+        )
+        before = {metric.id: stored.get(id=metric.id) for metric in metrics}
+        assert before[hidden_metric.id] == (hidden.id, self.METRIC_CONFIG)
+        assert before[shown_metric.id] == (shown.id, self.METRIC_CONFIG)
+
+        def entry(metric, template, config):
+            return {
+                "id": str(metric.id),
+                "template_id": str(template.id),
+                "name": metric.name,
+                "config": config,
+                "model": metric.model,
+                "error_localizer": metric.error_localizer,
+                "kb_id": metric.kb_id,
+            }
+
+        # Each metric as the edit form sends it back: config null when hidden.
+        sent = {
+            hidden_metric.id: entry(hidden_metric, hidden, None),
+            other_hidden_metric.id: entry(other_hidden_metric, other_hidden, None),
+            shown_metric.id: entry(shown_metric, shown, self.METRIC_CONFIG),
+        }
+        # Exactly one change per case. A switch sends a non-null config, so it
+        # reaches the template check rather than the null-config refusal.
+        if case == "hidden_switched":
+            sent[hidden_metric.id] = entry(
+                hidden_metric, other_hidden, self.METRIC_CONFIG
+            )
+        elif case == "hidden_config_changed":
+            changed = {"mapping": {"output": "col-b"}, "config": {"k": "changed"}}
+            sent[hidden_metric.id] = entry(hidden_metric, hidden, changed)
+        elif case == "shown_switched":
+            sent[shown_metric.id] = entry(shown_metric, hidden, self.METRIC_CONFIG)
+        payload = list(sent.values())
+        if case == "new_on_hidden":
+            payload.append(
+                {
+                    "template_id": str(hidden.id),
+                    "name": "new-metric",
+                    "config": self.METRIC_CONFIG,
+                }
+            )
+
+        with (
+            patch("model_hub.views.experiment_runner.ExperimentRunner"),
+            patch("tfc.temporal.experiments.start_experiment_v2_workflow"),
+        ):
+            response = auth_client.put(
+                f"/model-hub/experiments/v2/{experiment.id}/",
+                {"user_eval_metrics": payload},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Eval template not found" in str(response.data)
+        for metric_id, row in before.items():
+            assert stored.get(id=metric_id) == row
+        attached = experiment.user_eval_template_ids.values_list("id", flat=True)
+        assert set(attached) == {metric.id for metric in metrics}
+        assert not UserEvalMetric.no_workspace_objects.filter(
+            name="new-metric"
+        ).exists()
+
+    @pytest.mark.parametrize(
+        "case",
+        [
+            "model",
+            "error_localizer",
+            "kb_id",
+            "true_vs_1",
+            "one_vs_1_0",
+            "deleted",
+            "other_org",
+        ],
+    )
+    def test_kept_metric_skips_template_lookup_only_as_stored(
+        self,
+        case,
+        auth_client,
+        experiment,
+        organization,
+        workspace,
+        dataset,
+        sibling_workspace,
+        other_org,
+    ):
+        """A stored metric skips the template lookup only when it comes back
+        exactly as stored, on a live template that is built-in or of the
+        caller's organization. So a template the caller cannot see is refused
+        for a changed model, error_localizer or kb_id, for a config that
+        differs only as true vs 1 or 1 vs 1.0, and for an unchanged echo on a
+        deleted or other-organization template. The stored metric stays as it
+        was, its config byte for byte."""
+        import json
+
+        experiment.snapshot_dataset = dataset
+        experiment.save(update_fields=["snapshot_dataset"])
+        where = {"workspace": sibling_workspace}
+        if case == "deleted":
+            # Own workspace, so deletion is the only reason for the refusal.
+            where = {"deleted": True}
+        elif case == "other_org":
+            where = {"organization": other_org, "workspace": None}
+        template, metric = self._attach(
+            experiment, organization, workspace, dataset, **where
+        )
+        stored_x = 1 if case == "one_vs_1_0" else True
+        config = {"mapping": {"output": "col-a"}, "config": {"x": stored_x}}
+        UserEvalMetric.no_workspace_objects.filter(id=metric.id).update(
+            config=config, model="stored-model", kb_id=uuid.uuid4()
+        )
+        fields = ("template_id", "config", "model", "error_localizer", "kb_id")
+        stored = UserEvalMetric.no_workspace_objects.values_list(*fields)
+        before = stored.get(id=metric.id)
+
+        # The metric as the edit form sends it back (config null: hidden),
+        # with exactly one change per case; none for deleted and other_org.
+        sent = {
+            "id": str(metric.id),
+            "template_id": str(template.id),
+            "name": metric.name,
+            "config": None,
+            "model": before[2],
+            "error_localizer": before[3],
+            "kb_id": str(before[4]),
+        }
+        changes = {
+            "model": {"model": "caller-model"},
+            "error_localizer": {"error_localizer": True},
+            "kb_id": {"kb_id": None},
+            "true_vs_1": {"config": {**config, "config": {"x": 1}}},
+            "one_vs_1_0": {"config": {**config, "config": {"x": 1.0}}},
+        }
+        sent.update(changes.get(case, {}))
+
+        with (
+            patch("model_hub.views.experiment_runner.ExperimentRunner"),
+            patch("tfc.temporal.experiments.start_experiment_v2_workflow"),
+        ):
+            response = auth_client.put(
+                f"/model-hub/experiments/v2/{experiment.id}/",
+                {"user_eval_metrics": [sent]},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Eval template not found" in str(response.data)
+        after = stored.get(id=metric.id)
+        assert after == before
+        # == cannot tell 1, 1.0 and True apart; the JSON text can.
+        stored_text = json.dumps(after[1], sort_keys=True)
+        assert stored_text == json.dumps(config, sort_keys=True)
+        attached = experiment.user_eval_template_ids.values_list("id", flat=True)
+        assert list(attached) == [metric.id]
+
+    def test_duplicate_metric_id_is_refused_before_any_write(
+        self, auth_client, experiment, organization, workspace, dataset
+    ):
+        """A PUT that lists the same metric id twice is refused before any
+        write, even when one copy is an unchanged echo and the other a rename."""
+        experiment.snapshot_dataset = dataset
+        experiment.save(update_fields=["snapshot_dataset"])
+        template, metric = self._attach(experiment, organization, workspace, dataset)
+        fields = ("name", "template_id", "config", "model", "error_localizer")
+        stored = UserEvalMetric.no_workspace_objects.values_list(*fields)
+        before = stored.get(id=metric.id)
+        echo = {
+            "id": str(metric.id),
+            "template_id": str(template.id),
+            "name": metric.name,
+            "config": self.METRIC_CONFIG,
+            "model": metric.model,
+            "error_localizer": metric.error_localizer,
+            "kb_id": None,
+        }
+        count = UserEvalMetric.no_workspace_objects.count()
+
+        with (
+            patch("model_hub.views.experiment_runner.ExperimentRunner"),
+            patch("tfc.temporal.experiments.start_experiment_v2_workflow") as start,
+        ):
+            response = auth_client.put(
+                f"/model-hub/experiments/v2/{experiment.id}/",
+                {"user_eval_metrics": [echo, {**echo, "name": "renamed"}]},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Duplicate eval metric id" in str(response.data)
+        assert stored.get(id=metric.id) == before
+        assert UserEvalMetric.no_workspace_objects.count() == count
+        attached = experiment.user_eval_template_ids.values_list("id", flat=True)
+        assert list(attached) == [metric.id]
+        start.assert_not_called()
+
 
 @pytest.mark.django_db
 class TestExperimentEvalColumnConfig:
@@ -3766,6 +3992,176 @@ class TestExperimentEvalColumnConfig:
         assert "config" not in config
         assert config["description"] is None
         assert config["name"] == "Base Eval Column"
+
+
+@pytest.mark.django_db
+class TestEvalColumnTemplateSettings:
+    """Template choices, output settings and descriptions on eval columns, and
+    the template settings in the dataset metric structure, are shown only for
+    templates the caller may read."""
+
+    TEMPLATE_CONFIG = {
+        "required_keys": ["output"],
+        "output": "choices",
+        "choices_map": {"Yes": "pass"},
+        "config_params_desc": {"output": "Synthetic answer"},
+    }
+    HIDDEN_STRUCTURE_KEYS = {"id", "template_id", "name", "error_localizer", "kb_id"}
+
+    @pytest.fixture
+    def sibling_workspace(self, db, organization, user):
+        return Workspace.objects.create(
+            name="Sibling Workspace",
+            organization=organization,
+            created_by=user,
+        )
+
+    def _metric(self, experiment, organization, workspace, dataset, /, **stored):
+        # Positional-only, so ``stored`` may name organization or workspace.
+        template = EvalTemplate.objects.create(
+            name=f"template-{uuid.uuid4().hex[:8]}",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            description="Template description",
+            criteria="Template criteria",
+            config=self.TEMPLATE_CONFIG,
+        )
+        metric = UserEvalMetric.objects.create(
+            name=f"metric-{uuid.uuid4().hex[:8]}",
+            organization=organization,
+            workspace=workspace,
+            dataset=dataset,
+            template=template,
+            config={"mapping": {"output": "col-a"}, "config": {}},
+            status=StatusType.NOT_STARTED.value,
+        )
+        experiment.user_eval_template_ids.add(metric)
+        Column.objects.create(
+            name=f"eval-{metric.name}",
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.EVALUATION.value,
+            source_id=str(metric.id),
+        )
+        if stored:
+            EvalTemplate.no_workspace_objects.filter(id=template.id).update(**stored)
+        return metric
+
+    def _cases(self, experiment, organization, workspace, dataset, sibling_workspace):
+        """Return (metric, readable) pairs: own and true built-in templates
+        are readable; sibling-workspace and other-org templates are not."""
+        other_org = Organization.objects.create(name="Other Org")
+        args = (experiment, organization, workspace, dataset)
+        own = self._metric(*args)
+        builtin = self._metric(
+            *args,
+            owner=OwnerChoices.SYSTEM.value,
+            organization=None,
+            workspace=None,
+        )
+        sibling = self._metric(*args, workspace=sibling_workspace)
+        foreign = self._metric(*args, organization=other_org, workspace=None)
+        return [(own, True), (builtin, True), (sibling, False), (foreign, False)]
+
+    def test_rows_view_shows_settings_for_readable_templates_only(
+        self,
+        auth_client,
+        experiment,
+        organization,
+        workspace,
+        dataset,
+        sibling_workspace,
+    ):
+        cases = self._cases(
+            experiment, organization, workspace, dataset, sibling_workspace
+        )
+        response = auth_client.get(
+            f"/model-hub/experiments/{experiment.id}/?column_config_only=false"
+        )
+        assert response.status_code == status.HTTP_200_OK, response.content
+        result = response.json()["result"]
+        entries = {entry["name"]: entry for entry in result["column_config"]}
+        descriptions = result["metadata"]["description"]
+        for metric, readable in cases:
+            entry = entries[f"eval-{metric.name}"]
+            assert entry["eval_template_id"] == str(metric.template_id)
+            if readable:
+                assert entry["choices_map"] == {"Yes": "pass"}
+                assert entry["output_type"] == "choices"
+                assert descriptions[str(metric.id)] == "Template description"
+            else:
+                assert entry["choices_map"] == {}
+                assert entry["output_type"] is None
+                assert str(metric.id) not in descriptions
+
+    def test_metric_structure_shows_settings_for_readable_templates_only(
+        self,
+        auth_client,
+        experiment,
+        organization,
+        workspace,
+        dataset,
+        sibling_workspace,
+    ):
+        cases = self._cases(
+            experiment, organization, workspace, dataset, sibling_workspace
+        )
+        for metric, readable in cases:
+            response = auth_client.get(
+                f"/model-hub/develops/{dataset.id}/get_eval_structure/{metric.id}/",
+                {"eval_type": "user"},
+            )
+            assert response.status_code == status.HTTP_200_OK, response.content
+            eval_data = response.json()["result"]["eval"]
+            assert eval_data["template_id"] == str(metric.template_id)
+            if readable:
+                assert eval_data["description"] == "Template description"
+                assert eval_data["config_params_desc"] == {"output": "Synthetic answer"}
+            else:
+                assert set(eval_data) == self.HIDDEN_STRUCTURE_KEYS
+                assert "Template description" not in response.content.decode()
+
+    def test_metrics_by_column_shows_settings_for_readable_templates_only(
+        self,
+        auth_client,
+        experiment,
+        organization,
+        workspace,
+        dataset,
+        sibling_workspace,
+        input_column,
+    ):
+        cases = self._cases(
+            experiment, organization, workspace, dataset, sibling_workspace
+        )
+        for metric, _ in cases:
+            UserEvalMetric.no_workspace_objects.filter(id=metric.id).update(
+                config={
+                    "mapping": {"output": str(input_column.id)},
+                    "config": {},
+                    "params": {"threshold": 1},
+                }
+            )
+        response = auth_client.get(
+            "/model-hub/metrics/by-column/", {"column_id": str(input_column.id)}
+        )
+        assert response.status_code == status.HTTP_200_OK, response.content
+        items = {item["id"]: item for item in response.json()["result"]}
+        for metric, readable in cases:
+            item = items[str(metric.id)]
+            assert item["template_id"] == str(metric.template_id)
+            assert item["name"] == metric.name
+            if readable:
+                assert item["eval_required_keys"] == ["output"]
+                assert item["description"] == "Template description"
+                assert item["params"] == {"threshold": 1}
+            else:
+                assert item["eval_required_keys"] == []
+                assert item["description"] == ""
+                assert item["config"] == {}
+                assert item["params"] == {}
+                assert item["run_config"] == {}
 
 
 @pytest.mark.django_db

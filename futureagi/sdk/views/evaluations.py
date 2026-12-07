@@ -3,7 +3,6 @@ from typing import Any
 
 import structlog
 from django.core.exceptions import ValidationError
-from django.db.models import Q
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.parsers import JSONParser
@@ -29,7 +28,11 @@ from evaluations.engine.refusals import (
 from model_hub.models.error_localizer_model import ErrorLocalizerStatus
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.evaluation import Evaluation
-from model_hub.utils.eval_template_visibility import eval_template_workspace_q
+from model_hub.utils.eval_template_visibility import (
+    builtin_eval_template_q,
+    eval_template_workspace_q,
+    visible_eval_template_q,
+)
 from sdk.serializers.contracts import (
     ConfigureEvaluationsRequestSerializer,
     SDKConfigureEvaluationsResponseSerializer,
@@ -159,14 +162,11 @@ class GetEvalStructureEvalIdView(APIView):
             ):
                 raise EvalTemplate.DoesNotExist
 
-            # Older org-level rows (no workspace) belong to the default one.
+            # Org-level rows (no workspace) are shared by every workspace.
             in_workspace = eval_template_workspace_q(workspace)
             # Built-in system templates have neither organization nor workspace.
-            builtin = Q(
-                owner="system", organization__isnull=True, workspace__isnull=True
-            )
             template = EvalTemplate.no_workspace_objects.filter(
-                in_workspace | builtin
+                in_workspace | builtin_eval_template_q()
             ).get(eval_id=eval_id)
             return self._gm.success_response(
                 {
@@ -464,9 +464,6 @@ class StandaloneEvalView_v2(APIView):
             error_localizer_enabled = request.validated_data.get(
                 "error_localizer", False
             )
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
 
             eval_config = {
                 "eval_templates": eval_name,
@@ -481,13 +478,7 @@ class StandaloneEvalView_v2(APIView):
             if not serializer.is_valid():
                 return sdk_validation_error_response(serializer.errors)
 
-            eval_template = EvalTemplate.no_workspace_objects.get(
-                Q(name=eval_name)
-                & (
-                    Q(organization=organization, workspace=request.workspace)
-                    | Q(organization__isnull=True)
-                )
-            )
+            eval_template = serializer.eval_template
 
             is_batched = False
             if inputs and isinstance(list(inputs.values())[0], list):
@@ -602,13 +593,15 @@ class GetEvalsView(APIView):
     )
     def get(self, request, *args, **kwargs):
         try:
-            # Filter to show only system evals and user's organization evals
+            # Built-in templates plus the templates of the caller's workspace.
             organization = (
                 getattr(request, "organization", None) or request.user.organization
             )
             evals = EvalTemplate.no_workspace_objects.filter(
-                Q(organization=organization, workspace=request.workspace)
-                | Q(organization__isnull=True)
+                visible_eval_template_q(
+                    getattr(organization, "id", None),
+                    getattr(request, "workspace", None),
+                )
             ).values(
                 "id",
                 "name",
@@ -682,9 +675,7 @@ class ConfigureEvaluationsView(APIView):
             if not serializer.is_valid():
                 return sdk_validation_error_response(serializer.errors)
 
-            eval_template = EvalTemplate.objects.get(
-                name=serializer.validated_data.get("eval_templates")
-            )
+            eval_template = serializer.eval_template
             from model_hub.utils.jev_templates import validate_jev_binding
 
             # Rejected here, as the dataset run path does, rather than

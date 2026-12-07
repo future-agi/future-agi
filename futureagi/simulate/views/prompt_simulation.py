@@ -17,6 +17,8 @@ from rest_framework.views import APIView
 from accounts.utils import get_request_organization
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
+from model_hub.utils.eval_template_visibility import visible_eval_template_ids
+from model_hub.utils.workspace_scope import request_workspace
 from simulate.models import RunTest, Scenarios, SimulateEvalConfig
 from simulate.serializers.prompt_simulation import (
     ExecutePromptSimulationRequestSerializer,
@@ -210,6 +212,19 @@ class PromptSimulationListCreateView(APIView):
                 return self.gm.bad_request(serializer.errors)
 
             validated_data = serializer.validated_data
+
+            # Every eval template named must be one the caller may read.
+            template_ids = {
+                str(item["template_id"])
+                for item in validated_data.get("evaluations_config") or []
+                if item.get("template_id")
+            }
+            if template_ids - visible_eval_template_ids(
+                template_ids, user_organization.id, request_workspace(request)
+            ):
+                return self.gm.bad_request(
+                    {"evaluations_config": ["Evaluation template not found."]}
+                )
 
             # Get the prompt version
             prompt_version = get_object_or_404(

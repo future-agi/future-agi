@@ -297,13 +297,29 @@ def get_created_by_name(template: "EvalTemplate") -> str:
 
 
 def build_user_eval_list_items(
-    user_evals: Iterable, *, is_experiment_scope: bool = False
+    user_evals: Iterable,
+    *,
+    organization_id,
+    workspace,
+    is_experiment_scope: bool = False,
 ) -> list[dict]:
-    """Build the canonical user-eval item shape used by get_evals_list."""
+    """Build the canonical user-eval item shape used by get_evals_list.
+
+    When the caller may not read a metric's template in full (see
+    ``visible_eval_template_q``), the item keeps its identity fields and
+    carries empty template settings: no required keys, description, config,
+    model, params or run config.
+    """
     from model_hub.models.develop_dataset import Column, SourceChoices
+    from model_hub.utils.eval_template_visibility import visible_eval_template_ids
     from model_hub.utils.evals import NOT_UI_EVALS
 
     user_evals = list(user_evals)
+    readable_template_ids = visible_eval_template_ids(
+        [user_eval.template_id for user_eval in user_evals],
+        organization_id,
+        workspace,
+    )
     column_qs = Column.objects.filter(
         source_id__in=[str(user_eval.id) for user_eval in user_evals],
         deleted=False,
@@ -356,6 +372,17 @@ def build_user_eval_list_items(
             if user_eval.pinned_version_id
             else None,
         }
+        if str(template.id) not in readable_template_ids:
+            item.update(
+                {
+                    "eval_required_keys": [],
+                    "description": "",
+                    "config": {},
+                    "model": "",
+                    "params": {},
+                    "run_config": {},
+                }
+            )
 
         if template.template_type == "composite":
             item.update(
@@ -395,6 +422,7 @@ def build_eval_list_queryset(
         Filtered QuerySet of EvalTemplate
     """
     from model_hub.models.evals_metric import EvalTemplate
+    from model_hub.utils.eval_template_visibility import visible_eval_template_q
 
     # Use no_workspace_objects to bypass the BaseModelManager's automatic
     # workspace filtering — system evals have no workspace/org and would
@@ -403,23 +431,15 @@ def build_eval_list_queryset(
         visible_ui=True,
     )
 
-    # Scoping:
-    # - System evals: always visible, NO workspace filter
-    # - User evals: scoped to org + workspace
+    # Scoping: the shared read rule (built-ins, plus the caller's workspace
+    # and the organization-level rows of the caller's organization).
+    qs = qs.filter(
+        visible_eval_template_q(getattr(organization, "id", None), workspace)
+    )
     if owner_filter == "system":
         qs = qs.filter(owner=OwnerChoices.SYSTEM.value)
     elif owner_filter == "user":
-        user_q = Q(owner=OwnerChoices.USER.value, organization=organization)
-        if workspace:
-            user_q &= Q(workspace=workspace) | Q(workspace__isnull=True)
-        qs = qs.filter(user_q)
-    else:
-        # "all" - system evals (no workspace filter) + user evals (workspace filtered)
-        system_q = Q(owner=OwnerChoices.SYSTEM.value)
-        user_q = Q(owner=OwnerChoices.USER.value, organization=organization)
-        if workspace:
-            user_q &= Q(workspace=workspace) | Q(workspace__isnull=True)
-        qs = qs.filter(system_q | user_q)
+        qs = qs.filter(owner=OwnerChoices.USER.value)
 
     # Search by name (normalize spaces/underscores/hyphens)
     if search:

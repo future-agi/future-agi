@@ -31,8 +31,8 @@ from tracer.utils.eval import evaluate_observation_span
 
 
 def _scoped_eval_template(request, eval_template_id):
-    """The template with this id if the caller may use it: a system template,
-    or one owned by the caller's organization in the request's workspace."""
+    """The template with this id if the caller may use it (see
+    ``visible_eval_template_q``)."""
     from model_hub.services.eval_group import filter_eval_templates_for_group_scope
     from tracer.views.observation_span import _get_request_organization
 
