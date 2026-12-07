@@ -159,7 +159,7 @@ test(
           timeout: UI_READY_TIMEOUT_MS,
         });
         await waitForTerminalResultsLoaded(page, {
-          expectedScenarioKeys: seeded.scenarioKeys,
+          expectedScenarioNames: seeded.scenarioNames,
         });
         await captureUiReviewScreenshot(page, testInfo, 'legacy-guest-completed');
         expect(pageErrors).toEqual([]);

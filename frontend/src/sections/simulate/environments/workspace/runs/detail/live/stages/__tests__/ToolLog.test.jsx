@@ -810,4 +810,26 @@ describe("ToolLog component", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(onRetryEvidence).toHaveBeenCalledTimes(1);
   });
+
+  it("keeps the error box visible and shows Retrying… while refetching after Try again", () => {
+    const onRetryEvidence = vi.fn();
+
+    render(
+      <ToolLog
+        trial={MCP_TRIAL}
+        evidence={null}
+        isLive={false}
+        isLoading={false}
+        isFetching
+        isEvidenceError
+        onRetryEvidence={onRetryEvidence}
+      />,
+    );
+
+    expect(screen.getByTestId("tool-log-evidence-error")).toBeInTheDocument();
+    expect(screen.queryByTestId("tool-log-empty-state")).toBeNull();
+    const retryButton = screen.getByTestId("tool-log-evidence-retry");
+    expect(retryButton).toBeDisabled();
+    expect(retryButton).toHaveTextContent("Retrying…");
+  });
 });

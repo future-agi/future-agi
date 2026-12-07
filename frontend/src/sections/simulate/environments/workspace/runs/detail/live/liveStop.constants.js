@@ -63,10 +63,7 @@ const NON_STOP_LIVE_RUN_STATUSES = new Set([
   LIVE_RUN_STATUS.FAILED,
 ]);
 
-export const DEFAULT_VISIBLE_STOP_HISTORY = 3;
 
-export const cancellingRunToastKey = (executionId) =>
-  executionId ? `simulate-cancelling-run:${executionId}` : null;
 
 export const LIVE_STOP_COPY = Object.freeze({
   stopButtonAriaLabel: "Stop simulation",
@@ -79,11 +76,6 @@ export const LIVE_STOP_COPY = Object.freeze({
   confirmAction: "Stop run",
   retriedAfterStop: (count) => `${count} retried after the stop`,
   defaultProvider: "the provider",
-  historyAriaLabel: "Stop history",
-  historySinglePrefix: "Stop history",
-  historyMultiplePrefix: (count) => `Stop history (${count} · newest first)`,
-  historyShowEarlier: (count) => `Show ${count} earlier`,
-  historyShowFewer: "Show fewer",
   historyStoppedLabel: "Stopped",
   historyStopRequestedLabel: "Stop requested",
   historyStopNotConfirmedLabel: "Stop not confirmed",
@@ -178,7 +170,10 @@ export function resolveStopBannerModel(
   if (!stop) return null;
 
   const resolvedVariant = resolveStopBannerVariant(runStatus, stop, variant);
-  const isWarning = isStopWarningStatus(stop.status);
+  const isWarning =
+    isStopWarningStatus(stop.status) ||
+    runStatus === LIVE_RUN_STATUS.STOP_UNCONFIRMED ||
+    runStatus === LIVE_RUN_STATUS.CLEANUP_FAILED;
 
   if (
     resolvedVariant === LIVE_STOP_BANNER_VARIANT.RESULTS ||

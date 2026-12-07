@@ -596,12 +596,43 @@ export function applyLiveEventsToSnapshot(
 
       case LIVE_VIEW_EVENT_TYPE.SCENARIO_STARTED: {
         promoteQueuedRunToRunning();
+        const startedAttempt = payload?.scenario_attempt;
+        const hasValidStartedAttempt =
+          typeof startedAttempt === "number" &&
+          Number.isInteger(startedAttempt) &&
+          startedAttempt >= 1;
         updateTrial(scenarioKey, (trial) => {
-          if (trial.state !== LIVE_TRIAL_STATE.QUEUED) return trial;
+          const currentAttempt =
+            typeof trial.attempt_number === "number" &&
+            Number.isInteger(trial.attempt_number) &&
+            trial.attempt_number >= 1
+              ? trial.attempt_number
+              : 1;
+          const nextAttemptNumber = hasValidStartedAttempt
+            ? Math.max(currentAttempt, startedAttempt)
+            : trial.attempt_number;
+          const nextState =
+            trial.state === LIVE_TRIAL_STATE.QUEUED
+              ? LIVE_TRIAL_STATE.RUNNING
+              : trial.state;
+          const nextStartedAt =
+            nextState === LIVE_TRIAL_STATE.RUNNING
+              ? trial.started_at ?? event.at ?? null
+              : trial.started_at;
+          if (
+            nextState === trial.state &&
+            nextStartedAt === trial.started_at &&
+            nextAttemptNumber === trial.attempt_number
+          ) {
+            return trial;
+          }
           return {
             ...trial,
-            state: LIVE_TRIAL_STATE.RUNNING,
-            started_at: trial.started_at ?? event.at ?? null,
+            state: nextState,
+            started_at: nextStartedAt,
+            ...(nextAttemptNumber !== undefined
+              ? { attempt_number: nextAttemptNumber }
+              : {}),
           };
         });
         break;
@@ -609,13 +640,34 @@ export function applyLiveEventsToSnapshot(
 
       case LIVE_VIEW_EVENT_TYPE.SCENARIO_RETRIED: {
         promoteQueuedRunToRunning();
+        const explicitAttempt = [
+          payload?.attempt_number,
+          payload?.scenario_attempt,
+          payload?.attempt,
+        ].find(
+          (candidate) =>
+            typeof candidate === "number" &&
+            Number.isInteger(candidate) &&
+            candidate >= 1,
+        );
         updateTrial(scenarioKey, (trial, setNextSeenTurns) => {
+          const currentAttempt =
+            typeof trial.attempt_number === "number" &&
+            Number.isInteger(trial.attempt_number) &&
+            trial.attempt_number >= 1
+              ? trial.attempt_number
+              : 1;
+          const nextAttemptNumber =
+            explicitAttempt != null
+              ? Math.max(currentAttempt, explicitAttempt)
+              : currentAttempt + 1;
           const nextStartedAt = trial.started_at ?? event.at ?? null;
           setNextSeenTurns(new Set());
           if (
             trial.state === LIVE_TRIAL_STATE.RUNNING &&
             trial.started_at === nextStartedAt &&
-            trial.turn_count === 0
+            trial.turn_count === 0 &&
+            trial.attempt_number === nextAttemptNumber
           ) {
             return trial;
           }
@@ -624,6 +676,7 @@ export function applyLiveEventsToSnapshot(
             state: LIVE_TRIAL_STATE.RUNNING,
             started_at: nextStartedAt,
             turn_count: 0,
+            attempt_number: nextAttemptNumber,
           };
         });
         break;

@@ -107,7 +107,7 @@ test(
           timeout: UI_READY_TIMEOUT_MS,
         });
         await expect(page.getByText(LIVE_VIEW_COPY.chipStopped, { exact: true })).toHaveCount(0);
-        await waitForTerminalResultsLoaded(page, { expectedScenarioKeys: ['case-001'] });
+        await waitForTerminalResultsLoaded(page, { expectedScenarioNames: [seeded.scenarioNames[0]] });
         await expect(page.getByText('Cancelling the run')).toHaveCount(0, {
           timeout: UI_READY_TIMEOUT_MS,
         });

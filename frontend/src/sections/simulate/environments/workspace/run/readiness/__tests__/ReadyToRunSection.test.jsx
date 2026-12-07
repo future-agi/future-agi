@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import PropTypes from "prop-types";
-import { render, screen, waitFor } from "src/utils/test-utils";
+import { render, screen, waitFor, within } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
 import { enqueueSnackbar } from "notistack";
 
@@ -765,5 +765,54 @@ describe("ReadyToRunSection", () => {
     rerender(<Section selection={{ running: 2, requested: 4 }} />);
     expect(readyCard).toHaveTextContent("Can't start");
     expect(readyCard).not.toHaveTextContent("Ready to run");
+  });
+
+  it("shows the held reason instead of No blocker when blocked from starting with 0 blockers", () => {
+    report = {
+      computed_at: "2026-12-05T00:00:00Z",
+      validation: { state: "checked" },
+      areas: [{ id: "tool_binding", rows: ["r-limit"] }],
+      rows: [
+        {
+          id: "r-limit",
+          area: "tool_binding",
+          status: "partial",
+          measured: true,
+          reason:
+            "Not yet shown reaching the test world: issue_refund (no call observed yet)",
+        },
+      ],
+      grading: { total: 4, gradable: 4, not_gradable: 0 },
+    };
+
+    const { rerender } = render(
+      <Section
+        selection={{
+          running: 0,
+          requested: 4,
+          held_back: { count: 4 },
+        }}
+      />,
+    );
+
+    const readyCard = screen.getByTestId("ready-to-run");
+    expect(readyCard).toHaveTextContent(
+      "Can't start · All 4 picked scenarios are held back",
+    );
+    expect(readyCard).not.toHaveTextContent("No blocker");
+
+    const limitRow = screen.getByTestId("known-limit");
+    const reasonText = within(limitRow).getByText(
+      /Not yet shown reaching the test world: issue_refund/,
+    );
+    expect(reasonText).not.toHaveStyle({ whiteSpace: "nowrap" });
+
+    report = {
+      ...report,
+      validation: { state: "failed", error: { reason: "agent crashed" } },
+    };
+    rerender(<Section selection={{ running: 0, requested: 4 }} />);
+    expect(readyCard).toHaveTextContent("Can't start · The last check failed");
+    expect(readyCard).not.toHaveTextContent("No blocker");
   });
 });

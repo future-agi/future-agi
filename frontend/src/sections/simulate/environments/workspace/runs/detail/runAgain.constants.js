@@ -64,11 +64,19 @@ export const RETRY_INTERRUPTED_COPY = Object.freeze({
       ? `Retry ${count} unfinished?`
       : "Retry unfinished trials?";
   },
-  leadWithFinished: (finishedCount) =>
-    finishedCount === 1
-      ? "These restart from their seed. The 1 that finished isn't charged again."
-      : `These restart from their seed. The ${finishedCount} that finished aren't charged again.`,
-  leadWithoutFinished: "These restart from their seed.",
+  leadWithFinished: (finishedCount, unfinishedCount = 2) => {
+    const restartSentence =
+      unfinishedCount === 1
+        ? "This restarts from its seed."
+        : "These restart from their seed.";
+    return finishedCount === 1
+      ? `${restartSentence} The 1 that finished isn't charged again.`
+      : `${restartSentence} The ${finishedCount} that finished aren't charged again.`;
+  },
+  leadWithoutFinished: (unfinishedCount = 2) =>
+    unfinishedCount === 1
+      ? "This restarts from its seed."
+      : "These restart from their seed.",
   trialLabel: (scenarioName, trialIndex) =>
     `${scenarioName} · Trial ${trialIndex}`,
   loading: "Checking which trials will restart…",
@@ -77,8 +85,10 @@ export const RETRY_INTERRUPTED_COPY = Object.freeze({
   retryLoadButton: "Try again",
   emptyUnfinished: "There are no unfinished trials left to retry.",
   externalToolsWarningTitle: "Live-system tools may act again",
-  externalToolsWarningBody:
-    "Retrying restarts these trials from their seed. These live-system tools could act again:",
+  externalToolsWarningBody: (unfinishedCount = 2) =>
+    unfinishedCount === 1
+      ? "Retrying restarts this trial from its seed. These live-system tools could act again:"
+      : "Retrying restarts these trials from their seed. These live-system tools could act again:",
   confirmLabel: (count) => (count != null ? `Retry ${count}` : "Retry"),
   confirmingLabel: "Retrying…",
 });

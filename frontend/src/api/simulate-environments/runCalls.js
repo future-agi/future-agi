@@ -8,6 +8,7 @@ import axios, { endpoints } from "src/utils/axios";
 import { normalizeEvalResult } from "src/sections/develop-detail/DataTab/common";
 import { TRACE_COLUMNS } from "src/sections/simulate/environments/workspace/runs/detail/trace/traceTable.constants";
 import { ACTIVE_EXECUTION_STATUSES } from "src/sections/simulate/environments/workspace/runs/runs.constants";
+import { formatTrialAttemptLabel } from "./liveRun.constants";
 
 /** Adapt the v3 run-results contract for the trace table. */
 
@@ -102,11 +103,19 @@ export function mapCallRow(row, evalColumns = []) {
     outcome === "inconclusive" || outcome == null ? "unmeasured" : outcome;
 
   const trialIndex = row?.trial_index ?? null;
+  const rawAttemptNumber = row?.attempt_number;
+  const attemptNumber =
+    typeof rawAttemptNumber === "number" &&
+    Number.isInteger(rawAttemptNumber) &&
+    rawAttemptNumber >= 1
+      ? rawAttemptNumber
+      : null;
   const scenarioName =
-    row?.source_scenario_key ||
     row?.scenario ||
+    row?.source_scenario_key ||
     row?.customer_name ||
     "Untitled scenario";
+  const trialAttemptLabel = formatTrialAttemptLabel(trialIndex, attemptNumber);
   return {
     id: row?.id,
     goal: row?.goal || row?.scenario || "Untitled goal",
@@ -114,8 +123,8 @@ export function mapCallRow(row, evalColumns = []) {
     // The receipt's typed failure: which side broke (agent, grading, infrastructure, ...) and how.
     failureDomain: row?.failure_domain ?? null,
     failureCode: row?.failure_code ?? null,
-    scenario: trialIndex
-      ? `${scenarioName} · Trial ${trialIndex}`
+    scenario: trialAttemptLabel
+      ? `${scenarioName} · ${trialAttemptLabel}`
       : scenarioName,
     sourceScenario: scenarioName,
     // The key a re-run sends; null on calls the harness never tagged.
@@ -124,6 +133,7 @@ export function mapCallRow(row, evalColumns = []) {
     outcomeReason: row?.outcome_reason ?? null,
     requiredEvalsFailed: row?.required_evals_failed ?? [],
     trialIndex,
+    attemptNumber,
     scenarioDetails: row?.scenario_details ?? null,
     idealOutcome: row?.ideal_outcome ?? null,
     conversationBranch: row?.conversation_branch ?? null,

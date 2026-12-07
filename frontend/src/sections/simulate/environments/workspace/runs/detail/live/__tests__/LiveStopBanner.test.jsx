@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { LIVE_RUN_STATUS } from "src/api/simulate-environments/liveRun.constants";
-import LiveStopBanner, { LiveStopStatusChip } from "../LiveStopBanner";
+import LiveStopBanner from "../LiveStopBanner";
 import {
   LIVE_STOP_BANNER_VARIANT,
   RUN_STOP_CONFIRMED_BY,
@@ -267,10 +267,11 @@ describe("LiveStopBanner", () => {
       rerender(
         <LiveStopBanner
           stop={endpointStop}
-          runStatus={LIVE_RUN_STATUS.INTERRUPTED}
+          runStatus={LIVE_RUN_STATUS.STOP_UNCONFIRMED}
         />,
       );
       const resultsAlert = screen.getByRole("alert");
+      expect(resultsAlert).toHaveClass("MuiAlert-colorWarning");
       expect(resultsAlert).toHaveTextContent(/can't be confirmed/);
       expect(resultsAlert).toHaveTextContent(
         "This agent runs at its own URL, so we can't see it stop.",
@@ -279,8 +280,8 @@ describe("LiveStopBanner", () => {
   });
 });
 
-describe("LiveStopStatusChip and resolveLiveStopChipStatus", () => {
-  it("shows Stopped chip ONLY after confirmed non-endpoint stop", () => {
+describe("resolveLiveStopChipStatus", () => {
+  it("resolves Stopped ONLY after confirmed non-endpoint stop", () => {
     const confirmedProvider = buildStop({
       status: RUN_STOP_STATUS.CONFIRMED,
       kind: RUN_STOP_KIND.PROVIDER,
@@ -302,22 +303,14 @@ describe("LiveStopStatusChip and resolveLiveStopChipStatus", () => {
     expect(
       resolveLiveStopChipStatus(LIVE_RUN_STATUS.STOPPED, confirmedSandbox),
     ).toBe(LIVE_RUN_STATUS.STOPPED);
-
-    render(
-      <LiveStopStatusChip
-        runStatus={LIVE_RUN_STATUS.STOPPED}
-        stop={confirmedProvider}
-      />,
-    );
-    expect(screen.getByText("Stopped")).toBeInTheDocument();
   });
 
-  it("never shows Stopped on stop_requested, stop_unconfirmed, cleanup_failed, or endpoint", () => {
+  it("never resolves Stopped on stop_requested, stop_unconfirmed, cleanup_failed, or endpoint", () => {
     const cases = [
       {
         runStatus: LIVE_RUN_STATUS.STOP_REQUESTED,
         stop: buildStop({ status: RUN_STOP_STATUS.REQUESTED }),
-        expectedLabel: "Stop requested",
+        expectedStatus: LIVE_RUN_STATUS.STOP_REQUESTED,
       },
       {
         runStatus: LIVE_RUN_STATUS.STOP_UNCONFIRMED,
@@ -325,7 +318,7 @@ describe("LiveStopStatusChip and resolveLiveStopChipStatus", () => {
           status: RUN_STOP_STATUS.UNCONFIRMED,
           confirmed_by: RUN_STOP_CONFIRMED_BY.PROVIDER_CALL_OPEN,
         }),
-        expectedLabel: "Stop not confirmed",
+        expectedStatus: LIVE_RUN_STATUS.STOP_UNCONFIRMED,
       },
       {
         runStatus: LIVE_RUN_STATUS.CLEANUP_FAILED,
@@ -335,7 +328,7 @@ describe("LiveStopStatusChip and resolveLiveStopChipStatus", () => {
           status: RUN_STOP_STATUS.CLEANUP_FAILED,
           confirmed_by: RUN_STOP_CONFIRMED_BY.CLEANUP_FAILED,
         }),
-        expectedLabel: "Cleanup failed",
+        expectedStatus: LIVE_RUN_STATUS.CLEANUP_FAILED,
       },
       {
         runStatus: LIVE_RUN_STATUS.STOPPED,
@@ -344,26 +337,23 @@ describe("LiveStopStatusChip and resolveLiveStopChipStatus", () => {
           provider: null,
           status: RUN_STOP_STATUS.REQUESTED,
         }),
-        expectedLabel: "Stop requested",
+        expectedStatus: LIVE_RUN_STATUS.STOP_REQUESTED,
       },
       {
         // Defensive: even if status says stopped while stop record is unconfirmed.
         runStatus: LIVE_RUN_STATUS.STOPPED,
         stop: buildStop({ status: RUN_STOP_STATUS.UNCONFIRMED }),
-        expectedLabel: "Stop not confirmed",
+        expectedStatus: LIVE_RUN_STATUS.STOP_UNCONFIRMED,
       },
     ];
 
     for (const testCase of cases) {
-      const { unmount } = render(
-        <LiveStopStatusChip
-          runStatus={testCase.runStatus}
-          stop={testCase.stop}
-        />,
+      expect(resolveLiveStopChipStatus(testCase.runStatus, testCase.stop)).toBe(
+        testCase.expectedStatus,
       );
-      expect(screen.getByText(testCase.expectedLabel)).toBeInTheDocument();
-      expect(screen.queryByText("Stopped")).not.toBeInTheDocument();
-      unmount();
+      expect(
+        resolveLiveStopChipStatus(testCase.runStatus, testCase.stop),
+      ).not.toBe(LIVE_RUN_STATUS.STOPPED);
     }
   });
 
@@ -384,13 +374,5 @@ describe("LiveStopStatusChip and resolveLiveStopChipStatus", () => {
   it("uses warning role (amber dot) for stop_requested status chip", async () => {
     const { STATUS_META } = await import("../../../runs.constants");
     expect(STATUS_META.stop_requested.role).toBe("warning");
-
-    render(
-      <LiveStopStatusChip
-        runStatus={LIVE_RUN_STATUS.STOP_REQUESTED}
-        stop={buildStop({ status: RUN_STOP_STATUS.REQUESTED })}
-      />,
-    );
-    expect(screen.getByText("Stop requested")).toBeInTheDocument();
   });
 });

@@ -99,7 +99,7 @@ vi.mock("notistack", async (importOriginal) => ({
 
 // Stub only unrelated off-tab drawers/charts; keep RunDetail, useLiveRun,
 // useResumeRun, useRerunCallsInRun, useLiveToResultsHandoff, RunResultsHeader,
-// RunStopHistoryLine, and RunTraceTable real.
+// LiveStopBanner, and RunTraceTable real.
 vi.mock("../../RunAnalytics", () => ({ default: () => null }));
 vi.mock("../../RunReport", () => ({ default: () => null }));
 vi.mock("../../CallDrawer", () => ({ default: () => null }));

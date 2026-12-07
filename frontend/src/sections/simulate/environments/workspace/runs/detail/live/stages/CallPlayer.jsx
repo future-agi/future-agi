@@ -1367,6 +1367,15 @@ export default function CallPlayer({
     () => new Map(laneRows.map((row) => [row.id, row])),
     [laneRows],
   );
+  const hasInlineLabeledLanes = useMemo(
+    () =>
+      laneRows.some(
+        (lane) =>
+          lane.role === LIVE_TURN_ROLE.WORKER ||
+          lane.role === LIVE_TURN_ROLE.SYSTEM,
+      ),
+    [laneRows],
+  );
 
   const isListenExpiredReason =
     isListenExpired ||
@@ -1549,9 +1558,10 @@ export default function CallPlayer({
             </Typography>
           )}
 
-          {timeline.lanes
-            .filter((lane) => lane.role !== LIVE_TURN_ROLE.WORKER)
-            .map((lane) => (
+          {!hasInlineLabeledLanes &&
+            timeline.lanes
+              .filter((lane) => lane.role !== LIVE_TURN_ROLE.WORKER)
+              .map((lane) => (
               <Stack
                 key={lane.id}
                 direction="row"
@@ -1596,7 +1606,64 @@ export default function CallPlayer({
           )}
         </Stack>
 
-        <Box sx={{ px: 2.5, pt: 0.75 }}>
+        <Box
+          sx={{
+            px: 2.5,
+            pt: 0.75,
+            ...(hasInlineLabeledLanes
+              ? { display: "flex", alignItems: "stretch", gap: 1 }
+              : {}),
+          }}
+        >
+          {hasInlineLabeledLanes && (
+            <Box
+              data-testid="call-timeline-lane-labels"
+              sx={{ position: "relative", width: 120, flexShrink: 0 }}
+            >
+              {laneRows.map((lane) => (
+                <Box
+                  key={lane.id}
+                  data-testid="call-lane-label"
+                  data-lane-label-role={lane.role}
+                  sx={{
+                    position: "absolute",
+                    left: 0,
+                    right: 0,
+                    top: `${(lane.y / svgHeight) * 100}%`,
+                    height: `${(lane.height / svgHeight) * 100}%`,
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 0.5,
+                    pr: 0.5,
+                  }}
+                >
+                  <Box
+                    sx={{
+                      width: 6,
+                      height: 6,
+                      borderRadius: "50%",
+                      bgcolor: laneColors[lane.role],
+                      flexShrink: 0,
+                    }}
+                  />
+                  <Typography
+                    noWrap
+                    title={lane.label}
+                    sx={{
+                      typography: "s3",
+                      fontWeight:
+                        lane.role === LIVE_TURN_ROLE.WORKER ? 600 : 500,
+                      color: "text.secondary",
+                      minWidth: 0,
+                    }}
+                  >
+                    {lane.label}
+                  </Typography>
+                </Box>
+              ))}
+            </Box>
+          )}
+          <Box sx={{ flex: 1, minWidth: 0 }}>
           <svg
             data-testid="call-timeline-svg"
             viewBox={`0 0 ${CALL_TIMELINE_LAYOUT.VIEWBOX_WIDTH} ${svgHeight}`}
@@ -1652,18 +1719,7 @@ export default function CallPlayer({
                       <title>{tick.label}</title>
                     </circle>
                   ))}
-                  <text
-                    x="8"
-                    y={lane.cy + 4}
-                    fontSize="12"
-                    fontWeight="600"
-                    fill={theme.palette.text.secondary}
-                    stroke={theme.palette.background.paper}
-                    strokeWidth="3"
-                    paintOrder="stroke"
-                  >
-                    {lane.label}
-                  </text>
+                  <title>{lane.label}</title>
                 </g>
               ) : (
                 <g key={lane.id} data-lane-role={lane.role}>
@@ -1738,18 +1794,7 @@ export default function CallPlayer({
                       });
                     })}
                   {lane.role === LIVE_TURN_ROLE.SYSTEM && (
-                    <text
-                      x="8"
-                      y={lane.cy + 4}
-                      fontSize="12"
-                      fontWeight="600"
-                      fill={theme.palette.text.secondary}
-                      stroke={theme.palette.background.paper}
-                      strokeWidth="3"
-                      paintOrder="stroke"
-                    >
-                      {lane.label}
-                    </text>
+                    <title>{lane.label}</title>
                   )}
                 </g>
               ),
@@ -1902,6 +1947,7 @@ export default function CallPlayer({
               strokeWidth="2"
             />
           </svg>
+          </Box>
         </Box>
 
         {showRecordingPlayer && (

@@ -117,3 +117,15 @@ export const LIVE_WS_MAX_RETRY_MS = 30000;
 
 export const isTerminalLiveRunStatus = (status) =>
   TERMINAL_LIVE_RUN_STATUSES.has(status);
+
+export function formatTrialAttemptLabel(trialIndex, attemptNumber) {
+  if (trialIndex == null) return null;
+  if (
+    typeof attemptNumber === "number" &&
+    Number.isFinite(attemptNumber) &&
+    attemptNumber > 1
+  ) {
+    return `Trial ${trialIndex} · attempt ${Math.floor(attemptNumber)}`;
+  }
+  return `Trial ${trialIndex}`;
+}

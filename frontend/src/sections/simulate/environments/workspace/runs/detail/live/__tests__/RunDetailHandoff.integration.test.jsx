@@ -104,7 +104,7 @@ vi.mock("../../../../hooks/useSimulationAccess", () => ({
 }));
 
 // Stub only unrelated off-tab drawers/charts; keep RunDetail, RunResultsHeader,
-// RunStopHistoryLine, RunCostDrawer, RunTraceTable, TraceTable, and StatusFilterChips REAL.
+// LiveStopBanner, RunCostDrawer, RunTraceTable, TraceTable, and StatusFilterChips REAL.
 vi.mock("../../RunAnalytics", () => ({ default: () => null }));
 vi.mock("../../RunReport", () => ({ default: () => null }));
 vi.mock("../../CallDrawer", () => ({ default: () => null }));
@@ -244,7 +244,7 @@ function makeTask(id, goal, scenario, status, scenarioKey) {
   };
 }
 
-describe("RunDetail + RunTraceTable + RunStopHistoryLine + RunCostDrawer integration (T20, T22)", () => {
+describe("RunDetail + RunTraceTable + LiveStopBanner + RunCostDrawer integration (T20, T22)", () => {
   beforeEach(() => {
     useRunCalls.mockReset();
     useLiveRun.mockReset();
@@ -916,6 +916,23 @@ describe("RunDetail + RunTraceTable + RunStopHistoryLine + RunCostDrawer integra
         },
       },
       /cleanup failed/i,
+    ],
+    [
+      "Stop requested",
+      {
+        status: LIVE_RUN_STATUS.STOP_UNCONFIRMED,
+        stop: {
+          status: "requested",
+          kind: "endpoint",
+          provider: null,
+          requested_at: "2026-12-04T10:16:00.000Z",
+          confirmed_at: null,
+          confirmed_by: null,
+          check_window_minutes: null,
+          cleanup_grace_minutes: null,
+        },
+      },
+      /can't be confirmed/i,
     ],
   ])(
     "keeps %s visible as a warning banner under RunResultsHeader instead of hiding it in a tooltip",

@@ -215,8 +215,8 @@ export default function RetryInterruptedDialog({
 
   const leadText =
     finishedCount > 0
-      ? RETRY_INTERRUPTED_COPY.leadWithFinished(finishedCount)
-      : RETRY_INTERRUPTED_COPY.leadWithoutFinished;
+      ? RETRY_INTERRUPTED_COPY.leadWithFinished(finishedCount, unfinished.length)
+      : RETRY_INTERRUPTED_COPY.leadWithoutFinished(unfinished.length);
 
   let content = null;
   if (isLoading) {
@@ -300,7 +300,9 @@ export default function RetryInterruptedDialog({
               {RETRY_INTERRUPTED_COPY.externalToolsWarningTitle}
             </Typography>
             <Typography sx={{ typography: "s2", mt: 0.25 }}>
-              {RETRY_INTERRUPTED_COPY.externalToolsWarningBody}
+              {RETRY_INTERRUPTED_COPY.externalToolsWarningBody(
+                unfinished.length,
+              )}
             </Typography>
             <Box component="ul" sx={{ m: 0, mt: 0.5, pl: 2.25 }}>
               {externalActionTools.map((toolName) => (
