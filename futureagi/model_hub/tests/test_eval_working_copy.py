@@ -1087,9 +1087,12 @@ class TestWorkingCopyRegressionGuards:
       grading once version resolution returns active rows.
     """
 
+    @pytest.mark.parametrize("enabled", [0, 1])
     def test_guard_default_use_working_copy_false_calls_resolve_version(
-        self, monkeypatch, organization, workspace, user
+        self, monkeypatch, organization, workspace, user, enabled
     ):
+        from django.test import override_settings
+
         template = _create_llm_template(
             organization,
             workspace,
@@ -1114,19 +1117,27 @@ class TestWorkingCopyRegressionGuards:
 
         monkeypatch.setattr(instance_module, "resolve_version", _spy_resolve)
 
-        eval_inst, _criteria = create_eval_instance(
-            eval_class=_CapturingEvaluator,
-            eval_template=template,
-            config={},
-            model="turing_small",
-            organization_id=str(organization.id),
-            workspace_id=str(workspace.id),
-        )
+        with override_settings(EVAL_BUILD_FROM_VERSION_ENABLED=enabled):
+            eval_inst, _criteria = create_eval_instance(
+                eval_class=_CapturingEvaluator,
+                eval_template=template,
+                config={},
+                model="turing_small",
+                organization_id=str(organization.id),
+                workspace_id=str(workspace.id),
+            )
 
-        assert len(resolve_calls) == 1
-        assert eval_inst.kwargs["rule_prompt"] == "Saved V1 criteria {{input}}"
-        assert eval_inst.kwargs["model"] == "turing_large"
-        assert eval_inst.kwargs["pass_threshold"] == 0.3
+        assert len(resolve_calls) == (1 if enabled else 0)
+        assert eval_inst.kwargs["model"] == "turing_small"
+        if enabled:
+            assert eval_inst.kwargs["rule_prompt"] == "Saved V1 criteria {{input}}"
+            assert eval_inst.kwargs["pass_threshold"] == 0.3
+        else:
+            assert (
+                eval_inst.kwargs["rule_prompt"]
+                == "Edited working copy criteria {{input}}"
+            )
+            assert eval_inst.kwargs["pass_threshold"] == 0.9
 
     def test_guard_llm_working_copy_reads_live_row_fields(
         self, organization, workspace, user
