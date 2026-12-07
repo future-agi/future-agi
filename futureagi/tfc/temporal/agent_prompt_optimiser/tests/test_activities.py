@@ -16,6 +16,7 @@ import pytest
 from temporalio.exceptions import ApplicationError
 
 import tfc.temporal.agent_prompt_optimiser.activities as activities
+from model_hub.utils.custom_model_credentials import PROVIDER_UNKNOWN
 from simulate.models import (
     AgentOptimiser,
     AgentOptimiserRun,
@@ -112,13 +113,13 @@ def test_activity_forwards_org_api_key_and_issues(
 ):
     seen = {}
 
-    def fake_get_api_key(model_name, organization_id, workspace_id=None):
+    def fake_get_credentials(model_name, organization_id, workspace_id=None):
         seen["model_name"] = model_name
         seen["organization_id"] = organization_id
         seen["workspace_id"] = workspace_id
-        return "sk-user-key"
+        return "sk-user-key", "gemini"
 
-    monkeypatch.setattr(activities, "get_api_key_for_model", fake_get_api_key)
+    monkeypatch.setattr(activities, "get_credentials_for_model", fake_get_credentials)
 
     _run_activity(str(prompt_optimiser_run.id))
 
@@ -132,6 +133,7 @@ def test_activity_forwards_org_api_key_and_issues(
     assert len(RecordingAgent.calls) == 1
     kwargs = RecordingAgent.calls[0]
     assert kwargs["api_key"] == "sk-user-key"
+    assert kwargs["api_key_provider"] == "gemini"
     assert kwargs["issues"] == ISSUES
 
 
@@ -142,11 +144,34 @@ def test_activity_missing_api_key_is_non_retryable(
     def missing_key(**_kwargs):
         raise ValueError("API key not found for gemini/gemini-2.5-pro")
 
-    monkeypatch.setattr(activities, "get_api_key_for_model", missing_key)
+    monkeypatch.setattr(activities, "get_credentials_for_model", missing_key)
 
     with pytest.raises(ApplicationError) as captured:
         _run_activity(str(prompt_optimiser_run.id))
 
     assert captured.value.non_retryable is True
     assert "API key not found" in str(captured.value)
+    assert RecordingAgent.calls == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_activity_gepa_dict_credential_without_provider_is_non_retryable(
+    prompt_optimiser_run, activity_env, monkeypatch
+):
+    prompt_optimiser_run.optimiser_type = AgentPromptOptimiserRun.OptimiserType.GEPA
+    prompt_optimiser_run.save(update_fields=["optimiser_type"])
+    monkeypatch.setattr(
+        activities,
+        "get_credentials_for_model",
+        lambda **_kwargs: (
+            {"api_key": "synthetic-key", "api_base": "https://llm.example.test/v1"},
+            None,
+        ),
+    )
+
+    with pytest.raises(ApplicationError) as captured:
+        _run_activity(str(prompt_optimiser_run.id))
+
+    assert captured.value.non_retryable is True
+    assert PROVIDER_UNKNOWN in str(captured.value)
     assert RecordingAgent.calls == []
