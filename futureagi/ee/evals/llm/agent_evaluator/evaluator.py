@@ -1192,7 +1192,7 @@ class AgentEvaluator:
         # no XML tags. Forwarded to `_run_agent` and appended to system_prompt.
         tool_scaffolding = ""
 
-        context_data_summary = {}
+        context_data_summary: dict[str, dict[str, Any]] = {}
 
         # Inject few-shot feedback examples into the rendered prompt
         # Few-shot feedback examples follow the rendered prompt. They are kept
@@ -1312,6 +1312,7 @@ class AgentEvaluator:
         if not auto_roots:
             # Only do this if auto-context didn't already handle it
             import json as _json_explicit
+            import json as _json
 
             from ai_tools.tools.web.trace_explorer import load_context_data as _load_ctx
 
@@ -1348,36 +1349,20 @@ class AgentEvaluator:
                     f"\n## How to Use the `explore_trace` Tool\n"
                     f'eval_id="{self._current_eval_id}". The tool reads the '
                     f"context loaded above AND fetches full span content from the "
-                    f"database on demand. The summaries below carry only counts "
-                    f"and metadata — for actual conversation content (user "
+                    f"database on demand. For actual conversation content (user "
                     f"messages, agent replies, tool I/O) you MUST call "
                     f"`span_detail` on the relevant span_id. Metadata alone is "
                     f"rarely sufficient to judge quality.\n\n"
                 )
                 for _root, _size in _explicit_loaded:
                     _kwarg = f"{_root}_context"
-                    _rd = kwargs.get(_kwarg, {})
-                    tool_scaffolding += f"**{_root}**:\n"
-                    if isinstance(_rd, dict):
-                        if _root == "trace" and _rd.get("span_count"):
-                            tool_scaffolding += (
-                                f"  Spans: {_rd['span_count']}, "
-                                f"Errors: {_rd.get('error_count', 0)}\n"
-                                f"  Path: iterate `trace_context.spans[N]` (each has "
-                                f"`id`, `name`, `observation_type`, `status`) → "
-                                f'`span_detail` query="<id>" for input/output.\n'
-                            )
-                        elif _root == "session" and _rd.get("trace_count"):
-                            tool_scaffolding += (
-                                f"  Traces: {_rd['trace_count']}, "
-                                f"Spans: {_rd.get('total_spans', 0)}\n"
-                                f"  Path: iterate `session_context.traces[N].spans[M]` "
-                                f'(IDs already inlined) → `span_detail` query="<id>" '
-                                f"for actual user/agent messages. Drill into multiple "
-                                f"traces when judging multi-turn behavior.\n"
-                            )
-                        elif _root in EXPLICIT_PATH_BY_ROOT:
-                            tool_scaffolding += EXPLICIT_PATH_BY_ROOT[_root]
+                    _data = kwargs.get(_kwarg, {})
+                    _summary = _summarize_root_data(_data)
+                    if _summary:
+                        context_data_summary[_root] = _summary
+                    if _root in EXPLICIT_PATH_BY_ROOT:
+                        tool_scaffolding += f"**{_root}**:\n"
+                        tool_scaffolding += EXPLICIT_PATH_BY_ROOT[_root]
 
         if row_context and has_full_row:
             import json as _json

@@ -77,3 +77,52 @@ def test_dataset_summary_is_in_user_prompt_not_system_scaffolding():
     assert "Context Reference" in system_scaffolding
     assert "How to Explore" in system_scaffolding
     assert EXPLORE_TRACE_ACTIONS_MENU in system_scaffolding
+
+
+@pytest.mark.parametrize(
+    ("root", "flag", "context", "expected_fields"),
+    [
+        (
+            "trace",
+            "trace_context",
+            {"span_count": "7319", "error_count": "8421"},
+            {"span_count": 7319, "error_count": 8421},
+        ),
+        (
+            "session",
+            "session_context",
+            {"trace_count": "6153", "total_spans": "9274"},
+            {"trace_count": 6153, "total_spans": 9274},
+        ),
+    ],
+)
+def test_explicit_context_summary_is_in_user_prompt_not_system_scaffolding(
+    root, flag, context, expected_fields
+):
+    evaluator = AgentEvaluator(
+        rule_prompt="Evaluate the supplied context.",
+        model="turing_large",
+        output_type="Pass/Fail",
+        organization_id="org-1",
+        workspace_id="ws-1",
+        data_injection={flag: True},
+    )
+    agent_result = {
+        "content": '{"result": "Pass", "explanation": "ok"}',
+        "tool_calls": [],
+    }
+    with (
+        patch.object(evaluator, "_build_llm_override", return_value={}),
+        patch.object(evaluator, "_run_agent", return_value=agent_result) as run_agent,
+        patch("ai_tools.tools.web.trace_explorer.load_context_data") as load_context_data,
+    ):
+        evaluator.run(**{f"{root}_context": context, "required_keys": []})
+
+    load_context_data.assert_called_once()
+    user_prompt = run_agent.call_args.args[0]
+    system_scaffolding = run_agent.call_args.kwargs["tool_scaffolding"]
+
+    assert f'"{root}": {{' in user_prompt
+    for field, expected in expected_fields.items():
+        assert f'"{field}": {expected}' in user_prompt
+        assert str(context[field]) not in system_scaffolding
