@@ -197,6 +197,23 @@ describe("The copy's design", () => {
 });
 
 describe("Validation progress and timeout recovery", () => {
+  it("hides the previous validation status while a continued copy is queued", () => {
+    const job = jobOf("queued");
+    job.conversation = {
+      events: [{
+        kind: "authoring_activity",
+        sequence: 1,
+        payload: {
+          event_type: "design_validation_progress",
+          event: { phase: "postgres", completed: 30, total: 100, state: "failed" },
+        },
+      }],
+    };
+    render(job);
+    expect(screen.queryByText("Validation stopped")).not.toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+  });
+
   it("shows real counts without claiming the copy is ready", () => {
     const job = jobOf("provisioning");
     job.conversation = {

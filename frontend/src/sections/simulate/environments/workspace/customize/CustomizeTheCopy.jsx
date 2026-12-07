@@ -83,7 +83,7 @@ export default function CustomizeTheCopy({ jobId, job, chat }) {
   const canRecover =
     state === "failed" && metadata.customization_can_continue === true;
   const validation = designValidationProgress(job?.conversation);
-  const showValidation = !finished && !parked && validation;
+  const showValidation = !finished && !parked && state !== "queued" && validation;
   const validationCount =
     validation?.total > 0
       ? Math.min(validation.total, Math.max(0, validation.completed || 0))
