@@ -1460,7 +1460,8 @@ def test_shared_report_populates_trial_duration_ms_from_receipt_and_call_fallbac
 def test_shared_report_never_leaks_description_summary_or_evidence_for_machine_key_scenario(
     auth_client, api_client, user, workspace
 ):
-    from simulate.models import HostedHarnessScenario
+    from simulate.models import HarnessSuiteVersion, HostedHarnessScenario
+    from simulate.models.harness_versioning import VersionOrigin, VersionStatus
 
     run = _create_hosted_run(
         user=user,
@@ -1469,6 +1470,49 @@ def test_shared_report_never_leaks_description_summary_or_evidence_for_machine_k
         job_state=HostedHarnessJob.State.COMPLETED,
         exec_status=TestExecution.ExecutionStatus.COMPLETED,
     )
+    pinned_documents = {
+        "scenarios": [
+            {
+                "scenario_key": "evidence-5c9e632b011d",
+                "name": "evidence-5c9e632b011d",
+                "description": "PRIVATE_SUITE_DOC_DESCRIPTION",
+                "summary": "PRIVATE_SUITE_DOC_SUMMARY",
+                "evidence": {
+                    "title": "PRIVATE_SUITE_DOC_EVIDENCE_TITLE",
+                    "description": "PRIVATE_SUITE_DOC_EVIDENCE_DESC",
+                },
+            },
+            {
+                "scenario_key": "case-002",
+                "name": "case-002",
+                "description": "PRIVATE_SAFE_SUITE_DOC_DESCRIPTION",
+            },
+        ]
+    }
+    if run.suite_version_id is not None:
+        HarnessSuiteVersion.no_workspace_objects.filter(id=run.suite_version_id).update(
+            documents=pinned_documents
+        )
+    else:
+        suite_version = HarnessSuiteVersion.no_workspace_objects.create(
+            job=run.environment or run,
+            organization=user.organization,
+            workspace=workspace,
+            version_number=99,
+            status=VersionStatus.ACTIVE,
+            origin=VersionOrigin.AUTHORING,
+            hash="sha256:" + "e" * 64,
+            archive_object_key="harness/non-leak-suite.tar.gz",
+            archive_sha256="e" * 64,
+            archive_size=64,
+            scenario_count=2,
+            documents=pinned_documents,
+        )
+        HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+            suite_version=suite_version
+        )
+        run.refresh_from_db()
+
     executions = list(
         HostedHarnessExecution.no_workspace_objects.filter(job=run)
         .select_related("source_scenario", "call_execution", "call_execution__scenario")
@@ -1484,6 +1528,8 @@ def test_shared_report_never_leaks_description_summary_or_evidence_for_machine_k
     Scenarios.no_workspace_objects.filter(
         id=leaky_exec.call_execution.scenario_id
     ).update(
+        name="evidence-5c9e632b011d",
+        scenario_type=Scenarios.ScenarioTypes.DATASET,
         metadata={
             "description": "PRIVATE_SCENARIO_META_DESCRIPTION",
             "summary": "PRIVATE_SCENARIO_META_SUMMARY",
@@ -1491,7 +1537,7 @@ def test_shared_report_never_leaks_description_summary_or_evidence_for_machine_k
                 "title": "PRIVATE_SCENARIO_EVIDENCE_TITLE",
                 "description": "PRIVATE_SCENARIO_EVIDENCE_DESC",
             },
-        }
+        },
     )
     CallExecution.no_workspace_objects.filter(id=leaky_exec.call_execution_id).update(
         call_metadata={
@@ -1533,6 +1579,11 @@ def test_shared_report_never_leaks_description_summary_or_evidence_for_machine_k
 
     serialized = json.dumps(report)
     for secret in (
+        "PRIVATE_SUITE_DOC_DESCRIPTION",
+        "PRIVATE_SUITE_DOC_SUMMARY",
+        "PRIVATE_SUITE_DOC_EVIDENCE_TITLE",
+        "PRIVATE_SUITE_DOC_EVIDENCE_DESC",
+        "PRIVATE_SAFE_SUITE_DOC_DESCRIPTION",
         "PRIVATE_SCENARIO_META_DESCRIPTION",
         "PRIVATE_SCENARIO_META_SUMMARY",
         "PRIVATE_SCENARIO_EVIDENCE_TITLE",
@@ -1647,3 +1698,58 @@ def test_scenario_name_precedence_matches_across_results_live_view_and_shared_re
     assert results_by_id[dataset_call_id] == "Authoritative Suite Scenario Title"
     assert live_by_id[dataset_call_id] == "Authoritative Suite Scenario Title"
     assert share_by_id[dataset_call_id] == "Authoritative Suite Scenario Title"
+
+
+@pytest.mark.django_db
+@override_settings(
+    SIMULATE_LIVE_VIEW_ENABLED=True,
+    FRONTEND_BASE_URL="https://app.futureagi.com",
+)
+def test_non_hosted_dataset_scenario_preserves_human_name_in_shared_report(
+    auth_client, api_client, user, workspace
+):
+    from simulate.selectors.live_run import build_live_run_snapshot
+    from simulate.services.run_results_v3 import build_call_rows
+
+    run_test = RunTest.no_workspace_objects.create(
+        name="Classic Support Line",
+        organization=user.organization,
+        workspace=workspace,
+    )
+    execution = TestExecution.no_workspace_objects.create(
+        run_test=run_test,
+        status=TestExecution.ExecutionStatus.COMPLETED,
+    )
+    scenario = Scenarios.objects.create(
+        name="Classic Voice Billing Refund",
+        source="test",
+        scenario_type=Scenarios.ScenarioTypes.DATASET,
+        organization=user.organization,
+        workspace=workspace,
+    )
+    call = CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status=CallExecution.CallStatus.COMPLETED,
+        call_metadata={},
+    )
+
+    create_resp = auth_client.post(
+        f"/simulate/v3/test-executions/{execution.id}/share/",
+        {},
+        format="json",
+    )
+    assert create_resp.status_code == status.HTTP_201_CREATED, create_resp.content
+    report = api_client.get(
+        f"/simulate/v3/shared-runs/{create_resp.json()['token']}/"
+    ).json()
+    assert SharedRunReportResponseSerializer(data=report).is_valid(), report
+    assert len(report["trials"]) == 1
+    assert report["trials"][0]["scenario_name"] == "Classic Voice Billing Refund"
+    assert report["trials"][0]["scenario_name"] != str(call.id)
+
+    live_snapshot = build_live_run_snapshot(execution)
+    assert live_snapshot["trials"][0]["scenario_name"] == "Classic Voice Billing Refund"
+
+    results_rows, _ = build_call_rows(execution, [call])
+    assert results_rows[0]["scenario"] == "Classic Voice Billing Refund"

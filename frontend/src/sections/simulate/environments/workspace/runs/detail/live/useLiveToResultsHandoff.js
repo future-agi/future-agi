@@ -439,13 +439,24 @@ export function projectFinishedOnlyRunCalls({
   };
 }
 
-function applyScenarioPassRate(trialSummary, reliability) {
+function applyScenarioPassRate(
+  trialSummary,
+  reliability,
+  reliabilityPending = false,
+) {
   const scenarioCounts =
     reliability?.scenario_result_counts &&
     typeof reliability.scenario_result_counts === "object"
       ? reliability.scenario_result_counts
       : null;
   if (!scenarioCounts) {
+    if (reliabilityPending) {
+      return {
+        ...trialSummary,
+        passRatePct: null,
+        passRatePending: true,
+      };
+    }
     return trialSummary;
   }
   const scenarioScored = Number(scenarioCounts.scored) || 0;
@@ -466,15 +477,19 @@ function applyScenarioPassRate(trialSummary, reliability) {
  * Derives consistent results header counts and pass rate from run counts or trials.
  * When scenario-level reliability counts are available, uses `scenario_pass_rate`
  * so multi-trial runs match ReliabilityHeadline, the Runs list, and Compare.
+ * While reliability is still pending, omits the pass rate rather than flashing
+ * a trial-level percentage that would jump to the scenario rate on settle.
  * Unfinished and unmeasured trials never penalize the agent pass rate.
  * @param {Object | null | undefined} run
  * @param {Array<Object>} trials
  * @param {Object | null | undefined} [reliability]
+ * @param {{ reliabilityPending?: boolean }} [options]
  */
 export function deriveResultsSummary(
   run,
   trials = EMPTY_LIST,
   reliability = null,
+  { reliabilityPending = false } = {},
 ) {
   const counts = run?.counts;
   if (counts && typeof counts === "object") {
@@ -505,6 +520,7 @@ export function deriveResultsSummary(
         isPartial: requested > 0 && evaluated < requested,
       },
       reliability,
+      reliabilityPending,
     );
   }
 
@@ -546,6 +562,7 @@ export function deriveResultsSummary(
       isPartial: requested > 0 && evaluated < requested,
     },
     reliability,
+    reliabilityPending,
   );
 }
 

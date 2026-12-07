@@ -627,6 +627,7 @@ def _shared_columns(call: CallExecution, sources: _RowSources) -> dict[str, Any]
             call_scenario_name=call.scenario.name,
             call_scenario_type=call.scenario.scenario_type,
             call_scenario_dataset_id=call.scenario.dataset_id,
+            has_harness_source=True,
             scenario_key=(
                 harness_scenario.scenario_key
                 or str(metadata.get("harness_scenario_key") or "")

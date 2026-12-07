@@ -422,7 +422,6 @@ export default function RunTraceTable({
   runTrials = 1,
   trialsInPlan = false,
   rerunDisabledReason = null,
-  onTickableChange,
   onLoadErrorChange,
   finishedOnly = false,
   liveTrials = null,
@@ -711,8 +710,7 @@ export default function RunTraceTable({
   useEffect(() => {
     if (tickable === null) return;
     setRunTickable(tickable);
-    onTickableChange?.(tickable);
-  }, [tickable, onTickableChange]);
+  }, [tickable]);
   const { allChecked: pageChecked, someChecked: pageIndeterminate } =
     selection.pageState(pageIds);
   const allMatching = selection.mode === "all";
@@ -1382,8 +1380,6 @@ RunTraceTable.propTypes = {
   // A new simulation opens the run plan, which sets its trials.
   trialsInPlan: PropTypes.bool,
   rerunDisabledReason: PropTypes.string,
-  // Told whether the run has any call that can be ticked for a re-run.
-  onTickableChange: PropTypes.func,
   // Told the calls request's error, or null once it loads or the table unmounts.
   onLoadErrorChange: PropTypes.func,
   finishedOnly: PropTypes.bool,

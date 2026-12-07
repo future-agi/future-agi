@@ -407,9 +407,22 @@ export default function RunDetail({
   // finish. Stop simulation is the exception and stays in its own control.
   const live =
     identity?.status === "running" || identity?.status === "cancelling";
-  const { data: runReliability } = useRunReliability(executionId, {
-    enabled: showLiveResultsHeader && !!identity && !live,
+  const reliabilityEnabled = showLiveResultsHeader && !!identity && !live;
+  const runReliabilityQuery = useRunReliability(executionId, {
+    enabled: reliabilityEnabled,
   });
+  const runReliability = runReliabilityQuery?.data ?? null;
+  const waitingForReliabilityTrigger =
+    showLiveResultsHeader &&
+    !reliabilityEnabled &&
+    (live || (!identity && !runError && !callsError));
+  const runReliabilityPending = Boolean(
+    showLiveResultsHeader &&
+      !runReliability &&
+      (runReliabilityQuery?.isLoading ||
+        ((reliabilityEnabled || waitingForReliabilityTrigger) &&
+          runReliabilityQuery?.isPending)),
+  );
   const showLiveView =
     liveSnapshotActive ||
     (liveSnapshotPending && (!identity || live || isStaleLiveRun));
@@ -786,7 +799,8 @@ export default function RunDetail({
             trials={matchedLiveTrials}
             envName={env?.name}
             onBack={back}
-            reliability={runReliability ?? null}
+            reliability={runReliability}
+            reliabilityPending={runReliabilityPending}
             reliabilitySlot={
               <ReliabilityHeadline
                 executionId={executionId}

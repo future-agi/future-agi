@@ -2909,3 +2909,45 @@ def test_results_table_exposes_human_scenario_name_and_attempt_number(
     for row in rows:
         serializer = RunCallSerializer(data=row)
         assert serializer.is_valid(), serializer.errors
+
+
+@pytest.mark.django_db
+def test_non_hosted_dataset_scenario_preserves_human_name_in_live_view(
+    organization, workspace
+):
+    from simulate.models import RunTest, Scenarios
+    from simulate.services.run_results_v3 import build_call_rows
+
+    run_test = RunTest.no_workspace_objects.create(
+        name="Classic voice run",
+        organization=organization,
+        workspace=workspace,
+    )
+    execution = TestExecution.no_workspace_objects.create(
+        run_test=run_test,
+        status=TestExecution.ExecutionStatus.COMPLETED,
+    )
+    scenario = Scenarios.objects.create(
+        name="Classic Billing Refund Inquiry",
+        source="test",
+        scenario_type=Scenarios.ScenarioTypes.DATASET,
+        organization=organization,
+        workspace=workspace,
+    )
+    call = CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status=CallExecution.CallStatus.COMPLETED,
+        call_metadata={},
+    )
+
+    snapshot = build_live_run_snapshot(execution)
+    serializer = LiveRunSnapshotSerializer(data=snapshot)
+    assert serializer.is_valid(), serializer.errors
+    assert len(snapshot["trials"]) == 1
+    trial = snapshot["trials"][0]
+    assert trial["scenario_name"] == "Classic Billing Refund Inquiry"
+    assert trial["scenario_name"] != str(call.id)
+
+    results_rows, _ = build_call_rows(execution, [call])
+    assert results_rows[0]["scenario"] == "Classic Billing Refund Inquiry"

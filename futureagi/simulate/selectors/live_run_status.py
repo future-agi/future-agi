@@ -215,6 +215,7 @@ def resolve_call_scenario_name(
     call_scenario_name: str | None,
     call_scenario_type: str | None = None,
     call_scenario_dataset_id: Any = None,
+    has_harness_source: bool = False,
     scenario_key: str,
     suite_doc: Any = None,
     scenario_metadata: Any = None,
@@ -223,7 +224,7 @@ def resolve_call_scenario_name(
     allow_description_fallback: bool = True,
 ) -> str:
     """Resolve a call/trial scenario name with identical precedence across Results, Live View, and Share."""
-    is_suite_placeholder = (
+    is_suite_placeholder = has_harness_source and (
         call_scenario_type == Scenarios.ScenarioTypes.DATASET
         or call_scenario_dataset_id is not None
     )

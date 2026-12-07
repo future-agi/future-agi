@@ -505,7 +505,11 @@ describe("RunResultsHeader (F18, D5, T20, T22)", () => {
     expect(passRateChip).toHaveTextContent("50% passed");
     await user.hover(passRateChip);
     const tooltip = await screen.findByRole("tooltip");
-    expect(tooltip).toHaveTextContent("2 of 4 scenarios passed all 3 trials");
+    expect(tooltip).toHaveTextContent(
+      "2 of 4 scenarios passed all 3 trials · 1 scenario failed · 1 flaky",
+    );
+    expect(tooltip).not.toHaveTextContent("9 passed");
+    expect(tooltip).not.toHaveTextContent("3 failed");
 
     // Without scenario_result_counts, falls back to trial-level pass rate (75%).
     rerender(
@@ -513,6 +517,74 @@ describe("RunResultsHeader (F18, D5, T20, T22)", () => {
         run: multiTrialRun,
         cost: clone(LIVE_VIEW_FIXTURES.costProvisional),
         reliability: { k: 3, scenario_pass_rate: null, scenario_result_counts: null },
+      }),
+    );
+    expect(screen.getByTestId("run-results-pass-rate")).toHaveTextContent(
+      "75% passed",
+    );
+  });
+
+  it("hides the pass-rate chip while reliability is pending on a multi-trial run so trial rate does not flash before scenario rate settles", () => {
+    const multiTrialRun = buildRun({
+      counts: {
+        total: 12,
+        queued: 0,
+        running: 0,
+        grading: 0,
+        done: 12,
+        passed: 9,
+        failed: 3,
+        not_scored: 0,
+        interrupted: 0,
+        not_started: 0,
+      },
+    });
+    const settledReliability = {
+      k: 3,
+      scenario_pass_rate: 50,
+      scenario_result_counts: {
+        passed: 2,
+        failed: 1,
+        flaky: 1,
+        not_scored: 0,
+        scored: 4,
+      },
+      trials_passed: 9,
+      trials_evaluated: 12,
+    };
+
+    const { rerender } = renderHeader(
+      {
+        run: multiTrialRun,
+        cost: clone(LIVE_VIEW_FIXTURES.costProvisional),
+        reliability: null,
+        reliabilityPending: true,
+      },
+      queryClient,
+    );
+
+    expect(screen.queryByTestId("run-results-pass-rate")).toBeNull();
+    expect(screen.queryByText("75% passed")).toBeNull();
+    expect(screen.queryByText("No scored trials")).toBeNull();
+
+    rerender(
+      createElement(RunResultsHeader, {
+        run: multiTrialRun,
+        cost: clone(LIVE_VIEW_FIXTURES.costProvisional),
+        reliability: settledReliability,
+        reliabilityPending: false,
+      }),
+    );
+    expect(screen.getByTestId("run-results-pass-rate")).toHaveTextContent(
+      "50% passed",
+    );
+
+    rerender(
+      createElement(RunResultsHeader, {
+        run: multiTrialRun,
+        cost: clone(LIVE_VIEW_FIXTURES.costProvisional),
+        reliability: null,
+        reliabilityPending: false,
       }),
     );
     expect(screen.getByTestId("run-results-pass-rate")).toHaveTextContent(

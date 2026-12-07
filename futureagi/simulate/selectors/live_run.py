@@ -1492,6 +1492,7 @@ def _trial_source_from_execution_row(
         call_scenario_name=call_scenario_name if call_scenario_id else None,
         call_scenario_type=call_scenario_type if call_scenario_id else None,
         call_scenario_dataset_id=call_scenario_dataset_id if call_scenario_id else None,
+        has_harness_source=True,
         scenario_key=source_scenario_key,
         suite_doc=suite_doc,
         scenario_metadata=call_scenario_metadata,
@@ -1562,6 +1563,7 @@ def _trial_source_from_registration_row(
         call_scenario_name=call_scenario_name if call_scenario_id else None,
         call_scenario_type=call_scenario_type if call_scenario_id else None,
         call_scenario_dataset_id=call_scenario_dataset_id if call_scenario_id else None,
+        has_harness_source=True,
         scenario_key=registration_key,
         suite_doc=(suite_docs_by_key or {}).get(registration_key),
         scenario_metadata=call_scenario_metadata,
@@ -1623,13 +1625,15 @@ def _trial_source_from_call_row(
     )
     metadata = call_metadata if isinstance(call_metadata, Mapping) else {}
     scenario_key = str(metadata.get("harness_scenario_key") or call_id)[:255]
+    suite_doc = (suite_docs_by_key or {}).get(scenario_key)
     scenario_name = resolve_call_scenario_name(
         source_scenario_name=None,
         call_scenario_name=call_scenario_name if call_scenario_id else None,
         call_scenario_type=call_scenario_type if call_scenario_id else None,
         call_scenario_dataset_id=call_scenario_dataset_id if call_scenario_id else None,
+        has_harness_source=suite_doc is not None,
         scenario_key=scenario_key,
-        suite_doc=(suite_docs_by_key or {}).get(scenario_key),
+        suite_doc=suite_doc,
         scenario_metadata=call_scenario_metadata,
         call_metadata=call_metadata,
         max_length=_MAX_SCENARIO_NAME_LENGTH,

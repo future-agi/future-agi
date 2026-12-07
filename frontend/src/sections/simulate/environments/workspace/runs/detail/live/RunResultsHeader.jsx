@@ -53,6 +53,31 @@ function formatBreakdownTooltip(summary) {
   return parts.join(" · ");
 }
 
+function formatScenarioBreakdownTooltip(scenarioCounts, trialsPerScenario) {
+  const passed = Number(scenarioCounts.passed) || 0;
+  const scored = Number(scenarioCounts.scored) || 0;
+  const failed = Number(scenarioCounts.failed) || 0;
+  const flaky = Number(scenarioCounts.flaky) || 0;
+  const notScored = Number(scenarioCounts.not_scored) || 0;
+  const lead =
+    trialsPerScenario > 1
+      ? `${passed} of ${scored} scenarios passed all ${trialsPerScenario} trials`
+      : `${passed} of ${scored} scenarios passed`;
+  const parts = [lead];
+  if (failed > 0) {
+    parts.push(`${failed} ${failed === 1 ? "scenario" : "scenarios"} failed`);
+  }
+  if (flaky > 0) {
+    parts.push(`${flaky} flaky`);
+  }
+  if (notScored > 0) {
+    parts.push(
+      `${notScored} ${notScored === 1 ? "scenario" : "scenarios"} ${RUN_COST_COPY.header.notScoredLabel}`,
+    );
+  }
+  return parts.join(" · ");
+}
+
 function formatUnfinishedSubline(summary) {
   if (summary.unfinished <= 0) return null;
   const parts = [];
@@ -81,6 +106,7 @@ export default function RunResultsHeader({
   shareSlot = null,
   onShare = null,
   reliability = null,
+  reliabilityPending = false,
   reliabilitySlot = null,
   actions = null,
   renderCostDrawer = true,
@@ -96,8 +122,9 @@ export default function RunResultsHeader({
   const statusTooltip = formatRunStatusTooltip(run);
 
   const summary = useMemo(
-    () => deriveResultsSummary(run, trials, reliability),
-    [run, trials, reliability],
+    () =>
+      deriveResultsSummary(run, trials, reliability, { reliabilityPending }),
+    [run, trials, reliability, reliabilityPending],
   );
 
   const resolvedExecutionId = executionId ?? run?.test_execution_id ?? null;
@@ -171,10 +198,11 @@ export default function RunResultsHeader({
   const breakdownTooltip = formatBreakdownTooltip(summary);
   const trialsPerScenario = reliability?.k ?? reliability?.trials ?? 1;
   const passRateTooltip =
-    summary.passRateSource === "scenario" &&
-    summary.scenarioCounts &&
-    trialsPerScenario > 1
-      ? `${summary.scenarioCounts.passed ?? 0} of ${summary.scenarioCounts.scored ?? 0} scenarios passed all ${trialsPerScenario} trials · ${breakdownTooltip}`
+    summary.passRateSource === "scenario" && summary.scenarioCounts
+      ? formatScenarioBreakdownTooltip(
+          summary.scenarioCounts,
+          trialsPerScenario,
+        )
       : breakdownTooltip;
   const evaluatedLabel = formatEvaluatedOfRequested(
     summary.evaluated,
@@ -280,8 +308,8 @@ export default function RunResultsHeader({
               ))}
 
             {(summary.passRatePct != null ||
-              summary.scored > 0 ||
-              summary.evaluated > 0 ||
+              (!summary.passRatePending &&
+                (summary.scored > 0 || summary.evaluated > 0)) ||
               reliabilitySlot) && (
               <Stack
                 direction="row"
@@ -300,6 +328,7 @@ export default function RunResultsHeader({
                     />
                   </Tooltip>
                 ) : (
+                  !summary.passRatePending &&
                   summary.evaluated > 0 && (
                     <Tooltip arrow title={breakdownTooltip}>
                       <Chip
@@ -573,6 +602,7 @@ RunResultsHeader.propTypes = {
   shareSlot: PropTypes.node,
   onShare: PropTypes.func,
   reliability: PropTypes.object,
+  reliabilityPending: PropTypes.bool,
   reliabilitySlot: PropTypes.node,
   actions: PropTypes.node,
   renderCostDrawer: PropTypes.bool,

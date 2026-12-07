@@ -627,4 +627,49 @@ describe("useLiveToResultsHandoff (F17, D9, T20)", () => {
       not_scored: 7,
     });
   });
+
+  it("omits passRatePct while reliability is pending and settles cleanly to scenario or trial pass rate", () => {
+    const multiTrialRun = {
+      counts: {
+        total: 12,
+        done: 12,
+        passed: 9,
+        failed: 3,
+        not_scored: 0,
+        interrupted: 0,
+        not_started: 0,
+      },
+    };
+    const pendingSummary = deriveResultsSummary(multiTrialRun, [], null, {
+      reliabilityPending: true,
+    });
+    expect(pendingSummary.passRatePct).toBeNull();
+    expect(pendingSummary.passRatePending).toBe(true);
+
+    const scenarioSummary = deriveResultsSummary(
+      multiTrialRun,
+      [],
+      {
+        k: 3,
+        scenario_pass_rate: 50,
+        scenario_result_counts: {
+          passed: 2,
+          failed: 1,
+          flaky: 1,
+          not_scored: 0,
+          scored: 4,
+        },
+      },
+      { reliabilityPending: false },
+    );
+    expect(scenarioSummary.passRatePct).toBe(50);
+    expect(scenarioSummary.passRateSource).toBe("scenario");
+    expect(scenarioSummary.passRatePending).toBeUndefined();
+
+    const fallbackSummary = deriveResultsSummary(multiTrialRun, [], null, {
+      reliabilityPending: false,
+    });
+    expect(fallbackSummary.passRatePct).toBe(75);
+    expect(fallbackSummary.passRatePending).toBeUndefined();
+  });
 });

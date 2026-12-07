@@ -808,6 +808,7 @@ def _build_shared_report_in_context(
             if source_scenario is not None
             else str(metadata.get("harness_scenario_key") or "")
         )
+        suite_doc = pinned_docs.get(authored_key) or pinned_docs.get(scenario_key)
         scenario_name = resolve_call_scenario_name(
             source_scenario_name=(
                 source_scenario.name if source_scenario is not None else None
@@ -821,8 +822,9 @@ def _build_shared_report_in_context(
             call_scenario_dataset_id=(
                 call.scenario.dataset_id if call.scenario is not None else None
             ),
+            has_harness_source=source_scenario is not None or suite_doc is not None,
             scenario_key=scenario_key,
-            suite_doc=pinned_docs.get(authored_key) or pinned_docs.get(scenario_key),
+            suite_doc=suite_doc,
             scenario_metadata=(
                 call.scenario.metadata
                 if call.scenario is not None
