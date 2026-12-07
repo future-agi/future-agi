@@ -130,7 +130,7 @@ func (f *keywordR2Fixture) push(t *testing.T, config map[string]interface{}, mod
 	checks := map[string]interface{}{"keyword-blocklist": map[string]interface{}{"enabled": enabled, "action": action, "confidence_threshold": 0.5, "config": config}}
 	gr := map[string]interface{}{"checks": map[string]interface{}{}, "fail_open": failOpen, "timeout_ms": 1000, "pipeline_mode": pipelineMode}
 	if selected {
-		gr["key_policies"] = []interface{}{map[string]interface{}{"id": "keyword-policy", "name": "synthetic-keyword", "mode": mode, "priority": 1, "key_ids": []string{"key_1"}, "checks": checks}}
+		gr["key_policies"] = []interface{}{map[string]interface{}{"id": "keyword-policy", "name": "synthetic-keyword", "mode": mode, "priority": 1, "key_ids": []string{"cfg_1"}, "checks": checks}}
 	} else {
 		gr["checks"] = checks
 	}
@@ -255,7 +255,7 @@ func TestKeywordConfigR2ValidCorrectionDisabledAndLegacyOrgControls(t *testing.T
 
 func TestKeywordConfigR2CustomStaticCheckStillResolves(t *testing.T) {
 	f := newKeywordR2Fixture(t)
-	payload := map[string]interface{}{"guardrails": map[string]interface{}{"checks": map[string]interface{}{}, "fail_open": false, "key_policies": []interface{}{map[string]interface{}{"id": "custom-policy", "name": "custom", "mode": "enforce", "key_ids": []string{"key_1"}, "checks": map[string]interface{}{"deployed-custom": map[string]interface{}{"enabled": true, "action": "block", "confidence_threshold": 0.5, "config": map[string]interface{}{"words": "custom-contract"}}}}}}}
+	payload := map[string]interface{}{"guardrails": map[string]interface{}{"checks": map[string]interface{}{}, "fail_open": false, "key_policies": []interface{}{map[string]interface{}{"id": "custom-policy", "name": "custom", "mode": "enforce", "key_ids": []string{"cfg_1"}, "checks": map[string]interface{}{"deployed-custom": map[string]interface{}{"enabled": true, "action": "block", "confidence_threshold": 0.5, "config": map[string]interface{}{"words": "custom-contract"}}}}}}}
 	status, body := f.call(t, http.MethodPut, "/-/orgs/keyword-org/config", "synthetic-keyword-admin", payload)
 	if status != 200 {
 		t.Fatalf("custom push status=%d body=%s", status, body)

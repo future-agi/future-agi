@@ -107,7 +107,7 @@ func TestGuardrailIntegrationR2ParallelRemediation(t *testing.T) {
 				if source == "org" {
 					org.Checks = map[string]*tenant.GuardrailCheck{"pii-detection": redact}
 				} else if source == "key" {
-					org.KeyPolicies = append(org.KeyPolicies, &tenant.KeyGuardrailPolicy{ID: "r2-redact", Name: "R2 redact first", Mode: "enforce", Priority: 1, KeyIDs: []string{"key_1"}, Checks: map[string]*tenant.GuardrailCheck{"pii-detection": redact}})
+					org.KeyPolicies = append(org.KeyPolicies, &tenant.KeyGuardrailPolicy{ID: "r2-redact", Name: "R2 redact first", Mode: "enforce", Priority: 1, KeyIDs: []string{"cfg_1"}, Checks: map[string]*tenant.GuardrailCheck{"pii-detection": redact}})
 				}
 				srv, wire, audit := routeR2Server(t, routeR2Options{org: org, staticRedact: source == "static", translated: translated})
 				body := `{"model":"gpt-5.5","prompt":"contact alice@example.com","max_tokens":17,"user":"synthetic-user"}`
