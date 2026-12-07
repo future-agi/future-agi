@@ -142,10 +142,16 @@ SubGoalVerdicts.propTypes = {
   sx: PropTypes.object,
 };
 
+// A call the usage gate refused; a scenario row carries its first trial's
+// call, and a refused first trial means the gate stopped the rest too.
+const isRowNotStarted = (t) =>
+  isCallNotStarted(t) &&
+  (!t.scenarioResult || t.scenarioResult === "not_scored");
+
 // A scenario row's result across its trials, its dots and how many passed;
 // a call row's own outcome otherwise.
 function OutcomeLine({ task: t }) {
-  if (!t.scenarioResult) {
+  if (!t.scenarioResult || isRowNotStarted(t)) {
     const outcome = callRowOutcome(t);
     return (
       <StatusBadge
@@ -172,12 +178,12 @@ function OutcomeLine({ task: t }) {
 OutcomeLine.propTypes = { task: PropTypes.object.isRequired };
 
 function CallDetailsBody({ task: t, durationAdornment }) {
-  const notStarted = !t.scenarioResult && isCallNotStarted(t);
+  const notStarted = isRowNotStarted(t);
   // A scenario row's cause stands where a call shows its outcome reason.
-  const reasonLine = t.scenarioResult
-    ? t.cause
-    : notStarted
-      ? "Not charged"
+  const reasonLine = notStarted
+    ? "Not charged"
+    : t.scenarioResult
+      ? t.cause
       : t.outcomeReason && !t.outcomeReason.includes("usage_exhausted")
         ? t.outcomeReason
         : null;

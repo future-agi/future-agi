@@ -560,7 +560,6 @@ describe("useRunPlan", () => {
       null,
       null,
       null,
-      null,
     ]);
     expect(
       client.getQueryData(runPlanKey("env-1", { environment: "e1" })),

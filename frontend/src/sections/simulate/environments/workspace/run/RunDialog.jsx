@@ -256,7 +256,7 @@ export default function RunDialog({
   const splitSettled = !runSplit || Boolean(splitKeys);
 
   // No keys reads as the whole suite on the server, so an empty selection asks for no plan.
-  const planWanted = runAll || runIds?.length > 0;
+  const planWanted = runAll || runIds?.length > 0 || leftOut !== undefined;
   const plan = useRunPlan(env?.id, picks, {
     enabled:
       open &&
