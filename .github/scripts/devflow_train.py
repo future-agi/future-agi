@@ -231,6 +231,8 @@ MAX_FAILED_TICKS = 3
 # before the old failure counts (red_signal). Well above the slowest
 # required workflow's run (50 to 80 min for a full suite).
 RETRY_WAIT_SECONDS = 3 * 3600
+# An unapproved rollup asks the approver App's job again after this long.
+ASK_AGAIN_SECONDS = 30 * 60
 
 
 def env_int(name: str, default: int) -> int:
@@ -1152,7 +1154,10 @@ def rollup_action(
     green = required_green and rollup["rollup_state"] == "SUCCESS"
     if not rollup_approved(rollup, live):
         act = {"action": "wait", "why": "an approval of the rollup head"}
-        if cfg.auto_approve and not manifest.get("approval_asked"):
+        # Asked again after ASK_AGAIN_SECONDS: the approve job may have done
+        # nothing, or a sweep may have dismissed its approval.
+        asked = iso_seconds(manifest.get("approval_asked"))
+        if cfg.auto_approve and (asked is None or now - asked >= ASK_AGAIN_SECONDS):
             act["ask_approval"] = True
     elif not required_green:
         act = {"action": "wait", "why": "the rollup's required checks are running"}
@@ -2158,13 +2163,15 @@ class Live:
 
     def ask_approval(self, rollup: dict):
         """Dispatch this workflow on dev for the approver App's job
-        (approve-rollup), once per rollup."""
+        (approve-rollup), again every ASK_AGAIN_SECONDS while unapproved."""
         self.actions.call(
             "POST",
             f"repos/{self.repo}/actions/workflows/{WORKFLOW_FILE}/dispatches",
             {"ref": BASE, "inputs": {"rollup": str(rollup["number"])}},
         )
-        self.write_manifest(rollup, approval_asked=True)
+        self.write_manifest(
+            rollup, approval_asked=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        )
 
     def solo(self, entry: dict) -> str:
         """Send one pull request to the queue on its own: auto-merge with a

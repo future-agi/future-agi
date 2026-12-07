@@ -3239,8 +3239,16 @@ class ReviewFixes(unittest.TestCase):
         )
         body = next(c[2]["body"] for c in app.calls if c[0] == "PATCH")
         unapproved["body"] = body
-        self.assertTrue(train.parse_manifest(body)["approval_asked"])
-        self.assertNotIn("ask_approval", self.action(unapproved, config=on), "asked once")
+        asked = train.iso_seconds(train.parse_manifest(body)["approval_asked"])
+        self.assertIsNotNone(asked)
+
+        def ask_at(seconds_later):
+            payload = data([pr_node(1), pr_node(2)], [unapproved], now=asked + seconds_later)
+            return train.plan(payload, REQUIRED, on)["rollup_actions"][0].get("ask_approval")
+
+        self.assertIsNone(ask_at(29 * 60), "asked once within half an hour")
+        # Nothing approved it (the job did nothing, or a sweep dismissed it).
+        self.assertTrue(ask_at(30 * 60), "asked again after half an hour")
 
     def test_approve_rollup_approves_only_a_signed_chain_of_members_that_qualify(self):
         members = [pr_node(1), pr_node(2)]
