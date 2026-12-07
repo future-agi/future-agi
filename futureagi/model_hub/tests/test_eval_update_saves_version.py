@@ -2082,7 +2082,9 @@ class TestUpdateSavesVersionPins:
             {"criteria": "Should not touch composite row", "model": "gpt-4o"},
             format="json",
         )
-        assert response.status_code == 200, response.data
+        assert response.status_code == 400, response.data
+        assert "saving the composite" in str(response.data.get("message", "")).lower()
+        assert "saving the composite" in str(response.data.get("result", "")).lower()
 
         fresh_row = EvalTemplate.all_objects.get(id=composite.id)
         assert fresh_row.config == {"output": "Pass/Fail"}
@@ -2090,7 +2092,7 @@ class TestUpdateSavesVersionPins:
         assert fresh_row.criteria == "Composite criteria"
         assert fresh_row.model == "turing_large"
         assert fresh_row.description == "Composite description"
-        assert len(_live_versions(composite.id)) == 1
+        assert _live_versions(composite.id) == []
 
     def test_pin_save_replaces_default_leaving_single_flagged_version(
         self, auth_client, organization, workspace, user
