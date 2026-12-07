@@ -16,6 +16,7 @@
 import { buildRun, hashSeed } from "./runStream";
 import { withAskSkipped } from "./clarify";
 import { withRegrade } from "./regrade";
+import { mergeRetries } from "./inPlaceRetry";
 import { resolveEval } from "./evals";
 import { getSurface } from "./surfaces";
 import { runEnvVersion, runInputs } from "./toolFit";
@@ -135,7 +136,7 @@ export const rebuildRun = (env, envState, run) => {
   }).tasks;
   /* A run never stops to ask: the scenario that needed a fact is left unmeasured (useRunPlayer). */
   const tasks = withAskSkipped(built, seed);
-  return withRegrade(
+  const own = withRegrade(
     tasks /* Scenarios the run's spending limit kept from starting never ran. */
       .filter((t) => !notStartedOf(run).has(t.id))
       .map((t) =>
@@ -143,6 +144,8 @@ export const rebuildRun = (env, envState, run) => {
       ),
     run,
   );
+  /* Trials retried in place read as part of this run. */
+  return mergeRetries(run, own, (r) => rebuildRun(env, envState, r));
 };
 
 /*

@@ -119,7 +119,9 @@ export const repeatActionsOf = ({
       disabled: notStarted.length
         ? null
         : alreadyRetried
-          ? `Already retried as attempt ${attemptsOf(run).slice(-1)[0].attempt}.`
+          ? attemptsOf(run).length
+            ? `Already retried as attempt ${attemptsOf(run).slice(-1)[0].attempt}.`
+            : "Already retried."
           : "Every trial in this run finished — there's nothing to resume.",
       ids: notStarted,
     },

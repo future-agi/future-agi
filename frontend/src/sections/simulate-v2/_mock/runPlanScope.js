@@ -95,6 +95,7 @@ export const launchUrlOf = (
     compatSubset,
     withAgent,
     rerunOf,
+    retryOf,
   } = {},
 ) => {
   const url = paths.dashboard.simulate.simulationRun(envId, runId);
@@ -117,6 +118,8 @@ export const launchUrlOf = (
   if (toolReplay) params.set("tools", toolReplay);
   if (withAgent) params.set("with", withAgent.key);
   if (rerunOf) params.set("rerun", rerunOf);
+  /* Retry interrupted, in place: plays as a continuation of this run. */
+  if (retryOf) params.set("retry", retryOf);
   if (compatSubset) {
     params.set("requested", String(compatSubset.requested));
     params.set("blocked", compatSubset.blocked.join(","));

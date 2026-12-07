@@ -1,6 +1,7 @@
 import PropTypes from "prop-types";
 import { Box, Stack, Tooltip, Typography } from "@mui/material";
 import { VERDICT_TONE } from "../components/primitives";
+import { attemptTail } from "../_mock/inPlaceRetry";
 
 /*
   Every trial of one scenario, side by side: one dot per trial in the order
@@ -19,7 +20,7 @@ const toneOf = (s) => ({
   ...(DOT[s] && { color: DOT[s] }),
 });
 
-export default function TrialDots({ samples }) {
+export default function TrialDots({ samples, attempt = 1 }) {
   if (!Array.isArray(samples) || samples.length < 2) return null;
   const passed = samples.filter((s) => s === "passed").length;
   return (
@@ -30,7 +31,7 @@ export default function TrialDots({ samples }) {
           {samples
             .map(
               (s, i) =>
-                `Trial ${i + 1}${i === 0 ? " (this call)" : ""} · ${toneOf(s).label}`,
+                `Trial ${i + 1}${attemptTail(attempt)}${i === 0 ? " (this call)" : ""} · ${toneOf(s).label}`,
             )
             .join("\n")}
         </Box>
@@ -80,4 +81,7 @@ export default function TrialDots({ samples }) {
     </Tooltip>
   );
 }
-TrialDots.propTypes = { samples: PropTypes.arrayOf(PropTypes.string) };
+TrialDots.propTypes = {
+  samples: PropTypes.arrayOf(PropTypes.string),
+  attempt: PropTypes.number,
+};

@@ -1,4 +1,5 @@
 import { paths } from "src/routes/paths";
+import { retriedByRetriesOf } from "./inPlaceRetry";
 
 /*
   Every run starts from the run plan — scope, estimate and limit confirmed
@@ -81,7 +82,11 @@ export const attemptsOf = (run) => run?.attempts || [];
 
 /** Scenario ids a run's attempts already took over — not offered for retry again. */
 export const retriedIdsOf = (run) => [
-  ...new Set(attemptsOf(run).flatMap((a) => a.scenarioIds || [])),
+  ...new Set([
+    ...attemptsOf(run).flatMap((a) => a.scenarioIds || []),
+    /* A retry in place (inPlaceRetry.js) took its scenarios over too. */
+    ...retriedByRetriesOf(run),
+  ]),
 ];
 
 /**

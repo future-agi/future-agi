@@ -935,7 +935,7 @@ export default function TraceTable({
                   sx={{ mt: 0.25 }}
                 >
                   <VerdictLabel task={t} outcome={outcome} />
-                  <TrialDots samples={t.samples} />
+                  <TrialDots samples={t.samples} attempt={t.attempt} />
                   <Box
                     sx={{
                       width: "3px",
@@ -948,7 +948,7 @@ export default function TraceTable({
                     noWrap
                     sx={{ typography: "s3", color: "text.tertiary" }}
                   >
-                    {`${((t.durationMs || 0) / 1000).toFixed(1)}s${t.summary ? ` · ${variantLabel(t.id)}` : ""}`}
+                    {`${((t.durationMs || 0) / 1000).toFixed(1)}s${t.summary ? ` · ${variantLabel(t.id)}` : ""}${t.attempt > 1 ? ` · attempt ${t.attempt}` : ""}`}
                   </Typography>
                 </Stack>
                 <SubGoalsSummary

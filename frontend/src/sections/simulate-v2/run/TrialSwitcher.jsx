@@ -1,6 +1,7 @@
 import PropTypes from "prop-types";
 import { Box, ButtonBase, Stack, Tooltip, Typography } from "@mui/material";
 import { VERDICT_TONE } from "../components/primitives";
+import { attemptTail } from "../_mock/inPlaceRetry";
 
 /*
   Which trial the drawer shows (glossary: a trial is "one attempt at one
@@ -13,7 +14,7 @@ const toneOf = (s) => {
   return t === VERDICT_TONE.unmeasured ? { ...t, label: "Not scored" } : t;
 };
 
-export default function TrialSwitcher({ samples, index, onPick }) {
+export default function TrialSwitcher({ samples, index, onPick, attempt = 1 }) {
   if (!Array.isArray(samples) || samples.length < 2) return null;
   return (
     <Stack
@@ -24,11 +25,15 @@ export default function TrialSwitcher({ samples, index, onPick }) {
     >
       <Typography sx={{ typography: "s2", fontWeight: 600 }}>Trial</Typography>
       {samples.map((s, i) => (
-        <Tooltip key={i} arrow title={`Trial ${i + 1} · ${toneOf(s).label}`}>
+        <Tooltip
+          key={i}
+          arrow
+          title={`Trial ${i + 1}${attemptTail(attempt)} · ${toneOf(s).label}`}
+        >
           <ButtonBase
             onClick={() => onPick(i)}
             aria-pressed={i === index}
-            aria-label={`Trial ${i + 1}, ${toneOf(s).label}`}
+            aria-label={`Trial ${i + 1}${attemptTail(attempt)}, ${toneOf(s).label}`}
             sx={{
               gap: 0.5,
               px: 0.75,
@@ -54,6 +59,11 @@ export default function TrialSwitcher({ samples, index, onPick }) {
           </ButtonBase>
         </Tooltip>
       ))}
+      {attempt > 1 && (
+        <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+          {`attempt ${attempt}`}
+        </Typography>
+      )}
     </Stack>
   );
 }
@@ -61,4 +71,5 @@ TrialSwitcher.propTypes = {
   samples: PropTypes.arrayOf(PropTypes.string),
   index: PropTypes.number,
   onPick: PropTypes.func.isRequired,
+  attempt: PropTypes.number,
 };

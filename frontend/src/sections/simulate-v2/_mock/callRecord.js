@@ -6,6 +6,7 @@
   it, and line a multi-agent app's participants up with it so the hand-offs
   happen in the same turns, at the same times, with the same tool calls.
 */
+import { attemptTail } from "./inPlaceRetry";
 import { summaryOf } from "./participants";
 import { workerToolsOf } from "./handoffs";
 import { variantLabel } from "../run/traceTableHelpers";
@@ -283,7 +284,9 @@ export const trialTitleOf = (
   const verdict = VERDICT_WORD[samples[k]] || VERDICT_WORD[task.status] || null;
   return [
     withTrial && samples.length > 1
-      ? `Trial ${k + 1} of ${samples.length}`
+      ? task.attempt > 1
+        ? `Trial ${k + 1}${attemptTail(task.attempt)}`
+        : `Trial ${k + 1} of ${samples.length}`
       : null,
     /* Left out where the drawer shows its own verdict chip beside it. */
     withVerdict ? verdict : null,

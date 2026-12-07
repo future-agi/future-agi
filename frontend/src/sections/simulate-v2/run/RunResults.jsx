@@ -78,7 +78,9 @@ import { useAppliedEvals } from "../workspace/evals/useAppliedEvals";
 import { useEnvState } from "../store";
 import useRunFitCheck from "./useRunFitCheck";
 import RerunPlanDrawer from "./RerunPlanDrawer";
-import { flakyRerunLabel } from "../_mock/runPlanScope";
+import { flakyRerunLabel, launchUrlOf } from "../_mock/runPlanScope";
+import { protoRunId } from "../_mock/executionAdapter";
+import { retriedCountOf } from "../_mock/inPlaceRetry";
 import {
   attemptHeaderOf,
   attemptsOf,
@@ -1667,7 +1669,22 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
               does not mean passed). How the agent did is the summary chip
               beside it.
             */}
-            <Tooltip arrow title={stopTipOf(sourceRun?.stop)}>
+            <Tooltip
+              arrow
+              title={
+                /* Retried in place: said on hover, never another header line. */
+                retriedCountOf(sourceRun) > 0
+                  ? [
+                      `${retriedCountOf(sourceRun)} retried after the stop`,
+                      ...(sourceRun.stopHistory || []).map((st) =>
+                        stopTipOf(st),
+                      ),
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")
+                  : stopTipOf(sourceRun?.stop)
+              }
+            >
               <Box component="span" sx={{ display: "inline-flex" }}>
                 <StatusChip
                   status={
@@ -3684,7 +3701,12 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
                   <Typography
                     sx={{ typography: "s2", color: "text.secondary" }}
                   >
-                    {`These restart from their seed. The ${(sourceRun?.scenarioIds || []).filter((id) => !ids.includes(id)).length} that finished aren't charged again.`}
+                    {(() => {
+                      const done = (sourceRun?.scenarioIds || []).filter(
+                        (id) => !ids.includes(id),
+                      ).length;
+                      return `These restart from their seed. The ${done} that finished ${done === 1 ? "isn't" : "aren't"} charged again.`;
+                    })()}
                   </Typography>
                   <Box
                     component="ul"
@@ -3727,12 +3749,30 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
                   disabled={real}
                   onClick={() => {
                     setRetryConfirm(false);
-                    openRerunPlan({
-                      scenarioIds: ids,
-                      trials: sourceRun?.repeats || 3,
-                      agent: sourceRun?.agentVersion,
-                      continues: sourceRun?.id,
-                    });
+                    /* Straight to the live page, as the same run: no plan
+                       step, no new run (inPlaceRetry.js). */
+                    if (!gates.canRun)
+                      return enqueueSnackbar(gates.runReason, {
+                        variant: "info",
+                      });
+                    return checkRunFit(() =>
+                      navigate(
+                        launchUrlOf(
+                          envId,
+                          protoRunId(envId, Date.now().toString(36)),
+                          ids,
+                          sourceRun?.repeats || 3,
+                          {
+                            agent: sourceRun?.agentVersion,
+                            envVersion: sourceRun?.envVersion,
+                            withAgent: sourceRun?.agentName
+                              ? { key: sourceRun.agentKey }
+                              : undefined,
+                            retryOf: sourceRun?.id,
+                          },
+                        ),
+                      ),
+                    );
                   }}
                 >
                   {`Retry ${ids.length}`}
@@ -3966,6 +4006,7 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
                             <>
                               <TrialSwitcher
                                 samples={openTask.samples}
+                                attempt={openTask.attempt}
                                 index={trialIdx}
                                 onPick={setTrialIdx}
                               />

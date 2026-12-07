@@ -71,6 +71,12 @@ import {
   pulse,
 } from "../components/primitives";
 import useRunPlayer from "./useRunPlayer";
+import { ConfirmDialog } from "src/components/custom-dialog";
+import {
+  attemptTail,
+  retryFinishPatch,
+  retryStartPatch,
+} from "../_mock/inPlaceRetry";
 import { stopLiveLineOf, stopOutcome, stopRequested } from "../_mock/runStop";
 import SecretCheckDialog from "./SecretCheckDialog";
 import FixRunNote from "../errorFeed/FixRunNote";
@@ -148,6 +154,15 @@ function LiveRun() {
   if (!pendingRef.current && recorded?.pending && !recorded.finishedAt)
     pendingRef.current = recorded;
   const pendingMember = pendingRef.current;
+  /*
+    `?retry=<run>` — Retry interrupted, in place (inPlaceRetry.js): this page
+    plays only the unfinished scenarios, but to the reader it is that run
+    coming back to Running. It records into that run, never as a run of its
+    own, and hands back to its results page when it ends.
+  */
+  const retrySrc = params.get("retry")
+    ? envState.runs.find((r) => r.id === params.get("retry")) || null
+    : null;
   /* A fix's first run — said in the notes row, never as a banner. */
   const fixRun = ["fix", "issue"].includes(
     (recorded || pendingMember)?.measuredFor?.kind,
@@ -356,7 +371,8 @@ function LiveRun() {
      Memoised: the player rebuilds the run whenever its inputs change identity. */
   /* What a run replays its pins from: itself once recorded, else the
      snapshot it re-runs, else nothing (a new run takes today's). */
-  const pinSource = recorded && !recorded.pending ? recorded : snapshotSrc;
+  const pinSource =
+    recorded && !recorded.pending ? recorded : snapshotSrc || retrySrc;
   const inputs = useMemo(
     () =>
       runInputs(env, envState, {
@@ -390,6 +406,7 @@ function LiveRun() {
       recorded?.id,
       recorded?.pending,
       snapshotSrc?.id,
+      retrySrc?.id,
     ],
   );
   /* Which rule grades this run and what its sub-goals are checked against —
@@ -607,6 +624,46 @@ function LiveRun() {
   /* The run's Stop: requested, then confirmed (or not) by the agent's side. */
   const [stop, setStop] = useState(null);
   const stopAgent = withAgent?.values ? withAgent : envState?.agent;
+  const [stopAsk, setStopAsk] = useState(false);
+  /* The stop itself — runs once the dialog is confirmed. */
+  const doStop = () => {
+    /* Stop requested until the trials in progress have cleaned
+       up (runs.md) — a platform's calls end on its side, ours
+       reset their world and save their evidence. */
+    /* A run with a spend limit says it in its own banner. */
+    /* The stop is recorded as requested, and confirmed only
+       when the agent's side is seen to stop (TH-8890):
+       our sandbox gone, or the provider's calls ended. An
+       agent at its own URL is never confirmed. */
+    const req = stopRequested(stopAgent);
+    /* A retry's stop is the run's stop. */
+    const recId = retrySrc ? retrySrc.id : runId;
+    setStop(req);
+    recordRun({ id: recId, stop: req });
+    const settle = () => {
+      const out = stopOutcome(req, params.get("stop"));
+      setStop(out);
+      recordRun({ id: recId, stop: out });
+    };
+    /* A platform's calls end on its side: hold the run while
+       it checks, say so, then show the results. */
+    if (req.kind === "provider") {
+      freeze();
+      setTimeout(settle, 2500);
+      setTimeout(() => finishNow(), 4500);
+      return undefined;
+    }
+    if (req.kind === "endpoint") {
+      freeze();
+      if (params.get("stop") === "cleanup") setTimeout(settle, 2500);
+      setTimeout(() => finishNow(), 4500);
+      return undefined;
+    }
+    setTimeout(settle, 2500);
+    /* Our own runner: finished trials are kept, nothing new
+       starts, and what never began is interrupted. */
+    return spend?.reached !== "stopped" ? stopAtLimit() : finishNow();
+  };
 
   /*
     A run that is already in history is being read, not run. Replaying it —
@@ -739,6 +796,23 @@ function LiveRun() {
     };
   }, [storedTasks, stored]);
 
+  /* A retry in place: what finished before the stop is shown as done, not
+     played again. */
+  const retryDoneRef = useRef(false);
+  const doneBefore = useMemo(() => {
+    if (!retrySrc || !env) return [];
+    const again = new Set(scenarios.map((sc) => sc.id));
+    return rebuildRun(env, envState, retrySrc).filter(
+      (t) => !again.has(t.scenarioId || t.id),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [retrySrc?.id, scenarios, env]);
+  /* The attempt this page is: 2 for the first retry, 3 for the next. */
+  const attemptNo = retrySrc
+    ? (retrySrc.retries || []).filter((r) => r.id !== runId && r.finishedAt)
+        .length + 2
+    : 1;
+
   /*
     Finishing hands the run to the execution-detail screen and goes there.
 
@@ -775,6 +849,18 @@ function LiveRun() {
       return;
     }
     startedRef.current = true;
+    /* A retry in place is written into the run it continues — no run of its own. */
+    if (retrySrc) {
+      recordRun({
+        ...retryStartPatch(retrySrc, {
+          id: runId,
+          scenarioIds: scenarios.map((sc) => sc.id),
+          repeats,
+        }),
+        ...(retrySrc.agentKey && { agentKey: retrySrc.agentKey }),
+      });
+      return;
+    }
     const totalTasks = tasks.length || scenarios.length * repeats;
     recordRun({
       id: runId,
@@ -1019,6 +1105,26 @@ function LiveRun() {
   }, [phase, runId]);
   useEffect(() => {
     if (phase !== "done" || watchTrial) return;
+    /* A retry in place folds into the run it continues, then that run's
+       results open — one run, one row. */
+    if (retrySrc) {
+      if (retryDoneRef.current) return;
+      retryDoneRef.current = true;
+      recordRun({
+        ...retryFinishPatch(retrySrc, {
+          id: runId,
+          stats,
+          notStarted: notStartedIds,
+          stop: stop && notStartedIds.length ? stop : null,
+        }),
+        ...(retrySrc.agentKey && { agentKey: retrySrc.agentKey }),
+      });
+      navigate(
+        `${paths.dashboard.simulate.simulationRun(envId, retrySrc.id)}`,
+        { replace: true },
+      );
+      return;
+    }
     recordRun({
       id: runId,
       label: only
@@ -1070,7 +1176,8 @@ function LiveRun() {
   */
   const settledRef = useRef(false);
   useEffect(() => {
-    if (phase !== "done" || settledRef.current || watchTrial) return;
+    if (phase !== "done" || settledRef.current || watchTrial || retrySrc)
+      return;
     settledRef.current = true;
     const members = groupMembersOf(state, recorded || pendingMember);
     (members || []).forEach((m) => {
@@ -1099,7 +1206,8 @@ function LiveRun() {
   */
   const notifiedRef = useRef(false);
   useEffect(() => {
-    if (phase !== "done" || notifiedRef.current || watchTrial) return;
+    if (phase !== "done" || notifiedRef.current || watchTrial || retrySrc)
+      return;
     notifiedRef.current = true;
     /*
       The run digest (AC-20.8): one compact message — score, the run summary
@@ -1417,6 +1525,8 @@ function LiveRun() {
 
   /* ── results ── */
   if (phase === "done") {
+    /* A retry in place hands over to the run's own results (effect above). */
+    if (retrySrc) return null;
     /* Scenarios the spending limit kept from starting never ran — results
        read only what did, as the run reads back later. */
     const ran = stats.notStarted
@@ -1440,16 +1550,31 @@ function LiveRun() {
   /* ── live ── */
   const live = focus && ["running", "grading"].includes(focus.status);
 
+  /* A retry in place counts what finished before the stop with this page. */
+  const liveStats = (() => {
+    if (!doneBefore.length) return stats;
+    const n = (k) => doneBefore.filter((t) => t.status === k).length;
+    return {
+      ...stats,
+      total: stats.total + doneBefore.length,
+      done: stats.done + doneBefore.length,
+      passed: stats.passed + n("passed"),
+      failed: stats.failed + n("failed"),
+      flaky: stats.flaky + n("flaky"),
+      unmeasured: stats.unmeasured + n("unmeasured"),
+    };
+  })();
+
   /* The run's number — the same one the Runs tab lists it under — and its
      name, "agent v3 × env v7", the way that row will name it. */
   const ordinal =
     watchTrial?.trial?.n ??
-    (stored || pendingMember)?.ordinal ??
+    (stored || pendingMember || retrySrc)?.ordinal ??
     Math.max(0, ...(envState.runs || []).map((r) => r.ordinal || 0)) + 1;
   const named = runIdentityOf(
     {
-      ...(stored || {}),
-      id: runId,
+      ...(stored || retrySrc || {}),
+      id: retrySrc ? retrySrc.id : runId,
       agentVersion: runAgent,
       envVersion: runEnv,
       agentName: stored?.agentName || withAgent?.name,
@@ -1486,7 +1611,7 @@ function LiveRun() {
   const staleLine = `${staleKinds.map(([k, n]) => `${n} ${k === "outdated" ? "outdated" : "re-check"}`).join(" and ")} ${staleCount === 1 ? "scenario" : "scenarios"}`;
   /* Conversations waiting on an approver, and who answers. */
 
-  const listed = tasks;
+  const listed = [...doneBefore, ...tasks];
   const shownTasks = listed.filter((t) =>
     matchesTrialFilters(
       t,
@@ -1576,22 +1701,34 @@ function LiveRun() {
               {/* Waiting on an answer is the run's state, not another
                   line — the question itself is the card below. */}
               {/* runs §2: queued until the first trial starts. */}
-              <StatusChip
-                status={
-                  blocked
-                    ? "needs_input"
-                    : tasks.some(
-                          (t) =>
-                            t.status !== "queued" && t.status !== "notStarted",
-                        )
-                      ? "running"
-                      : "queued"
+              <Tooltip
+                arrow
+                title={
+                  retrySrc
+                    ? `Retrying ${scenarios.length} interrupted · finished trials are kept`
+                    : ""
                 }
-              />
+              >
+                <Box component="span" sx={{ display: "inline-flex" }}>
+                  <StatusChip
+                    status={
+                      blocked
+                        ? "needs_input"
+                        : tasks.some(
+                              (t) =>
+                                t.status !== "queued" &&
+                                t.status !== "notStarted",
+                            )
+                          ? "running"
+                          : "queued"
+                    }
+                  />
+                </Box>
+              </Tooltip>
               {/* One platform Run ID from the start — the one the CLI takes. */}
               {!watchTrial && (
                 <CopyIdButton
-                  id={runId}
+                  id={retrySrc ? retrySrc.id : runId}
                   what="run ID"
                   usedBy="fi sim runs status / results take it"
                 />
@@ -1625,8 +1762,8 @@ function LiveRun() {
                   ? `Run again · ${scenarios.length} of ${poolSize} scenarios`
                   : null,
                 liveProof?.kind !== "live" ? SHADOW_SUMMARY : null,
-                `${stats.done} of ${stats.total} scenarios done${repeats > 1 ? ` · ${repeats} repeats each` : ""}`,
-                outcomeLines(stats).join(" · "),
+                `${liveStats.done} of ${liveStats.total} scenarios done${repeats > 1 ? ` · ${repeats} repeats each` : ""}`,
+                outcomeLines(liveStats).join(" · "),
                 `${formatMs(elapsed)} elapsed${size.voice ? ` · expected ${voiceLine}` : ""}`,
                 spend?.cap
                   ? `Credits · ${spend.used.toLocaleString()} used · ~${spend.running.toLocaleString()} held · limit ${spend.cap.toLocaleString()}${groupCap ? ` (share of the group's ${groupCap.toLocaleString()})` : ""} · ${Math.max(0, spend.cap - spend.used - spend.running).toLocaleString()} left`
@@ -1673,27 +1810,27 @@ function LiveRun() {
                 >
                   {/* The numbers lead, so a narrow screen clips the where,
                       not the outcome. */}
-                  {`${stats.done}/${stats.total} done · `}
+                  {`${liveStats.done}/${liveStats.total} done · `}
                   <Box
                     component="span"
                     sx={{
                       fontWeight: 600,
-                      color: stats.passed ? "status.success.fg" : "inherit",
+                      color: liveStats.passed ? "status.success.fg" : "inherit",
                     }}
                   >
-                    {stats.passed}
+                    {liveStats.passed}
                   </Box>
                   {" passed · "}
                   <Box
                     component="span"
                     sx={{
                       fontWeight: 600,
-                      color: stats.failed ? RED : "inherit",
+                      color: liveStats.failed ? RED : "inherit",
                     }}
                   >
-                    {stats.failed}
+                    {liveStats.failed}
                   </Box>
-                  {` failed${stats.unmeasured ? ` · ${stats.unmeasured} not scored` : ""} · ${formatMs(elapsed)}`}
+                  {` failed${liveStats.unmeasured ? ` · ${liveStats.unmeasured} not scored` : ""} · ${formatMs(elapsed)}`}
                   {spend?.cap ? (
                     <Box
                       component="span"
@@ -1715,6 +1852,8 @@ function LiveRun() {
                   {` · agent ${runAgent}`}
                   {(() => {
                     /* A retry continues an earlier run: say which. */
+                    /* A retry in place says so on the chip's hover, not here. */
+                    if (retrySrc) return "";
                     const at = attemptHeaderOf(
                       envState.runs || [],
                       recorded || pendingMember,
@@ -1747,53 +1886,37 @@ function LiveRun() {
               variant="outlined"
               aria-label="Stop run"
               startIcon={<Iconify icon="solar:stop-circle-linear" width={18} />}
-              onClick={() => {
-                /* Stop requested until the trials in progress have cleaned
-                   up (runs.md) — a platform's calls end on its side, ours
-                   reset their world and save their evidence. */
-                /* A run with a spend limit says it in its own banner. */
-                /* The stop is recorded as requested, and confirmed only
-                   when the agent's side is seen to stop (TH-8890):
-                   our sandbox gone, or the provider's calls ended. An
-                   agent at its own URL is never confirmed. */
-                const req = stopRequested(stopAgent);
-                setStop(req);
-                recordRun({ id: runId, stop: req });
-                const settle = () => {
-                  const out = stopOutcome(req, params.get("stop"));
-                  setStop(out);
-                  recordRun({ id: runId, stop: out });
-                };
-                /* A platform's calls end on its side: hold the run while
-                   it checks, say so, then show the results. */
-                if (req.kind === "provider") {
-                  freeze();
-                  setTimeout(settle, 2500);
-                  setTimeout(() => finishNow(), 4500);
-                  return undefined;
-                }
-                if (req.kind === "endpoint") {
-                  freeze();
-                  if (params.get("stop") === "cleanup")
-                    setTimeout(settle, 2500);
-                  setTimeout(() => finishNow(), 4500);
-                  return undefined;
-                }
-                setTimeout(settle, 2500);
-                /* Our own runner: finished trials are kept, nothing new
-                   starts, and what never began is interrupted. */
-                return spend?.reached !== "stopped"
-                  ? stopAtLimit()
-                  : finishNow();
-              }}
+              onClick={() => setStopAsk(true)}
             >
               Stop run
             </Button>
           </Tooltip>
+          {/* Stop asks first: nothing is lost, but it can't be taken back. */}
+          {stopAsk && (
+            <ConfirmDialog
+              open
+              onClose={() => setStopAsk(false)}
+              title="Stop this run?"
+              content={`No new ${size.voice ? "calls" : "scenarios"} start. ${size.voice ? "Calls" : "Scenarios"} in progress end; finished ones are kept. You can retry the unfinished ones after.`}
+              action={
+                <Button
+                  size="small"
+                  variant="contained"
+                  color="error"
+                  onClick={() => {
+                    setStopAsk(false);
+                    doStop();
+                  }}
+                >
+                  Stop run
+                </Button>
+              }
+            />
+          )}
         </Stack>
 
         {/* Progress is the header's bottom edge, coloured by outcome. */}
-        <OutcomeBar stats={stats} />
+        <OutcomeBar stats={liveStats} />
       </Box>
 
       {/* ── the run group it was started with, if any ── */}
@@ -2033,7 +2156,7 @@ function LiveRun() {
               bgcolor: "background.default",
             }}
           >
-            <ColumnLabel>Scenarios ({stats.total})</ColumnLabel>
+            <ColumnLabel>Scenarios ({liveStats.total})</ColumnLabel>
             <TrialFilters
               value={trialFilter}
               onChange={setTrialFilter}
@@ -2060,7 +2183,12 @@ function LiveRun() {
                 task={t}
                 active={t.id === focusId}
                 stale={staleIds?.[t.id] || null}
-                onClick={() => setFocusId(t.id)}
+                /* A retry in place: finished before the stop, not played now. */
+                done={doneBefore.includes(t)}
+                attempt={doneBefore.includes(t) ? 1 : attemptNo}
+                onClick={() =>
+                  doneBefore.includes(t) ? undefined : setFocusId(t.id)
+                }
               />
             ))}
           </Stack>
@@ -2302,7 +2430,14 @@ const resultText = (task) => {
   };
 };
 
-function TaskRow({ task, active, stale = null, onClick }) {
+function TaskRow({
+  task,
+  active,
+  stale = null,
+  done = false,
+  attempt = 1,
+  onClick,
+}) {
   const progress = task.steps.length
     ? ((task.stepIndex + 1) / task.steps.length) * 100
     : 0;
@@ -2363,6 +2498,8 @@ function TaskRow({ task, active, stale = null, onClick }) {
               stale
                 ? `${stale === "outdated" ? "Outdated" : "Re-check"} · not counted`
                 : null,
+              done ? "Finished before the stop" : null,
+              attempt > 1 ? `Trial 1${attemptTail(attempt)}` : null,
               task.summary,
               task.persona?.name,
             ]
@@ -2802,6 +2939,8 @@ TaskRow.propTypes = {
   task: PropTypes.object,
   active: PropTypes.bool,
   stale: PropTypes.string,
+  done: PropTypes.bool,
+  attempt: PropTypes.number,
   onClick: PropTypes.func,
 };
 

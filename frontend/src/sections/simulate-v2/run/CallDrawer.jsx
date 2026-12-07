@@ -359,6 +359,7 @@ export default function CallDrawer({
           >
             <TrialSwitcher
               samples={scenarioTask.samples}
+              attempt={scenarioTask.attempt}
               index={trialIdx}
               onPick={setTrialIdx}
             />
