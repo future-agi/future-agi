@@ -1111,7 +1111,7 @@ class EvaluationRunner:
 
         if update_status:
             self.user_eval_metric.status = StatusType.RUNNING.value
-            UserEvalMetric.objects.filter(id=self.user_eval_metric.id).update(
+            UserEvalMetric.objects.filter(id=self.user_eval_metric_id).update(
                 status=StatusType.RUNNING.value
             )
 
@@ -3544,7 +3544,7 @@ class EvaluationRunner:
 
                 if not self.cancel_event:
                     self.user_eval_metric.status = StatusType.COMPLETED.value
-                    UserEvalMetric.objects.filter(id=self.user_eval_metric.id).update(
+                    UserEvalMetric.objects.filter(id=self.user_eval_metric_id).update(
                         status=StatusType.COMPLETED.value
                     )
                     logger.info(
@@ -3625,7 +3625,7 @@ class EvaluationRunner:
                 usage_check = check_usage(org_id, api_call_type)
                 if not usage_check.allowed:
                     self.user_eval_metric.status = StatusType.FAILED.value
-                    UserEvalMetric.objects.filter(id=self.user_eval_metric.id).update(
+                    UserEvalMetric.objects.filter(id=self.user_eval_metric_id).update(
                         status=StatusType.FAILED.value
                     )
                     from model_hub.tasks.user_evaluation import (
@@ -3641,7 +3641,7 @@ class EvaluationRunner:
             )
             if not self.cancel_event:
                 self.user_eval_metric.status = StatusType.COMPLETED.value
-                UserEvalMetric.objects.filter(id=self.user_eval_metric.id).update(
+                UserEvalMetric.objects.filter(id=self.user_eval_metric_id).update(
                     status=StatusType.COMPLETED.value
                 )
                 logger.info(
@@ -3651,7 +3651,7 @@ class EvaluationRunner:
             # traceback.print_exc()
             logger.exception("Exception in run_prompt")
             self.user_eval_metric.status = StatusType.ERROR.value
-            UserEvalMetric.objects.filter(id=self.user_eval_metric.id).update(
+            UserEvalMetric.objects.filter(id=self.user_eval_metric_id).update(
                 status=StatusType.ERROR.value
             )
             # Flip any still-running cells (+ their paired reason cells) to

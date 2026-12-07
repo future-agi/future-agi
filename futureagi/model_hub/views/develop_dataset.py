@@ -9518,8 +9518,13 @@ class StopUserEvalView(APIView):
 
                 # Mark the eval as Error so list/sidebar show the failure
                 # state alongside the per-cell error reason.
+                now = timezone.now()
                 eval_metric.status = StatusType.ERROR.value
-                eval_metric.save(update_fields=["status", "updated_at"])
+                eval_metric.updated_at = now
+                UserEvalMetric.objects.filter(id=eval_metric.id).update(
+                    status=StatusType.ERROR.value,
+                    updated_at=now,
+                )
 
                 # Flip running cells (eval + paired reason) to ERROR so the
                 # UI doesn't leave a loading skeleton next to a stopped eval.
