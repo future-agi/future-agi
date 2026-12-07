@@ -15,7 +15,11 @@ const dir = new URL('../../.github/workflows/', import.meta.url);
 const flat = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
 const SUPERSEDE =
   "${{ github.event_name == 'pull_request' || (github.event_name == 'merge_group' && github.run_attempt == '1') }}";
+// E2E CI also cancels a superseded run of a push to dev (one "dev-push" group).
+const E2E_SUPERSEDE =
+  "${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'merge_group' && github.run_attempt == '1') }}";
 const BY_REF = ['backend-ci.yml', 'e2e-ci.yml', 'images-ci.yml', 'model-serving-ci.yml', 'update-ci.yml'];
+const supersedeOf = (name) => (name === 'e2e-ci.yml' ? E2E_SUPERSEDE : SUPERSEDE);
 // Already cancel on their ref-keyed group.
 const CANCEL_ALWAYS = ['python-lint.yml', 'python-types.yml'];
 // Key merge groups per commit or per run, so a re-entered group never waits:
@@ -51,7 +55,7 @@ test('workflows keyed on the queue ref let a re-entered group supersede its stal
     const { concurrency } = workflows[name];
     assert.ok(inMergeGroups(name), `${name} no longer runs in merge groups`);
     assert.match(flat(concurrency.group), /github\.ref/, name);
-    assert.equal(concurrency['cancel-in-progress'], SUPERSEDE, name);
+    assert.equal(concurrency['cancel-in-progress'], supersedeOf(name), name);
   }
 });
 

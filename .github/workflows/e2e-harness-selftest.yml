@@ -42,10 +42,19 @@ on:
       # The queue runner pool fork check (merge-queue-runners.test.mjs runs its tests).
       - ".github/scripts/merge_group_forks.py"
       - ".github/scripts/test_merge_group_forks.py"
-      # Merge-group landed-base selection (scripts/merge-group-landed-scope.test.mjs),
-      # and what its collector input guard reads.
+      # The draft-skip pins (e2e/scripts/draft-skip.test.mjs) read these too.
       - ".github/workflows/update-ci.yml"
+      - ".github/workflows/standalone-ci.yml"
+      - ".github/workflows/update-rehearsal-milestones.yml"
+      - ".github/workflows/update-real-boot-smoke.yml"
+      - ".github/workflows/helm-ci.yml"
+      - ".github/workflows/frontend-image-ci.yml"
+      - ".github/workflows/model-serving-ci.yml"
       - ".github/workflows/fi-collector-ci.yml"
+      - ".github/workflows/agentcc-gateway-ci.yml"
+      # Merge-group landed-base selection (scripts/merge-group-landed-scope.test.mjs)
+      # reads update-ci.yml and fi-collector-ci.yml above, and what its
+      # collector input guard reads:
       - "fi-collector/**/*_test.go"
       - "fi-collector/benchmark/ci-compose.yml"
       - "fi-collector/test/observed-catalog/*.yml"
@@ -88,7 +97,14 @@ on:
       - ".github/scripts/merge_group_forks.py"
       - ".github/scripts/test_merge_group_forks.py"
       - ".github/workflows/update-ci.yml"
+      - ".github/workflows/standalone-ci.yml"
+      - ".github/workflows/update-rehearsal-milestones.yml"
+      - ".github/workflows/update-real-boot-smoke.yml"
+      - ".github/workflows/helm-ci.yml"
+      - ".github/workflows/frontend-image-ci.yml"
+      - ".github/workflows/model-serving-ci.yml"
       - ".github/workflows/fi-collector-ci.yml"
+      - ".github/workflows/agentcc-gateway-ci.yml"
       - "fi-collector/**/*_test.go"
       - "fi-collector/benchmark/ci-compose.yml"
       - "fi-collector/test/observed-catalog/*.yml"

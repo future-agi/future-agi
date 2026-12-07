@@ -7,6 +7,10 @@ name: Model serving CI
 
 on:
   pull_request:
+    # The default activity types plus ready_for_review: a draft's runs skip
+    # the tests, and marking it ready starts the full run. Merge-group runs
+    # are unchanged.
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [dev, main]
     paths:
       - "futureagi/model_serving/**"
@@ -34,6 +38,7 @@ concurrency:
 
 jobs:
   unit:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:

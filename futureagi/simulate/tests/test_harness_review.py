@@ -1464,6 +1464,7 @@ def test_carried_proofs_read_proved_only_from_a_format_two_proof(
     parent = environment.environment_version
     version = _copy_version(parent)
     suite = environment.suite_version
+    a, b = _member_keys(suite)[:2]
     HarnessSuiteValidation.no_workspace_objects.filter(suite_version=suite).delete()
     HarnessSuiteValidation.no_workspace_objects.create(
         suite_version=suite,
@@ -1471,8 +1472,8 @@ def test_carried_proofs_read_proved_only_from_a_format_two_proof(
         status="passed",
         proved_at=timezone.now(),
         proofs={
-            "a": {"format": 2, "holds": True, "proved": True},
-            "b": {"format": 2, "holds": True, "proved": False, "kept_as_written": True},
+            a: {"format": 2, "holds": True, "proved": True},
+            b: {"format": 2, "holds": True, "proved": False, "kept_as_written": True},
         },
     )
 
@@ -1482,6 +1483,52 @@ def test_carried_proofs_read_proved_only_from_a_format_two_proof(
         suite_version=suite, environment_version=version
     )
     assert carried.status == HarnessSuiteValidation.Status.PARTIAL
+
+
+def _member_keys(suite):
+    from simulate.models import HarnessSuiteMember
+
+    return sorted(
+        HarnessSuiteMember.no_workspace_objects.filter(suite_version=suite).values_list(
+            "scenario_key", flat=True
+        )
+    )
+
+
+@pytest.mark.django_db
+def test_a_carried_pair_is_not_passed_while_a_case_the_parent_never_proved_is_left(
+    user, workspace, storage
+):
+    """The parent pair proved one case and never the other, so it is partial. Carried with nothing touched, or with
+    only the unproved case touched, it stays partial: the carried status is read against every member of the suite,
+    as the parent's was. A parent that proved every case still carries passed."""
+    from simulate.models import HarnessSuiteValidation
+    from simulate.services.harness_versioning.review_saved import carry_untouched_proofs
+    from simulate.tests.harness_validation import prove_pair
+    from simulate.tests.test_harness_readiness import _copy_version, _environment
+
+    environment = _environment(user, workspace, storage, "rv-carry-unproved")
+    parent, suite = environment.environment_version, environment.suite_version
+    proved, never = _member_keys(suite)[:2]
+    HarnessSuiteValidation.no_workspace_objects.filter(suite_version=suite).delete()
+    prove_pair(environment, parent, suite, keys=[proved])
+
+    def carried(reviewed):
+        version = _copy_version(parent, version_number=None)
+        carry_untouched_proofs(parent, version, suite, reviewed)
+        return HarnessSuiteValidation.no_workspace_objects.get(
+            suite_version=suite, environment_version=version
+        )
+
+    untouched = carried([])
+    assert sorted(untouched.proofs) == [proved]
+    assert untouched.status == HarnessSuiteValidation.Status.PARTIAL
+    touched = carried([{"decision": "accepted", "affects": [never]}])
+    assert sorted(touched.proofs) == [proved]
+    assert touched.status == HarnessSuiteValidation.Status.PARTIAL
+
+    prove_pair(environment, parent, suite)
+    assert carried([]).status == HarnessSuiteValidation.Status.PASSED
 
 
 def test_a_decision_on_removing_an_item_holds_while_the_draft_still_leaves_it_out():
