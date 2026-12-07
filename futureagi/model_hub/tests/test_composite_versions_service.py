@@ -2033,3 +2033,47 @@ def test_refuses_overflowing_integer_weight_before_writes(
     assert _live_links_state(parent) == links_before
     assert _parent_state(parent) == parent_before
     assert _versions_state(parent) == versions_before
+
+
+@pytest.mark.parametrize("action", ["set_default", "restore"])
+def test_crafted_pin_mentioning_sibling_child_id_names_the_actual_failing_child(
+    organization, workspace, user, action
+):
+    data = _make_composite_with_two_versions(organization, workspace, user)
+    parent, v1, child_a = data["parent"], data["v1"], data["child_a"]
+    snapshot = dict(v1.config_snapshot)
+    snapshot["children"] = [
+        {
+            **snapshot["children"][0],
+            "child_name": "FIRST-EVAL",
+            "pinned_version_id": None,
+        },
+        {
+            **snapshot["children"][1],
+            "child_name": "SECOND-EVAL",
+            "pinned_version_id": f"x child template {child_a.id}",
+        },
+    ]
+    v1.config_snapshot = snapshot
+    v1.save(update_fields=["config_snapshot"])
+
+    links_before = _live_links_state(parent)
+    parent_before = _parent_state(parent)
+    versions_before = _versions_state(parent)
+
+    with pytest.raises(CompositeVersionNotRestorable) as exc_info:
+        _call_action(
+            action,
+            parent,
+            v1,
+            organization=organization,
+            scope=Q(workspace=workspace),
+            user=user,
+        )
+
+    msg = str(exc_info.value)
+    assert "SECOND-EVAL" in msg
+    assert "FIRST-EVAL" not in msg
+    assert _live_links_state(parent) == links_before
+    assert _parent_state(parent) == parent_before
+    assert _versions_state(parent) == versions_before
