@@ -8,11 +8,7 @@ from agentcc.serializers.contracts import (
     AgentccErrorResponseSerializer,
     APIKeyBulkResponseSerializer,
 )
-from agentcc.services.auth_bridge import (
-    gateway_key_payload,
-    gateway_loadable_keys,
-    has_live_hashless_keys,
-)
+from agentcc.services.auth_bridge import _live_keys, gateway_key_payload
 from tfc.routers import force_primary
 from tfc.utils.general_methods import GeneralMethods
 
@@ -29,7 +25,7 @@ class APIKeyBulkView(APIView):
     key the control plane holds, so an empty list means it holds none. While a
     live key has no stored hash (the gateway cannot load it, so it is not in
     ``result``) the marker is left out; an error response never carries it.
-    Both queries read the primary database.
+    The payload and completeness marker use the same primary-database rows.
 
     Authenticated by admin token (not user JWT).
     """
@@ -48,8 +44,9 @@ class APIKeyBulkView(APIView):
     def get(self, request):
         try:
             with force_primary():
-                result = [gateway_key_payload(key) for key in gateway_loadable_keys()]
-                complete = not has_live_hashless_keys()
+                rows = list(_live_keys())
+                result = [gateway_key_payload(key) for key in rows if key.key_hash]
+                complete = all(key.key_hash for key in rows)
             response = self._gm.success_response(result)
             # Set only once every loadable key is in result: a key that fails
             # to build raises before this line and the response is an error.

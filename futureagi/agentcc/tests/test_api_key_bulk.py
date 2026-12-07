@@ -237,11 +237,49 @@ class TestAPIKeyBulkComplete:
 
         assert response.status_code == status.HTTP_200_OK
         assert response.data["complete"] is True
-        assert len(seen) == 2  # the list and the hashless check
+        assert len(seen) == 1  # payload and marker derive from the same rows
         assert all(pinned for _, pinned in seen), [
             sql for sql, pinned in seen if not pinned
         ]
         assert not routers._is_force_primary()  # the pin ends with the view
+
+    def test_hash_added_after_snapshot_cannot_mark_an_omitted_key_complete(
+        self, admin_client, organization, workspace
+    ):
+        from agentcc.services.auth_bridge import gateway_key_payload
+
+        _make_key(organization, workspace, "key_late_hash", "", None)
+        _make_key(organization, workspace, "key_in_snapshot", "5" * 64, None)
+        changed = []
+
+        def populate_hash_after_read(key):
+            # Deterministic interleaving: both implementations have read their
+            # export rows, but the old second eligibility query has not run.
+            changed.append(
+                AgentccAPIKey.no_workspace_objects.filter(
+                    gateway_key_id="key_late_hash", key_hash=""
+                ).update(key_hash="6" * 64)
+            )
+            return gateway_key_payload(key)
+
+        with patch(
+            "agentcc.views.api_key_bulk.gateway_key_payload",
+            side_effect=populate_hash_after_read,
+        ):
+            response = admin_client.get("/agentcc/api-keys/bulk/")
+
+        assert response.status_code == status.HTTP_200_OK
+        assert changed == [1]
+        body = response.json()
+        assert {item["id"] for item in body["result"]} == {"key_in_snapshot"}
+        assert "complete" not in body
+        # A subsequent coherent export includes both keys and is complete.
+        fresh = admin_client.get("/agentcc/api-keys/bulk/").json()
+        assert {item["id"] for item in fresh["result"]} == {
+            "key_in_snapshot",
+            "key_late_hash",
+        }
+        assert fresh["complete"] is True
 
     def test_failed_export_is_never_marked_complete(
         self, admin_client, organization, workspace
