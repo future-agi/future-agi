@@ -9,7 +9,7 @@
 # The healthcheck probe is compiled with the plain toolchain and copied into
 # the runtime image, so its toolchain is pinned by digest. Move the tag and
 # digest together to pick up Go patch releases.
-ARG BUILD_IMAGE=futureagi/fi-collector-base:v1.0.0@sha256:063fecad580320789034d10a1359fcac356c7dc9df553a7bc5a0dd7be3bee74c
+ARG BUILD_IMAGE=futureagi/fi-collector-base:v1.1.0@sha256:564f58c3d2de608babbc91c43b565f3c0101cadbcd86e9f63d7b09928efc97e2
 ARG GO_IMAGE=golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
 # distroless static (no libc, no shell), user nonroot (65532). Pinned by
 # digest (multi-arch index); base-digest-check.yml reports when it moves.
