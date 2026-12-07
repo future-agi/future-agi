@@ -1064,6 +1064,103 @@ def test_task_status_writes_survive_version_outage_when_off_pinned(monkeypatch, 
         assert metric.status == StatusType.NOT_STARTED.value
 
 
+@pytest.mark.django_db(transaction=True)
+def test_stop_user_eval_view_survives_version_outage_when_off_pinned(monkeypatch):
+    from rest_framework.test import APIClient
+
+    from model_hub.models.choices import CellStatus, SourceChoices, StatusType
+    from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+    from model_hub.models.evals_metric import UserEvalMetric
+    from tfc.utils.distributed_state import evaluation_tracker
+
+    org, workspace, user = _make_org_ws_user("stop-eval-outage")
+    dataset = Dataset.objects.create(
+        name="stop-eval-outage-ds", organization=org, workspace=workspace
+    )
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"stop-eval-outage-tpl-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="ROW",
+        model="turing_large",
+    )
+    v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=template,
+        config_snapshot={"eval_type_id": "CustomPromptEvaluator"},
+        criteria="V1",
+        model="turing_large",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
+    metric = UserEvalMetric.objects.create(
+        name="stop-eval-outage-metric",
+        dataset=dataset,
+        organization=org,
+        workspace=workspace,
+        template=template,
+        pinned_version=v1,
+        config={"mapping": {}},
+        status=StatusType.RUNNING.value,
+    )
+    previous_updated_at = metric.updated_at
+    eval_column = Column.objects.create(
+        name="stop-eval-col",
+        dataset=dataset,
+        source=SourceChoices.EVALUATION.value,
+        source_id=str(metric.id),
+        data_type="text",
+    )
+    reason_column = Column.objects.create(
+        name="stop-eval-reason-col",
+        dataset=dataset,
+        source=SourceChoices.EVALUATION_REASON.value,
+        source_id=f"{eval_column.id}-sourceid-{metric.id}",
+        data_type="text",
+    )
+    row = Row.objects.create(dataset=dataset, order=0)
+    eval_cell = Cell.objects.create(
+        dataset=dataset,
+        row=row,
+        column=eval_column,
+        value="",
+        status=CellStatus.RUNNING.value,
+    )
+    reason_cell = Cell.objects.create(
+        dataset=dataset,
+        row=row,
+        column=reason_column,
+        value="",
+        status=CellStatus.RUNNING.value,
+    )
+    monkeypatch.setattr(evaluation_tracker, "request_cancel", lambda *_a, **_k: None)
+
+    client = APIClient()
+    client.force_authenticate(user=user)
+
+    with override_settings(**{SETTING_NAME: 0}), _fail_version_reads():
+        response = client.post(
+            f"/model-hub/develops/{dataset.id}/stop_user_eval/{metric.id}/",
+            {},
+            format="json",
+        )
+
+    assert response.status_code == 200, getattr(response, "data", response.content)
+    metric.refresh_from_db()
+    assert metric.status == StatusType.ERROR.value
+    assert metric.updated_at >= previous_updated_at
+    eval_cell.refresh_from_db()
+    assert eval_cell.status == CellStatus.ERROR.value
+    assert eval_cell.value == "Evaluation stopped by user"
+    reason_cell.refresh_from_db()
+    assert reason_cell.status == CellStatus.ERROR.value
+    assert reason_cell.value == "Evaluation stopped by user"
+
+
 @pytest.mark.django_db
 @pytest.mark.parametrize("enabled", [0, 1])
 @pytest.mark.parametrize("path", ["span", "trace", "session"])
