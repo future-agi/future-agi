@@ -731,8 +731,9 @@ class TestFinalizeTestExecutionActivity:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
-    async def test_finalize_test_execution_triggers_eval_summary(self, test_execution):
-        """Test that finalize triggers eval summary task on completion."""
+    async def test_finalize_test_execution_queues_no_eval_summary(self, test_execution):
+        """Finalize completes the run and queues no summary: the summary is
+        made only when a person asks for it."""
         from simulate.temporal.activities.test_execution import finalize_test_execution
         from simulate.temporal.types.activities import FinalizeInput
 
@@ -753,7 +754,8 @@ class TestFinalizeTestExecutionActivity:
                 )
             )
 
-            mock_task.apply_async.assert_called_once()
+            mock_task.apply_async.assert_not_called()
+            mock_task.assert_not_called()
 
 
 # ============================================================================
@@ -1159,6 +1161,65 @@ class TestFetchAndPersistCallResultActivity:
             "tts": {"characters": 100, "cost": 0.05}
         }
         assert call_execution.customer_cost_cents == call_execution.tts_cost_cents == 5
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "status_code",
+        [
+            429,
+            500,
+            pytest.param(None, id="tls-ca"),
+            pytest.param(KeyError("call"), id="malformed-missing-key"),
+            pytest.param(TypeError("bad type"), id="malformed-wrong-type"),
+            pytest.param(AttributeError("no attr"), id="malformed-no-attr"),
+        ],
+    )
+    async def test_failed_vapi_read_raises_before_storing_artifacts(
+        self, call_execution, status_code
+    ):
+        from requests import HTTPError, Response
+        from temporalio.testing import ActivityEnvironment
+
+        activity = _ee_voice_large().fetch_and_persist_call_result
+        from ee.voice.exceptions import VapiApiError, VapiCallDataFetchError
+        from ee.voice.services.vapi_service import VapiService
+        from simulate.temporal.types.activities import FetchAndPersistCallResultInput
+
+        if isinstance(status_code, Exception):
+            # A malformed or partial payload that fails normalization.
+            error = status_code
+        elif status_code == 429:
+            response = Response()
+            response.status_code = status_code
+            error = HTTPError(response=response)
+        elif status_code is None:
+            error = OSError("TLS CA bundle not found")
+        else:
+            error = VapiApiError("Provider unavailable", status_code, "get call")
+        original_status = call_execution.status
+        with (
+            patch.dict(os.environ, {"VAPI_API_KEY": "test-key"}),
+            patch.object(VapiService, "get_call", side_effect=error) as get_call,
+            pytest.raises(VapiCallDataFetchError),
+        ):
+            await ActivityEnvironment().run(
+                activity,
+                FetchAndPersistCallResultInput(
+                    call_id=str(call_execution.pk),
+                    provider_call_id="vapi-call",
+                    provider="vapi",
+                    call_type=CallType.INBOUND,
+                    status=CallExecution.CallStatus.ANALYZING,
+                    duration_seconds=120,
+                ),
+            )
+
+        get_call.assert_called_once()
+        await call_execution.arefresh_from_db()
+        assert call_execution.status == original_status
+        assert call_execution.duration_seconds == 120
+        assert not await call_execution.transcripts.aexists()
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
@@ -1889,6 +1950,91 @@ class TestCallExecutionWorkflowIntegration:
                 activity_name == name or activity_name in name
                 for name in activity_names
             ), f"Activity {activity_name} should be registered"
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.asyncio
+    @pytest.mark.requires_ee
+    @pytest.mark.parametrize("exhausted", [False, True], ids=["result", "retry-limit"])
+    async def test_failed_fetch_stops_evaluations(self, exhausted, call_execution):
+        from temporalio.exceptions import ActivityError, ApplicationError
+        from temporalio.testing import ActivityEnvironment
+
+        from simulate.temporal.activities.small import update_call_status
+
+        mod = _ee_call_execution_workflow()
+        status = CallExecution.CallStatus
+        linked = await CreateCallExecution.objects.acreate(
+            phone_number_id="phone-id",
+            to_number="+15555550100",
+            system_prompt="",
+            metadata={},
+            voice_settings={},
+            call_execution=call_execution,
+            status=CreateCallExecution.CallStatus.ONGOING,
+        )
+        responses = {
+            "check_call_balance": mod.CheckBalanceOutput(sufficient=True),
+            "prepare_call": mod.PrepareCallOutput(is_outbound=False, provider="vapi"),
+            "initiate_call": {"success": True, "provider_call_id": "vapi-call"},
+            "monitor_call_until_complete": mod.MonitorCallOutput(
+                success=True, status=status.ANALYZING, duration_seconds=120
+            ),
+        }
+        statuses = []
+        fetches = []
+
+        async def execute(name, arg, **kwargs):
+            if name == "update_call_status":
+                statuses.append(arg.status)
+                return await ActivityEnvironment().run(update_call_status, arg)
+            if name == "fetch_and_persist_call_result":
+                fetches.append(arg)
+                if exhausted:
+                    cause = ApplicationError(
+                        "Unavailable", type="VapiCallDataFetchError"
+                    )
+                    raise ActivityError(
+                        "Fetch failed",
+                        scheduled_event_id=1,
+                        started_event_id=2,
+                        identity="worker",
+                        activity_type=name,
+                        activity_id="fetch",
+                        retry_state=None,
+                    ) from cause
+                return mod.FetchAndPersistCallResultOutput(success=False)
+            return responses.get(name)
+
+        with patch.object(mod, "workflow") as runtime:
+            runtime.patched.return_value = True
+            runtime.info.return_value.workflow_id = "workflow"
+            runtime.execute_activity = AsyncMock(side_effect=execute)
+            runtime.wait_condition = AsyncMock()
+            runtime.start_activity = AsyncMock()
+            result = await mod.CallExecutionWorkflow().run(
+                mod.CallExecutionInput(
+                    call_id=str(call_execution.pk),
+                    org_id="org",
+                    workspace_id="workspace",
+                    test_workflow_id="parent",
+                    test_execution_id=str(call_execution.test_execution_id),
+                )
+            )
+
+        assert len(fetches) == 1
+        assert fetches[0].duration_seconds == 120
+        assert result.status == statuses[-1] == status.FAILED
+        assert status.COMPLETED not in statuses
+        runtime.start_activity.assert_not_called()
+        calls = runtime.execute_activity.await_args_list
+        assert sum(call.args[0] == "deduct_call_cost" for call in calls) == 1
+        assert calls[-1].args[0] == "signal_call_completed"
+        assert calls[-1].args[1].failed
+        await call_execution.arefresh_from_db()
+        await linked.arefresh_from_db()
+        assert call_execution.status == status.FAILED
+        assert call_execution.ended_reason == result.error
+        assert linked.status == CreateCallExecution.CallStatus.FAILED
 
     def test_workflow_input_types_are_valid(self):
         """Test that CallExecutionInput dataclass has all required fields."""

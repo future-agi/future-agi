@@ -1,17 +1,17 @@
 name: Fresh backend database control
-description: Migrate from zero, check the saved dump this run's shards restored, and save a public dump on dev pushes.
+description: Migrate from zero, check the dump this run's shards restored, and save a public dump for later runs.
 inputs:
   profile:
     description: Backend setup profile
     default: baseline
   artifact:
-    description: The plan job's same-run copy of the saved dump, empty when it found none
+    description: The plan job's same-run dump (saved by an earlier run, or migrated by the plan), empty when it has none
     default: ""
   recipe:
     description: The recipe of that saved dump
     default: ""
   save:
-    description: Publish a qualified public dump for later runs (dev pushes only)
+    description: Publish a qualified public dump for later runs (dev pushes, and pull requests from this repository that found none)
     default: "false"
 runs:
   using: composite

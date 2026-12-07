@@ -1968,6 +1968,7 @@ def assign_items_to_all_annotators(queue, items, *, deadline_check=None):
     """Assign every item to every queue member with the annotator role."""
     from model_hub.models.annotation_queues import (
         QueueItemAssignment,
+        active_queue_annotators,
         annotation_queue_role_q,
     )
 
@@ -1977,8 +1978,10 @@ def assign_items_to_all_annotators(queue, items, *, deadline_check=None):
     if not item_list:
         return 0
 
+    # Members who have since left the organization or workspace keep their
+    # queue row; they are skipped here.
     annotator_ids = list(
-        queue.queue_annotators.filter(deleted=False)
+        active_queue_annotators(queue, queue.queue_annotators.filter(deleted=False))
         .filter(annotation_queue_role_q(AnnotatorRole.ANNOTATOR.value))
         .values_list("user_id", flat=True)
         .distinct()
@@ -2030,11 +2033,17 @@ def assign_items_to_all_annotators(queue, items, *, deadline_check=None):
 
 def auto_assign_items(queue, items, *, deadline_check=None):
     """Assign items to annotators based on queue strategy. Mutates items in-place."""
-    from model_hub.models.annotation_queues import QueueItem, annotation_queue_role_q
+    from model_hub.models.annotation_queues import (
+        QueueItem,
+        active_queue_annotators,
+        annotation_queue_role_q,
+    )
 
     _assignment_deadline_checkpoint(deadline_check)
+    # Members who have since left the organization or workspace keep their
+    # queue row; they are skipped here.
     annotator_ids = list(
-        queue.queue_annotators.filter(deleted=False)
+        active_queue_annotators(queue, queue.queue_annotators.filter(deleted=False))
         .filter(annotation_queue_role_q(AnnotatorRole.ANNOTATOR.value))
         .values_list("user_id", flat=True)
         .distinct()
@@ -2706,9 +2715,9 @@ def _finalize_automation_items(rule, created_items):
         return
 
     from model_hub.models.annotation_queues import (
-        AnnotationQueueAnnotator,
         QueueItem,
         QueueItemAssignment,
+        active_queue_annotators,
         annotation_queue_role_q,
     )
     from model_hub.models.choices import AnnotationQueueStatusChoices
@@ -2721,7 +2730,7 @@ def _finalize_automation_items(rule, created_items):
         QueueItem.objects.bulk_update(created_items, ["assigned_to"])
     elif queue.auto_assign:
         member_ids = list(
-            AnnotationQueueAnnotator.objects.filter(queue=queue, deleted=False)
+            active_queue_annotators(queue)
             .filter(annotation_queue_role_q(AnnotatorRole.ANNOTATOR.value))
             .values_list("user_id", flat=True)
             .distinct()
@@ -3365,7 +3374,7 @@ _CALL_EXECUTION_WORKSPACE_PATHS = (
 )
 
 
-def _filter_call_executions_to_workspace(qs, workspace):
+def filter_call_executions_to_workspace(qs, workspace):
     """Keep the call executions the per-item add would accept for ``workspace``.
 
     A call's workspace is the first one set along
@@ -3432,7 +3441,7 @@ def _evaluate_rule_inner(rule, dry_run, user, cap):
                 test_execution__agent_definition_id=queue.agent_definition_id
             )
     if queue.workspace_id and rule.source_type == "call_execution":
-        qs = _filter_call_executions_to_workspace(qs, queue.workspace)
+        qs = filter_call_executions_to_workspace(qs, queue.workspace)
 
     # High-water mark for scheduled rules: each tick rescans only rows newer
     # than the last run, with one interval of overlap to absorb clock skew +
@@ -3744,17 +3753,23 @@ def _rule_completion_recipients(rule, triggered_by_user_id=None):
     still gets the result. Dedup by user_id; skip users without an email.
     """
     from model_hub.models.annotation_queues import (
-        AnnotationQueueAnnotator,
+        active_queue_annotators,
         annotation_queue_role_q,
+        annotation_queue_scope_users,
     )
 
+    # The creator and the triggering user may have left the organization or
+    # workspace since; mail only users still in the queue's scope.
+    scope_ids = set(
+        annotation_queue_scope_users(rule.queue).values_list("id", flat=True)
+    )
     seen_ids = set()
     emails = []
 
     def _add(user):
         if not user or not getattr(user, "email", None):
             return
-        if user.id in seen_ids:
+        if user.id in seen_ids or user.id not in scope_ids:
             return
         seen_ids.add(user.id)
         emails.append(user.email)
@@ -3772,7 +3787,7 @@ def _rule_completion_recipients(rule, triggered_by_user_id=None):
             pass
 
     manager_users = (
-        AnnotationQueueAnnotator.objects.filter(queue=rule.queue, deleted=False)
+        active_queue_annotators(rule.queue)
         .filter(annotation_queue_role_q(AnnotatorRole.MANAGER.value))
         .select_related("user")
     )
