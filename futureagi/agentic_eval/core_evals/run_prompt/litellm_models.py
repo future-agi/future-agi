@@ -7,6 +7,7 @@ from accounts.models.workspace import Workspace
 from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
 from model_hub.models.api_key import ApiKey
 from model_hub.models.custom_models import CustomAIModel
+from tfc.middleware.workspace_context import get_current_workspace
 
 logger = structlog.get_logger(__name__)
 
@@ -326,16 +327,36 @@ class LiteLLMModelManager:
         workspace (e.g. added before a workspace was selected), so a
         strict workspace-only match would miss a key that's clearly
         configured for the org."""
+        if not organization_id:
+            return None
+
+        fallback_keys = ApiKey.objects
         if workspace_id:
+            workspace = get_current_workspace()
+            if workspace is not None and (
+                str(workspace.pk) != str(workspace_id)
+                or str(workspace.organization_id) != str(organization_id)
+            ):
+                return None
             entry = ApiKey.objects.filter(
                 organization_id=organization_id,
                 workspace_id=workspace_id,
+                workspace__organization_id=organization_id,
+                workspace__is_active=True,
+                workspace__deleted=False,
                 provider=provider,
             ).first()
             if entry is not None:
                 return entry
 
-        return ApiKey.objects.filter(
+            # Only an active workspace of this organization inherits its key.
+            fallback_keys = ApiKey.no_workspace_objects.filter(
+                organization__workspaces__pk=workspace_id,
+                organization__workspaces__is_active=True,
+                organization__workspaces__deleted=False,
+            )
+
+        return fallback_keys.filter(
             organization_id=organization_id,
             workspace_id__isnull=True,
             provider=provider,

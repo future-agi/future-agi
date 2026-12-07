@@ -12,6 +12,7 @@ from agentic_eval.core.utils.json_utils import extract_dict_from_string
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     LiteLLMModelManager,
     MissingProviderKeyError,
+    UnavailableModelError,
 )
 from model_hub.models.custom_models import CustomAIModel
 from model_hub.queries.tts_voices import resolve_voice_id
@@ -2197,6 +2198,8 @@ class RunPrompt:
             else:
                 return self._regular_response(payload, start_time)
 
+        except UnavailableModelError:
+            raise
         except Exception as e:
             # Build context for error logging
             context = ErrorContext(
@@ -2768,6 +2771,8 @@ class RunPrompt:
                 )
             else:
                 return await sync_to_async(self._regular_response)(payload, start_time)
+        except UnavailableModelError:
+            raise
         except Exception as e:
             # Build context for error logging
             context = ErrorContext(
@@ -3249,7 +3254,7 @@ class RunPrompt:
             # Convert to legacy format (response, value_info)
             return handler_response.to_value_info()
 
-        except MissingProviderKeyError:
+        except (MissingProviderKeyError, UnavailableModelError):
             # Expected setup failure: preserve the type for the run boundary.
             # Logging here would multiply the warning for multi-row runs.
             raise
@@ -3342,7 +3347,7 @@ class RunPrompt:
             # Convert to legacy format (response, value_info)
             return handler_response.to_value_info()
 
-        except MissingProviderKeyError:
+        except (MissingProviderKeyError, UnavailableModelError):
             # Expected setup failure: preserve the type for the run boundary.
             # Logging here would multiply the warning for multi-row runs.
             raise
