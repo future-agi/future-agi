@@ -6,7 +6,9 @@ servers, so the agent can call them just like built-in tools.
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import re
 from typing import Any, ClassVar, Optional, Type
 
 from pydantic import BaseModel as PydanticBaseModel
@@ -15,6 +17,30 @@ from pydantic import create_model
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 
 logger = logging.getLogger(__name__)
+
+# Model providers only accept function names matching ^[A-Za-z0-9_-]{1,64}$.
+_MAX_TOOL_NAME_LENGTH = 64
+_VALID_TOOL_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_INVALID_TOOL_NAME_CHARS = re.compile(r"[^A-Za-z0-9_-]")
+
+
+def _model_tool_name(connector_name: str, tool_name: str) -> str:
+    """Return the name the model sees for a connector tool.
+
+    Names that providers already accept keep their existing form. Any other
+    name has each disallowed character replaced with ``_``, is shortened, and
+    ends with a hash of the original connector and tool names, so the alias is
+    stable and differs for different original names.
+    """
+    name = (
+        f"mcp_{connector_name}_{tool_name}".replace("-", "_").replace(" ", "_").lower()
+    )
+    if _VALID_TOOL_NAME.fullmatch(name):
+        return name
+    original = f"{connector_name}\x00{tool_name}".encode()
+    digest = hashlib.sha256(original).hexdigest()[:10]
+    stem = _INVALID_TOOL_NAME_CHARS.sub("_", name)
+    return f"{stem[: _MAX_TOOL_NAME_LENGTH - len(digest) - 1]}_{digest}"
 
 
 def _build_pydantic_model(name: str, json_schema: dict) -> Type[PydanticBaseModel]:
@@ -78,11 +104,7 @@ class MCPToolWrapper(BaseTool):
         # Set instance attributes (override class-level)
         tool_name = tool_schema.get("name", "unknown")
         # Prefix with connector name to avoid collisions with built-in tools
-        self.name = (
-            f"mcp_{connector.name}_{tool_name}".replace("-", "_")
-            .replace(" ", "_")
-            .lower()
-        )
+        self.name = _model_tool_name(connector.name, tool_name)
         self._remote_tool_name = tool_name  # original name for the MCP call
 
         self.description = (
