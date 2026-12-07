@@ -68,7 +68,11 @@ const CONCURRENCY = 8
 
 // ── Linear API ──────────────────────────────────────────────────────────────
 
-async function linearQuery(query, variables = {}) {
+// Linear answers a lookup of a ticket that doesn't exist (deleted, mistyped id)
+// with an error, not a null issue.
+const isNotFound = e => e.extensions?.code === 'INPUT_ERROR' && /^Entity not found/.test(e.message ?? '')
+
+async function linearQuery(query, variables = {}, { notFoundIsNull = false } = {}) {
   const res = await fetch('https://api.linear.app/graphql', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: LINEAR_API_KEY },
@@ -76,6 +80,7 @@ async function linearQuery(query, variables = {}) {
   })
   const json = await res.json()
   if (json.errors) {
+    if (notFoundIsNull && json.errors.every(isNotFound)) return null
     throw new Error(`Linear API error: ${JSON.stringify(json.errors)}`)
   }
   return json.data
@@ -114,6 +119,22 @@ async function resolveIssues(identifiers) {
       `, { key, numbers: batch })
       for (const issue of data?.issues?.nodes ?? []) out.set(issue.identifier.toUpperCase(), toIssue(issue))
     }
+  }
+  // A ticket moved to another team answers to its old identifier only through
+  // issue(id:), so look up the few the batch missed one by one.
+  for (const [id, found] of out) {
+    if (found) continue
+    const data = await linearQuery(`
+      query($id: String!) {
+        issue(id: $id) {
+          id identifier title url
+          state { id name type }
+          assignee { displayName }
+          team { key states { nodes { id name type } } }
+        }
+      }
+    `, { id }, { notFoundIsNull: true })
+    if (data?.issue) out.set(id, toIssue(data.issue))
   }
   return out
 }
@@ -197,8 +218,10 @@ async function ghGraphql(query, variables = {}) {
 // Title + body of each PR, GH_BATCH per GraphQL query instead of one REST call
 // per PR (a big release merges hundreds). A number that isn't a PR maps to ''.
 const GH_BATCH = 50
-async function getPrTexts(numbers) {
-  const out = new Map(numbers.map(n => [n, '']))
+async function getPrTexts(allNumbers) {
+  const out = new Map(allNumbers.map(n => [n, '']))
+  // GraphQL's Int is 32-bit; a stray "#99999999999" in the release body is no PR.
+  const numbers = allNumbers.filter(n => Number.isSafeInteger(n) && n > 0 && n <= 2147483647)
   for (let i = 0; i < numbers.length; i += GH_BATCH) {
     const batch = numbers.slice(i, i + GH_BATCH)
     const fields = batch.map(n => `p${n}: pullRequest(number: ${n}) { title body }`).join('\n')
@@ -212,11 +235,15 @@ async function getPrTexts(numbers) {
 }
 
 async function previousStableTag(version) {
-  const tags = await gh(`/repos/${OWNER}/${REPO}/tags?per_page=100`)
-  const stable = (tags ?? [])
-    .map(t => t.name)
-    .filter(n => /^v\d+\.\d+\.\d+$/.test(n))
-    .sort(cmpSemverDesc)
+  // Every tag, not just the first page: past 100 tags this version or the one
+  // before it can sit on a later page, and the sync would then scan nothing.
+  const names = []
+  for (let page = 1; page <= 20; page++) {
+    const batch = await gh(`/repos/${OWNER}/${REPO}/tags?per_page=100&page=${page}`) ?? []
+    names.push(...batch.map(t => t.name))
+    if (batch.length < 100) break
+  }
+  const stable = names.filter(n => /^v\d+\.\d+\.\d+$/.test(n)).sort(cmpSemverDesc)
   const idx = stable.indexOf(version)
   return idx >= 0 && idx + 1 < stable.length ? stable[idx + 1] : null
 }
@@ -256,7 +283,7 @@ async function compareCommits(prev, version) {
   const commits = []
   for (let page = 1; ; page++) {
     const cmp = await gh(`${base}?per_page=100&page=${page}`)
-    if (!cmp) die(`compare ${prev}...${version} failed: check both tags exist`)
+    if (!cmp) { log(`⚠  compare ${prev}...${version} not found: using the release body only`); break }
     commits.push(...(cmp.commits ?? []))
     if (!cmp.commits?.length || commits.length >= (cmp.total_commits ?? 0)) break
   }
