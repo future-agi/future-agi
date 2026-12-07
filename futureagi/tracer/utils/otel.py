@@ -30,6 +30,7 @@ from model_hub.models.custom_models import CustomAIModel
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.utils.eval_mapping import require_mapping_paths
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
+from tfc.utils.model_price_key import claude_price_key
 from tfc.utils.storage import upload_audio_to_s3, upload_image_to_s3, upload_video_to_s3
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import ObservationSpan, UserIdType
@@ -1814,74 +1815,40 @@ def calculate_cost_from_tokens(
     """
     prompt_tokens = int(prompt_tokens) if prompt_tokens is not None else 0
     completion_tokens = int(completion_tokens) if completion_tokens is not None else 0
-    cost = 0
-    if model and (prompt_tokens > 0 or completion_tokens > 0):
-        model_cost_obj = model_cost.get(model)
-        if model_cost_obj:
-            prompt_tokens_cost_usd_dollar, completion_tokens_cost_usd_dollar = (
-                cost_per_token(
-                    model=model,
-                    prompt_tokens=prompt_tokens,
-                    completion_tokens=completion_tokens,
+    if not model or (prompt_tokens <= 0 and completion_tokens <= 0):
+        return 0
+
+    if organization_id is not None:
+        cache_key = f"custom_model_pricing:{organization_id}:{model}"
+        custom_pricing = cache.get(cache_key)
+        if custom_pricing is None:
+            try:
+                custom_model = CustomAIModel.objects.get(
+                    organization_id=organization_id, user_model_id=model
                 )
+                custom_pricing = {
+                    "input_cost": float(custom_model.input_token_cost or 0),
+                    "output_cost": float(custom_model.output_token_cost or 0),
+                }
+            except CustomAIModel.DoesNotExist:
+                custom_pricing = {"not_found": True}
+            cache.set(cache_key, custom_pricing, 86400)  # 24 hours
+
+        if not custom_pricing.get("not_found"):
+            # The UI quotes prices per million. Preserve legacy units outside Observe.
+            unit = 1_000_000 if project_type == "observe" else 1_000
+            return prompt_tokens * (custom_pricing["input_cost"] / unit) + (
+                completion_tokens * (custom_pricing["output_cost"] / unit)
             )
-            cost = prompt_tokens_cost_usd_dollar + completion_tokens_cost_usd_dollar
-        else:
-            if organization_id is not None:
-                cache_key = f"custom_model_pricing:{organization_id}:{model}"
-                custom_pricing = cache.get(cache_key)
-                if custom_pricing is None:
-                    try:
-                        custom_model = CustomAIModel.objects.get(
-                            organization_id=organization_id, user_model_id=model
-                        )
-                        input_cost = (
-                            custom_model.input_token_cost
-                            if custom_model.input_token_cost is not None
-                            else 0.0
-                        )
-                        output_cost = (
-                            custom_model.output_token_cost
-                            if custom_model.output_token_cost is not None
-                            else 0.0
-                        )
 
-                        # Ensure costs are floats for consistent calculations
-                        if not isinstance(input_cost, float):
-                            input_cost = float(input_cost)
-
-                        if not isinstance(output_cost, float):
-                            output_cost = float(output_cost)
-
-                        custom_pricing = {
-                            "input_cost": input_cost,
-                            "output_cost": output_cost,
-                        }
-                        cache.set(cache_key, custom_pricing, 86400)  # 24 hours
-                    except CustomAIModel.DoesNotExist:
-                        logger.warning(
-                            f"Custom model pricing not found for org_id={organization_id}, model={model}"
-                        )
-                        cache.set(cache_key, {"not_found": True}, 86400)  # 24 hours
-                        cost = 0
-                        return cost
-
-                if custom_pricing.get("not_found"):
-                    cost = 0
-                else:
-                    # input_cost/output_cost are entered in the UI as price per
-                    # million tokens ("Input/Output Token Cost Per Million
-                    # Tokens"). Keep the existing unit outside Observe.
-                    unit = 1_000_000 if project_type == "observe" else 1_000
-                    prompt_tokens_cost_usd_dollar = prompt_tokens * (
-                        custom_pricing["input_cost"] / unit
-                    )
-                    completion_tokens_cost_usd_dollar = completion_tokens * (
-                        custom_pricing["output_cost"] / unit
-                    )
-                    cost = (
-                        prompt_tokens_cost_usd_dollar
-                        + completion_tokens_cost_usd_dollar
-                    )
-
-    return cost
+    price_key = model
+    if not model_cost.get(price_key):
+        if not isinstance(model, str):
+            return 0
+        price_key = claude_price_key(model)
+        if price_key == model or not model_cost.get(price_key):
+            return 0
+    input_cost, output_cost = cost_per_token(
+        model=price_key, prompt_tokens=prompt_tokens, completion_tokens=completion_tokens
+    )
+    return input_cost + output_cost

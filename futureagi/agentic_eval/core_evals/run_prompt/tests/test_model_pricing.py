@@ -27,7 +27,6 @@ from agentic_eval.core_evals.fi_utils.token_count_helper import (
 )
 from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
 from agentic_eval.core_evals.run_prompt.model_pricing import (
-    _separator_key,
     get_model_info,
     get_model_pricing,
     list_available_models,
@@ -571,12 +570,42 @@ class TestModelNameResolution:
         assert pricing["input_per_1M_tokens"] == 5
         assert pricing["output_per_1M_tokens"] == 30
 
-    def test_separator_key_treats_dot_and_hyphen_alike(self):
-        """Dots and hyphens give the same separator key."""
-        assert _separator_key("claude-sonnet-5.5") == _separator_key(
-            "claude-sonnet-5-5"
+    @pytest.mark.parametrize(
+        "dotted, dashed, dated, input_rate, output_rate",
+        [
+            ("claude-sonnet-4.5", "claude-sonnet-4-5", "20250929", 3, 15),
+            ("claude-opus-4.1", "claude-opus-4-1", "20250805", 15, 75),
+        ],
+    )
+    def test_claude_version_expands_to_dated_rate(
+        self, dotted, dashed, dated, input_rate, output_rate
+    ):
+        rate = get_model_pricing(f"{dashed}-{dated}")
+        assert rate == {
+            "input_per_1M_tokens": input_rate,
+            "output_per_1M_tokens": output_rate,
+        }
+        assert get_model_pricing(dotted) == get_model_pricing(dashed) == rate
+
+    def test_latest_sonnet_uses_longest_version_prefix(self):
+        rate = get_model_pricing("claude-sonnet-5-5-latest")
+        assert get_model_pricing("claude-sonnet-5.5-latest") == rate
+        assert rate == {"input_per_1M_tokens": 2, "output_per_1M_tokens": 10}
+
+    def test_configured_opus_5_dot_5_rate(self):
+        assert get_model_pricing("anthropic/claude-opus-5.5") == {
+            "input_per_1M_tokens": 4,
+            "output_per_1M_tokens": 20,
+        }
+
+    def test_unrelated_dotted_name_keeps_fallback(self):
+        result = calculate_total_cost(
+            "gpt.4o",
+            {"prompt_tokens": 1000, "completion_tokens": 500},
+            fallback_pricing={"input_per_1M_tokens": 1, "output_per_1M_tokens": 2},
         )
-        assert _separator_key("gpt-5.5") == _separator_key("gpt-5-5")
+        assert result["pricing_source"] == "fallback"
+        assert result["total_cost"] == 0.002
 
     def test_dotted_claude_sonnet_is_not_matched_to_sonnet_5(self):
         """claude-sonnet-5.5 is claude-sonnet-5-5, not a version of claude-sonnet-5."""

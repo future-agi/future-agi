@@ -167,6 +167,44 @@ def test_observe_bulk_create_estimates_only_missing_cost(
     )
 
 
+@pytest.mark.django_db
+def test_observe_bulk_prices_dotted_claude(
+    auth_client, observe_project, session_trace, custom_rate, monkeypatch
+):
+    from tracer.utils import otel
+
+    # Only the dashed Claude key is listed. A second key is also priced by the org.
+    rates = {"claude-sonnet-5-5": (2e-6, 1e-5), custom_rate.user_model_id: (1e-6, 0)}
+    monkeypatch.setattr(otel, "model_cost", rates)
+
+    def token_cost(*, model, prompt_tokens, completion_tokens):
+        input_rate, output_rate = rates[model]
+        return prompt_tokens * input_rate, completion_tokens * output_rate
+
+    monkeypatch.setattr(otel, "cost_per_token", token_cost)
+    span = {
+        "name": "dotted estimate",
+        "project": str(observe_project.pk),
+        "trace": str(session_trace.pk),
+        "observation_type": "llm",
+        "model": "claude-sonnet-5.5",
+        "prompt_tokens": 1000,
+        "completion_tokens": 500,
+    }
+    custom_span = {**span, "name": "org estimate", "model": custom_rate.user_model_id}
+    response = auth_client.post(
+        "/tracer/observation-span/bulk_create/",
+        {"spans": [span, custom_span]},
+        format="json",
+    )
+    assert response.status_code == 200
+    stored = ObservationSpan.objects.get(trace=session_trace, name=span["name"])
+    assert stored.model == span["model"]
+    assert stored.cost == pytest.approx(0.007)
+    custom = ObservationSpan.objects.get(trace=session_trace, name=custom_span["name"])
+    assert custom.cost == pytest.approx(0.0075)
+
+
 @pytest.mark.django_db(transaction=True)
 def test_observe_bulk_project_identity_over_http(
     live_server, user, workspace, observe_project, project, session_trace, custom_rate

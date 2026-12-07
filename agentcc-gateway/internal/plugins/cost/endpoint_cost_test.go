@@ -154,6 +154,23 @@ func TestChatCostUnderTheProviderKey(t *testing.T) {
 	priced(t, rc, 150*1e-6)
 }
 
+func TestChatCostDottedClaudeUsesCatalogue(t *testing.T) {
+	db := modeldb.New(map[string]*modeldb.ModelInfo{
+		"claude-sonnet-5-5": {Provider: "anthropic", Pricing: modeldb.PricingInfo{InputPerToken: 2e-6, OutputPerToken: 1e-5}},
+	}, nil)
+	p := New(true, func() *modeldb.ModelDB { return db }, nil, nil)
+	rc := endpointRC("chat", "claude-sonnet-5.5")
+	rc.Provider = "anthropic"
+	rc.Response = &models.ChatCompletionResponse{Usage: &models.Usage{PromptTokens: 1000, CompletionTokens: 500}}
+	pricedBy(t, p, rc, 0.007)
+	if source := rc.Metadata["cost_source"]; source != CostSourceCatalogue {
+		t.Fatalf("cost_source = %q, want %q", source, CostSourceCatalogue)
+	}
+	if _, ok := db.Get(rc.Model); ok {
+		t.Fatal("price-only alias entered the general model lookup")
+	}
+}
+
 // The table spells some providers its own way: a Fireworks model is keyed
 // under fireworks_ai, and was priced at zero under the gateway's "fireworks".
 func TestChatCostUnderTheTablesProviderName(t *testing.T) {

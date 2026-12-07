@@ -3,6 +3,7 @@ package modeldb
 import (
 	"fmt"
 	"reflect"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -203,13 +204,35 @@ func (db *ModelDB) listsExactly(id string) bool {
 	return ok && m.ID == id
 }
 
-// GetPricing returns pricing info for a model.
+var dottedClaudeVersion = regexp.MustCompile(`^((?:.*/)?(?:(?:[a-z0-9-]+\.)?anthropic\.)?claude-(?:(?:opus|sonnet|haiku)-)?[0-9]+)\.([0-9]+(?:[-.:@][^/]*)?)$`)
+
+// GetPricing returns pricing info without making a price alias routable.
 func (db *ModelDB) GetPricing(id string) (*PricingInfo, bool) {
-	m, ok := db.Get(id)
-	if !ok {
+	return db.pricingForProvider(id, "", "")
+}
+
+func (db *ModelDB) pricingForProvider(model, provider, table string) (*PricingInfo, bool) {
+	if m, ok := db.Get(db.PriceKey(model, provider, table)); ok {
+		return &m.Pricing, true
+	}
+	if !strings.Contains(model, "claude-") || !strings.Contains(model, ".") {
 		return nil, false
 	}
-	return &m.Pricing, true
+	dashed := dottedClaudeVersion.ReplaceAllString(model, "${1}-${2}")
+	if dashed == model || db.StatedFree(model, provider, table) {
+		return nil, false
+	}
+	key := db.PriceKey(dashed, provider, table)
+	if m := db.models[key]; m != nil {
+		return &m.Pricing, true
+	}
+	// Stripping a provider from an alternate spelling must not borrow a rate
+	// from an unrelated provider.
+	prefix, bare, ok := strings.Cut(key, "/")
+	if m := db.models[bare]; ok && m != nil && m.Provider == prefix {
+		return &m.Pricing, true
+	}
+	return nil, false
 }
 
 // GetCapabilities returns capability flags for a model.
@@ -265,11 +288,16 @@ func (db *ModelDB) Count() int {
 // CalculateCost returns the cost for a given model and token counts.
 // Returns 0, false if the model is not found or has no pricing.
 func (db *ModelDB) CalculateCost(modelID string, inputTokens, outputTokens int, opts CostOptions) (float64, bool) {
-	m, ok := db.Get(modelID)
-	if !ok || m.Pricing.InputPerToken == 0 {
+	return db.CalculateProviderCost(modelID, "", "", inputTokens, outputTokens, opts)
+}
+
+// CalculateProviderCost retains the provider's price table when retrying a Claude alias.
+func (db *ModelDB) CalculateProviderCost(model, provider, table string, inputTokens, outputTokens int, opts CostOptions) (float64, bool) {
+	price, ok := db.pricingForProvider(model, provider, table)
+	if !ok || price.InputPerToken == 0 {
 		return 0, false
 	}
-	return m.Pricing.Calculate(inputTokens, outputTokens, opts), true
+	return price.Calculate(inputTokens, outputTokens, opts), true
 }
 
 // AudioCost returns the cost of transcribing the given seconds of audio.

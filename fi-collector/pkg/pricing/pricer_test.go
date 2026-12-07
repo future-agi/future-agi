@@ -88,23 +88,16 @@ func TestTokenCost_GateConditions(t *testing.T) {
 	}
 }
 
-func TestTokenCost_LitellmFirstThenCustom(t *testing.T) {
-	db := &fakeDB{row: fakeRow{in: 100, out: 100}} // absurd custom prices
-	p := newTestPricer(t, db)
-
-	// Known litellm model: table wins, custom never queried.
-	c, ok := p.TokenCost(observePricingContext(), "org", "gpt-4o", 1000, 500, "project")
-	if !ok || c < 0.00749 || c > 0.00751 {
-		t.Fatalf("litellm price expected: %v ok=%v", c, ok)
+func TestTokenCost_ExactCustomPriceWins(t *testing.T) {
+	if got, ok := newTestPricer(t, nil).TokenCost(observePricingContext(), "org", "gpt.4o", 1000, 0, "project"); ok {
+		t.Fatalf("gpt.4o borrowed the gpt-4o rate: %v", got)
 	}
-	if db.calls != 0 {
-		t.Fatal("custom pricing must not be consulted for litellm-known models")
-	}
-
-	// Unknown model falls through to custom.
-	c, ok = p.TokenCost(observePricingContext(), "org", "acme-v1", 1000, 0, "project")
-	if !ok || c != 0.10 {
-		t.Fatalf("custom price expected: %v ok=%v", c, ok)
+	p := newTestPricer(t, &fakeDB{row: fakeRow{in: 100, out: 100}})
+	for _, model := range []string{"gpt-4o", "gpt.4o", "acme-v1"} {
+		c, ok := p.TokenCost(observePricingContext(), "org", model, 1000, 0, "project")
+		if !ok || c != 0.10 {
+			t.Fatalf("%s: custom price expected, got %v ok=%v", model, c, ok)
+		}
 	}
 	if got, ok := p.TokenCost(observePricingContext(), "org", "acme-v1", 1000, 0, "experiment"); !ok || got != 100 {
 		t.Fatalf("experiment custom price: got %v ok=%v, want 100", got, ok)
@@ -174,41 +167,41 @@ func TestTokenCost_ProviderPrefixedFallback(t *testing.T) {
 	}
 }
 
-// A dotted version with no key of its own prices from the hyphenated key,
-// before the org's custom price; dotted keys that exist are unchanged.
-func TestTokenCost_DottedVersionUsesHyphenatedKey(t *testing.T) {
-	tbl, err := LoadTable("")
+func TestTokenCost_ClaudeVersionAliases(t *testing.T) {
+	tbl, err := parseTable([]byte(`{
+		"claude-sonnet-5-5": {"input_cost_per_token": 2e-6, "output_cost_per_token": 1e-5, "litellm_provider": "anthropic"},
+		"us.anthropic.claude-sonnet-5-5": {"input_cost_per_token": 2.2e-6, "output_cost_per_token": 1.1e-5},
+		"claude-haiku-5.5": {"input_cost_per_token": 3e-6},
+		"claude-haiku-5-5": {"input_cost_per_token": 4e-6},
+		"amazon-nova/nova-micro-v1": {"input_cost_per_token": 1e-6}
+	}`), false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := tbl.Cost("claude-sonnet-5.5", 1000, 500); ok {
-		t.Fatal("embedded table must have no claude-sonnet-5.5 key for this test")
-	}
-	db := &fakeDB{row: fakeRow{err: pgx.ErrNoRows}}
-	p := New(tbl, NewCustomPricing(db, time.Hour, slog.Default()))
+	p := New(tbl, nil)
 	ctx := observePricingContext()
-
-	// 1000*2e-6 + 500*1e-5
-	c, ok := p.TokenCost(ctx, "org", "claude-sonnet-5.5", 1000, 500, "project")
-	if !ok || !nearCost(c, 0.007) {
-		t.Fatalf("claude-sonnet-5.5 = %v ok=%v, want 0.007", c, ok)
+	for _, tc := range []struct {
+		model string
+		want  float64
+	}{
+		{"claude-sonnet-5.5", 0.007},
+		{"claude-haiku-5.5", 0.003},
+		{"anthropic/claude-sonnet-5-5", 0.007},
+		{"anthropic/claude-sonnet-5.5", 0.007},
+		{"us.anthropic.claude-sonnet-5-5", 0.0077},
+		{"us.anthropic.claude-sonnet-5.5", 0.0077},
+	} {
+		if got, ok := p.TokenCost(ctx, "org", tc.model, 1000, 500, "project"); !ok || !nearCost(got, tc.want) {
+			t.Errorf("%s: got %v ok=%v, want %v", tc.model, got, ok, tc.want)
+		}
 	}
-	if want, _ := tbl.Cost("claude-sonnet-5-5", 1000, 500); !nearCost(c, want) {
-		t.Fatalf("claude-sonnet-5.5 = %v, want the claude-sonnet-5-5 rate %v", c, want)
+	if got, ok := p.TokenCost(ctx, "org", "other/claude-sonnet-5.5", 1000, 500, "project"); ok {
+		t.Errorf("other provider borrowed Anthropic rate: %v", got)
 	}
-	if db.calls != 0 {
-		t.Fatalf("custom lookups = %d, want 0 when the hyphenated key prices it", db.calls)
-	}
-
-	want, ok := tbl.Cost("gpt-5.5", 1000, 500)
-	if !ok || want == 0 {
-		t.Fatal("embedded table must price gpt-5.5")
-	}
-	if c, ok := p.TokenCost(ctx, "org", "gpt-5.5", 1000, 500, "project"); !ok || !nearCost(c, want) {
-		t.Fatalf("gpt-5.5 = %v ok=%v, want %v", c, ok, want)
-	}
-
-	if c, ok := p.TokenCost(ctx, "org", "acme-model-9.9", 1000, 500, "project"); ok {
-		t.Fatalf("acme-model-9.9 must not price, got %v", c)
+	p = New(tbl, NewCustomPricing(&fakeDB{row: fakeRow{in: 100}}, time.Hour, slog.Default()))
+	for _, model := range []string{"claude-sonnet-5.5", "amazon.nova/nova-micro-v1"} {
+		if got, ok := p.TokenCost(ctx, "org", model, 1000, 500, "project"); !ok || !nearCost(got, 0.10) {
+			t.Errorf("%s: got %v ok=%v, want exact custom price 0.10", model, got, ok)
+		}
 	}
 }
