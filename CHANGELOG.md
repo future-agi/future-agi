@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Features
+
+- **simulate:** On a run's page, calls ticked in the calls table can be asked about: **Ask a question** opens the Evaluate tab with those calls offered as "Selected trials". Asking an earlier selected-calls question again no longer falls back to all trials; it asks the person to pick which trials to read.
+
 ### Bug Fixes
 
 - **evals:** Editing one dataset column's evaluation no longer changes the evaluation's default version for everyone else.

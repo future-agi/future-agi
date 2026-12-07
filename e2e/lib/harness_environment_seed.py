@@ -663,7 +663,9 @@ def seed_environment(
         if trial
         else {}
     )
-    if chat_calls:
+    if chat_calls is not None:
+        if not chat_calls:
+            raise ValueError("chat_calls needs at least one call; leave it out for no run")
         if trial:
             raise ValueError("chat_calls and trial each make the run; pick one")
         if len(chat_calls) > len(documents):
