@@ -605,8 +605,13 @@ jobs:
     # these strings ignoring case, so Blacksmith selects the same as blacksmith.
     runs-on: ${{ (github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && ((vars.BACKEND_QUEUE_RUNNER == 'blacksmith' && needs.queue-pool.outputs.pool == 'blacksmith') || (vars.BACKEND_QUEUE_RUNNER == 'blacksmith-overflow' && needs.shard-runner.outputs.runner == 'blacksmith' && needs.queue-pool.outputs.pool == 'blacksmith'))) && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: ${{ matrix.timeout }}
+    # A merge group stops at its first red shard: the gate needs every shard,
+    # so the siblings cannot change the verdict, and the entry leaves the
+    # queue without waiting for the slowest shard. A shard is red only after
+    # its failed tests' one retry (Run shard). Pull requests and pushes run
+    # every shard, for the full list of failures.
     strategy:
-      fail-fast: false
+      fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix: ${{ fromJSON(needs.changes.outputs.shards) }}
     defaults:
       run:
@@ -868,14 +873,15 @@ jobs:
               status=1
             fi
             if [[ $status == 0 ]]; then
-              jq -s --arg suite "$SUITE" --argjson group "$GROUP" --arg sha "$GITHUB_SHA" \
-                '{suite: $suite, group: $group, sha: $sha, passed_on_retry: map(.[1])}' \
-                "$retried" > "flaky-tests-$SUITE-$GROUP.json"
+              # Full ids: the receipt's labels are cut at 300 characters.
+              jq -Rn --arg suite "$SUITE" --argjson group "$GROUP" --arg sha "$GITHUB_SHA" \
+                '{suite: $suite, group: $group, sha: $sha, passed_on_retry: [inputs]}' \
+                "$retry/failed-ids.txt" > "flaky-tests-$SUITE-$GROUP.json"
               echo "::warning title=Flaky tests::$failed test(s) failed, then passed on retry (step summary; flaky-tests-$SUITE-$GROUP.json in junit-results-$SUITE-$GROUP)"
               {
                 echo "### Passed on retry (flaky): $failed"
                 echo '```'
-                jq -r '.[1]' "$retried"
+                cat "$retry/failed-ids.txt"
                 echo '```'
               } >> "$GITHUB_STEP_SUMMARY"
             fi
@@ -1545,8 +1551,9 @@ jobs:
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.gce.result == 'success' && needs.gce.outputs.leg == 'gce' && needs.gce-result.result == 'success' && needs.gce-result.outputs.rerun != '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.timeout }}
+    # As the test job: a merge group stops at its first red shard.
     strategy:
-      fail-fast: false
+      fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix: ${{ fromJSON(needs.gce-result.outputs.rerun) }}
     defaults:
       run:
@@ -1688,7 +1695,10 @@ jobs:
     # this run. Skipped otherwise; its result is not read here.
     needs: [changes, test, queue-pool, gce, gce-records, gce-result, gce-rerun]
     # The shards ran as the hosted test job, or on the GCE pool (gce leg).
-    if: ${{ !cancelled() && (needs.test.result != 'skipped' || needs.gce.outputs.leg == 'gce') }}
+    # Not in a merge group whose hosted shards failed or were cancelled
+    # (fail-fast leaves the siblings without records): the gate is red
+    # anyway, and the entry leaves the queue sooner.
+    if: ${{ !cancelled() && (needs.test.result != 'skipped' || needs.gce.outputs.leg == 'gce') && (github.event_name != 'merge_group' || needs.test.result == 'success' || needs.test.result == 'skipped') }}
     runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 5
     # No permissions block: the workflow default (contents: read), as before
@@ -1749,7 +1759,8 @@ jobs:
       actions: read
     name: Backend terminal inventory qualification
     needs: [changes, test, queue-pool, gce, gce-result, gce-rerun]
-    if: ${{ !cancelled() && (needs.test.result != 'skipped' || needs.gce.outputs.leg == 'gce') }}
+    # As collection: not in a merge group whose hosted shards are red.
+    if: ${{ !cancelled() && (needs.test.result != 'skipped' || needs.gce.outputs.leg == 'gce') && (github.event_name != 'merge_group' || needs.test.result == 'success' || needs.test.result == 'skipped') }}
     runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     # Usually about 15 s. Room for the listings to catch up (90 s of pauses)
     # while API reads are also being retried, so a run that still lacks a

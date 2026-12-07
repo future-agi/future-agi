@@ -41,7 +41,8 @@ class BackendOutputTest(unittest.TestCase):
 
 # A fake `uv run pytest`. The first pass (it has --ci-failed-ids) writes
 # `failed` ids, or no file when `failed` is null, and exits `first`. The retry
-# writes `rows` terminal rows, all of them by default, and exits `retry`.
+# writes `rows` terminal rows, all of them by default, and exits `retry`. Its
+# rows' labels are cut short, as the receipt cuts long ids.
 FAKE_UV = """\
 import json, os, sys
 
@@ -61,7 +62,7 @@ rows = case.get("rows", len(ids))
 if rows is not None:
     with open(opts["--ci-terminal-ids"], "w") as out:
         out.writelines(
-            json.dumps([f"k{i}", nodeid, [["call", "passed"]]]) + "\\n"
+            json.dumps([f"k{i}", nodeid[:4], [["call", "passed"]]]) + "\\n"
             for i, nodeid in enumerate(ids[:rows])
         )
 sys.exit(case["retry"])

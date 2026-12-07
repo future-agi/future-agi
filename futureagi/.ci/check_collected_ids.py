@@ -188,7 +188,8 @@ def apply_retries(rows, retries):
 
     Each retry row replaces the failed row of the same test, and
     check_terminals then judges the retry. Only a test whose first row has a
-    failed phase may have a retry row, and only one.
+    failed phase may have a retry row, and only one. A retry that skips at
+    run time did not pass: the step exits 0 for it, so it is refused here.
     """
     failed = {
         key
@@ -197,9 +198,11 @@ def apply_retries(rows, retries):
     }
     retried = {}
     for row in retries:
-        key, label, _ = row
+        key, label, phases = row
         if key not in failed or key in retried:
             raise ValueError(f"unexpected or repeated retry: {label!r}")
+        if any(status == "runtime-skip" for _, status, *_ in phases):
+            raise ValueError(f"a failed test skipped on its retry: {label!r}")
         retried[key] = row
     return [retried.get(row[0], row) for row in rows]
 

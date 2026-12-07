@@ -196,11 +196,21 @@ class TerminalTest(unittest.TestCase):
         for retries in ([], [["a", "test_a", failed]]):
             with self.assertRaises(ValueError):
                 checker.check_terminals(expected, checker.apply_retries(rows, retries))
-        # A retry of a test that passed, of an unknown test, or a second retry.
+        # A run-time skip alone passes check_terminals, so a failed test that
+        # skips on its retry must be refused before it.
+        skipped = [
+            ["setup", "passed"],
+            ["call", "runtime-skip", "no key"],
+            ["teardown", "passed"],
+        ]
+        checker.check_terminals(expected, [["a", "test_a", skipped], rows[1]])
+        # A retry of a test that passed, of an unknown test, a second retry, or
+        # a retry that skipped at run time.
         for retries in (
             [["b", "test_b", passed]],
             [["c", "test_c", passed]],
             [retry, retry],
+            [["a", "test_a", skipped]],
         ):
             with self.assertRaises(ValueError):
                 checker.apply_retries(rows, retries)
@@ -2668,6 +2678,71 @@ class WorkflowTest(unittest.TestCase):
             shard,
         )
 
+    @staticmethod
+    def evaluate(expression, event, test="success", leg=""):
+        """A GitHub `if:` or strategy expression over the contexts these use."""
+        values = {
+            "github.event_name": event,
+            "needs.test.result": test,
+            "needs.gce.outputs.leg": leg,
+        }
+        # An unknown context raises KeyError, so a new term fails the test.
+        python = re.sub(
+            r"\b[a-z_]+(?:\.[a-z_-]+)+", lambda m: repr(values[m.group(0)]), expression
+        )
+        python = python.replace("!cancelled()", "True")
+        python = python.replace("&&", " and ").replace("||", " or ")
+        return eval(re.sub(r"!(?!=)", " not ", python))  # noqa: S307
+
+    def test_a_merge_group_stops_at_its_first_red_shard(self):
+        # Both matrices run the shard steps (backend_shard_steps), whose Run
+        # shard exits red only after the failed tests' one retry. Pull requests
+        # and pushes run every shard, for the full list of failures.
+        jobs = {
+            "test": WORKFLOW.split("\n  test:\n", 1)[1].split(
+                "\n  saml-multiworker:\n"
+            )[0],
+            "gce-rerun": WORKFLOW.split("\n  gce-rerun:\n", 1)[1].split(
+                "\n  gce-records:\n"
+            )[0],
+        }
+        self.assertEqual(WORKFLOW.count("fail-fast:"), len(jobs))
+        for name, job in jobs.items():
+            with self.subTest(name):
+                self.assertIn("    steps: ", job)
+                found = re.search(r"^      fail-fast: \$\{\{ (.*) \}\}$", job, re.M)
+                self.assertIsNotNone(found)
+                for event, stops in (
+                    ("merge_group", True),
+                    ("pull_request", False),
+                    ("push", False),
+                    ("workflow_dispatch", False),
+                ):
+                    self.assertIs(self.evaluate(found.group(1), event), stops, event)
+
+    def test_the_comparison_is_skipped_only_for_a_red_merge_group(self):
+        # Collection and terminal parity run whenever the shards ran, except in
+        # a merge group whose hosted shards failed or were cancelled: fail-fast
+        # left records missing, and the gate is red without them (it needs
+        # both to succeed). The GCE leg (hosted test skipped) always runs them.
+        cases = [
+            (event, test, leg, ran)
+            for event in ("pull_request", "push", "merge_group")
+            for test, leg, ran in (
+                ("success", "", True),
+                ("failure", "", event != "merge_group"),
+                ("cancelled", "", event != "merge_group"),
+                ("skipped", "gce", True),
+                ("skipped", "", False),
+            )
+        ]
+        for name in ("collection", "terminal-parity"):
+            job = WORKFLOW.split(f"\n  {name}:\n", 1)[1]
+            found = re.search(r"^    if: \$\{\{ (.*) \}\}$", job, re.M)
+            for event, test, leg, ran in cases:
+                with self.subTest(name, event=event, test=test, leg=leg):
+                    self.assertIs(self.evaluate(found.group(1), event, test, leg), ran)
+
     def test_the_comparison_runs_whenever_the_shards_ran_and_gates_the_merge(self):
         job = WORKFLOW.split("  collection:\n", 1)[1].split("  backend-tests:\n", 1)[0]
         # queue-pool only picks the runner pool (hosted unless opted in). The
@@ -2686,12 +2761,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertNotIn("\n    permissions:", collection)
         self.assertNotIn("run-id:", collection)
         self.assertNotIn("github-token:", collection)
-        # Never skipped while the shards ran: the gate passes a skipped job.
-        self.assertIn(
-            "    if: ${{ !cancelled() && (needs.test.result != 'skipped'"
-            " || needs.gce.outputs.leg == 'gce') }}\n",
-            job,
-        )
+        # When it runs: test_the_comparison_is_skipped_only_for_a_red_merge_group.
         # The GCE leg's records come from the GCE shard run, and only then.
         self.assertIn("        if: needs.gce.outputs.leg != 'gce'\n", collection)
         self.assertIn("        if: needs.gce.outputs.leg == 'gce'\n", collection)
@@ -2709,11 +2779,6 @@ class WorkflowTest(unittest.TestCase):
         strict_job = job.split("  terminal-parity:\n", 1)[1]
         self.assertIn(
             "    needs: [changes, test, queue-pool, gce, gce-result, gce-rerun]\n",
-            strict_job,
-        )
-        self.assertIn(
-            "    if: ${{ !cancelled() && (needs.test.result != 'skipped'"
-            " || needs.gce.outputs.leg == 'gce') }}\n",
             strict_job,
         )
         self.assertIn('"$RUNNER_TEMP"/collected/*/collected-ids.txt', job)
@@ -2788,6 +2853,13 @@ class WorkflowTest(unittest.TestCase):
                 )
 
             self.assertTrue(passed())
+            if selected:
+                # A red merge group skips both comparisons: still red.
+                red = json.loads(json.dumps(needs))
+                red["test"]["result"] = "failure"
+                red["collection"]["result"] = "skipped"
+                red["terminal-parity"]["result"] = "skipped"
+                self.assertFalse(passed(red))
             for job in list(needs):
                 previous = needs[job]["result"]
                 for wrong in {"skipped", "cancelled", "success", "failure"} - {
