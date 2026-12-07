@@ -1,10 +1,13 @@
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from threading import Barrier
 from unittest.mock import patch
 
 import pytest
 from django.db import connections
+from django.db.models import QuerySet
+from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
 
 from mcp_server.api_executor import (
@@ -21,6 +24,7 @@ from mcp_server.models.tool_config import MCPToolGroupConfig
 from mcp_server.usage_helpers import (
     get_enabled_tools,
     get_or_create_connection,
+    get_or_create_session,
     update_session_counters,
 )
 from model_hub.models.develop_dataset import Dataset, Row
@@ -432,6 +436,124 @@ def test_oversized_workbench_get_preserves_its_write_receipt(user, workspace):
         )
     assert result["id"] == str(template.id)
     assert result["_mcp"]["truncated"] is True
+
+
+@pytest.mark.django_db
+def test_http_reuse_extends_the_window_before_tool_completion(mcp_connection):
+    session = get_or_create_session(mcp_connection, transport="streamable_http")
+    for minutes in (29, 31):
+        admitted_at = session.started_at + timedelta(minutes=minutes)
+        with patch.object(timezone, "now", return_value=admitted_at):
+            reused = get_or_create_session(mcp_connection, transport="streamable_http")
+        assert reused.pk == session.pk
+
+
+@pytest.mark.django_db
+def test_http_reuse_closes_all_older_active_http_sessions(mcp_session):
+    connection = mcp_session.connection
+    now = timezone.now()
+    history = []
+    for minutes in (40, 10, 1):
+        started = now - timedelta(minutes=minutes)
+        with patch.object(timezone, "now", return_value=started):
+            history.append(
+                MCPSession.objects.create(
+                    connection=connection,
+                    user=connection.user,
+                    organization=connection.organization,
+                    workspace=connection.workspace,
+                    transport="streamable_http",
+                )
+            )
+
+    with patch.object(timezone, "now", return_value=now):
+        current = get_or_create_session(connection, transport="streamable_http")
+
+    assert current.pk == history[-1].pk
+    for older in history[:-1]:
+        older.refresh_from_db()
+        assert (older.status, older.ended_at) == ("disconnected", now)
+    mcp_session.refresh_from_db()
+    assert (mcp_session.status, mcp_session.ended_at) == ("active", None)
+
+
+@pytest.mark.django_db
+def test_http_id_cannot_reopen_a_replaced_session(mcp_connection):
+    old = get_or_create_session(mcp_connection, transport="streamable_http")
+    rollover = old.last_activity_at + timedelta(minutes=31)
+    with patch.object(timezone, "now", return_value=rollover):
+        current = get_or_create_session(mcp_connection, transport="streamable_http")
+    with patch.object(timezone, "now", return_value=rollover + timedelta(minutes=1)):
+        reused = get_or_create_session(
+            mcp_connection, old.pk, transport="streamable_http"
+        )
+
+    assert reused.pk == current.pk != old.pk
+    old.refresh_from_db()
+    assert (old.status, old.ended_at) == ("disconnected", rollover)
+
+
+@pytest.mark.django_db
+def test_http_id_reconnect_requires_matching_transport_and_clears_end(mcp_connection):
+    session = get_or_create_session(mcp_connection, transport="streamable_http")
+    ended = timezone.now()
+    MCPSession.objects.filter(pk=session.pk).update(
+        status="disconnected", ended_at=ended
+    )
+
+    other = get_or_create_session(mcp_connection, session.pk, transport="stdio")
+    assert other.pk != session.pk
+    assert other.transport == "stdio"
+    session.refresh_from_db()
+    assert (session.status, session.ended_at) == ("disconnected", ended)
+
+    reopened = get_or_create_session(
+        mcp_connection, session.pk, transport="streamable_http"
+    )
+    assert reopened.pk == session.pk
+    session.refresh_from_db()
+    assert (session.status, session.ended_at) == ("active", None)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_overlapping_http_rollovers_share_one_replacement(mcp_connection, auth_client):
+    now = timezone.now()
+    with patch.object(timezone, "now", return_value=now - timedelta(minutes=31)):
+        old = get_or_create_session(mcp_connection, transport="streamable_http")
+
+    barrier = Barrier(2)
+    update = QuerySet.update
+
+    def overlap(qs, **fields):
+        # Let both callers reach rollover before either can close the idle session.
+        if qs.model is MCPSession and fields.get("status") == "disconnected":
+            barrier.wait(timeout=10)
+        return update(qs, **fields)
+
+    def admit():
+        try:
+            return get_or_create_session(mcp_connection, transport="streamable_http").pk
+        finally:
+            connections.close_all()
+
+    with (
+        patch.object(timezone, "now", return_value=now),
+        patch.object(QuerySet, "update", overlap),
+        ThreadPoolExecutor(max_workers=2) as pool,
+    ):
+        futures = [pool.submit(admit) for _ in range(2)]
+        first, second = [future.result(timeout=30) for future in futures]
+
+    assert first == second != old.pk
+    old.refresh_from_db()
+    assert (old.status, old.ended_at) == ("disconnected", now)
+    summary = auth_client.get("/mcp/analytics/summary/")
+    assert summary.status_code == 200
+    assert summary.data["result"]["total_sessions"] == 2
+    assert summary.data["result"]["active_sessions"] == 1
+    listed = auth_client.get("/mcp/sessions/", {"status": "active"})
+    assert listed.status_code == 200
+    assert [row["id"] for row in listed.data["result"]] == [str(first)]
 
 
 @pytest.mark.django_db

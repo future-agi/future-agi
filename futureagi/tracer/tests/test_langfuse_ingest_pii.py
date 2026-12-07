@@ -264,6 +264,56 @@ def test_score_value_is_redacted_when_it_is_a_string(monkeypatch):
     assert [s["value"] for s in redacted["scores"]] == [f"escalated by {TOKEN}", 0.9]
 
 
+# A value that is wholly one base64 data URI of a PNG image: its bytes start
+# with the PNG signature, which a payload must carry to be kept as media (48
+# bytes, so the payload needs no padding).
+MEDIA_BYTES = b"\x89PNG\r\n\x1a\n" * 6
+MEDIA_URI = "data:image/png;base64," + base64.b64encode(MEDIA_BYTES).decode("ascii")
+# Text after a data URI prefix: scanned like any other text.
+MEDIA_PREFIXED = f"data:image/png;base64,AAAA {EMAIL}"
+
+
+def test_a_score_that_is_wholly_a_data_uri_is_stored_unchanged(
+    monkeypatch, api_client, organization, workspace
+):
+    """A score whose value is wholly a data URI is stored byte for byte; one
+    that only starts like a data URI is redacted like any other text."""
+    analyzer = _engines(monkeypatch)
+    _project(organization, workspace, redact=True)
+    client = _client(api_client, organization, workspace)
+    events = _trace_events("trace-1", "obs-1")
+    score_event = events[-1]
+    media_body = {**score_event["body"], "stringValue": MEDIA_URI}
+    score_event["body"] = media_body
+    events.append(
+        {
+            "id": "trace-1-score-2-event",
+            "type": "score-create",
+            "body": {
+                **media_body,
+                "id": "trace-1-score-2",
+                "name": "image-check",
+                "stringValue": MEDIA_PREFIXED,
+            },
+        }
+    )
+
+    response = _post(client, events)
+
+    assert response.status_code == 207, response.content
+    traces, spans = _stored(organization)
+    assert len(traces) == 1
+    stored = {s.eval_id: s.output_str for s in _stored_scores(traces)}
+    assert stored == {
+        "trace-1-score": MEDIA_URI,
+        "trace-1-score-2": f"data:image/png;base64,AAAA {TOKEN}",
+    }
+    assert EMAIL not in _stored_text(traces, spans)
+    scanned = [call.kwargs.get("text") for call in analyzer.analyze.call_args_list]
+    assert MEDIA_URI not in scanned
+    assert MEDIA_PREFIXED in scanned
+
+
 def test_failed_trace_store_hides_the_value_and_keeps_the_others(
     monkeypatch, api_client, organization, workspace
 ):
