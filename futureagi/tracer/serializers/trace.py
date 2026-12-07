@@ -1055,7 +1055,7 @@ class TraceAgentGraphEdgeSerializer(serializers.Serializer):
 class TraceAgentGraphPathEdgeSerializer(serializers.Serializer):
     """Observed sibling-order transition; usage metrics stay on ``edges``."""
 
-    source = serializers.CharField()
+    source = serializers.CharField()  # type: ignore[assignment]  # the API field is named source, as Field's own
     target = serializers.CharField()
     transition_count = serializers.IntegerField(min_value=0)
     trace_count = serializers.IntegerField(min_value=0, allow_null=True)
