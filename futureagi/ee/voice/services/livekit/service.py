@@ -54,28 +54,10 @@ _THREAD_POOL_TIMEOUT = 120  # seconds
 AGENT_NAME = "voice-simulator"
 PROVIDER_KEY = ProviderChoices.LIVEKIT.value  # "livekit"
 
-# The worker's per-call token lives for the call's maximum length (capped at
-# the longest call the workflow monitors) plus a buffer for closing requests.
-_CALL_TOKEN_DEFAULT_SECONDS = 2 * 60 * 60
-_CALL_TOKEN_MAX_CALL_SECONDS = 4 * 60 * 60
-_CALL_TOKEN_BUFFER_SECONDS = 30 * 60
-
 
 def _room_name(call_id: str) -> str:
     """Deterministic room name from call execution ID."""
     return f"call_{call_id}"
-
-
-def _call_token_ttl(voice_settings: dict[str, Any] | None) -> int:
-    """Seconds the worker's call token stays valid."""
-    minutes = (voice_settings or {}).get("max_call_duration_in_minutes")
-    try:
-        seconds = int(float(minutes) * 60)
-    except (TypeError, ValueError, OverflowError):
-        return _CALL_TOKEN_DEFAULT_SECONDS
-    if isinstance(minutes, bool) or seconds <= 0:
-        return _CALL_TOKEN_DEFAULT_SECONDS
-    return min(seconds, _CALL_TOKEN_MAX_CALL_SECONDS) + _CALL_TOKEN_BUFFER_SECONDS
 
 
 async def _call_organization_id(call_id: str) -> str:
@@ -95,10 +77,10 @@ async def _dispatch_call_token(
     call_id: str, voice_settings: dict[str, Any] | None
 ) -> str:
     """Mint the agent worker's credential for this call."""
-    from simulate.services.voice_call_tokens import mint_call_token
+    from simulate.services.voice_call_tokens import call_token_ttl, mint_call_token
 
     org_id = await _call_organization_id(call_id)
-    return mint_call_token(call_id, org_id, _call_token_ttl(voice_settings))
+    return mint_call_token(call_id, org_id, call_token_ttl(voice_settings))
 
 
 def _run_async(coro):

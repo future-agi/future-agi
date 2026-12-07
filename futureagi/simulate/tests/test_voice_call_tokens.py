@@ -1,10 +1,10 @@
 """Per-call credentials for the LiveKit worker routes.
 
-A call token is minted at dispatch for one call and its organization. The
-call-scoped routes bind it to the call in the path, temporal-signal binds it
-to the workflow stored on the call, and phone resolution, which runs before a
-call exists, refuses it. The shared secret works while the legacy setting is
-on.
+A call token is minted for one call and its organization, at dispatch or when
+phone resolution finds the call. The call-scoped routes bind it to the call in
+the path, temporal-signal binds it to the workflow stored on the call, and
+phone resolution, which runs before the worker knows the call, refuses it. The
+shared secret works while the legacy setting is on.
 """
 
 import asyncio
@@ -21,6 +21,7 @@ from simulate.services import voice_call_tokens
 from simulate.services.voice_call_tokens import (
     CALL_TOKEN_PREFIX,
     CallTokenError,
+    call_token_ttl,
     mint_call_token,
     verify_call_token,
 )
@@ -374,6 +375,65 @@ def test_phone_resolution_refuses_a_call_token():
     phones.resolve_to_call_config.assert_not_awaited()
 
 
+def _resolve(config, binding=(ORG, WORKFLOW)):
+    path = f"/simulate/api/livekit/phone-resolution/{PHONE}/"
+    with (
+        patch("simulate.views.livekit_api.PhoneNumberRepository") as phones,
+        patch(REPO, _repo(binding=binding)),
+    ):
+        phones.resolve_to_call_config = AsyncMock(return_value=config)
+        return _send(
+            PhoneResolutionView,
+            _request("get", path, SECRET),
+            phone_number=PHONE,
+        )
+
+
+def test_phone_resolution_answers_with_a_token_for_the_resolved_call():
+    config = {
+        "call_id": CALL_A,
+        "call_metadata": {"voice_settings": {"max_call_duration_in_minutes": 10}},
+        "provider_call_data": {"livekit": {"workflow_id": WORKFLOW}},
+        "status": "ongoing",
+    }
+
+    with _now_at(1_000_000):
+        response = _resolve(dict(config))
+        token = response.data["call_token"]
+        assert verify_call_token(token) == (CALL_A, ORG)
+        # The worker then uses it for that call's own routes.
+        with patch(REPO, _repo()):
+            follow_up = _send(
+                CallConfigView,
+                _config_request(CALL_A, token),
+                call_id=uuid.UUID(CALL_A),
+            )
+
+    assert response.status_code == 200
+    assert {k: v for k, v in response.data.items() if k != "call_token"} == config
+    payload = signing.loads(
+        token[len(CALL_TOKEN_PREFIX) :],
+        key=TOKEN_KEY,
+        salt=SALT,
+    )
+    assert payload["exp"] == 1_000_000 + 10 * 60 + 30 * 60
+    assert follow_up.status_code == 200
+
+
+def test_phone_resolution_mints_no_token_when_the_call_is_not_found():
+    config = {
+        "call_id": CALL_A,
+        "call_metadata": {},
+        "provider_call_data": {},
+        "status": "ongoing",
+    }
+
+    response = _resolve(dict(config), binding=None)
+
+    assert response.status_code == 200
+    assert response.data == config
+
+
 # ============================================================================
 # Shared secret
 # ============================================================================
@@ -558,7 +618,4 @@ def test_the_outbound_dispatch_carries_the_call_token_and_the_room_does_not():
     ],
 )
 def test_the_call_token_lives_for_the_call_plus_a_buffer(voice_settings, seconds):
-    pytest.importorskip("livekit.api")
-    from ee.voice.services.livekit.service import _call_token_ttl
-
-    assert _call_token_ttl(voice_settings) == seconds
+    assert call_token_ttl(voice_settings) == seconds

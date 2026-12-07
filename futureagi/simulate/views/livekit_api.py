@@ -2,9 +2,9 @@
 
 Two authentication modes:
 1. **Internal API** (agent worker → backend): a per-call token minted at
-   dispatch (``Authorization: Bearer vct1.…``), bound to one call and its
-   organization; or the shared ``INTERNAL_API_SECRET`` while
-   ``VOICE_INTERNAL_LEGACY_SECRET`` is on.
+   dispatch or by phone resolution (``Authorization: Bearer vct1.…``), bound
+   to one call and its organization; or the shared ``INTERNAL_API_SECRET``
+   while ``VOICE_INTERNAL_LEGACY_SECRET`` is on.
 2. **Webhook** (LiveKit server → backend): JWT-signed by LiveKit using
    API key/secret, verified via ``livekit.api.WebhookReceiver``.
 """
@@ -43,6 +43,8 @@ from simulate.services.agent_definition import (
 from simulate.services.voice_call_tokens import (
     CALL_TOKEN_PREFIX,
     CallTokenError,
+    call_token_ttl,
+    mint_call_token,
     verify_call_token,
 )
 from tfc.utils.api_contracts import validated_request
@@ -378,8 +380,10 @@ class TranscriptsView(InternalAPIView):
 class PhoneResolutionView(InternalAPIView):
     """Resolve a phone number to its linked call config."""
 
-    # Inbound resolution happens before a call exists, so there is no call
-    # token to bind; this route takes the shared secret only.
+    # The worker calls this before it knows which call it serves, so there is
+    # no call token to bind; this route takes the shared secret only. A
+    # resolved answer carries a call token for that call, which the worker
+    # uses for the call's own routes.
     call_token_scope = None
 
     @swagger_auto_schema(
@@ -392,7 +396,29 @@ class PhoneResolutionView(InternalAPIView):
         config = await PhoneNumberRepository.resolve_to_call_config(phone_number)
         if config is None:
             return _gm.not_found("No IN_USE phone number found")
+        call_token = await _resolved_call_token(config)
+        if call_token is not None:
+            config = {**config, "call_token": call_token}
         return Response(config)
+
+
+async def _resolved_call_token(config: dict[str, Any]) -> str | None:
+    """A token for the one call a phone number resolved to, minted as at
+    dispatch: the call's organization, and a lifetime from its voice settings.
+    None when the call cannot be found."""
+    call_id = config.get("call_id")
+    if not call_id:
+        return None
+    binding = await CallExecutionRepository.get_call_binding(call_id)
+    if binding is None:
+        return None
+    metadata = config.get("call_metadata")
+    if not isinstance(metadata, dict):
+        metadata = {}
+    voice_settings = metadata.get("voice_settings")
+    if not isinstance(voice_settings, dict):
+        voice_settings = None
+    return mint_call_token(call_id, binding[0], call_token_ttl(voice_settings))
 
 
 # ---------------------------------------------------------------------------

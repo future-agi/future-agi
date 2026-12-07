@@ -8,12 +8,18 @@ otherwise with a key derived from ``SECRET_KEY`` under a fixed salt.
 from __future__ import annotations
 
 import time
+from typing import Any
 
 from django.conf import settings
 from django.core import signing
 
 CALL_TOKEN_PREFIX = "vct1."
 _SALT = "voice-call-token"
+# A token lives for the call's maximum length (capped at the longest call the
+# workflow monitors) plus a buffer for closing requests.
+_DEFAULT_SECONDS = 2 * 60 * 60
+_MAX_CALL_SECONDS = 4 * 60 * 60
+_BUFFER_SECONDS = 30 * 60
 
 
 class CallTokenError(Exception):
@@ -31,6 +37,18 @@ def _key() -> str:
 
 def _now() -> int:
     return int(time.time())
+
+
+def call_token_ttl(voice_settings: dict[str, Any] | None) -> int:
+    """Seconds a call's token stays valid, from its voice settings."""
+    minutes = (voice_settings or {}).get("max_call_duration_in_minutes")
+    try:
+        seconds = int(float(minutes) * 60)
+    except (TypeError, ValueError, OverflowError):
+        return _DEFAULT_SECONDS
+    if isinstance(minutes, bool) or seconds <= 0:
+        return _DEFAULT_SECONDS
+    return min(seconds, _MAX_CALL_SECONDS) + _BUFFER_SECONDS
 
 
 def mint_call_token(call_execution_id, organization_id, ttl_seconds: int) -> str:
