@@ -15,6 +15,7 @@ from django.utils import timezone
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
+from accounts.authentication import authorizes_without_organization
 from accounts.models.auth_token import (
     AUTH_ORIGIN_GITHUB,
     AUTH_ORIGIN_GOOGLE,
@@ -1170,6 +1171,10 @@ def accept_invite_with_token(account, token, *, origin):
     return invite
 
 
+# Authentication resolves no organization for this request: the caller may
+# have no live membership anywhere, or only a Viewer's role where it is now.
+# Every check of the join is made here, from the token.
+@authorizes_without_organization
 class InviteAcceptWithTokenAPIView(APIView):
     """
     POST /accounts/organization/invite/accept/

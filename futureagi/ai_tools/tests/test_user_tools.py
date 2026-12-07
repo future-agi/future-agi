@@ -978,6 +978,10 @@ def test_the_assistant_invite_of_an_active_account_waits_for_its_accept(
             name="Active Elsewhere",
             is_active=True,
         )
+        # Created with this organization in scope, so the post_save hook gave
+        # it this one as its legacy organization; that is cleared here.
+        User.objects.filter(pk=account.pk).update(organization=None)
+        account.refresh_from_db()
         _second_organization_with_membership(account, membership_active=True)
     else:
         # Removed here: every row here kept, turned off.

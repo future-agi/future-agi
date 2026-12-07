@@ -1451,7 +1451,10 @@ class TestResetRowsNeverSignIn:
         assert reset_row.is_active is False
 
     def test_a_password_sign_in_is_unaffected(self, api_client, user):
-        from accounts.models.auth_token import AuthToken
+        from accounts.models.auth_token import PASSWORD_RESET_ORIGIN, AuthToken
+
+        # An outstanding reset link's row, marked as such.
+        reset_row = self._marked_reset_row(user)
 
         with patch("accounts.views.user.verify_recaptcha", return_value=True):
             login = api_client.post(
@@ -1465,8 +1468,10 @@ class TestResetRowsNeverSignIn:
         response = api_client.get("/accounts/user-info/", HTTP_AUTHORIZATION=bearer)
 
         assert response.status_code == status.HTTP_200_OK, response.content
-        marked = AuthToken.objects.filter(user=user, auth_origin__isnull=False)
-        assert not marked.exists()
+        # A sign-in stores how it started (``auth_origin``), but none of its
+        # rows is marked as a reset row: the reset row is still the only one.
+        marked = AuthToken.objects.filter(user=user, auth_origin=PASSWORD_RESET_ORIGIN)
+        assert list(marked.values_list("id", flat=True)) == [reset_row.id]
 
 
 @pytest.mark.integration

@@ -1661,13 +1661,13 @@ class TestFirstActivationStillWorks:
         assert not _has_active_membership(invitee, org)
         real_accept = OrganizationInvite.accept
 
-        def cancel_then_accept(invite, user):
+        def cancel_then_accept(invite, user, **kwargs):
             # The view found the invite pending; a cancel commits before
             # accept() takes the invite's lock.
             OrganizationInvite.objects.filter(pk=invite.pk).update(
                 status=InviteStatus.CANCELLED
             )
-            return real_accept(invite, user)
+            return real_accept(invite, user, **kwargs)
 
         with (
             patch.object(OrganizationInvite, "accept", cancel_then_accept),

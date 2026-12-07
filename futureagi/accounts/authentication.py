@@ -136,6 +136,24 @@ def workspace_read_only(view_cls):
     return view_cls
 
 
+# The one path whose view authorizes without an organization context: the
+# emailed-token invite accept (``InviteAcceptWithTokenAPIView``).
+INVITE_TOKEN_ACCEPT_PATH = "/accounts/organization/invite/accept/"
+
+
+def authorizes_without_organization(view_cls):
+    """Mark a view that authorizes every request itself and needs no
+    organization or workspace context.
+
+    The marker alone exempts nothing: authentication honors it only for a
+    POST to exactly ``INVITE_TOKEN_ACCEPT_PATH`` in a person's signed-in
+    session (``_is_invite_token_accept``). There it resolves no organization,
+    so the caller's membership and workspace role are not asked for.
+    """
+    view_cls.organization_context_exempt = True
+    return view_cls
+
+
 class ViewerReadOnly(PermissionDenied):
     default_code = VIEWER_READ_ONLY_CODE
 
@@ -285,6 +303,22 @@ def _is_workspace_write_exempt_view(request):
     )
 
 
+def _is_invite_token_accept(request) -> bool:
+    """Whether ``request`` is the emailed-token invite accept, which
+    authorizes in its view: a POST to exactly ``INVITE_TOKEN_ACCEPT_PATH``,
+    resolved to a view marked ``authorizes_without_organization``, with no
+    organization API key. Fail-closed: a view that cannot be resolved is not
+    exempt. The caller also requires a person's JWT session."""
+    if getattr(request, "method", None) != "POST":
+        return False
+    if getattr(request, "path", None) != INVITE_TOKEN_ACCEPT_PATH:
+        return False
+    if getattr(request, "org_api_key", None) is not None:
+        return False
+    view_cls = _resolve_view_class(request)
+    return getattr(view_cls, "organization_context_exempt", False) is True
+
+
 def is_coding_agent_key(request) -> bool:
     """Whether ``request`` authenticated with a coding agent's key."""
     org_api_key = getattr(request, "org_api_key", None)
@@ -405,8 +439,14 @@ class APIKeyAuthentication(BaseAuthentication):
                 request.auth_scope = auth_scope
                 self._bind_user_context(user, auth_scope)
 
-                # Set workspace context after JWT authentication
-                self._set_workspace_context(request, user)
+                # Set workspace context after JWT authentication. A person's
+                # session is this class's own JWT branch, never a subclass's
+                # (``is_browser_session``).
+                self._set_workspace_context(
+                    request,
+                    user,
+                    browser_session=type(self) is APIKeyAuthentication,
+                )
                 return user, token
             except SamlCredentialInvalid as exc:
                 security_logger.warning(
@@ -483,15 +523,31 @@ class APIKeyAuthentication(BaseAuthentication):
         except OrgApiKey.DoesNotExist as e:
             raise AuthenticationFailed("Invalid API key or secret key") from e
 
-    def _set_workspace_context(self, request, user):
+    def _set_workspace_context(self, request, user, *, browser_session=False):
         """Set workspace context after successful authentication.
 
         Stores context in three places:
         1. ``request.workspace`` / ``request.organization`` — per-request, safe
         2. Thread-local via ``set_workspace_context()`` — for model-layer code
            (managers, signals, fields) that has no access to the request object.
+
+        ``browser_session`` is True only from this class's JWT branch. With it,
+        the emailed-token invite accept (``_is_invite_token_accept``) gets no
+        organization or workspace: its view makes every check of the join.
         """
         from tfc.middleware.workspace_context import set_workspace_context
+
+        if browser_session and _is_invite_token_accept(request):
+            # The view (``accept_invite_with_token``) checks the full sign-in,
+            # the token bound to this account and to one invite, and the
+            # pending invite under its lock. The caller joins another
+            # organization, so its membership here, if any, and its workspace
+            # role are not asked for; with no organization in scope, no write
+            # of the accept picks one up from the context.
+            request.workspace = None
+            request.organization = None
+            set_workspace_context(workspace=None, organization=None, user=user)
+            return
 
         # --- Step 1: Resolve current organization ---
         organization = self._resolve_organization(request, user)

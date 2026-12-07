@@ -47,6 +47,10 @@ from accounts.utils import (
 )
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles, RoleMapping
+from tfc.middleware.workspace_context import (
+    get_current_organization,
+    set_workspace_context,
+)
 from tfc.settings import settings
 from tfc.settings.settings import ssl
 from tfc.utils.email import email_helper
@@ -611,6 +615,12 @@ def _create_pending_account(email, organization, inviter, workspace):
     config = {INVITED_TO_ORGANIZATION_KEY: str(organization.id)}
     if workspace:
         config["defaultWorkspaceId"] = str(workspace.id)
+    # No organization in scope while the account is written: the post_save
+    # hook (``tfc.utils.signals.ensure_workspace_after_save``) fills an empty
+    # ``organization`` from the current one, which would give the account a
+    # home organization. The caller's organization is put back afterwards.
+    previous_organization = get_current_organization()
+    set_workspace_context(organization=None)
     try:
         with transaction.atomic():
             account = User.objects.create(
@@ -627,6 +637,8 @@ def _create_pending_account(email, organization, inviter, workspace):
     except IntegrityError:
         # Created meanwhile; leave that account as it is and send nothing.
         return User.objects.filter(email__iexact=email).first(), None
+    finally:
+        set_workspace_context(organization=previous_organization)
     return account, password
 
 

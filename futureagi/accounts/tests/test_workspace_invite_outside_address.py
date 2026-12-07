@@ -33,13 +33,15 @@ from django.utils.http import urlsafe_base64_encode
 from rest_framework import status
 
 import accounts.services.address_invite as address_invite
-from accounts.authentication import generate_encrypted_message
+from accounts.authentication import APIKeyAuthentication, generate_encrypted_message
 from accounts.models.auth_token import (
     AUTH_ORIGIN_INVITE_LINK,
     AUTH_ORIGIN_PASSKEY,
     AUTH_ORIGIN_PASSKEY_UNPROVEN,
     AUTH_ORIGIN_PASSWORD,
     AUTH_ORIGIN_PASSWORD_2FA,
+    PASSWORD_RESET_ORIGIN,
+    PASSWORD_RESET_PURPOSE,
     AuthToken,
     AuthTokenOrigin,
     AuthTokenType,
@@ -901,6 +903,40 @@ def test_delivery_task_sends_by_class(
     assert created.config[INVITED_TO_ORGANIZATION_KEY] == str(organization.id)
     assert not OrganizationMembership._base_manager.filter(user=created).exists()
     assert not WorkspaceMembership._base_manager.filter(user=created).exists()
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_a_pending_account_takes_no_organization_from_the_context(
+    ws_admin, organization, workspace, sent_emails
+):
+    """The delivery task may run with an organization in scope. The account
+    it creates still has no home organization (the post_save hook fills an
+    empty one from the scope), and the scope is left as it was."""
+    from tfc.middleware.workspace_context import get_current_organization
+
+    address = _address("no_account")
+    OrganizationInvite.objects.create(
+        organization=organization,
+        target_email=address,
+        level=Level.VIEWER,
+        workspace_access=[
+            {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}
+        ],
+        invited_by=ws_admin,
+    )
+    set_workspace_context(workspace=workspace, organization=organization, user=ws_admin)
+
+    address_invite.deliver_address_invite(
+        str(organization.id), address, str(ws_admin.id), str(workspace.id)
+    )
+
+    [mail] = sent_emails
+    assert mail[1] == "member_invite.html"
+    created = User.objects.get(email=address)
+    assert created.organization_id is None
+    assert created.config[INVITED_TO_ORGANIZATION_KEY] == str(organization.id)
+    assert get_current_organization() == organization
 
 
 @pytest.mark.integration
@@ -3341,14 +3377,21 @@ def test_a_password_reset_ends_the_invite_link_session(
         client.credentials(HTTP_AUTHORIZATION=f"Bearer {access}")
         assert client.get("/accounts/user-info/").status_code == status.HTTP_200_OK
     client.credentials()
+    # The row and link as a reset request issues them: the row marked as a
+    # reset row, the link's payload carrying the reset purpose.
     reset_row = AuthToken.objects.create(
         user=account,
         auth_type=AuthTokenType.ACCESS.value,
         is_active=True,
         last_used_at=timezone.now(),
+        auth_origin=PASSWORD_RESET_ORIGIN,
     )
     reset_token = generate_encrypted_message(
-        {"user_id": str(account.id), "id": str(reset_row.id)}
+        {
+            "user_id": str(account.id),
+            "id": str(reset_row.id),
+            "purpose": PASSWORD_RESET_PURPOSE,
+        }
     )
     uidb64 = urlsafe_base64_encode(force_bytes(account.pk))
     reset_password = "Reset-Pass-5531!"
@@ -6907,6 +6950,226 @@ def test_an_admin_add_of_an_account_with_no_live_row_waits_for_the_accept(
 
     assert accepted.status_code == status.HTTP_200_OK, accepted.json()
     assert account.get_membership_level(organization) == Level.VIEWER
+
+
+# =============================================================================
+# The token accept authorizes in its view: no organization context
+# =============================================================================
+
+
+def _token_mailed_for(organization, workspace, sender, account, sent_emails):
+    """A pending invite here for ``account``'s address, and the token of the
+    link the delivery task mails it."""
+    OrganizationInvite.objects.create(
+        organization=organization,
+        target_email=account.email,
+        level=Level.VIEWER,
+        workspace_access=[
+            {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}
+        ],
+        invited_by=sender,
+        sent_by_org_admin=True,
+    )
+    sent_emails.clear()
+    address_invite.deliver_address_invite(
+        str(organization.id), account.email, str(sender.id), str(workspace.id)
+    )
+    [mail] = sent_emails
+    assert mail[1] == "invite_user.html"
+    return mail[2]["invite_link"].rstrip("/").split("/")[-1]
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_an_account_with_no_organization_accepts_with_the_token(
+    user, organization, workspace, sent_emails
+):
+    """An active account with no membership anywhere and no legacy
+    organization: authentication resolves none, and the accept still runs."""
+    account = User.objects.create_user(
+        email="no-org.person@example.com",
+        password="noorgpassword123",
+        name="No Org",
+    )
+    # Created with an organization in scope, which the post_save hook gives
+    # it as its legacy one; this account has none.
+    User.objects.filter(pk=account.pk).update(organization=None)
+    account.refresh_from_db()
+    token = _token_mailed_for(organization, workspace, user, account, sent_emails)
+    session = _sign_in(account.email, "noorgpassword123")
+
+    response = _accept_with_token(session["access"], token)
+
+    assert response.status_code == status.HTTP_200_OK, response.json()
+    assert account.get_membership_level(organization) == Level.VIEWER
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_a_viewer_where_its_session_is_accepts_with_the_token(
+    user, organization, workspace, other_org, other_workspace, sent_emails
+):
+    """An account that is only a Viewer in the workspace its session is in
+    accepts another organization's invite: the accept writes nothing in that
+    workspace, so authentication does not ask for a role there."""
+    account = User.objects.create_user(
+        email="viewer-elsewhere@example.com",
+        password="viewerpassword123",
+        name="Viewer Elsewhere",
+        organization=other_org,
+        organization_role=OrganizationRoles.MEMBER_VIEW_ONLY,
+    )
+    org_row = OrganizationMembership.no_workspace_objects.create(
+        user=account,
+        organization=other_org,
+        role=OrganizationRoles.MEMBER_VIEW_ONLY,
+        level=Level.VIEWER,
+        is_active=True,
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        workspace=other_workspace,
+        user=account,
+        role=OrganizationRoles.WORKSPACE_VIEWER,
+        level=Level.WORKSPACE_VIEWER,
+        organization_membership=org_row,
+        is_active=True,
+    )
+    token = _token_mailed_for(organization, workspace, user, account, sent_emails)
+    session = _sign_in(account.email, "viewerpassword123")
+    client = WorkspaceAwareAPIClient()
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {session['access']}")
+
+    response = client.post(
+        ACCEPT_WITH_TOKEN_URL,
+        {"token": token},
+        format="json",
+        HTTP_X_ORGANIZATION_ID=str(other_org.id),
+        HTTP_X_WORKSPACE_ID=str(other_workspace.id),
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.json()
+    assert account.get_membership_level(organization) == Level.VIEWER
+
+
+def _legacy_account_with_a_deleted_row(organization):
+    """An active account whose legacy organization is ``organization``, where
+    its only row is soft-deleted: authentication resolves that organization
+    and finds no membership in it."""
+    account = User.objects.create_user(
+        email="deleted-row.member@example.com",
+        password="deletedrowpassword123",
+        name="Deleted Row",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    row = OrganizationMembership.no_workspace_objects.create(
+        user=account,
+        organization=organization,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=False,
+    )
+    OrganizationMembership._base_manager.filter(id=row.id).update(
+        deleted=True, deleted_at=timezone.now()
+    )
+    return account
+
+
+def _bearer_request(method, path, resolve_as=None):
+    """A request with a bearer token, resolved as ``resolve_as`` (default:
+    its own path), as authentication sees it."""
+    from django.urls import resolve
+    from rest_framework.request import Request
+    from rest_framework.test import APIRequestFactory
+
+    raw = APIRequestFactory().generic(
+        method, path, HTTP_AUTHORIZATION="Bearer offline-fixture"
+    )
+    raw.resolver_match = resolve(resolve_as or path)
+    return Request(raw)
+
+
+class _NotASessionAuthentication(APIKeyAuthentication):
+    """Another authenticator's JWT branch: not a person's session
+    (``is_browser_session`` allows this class's own only)."""
+
+
+@pytest.fixture
+def offline_bearer(monkeypatch, organization):
+    """Authentication's JWT branch for the soft-deleted legacy account,
+    with the token decode stubbed."""
+    from tfc.middleware.workspace_context import clear_workspace_context
+
+    clear_workspace_context()
+    account = _legacy_account_with_a_deleted_row(organization)
+    monkeypatch.setattr(
+        "accounts.authentication.decode_token",
+        lambda _token: (account, "fixture-token", None),
+    )
+    yield account
+    clear_workspace_context()
+
+
+@pytest.mark.django_db
+def test_the_token_accept_resolves_no_organization(offline_bearer):
+    """A POST to the accept, in a person's session: no organization or
+    workspace, in the request or in scope, for an account whose legacy
+    organization has no membership of it."""
+    from tfc.middleware.workspace_context import (
+        get_current_organization,
+        get_current_workspace,
+    )
+
+    request = _bearer_request("POST", ACCEPT_WITH_TOKEN_URL)
+
+    assert APIKeyAuthentication().authenticate(request) == (
+        offline_bearer,
+        "fixture-token",
+    )
+    assert request.organization is None
+    assert request.workspace is None
+    assert get_current_organization() is None
+    assert get_current_workspace() is None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "case",
+    ["get", "suffix", "sibling", "unmarked_view", "org_api_key", "not_a_session"],
+)
+def test_nothing_else_skips_the_organization_checks(case, offline_bearer, organization):
+    """Only a POST to exactly the accept's path, resolved to its marked view,
+    in a person's session with no organization API key, skips them. Every
+    other request is refused as before: this account is no member of the
+    organization authentication resolves for it."""
+    from rest_framework.exceptions import PermissionDenied
+
+    authentication = APIKeyAuthentication()
+    if case == "get":
+        request = _bearer_request("GET", ACCEPT_WITH_TOKEN_URL)
+    elif case == "suffix":
+        # The accept's own view, at a longer path.
+        request = _bearer_request(
+            "POST",
+            f"{ACCEPT_WITH_TOKEN_URL}extra/",
+            resolve_as=ACCEPT_WITH_TOKEN_URL,
+        )
+    elif case == "sibling":
+        request = _bearer_request("POST", CANCEL_URL)
+    elif case == "unmarked_view":
+        # The accept's path, handled by another view.
+        request = _bearer_request("POST", ACCEPT_WITH_TOKEN_URL, resolve_as=CANCEL_URL)
+    else:
+        request = _bearer_request("POST", ACCEPT_WITH_TOKEN_URL)
+    if case == "org_api_key":
+        request.org_api_key = SimpleNamespace(
+            organization=organization, organization_id=organization.id
+        )
+    if case == "not_a_session":
+        authentication = _NotASessionAuthentication()
+
+    with pytest.raises(PermissionDenied, match="not a member of this organization"):
+        authentication.authenticate(request)
 
 
 # =============================================================================
