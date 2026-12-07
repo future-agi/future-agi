@@ -162,6 +162,7 @@ Run the affected tests with their normal CI prerequisites as well; a clean prefl
 - **Enqueue:** `gh pr merge <number> --merge --auto --match-head-commit <sha>`. With `--auto`, the PR joins the queue once its own checks are green and it is approved.
 - **Approval:** each new head needs one approval. Automated approvals come from the devflow approver GitHub App. In every `APPROVAL_MODE`, the App approves eligible PRs when both the author and the person pushing are repository admins. In `admin` (the default), that is the only automatic approval. In `observe`, the workflow also reports what devflow would decide. In `devflow`, the App can also approve based on the assigned reviewer’s verdict and tier. See [the approval workflow](.github/workflows/admin-pr-approval.yml).
 - **Settings and rollback:** see [.github/merge-queue/README.md](.github/merge-queue/README.md).
+- **Backend suite on pull requests:** a pull request into `dev` that changes only `frontend/**`, `docs/**`, `e2e/**` or root `*.md` files skips the backend shards, unless it changes a file the backend tests read (`BACKEND_READS` in `.github/scripts/ci_scope.py`). `Backend Tests Pass` still reports, and the merge group runs the full suite. To run the full suite on the pull request, add the `ci:full` label: `backend-ci-full-label.yml` then re-runs Backend CI once its current run ends (on a fork pull request, re-run all jobs by hand). The repository variable `BACKEND_FULL_ON_PULL_REQUESTS=on` turns the skip off for every pull request.
 
 ### 🧪 Adding a new evaluator
 
