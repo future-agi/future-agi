@@ -37,6 +37,7 @@ import { redirectHostForLog } from "./sso-redirect";
 import { isValidUtm } from "src/utils/utmUtils";
 import { safeInAppPath } from "src/utils/safeInAppPath";
 import { getSignupFieldErrors } from "src/utils/errorUtils";
+import { signupFailure } from "src/utils/authOutcomeEvents";
 import { isWorkEmail } from "src/utils/workEmail";
 import {
   useDeploymentMode,
@@ -161,6 +162,10 @@ export default function JwtRegisterView() {
   const email = watch("email");
 
   const handleSignup = async (data) => {
+    let method = "email";
+    if (onboarding_gcp_token) method = "gcp_marketplace";
+    else if (onboarding_token) method = "aws_marketplace";
+    trackEvent(Events.signupSubmitted, { method });
     persistReturnTo();
     // No site key on self-hosted, and the backend skips verification there.
     let token = "";
@@ -168,6 +173,10 @@ export default function JwtRegisterView() {
       try {
         token = await getRecaptchaToken("signup");
       } catch (err) {
+        trackEvent(Events.signupFailed, {
+          reason_code: "recaptcha_failed",
+          status_code: 0,
+        });
         enqueueSnackbar({
           message: "reCAPTCHA not ready. Please try again",
           variant: "error",
@@ -277,6 +286,7 @@ export default function JwtRegisterView() {
       }
       setLoading(false);
     } catch (error) {
+      trackEvent(Events.signupFailed, signupFailure(error));
       setLoading(false);
       if (
         (error?.statusCode >= 400 && error?.statusCode < 500) ||

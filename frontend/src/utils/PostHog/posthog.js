@@ -6,6 +6,10 @@ import {
   POSTHOG_HOST,
 } from "src/config-global";
 import { SESSION_REPLAY_URL_BLOCKLIST } from "src/utils/sessionReplayPolicy";
+import { Events } from "src/utils/Mixpanel/EventNames";
+import { apiErrorEventProperties } from "src/utils/apiErrorProperties";
+import { currentApiErrorPageTemplate } from "src/utils/apiErrorTemplates";
+import { AUTH_OUTCOME_PROPERTIES } from "src/utils/authOutcomeEvents";
 import {
   clearOrganizationFlagsPending,
   currentOrganizationGroup,
@@ -13,6 +17,77 @@ import {
 } from "./organizationFlags";
 
 let initialized = false;
+
+const API_ERROR_SDK_PROPERTIES = [
+  // PostHog project routing and actor/group attribution.
+  "token",
+  "distinct_id",
+  "$groups",
+  // Correlate the event with its device, session and browser tab.
+  "$device_id",
+  "$session_id",
+  "$window_id",
+  // Identify the emitting SDK/build, the insertion and its capture time.
+  "$lib",
+  "$lib_version",
+  "$insert_id",
+  "$time",
+];
+
+export const filterApiErrorPayload = (event) => {
+  if (event?.event !== Events.apiError) return event;
+  const source = event.properties ?? {};
+  const properties = apiErrorEventProperties(source);
+  for (const key of API_ERROR_SDK_PROPERTIES) {
+    if (Object.hasOwn(source, key)) properties[key] = source[key];
+  }
+  const processPersonProfile = source.$process_person_profile;
+  if (typeof processPersonProfile === "boolean") {
+    properties.$process_person_profile = processPersonProfile;
+  }
+  // Keep person updates off api_error. The SDK marks initial properties as sent
+  // before this hook, so dropping $set_once on the first event can lose attribution.
+  return {
+    event: event.event,
+    uuid: event.uuid,
+    timestamp: event.timestamp,
+    properties,
+  };
+};
+
+// This id belongs to this page load, not to PostHog persistence. In
+// particular, identify() must never see it as the browser's anonymous id.
+// That removes identifier linkage only: events sent on the persistent id at
+// the same moment (the legacy sign-in click and sign-up events) can still be
+// lined up by timestamp until those events are retired.
+let authOutcomePageId;
+function authOutcomeProperties(schema, source) {
+  const fields = schema(source);
+  if (!fields) return null;
+  authOutcomePageId ??= globalThis.crypto?.randomUUID?.() ??
+    `${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+  return {
+    ...fields,
+    page: currentApiErrorPageTemplate(globalThis.location?.pathname),
+    distinct_id: `preauth-${authOutcomePageId}`,
+    $process_person_profile: false,
+  };
+}
+
+function filterAnalyticsPayload(event) {
+  const schema = AUTH_OUTCOME_PROPERTIES.get(event?.event);
+  if (!schema) return filterApiErrorPayload(event);
+  const fields = authOutcomeProperties(schema, event.properties);
+  if (!fields) return null;
+  // Rebuild both levels after SDK enrichment. Only project routing and the
+  // per-event envelope survive; person updates also occur outside properties.
+  return {
+    event: event.event,
+    uuid: event.uuid,
+    timestamp: event.timestamp,
+    properties: { ...fields, token: POSTHOG_KEY },
+  };
+}
 
 export const initPostHog = () => {
   if (initialized || !POSTHOG_KEY) {
@@ -62,6 +137,7 @@ export const initPostHog = () => {
       persistence: "localStorage+cookie",
       // Respect DNI opt-out in production, ignore in dev
       respect_dnt: CURRENT_ENVIRONMENT === "production",
+      before_send: filterAnalyticsPayload,
     });
     initialized = true;
     logger.debug("PostHog initialized successfully");
@@ -164,11 +240,27 @@ export const resetPostHogUser = () => {
  * Track custom event (for the few events you do want to track explicitly)
  */
 export const trackPostHogEvent = (eventName, properties = {}) => {
-  if (!initialized) return;
+  if (!initialized || !POSTHOG_KEY) return false;
   try {
-    posthog.capture(eventName, properties);
+    // The SDK consumes person and identity properties before before_send.
+    const schema = AUTH_OUTCOME_PROPERTIES.get(eventName);
+    if (schema) {
+      const fields = authOutcomeProperties(schema, properties);
+      if (!fields) return false;
+      // The SDK batches by endpoint, not distinct_id. Keep this request separate.
+      posthog.capture(eventName, fields, { send_instantly: true });
+      return true;
+    }
+    posthog.capture(
+      eventName,
+      eventName === Events.apiError
+        ? apiErrorEventProperties(properties)
+        : properties,
+    );
+    return true;
   } catch (error) {
     logger.error("PostHog track error:", error);
+    return false;
   }
 };
 
