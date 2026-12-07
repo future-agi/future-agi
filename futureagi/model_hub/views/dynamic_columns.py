@@ -65,6 +65,7 @@ from model_hub.utils.api_column_request import (
     check_weaviate_address,
     conditional_api_config_error,
     dataset_for_cell,
+    normalise_saved_client_url,
     redirect_message,
     resolve_secret_value,
     response_text,
@@ -365,7 +366,9 @@ class AddVectorDBColumnView(APIView):
 
             # The client resolves the host again when it connects, so this
             # narrows but does not fully close a DNS change in between.
-            qdrant_url = check_client_address(config["url"])
+            qdrant_url = check_client_address(
+                normalise_saved_client_url(config["url"])
+            )
             client = QdrantClient(
                 url=qdrant_url,
                 api_key=self._secret_key(config["api_key"], dataset),
@@ -2112,9 +2115,16 @@ class RerunOperationView(APIView):
                 )
                 if api_error:
                     return self._gm.bad_request(api_error)
+            # A URL the column already holds (also when the form sends it back
+            # unchanged) is checked in the form its client is given; a new
+            # one is checked as at save.
+            stored_metadata = column.metadata or {}
             if operation_type == "conditional":
                 api_error = conditional_api_config_error(
-                    effective_metadata.get("config"), column.dataset
+                    effective_metadata.get("config"),
+                    column.dataset,
+                    saved=effective_metadata.get("config")
+                    == stored_metadata.get("config"),
                 )
                 if api_error:
                     return self._gm.bad_request(api_error)
@@ -2123,7 +2133,10 @@ class RerunOperationView(APIView):
             ):
                 return self._gm.bad_request(HUB_MODEL_ID_MESSAGE)
             if operation_type == "vector_db":
-                address_error = vector_db_config_error(effective_metadata)
+                address_error = vector_db_config_error(
+                    effective_metadata,
+                    saved=effective_metadata.get("url") == stored_metadata.get("url"),
+                )
                 if address_error:
                     return self._gm.bad_request(address_error)
 

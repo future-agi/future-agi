@@ -274,6 +274,7 @@ from model_hub.utils.api_column_request import (
     check_weaviate_address,
     conditional_api_config_error,
     dataset_for_cell,
+    normalise_saved_client_url,
     redirect_message,
     resolve_secret_value,
     response_text,
@@ -11704,7 +11705,9 @@ class AddVectorDBColumnView(APIView):
 
             # The client resolves the host again when it connects, so this
             # narrows but does not fully close a DNS change in between.
-            qdrant_url = check_client_address(config["url"])
+            qdrant_url = check_client_address(
+                normalise_saved_client_url(config["url"])
+            )
             client = QdrantClient(
                 url=qdrant_url,
                 api_key=self._secret_key(config["api_key"], dataset),

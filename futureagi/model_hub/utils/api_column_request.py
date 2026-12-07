@@ -13,7 +13,7 @@ import json
 import re
 import socket
 import time
-from urllib.parse import urlencode, urlsplit, urlunsplit
+from urllib.parse import unquote, urlencode, urlsplit, urlunsplit
 
 import idna
 import structlog
@@ -52,6 +52,8 @@ _PARSER_SPLIT_CHARS = re.compile(r"[\\\s\x00-\x1f\x7f-\x9f]")
 _PLAIN_HOST = re.compile(r"[A-Za-z0-9._-]+")
 # A {{column}} variable in an API-call config, filled in per row.
 _VARIABLE = re.compile(r"\{\{.*?\}\}")
+# Two or more '/' in a row in a URL path.
+_REPEATED_SLASHES = re.compile(r"/{2,}")
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
 # Vector-DB kinds whose client connects to a URL the user sets.
 VECTOR_DB_URL_SUB_TYPES = ("qdrant", "weaviate")
@@ -275,11 +277,61 @@ def api_config_error(config, dataset):
     return None
 
 
-def vector_db_config_error(config):
+def normalise_saved_client_url(url):
+    """A saved vector-DB URL with its scheme in lower case and each run of
+    '/' in its path made single: the form ``url_address_error`` expects of
+    a URL a vendor client parses. Used where a saved config is read, so a
+    URL saved before that check keeps working. Makes no lookup; the result
+    gets every check as before.
+
+    ``url`` is returned unchanged when it is not an http or https URL with a
+    host, holds a character the check refuses outright, or when the result
+    would differ in more than the scheme's case and the path's slashes (its
+    host, port, user part, query or fragment). The path is kept as it is
+    when it has a '.' or '..' segment."""
+    if not isinstance(url, str):
+        return url
+    text = url.strip()
+    if _PARSER_SPLIT_CHARS.search(text):
+        return url
+    try:
+        parts = urlsplit(text)
+    except ValueError:
+        return url
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        return url
+    start = f"{parts.scheme}://"
+    if text[: len(start)].lower() != start:
+        return url
+    rest = text[len(start) :]
+    if not rest.startswith(parts.netloc):
+        return url
+    rest = rest[len(parts.netloc) :]
+    path_end = min(
+        [rest.index(mark) for mark in "?#" if mark in rest], default=len(rest)
+    )
+    path, tail = rest[:path_end], rest[path_end:]
+    if path != parts.path:
+        return url
+    if not {unquote(segment) for segment in path.split("/")} & {".", ".."}:
+        path = _REPEATED_SLASHES.sub("/", path)
+    result = f"{start}{parts.netloc}{path}{tail}"
+    if result == text:
+        return url
+    checked = urlsplit(result)
+    kept = ("scheme", "netloc", "query", "fragment")
+    if any(getattr(checked, name) != getattr(parts, name) for name in kept):
+        return url
+    return result
+
+
+def vector_db_config_error(config, *, saved=False):
     """The 400 message for a vector-DB column config, or None. Qdrant and
     Weaviate connect to the URL the user sets, so it gets the checks of an
     API-call URL and the stricter ones for a URL a vendor client parses
-    (``url_address_error``); Pinecone takes only a key and an index name."""
+    (``url_address_error``); Pinecone takes only a key and an index name.
+    ``saved`` is for a config read back from a column: its URL is checked in
+    the form the client is given (``normalise_saved_client_url``)."""
     if not isinstance(config, dict):
         return None
     sub_type = config.get("sub_type")
@@ -288,6 +340,8 @@ def vector_db_config_error(config):
     url = config.get("url")
     if sub_type == "weaviate":
         url = weaviate_cluster_url(url)
+    if saved:
+        url = normalise_saved_client_url(url)
     return url_address_error(url)
 
 
@@ -314,9 +368,10 @@ def weaviate_grpc_url(cluster_url):
     return f"https://grpc-{netloc}"
 
 
-def conditional_api_config_error(branches, dataset):
+def conditional_api_config_error(branches, dataset, *, saved=False):
     """``api_config_error`` for each API-call branch of a conditional column,
-    and ``vector_db_config_error`` for each retrieval branch."""
+    and ``vector_db_config_error`` for each retrieval branch (``saved`` is
+    passed on to it)."""
     if not isinstance(branches, list):
         return None
     for branch in branches:
@@ -325,7 +380,7 @@ def conditional_api_config_error(branches, dataset):
             continue
         node_config = node.get("config")
         if node.get("type") == "retrieval":
-            error = vector_db_config_error(node_config)
+            error = vector_db_config_error(node_config, saved=saved)
             if error:
                 return error
             continue
@@ -382,13 +437,16 @@ def check_client_address(url, *, deadline=None):
 
 
 def check_weaviate_address(url):
-    """``check_client_address`` for a Weaviate cluster, which may be a bare
-    host name, and for the gRPC host its client derives from it. That derived
-    host is refused when it resolves to an internal address; one that does not
-    resolve passes, so a client version that derives another name keeps
-    working. Returns the cluster URL to pass to the client."""
+    """``check_client_address`` for a saved Weaviate cluster, which may be a
+    bare host name, and for the gRPC host its client derives from it. That
+    derived host is refused when it resolves to an internal address; one that
+    does not resolve passes, so a client version that derives another name
+    keeps working. Returns the cluster URL to pass to the client, in the form
+    ``normalise_saved_client_url`` gives."""
     deadline = time.monotonic() + CLIENT_LOOKUP_TIMEOUT_SECONDS
-    cluster_url = check_client_address(weaviate_cluster_url(url), deadline=deadline)
+    cluster_url = check_client_address(
+        normalise_saved_client_url(weaviate_cluster_url(url)), deadline=deadline
+    )
     grpc_url = weaviate_grpc_url(cluster_url)
     grpc_error = url_address_error(grpc_url)
     if grpc_error == ADDRESS_REFUSED_MESSAGE:
