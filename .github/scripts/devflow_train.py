@@ -1162,7 +1162,7 @@ def rollup_action(
             "why": "a check that is not required is not green: it blames no member",
         }
     elif no_queue:
-        act = {"action": "wait", "why": "dev has no merge queue"}
+        act = {"action": "wait", "why": "dev has no merge queue that lands with merge commits"}
     else:
         act = {"action": "enqueue"}
     if green and manifest.get("retried") and not manifest.get("passed_on_retry"):
@@ -1296,6 +1296,11 @@ def plan(
     # GraphQL gives null for a branch with no merge queue: then nothing is
     # built, enqueued or sent alone, and nothing falls back to a plain merge.
     no_queue = repo.get("mergeQueue") is None
+    # Members show as merged only when the rollup lands with a merge commit:
+    # under squash or rebase they stay open and ride again. Any other method,
+    # or none read, pauses the train like no queue.
+    method = ((repo.get("mergeQueue") or {}).get("configuration") or {}).get("mergeMethod")
+    wrong_method = not no_queue and method != "MERGE"
     queue = [
         e["pullRequest"]["number"]
         for e in ((repo.get("mergeQueue") or {}).get("entries") or {}).get("nodes", [])
@@ -1313,7 +1318,7 @@ def plan(
         number = rollup["number"]
         act = rollup_action(
             rollup, live, failures.get(number), cfg, bool(paused), dev_red.get(number),
-            no_queue, now,
+            no_queue or wrong_method, now,
         )
         act["rollup"] = number
         actions.append(act)
@@ -1367,7 +1372,7 @@ def plan(
             solo.append(solo_entry(m, reason))
     ordered = round_robin(eligible)
     slots = train_slots(cfg, still_open + new_from_splits)
-    stopped = bool(paused) or no_queue
+    stopped = bool(paused) or no_queue or wrong_method
     batches = [] if stopped else plan_batches(ordered, slots, cfg.max_batch, cfg.min_batch)
     batched = {m["number"] for b in batches for m in b}
     # Only a remainder too small for a free slot goes alone after the wait;
@@ -1382,6 +1387,7 @@ def plan(
     return {
         "paused_by": paused,
         "no_queue": no_queue,
+        "queue_method": method,
         "dev_sha": dev_sha,
         "queue_entries": len(queue),
         "rollup_actions": actions,
@@ -1444,12 +1450,13 @@ PAGE = "{{ pageInfo {{ hasNextPage endCursor }} nodes {{ {} }} }}"
 
 
 def queue_query() -> str:
-    """Dev's tip and one page of the merge queue's entries, with the files
-    each adds."""
+    """Dev's tip, the queue's merge method and one page of its entries, with
+    the files each adds."""
     return REPO_VARS.format(
         ", $after: String",
         f'dev: ref(qualifiedName: "refs/heads/{BASE}") {{ target {{ oid }} }} '
-        f'mergeQueue(branch: "{BASE}") {{ entries(first: 100, after: $after) '
+        f'mergeQueue(branch: "{BASE}") {{ configuration {{ mergeMethod }} '
+        "entries(first: 100, after: $after) "
         + PAGE.format("pullRequest { number files(first: 100) { nodes { path changeType } } }")
         + " }",
     )
@@ -2341,6 +2348,8 @@ def summary(result: dict) -> str:
         f"## Batch train ({result['mode']})",
         f"- Paused by base-red issues: {result['paused_by'] or 'none'}",
         f"- Merge queue on dev: {'none (paused)' if result.get('no_queue') else 'yes'}",
+        f"- Queue merge method: {result.get('queue_method')}"
+        + ("" if result.get("no_queue") or result.get("queue_method") == "MERGE" else " (paused: not MERGE)"),
         f"- Queue entries: {result['queue_entries']}; free train slots: {result['train_slots']}",
         f"- Eligible in order: {result['eligible'] or 'none'}",
         f"- Planned batches: {result['batches'] or 'none'}",

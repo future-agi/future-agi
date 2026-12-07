@@ -235,6 +235,7 @@ def data(admitted=(), rollups=(), queue=(), base_red=(), now=None, dev_migration
         "repository": {
             "dev": {"target": {"oid": DEV}},
             "mergeQueue": {
+                "configuration": {"mergeMethod": "MERGE"},
                 "entries": {
                     "nodes": [
                         {"pullRequest": q if isinstance(q, dict) else {"number": q}}
@@ -3067,6 +3068,19 @@ class ReviewFixes(unittest.TestCase):
         self.assertEqual(out["rollup_actions"][0]["action"], "wait")
         self.assertTrue(out["no_queue"])
         self.assertEqual(out["solo"], [], "with no queue, auto-merge would merge at once")
+
+    def test_a_queue_that_does_not_merge_with_merge_commits_pauses_the_train(self):
+        # Members show as merged only when the rollup lands as merge commits.
+        for config in ({"mergeMethod": "SQUASH"}, {"mergeMethod": "REBASE"}, None):
+            with self.subTest(config=config):
+                payload = data([pr_node(1), pr_node(2), pr_node(3)], [rollup_node(70, self.MEMBERS)])
+                payload["repository"]["mergeQueue"]["configuration"] = config
+                payload["repository"]["admitted"]["nodes"].append(pr_node(4, title='Revert "x"'))
+                out = train.plan(payload, REQUIRED, cfg())
+                self.assertEqual((out["batches"], out["solo"]), ([], []))
+                self.assertEqual(out["rollup_actions"][0]["action"], "wait")
+                self.assertIn("paused: not MERGE", train.summary({**out, "mode": "dark"}))
+        self.assertIn("configuration { mergeMethod }", train.queue_query())
 
     # 6c: a member that turns red after batching is dropped
     def test_a_member_that_turns_red_is_dropped_and_a_running_one_waits(self):
