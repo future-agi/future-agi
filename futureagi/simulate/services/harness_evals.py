@@ -253,6 +253,20 @@ def regrade_mapping(config: SimulateEvalConfig) -> dict[str, str] | None:
     return {key: _SUITE_EVAL_REGRADE_SOURCES[key] for key in keys}
 
 
+def _run_test_owners() -> QuerySet[HostedHarnessJob]:
+    """Every harness job that can own a run test, deleted ones included.
+
+    The run test and its runs outlive their environment: deleting an
+    environment hides its job, not the run test, which stays on the run-test
+    page. For the artifact level a run test's recordings are read at, it is a
+    harness run test, at its job's level, for as long as it exists, so deleting
+    the environment never makes its recordings readable. ``_base_manager`` is
+    the plain manager: no soft-delete filter and, like ``no_workspace_objects``,
+    no workspace filter.
+    """
+    return HostedHarnessJob._base_manager.all()
+
+
 def is_harness_run_test(run_test_id) -> bool:
     """Whether a harness environment owns this run test.
 
@@ -270,13 +284,18 @@ def harness_artifact_level(run_test_id) -> str | None:
     """The artifact level a recording eval of this run test is checked against.
 
     For the run-test page's routes, which know the run test but not the
-    environment. Every harness job on it is asked and a level that keeps no
-    recordings wins, so a recording eval is refused if any of them would have
-    nothing to grade. ``None`` when no harness job owns the run test, which
-    ``recordings_kept`` reads as kept.
+    environment. Every harness job on it is asked, deleted ones included
+    (``_run_test_owners``), and a level that keeps no recordings wins, so a
+    recording eval is refused if any of them would have nothing to grade.
+    ``None`` only when no harness job ever owned the run test, which
+    ``recordings_kept`` reads as kept. A missing id is ``None`` without a
+    query, which would otherwise match every job that has no run test yet.
     """
+    if not run_test_id:
+        return None
     levels = list(
-        HostedHarnessJob.no_workspace_objects.filter(run_test_id=run_test_id)
+        _run_test_owners()
+        .filter(run_test_id=run_test_id)
         .order_by("artifact_level")
         .values_list("artifact_level", flat=True)
         .distinct()
