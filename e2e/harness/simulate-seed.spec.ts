@@ -97,6 +97,14 @@ test('harness environment seed leaves opt-in completedRuns and batches null when
   expect(options.lookups).toBe(1);
 });
 
+test('harness environment seed leaves chat_eval null when omitted and passes chatEval through', () => {
+  expect(buildHarnessEnvironmentSeedOptions({}).chat_eval).toBeNull();
+  const chatCalls = [{ reply: 'Looking.', outcome: 'passed' as const, eval: 'input_missing' as const }];
+  const options = buildHarnessEnvironmentSeedOptions({ chatCalls, chatEval: { name: 'e2e-eval' } });
+  expect(options.chat_eval).toEqual({ name: 'e2e-eval' });
+  expect(options.chat_calls).toEqual(chatCalls);
+});
+
 test('harness environment seed serializes completedRuns and batches with snake_case minutes_ago', () => {
   const options = buildHarnessEnvironmentSeedOptions({
     completedRuns: [
