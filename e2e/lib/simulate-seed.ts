@@ -444,10 +444,6 @@ export function landEvidenceBatch(opts: { importId: string }): { drafted: string
   return runEpochSeed<{ drafted: string[] }>('land_batch', opts.importId);
 }
 
-/**
- * Stands in for the runner (the stack runs no simulation runner): the import's epoch's baseline run fails as one that
- * could not be scheduled, and `advance_issue_job` ends the job, as its workflow does. See e2e/lib/evidence_epoch_seed.py.
- */
 /** The import's epoch's baseline run and its dispatch, read in the backend (the probe has no Temporal read). */
 export interface EvidenceBaseline {
   jobId: string;
@@ -463,8 +459,13 @@ export function readEvidenceBaseline(opts: { importId: string }): EvidenceBaseli
   return runEpochSeed<EvidenceBaseline>('baseline', opts.importId);
 }
 
+/**
+ * Stands in for the runner (the Standalone stack runs no simulation runner): the import's epoch's baseline run fails as one that
+ * could not be scheduled, and `advance_issue_job` ends the job, as its workflow does. Fails when the job did not end.
+ * See e2e/lib/evidence_epoch_seed.py.
+ */
 export function endEvidenceBaseline(opts: { importId: string }): {
-  jobId: string; baseline: string; ending: { code: string; message: string } | null;
+  jobId: string; baseline: string; ending: { code: string; message: string };
 } {
   return runEpochSeed('end_baseline', opts.importId);
 }
@@ -1535,4 +1536,1083 @@ export function seedUnfinishedRunsJourney(opts: {
     UNFINISHED_RUNS_JOURNEY_SEED_SCRIPT,
     opts,
   );
+}
+
+/**
+ * Seeds three connected agents in the caller's workspace for the Agent Epochs tab flow
+ * (`SIM-E2E-066`, zero `page.route()` stubs):
+ * - a GitHub code agent with two completed pickable environments, a finished run on its
+ *   main environment (so `launch-options` answers 200), and two Epochs (one Ready for
+ *   review with Limited validation and PR #143 in envA, one No safe improvement in envB),
+ * - another GitHub code agent with its own environment and Epoch (proving strict scoping),
+ * - a hosted Vapi agent with zero Epochs (proving the hosted-agent empty state and
+ *   disabled Run Epoch drawer reason).
+ */
+export interface AgentEpochsJourneySeed {
+  codeAgentId: string;
+  codeAgentName: string;
+  envAId: string;
+  envAName: string;
+  envBId: string;
+  envBName: string;
+  epochAId: string;
+  epochBId: string;
+  otherAgentId: string;
+  otherEpochId: string;
+  otherEnvName: string;
+  hostedAgentId: string;
+  hostedAgentName: string;
+}
+
+const AGENT_EPOCHS_JOURNEY_SEED_SCRIPT = `
+import json
+import os
+import uuid
+from datetime import timedelta
+from decimal import Decimal
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
+import django
+django.setup()
+from django.utils import timezone
+
+from accounts.models import Organization
+from accounts.models.workspace import Workspace
+from model_hub.models.choices import StatusType
+from simulate.models import (
+    AgentDefinition,
+    AgentFixCandidate,
+    AgentFixRun,
+    AgentVersion,
+    HarnessAgentVersionRuntime,
+    HarnessEnvironmentVersion,
+    HarnessSuiteVersion,
+    HostedHarnessAttempt,
+    HostedHarnessExecution,
+    HostedHarnessJob,
+    HostedHarnessReceipt,
+    HostedHarnessScenario,
+    RunTest,
+    Scenarios,
+)
+from simulate.models.test_execution import CallExecution, TestExecution
+from simulate.pydantic_schemas.agent_fix import FixRequest, Surface
+from simulate.services.harness_agent_versions import create_agent_version, make_production
+
+
+def _make_job(org, ws, run_test, name, payload, **fields):
+    return HostedHarnessJob.no_workspace_objects.create(
+        organization=org,
+        workspace=ws,
+        run_test=run_test,
+        name=name,
+        run_id=uuid.uuid4(),
+        idempotency_key=uuid.uuid4().hex,
+        request_digest=uuid.uuid4().hex,
+        schema_version="1.6",
+        seed=1,
+        artifact_level="standard",
+        max_artifact_bytes=1024,
+        deadline_at=timezone.now() + timedelta(hours=1),
+        scenario_count=4,
+        payload={**payload, "metadata": {"name": name}},
+        **fields,
+    )
+
+
+def _finished_run(org, ws, agent, version, env_job, run_test, suffix, tag):
+    env_ver = HarnessEnvironmentVersion.no_workspace_objects.create(
+        job=env_job,
+        organization=org,
+        workspace=ws,
+        version_number=1,
+        status="active",
+        origin="build",
+        hash=f"sha256:{uuid.uuid4().hex}{uuid.uuid4().hex}",
+        archive_object_key=f"e2e/{suffix}/{tag}-env-v1.tar.gz",
+        archive_sha256="a" * 64,
+        archive_size=128,
+        agent_version=version,
+    )
+    suite_ver = HarnessSuiteVersion.no_workspace_objects.create(
+        job=env_job,
+        organization=org,
+        workspace=ws,
+        version_number=1,
+        status="active",
+        origin="build",
+        hash=f"sha256:{uuid.uuid4().hex}{uuid.uuid4().hex}",
+        archive_object_key=f"e2e/{suffix}/{tag}-suite-v1.tar.gz",
+        archive_sha256="b" * 64,
+        archive_size=128,
+        scenario_count=4,
+        authored_against=env_ver,
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=env_job.id).update(
+        environment_version=env_ver,
+        suite_version=suite_ver,
+    )
+    env_job.refresh_from_db()
+    execution = TestExecution.objects.create(
+        run_test=run_test,
+        agent_definition=agent,
+        status=TestExecution.ExecutionStatus.COMPLETED,
+        total_scenarios=4,
+        total_calls=4,
+    )
+    run_job = _make_job(
+        org,
+        ws,
+        run_test,
+        env_job.name,
+        env_job.payload,
+        environment=env_job,
+        test_execution=execution,
+        agent_version=version,
+        environment_version=env_ver,
+        suite_version=suite_ver,
+    )
+    now = timezone.now()
+    HostedHarnessJob.no_workspace_objects.filter(id=run_job.id).update(
+        state=HostedHarnessJob.State.COMPLETED,
+        current_stage="completed",
+        current_attempt_number=1,
+        terminal_at=now - timedelta(minutes=5),
+    )
+    attempt = HostedHarnessAttempt.no_workspace_objects.create(
+        job=run_job,
+        attempt_number=1,
+        token_hash=uuid.uuid4().hex,
+        fence_hash=uuid.uuid4().hex,
+        expires_at=now + timedelta(hours=1),
+        state=HostedHarnessAttempt.State.COMPLETED,
+    )
+    keys = []
+    for idx, (label, passed) in enumerate(
+        [
+            ("cancel-fee-waiver", False),
+            ("rebook-same-day", False),
+            ("split-itinerary", False),
+            ("standard-status-check", True),
+        ]
+    ):
+        skey = f"{tag}-{label}-{suffix}"
+        keys.append(skey)
+        scenario = Scenarios.objects.create(
+            name=f"{label} {suffix}",
+            description=f"e2e scenario {label}",
+            source="test",
+            scenario_type=Scenarios.ScenarioTypes.DATASET,
+            organization=org,
+            workspace=ws,
+            agent_definition=agent,
+            status=StatusType.COMPLETED.value,
+        )
+        run_test.scenarios.add(scenario)
+        call = CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            agent_version=version,
+            status=CallExecution.CallStatus.COMPLETED,
+            simulation_call_type=CallExecution.SimulationCallType.TEXT,
+            started_at=now - timedelta(minutes=9),
+            completed_at=now - timedelta(minutes=6),
+            eval_outputs={"goal_met": {"output_bool": passed}},
+            call_metadata={
+                "harness_scenario_key": skey,
+                "harness_trial_index": 0,
+                "harness_outcome_status": "passed" if passed else "failed",
+                "hosted_harness_receipt": {
+                    "scenario_key": skey,
+                    "status": "passed" if passed else "failed",
+                    "sub_goals": [
+                        {"name": "goal_met", "held": passed, "reason": "goal_met"}
+                    ],
+                },
+            },
+        )
+        env_reg = HostedHarnessScenario.no_workspace_objects.create(
+            job=env_job,
+            scenario_key=skey,
+            scenario=scenario,
+            number=idx + 1,
+            name=f"{label} {suffix}",
+        )
+        HostedHarnessExecution.no_workspace_objects.create(
+            job=run_job,
+            source_scenario=env_reg,
+            execution_key=f"{skey}-t0",
+            trial_index=0,
+            call_execution=call,
+        )
+        reg = HostedHarnessScenario.no_workspace_objects.create(
+            job=run_job,
+            scenario_key=skey,
+            scenario=scenario,
+            call_execution=call,
+        )
+        HostedHarnessReceipt.no_workspace_objects.create(
+            job=run_job,
+            attempt=attempt,
+            scenario=reg,
+            attempt_number=1,
+            digest=f"sha256:{idx:064d}",
+            status="completed",
+            body={
+                "scenario_key": skey,
+                "status": "completed",
+                "passed": passed,
+                "sub_goals": [{"name": "goal_met", "passed": passed}],
+            },
+        )
+    run_job.refresh_from_db()
+    return execution, run_job, keys
+
+
+def _github_agent(org, ws, name, repo, sha_prefix):
+    agent = AgentDefinition.objects.create(
+        agent_name=name,
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=False,
+        description=f"e2e github agent {name}",
+        organization=org,
+        workspace=ws,
+        languages=["en"],
+    )
+    version = create_agent_version(
+        agent,
+        parent=None,
+        env=None,
+        source={
+            "kind": "github",
+            "repository": repo,
+            "ref": "main",
+            "commit_sha": (sha_prefix * 5)[:40],
+            "visibility": "public",
+        },
+        prompt="You help travelers rebook flights accurately.",
+        agent_payload={"connector": "auto", "config": {}},
+        trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
+        activate=False,
+    )
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(agent_version=version).update(
+        preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED,
+    )
+    make_production(version)
+    version.refresh_from_db()
+    return agent, version
+
+
+def main():
+    org = Organization.objects.get(id=os.environ["SEED_ORG_ID"])
+    ws = Workspace.objects.get(id=os.environ["SEED_WORKSPACE_ID"])
+    suffix = os.environ["SEED_SUFFIX"]
+    now = timezone.now()
+
+    # 1. Primary GitHub code agent with 2 environments and 2 epochs
+    code_agent, code_v1 = _github_agent(
+        org, ws, "Order Rebooking Assistant", "acme/rebooking-assistant", "c4f82e1a"
+    )
+    cand_v2 = create_agent_version(
+        code_agent,
+        parent=code_v1,
+        env=None,
+        source={
+            "kind": "github",
+            "repository": "acme/rebooking-assistant",
+            "ref": "main",
+            "commit_sha": ("9b3d40e2" * 5)[:40],
+            "visibility": "public",
+        },
+        prompt="You help travelers rebook flights accurately and state fee rules clearly.",
+        agent_payload={"connector": "auto", "config": {}},
+        trigger=HarnessAgentVersionRuntime.Trigger.FIX,
+        activate=False,
+    )
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(agent_version=cand_v2).update(
+        preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED,
+    )
+
+    rt_a = RunTest.objects.create(
+        name="Flight Rebooking", agent_definition=code_agent, organization=org, workspace=ws
+    )
+    env_a = _make_job(
+        org, ws, rt_a, "Flight Rebooking",
+        {"source": {"kind": "github"}, "agent": {"type": "text"}},
+        agent_version=code_v1,
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=env_a.id).update(
+        state=HostedHarnessJob.State.COMPLETED,
+        current_stage="completed",
+        created_at=now - timedelta(hours=4),
+    )
+    env_a.refresh_from_db()
+    _, run_a, keys_a = _finished_run(org, ws, code_agent, code_v1, env_a, rt_a, suffix, "a")
+
+    rt_b = RunTest.objects.create(
+        name="Baggage Claims", agent_definition=code_agent, organization=org, workspace=ws
+    )
+    env_b = _make_job(
+        org, ws, rt_b, "Baggage Claims",
+        {"source": {"kind": "github"}, "agent": {"type": "text"}},
+        agent_version=code_v1,
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=env_b.id).update(
+        state=HostedHarnessJob.State.COMPLETED,
+        current_stage="completed",
+        created_at=now - timedelta(hours=2),
+    )
+    env_b.refresh_from_db()
+    _, run_b, keys_b = _finished_run(org, ws, code_agent, code_v1, env_b, rt_b, suffix, "b")
+
+    req_a = FixRequest(
+        target_scenario_keys=keys_a[:3],
+        protected_scenario_keys=[keys_a[3]],
+        held_back_scenario_keys=keys_a[:2],
+        failing_sub_goals=["goal_met"],
+        surfaces=[Surface.PROMPT],
+        locked_paths=[],
+        budget_usd=15.0,
+        max_minutes=60,
+    ).model_dump(mode="json")
+    epoch_a = AgentFixRun.no_workspace_objects.create(
+        organization=org,
+        workspace=ws,
+        environment=env_a,
+        source_run=run_a,
+        base_agent_version=code_v1,
+        state=AgentFixRun.State.READY,
+        stage="done",
+        step="done",
+        plan={
+            "target": 3,
+            "held_back": 2,
+            "must_pass": 1,
+            "protected": 1,
+            "max_candidates": 4,
+            "repeats": 2,
+            "baseline_spread_pts": 5,
+        },
+        request=req_a,
+        spent_usd=Decimal("4.2000"),
+        started_at=now - timedelta(minutes=50),
+        finished_at=now - timedelta(minutes=30),
+    )
+    AgentFixCandidate.no_workspace_objects.create(
+        fix_run=epoch_a,
+        attempt=1,
+        agent_version=cand_v2,
+        patch_object_key=f"e2e/{suffix}/cand-1.patch",
+        summary="Clarify same-day change fee waiver",
+        outcome=AgentFixCandidate.Outcome.WINNER,
+        pull_request_url="https://github.com/acme/rebooking-assistant/pull/143",
+        verdict={
+            "accepted": True,
+            "reason": "Fixed 2 of 2 held-back cases with zero regressions",
+            "target_pass_rate": [0.25, 1.0],
+            "held_back_pass_rate": [0.0, 1.0],
+            "must_pass_regressions": [],
+            "must_pass_within_noise": [],
+        },
+    )
+
+    req_b = FixRequest(
+        target_scenario_keys=keys_b[:3],
+        protected_scenario_keys=[keys_b[3]],
+        held_back_scenario_keys=[],
+        failing_sub_goals=["goal_met"],
+        surfaces=[Surface.PROMPT],
+        locked_paths=[],
+        budget_usd=10.0,
+        max_minutes=45,
+    ).model_dump(mode="json")
+    epoch_b = AgentFixRun.no_workspace_objects.create(
+        organization=org,
+        workspace=ws,
+        environment=env_b,
+        source_run=run_b,
+        base_agent_version=code_v1,
+        state=AgentFixRun.State.NO_IMPROVEMENT,
+        stage="done",
+        step="done",
+        request=req_b,
+        spent_usd=Decimal("2.8000"),
+        started_at=now - timedelta(minutes=25),
+        finished_at=now - timedelta(minutes=10),
+    )
+
+    # 2. Other code agent in same workspace with its own epoch (must NOT leak into code_agent)
+    other_agent, other_v1 = _github_agent(
+        org, ws, "Other Billing Bot", "acme/billing-bot", "7a1e55f0"
+    )
+    rt_o = RunTest.objects.create(
+        name="Other Billing Env", agent_definition=other_agent, organization=org, workspace=ws
+    )
+    env_o = _make_job(
+        org, ws, rt_o, "Other Billing Env",
+        {"source": {"kind": "github"}, "agent": {"type": "text"}},
+        agent_version=other_v1,
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=env_o.id).update(
+        state=HostedHarnessJob.State.COMPLETED,
+        current_stage="completed",
+    )
+    env_o.refresh_from_db()
+    _, run_o, keys_o = _finished_run(org, ws, other_agent, other_v1, env_o, rt_o, suffix, "o")
+    epoch_o = AgentFixRun.no_workspace_objects.create(
+        organization=org,
+        workspace=ws,
+        environment=env_o,
+        source_run=run_o,
+        base_agent_version=other_v1,
+        state=AgentFixRun.State.READY,
+        stage="done",
+        step="done",
+        request=FixRequest(
+            target_scenario_keys=keys_o[:3],
+            protected_scenario_keys=[keys_o[3]],
+            failing_sub_goals=["goal_met"],
+            surfaces=[Surface.PROMPT],
+            locked_paths=[],
+            budget_usd=10.0,
+            max_minutes=30,
+        ).model_dump(mode="json"),
+        spent_usd=Decimal("1.5000"),
+        started_at=now - timedelta(minutes=15),
+        finished_at=now - timedelta(minutes=5),
+    )
+
+    # 3. Hosted Vapi agent with zero epochs (proves hosted empty state + disabled Run Epoch)
+    hosted_agent = AgentDefinition.objects.create(
+        agent_name="Customer Support Line",
+        agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+        contact_number="+14155550199",
+        inbound=True,
+        description="Hosted Vapi voice agent for e2e epochs tab test",
+        provider="vapi",
+        assistant_id=f"asst_{suffix}",
+        organization=org,
+        workspace=ws,
+        languages=["en"],
+    )
+    AgentVersion.no_workspace_objects.create(
+        agent_definition=hosted_agent,
+        organization=org,
+        workspace=ws,
+        version_number=1,
+        version_name="v1",
+        status=AgentVersion.StatusChoices.ACTIVE,
+        commit_message="Initial Vapi sync",
+        description="v1",
+    )
+
+    print(json.dumps({
+        "codeAgentId": str(code_agent.id),
+        "codeAgentName": code_agent.agent_name,
+        "envAId": str(env_a.id),
+        "envAName": env_a.name,
+        "envBId": str(env_b.id),
+        "envBName": env_b.name,
+        "epochAId": str(epoch_a.id),
+        "epochBId": str(epoch_b.id),
+        "otherAgentId": str(other_agent.id),
+        "otherEpochId": str(epoch_o.id),
+        "otherEnvName": env_o.name,
+        "hostedAgentId": str(hosted_agent.id),
+        "hostedAgentName": hosted_agent.agent_name,
+    }))
+
+
+main()
+`;
+
+export function seedAgentEpochsJourney(opts: { organizationId: string; workspaceId: string }): AgentEpochsJourneySeed {
+  return runInlineSeed<AgentEpochsJourneySeed>('e2e-agent-epochs-', AGENT_EPOCHS_JOURNEY_SEED_SCRIPT, opts);
+}
+
+/**
+ * Seeds a code (GitHub) agent at active v1, a hosted (Vapi) agent at active v1, and a published
+ * workspace library skill with its `production` label on v1, for SIM-E2E-069.
+ */
+export interface AgentSkillsTabSeed {
+  codeAgentId: string;
+  codeAgentName: string;
+  codeVersionId: string;
+  hostedAgentId: string;
+  hostedAgentName: string;
+  skillId: string;
+  skillName: string;
+  skillVersionId: string;
+}
+
+const AGENT_SKILLS_TAB_SEED_SCRIPT = `
+import json
+import os
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
+import django
+django.setup()
+
+from accounts.models import Organization
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.workspace import Workspace
+from model_hub.services.skills_hub.types import Actor
+from model_hub.services.skills_hub.versions import create_skill, publish_files
+from simulate.models import AgentDefinition, AgentVersion, HarnessAgentVersionRuntime
+from simulate.services.code_archives import store_commit_archive
+from simulate.services.harness_agent_versions import create_agent_version, make_production
+
+
+def main():
+    organization = Organization.objects.get(id=os.environ["SEED_ORG_ID"])
+    workspace = Workspace.objects.get(id=os.environ["SEED_WORKSPACE_ID"])
+    suffix = os.environ["SEED_SUFFIX"]
+    membership = (
+        OrganizationMembership.no_workspace_objects.filter(
+            organization=organization, is_active=True
+        )
+        .select_related("user")
+        .first()
+    )
+    user = membership.user if membership else None
+
+    code_agent = AgentDefinition.objects.create(
+        agent_name=f"e2e-skills-code-{suffix}",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
+        description="e2e agent skills tab code agent",
+        organization=organization,
+        workspace=workspace,
+        languages=["en"],
+    )
+    import io
+    import tarfile
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        for member_name, body_bytes in (
+            ("source/agent.py", b"def run(prompt: str) -> str:\\n    return prompt\\n"),
+            (
+                "source/skills/refund-triage/SKILL.md",
+                (
+                    b"---\\nname: refund-triage\\n"
+                    b"description: Triage refund requests before escalating.\\n"
+                    b"---\\n\\n# Refund triage\\n\\nCheck order age and eligibility.\\n"
+                ),
+            ),
+        ):
+            info = tarfile.TarInfo(name=member_name)
+            info.size = len(body_bytes)
+            tf.addfile(info, io.BytesIO(body_bytes))
+    store_commit_archive(
+        organization_id=organization.id,
+        workspace_id=workspace.id,
+        repository="e2e/skills-agent",
+        commit_sha="f" * 40,
+        body=buf.getvalue(),
+    )
+
+    code_version = create_agent_version(
+        code_agent,
+        parent=None,
+        env=None,
+        source={
+            "kind": "github",
+            "repository": "e2e/skills-agent",
+            "ref": "main",
+            "commit_sha": "f" * 40,
+            "visibility": "public",
+        },
+        prompt="You help customers.",
+        agent_payload={"connector": "auto", "config": {}},
+        trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
+        activate=False,
+    )
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version=code_version
+    ).update(preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED)
+    make_production(code_version)
+
+    hosted_agent = AgentDefinition.objects.create(
+        agent_name=f"e2e-skills-hosted-{suffix}",
+        agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+        provider="vapi",
+        inbound=True,
+        description="e2e agent skills tab hosted agent",
+        organization=organization,
+        workspace=workspace,
+        languages=["en"],
+    )
+    hosted_version = hosted_agent.create_version(
+        description="Hosted voice agent",
+        commit_message="Hosted voice agent",
+        status=AgentVersion.StatusChoices.ACTIVE,
+        organization_id=organization.id,
+        workspace=workspace,
+    )
+    HarnessAgentVersionRuntime.no_workspace_objects.create(
+        agent_version=hosted_version,
+        agent_definition=hosted_agent,
+        organization=organization,
+        workspace=workspace,
+        source_kind=HarnessAgentVersionRuntime.SourceKind.PROVIDER,
+        source={"provider": "vapi"},
+        agent_payload={},
+        hash=("a" * 32) + suffix[:32].ljust(32, "0"),
+        preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED,
+        trigger=HarnessAgentVersionRuntime.Trigger.CREATION,
+    )
+
+    skill_name = f"e2e-skill-{suffix}"
+    actor = Actor(user=user, api_key=None)
+    skill = create_skill(
+        organization=organization,
+        workspace=workspace,
+        actor=actor,
+        name=skill_name,
+        description="Use when handling refund approvals.",
+        tags=["support"],
+    )
+    published = publish_files(
+        skill=skill,
+        actor=actor,
+        files=[
+            {
+                "path": "SKILL.md",
+                "content": (
+                    f"---\\nname: {skill_name}\\n"
+                    "description: Use when handling refund approvals.\\n"
+                    "---\\n\\n# Refund policy\\n\\nVerify order status before approving.\\n"
+                ),
+            }
+        ],
+        note="Initial E2E version",
+        base_version=None,
+        labels=["production"],
+        expected_release_revision=0,
+        acknowledge_warnings=True,
+        source={"type": "api"},
+    )
+
+    print(json.dumps({
+        "codeAgentId": str(code_agent.id),
+        "codeAgentName": code_agent.agent_name,
+        "codeVersionId": str(code_version.id),
+        "hostedAgentId": str(hosted_agent.id),
+        "hostedAgentName": hosted_agent.agent_name,
+        "skillId": str(skill.id),
+        "skillName": skill.name,
+        "skillVersionId": str(published.version.id),
+    }))
+
+
+main()
+`;
+
+export function seedAgentSkillsScenario(opts: { organizationId: string; workspaceId: string }): AgentSkillsTabSeed {
+  return runInlineSeed<AgentSkillsTabSeed>('e2e-agent-skills-', AGENT_SKILLS_TAB_SEED_SCRIPT, opts);
+}
+
+/** Seeded finalized basis runs + stopped-at-limit run on an environment from `seedHarnessEnvironment`. */
+export interface RunBudgetsSeed {
+  stoppedJobId: string;
+  stoppedRunTestId: string;
+  stoppedTestExecutionId: string;
+}
+
+/**
+ * Seeds two finalized 6-call basis runs (15 and 25 credits/call -> 90-150 credit estimate)
+ * and one stopped-at-limit run (124 credits final with +4 late-usage adjustment, 2 calls
+ * not started due to `usage_exhausted`) on a built Environment. See e2e/lib/run_budgets_seed.py.
+ */
+export function seedRunBudgetsData(opts: { environmentId: string }): RunBudgetsSeed {
+  const suffix = seedSuffix();
+  return runSeedScript(
+    resolveBackendContainer(),
+    fileURLToPath(new URL('./run_budgets_seed.py', import.meta.url)),
+    `run-budgets-seed-${suffix}.py`,
+    { SEED_ENVIRONMENT_ID: opts.environmentId },
+  ) as RunBudgetsSeed;
+}
+
+/**
+ * Seeds a code agent with a stored source archive in object storage, a built versioned
+ * environment with must-pass scenarios, and a finished run with 12 failing + 2 passing
+ * scenarios so Constraints tab edits, protected-file picking, Launch narrowing, and
+ * real server-side `epoch_wider_than_agent` enforcement run end-to-end with zero stubs.
+ */
+export interface AgentConstraintsJourneySeed {
+  agentId: string;
+  agentName: string;
+  agentVersionId: string;
+  environmentId: string;
+  environmentName: string;
+  runTestId: string;
+  testExecutionId: string;
+  failingKeys: string[];
+  passingKeys: string[];
+  protectedFile: string;
+}
+
+const AGENT_CONSTRAINTS_JOURNEY_SEED_SCRIPT = `
+import io
+import json
+import os
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
+import django
+django.setup()
+from django.utils import timezone
+from minio.error import S3Error
+
+from accounts.models import Organization
+from accounts.models.workspace import Workspace
+from simulate.models import (
+    AgentDefinition,
+    AgentVersion,
+    HarnessAgentVersionRuntime,
+    HarnessSuiteMember,
+    HarnessSuiteValidation,
+    HostedHarnessExecution,
+    HostedHarnessJob,
+    HostedHarnessStageOutput,
+    RunTest,
+)
+from simulate.models.agent_setup import AgentVersionSetup
+from simulate.models.test_execution import CallExecution, TestExecution
+from simulate.services.harness_versioning import archives
+from simulate.services.harness_versioning.versions import record_authoring
+from simulate.services.hosted_harness import (
+    create_hosted_job,
+    create_selected_harness_run,
+    pinned_stage_outputs,
+    provision_scenarios,
+    register_attempt,
+)
+from simulate.services.hosted_harness_gateway import store_source_archive
+from tfc.settings.settings import UPLOAD_BUCKET_NAME
+from tfc.utils.storage_client import ensure_bucket, get_storage_client
+
+try:
+    ensure_bucket(get_storage_client(), UPLOAD_BUCKET_NAME)
+except S3Error as exc:
+    if exc.code != "BucketAlreadyOwnedByYou":
+        raise
+
+
+def main():
+    organization = Organization.objects.get(id=os.environ["SEED_ORG_ID"])
+    workspace = Workspace.objects.get(id=os.environ["SEED_WORKSPACE_ID"])
+    suffix = os.environ["SEED_SUFFIX"]
+    agent_name = os.environ.get("SEED_AGENT_NAME") or f"e2e-constraints-agent-{suffix}"
+    env_name = os.environ.get("SEED_ENV_NAME") or f"e2e-constraints-env-{suffix}"
+
+    source_files = {
+        "agent.py": b"PROMPT = 'Be concise and verify policy before refunding.'\\n",
+        "prompts/system.md": b"# System Prompt\\nAlways confirm order ID.\\n",
+        "src/billing.py": b"def issue_refund(amount):\\n    return amount <= 50\\n",
+    }
+    stored = store_source_archive(
+        organization,
+        [io.BytesIO(data) for data in source_files.values()],
+        list(source_files),
+        f"e2e-constraints-{suffix}",
+    )
+
+    agent = AgentDefinition.objects.create(
+        agent_name=agent_name,
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
+        description="e2e SIM-E2E-072 agent constraints seed",
+        organization=organization,
+        workspace=workspace,
+        languages=["en"],
+        model="openai/gpt-4o-mini",
+    )
+    version = AgentVersion.objects.create(
+        agent_definition=agent,
+        organization=organization,
+        workspace=workspace,
+        description="v1 archive seed",
+        commit_message="Initial archive",
+        status=AgentVersion.StatusChoices.ACTIVE,
+    )
+    AgentVersionSetup.all_objects.create(
+        agent_version=version,
+        status=AgentVersionSetup.Status.STORED,
+        agent_kind="source",
+        agent_type="chat",
+        name=agent.agent_name,
+    )
+    HarnessAgentVersionRuntime.no_workspace_objects.create(
+        agent_version=version,
+        agent_definition=agent,
+        organization=organization,
+        workspace=workspace,
+        hash=f"sha256:{stored['source_fingerprint']}",
+        source_kind=HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+        source={"archive_artifact_id": stored["source_id"]},
+        source_fingerprint=stored["source_fingerprint"],
+        preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED,
+    )
+
+    failing_names = [f"refund_case_{i:02d}" for i in range(1, 13)]
+    passing_names = ["must_pass_greeting", "must_pass_policy"]
+    all_names = failing_names + passing_names
+    key_of = lambda n: n.replace("_", "-")
+    failing_keys = [key_of(n) for n in failing_names]
+    passing_keys = [key_of(n) for n in passing_names]
+
+    refs = {
+        name: {
+            "key": f"harness-{name.lower()}",
+            "manager": "platform-vault",
+            "purpose": "target_provider",
+            "version": "1",
+        }
+        for name in ("OPENAI_API_KEY",)
+    }
+    payload = {
+        "schema_version": "futureagi.harness-job.v1",
+        "source": {"kind": "archive", "archive_artifact_id": stored["source_id"]},
+        "agent": {"connector": "auto", "config": {}, "secret_refs": refs},
+        "scenario_count": len(all_names),
+        "seed": 42,
+        "runtime": {
+            "isolation": "dedicated_vm",
+            "cpu_units": 4,
+            "memory_mb": 8192,
+            "parallelism": 1,
+            "concurrency_weight": 1,
+            "max_duration_seconds": 600,
+            "network_policy": "live",
+        },
+        "security": {
+            "untrusted_source": True,
+            "read_only_source": True,
+            "allow_privileged": False,
+            "allow_host_runtime_control": False,
+            "allowed_egress_domains": ["api.example.com"],
+        },
+        "retry": {
+            "max_infrastructure_attempts": 2,
+            "initial_backoff_seconds": 1,
+            "max_backoff_seconds": 15,
+            "retryable_domains": ["infrastructure"],
+        },
+        "artifacts": {
+            "level": "full",
+            "retention_days": 30,
+            "allow_bundle_download": False,
+            "max_artifact_bytes": 1024,
+        },
+        "metadata": {"name": env_name},
+    }
+
+    environment, _ = create_hosted_job(
+        organization,
+        payload,
+        idempotency_key=f"e2e-constraints-env-{suffix}",
+        workspace=workspace,
+    )
+    run_test = RunTest.objects.create(
+        name=f"e2e-constraints-rt-{suffix}",
+        agent_definition=agent,
+        organization=organization,
+        workspace=workspace,
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        name=env_name,
+        run_test=run_test,
+        agent_version=version,
+    )
+    environment.refresh_from_db()
+
+    attempt = register_attempt(environment.id, endpoint_base_url="https://e2e-seed.invalid").attempt
+    provision_scenarios(
+        attempt,
+        {
+            "operation": "provision",
+            "name": "Suite",
+            "modality": "chat",
+            "personas": [
+                {
+                    "scenario_key": key_of(n),
+                    "name": n,
+                    "role": "customer",
+                    "situation": f"Ask about {n}",
+                    "outcome": "Resolve accurately",
+                    "persona": {"name": n},
+                }
+                for n in all_names
+            ],
+        },
+    )
+    environment.refresh_from_db()
+    data = dict(environment.payload)
+    data["metadata"] = {
+        **(data.get("metadata") or {}),
+        "authoring_object_key": (
+            f"harness-authoring/{organization.id}/{environment.id}/e2e-constraints-{suffix}.tar.gz"
+        ),
+    }
+    environment.payload = data
+    environment.state = HostedHarnessJob.State.COMPLETED
+    environment.current_stage = "completed"
+    environment.save(update_fields=["payload", "state", "current_stage", "updated_at"])
+
+    documents = [
+        {
+            "name": n,
+            "scenario_key": key_of(n),
+            "instruction": f"Ask about {n}",
+            "tests": "t",
+            **({"must_pass": True} if key_of(n) in passing_keys else {}),
+        }
+        for n in all_names
+    ]
+    authoring_files = {
+        "contract.json": json.dumps({"agent": "support", "tools": []}),
+        "sub_goals.json": json.dumps(
+            {"sub_goals": [{"name": "refund_policy", "what": "checks policy before refunding"}]}
+        ),
+        "schema.sql": "create table orders(id int);",
+        "handlers/lookup.py": "def handle(db):\\n    return {}\\n",
+        "scenarios.json": json.dumps(documents),
+        "environment-bundle/manifest.json": json.dumps({"files": []}),
+        "runtime-validation.json": json.dumps({"status": "passed"}),
+    }
+    for doc in documents:
+        folder = f"scenarios/{doc['name']}"
+        authoring_files[f"{folder}/scenario.json"] = json.dumps(doc)
+        authoring_files[f"{folder}/ready.py"] = "def ready(world):\\n    return True\\n"
+    bundle = archives.pack_archive({p: t.encode() for p, t in authoring_files.items()})
+    record_authoring(environment, bundle, origin="authoring")
+    environment.refresh_from_db()
+
+    # Mark the 2 passing scenarios as must-pass so Constraints tab shows real must-pass summary.
+    for member in HarnessSuiteMember.no_workspace_objects.filter(
+        suite_version=environment.suite_version,
+        scenario_key__in=passing_keys,
+    ):
+        member.content = {**(member.content or {}), "must_pass": True}
+        member.save(update_fields=["content"])
+
+    # Mark the suite/environment pair as validated so create_selected_harness_run admits immediately.
+    HarnessSuiteValidation.no_workspace_objects.update_or_create(
+        suite_version=environment.suite_version,
+        environment_version=environment.environment_version,
+        defaults={
+            "status": "passed",
+            "proved_at": timezone.now(),
+            "proofs": {
+                key: {
+                    "format": 2,
+                    "holds": True,
+                    "proved": True,
+                    "assumed": [],
+                    "blocked_reason": None,
+                }
+                for key in failing_keys + passing_keys
+            },
+        },
+    )
+
+    pinned = pinned_stage_outputs(environment.environment_version, environment.suite_version)
+    for output in [*pinned.values(), {"kind": "environment", "title": "Execution environment", "data": {"a": 1}}]:
+        HostedHarnessStageOutput.no_workspace_objects.create(
+            job=environment,
+            kind=output["kind"],
+            title=output["title"],
+            summary=output.get("summary") or "",
+            data=output["data"],
+        )
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        stage_outputs=list(pinned.values()),
+        agent_version=version,
+    )
+    environment.refresh_from_db()
+
+    # Seed a finished source run with 12 failing + 2 passing receipts so Run Epoch opens live.
+    source_run, _ = create_selected_harness_run(
+        environment,
+        scenario_keys=failing_keys + passing_keys,
+        trials=1,
+        idempotency_key=f"e2e-constraints-run-{suffix}",
+    )
+    now = timezone.now()
+    HostedHarnessJob.no_workspace_objects.filter(id=source_run.id).update(
+        state=HostedHarnessJob.State.COMPLETED,
+        current_stage="completed",
+        terminal_at=now,
+        agent_version=version,
+    )
+    TestExecution.objects.filter(id=source_run.test_execution_id).update(
+        status=TestExecution.ExecutionStatus.COMPLETED,
+        completed_at=now,
+    )
+    for execution in HostedHarnessExecution.no_workspace_objects.filter(job=source_run).select_related(
+        "source_scenario", "call_execution"
+    ):
+        key = execution.source_scenario.scenario_key
+        passed = key in passing_keys
+        call = execution.call_execution
+        call.status = CallExecution.CallStatus.COMPLETED
+        call.completed_at = now
+        call.call_metadata = {
+            **(call.call_metadata or {}),
+            "hosted_harness_receipt": {
+                "scenario_key": key,
+                "status": "passed" if passed else "failed",
+                "sub_goals": [
+                    {
+                        "name": "refund_policy",
+                        "held": passed,
+                        "reason": "followed policy" if passed else "skipped policy check",
+                    }
+                ],
+            },
+        }
+        call.save(update_fields=["status", "completed_at", "call_metadata"])
+
+    print(
+        json.dumps(
+            {
+                "agentId": str(agent.id),
+                "agentName": agent.agent_name,
+                "agentVersionId": str(version.id),
+                "environmentId": str(environment.id),
+                "environmentName": env_name,
+                "runTestId": str(source_run.run_test_id),
+                "testExecutionId": str(source_run.test_execution_id),
+                "failingKeys": failing_keys,
+                "passingKeys": passing_keys,
+                "protectedFile": "src/billing.py",
+            }
+        )
+    )
+
+
+main()
+`;
+
+export function seedAgentConstraintsJourney(opts: {
+  organizationId: string;
+  workspaceId: string;
+  agentName?: string;
+  environmentName?: string;
+}): AgentConstraintsJourneySeed {
+  const container = resolveBackendContainer();
+  const suffix = `${Date.now().toString(36)}${randomBytes(2).toString('hex')}`;
+  const dir = mkdtempSync(join(tmpdir(), 'e2e-agent-constraints-'));
+  const scriptPath = join(dir, `seed-${suffix}.py`);
+  writeFileSync(scriptPath, AGENT_CONSTRAINTS_JOURNEY_SEED_SCRIPT);
+  try {
+    return runSeedScript(container, scriptPath, `seed-${suffix}.py`, {
+      SEED_ORG_ID: opts.organizationId,
+      SEED_WORKSPACE_ID: opts.workspaceId,
+      SEED_SUFFIX: suffix,
+      ...(opts.agentName ? { SEED_AGENT_NAME: opts.agentName } : {}),
+      ...(opts.environmentName ? { SEED_ENV_NAME: opts.environmentName } : {}),
+    }) as AgentConstraintsJourneySeed;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }

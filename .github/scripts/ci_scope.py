@@ -13,8 +13,38 @@ from functools import cache
 from pathlib import Path
 
 VERSION = 1
-# Repository metadata, not application or CI inputs. Do not exempt docs/**.
+# Repository metadata, not application or CI inputs. Do not exempt docs/**:
+# only a pull request into dev leaves BACKEND_FREE paths to the merge queue.
 METADATA = {b".git-blame-ignore-revs", b"BRANCH_NAMING_CONVENTION.md"}
+# Trees the backend suite does not test. A pull request into dev that changes
+# only these (and nothing in BACKEND_READS) leaves the backend suite to the
+# merge queue, which runs it in full on every group.
+BACKEND_FREE = ("frontend/**", "docs/**", "e2e/**", "*.md")
+# What the backend suite reads from those trees. test_ci_scope.py fails when
+# a backend source names an existing path there (a quoted "frontend/..."
+# literal, or a ROOT / "frontend" / ... chain) that this list does not cover.
+# A path built another way is not seen; the merge queue still tests it.
+# README.md and docs/readme/ link into the configuration reference, whose
+# anchors tests/test_env_reference.py checks in every tracked file.
+BACKEND_READS = (
+    "INSTALLATION.md",
+    "README.md",
+    "docs/readme/**",
+    "e2e/lib/managed-mock-background.py",
+    # typesafe-live-provisioning.mjs imports these two.
+    "e2e/lib/typesafe-*.ts",
+    "e2e/scripts/typesafe-live-provisioning.mjs",
+    "e2e/stack/**",
+    "frontend/Dockerfile*",
+    "frontend/docker-entrypoint.sh",
+    "frontend/src/api/contracts/**",
+    "frontend/src/api/skills/**",
+    "frontend/src/generated/**",
+    "frontend/src/sections/dashboards/__tests__/fixtures/**",
+    "frontend/src/sections/derived-metrics/__tests__/fixtures/**",
+    "frontend/src/sections/evals/components/SimulationTestMode.jsx",
+    "frontend/src/sections/evals/constant.js",
+)
 PIN_INPUTS = {
     b"futureagi/code-executor/Dockerfile.base",
     b"futureagi/code-executor/requirements.sandbox.txt",
@@ -170,6 +200,17 @@ def update_ci_relevant(paths):
     )
 
 
+def update_ci_group_relevant(paths):
+    """Whether a merge group needs Update CI's ordinary jobs.
+
+    The pull request list, and every CI definition: a workflow, action or
+    script under .github/ (this file included) can change what any job runs.
+    """
+    return update_ci_relevant(paths) or any(
+        path.startswith(b".github/") for path in paths
+    )
+
+
 # The JSON under deploy/update that the update tool or the qualifier reads at
 # run time: a change to one runs both rehearsals. Listed, not inferred: a new
 # JSON file there (a review record, say) starts no rehearsal until it is added
@@ -240,6 +281,21 @@ def packaged_chart_file(path):
     )
 
 
+def backend_untouched(paths):
+    """Whether no path is one the backend suite tests or reads."""
+
+    def matches(patterns, path):
+        text = path.decode("utf-8", "surrogateescape")
+        return any(glob_match(pattern, text) for pattern in patterns)
+
+    return all(
+        path in METADATA
+        or matches(BACKEND_FREE, path)
+        and not matches(BACKEND_READS, path)
+        for path in paths
+    )
+
+
 def git(*args):
     return subprocess.check_output(["git", *args])
 
@@ -265,6 +321,28 @@ def changes(base, head):
     if data and not data.endswith(b"\0"):
         raise ValueError("incomplete path list")
     return set(data.split(b"\0")[:-1])
+
+
+def landed_changes(landed, head):
+    """A merge group's paths since the target branch's landed tip, or None.
+
+    merge_group.base_sha is the entry ahead in the queue, which has not landed:
+    a passing group lands every entry ahead of it too. The workflow resolves
+    the landed base (merge base of the target branch and the group head); a
+    missing, malformed, unknown or non-ancestor base, or an empty group, is
+    unknown impact.
+    """
+    try:
+        sha(landed or "")
+        if (
+            landed == head
+            or subprocess.call(["git", "merge-base", "--is-ancestor", landed, head])
+            != 0
+        ):
+            return None
+        return changes(landed, head)
+    except (subprocess.CalledProcessError, ValueError):
+        return None
 
 
 def rehearsal_inputs(paths):
@@ -323,7 +401,17 @@ def rehearsal_inputs(paths):
     return tooling, built
 
 
-def plan(event, tested, base, head, mode, standalone=False):
+def plan(
+    event,
+    tested,
+    base,
+    head,
+    mode,
+    standalone=False,
+    landed=None,
+    group_scope=False,
+    backend_to_queue=False,
+):
     sha(tested)
     if git("rev-parse", "HEAD").decode().strip() != tested:
         raise ValueError("checkout does not match event SHA")
@@ -369,9 +457,21 @@ def plan(event, tested, base, head, mode, standalone=False):
                 pass
     proposed = paths is None or bool(paths - METADATA)
     active = mode == "qualified" and candidate
-    # No narrowing until a trusted repository variable explicitly opts in.
+    # No metadata-only narrowing until a trusted repository variable opts in.
     selected = proposed or not active
     flags = dict.fromkeys(SUITES, selected)
+    # Separate and on by default: backend_to_queue is a pull request into dev,
+    # without the ci:full label or the BACKEND_FULL_ON_PULL_REQUESTS=on switch.
+    # Its merge group runs the full backend suite, so the pull request skips
+    # it when nothing it changed is backend input. Unknown impact runs it.
+    backend_left = (
+        backend_to_queue
+        and event == "pull_request"
+        and paths is not None
+        and backend_untouched(paths)
+    )
+    if backend_left:
+        flags["backend"] = flags["metrics"] = False
     tooling, built = (True, True) if paths is None else rehearsal_inputs(paths)
     # Group member labels are not available here. A group may carry a forced
     # Standalone proof even for metadata-only changes.
@@ -381,6 +481,18 @@ def plan(event, tested, base, head, mode, standalone=False):
         flags["ordinary_update"] = flags["ordinary_update"] and update_ci_relevant(
             paths
         )
+    landed_paths = None
+    if group_scope and event == "merge_group" and paths is not None:
+        # Off unless the trusted repository variable MERGE_GROUP_SCOPE is
+        # exactly "on". Update CI is not a required check. A group runs its
+        # ordinary jobs only when what it lands (every entry ahead included)
+        # touches the pull request list or a CI definition; unknown impact
+        # runs them.
+        landed_paths = landed_changes(landed, head)
+        if landed_paths is not None and not update_ci_group_relevant(
+            paths | landed_paths
+        ):
+            flags["ordinary_update"] = False
     flags.update(
         error_feed_needed=paths is None
         or any(
@@ -405,10 +517,13 @@ def plan(event, tested, base, head, mode, standalone=False):
         "tested_commit": tested,
         "tested_tree": tree,
         "path_count": None if paths is None else len(paths),
+        # The merge group's landed base when its diff was read, else None.
+        "update_diff_base": None if landed_paths is None else landed,
         "policy_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         "mode": "qualified" if active else "full",
         "proposed": proposed,
         "forced_standalone": standalone or event == "merge_group",
+        "backend_left_to_queue": backend_left,
         "flags": flags,
         "reason": (
             "full control"
@@ -430,6 +545,14 @@ def main():
         os.environ["HEAD_SHA"],
         os.environ.get("CI_SCOPE_MODE", ""),
         os.environ.get("STANDALONE_LABEL") == "true",
+        os.environ.get("LANDED_BASE_SHA", ""),
+        group_scope=os.environ.get("MERGE_GROUP_SCOPE") == "on",
+        # Only Backend CI (alone or called by Retarget proof) reads the
+        # ci:full label and says "false"; any other caller, or a failed label
+        # read, keeps the backend suite.
+        backend_to_queue=os.environ.get("GITHUB_BASE_REF") == "dev"
+        and os.environ.get("CI_FULL_LABEL") == "false"
+        and os.environ.get("BACKEND_FULL_ON_PULL_REQUESTS") != "on",
     )
     print(json.dumps(p, sort_keys=True))
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:

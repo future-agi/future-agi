@@ -319,7 +319,7 @@ from simulate.utils.processing_outcomes import (
     set_processing_skip_metadata,
 )
 from simulate.utils.test_execution_utils import (
-    accrue_check_run_eval_cost,
+    accrue_run_eval_cost,
     eval_source,
     generate_simulator_agent_prompt,
     is_fix_check_run,
@@ -332,8 +332,6 @@ from simulate.utils.verdicts import (
 from tfc.constants.api_calls import FIX_CHECK_RUN_EVAL_SOURCE, APICallStatusChoices
 from tfc.settings.settings import VAPI_INDIAN_PHONE_NUMBER_ID
 from tfc.temporal.drop_in import temporal_activity
-
-# Note: run_eval_summary_task imported lazily to avoid circular imports
 from tfc.utils.error_codes import get_specific_error_message
 from tfc.utils.evaluation_denials import EvaluationDenied
 
@@ -468,10 +466,6 @@ class TestExecutor:
                     test_execution.save(
                         update_fields=["eval_explanation_summary_status"]
                     )
-                    # Lazy import to avoid circular dependency
-                    from simulate.tasks.eval_summary_tasks import run_eval_summary_task
-
-                    run_eval_summary_task.apply_async(args=(str(test_execution.id),))
 
                     test_execution.picked_up_by_executor = False
                     test_execution.save()
@@ -681,14 +675,6 @@ class TestExecutor:
                             EvalExplanationSummaryStatus.PENDING
                         )
                         test_execution.save()
-                        # Lazy import to avoid circular dependency
-                        from simulate.tasks.eval_summary_tasks import (
-                            run_eval_summary_task,
-                        )
-
-                        run_eval_summary_task.apply_async(
-                            args=(str(test_execution.id),)
-                        )
 
                     logger.info(
                         f"Test execution {test_execution.id} completed - all evaluations finished"
@@ -708,7 +694,13 @@ class TestExecutor:
         logger.info("Test executor stopped")
 
     def execute_test(
-        self, run_test_id: str, user_id: str, scenario_ids, simulator_id=None
+        self,
+        run_test_id: str,
+        user_id: str,
+        scenario_ids,
+        simulator_id=None,
+        max_credits: int | None = None,
+        track_run_budget: bool | None = None,
     ) -> dict[str, Any]:
         """
         Execute a test run with all its scenarios
@@ -758,6 +750,34 @@ class TestExecutor:
                 else:
                     simulator_agent = run_test.simulator_agent
 
+                from simulate.services.harness_usage import (
+                    NATIVE_RUN_BUDGET_KEY,
+                    is_cloud_billing_active,
+                )
+
+                should_track_budget = track_run_budget
+                if should_track_budget is None:
+                    should_track_budget = False
+                    if agent_definition is not None:
+                        from simulate.services.hosted_runner import agent_field_for_run
+
+                        should_track_budget = (
+                            agent_field_for_run(
+                                run_test, "agent_type", agent_definition.agent_type
+                            )
+                            == AgentDefinition.AgentTypeChoices.VOICE
+                        )
+
+                exec_meta: dict[str, Any] = {
+                    GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
+                }
+                if should_track_budget and (
+                    max_credits is not None or is_cloud_billing_active()
+                ):
+                    exec_meta[NATIVE_RUN_BUDGET_KEY] = {
+                        "max_credits": max_credits,
+                        "eval_cost_usd": "0.0000",
+                    }
                 test_execution_record = TestExecution.objects.create(
                     run_test=run_test,
                     status=TestExecution.ExecutionStatus.PENDING,
@@ -768,9 +788,7 @@ class TestExecutor:
                     simulator_agent=simulator_agent,
                     agent_definition=agent_definition,
                     agent_version=agent_version,
-                    execution_metadata={
-                        GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
-                    },
+                    execution_metadata=exec_meta,
                 )
             except Exception as e:
                 logger.error(f"Error creating TestExecution record: {str(e)}")
@@ -2641,15 +2659,52 @@ class TestExecutor:
             has_sufficient_balance, current_balance, estimated_cost, balance_error = (
                 self._check_call_balance(organization)
             )
+            if not has_sufficient_balance:
+                from simulate.services.harness_usage import (
+                    record_native_org_usage_refusal,
+                )
+
+                try:
+                    record_native_org_usage_refusal(
+                        call_execution.test_execution_id,
+                        call_id=call_execution.id,
+                        error_code="ORG_USAGE_LIMIT",
+                        reason=balance_error or "Insufficient balance",
+                    )
+                except Exception:
+                    logger.exception(
+                        "legacy_org_usage_refusal_record_failed",
+                        call_id=str(call_execution.id),
+                    )
+            else:
+                from simulate.services.harness_usage import check_native_run_usage
+
+                run_decision = check_native_run_usage(
+                    call_execution.test_execution_id, call_id=call_execution.id
+                )
+                if not run_decision.get("allowed", True):
+                    has_sufficient_balance = False
+                    balance_error = (
+                        run_decision.get("reason")
+                        or "This run reached its credit limit."
+                    )
 
             if not has_sufficient_balance:
-                # Update call execution status to failed
+                # Update call execution status without clobbering call_metadata written
+                # by locked_call_metadata_update (failure_code='usage_exhausted').
                 call_execution.status = CallExecution.CallStatus.FAILED
                 call_execution.ended_reason = (
                     balance_error[:10000] if balance_error else "Insufficient balance"
                 )
                 call_execution.ended_at = timezone.now()
-                call_execution.save()
+                call_execution.save(
+                    update_fields=[
+                        "status",
+                        "ended_reason",
+                        "ended_at",
+                        "updated_at",
+                    ]
+                )
 
                 logger.warning(
                     f"Insufficient balance for call {call_execution.id}: {balance_error}"
@@ -3224,10 +3279,12 @@ class TestExecutor:
                     "analysis_summary": analysis.analysis_summary,
                 }
 
-                if not call_execution.analysis_data:
-                    call_execution.analysis_data = {}
-                call_execution.analysis_data["branch_analysis"] = response_data
-                call_execution.save(update_fields=["analysis_data"])
+                # An unavailable analysis has no path; do not store it.
+                if analysis.current_path:
+                    if not call_execution.analysis_data:
+                        call_execution.analysis_data = {}
+                    call_execution.analysis_data["branch_analysis"] = response_data
+                    call_execution.save(update_fields=["analysis_data"])
                 logger.info(
                     f"Stored {len(transcript_data)} transcript items for call {call_execution.id}"
                 )
@@ -4265,7 +4322,7 @@ class TestExecutor:
                                         call_execution_locked.test_execution_id
                                     )
                         else:
-                            self._rebuild_summary_after_late_verdict(
+                            self._mark_summary_out_of_date(
                                 call_execution_locked.test_execution_id
                             )
                 except Exception as e:
@@ -4313,9 +4370,7 @@ class TestExecutor:
                                     call_execution.test_execution_id
                                 )
                     else:
-                        self._rebuild_summary_after_late_verdict(
-                            call_execution.test_execution_id
-                        )
+                        self._mark_summary_out_of_date(call_execution.test_execution_id)
             else:
                 logger.debug(
                     f"Not all eval configs completed for call {call_execution.id}. "
@@ -4355,6 +4410,7 @@ class TestExecutor:
         from simulate.services.scoring_status import (
             CALL_SCORING_OPEN_Q,
             SETTLE_FROM_STATUSES,
+            summary_status_once_graded,
         )
 
         try:
@@ -4392,6 +4448,12 @@ class TestExecutor:
                         "simulate_run_cancel_settled",
                         test_execution_id=str(test_execution_id),
                     )
+                    transaction.on_commit(
+                        partial(
+                            self._finalize_run_cost_after_commit, test_execution_id
+                        ),
+                        robust=True,
+                    )
                     return True
 
             if (
@@ -4412,14 +4474,21 @@ class TestExecutor:
                     total_calls=total_call_count,
                     completed_calls=completed_call_count,
                     failed_calls=failed_call_count,
-                    eval_explanation_summary_status=EvalExplanationSummaryStatus.PENDING,
+                    eval_explanation_summary_status=summary_status_once_graded(),
                 )
                 if updated:
                     logger.info(
                         f"Test execution {test_execution_id} marked as completed - all evaluations done"
                     )
+                    transaction.on_commit(
+                        partial(
+                            self._finalize_run_cost_after_commit, test_execution_id
+                        ),
+                        robust=True,
+                    )
 
-                    # After commit, so the summary reads the completed run.
+                    # After commit, so the live update reads the completed
+                    # run.
                     def _after_completion():
                         self._after_run_completed(test_execution_id)
 
@@ -4435,18 +4504,45 @@ class TestExecutor:
             traceback.print_exc()
             return False
 
-    def _after_run_completed(self, test_execution_id):
-        """Summary and live update for a run the settle just completed."""
+    def _finalize_run_cost_after_commit(self, test_execution_id):
+        """Finalize run cost after the completion transaction commits."""
         try:
-            from simulate.tasks.eval_summary_tasks import run_eval_summary_task
+            from simulate.services.harness_usage import finalize_run_cost_for_execution
 
-            run_eval_summary_task.apply_async(args=(str(test_execution_id),))
+            finalize_run_cost_for_execution(test_execution_id)
         except Exception:
             logger.exception(
-                "simulate_run_completed_hooks_failed",
+                "simulate_run_cost_finalize_failed",
                 test_execution_id=str(test_execution_id),
-                hook="summary",
             )
+
+    def _mark_summary_out_of_date(self, test_execution_id):
+        """A late verdict on a run: mark its finished summary pending.
+
+        Any run, whatever its status: a failed or stopped run can be
+        summarised too. The summary was made without this verdict. It is
+        kept, and nothing is queued: pending tells the page, and the SDK,
+        that nobody has asked for a summary since the run's verdicts last
+        changed. A summary that failed or was never made keeps its state.
+        One that is running sees the verdict itself, so it keeps running and
+        the page keeps polling.
+
+        The mark is made once the verdict is committed: a summary job that
+        looks at the grading after the mark then sees the verdict too.
+        """
+
+        def _mark():
+            TestExecution.objects.filter(
+                id=test_execution_id,
+                eval_explanation_summary_status=EvalExplanationSummaryStatus.COMPLETED,
+            ).update(
+                eval_explanation_summary_status=EvalExplanationSummaryStatus.PENDING
+            )
+
+        transaction.on_commit(_mark, robust=True)
+
+    def _after_run_completed(self, test_execution_id):
+        """Live update for a run the settle just completed."""
         try:
             from simulate.utils.websocket_notifications import (
                 notify_simulation_update,
@@ -4466,88 +4562,6 @@ class TestExecutor:
                 test_execution_id=str(test_execution_id),
                 hook="notify",
             )
-
-    def _rebuild_summary_after_late_verdict(self, test_execution_id):
-        """Schedule one rebuild of a completed run's summary after a late verdict.
-
-        A grading job that outlives the scoring clock writes its verdict on a
-        call the sweeper already closed, after the run completed and its
-        summary was built without that verdict. The run stays completed and
-        keeps its ``completed_at``, and nothing is written to the summary
-        here. One summary job is scheduled to start after a delay, and a
-        marker in the cache says so for a little less than that delay: every
-        further late verdict of the run that finds the marker schedules
-        nothing, and the job, starting after all of them, reads them all.
-        """
-        from datetime import timedelta
-
-        from django.core.cache import cache
-
-        from simulate.services.scoring_status import (
-            SUMMARY_REBUILD_DELAY_SECONDS,
-            SUMMARY_REBUILD_MARKER_SECONDS,
-            summary_rebuild_marker_key,
-        )
-        from simulate.tasks.eval_summary_tasks import run_eval_summary_task
-
-        if not TestExecution.objects.filter(
-            id=test_execution_id, status=TestExecution.ExecutionStatus.COMPLETED
-        ).exists():
-            # A run still scoring gets its summary from the settle; a failed
-            # or stopped run has none to rebuild.
-            return
-        run_id = str(test_execution_id)
-        key = summary_rebuild_marker_key(run_id)
-        try:
-            scheduled_already = not cache.add(
-                key, "1", timeout=SUMMARY_REBUILD_MARKER_SECONDS
-            )
-        except Exception:
-            # Without the cache nothing says whether a rebuild is scheduled.
-            # One job too many costs less than a summary left without the
-            # verdict, so this one is scheduled.
-            logger.warning(
-                "simulate_summary_rebuild_marker_failed",
-                test_execution_id=run_id,
-                step="set",
-                exc_info=True,
-            )
-            scheduled_already = False
-        if scheduled_already:
-            return
-
-        def _schedule():
-            try:
-                run_eval_summary_task.apply_async(
-                    args=(run_id,),
-                    start_delay=timedelta(seconds=SUMMARY_REBUILD_DELAY_SECONDS),
-                )
-            except Exception:
-                logger.exception(
-                    "simulate_summary_rebuild_handoff_failed",
-                    test_execution_id=run_id,
-                )
-                # No job is coming, so the marker must not make the next late
-                # verdict wait out a window with nothing in it.
-                try:
-                    cache.delete(key)
-                except Exception:
-                    logger.warning(
-                        "simulate_summary_rebuild_marker_failed",
-                        test_execution_id=run_id,
-                        step="clear",
-                        exc_info=True,
-                    )
-                return
-            logger.info(
-                "simulate_summary_rebuild_scheduled",
-                test_execution_id=run_id,
-                delay_seconds=SUMMARY_REBUILD_DELAY_SECONDS,
-            )
-
-        # After commit: nothing is scheduled for a transaction that rolls
-        # back, and the job is not handed over while a row lock is held.
-        transaction.on_commit(_schedule, robust=True)
 
     def _run_simulate_evaluations(
         self,
@@ -5675,12 +5689,8 @@ class TestExecutor:
                 workspace=call_execution.test_execution.run_test.workspace,
                 source=source,
                 call_context=_call_context,
-                on_billed=(
-                    partial(
-                        accrue_check_run_eval_cost, call_execution.test_execution_id
-                    )
-                    if check_run
-                    else None
+                on_billed=partial(
+                    accrue_run_eval_cost, call_execution.test_execution_id
                 ),
             )
 
@@ -6315,6 +6325,18 @@ class TestExecutor:
                     # many tool calls must not read as silent while the judge
                     # is still working through them.
                     mark_eval_progress(call_execution)
+                    # Snapshot cumulative LLM cost before this tool call so multi-tool
+                    # loops accrue only the per-call delta.
+                    cost_before = (
+                        float(
+                            (getattr(agent.llm, "cost", None) or {}).get(
+                                "total_cost", 0
+                            )
+                            or 0
+                        )
+                        if hasattr(agent, "llm") and agent.llm
+                        else 0.0
+                    )
                     # Now run the evaluation for this specific tool call
                     evaluation = agent._evaluate_single_tool_call(
                         tool_call=tool_call,
@@ -6338,6 +6360,28 @@ class TestExecutor:
                     logger.info(
                         f"Successfully evaluated {column_name} for call {call_execution.id}: {result_status}"
                     )
+                    try:
+                        from simulate.services.harness_usage import ai_credits_for_usd
+
+                        cost_after = (
+                            float(
+                                (getattr(agent.llm, "cost", None) or {}).get(
+                                    "total_cost", 0
+                                )
+                                or 0
+                            )
+                            if hasattr(agent, "llm") and agent.llm
+                            else 0.0
+                        )
+                        delta_cost = max(0.0, cost_after - cost_before)
+                        tool_credits = ai_credits_for_usd(delta_cost)
+                        if tool_credits:
+                            accrue_run_eval_cost(test_execution.id, tool_credits)
+                    except Exception:
+                        logger.exception(
+                            "simulate_tool_eval_cost_accrual_failed",
+                            test_execution_id=str(test_execution.id),
+                        )
 
                 except Exception as e:
                     logger.error(

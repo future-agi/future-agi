@@ -485,8 +485,11 @@ const PathAnalysisView = ({
 
   // ── Loading / empty ─────────────────────────────────────────────────────
   const loading = isKpisLoading || isFlowLoading;
+  // An empty current_path means no path could be identified, not that the
+  // agent missed every step.
   const missingFlowAnalysis =
-    requiresFlowAnalysis && (isFlowError || !Array.isArray(currentPath));
+    requiresFlowAnalysis &&
+    (isFlowError || !Array.isArray(currentPath) || currentPath.length === 0);
 
   if (loading) {
     return (

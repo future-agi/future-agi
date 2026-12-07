@@ -1075,7 +1075,8 @@ class TestMonitorTestExecutionForChat:
         mock_close_connections,
         test_execution,
     ):
-        """Test execution should be marked completed when no call executions exist."""
+        """Test execution should be marked completed when no call executions
+        exist; its summary is marked not current and no summary is queued."""
         # Execute
         monitor_test_execution_for_chat(str(test_execution.id))
 
@@ -1086,7 +1087,7 @@ class TestMonitorTestExecutionForChat:
             test_execution.eval_explanation_summary_status
             == EvalExplanationSummaryStatus.PENDING
         )
-        mock_eval_summary.assert_called_once()
+        mock_eval_summary.assert_not_called()
 
     @patch("tfc.temporal.drop_in.decorator.close_old_connections")
     @patch("simulate.tasks.eval_summary_tasks.run_eval_summary_task.apply_async")
@@ -1112,15 +1113,15 @@ class TestMonitorTestExecutionForChat:
                 call_metadata={"eval_started": True, "eval_completed": True},
             )
 
-        # Execute: the settle completes the run and queues the summary after
-        # the commit.
+        # Execute: the settle completes the run; no summary is queued, even
+        # after the commit.
         with django_capture_on_commit_callbacks(execute=True):
             monitor_test_execution_for_chat(str(test_execution.id))
 
         # Assert
         test_execution.refresh_from_db()
         assert test_execution.status == TestExecution.ExecutionStatus.COMPLETED
-        mock_eval_summary.assert_called_once()
+        mock_eval_summary.assert_not_called()
 
     @patch("tfc.temporal.drop_in.decorator.close_old_connections")
     def test_monitor_marks_evaluating_when_evals_running(
@@ -1240,8 +1241,8 @@ class TestMonitorTestExecutionForChat:
             simulation_call_type=CallExecution.SimulationCallType.TEXT,
         )
 
-        # Execute: the settle completes the run and queues the summary after
-        # the commit.
+        # Execute: the settle completes the run; no summary is queued, even
+        # after the commit.
         with (
             patch(
                 "simulate.tasks.eval_summary_tasks.run_eval_summary_task.apply_async"
@@ -1253,7 +1254,7 @@ class TestMonitorTestExecutionForChat:
         # Assert - should be marked completed
         test_execution.refresh_from_db()
         assert test_execution.status == TestExecution.ExecutionStatus.COMPLETED
-        mock_eval.assert_called_once()
+        mock_eval.assert_not_called()
 
     @pytest.mark.django_db
     def test_monitor_handles_invalid_test_execution_id(self):
@@ -4698,3 +4699,122 @@ class TestProcessPromptBasedChatSimulations:
             id__in=queue, status=CallExecution.CallStatus.REGISTERED
         )
         assert still_queued.count() == 13
+
+
+# ============================================================================
+# Chat CSAT on a transcript the evaluator refuses as too large
+# ============================================================================
+
+
+@pytest.mark.integration
+@pytest.mark.requires_ee
+class TestChatCsatTranscriptTooLarge:
+    """The evaluator refuses a transcript over its first-message limit before
+    any model call. Chat CSAT then shows that reason instead of a blank."""
+
+    @pytest.fixture
+    def finished_chat(self, call_execution, organization, workspace):
+        call_execution.status = CallExecution.CallStatus.COMPLETED
+        call_execution.call_metadata = {"eval_started": True, "eval_completed": True}
+        call_execution.save(update_fields=["status", "call_metadata"])
+        for role, text in (
+            (ChatRole.USER, "Here is my whole order history."),
+            (ChatRole.ASSISTANT, "Thanks, let me look."),
+        ):
+            ChatMessageModel.objects.create(
+                call_execution=call_execution,
+                role=role,
+                messages=[text],
+                content=[{"role": role.value, "content": text}],
+                session_id="test-session-123",
+                organization=organization,
+                workspace=workspace,
+            )
+        return call_execution
+
+    @staticmethod
+    def _derived_csat(call):
+        from simulate.services.scoring_status import (
+            derive_call_scoring,
+            scoring_input_from_call,
+        )
+
+        scoring = derive_call_scoring(
+            scoring_input_from_call(call),
+            visible_ids=(),
+            runnable_ids=(),
+            run_status="completed",
+            now=timezone.now(),
+        )
+        return (scoring.csat_status, scoring.csat_reason)
+
+    def test_a_transcript_too_large_to_grade_shows_its_own_reason(self, finished_chat):
+        from ee.evals.llm.agent_evaluator.evaluator import (
+            AgentEvaluator,
+            InputTooLargeNotSent,
+        )
+        from simulate.utils.chat_simulation import _aggregate_chat_metrics
+
+        with patch.object(
+            AgentEvaluator, "run", side_effect=InputTooLargeNotSent()
+        ) as evaluate:
+            _aggregate_chat_metrics(finished_chat)
+
+        evaluate.assert_called_once()
+        # On the in-memory copy, so the caller's later whole-column save keeps it.
+        assert finished_chat.call_metadata.get("csat_status") == "skipped"
+
+        from simulate.services.scoring_status import REASON_CSAT_INPUT_TOO_LARGE
+
+        assert finished_chat.call_metadata["csat_error"] == (
+            REASON_CSAT_INPUT_TOO_LARGE
+        )
+        finished_chat.save(update_fields=["call_metadata", "conversation_metrics_data"])
+
+        finished_chat.refresh_from_db()
+        assert finished_chat.call_metadata == {
+            "eval_started": True,
+            "eval_completed": True,
+            "csat_status": "skipped",
+            "csat_error": REASON_CSAT_INPUT_TOO_LARGE,
+        }
+        metrics = finished_chat.conversation_metrics_data
+        assert metrics["csat_score"] is None
+        assert metrics["turn_count"] == 1
+        assert finished_chat.overall_score is None
+        assert self._derived_csat(finished_chat) == (
+            "skipped",
+            REASON_CSAT_INPUT_TOO_LARGE,
+        )
+
+    def test_a_chat_csat_error_that_is_not_the_refusal_still_records_no_reason(
+        self, finished_chat
+    ):
+        from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
+        from simulate.utils.chat_simulation import _aggregate_chat_metrics
+
+        with patch.object(AgentEvaluator, "run", side_effect=ValueError("boom")):
+            _aggregate_chat_metrics(finished_chat)
+        finished_chat.save(update_fields=["call_metadata", "conversation_metrics_data"])
+
+        finished_chat.refresh_from_db()
+        assert finished_chat.call_metadata == {
+            "eval_started": True,
+            "eval_completed": True,
+        }
+        assert finished_chat.conversation_metrics_data["csat_score"] is None
+        assert finished_chat.conversation_metrics_data["turn_count"] == 1
+        assert self._derived_csat(finished_chat) == ("not_applicable", None)
+
+    def test_a_scored_chat_transcript_records_no_csat_status(self, finished_chat):
+        from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
+        from simulate.utils.chat_simulation import _aggregate_chat_metrics
+
+        result = SimpleNamespace(eval_results=[{"data": {"result": "8"}}])
+        with patch.object(AgentEvaluator, "run", return_value=result):
+            _aggregate_chat_metrics(finished_chat)
+
+        assert finished_chat.conversation_metrics_data["csat_score"] == 8.0
+        assert finished_chat.overall_score == 8.0
+        assert "csat_status" not in finished_chat.call_metadata
+        assert self._derived_csat(finished_chat) == ("succeeded", None)
