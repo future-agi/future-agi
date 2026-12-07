@@ -2,9 +2,6 @@ import re
 import ssl
 
 import structlog
-from django.contrib.auth.tokens import (
-    default_token_generator,
-)
 from django.db import transaction
 from django.db.models import Q
 from django.utils.encoding import force_bytes
@@ -12,6 +9,7 @@ from django.utils.http import urlsafe_base64_encode
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
+from accounts.invite_tokens import invite_token_generator
 from accounts.models import User
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
@@ -402,7 +400,7 @@ class WorkspaceManagementView(APIView):
                             )
 
                             uidb64 = urlsafe_base64_encode(force_bytes(new_member.pk))
-                            token = default_token_generator.make_token(new_member)
+                            token = invite_token_generator.make_token(new_member)
 
                             # Send invitation email with credentials
                             ssl_context = ssl.create_default_context()
@@ -850,7 +848,7 @@ class WorkspaceMembershipView(APIView):
                                 uidb64 = urlsafe_base64_encode(
                                     force_bytes(target_user.pk)
                                 )
-                                token = default_token_generator.make_token(target_user)
+                                token = invite_token_generator.make_token(target_user)
 
                                 # Send invitation email with credentials
                                 ssl_context = ssl.create_default_context()
