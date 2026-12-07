@@ -9,6 +9,7 @@ import {
   markAnswered,
   markUnanswered,
   noteListed,
+  requestOfAsk,
   settleListed,
   unansweredOn,
 } from "../askLaunch";
@@ -90,45 +91,157 @@ describe("when the session can't be written", () => {
 });
 
 // A launch with no answer that did start shows in the run's list, newest
-// first, as an ask ahead of those listed when it was sent: then nothing is in
-// doubt any more.
+// first, as an ask ahead of those listed when it was sent, asking what it
+// asked: then nothing is in doubt any more.
+const ASKED = {
+  selection: { kind: "runs" },
+  questions: [
+    {
+      question: "Was the caller upset?",
+      answer_type: "yes_no",
+      kinds: ["transcript"],
+    },
+  ],
+};
+const EVALUATED = {
+  selection: { kind: "calls", call_ids: ["c1"], note: "Failed trials" },
+  questions: [
+    {
+      configured_eval: { name: "Tone check", eval_config_id: "cfg-1" },
+      mapping: { output: "transcript", input: "scenario" },
+    },
+  ],
+};
+// The list's summary of an ask, as the server shows it.
+const listedAsk = (id, questions, selection_kind = "runs", note = "") => ({
+  id,
+  selection_kind,
+  note,
+  questions,
+});
+const typedAsk = (id, name) =>
+  listedAsk(id, [{ name, kinds: ["transcript"], configured_eval: null }]);
+const listedOf = (...asks) => asks.map((ask) => [ask.id, requestOfAsk(ask)]);
+const lose = (run, body) => {
+  const key = launchKeyOf(run, JSON.stringify(body));
+  markUnanswered(run, JSON.stringify(body));
+  return key;
+};
+
 describe("settleListed", () => {
-  it("drops the run's keys and its doubt once a newer ask is listed, and names it", () => {
-    const key = launchKeyOf("listed-run-1", '{"q":1}');
-    markUnanswered("listed-run-1");
+  it("drops the run's keys and its doubt once a newer ask of the same request is listed, and names it", () => {
+    const key = lose("listed-run-1", ASKED);
+    const earlier = typedAsk("ask-a", "Was the caller upset?");
     noteListed("listed-run-1", ["ask-a"]);
 
-    expect(settleListed("listed-run-1", ["ask-a"])).toBeNull();
+    expect(settleListed("listed-run-1", listedOf(earlier))).toBeNull();
     expect(unansweredOn("listed-run-1")).toBe(true);
-    expect(launchKeyOf("listed-run-1", '{"q":1}')).toBe(key);
+    expect(launchKeyOf("listed-run-1", JSON.stringify(ASKED))).toBe(key);
 
-    expect(settleListed("listed-run-1", ["ask-new", "ask-a"])).toBe("ask-new");
+    const started = typedAsk("ask-new", "Was the caller upset?");
+    expect(settleListed("listed-run-1", listedOf(started, earlier))).toBe(
+      "ask-new",
+    );
     expect(unansweredOn("listed-run-1")).toBe(false);
-    expect(launchKeyOf("listed-run-1", '{"q":1}')).not.toBe(key);
+    expect(launchKeyOf("listed-run-1", JSON.stringify(ASKED))).not.toBe(key);
   });
 
-  it("takes the first ask listed on a run that listed none when the launch was lost", () => {
-    markUnanswered("listed-run-3");
+  it("takes the first ask of the request listed on a run that listed none when the launch was lost", () => {
+    lose("listed-run-3", ASKED);
     noteListed("listed-run-3", []);
-    expect(settleListed("listed-run-3", ["ask-new"])).toBe("ask-new");
+    expect(
+      settleListed(
+        "listed-run-3",
+        listedOf(typedAsk("ask-new", "Was the caller upset?")),
+      ),
+    ).toBe("ask-new");
     expect(unansweredOn("listed-run-3")).toBe(false);
   });
 
+  it("settles nothing on another request's ask, such as another person's, and keeps the key", () => {
+    const key = lose("listed-run-5", ASKED);
+    noteListed("listed-run-5", []);
+
+    const theirs = typedAsk("ask-theirs", "Did the caller say goodbye?");
+    expect(settleListed("listed-run-5", listedOf(theirs))).toBeNull();
+    expect(unansweredOn("listed-run-5")).toBe(true);
+    expect(launchKeyOf("listed-run-5", JSON.stringify(ASKED))).toBe(key);
+
+    // Listed later, the lost launch's own ask still settles it.
+    const mine = typedAsk("ask-mine", "Was the caller upset?");
+    expect(settleListed("listed-run-5", listedOf(mine, theirs))).toBe(
+      "ask-mine",
+    );
+  });
+
+  it("matches an evaluation by its name, its mapping and the trials it read", () => {
+    lose("listed-run-6", EVALUATED);
+    noteListed("listed-run-6", []);
+    const evaluated = (id, mapping, note = "Failed trials") =>
+      listedAsk(
+        id,
+        [
+          {
+            name: "Tone check",
+            configured_eval: { name: "Tone check", mapping },
+          },
+        ],
+        "calls",
+        note,
+      );
+
+    expect(
+      settleListed(
+        "listed-run-6",
+        listedOf(
+          evaluated("ask-mapped-else", {
+            output: "transcript",
+            input: "transcript",
+          }),
+          evaluated(
+            "ask-passed",
+            { output: "transcript", input: "scenario" },
+            "Passed trials",
+          ),
+        ),
+      ),
+    ).toBeNull();
+    expect(
+      settleListed(
+        "listed-run-6",
+        listedOf(
+          evaluated("ask-same", { input: "scenario", output: "transcript" }),
+        ),
+      ),
+    ).toBe("ask-same");
+  });
+
   it("settles nothing on older asks: a page loaded with Show older lists them behind the noted ones", () => {
-    const key = launchKeyOf("listed-run-4", '{"q":1}');
-    markUnanswered("listed-run-4");
+    const key = lose("listed-run-4", ASKED);
     noteListed("listed-run-4", ["ask-b", "ask-a"]);
 
     expect(
-      settleListed("listed-run-4", ["ask-b", "ask-a", "ask-older"]),
+      settleListed(
+        "listed-run-4",
+        listedOf(
+          typedAsk("ask-b", "Did the caller say goodbye?"),
+          typedAsk("ask-a", "Did the caller say goodbye?"),
+          typedAsk("ask-older", "Was the caller upset?"),
+        ),
+      ),
     ).toBeNull();
     expect(unansweredOn("listed-run-4")).toBe(true);
-    expect(launchKeyOf("listed-run-4", '{"q":1}')).toBe(key);
+    expect(launchKeyOf("listed-run-4", JSON.stringify(ASKED))).toBe(key);
   });
 
   it("settles nothing for a run whose list was never noted", () => {
-    markUnanswered("listed-run-2");
-    expect(settleListed("listed-run-2", ["ask-new"])).toBeNull();
+    lose("listed-run-2", ASKED);
+    expect(
+      settleListed(
+        "listed-run-2",
+        listedOf(typedAsk("ask-new", "Was the caller upset?")),
+      ),
+    ).toBeNull();
     expect(unansweredOn("listed-run-2")).toBe(true);
   });
 });

@@ -37,20 +37,27 @@ const CHECK = {
   refusal: null,
   questions: [{ name: "Was the caller upset?", ready: 3, by_kind: {} }],
 };
-const STARTED = {
-  id: "ask-started",
-  status: "running",
-  requested: 3,
-  created_at: "2026-12-07T10:00:00Z",
-  questions: [{ name: "Was the caller upset?" }],
-};
-const EARLIER = {
-  id: "ask-earlier",
+// The list's summaries, as the server shows them.
+const summaryOf = (id, name, rest = {}) => ({
+  id,
   status: "done",
   requested: 3,
+  selection_kind: "runs",
+  note: "",
+  questions: [{ name, kinds: ["transcript"], configured_eval: null }],
+  ...rest,
+});
+const STARTED = summaryOf("ask-started", "Was the caller upset?", {
+  status: "running",
+  created_at: "2026-12-07T10:00:00Z",
+});
+const EARLIER = summaryOf("ask-earlier", "Did the caller say goodbye?", {
   created_at: "2026-12-07T09:00:00Z",
-  questions: [{ name: "Did the caller say goodbye?" }],
-};
+});
+// Another person's ask on the run, listed before the lost launch's own.
+const THEIRS = summaryOf("ask-theirs", "Was the agent polite?", {
+  created_at: "2026-12-07T10:00:00Z",
+});
 const asksOf = (results) => ({
   data: { pages: [{ results }] },
   isLoading: false,
@@ -146,5 +153,41 @@ describe("EvaluateTab", () => {
     expect(earlier).not.toHaveAttribute("aria-current");
     expect(launchAsk).toHaveBeenCalledTimes(1);
     expect(unansweredOn("tab-run-2")).toBe(false);
+  });
+
+  it("keeps the composer and the key when another request's ask is listed, so a press returns the lost launch's ask", async () => {
+    launchAsk
+      .mockRejectedValueOnce({ message: "Network Error" })
+      .mockResolvedValueOnce({ id: "ask-started" });
+    listed.mockReturnValue(asksOf([EARLIER]));
+    const user = userEvent.setup();
+    const { rerenderTab } = renderTab("tab-run-3");
+
+    await user.click(screen.getByRole("button", { name: "New" }));
+    await user.type(
+      screen.getByRole("textbox", { name: "Question 1" }),
+      "Was the caller upset?",
+    );
+    const evaluate = () => screen.getByRole("button", { name: /^Evaluate/ });
+    await waitFor(() => expect(evaluate()).toBeEnabled(), SLOW);
+    await user.click(evaluate());
+    expect(await screen.findByTestId("ask-error", {}, SLOW)).toHaveTextContent(
+      /may have started/,
+    );
+
+    listed.mockReturnValue(asksOf([THEIRS, EARLIER]));
+    act(() => rerenderTab());
+
+    expect(screen.getByTestId("ask-error")).toHaveTextContent(
+      /may have started/,
+    );
+    expect(unansweredOn("tab-run-3")).toBe(true);
+    await waitFor(() => expect(evaluate()).toBeEnabled(), SLOW);
+    await user.click(evaluate());
+
+    expect(launchAsk).toHaveBeenCalledTimes(2);
+    expect(launchAsk.mock.calls[1][2].launchKey).toBe(
+      launchAsk.mock.calls[0][2].launchKey,
+    );
   });
 });

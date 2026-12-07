@@ -10,7 +10,9 @@ vi.mock("src/api/simulate-environments/runAsks", async (orig) => ({
 }));
 
 const { default: useAskCheck } = await import("../useAskCheck");
-const { noteListed, settleListed } = await import("../askLaunch");
+const { noteListed, requestOfBody, settleListed } = await import(
+  "../askLaunch"
+);
 
 const CHECK = {
   requested: 2,
@@ -164,7 +166,7 @@ describe("useAskCheck", () => {
 
     noteListed("hook-run-8", []);
     act(() => {
-      settleListed("hook-run-8", ["ask-started"]);
+      settleListed("hook-run-8", [["ask-started", requestOfBody(BODY)]]);
     });
     expect(result.current.unanswered).toBe(false);
     // Its key is gone: nothing on screen may still say a press resends it.
