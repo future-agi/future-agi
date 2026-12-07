@@ -357,8 +357,7 @@ def _revoke_deleted_key_on_gateway(key_id, gateway_key_id, org_id, outcome):
             for entry in listed
         ):
             config_managed = any(
-                _is_orgs_config_entry(entry, gateway_key_id, org_id)
-                for entry in listed
+                _is_orgs_config_entry(entry, gateway_key_id, org_id) for entry in listed
             )
             outcome.state = (
                 GatewayRevokeOutcome.CONFIG_MANAGED
