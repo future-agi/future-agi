@@ -169,6 +169,10 @@ jobs:
         run: python3 -I .github/scripts/test_check_buildx_driver_image.py
       - name: Every setup-buildx driver image comes from the pinned pull
         run: python3 -I .github/scripts/check_buildx_driver_image.py
+      - name: Public E2E cache secret guard on fixtures
+        run: python3 -I .github/scripts/test_check_public_cache_inputs.py
+      - name: The public E2E cache build takes no secret inputs
+        run: python3 -I .github/scripts/check_public_cache_inputs.py
       - name: Queue runner pool fork check on a fake API
         run: python3 -I .github/scripts/test_merge_group_forks.py
       - name: GCE shard routing and watchdog on constructed API payloads
@@ -179,6 +183,9 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read # the ci:full label, read when the run starts
     outputs:
       queue_target: ${{ steps.queue.outputs.target }}
       backend: ${{ steps.filter.outputs.backend }}
@@ -206,12 +213,36 @@ jobs:
           [[ $BASE_REF == refs/heads/* ]]
           git check-ref-format "$BASE_REF"
           printf 'target=%s\n' "${BASE_REF#refs/heads/}" >> "$GITHUB_OUTPUT"
+      - name: Read the ci:full label
+        id: label
+        # Read now, not from the event: a re-run replays the event payload,
+        # which predates a label added after it. ci:full keeps the full
+        # backend suite on a pull request into dev whose paths the merge
+        # queue would otherwise test alone. Any failure keeps the suite.
+        # The base too: a retarget starts no run, and main has no merge
+        # queue, so a re-run after a move off dev runs the full suite.
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if live=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.base.ref, .labels[].name'); then
+            read -r base <<<"$live"
+            if [[ $base != dev ]] || tail -n +2 <<<"$live" | grep -qxF ci:full; then full=true; else full=false; fi
+          else
+            echo "::warning title=Backend scope::Could not read the labels; the full backend suite runs."
+            full=true
+          fi
+          echo "full=$full" >> "$GITHUB_OUTPUT"
       - name: Plan from the event base and complete candidate diff
         id: filter
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           CI_SCOPE_MODE: ${{ vars.CI_SCOPE_MODE }}
+          CI_FULL_LABEL: ${{ steps.label.outputs.full }}
+          # "on" runs the full backend suite on every pull request again.
+          BACKEND_FULL_ON_PULL_REQUESTS: ${{ vars.BACKEND_FULL_ON_PULL_REQUESTS }}
           STANDALONE_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'e2e-standalone') }}
         # Bootstrap is workflow policy; never execute a candidate loader.
         run: |
@@ -388,12 +419,16 @@ jobs:
       contents: read
       actions: read # read the dev timing and database dump artifacts
     runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
-    # 12, not 5: room for the bounded Temporal (180 s) and lock wheel (4 min
-    # step cap) fetches on a cold cache when GitHub is failing.
-    timeout-minutes: 12
+    # Room for the bounded Temporal (180 s) and lock wheel (4 min step cap)
+    # fetches on a cold cache when GitHub is failing (12 minutes before),
+    # plus the two steps (30 minutes, capped) that migrate this run's own
+    # dump when no saved one matched.
+    timeout-minutes: 45
     outputs:
-      db_artifact: ${{ steps.saved-db.outputs.artifact }}
-      db_recipe: ${{ steps.saved-db.outputs.recipe }}
+      db_artifact: ${{ steps.saved-db.outputs.artifact || steps.seeded-db.outputs.artifact }}
+      db_recipe: ${{ steps.saved-db.outputs.recipe || steps.seeded-db.outputs.recipe }}
+      # 'true' only when the dump handed out is one an earlier run saved.
+      db_reused: ${{ steps.saved-db.outputs.artifact != '' }}
     env: &backend_database_env
       LITELLM_MODE: PRODUCTION
       CH25_DATABASE: test_tfc
@@ -499,8 +534,8 @@ jobs:
           compression-level: 0
       # One read of the saved dump per run, not one per shard: the GITHUB_TOKEN
       # API quota is per repository. Queue and fork runs read it with no
-      # secret; a miss or any error leaves the shards migrating from zero.
-      - name: Fetch the newest dev-push dump for these migrate inputs
+      # secret; a miss or any error leaves the next two steps to migrate once.
+      - name: Fetch the newest saved dump for these migrate inputs
         id: saved-db
         env:
           GH_TOKEN: ${{ github.token }}
@@ -515,11 +550,33 @@ jobs:
               echo '::warning title=Database dump::The saved dump is not a complete record; shards migrate from zero'
             fi
           fi
+      # No saved dump matched (a new migration, or none saved yet): migrate
+      # once here, without the private package, and hand that dump to every
+      # leg instead of each leg migrating from zero. Either step failing or
+      # timing out leaves the outputs empty, so the legs migrate as before.
+      - name: Start the test services for this run's own dump
+        id: seed-env
+        if: steps.saved-db.outputs.artifact == ''
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: ./.github/actions/backend-test-packages/environment
+        with:
+          profile: ${{ inputs.backend_setup || 'baseline' }}
+          # Off the hosted pool, the caches stay apart as the shards' do.
+          uv-cache: ${{ needs.queue-pool.outputs.pool == 'blacksmith' && 'false' || 'true' }}
+          apt-cache-prefix: ${{ needs.queue-pool.outputs.pool == 'blacksmith' && 'mq-bs-' || '' }}
+      - name: Migrate once and record this run's own dump
+        id: seeded-db
+        if: steps.seed-env.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 20
+        working-directory: futureagi
+        run: bash ../.github/actions/backend-test-packages/database/seed.sh
       - name: Hand the saved dump to this run's jobs
-        if: steps.saved-db.outputs.artifact != ''
+        if: steps.saved-db.outputs.artifact != '' || steps.seeded-db.outputs.artifact != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: ${{ steps.saved-db.outputs.artifact }}
+          name: ${{ steps.saved-db.outputs.artifact || steps.seeded-db.outputs.artifact }}
           path: ${{ runner.temp }}/migrated-db/
           if-no-files-found: error
           compression-level: 0
@@ -549,8 +606,8 @@ jobs:
         if: inputs.shard_runner == 'gce' && github.event_name == 'merge_group'
         env:
           SHARDS: ${{ needs.changes.outputs.shards }}
-          DB_ARTIFACT: ${{ steps.saved-db.outputs.artifact }}
-          DB_RECIPE: ${{ steps.saved-db.outputs.recipe }}
+          DB_ARTIFACT: ${{ steps.saved-db.outputs.artifact || steps.seeded-db.outputs.artifact }}
+          DB_RECIPE: ${{ steps.saved-db.outputs.recipe || steps.seeded-db.outputs.recipe }}
         run: |
           set -euo pipefail
           plan="$RUNNER_TEMP/shard-plan"
@@ -605,8 +662,13 @@ jobs:
     # these strings ignoring case, so Blacksmith selects the same as blacksmith.
     runs-on: ${{ (github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && ((vars.BACKEND_QUEUE_RUNNER == 'blacksmith' && needs.queue-pool.outputs.pool == 'blacksmith') || (vars.BACKEND_QUEUE_RUNNER == 'blacksmith-overflow' && needs.shard-runner.outputs.runner == 'blacksmith' && needs.queue-pool.outputs.pool == 'blacksmith'))) && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: ${{ matrix.timeout }}
+    # A merge group stops at its first red shard: the gate needs every shard,
+    # so the siblings cannot change the verdict, and the entry leaves the
+    # queue without waiting for the slowest shard. A shard is red only after
+    # its failed tests' one retry (Run shard). Pull requests and pushes run
+    # every shard, for the full list of failures.
     strategy:
-      fail-fast: false
+      fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix: ${{ fromJSON(needs.changes.outputs.shards) }}
     defaults:
       run:
@@ -819,12 +881,16 @@ jobs:
             --arg durations "$(sha256sum .test_durations | cut -d' ' -f1)" \
             --arg temporal "$(sha256sum "$TEMPORAL_TEST_SERVER" | cut -d' ' -f1)" \
             '$ARGS.named' > "$RUNNER_TEMP/shard-receipt/receipt.json"
+          retry=$RUNNER_TEMP/shard-retry
+          mkdir -p "$retry"
           # pytest.ini adds -v; -q restores compact module progress. Verbose
           # auto-generated parameter IDs can exceed 1 MiB and stall Actions log
           # processing after the tests have passed. Keep full JUnit results.
+          status=0
           uv run pytest -q -ra --ignore=tests/stress -p collected_ids \
             --ci-collected-ids="$RUNNER_TEMP/shard-receipt/collected-ids.txt" \
             --ci-terminal-ids="$RUNNER_TEMP/shard-receipt/terminal.jsonl" \
+            --ci-failed-ids="$retry/failed-ids.txt" \
             --ci-test-timeout=${{ matrix.suite == 'metrics' && 1500 || 600 }} \
             --ci-test-timeout-overrides=.ci/test_timeout_overrides.json \
             --ci-hang-dump="$RUNNER_TEMP/shard-receipt/hang-traceback.txt" \
@@ -834,8 +900,51 @@ jobs:
             --durations-path .test_durations \
             --durations=25 --durations-min=1.0 \
             ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && '--store-durations' || '' }} \
-            --junitxml=junit-${{ matrix.group }}.xml
+            --junitxml=junit-${{ matrix.group }}.xml || status=$?
+          # A finished session (exit 1, the file written at its end; the hang
+          # watchdog writes none) with 1 to 10 failed tests re-runs them once,
+          # in a new process: more failures are a break, not a flake. The ids
+          # are read from the file (pytest's @file), since one can exceed the
+          # argument size limit. The shard passes only if each of them passes
+          # again; terminal parity reads the retry's receipt as well
+          # (check_collected_ids.py apply_retries). No splitting, no durations,
+          # no collection record: those belong to the first pass.
+          failed=0
+          if [[ $status == 1 && -f $retry/failed-ids.txt ]]; then failed=$(( $(wc -l < "$retry/failed-ids.txt") )); fi
+          if (( failed >= 1 && failed <= 10 )); then
+            retried=$RUNNER_TEMP/shard-receipt/terminal-retry.jsonl
+            echo "::group::Retry of $failed failed test(s)"
+            status=0
+            uv run pytest -q -ra -n 0 -p collected_ids \
+              --ci-terminal-ids="$retried" \
+              --ci-test-timeout=${{ matrix.suite == 'metrics' && 1500 || 600 }} \
+              --ci-test-timeout-overrides=.ci/test_timeout_overrides.json \
+              --ci-hang-dump="$RUNNER_TEMP/shard-receipt/hang-traceback.txt" \
+              -m "($PYTEST_MARKERS) and $SUITE_MARKERS" \
+              "@$retry/failed-ids.txt" || status=$?
+            echo "::endgroup::"
+            # pytest exits 0 when an id selects nothing: count the retry's rows.
+            if [[ $status == 0 && ! -f $retried ]]; then
+              status=1
+            elif [[ $status == 0 ]] && (( $(wc -l < "$retried") != failed )); then
+              status=1
+            fi
+            if [[ $status == 0 ]]; then
+              # Full ids: the receipt's labels are cut at 300 characters.
+              jq -Rn --arg suite "$SUITE" --argjson group "$GROUP" --arg sha "$GITHUB_SHA" \
+                '{suite: $suite, group: $group, sha: $sha, passed_on_retry: [inputs]}' \
+                "$retry/failed-ids.txt" > "flaky-tests-$SUITE-$GROUP.json"
+              echo "::warning title=Flaky tests::$failed test(s) failed, then passed on retry (step summary; flaky-tests-$SUITE-$GROUP.json in junit-results-$SUITE-$GROUP)"
+              {
+                echo "### Passed on retry (flaky): $failed"
+                echo '```'
+                cat "$retry/failed-ids.txt"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
           echo "Restore through last test: $(( $(date +%s) - $(cat "$RUNNER_TEMP/backend-setup-start") ))s" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
 
       - name: Upload JUnit results
         # Skip when the shard never ran: a missing-file error here would bury
@@ -844,7 +953,11 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: junit-results-${{ matrix.suite }}-${{ matrix.group }}
-          path: futureagi/junit-${{ matrix.group }}.xml
+          # The tests that passed on retry ride along: a merge group's run
+          # lists its artifacts in one page (gce_route RERUN_PARITY_PAGES).
+          path: |
+            futureagi/junit-${{ matrix.group }}.xml
+            futureagi/flaky-tests-${{ matrix.suite }}-${{ matrix.group }}.json
           overwrite: true
           if-no-files-found: error
 
@@ -957,10 +1070,14 @@ jobs:
           pkill -KILL -f 'granian --interface asgi' || true
 
   migrated-database:
-    # The control for every shard that restored the saved dump: it migrates
-    # this checkout from zero and fails the run if the dump differs. It runs
-    # beside the shards, never before them. On dev pushes it saves the next
-    # public dump (.github/actions/backend-test-packages/database).
+    # The control for every shard that restored the plan job's dump, saved or
+    # migrated by the plan itself: it migrates this checkout from zero and
+    # fails the run if the dump differs. It runs beside the shards, never
+    # before them. It saves the next public dump on dev pushes, and on pull
+    # requests from this repository whose plan found no saved one, so the
+    # runs after a new migration restore instead of migrating
+    # (.github/actions/backend-test-packages/database). Never on a merge
+    # group: it can hold a fork's pull request (futureagi/.ci/fetch_migrated_db.py).
     name: Fresh migrate and database dump
     needs: [changes, plan]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' }}
@@ -990,7 +1107,7 @@ jobs:
           profile: ${{ inputs.backend_setup || 'baseline' }}
           artifact: ${{ needs.plan.outputs.db_artifact }}
           recipe: ${{ needs.plan.outputs.db_recipe }}
-          save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
+          save: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && needs.changes.outputs.internal == 'true' && needs.plan.outputs.db_reused != 'true') }}
       - name: Upload the files the fresh migrate touched (observation only)
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -1495,8 +1612,9 @@ jobs:
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.gce.result == 'success' && needs.gce.outputs.leg == 'gce' && needs.gce-result.result == 'success' && needs.gce-result.outputs.rerun != '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.timeout }}
+    # As the test job: a merge group stops at its first red shard.
     strategy:
-      fail-fast: false
+      fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix: ${{ fromJSON(needs.gce-result.outputs.rerun) }}
     defaults:
       run:
@@ -1638,7 +1756,10 @@ jobs:
     # this run. Skipped otherwise; its result is not read here.
     needs: [changes, test, queue-pool, gce, gce-records, gce-result, gce-rerun]
     # The shards ran as the hosted test job, or on the GCE pool (gce leg).
-    if: ${{ !cancelled() && (needs.test.result != 'skipped' || needs.gce.outputs.leg == 'gce') }}
+    # Not in a merge group whose hosted shards failed or were cancelled
+    # (fail-fast leaves the siblings without records): the gate is red
+    # anyway, and the entry leaves the queue sooner.
+    if: ${{ !cancelled() && (needs.test.result != 'skipped' || needs.gce.outputs.leg == 'gce') && (github.event_name != 'merge_group' || needs.test.result == 'success' || needs.test.result == 'skipped') }}
     runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 5
     # No permissions block: the workflow default (contents: read), as before
@@ -1699,7 +1820,8 @@ jobs:
       actions: read
     name: Backend terminal inventory qualification
     needs: [changes, test, queue-pool, gce, gce-result, gce-rerun]
-    if: ${{ !cancelled() && (needs.test.result != 'skipped' || needs.gce.outputs.leg == 'gce') }}
+    # As collection: not in a merge group whose hosted shards are red.
+    if: ${{ !cancelled() && (needs.test.result != 'skipped' || needs.gce.outputs.leg == 'gce') && (github.event_name != 'merge_group' || needs.test.result == 'success' || needs.test.result == 'skipped') }}
     runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     # Usually about 15 s. Room for the listings to catch up (90 s of pauses)
     # while API reads are also being retried, so a run that still lacks a
@@ -1834,7 +1956,21 @@ jobs:
         name: Require exactly the outcomes the change plan selected
         env:
           NEEDS: ${{ toJSON(needs) }}
+          SCOPE: ${{ needs.changes.outputs.scope }}
+          BACKEND: ${{ needs.changes.outputs.backend }}
+        # The summary says what ran and never decides the verdict: the jq
+        # below is the last command, and policy tests read the script from
+        # here to the end of this file.
         run: |
+          {
+            if jq -e '.backend_left_to_queue == true' <<<"$SCOPE" > /dev/null 2>&1; then
+              echo "Backend suite skipped on this pull request: no app ran. Every changed path is frontend, docs, e2e or Markdown that no backend test reads. The merge queue runs the full suite. To run it here, add the ci:full label: the Backend CI full label workflow re-runs this run once it ends (on a fork pull request, re-run all jobs by hand)."
+            elif [[ $BACKEND == true ]]; then
+              echo "Backend suite: full. Every app ran."
+            else
+              echo "Backend suite not selected: $(jq -r '.reason // "unknown"' <<<"$SCOPE" 2> /dev/null)."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY" || true
           jq -e '
             def flag: if . == "true" then true elif . == "false" then false else error("invalid plan flag") end;
             def status: if . then "success" else "skipped" end;

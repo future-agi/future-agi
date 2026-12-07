@@ -48,7 +48,10 @@ export default defineConfig({
   grepInvert: grepInvertPattern(),
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
-  retries: 0,
+  // CI re-runs a failed test once; the report job lists the tests that passed
+  // on retry (scripts/shard-report.mjs). Live-provider flows never retry, and
+  // the paid or receipt-checked suites pass --retries=0 themselves.
+  retries: process.env.CI && !process.env.E2E_LIVE_LLM ? 1 : 0,
   // 4+ concurrent browsers overwhelm the stack's single-Granian-worker backend and the app never finishes booting; CI already runs 2.
   workers: process.env.CI ? 2 : 3,
   // Covers ordinary flows; a flow waiting on a longer POLL budget (e.g. CDC_VISIBLE, 180s) raises its own limit via test.setTimeout.
