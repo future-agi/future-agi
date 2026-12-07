@@ -85,10 +85,9 @@ it.each([
       </QueryClientProvider>,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Find agents" }));
     const billing = await screen.findByTestId("found-agent-billing");
     fireEvent.click(within(billing).getByRole("radio"));
-    fireEvent.click(screen.getByRole("button", { name: /^Next/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
     fireEvent.change(screen.getByPlaceholderText("Support agent"), {
       target: { value: "Billing team" },
     });
@@ -113,7 +112,16 @@ it.each([
         }),
       ),
     );
-    await waitFor(() => expect(onConnected).toHaveBeenCalledWith("billing-1"));
+    await waitFor(() =>
+      expect(onConnected).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: "billing-1",
+          name: "Billing team",
+          modality: "text",
+          source: source.kind,
+        }),
+      ),
+    );
     expect(window.location.pathname).toBe("/");
     expect(sessionStorage.getItem(draftKey)).toBeNull();
     expect(

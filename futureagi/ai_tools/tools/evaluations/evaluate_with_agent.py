@@ -1,4 +1,4 @@
-from typing import List, Optional
+from typing import Any, Optional
 
 import structlog
 from django.conf import settings
@@ -29,7 +29,7 @@ class EvaluateWithAgentInput(PydanticBaseModel):
             "The agent will formalize vague criteria automatically."
         )
     )
-    choices: Optional[List[str]] = Field(
+    choices: list[str] | None = Field(
         default=None,
         description=(
             "Labels for the evaluation result. "
@@ -51,6 +51,66 @@ class EvaluateWithAgentInput(PydanticBaseModel):
             "Useful when criteria reference domain-specific standards or policies."
         ),
     )
+
+
+def _source_is_visible(scope: str, source_id: str, context: ToolContext) -> bool:
+    """Return whether the caller's organization and workspace can read a source.
+
+    Dataset rows and cells are reached through their dataset; spans, traces
+    and sessions through their project. Unknown scopes and malformed ids are
+    treated as not visible.
+    """
+    from django.core.exceptions import ValidationError
+
+    from model_hub.utils.workspace_scope import (
+        scoped_dataset_queryset,
+        workspace_filter,
+    )
+
+    organization = context.organization
+    if organization is None:
+        return False
+
+    try:
+        if scope in ("dataset_row", "cell"):
+            from model_hub.models.develop_dataset import Cell, Row
+
+            datasets = scoped_dataset_queryset(context)
+            if scope == "dataset_row":
+                rows = Row.no_workspace_objects.filter(dataset__in=datasets)
+                return bool(rows.filter(id=source_id).exists())
+            cells = Cell.no_workspace_objects.filter(
+                row__dataset__in=datasets,
+                row__deleted=False,
+            )
+            return bool(cells.filter(id=source_id).exists())
+
+        queryset: Any
+        if scope == "span":
+            from tracer.models.observation_span import ObservationSpan
+
+            queryset = ObservationSpan.no_workspace_objects.all()
+        elif scope == "trace":
+            from tracer.models.trace import Trace
+
+            queryset = Trace.no_workspace_objects.all()
+        elif scope == "session":
+            from tracer.models.trace_session import TraceSession
+
+            queryset = TraceSession.no_workspace_objects.all()
+        else:
+            return False
+
+        return bool(
+            queryset.filter(
+                workspace_filter(context.workspace, field_name="project__workspace"),
+                id=source_id,
+                project__organization=organization,
+                project__deleted=False,
+            ).exists()
+        )
+    except (ValidationError, ValueError):
+        return False
 
 
 @register_tool
@@ -109,6 +169,12 @@ class EvaluateWithAgentTool(BaseTool):
                 f"Must be one of: {', '.join(sorted(self._VALID_SCOPES))}"
             )
 
+        # Refuse sources outside the caller's organization and workspace
+        # before any of their content is read or sent to a model.
+        if not _source_is_visible(params.input_scope, params.source_id, context):
+            return ToolResult.not_found(
+                params.input_scope.replace("_", " ").title(), params.source_id
+            )
         if params.kb_id:
             from ai_tools.tools.web.kb_search import kb_visible_to_context
 
@@ -144,6 +210,8 @@ class EvaluateWithAgentTool(BaseTool):
             eval_template_id=params.eval_template_id,
             kb_id=params.kb_id,
             available_resources=available_resources,
+            organization_id=str(context.organization_id),
+            workspace=context.workspace,
         )
 
         # Run the orchestrator (agentic loop)

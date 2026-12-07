@@ -1,0 +1,616 @@
+"""Prompt and model change events for change explanations: ramps from span
+rows, the lookback before the window, the unlinked-span fallback, bounded
+reads, lanes not connected or unavailable, and the API's licence and project
+scope."""
+
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from rest_framework import status
+
+from accounts.models.organization import Organization
+from accounts.models.workspace import Workspace
+from model_hub.models import prompt_label
+from model_hub.models.ai_model import AIModel
+from model_hub.models.run_prompt import PromptTemplate, PromptVersion
+from tracer.models.project import Project
+from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+from tracer.services.clickhouse.v2 import query_service
+from tracer.services.clickhouse.v2.query_builders import why_events as sql
+from tracer.services.why import events, lanes
+from tracer.services.why.collectors import model, prompt
+
+EVENTS = "/tracer/why/events/"
+# The window starts at H0, a whole hour a day ago, so versions created in
+# Prompts during the test fall inside it.
+H0 = datetime.now(UTC).replace(minute=0, second=0, microsecond=0, tzinfo=None)
+H0 -= timedelta(days=1)
+H1, H2 = H0 + timedelta(hours=1), H0 + timedelta(hours=2)
+EARLIER = H0 - timedelta(hours=5)
+
+
+def prow(hour, n, version_id="", name="", version=""):
+    return {
+        "hour": hour,
+        "version_id": version_id,
+        "template_name": name,
+        "template_version": version,
+        "n": n,
+    }
+
+
+def mrow(hour, model_name, provider, n):
+    return {"hour": hour, "model": model_name, "provider": provider, "n": n}
+
+
+def prompt_reads(rows):
+    """Answer the linked statement with linked rows, the unlinked one with
+    the rest."""
+
+    def run(query, _params):
+        linked = "prompt_version_id IS NOT NULL" in query
+        return [row for row in rows if bool(row["version_id"]) == linked]
+
+    return run
+
+
+def window():
+    return H0.replace(tzinfo=UTC), datetime.now(UTC) + timedelta(hours=1)
+
+
+@pytest.fixture
+def licensed(monkeypatch):
+    from tfc.capabilities import service
+    from tfc.capabilities.service import CapabilityDecision
+
+    allowed = {"insights"}
+    monkeypatch.setattr(service, "_configured", True)
+    monkeypatch.setattr(
+        service,
+        "check",
+        lambda feature_id, **_: CapabilityDecision(
+            allowed=feature_id in allowed, feature_id=feature_id
+        ),
+    )
+    return allowed
+
+
+@pytest.mark.django_db
+def test_prompt_events_come_from_prompts_and_the_span_attribute(
+    observe_project, user, workspace
+):
+    template = PromptTemplate.objects.create(
+        name="Support",
+        organization=observe_project.organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    v1 = PromptVersion.objects.create(original_template=template, template_version="v1")
+    v2 = PromptVersion.objects.create(original_template=template, template_version="v2")
+    # A draft, a version made before the window and one made after it are
+    # not versions created in the window.
+    draft = PromptVersion.objects.create(
+        original_template=template, template_version="v3", is_draft=True
+    )
+    old, late = (
+        PromptVersion.objects.create(original_template=template, template_version=name)
+        for name in ("v0", "v9")
+    )
+    start, end = window()
+    PromptVersion.objects.filter(id=old.id).update(
+        created_at=start - timedelta(hours=2)
+    )
+    PromptVersion.objects.filter(id=late.id).update(created_at=end + timedelta(days=1))
+    rows = [
+        prow(H0, 10, str(v1.id)),
+        prow(H1, 5, str(v1.id)),
+        prow(H1, 5, str(v2.id)),
+        prow(H2, 8, str(v2.id)),
+        prow(H2, 2, name="Billing@eu", version="3"),
+        prow(H2, 4),
+    ]
+    origin, found = prompt.collect(observe_project, start, end, prompt_reads(rows))
+    assert origin == "from Prompts"
+    by_ref = {event["ref"]: event for event in found}
+    moved = by_ref[str(v2.id)]
+    assert moved["at"] == H1.replace(tzinfo=UTC)
+    assert moved["label"] == "Support v2" and moved["origin"] == "from Prompts"
+    assert [point["share"] for point in moved["ramp"]] == [0.5, 0.5714]
+    fallback = next(event for event in found if event["ref"] == "")
+    assert fallback["label"] == "Billing@eu 3"
+    assert fallback["origin"] == prompt.FROM_ATTRIBUTE
+    # v1 ran from the first hour: only its creation in Prompts is an event.
+    assert by_ref[str(v1.id)]["ramp"] is None
+    assert not {str(version.id) for version in (draft, old, late)} & set(by_ref)
+
+
+@pytest.mark.django_db
+def test_a_linked_version_prompts_does_not_return_is_still_a_change(
+    observe_project, user, workspace
+):
+    template = PromptTemplate.objects.create(
+        name="Support",
+        organization=observe_project.organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    gone = PromptVersion.objects.create(
+        original_template=template, template_version="v1"
+    )
+    PromptTemplate.objects.filter(id=template.id).update(deleted=True)
+    missing = str(uuid4())
+    rows = [prow(H0, 4), prow(H1, 3, str(gone.id)), prow(H1, 3, missing)]
+    origin, found = prompt.collect(observe_project, *window(), prompt_reads(rows))
+    assert origin == prompt.FROM_LINK
+    assert sorted(event["label"] for event in found) == sorted(
+        f"Prompt version {ref}" for ref in (str(gone.id), missing)
+    )
+    assert {(event["origin"], event["ref"]) for event in found} == {
+        (prompt.FROM_LINK, "")
+    }
+
+
+@pytest.mark.django_db
+def test_linked_versions_of_another_workspace_are_not_read_from_prompts(
+    observe_project, organization, user, monkeypatch
+):
+    other = Workspace.objects.create(
+        name="Other", organization=organization, created_by=user
+    )
+    template = PromptTemplate.objects.create(
+        name="Support", organization=organization, workspace=other, created_by=user
+    )
+    ran = PromptVersion.objects.create(
+        original_template=template, template_version="v1"
+    )
+    PromptVersion.objects.create(original_template=template, template_version="v2")
+    label_reads = []
+    monkeypatch.setattr(
+        prompt, "_label_moves", lambda ids, *_: label_reads.append(set(ids)) or []
+    )
+    rows = [prow(H0, 4), prow(H1, 4, str(ran.id))]
+    origin, found = prompt.collect(observe_project, *window(), prompt_reads(rows))
+    # The span still ran a new version, but neither its name nor the other
+    # versions and label moves of that template are read.
+    assert origin == prompt.FROM_LINK
+    assert [(event["label"], event["ref"]) for event in found] == [
+        (f"Prompt version {ran.id}", "")
+    ]
+    assert label_reads == [set()]
+
+
+@pytest.mark.django_db
+def test_templates_without_a_workspace_match_only_the_default_workspace(
+    observe_project, organization, user
+):
+    template = PromptTemplate.objects.create(
+        name="Support", organization=organization, created_by=user
+    )
+    PromptTemplate.no_workspace_objects.filter(id=template.id).update(workspace=None)
+    version = PromptVersion.objects.create(
+        original_template=template, template_version="v1"
+    )
+    elsewhere = Project.objects.create(
+        name="Elsewhere",
+        organization=organization,
+        workspace=Workspace.objects.create(
+            name="Other", organization=organization, created_by=user
+        ),
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+    rows = [prow(H0, 4), prow(H1, 4, name="Support", version="v1")]
+    # The project in the organization's default workspace sees the template.
+    origin, found = prompt.collect(observe_project, *window(), prompt_reads(rows))
+    assert origin == prompt.FROM_PROMPTS
+    assert {event["ref"] for event in found} == {str(version.id)}
+    # A project in another workspace does not.
+    origin, found = prompt.collect(elsewhere, *window(), prompt_reads(rows))
+    assert origin == prompt.FROM_ATTRIBUTE
+    assert [(event["label"], event["ref"]) for event in found] == [("Support v1", "")]
+
+
+def test_a_prompt_lane_with_too_many_versions_is_over_its_budget(monkeypatch):
+    monkeypatch.setattr(lanes, "MAX_KEYS", 2)
+    rows = [prow(H1, 1, name="Billing", version=str(n)) for n in range(3)]
+    # Raised before Prompts is read: this test has no database access.
+    with pytest.raises(lanes.TooManyKeys):
+        prompt.collect(Project(), *window(), prompt_reads(rows))
+
+
+@pytest.mark.django_db
+def test_prompt_reads_start_a_lookback_before_the_window(observe_project):
+    reads = []
+
+    def run(query, params):
+        reads.append(params["start"])
+        return []
+
+    start, end = window()
+    assert prompt.collect(observe_project, start, end, run) == ("", [])
+    assert reads == [H0 - lanes.LOOKBACK] * 2
+
+
+@pytest.mark.django_db
+def test_unlinked_spans_alone_still_connect_the_prompt_lane(observe_project):
+    rows = [prow(H0, 4), prow(H1, 6, name="Billing", version="3")]
+    origin, found = prompt.collect(observe_project, *window(), prompt_reads(rows))
+    assert origin == prompt.FROM_ATTRIBUTE
+    assert [event["label"] for event in found] == ["Billing 3"]
+
+
+@pytest.mark.django_db
+def test_a_version_whose_spans_lose_their_link_is_not_a_new_prompt(
+    observe_project, user, workspace
+):
+    template = PromptTemplate.objects.create(
+        name="Support",
+        organization=observe_project.organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    v1 = PromptVersion.objects.create(original_template=template, template_version="v1")
+    rows = [prow(H0, 10, str(v1.id)), prow(H1, 10, name="Support", version="v1")]
+    origin, found = prompt.collect(observe_project, *window(), prompt_reads(rows))
+    assert origin == prompt.FROM_PROMPTS
+    assert all(event["ramp"] is None for event in found)
+
+
+@pytest.mark.django_db
+def test_unlinked_spans_match_only_live_templates_of_their_workspace(
+    observe_project, organization, user, workspace
+):
+    other = Workspace.objects.create(
+        name="Other", organization=organization, created_by=user
+    )
+    for name, owner in (("Support", other), ("Billing", workspace)):
+        template = PromptTemplate.objects.create(
+            name=name, organization=organization, workspace=owner, created_by=user
+        )
+        PromptVersion.objects.create(original_template=template, template_version="v1")
+    PromptTemplate.objects.filter(name="Billing").update(deleted=True)
+    rows = [
+        prow(H0, 4),
+        prow(H1, 3, name="Support", version="v1"),
+        prow(H1, 3, name="Billing", version="v1"),
+    ]
+    origin, found = prompt.collect(observe_project, *window(), prompt_reads(rows))
+    assert origin == prompt.FROM_ATTRIBUTE
+    assert sorted(event["label"] for event in found) == ["Billing v1", "Support v1"]
+    assert {event["origin"] for event in found} == {prompt.FROM_ATTRIBUTE}
+
+
+def test_label_moves_are_skipped_without_the_label_history_model(monkeypatch):
+    monkeypatch.delattr(prompt_label, "PromptLabelEvent", raising=False)
+    assert prompt._label_moves({1}, *window()) == []
+
+
+def test_label_moves_are_read_when_the_label_history_model_is_installed(
+    monkeypatch,
+):
+    def move(action):
+        return SimpleNamespace(
+            pk=action,
+            at=H1,
+            action=action,
+            label=SimpleNamespace(name="Production"),
+            version=SimpleNamespace(template_version="v2"),
+            version_id="ver-2",
+        )
+
+    class History:
+        class objects:
+            @staticmethod
+            def filter(**kwargs):
+                assert kwargs["version__original_template_id__in"] == {1}
+                moves = [move("move"), move("remove")]
+                return SimpleNamespace(select_related=lambda *_: moves)
+
+    monkeypatch.setattr(prompt_label, "PromptLabelEvent", History, raising=False)
+    found = prompt._label_moves({1}, *window())
+    assert [event["label"] for event in found] == [
+        "Production → v2",
+        "Production removed from v2",
+    ]
+    assert found[0]["ref"] == "ver-2" and found[0]["at"] == H1.replace(tzinfo=UTC)
+
+
+def test_a_new_model_is_an_event_with_its_hourly_share():
+    rows = [
+        mrow(H0, "gpt-4o", "openai", 10),
+        mrow(H1, "gpt-4o", "openai", 6),
+        mrow(H1, "claude-x", "anthropic", 4),
+    ]
+    origin, found = model.collect(Project(), *window(), lambda *_: rows)
+    assert origin == model.FROM_SPANS
+    assert [(e["label"], e["ramp"][0]["share"]) for e in found] == [
+        ("anthropic/claude-x", 0.4)
+    ]
+
+
+def test_a_model_that_ran_in_the_lookback_is_not_new():
+    reads = []
+
+    def run(rows):
+        def read(_query, params):
+            reads.append(params["start"])
+            return rows
+
+        return read
+
+    # Quiet in the window's first hour, but it served before the window.
+    seen_before = [
+        mrow(EARLIER, "gpt-4o", "openai", 3),
+        mrow(EARLIER, "claude-x", "anthropic", 1),
+        mrow(H0, "gpt-4o", "openai", 3),
+        mrow(H1, "gpt-4o", "openai", 2),
+        mrow(H1, "claude-x", "anthropic", 1),
+    ]
+    assert model.collect(Project(), *window(), run(seen_before))[1] == []
+    assert reads == [H0 - lanes.LOOKBACK]
+    # With earlier spans that never named it, a model new in the window's
+    # first hour is a change.
+    new_at_start = [
+        mrow(EARLIER, "gpt-4o", "openai", 3),
+        mrow(H0, "gpt-4o", "openai", 2),
+        mrow(H0, "claude-x", "anthropic", 1),
+    ]
+    found = model.collect(Project(), *window(), run(new_at_start))[1]
+    assert [(e["label"], e["at"]) for e in found] == [
+        ("anthropic/claude-x", H0.replace(tzinfo=UTC))
+    ]
+
+
+def test_lanes_without_data_or_a_collector_are_not_connected():
+    result = events.collect(Project(), *window(), run=lambda *_: [])
+    states = {row["source"]: row["state"] for row in result["sources"]}
+    assert len(states) == 8 and set(states.values()) == {"not_connected"}
+    only = events.collect(Project(), *window(), kinds={"model"}, run=lambda *_: [])
+    assert [row["source"] for row in only["sources"]] == ["model"]
+
+
+def test_a_lane_over_its_read_budget_is_unavailable_and_the_others_answer():
+    def run(query, _params):
+        if "prompt_version_id" in query:
+            raise ReadDeadlineExceeded("budget")
+        return [mrow(H0, "gpt-4o", "openai", 2), mrow(H1, "claude-x", "", 2)]
+
+    result = events.collect(Project(), *window(), run=run)
+    states = {row["source"]: row["state"] for row in result["sources"]}
+    assert states["prompt"] == lanes.UNAVAILABLE
+    assert states["model"] == lanes.CONNECTED
+    assert [event["label"] for event in result["events"]] == ["claude-x"]
+    with pytest.raises(ReadDeadlineExceeded):
+        events.collect(Project(), *window(), kinds={"prompt"}, run=run)
+
+
+@pytest.mark.django_db
+def test_every_lane_reads_the_same_whole_hours(observe_project, user, workspace):
+    start = (H0 + timedelta(minutes=20)).replace(tzinfo=UTC)
+    end = (H2 + timedelta(minutes=5)).replace(tzinfo=UTC)
+    template = PromptTemplate.objects.create(
+        name="Support",
+        organization=observe_project.organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    v1 = PromptVersion.objects.create(original_template=template, template_version="v1")
+    v2 = PromptVersion.objects.create(original_template=template, template_version="v2")
+    made = (H0 + timedelta(minutes=5)).replace(tzinfo=UTC)
+    PromptVersion.objects.filter(id=v2.id).update(created_at=made)
+    reads = []
+
+    def run(query, params):
+        reads.append((params["start"], params["end"]))
+        if "prompt_version_id IS NOT NULL" in query:
+            return [prow(EARLIER, 4, str(v1.id)), prow(H0, 4, str(v1.id))]
+        if "prompt_version_id" in query:
+            return []
+        return [mrow(EARLIER, "gpt-4o", "openai", 4), mrow(H0, "claude-x", "", 4)]
+
+    found = events.collect(observe_project, start, end, run=run)["events"]
+    assert set(reads) == {(H0 - lanes.LOOKBACK, H2 + timedelta(hours=1))}
+    # The partial first hour belongs to the window in both lanes: a model
+    # first seen in it is new, and a version made in it is reported.
+    assert [(event["kind"], event["at"]) for event in found] == [
+        ("model", H0.replace(tzinfo=UTC)),
+        ("prompt", made),
+    ]
+    assert events.whole_hours(start, end.replace(minute=0))[1] == end.replace(minute=0)
+
+
+@pytest.mark.django_db
+def test_events_of_every_lane_come_in_time_order(observe_project):
+    def run(query, _params):
+        if "prompt_version_id IS NOT NULL" in query:
+            return []
+        if "prompt_version_id" in query:
+            return [prow(H0, 4), prow(H2, 4, name="Billing", version="3")]
+        return [mrow(H0, "gpt-4o", "openai", 4), mrow(H1, "claude-x", "", 4)]
+
+    found = events.collect(observe_project, *window(), run=run)["events"]
+    # The prompt lane is collected first, but its event is the later one.
+    assert [(event["kind"], event["at"]) for event in found] == [
+        ("model", H1.replace(tzinfo=UTC)),
+        ("prompt", H2.replace(tzinfo=UTC)),
+    ]
+
+
+def test_a_key_below_the_minimum_share_is_not_a_change():
+    rows = [
+        mrow(H0, "gpt-4o", "openai", 100),
+        mrow(H1, "gpt-4o", "openai", 99),
+        mrow(H1, "tiny", "", 1),
+        mrow(H1, "mini", "", 1),
+        mrow(H2, "gpt-4o", "openai", 9),
+        mrow(H2, "mini", "", 1),
+    ]
+    found = lanes.appeared(rows, model._key, window()[0])
+    # "tiny" never reaches 5% of an hour; "mini" does in its second hour, and
+    # its change starts at its first.
+    assert [(key, first) for key, first, _ in found] == [
+        ("mini", H1.replace(tzinfo=UTC))
+    ]
+    assert [point["share"] for point in found[0][2]] == [0.0099, 0.1]
+
+
+def test_a_lane_with_too_many_new_keys_is_over_its_budget(monkeypatch):
+    monkeypatch.setattr(lanes, "MAX_NEW_KEYS", 2)
+    rows = [mrow(H0, "gpt-4o", "openai", 3)]
+    rows += [mrow(H1, name, "", 1) for name in ("a", "b")]
+    assert len(lanes.appeared(rows, model._key, window()[0])) == 2
+    rows.append(mrow(H1, "c", "", 1))
+    with pytest.raises(lanes.TooManyKeys):
+        lanes.appeared(rows, model._key, window()[0])
+
+    def run(query, _params):
+        return [] if "prompt_version_id" in query else rows
+
+    result = events.collect(Project(), *window(), run=run)
+    states = {row["source"]: row["state"] for row in result["sources"]}
+    assert states["model"] == lanes.UNAVAILABLE and result["events"] == []
+
+
+@pytest.mark.parametrize(
+    "enabled, per_query, rows",
+    [(True, True, [{"n": 1}]), (False, True, []), (True, False, [])],
+)
+def test_reads_run_on_the_direct_write_cluster_with_their_cap(
+    monkeypatch, enabled, per_query, rows
+):
+    caps = []
+
+    class Service:
+        def __init__(self):
+            self.ch_client = SimpleNamespace(
+                is_enabled=enabled, is_configured=True, is_available=True
+            )
+            self.supports_per_query_read_settings = per_query
+
+        def execute_ch_query(self, query, params, server_execution_cap_ms):
+            caps.append(server_execution_cap_ms)
+            return SimpleNamespace(data=[{"n": 1}])
+
+    monkeypatch.setattr(query_service, "V2AnalyticsQueryService", Service)
+    assert events.clickhouse_rows("SELECT 1", {}) == rows
+    assert caps == ([events.READ_CAP_MS] if rows else [])
+
+
+@pytest.mark.parametrize(
+    "build", [sql.prompt_linked_query, sql.prompt_unlinked_query, sql.model_ramp_query]
+)
+def test_ramp_reads_are_bounded_by_project_window_and_llm_spans(build):
+    start = datetime(2026, 11, 1, tzinfo=UTC)
+    query, params = build("p1", start, start + timedelta(days=7))
+    for bound in (
+        "project_id = %(project_id)s",
+        "< %(end)s",
+        "observation_type = 'llm'",
+        "max_bytes_to_read = %(read_bytes)s",
+        "result_overflow_mode = 'throw'",
+    ):
+        assert bound in query
+    assert params["start"] == datetime(2026, 11, 1) and params["project_id"] == "p1"
+
+
+def test_only_the_unlinked_read_touches_the_attribute_map():
+    start = datetime(2026, 11, 1, tzinfo=UTC)
+    linked, _ = sql.prompt_linked_query("p1", start, start + timedelta(days=1))
+    unlinked, _ = sql.prompt_unlinked_query("p1", start, start + timedelta(days=1))
+    assert "attrs_string" not in linked
+    assert "PREWHERE" in unlinked and "prompt_version_id IS NULL" in unlinked
+
+
+@pytest.mark.django_db
+def test_events_api_needs_insights_and_a_project_in_scope(
+    auth_client, observe_project, organization, user, licensed, monkeypatch
+):
+    monkeypatch.setattr(events, "clickhouse_rows", lambda *_: [])
+    start, end = window()
+    query = {
+        "project_id": str(observe_project.id),
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+    }
+    ok = auth_client.get(EVENTS, query)
+    assert ok.status_code == status.HTTP_200_OK, ok.content
+    assert len(ok.json()["result"]["sources"]) == 8
+
+    elsewhere_org = Organization.objects.create(name="Elsewhere")
+    for org in (organization, elsewhere_org):
+        hidden = Project.objects.create(
+            name="Elsewhere",
+            organization=org,
+            workspace=Workspace.objects.create(
+                name="Other", organization=org, created_by=user
+            ),
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+        )
+        elsewhere = {**query, "project_id": str(hidden.id)}
+        assert auth_client.get(EVENTS, elsewhere).status_code == 404
+    long = {**query, "start": (end - timedelta(days=40)).isoformat()}
+    assert auth_client.get(EVENTS, long).status_code == 400
+
+    def too_big(*_):
+        raise ReadDeadlineExceeded("budget")
+
+    monkeypatch.setattr(events, "clickhouse_rows", too_big)
+    over = auth_client.get(EVENTS, query)
+    assert over.status_code == 503
+    # Reads also cover a fixed week before the window, so the answer does not
+    # promise that a shorter window can be read.
+    assert b"read_budget_exceeded" in over.content
+    assert b"cannot be read right now" in over.content
+    assert b"shorter" not in over.content
+
+
+@pytest.mark.django_db
+def test_events_api_answers_for_a_linked_version_prompts_does_not_return(
+    auth_client, observe_project, licensed, monkeypatch
+):
+    missing = str(uuid4())
+    rows = [prow(H0, 4), prow(H1, 4, missing)]
+
+    def run(query, params):
+        if "prompt_version_id" not in query:
+            return []
+        return prompt_reads(rows)(query, params)
+
+    monkeypatch.setattr(events, "clickhouse_rows", run)
+    start, end = window()
+    query = {
+        "project_id": str(observe_project.id),
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+    }
+    response = auth_client.get(EVENTS, query)
+    assert response.status_code == status.HTTP_200_OK, response.content
+    found = response.json()["result"]["events"]
+    assert [event["label"] for event in found] == [f"Prompt version {missing}"]
+
+
+@pytest.mark.django_db
+def test_events_api_refuses_windows_it_cannot_read(
+    auth_client, observe_project, licensed, monkeypatch
+):
+    monkeypatch.setattr(events, "clickhouse_rows", lambda *_: [])
+    for start, end in (
+        ("0001-01-01T00:00:00Z", "0001-01-02T00:00:00Z"),
+        ("9999-12-31T00:00:00Z", "9999-12-31T23:30:00Z"),
+    ):
+        query = {"project_id": str(observe_project.id), "start": start, "end": end}
+        response = auth_client.get(EVENTS, query)
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, start
+
+
+@pytest.mark.django_db
+def test_events_api_is_refused_without_insights(auth_client, observe_project, licensed):
+    licensed.clear()
+    start, end = window()
+    query = {"project_id": str(observe_project.id), "start": start, "end": end}
+    response = auth_client.get(EVENTS, query)
+    assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED
+    assert response.json()["error"]["detail"]["feature"] == "insights"

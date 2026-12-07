@@ -222,10 +222,16 @@ const ObserveListView = forwardRef(
           enableSorting: false,
           // The list row already carries the project's tags; passing them
           // stops each row from reading /tracer/project/:id/ on its own.
+          // A failed list refresh keeps the last rows, so their tags may be
+          // out of date: the cell says so and pauses edits.
           cell: ({ row }) => (
             <TagEditor
               projectId={row.original.id}
+              projectName={row.original.name}
               tags={Array.isArray(row.original.tags) ? row.original.tags : []}
+              variant="list"
+              listRefreshFailed={isError}
+              onRetryList={() => refetch()}
             />
           ),
         },
@@ -274,7 +280,7 @@ const ObserveListView = forwardRef(
           },
         },
       ],
-      [theme],
+      [theme, isError, refetch],
     );
 
     /* Nothing traced yet — not a search or filter that matched nothing. */
