@@ -950,6 +950,9 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/model-hub/skills/{skill_id}/labels/": ["get"],
       "/model-hub/skills/{skill_id}/labels/history/": ["delete", "get", "put"],
       "/model-hub/skills/{skill_id}/labels/{label}/": ["delete", "put"],
+      "/model-hub/skills/{skill_id}/labels/{label}/rollback/": ["get", "post"],
+      "/model-hub/skills/{skill_id}/labels/{label}/rollback/receipts/{operation_key}/":
+        ["get"],
       "/model-hub/skills/{skill_id}/source/": ["get"],
       "/model-hub/skills/{skill_id}/source/check-updates/": ["post"],
       "/model-hub/skills/{skill_id}/source/stage-update/": ["post"],
@@ -2786,6 +2789,9 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/model-hub/skills/{skill_id}/labels/": ["get"],
   "/model-hub/skills/{skill_id}/labels/history/": ["delete", "get", "put"],
   "/model-hub/skills/{skill_id}/labels/{label}/": ["delete", "put"],
+  "/model-hub/skills/{skill_id}/labels/{label}/rollback/": ["get", "post"],
+  "/model-hub/skills/{skill_id}/labels/{label}/rollback/receipts/{operation_key}/":
+    ["get"],
   "/model-hub/skills/{skill_id}/source/": ["get"],
   "/model-hub/skills/{skill_id}/source/check-updates/": ["post"],
   "/model-hub/skills/{skill_id}/source/stage-update/": ["post"],

@@ -34845,6 +34845,150 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/skills/{skill_id}/labels/{label}/rollback/": {
+      get: {
+        operationId: "model-hub_skills_labels_rollback_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          event_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/SkillsLabelRollbackPreviewResponse",
+          },
+          400: {
+            $ref: "#/definitions/SkillsError",
+          },
+          401: {
+            $ref: "#/definitions/SkillsError",
+          },
+          403: {
+            $ref: "#/definitions/SkillsError",
+          },
+          404: {
+            $ref: "#/definitions/SkillsError",
+          },
+          409: {
+            $ref: "#/definitions/SkillsConflictError",
+          },
+          410: {
+            $ref: "#/definitions/SkillsError",
+          },
+          413: {
+            $ref: "#/definitions/SkillsError",
+          },
+          422: {
+            $ref: "#/definitions/SkillsChecksError",
+          },
+          428: {
+            $ref: "#/definitions/SkillsError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "model-hub_skills_labels_rollback_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/SkillsHubLabelRollbackRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/SkillsLabelRollbackResultResponse",
+          },
+          201: {
+            $ref: "#/definitions/SkillsLabelRollbackResultResponse",
+          },
+          400: {
+            $ref: "#/definitions/SkillsError",
+          },
+          401: {
+            $ref: "#/definitions/SkillsError",
+          },
+          403: {
+            $ref: "#/definitions/SkillsError",
+          },
+          404: {
+            $ref: "#/definitions/SkillsError",
+          },
+          409: {
+            $ref: "#/definitions/SkillsConflictError",
+          },
+          410: {
+            $ref: "#/definitions/SkillsError",
+          },
+          413: {
+            $ref: "#/definitions/SkillsError",
+          },
+          422: {
+            $ref: "#/definitions/SkillsChecksError",
+          },
+          428: {
+            $ref: "#/definitions/SkillsError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/skills/{skill_id}/labels/{label}/rollback/receipts/{operation_key}/":
+      {
+        get: {
+          operationId: "model-hub_skills_labels_rollback_receipts_read",
+          runtimeRequestValidation: false,
+          runtimeResponseValidation: true,
+          requestBody: null,
+          queryParameters: {},
+          responses: {
+            200: {
+              $ref: "#/definitions/SkillsLabelRollbackReceiptResponse",
+            },
+            400: {
+              $ref: "#/definitions/SkillsError",
+            },
+            401: {
+              $ref: "#/definitions/SkillsError",
+            },
+            403: {
+              $ref: "#/definitions/SkillsError",
+            },
+            404: {
+              $ref: "#/definitions/SkillsError",
+            },
+            409: {
+              $ref: "#/definitions/SkillsConflictError",
+            },
+            410: {
+              $ref: "#/definitions/SkillsError",
+            },
+            413: {
+              $ref: "#/definitions/SkillsError",
+            },
+            422: {
+              $ref: "#/definitions/SkillsChecksError",
+            },
+            428: {
+              $ref: "#/definitions/SkillsError",
+            },
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+      },
     "/model-hub/skills/{skill_id}/source/": {
       get: {
         operationId: "model-hub_skills_source_list",
@@ -114557,6 +114701,62 @@ export const OPENAPI_CONTRACT = Object.freeze({
       type: "object",
       properties: {},
     },
+    SkillsHubLabelRollbackRequest: {
+      required: [
+        "event_id",
+        "expected_version",
+        "expected_release_revision",
+        "expected_digest",
+      ],
+      type: "object",
+      properties: {
+        event_id: {
+          title: "Event id",
+          type: "string",
+          format: "uuid",
+        },
+        expected_version: {
+          title: "Expected version",
+          type: "integer",
+          minimum: 1,
+        },
+        expected_release_revision: {
+          title: "Expected release revision",
+          type: "integer",
+          minimum: 0,
+        },
+        expected_digest: {
+          title: "Expected digest",
+          type: "string",
+          pattern: "^sha256:[0-9a-f]{64}$",
+          minLength: 1,
+        },
+        note: {
+          title: "Note",
+          type: "string",
+          default: "",
+          maxLength: 500,
+        },
+        packet: {
+          $ref: "#/definitions/SkillsContextReleasePacket",
+        },
+        expected_fingerprint: {
+          title: "Expected fingerprint",
+          type: "string",
+          pattern: "^sha256:[a-f0-9]{64}$",
+          minLength: 1,
+        },
+        recipient_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 20,
+          minItems: 1,
+        },
+      },
+    },
     SkillsHubPublishOptions: {
       type: "object",
       properties: {
@@ -115447,6 +115647,45 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/SkillsHubLabelOut",
+        },
+      },
+    },
+    SkillsLabelRollbackPreviewResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/SkillsHubLabelRollbackPreview",
+        },
+      },
+    },
+    SkillsLabelRollbackReceiptResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/SkillsHubLabelRollbackReceipt",
+        },
+      },
+    },
+    SkillsLabelRollbackResultResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/SkillsHubLabelRollbackResult",
         },
       },
     },
@@ -164563,6 +164802,257 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SkillsHubLabelRollbackPreview: {
+      required: [
+        "event_id",
+        "label",
+        "is_protected",
+        "path",
+        "expected_version",
+        "release_revision",
+        "consequence",
+        "can_rollback",
+        "reason",
+        "release",
+        "from",
+        "to",
+      ],
+      type: "object",
+      properties: {
+        event_id: {
+          title: "Event id",
+          type: "string",
+          format: "uuid",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        is_protected: {
+          title: "Is protected",
+          type: "boolean",
+        },
+        path: {
+          title: "Path",
+          type: "string",
+          enum: ["label_move", "release_request"],
+        },
+        expected_version: {
+          title: "Expected version",
+          type: "integer",
+        },
+        release_revision: {
+          title: "Release revision",
+          type: "integer",
+        },
+        consequence: {
+          required: [
+            "outcome",
+            "verdict",
+            "window_hours",
+            "window_complete",
+            "trigger",
+            "evidence",
+            "evaluated_at",
+          ],
+          type: "object",
+          properties: {
+            outcome: {
+              title: "Outcome",
+              type: "string",
+              enum: ["regressed", "held", "insufficient_evidence"],
+            },
+            verdict: {
+              title: "Verdict",
+              type: "string",
+              minLength: 1,
+            },
+            window_hours: {
+              title: "Window hours",
+              type: "integer",
+            },
+            window_complete: {
+              title: "Window complete",
+              type: "boolean",
+            },
+            trigger: {
+              required: ["metric", "agents"],
+              type: "object",
+              properties: {
+                metric: {
+                  title: "Metric",
+                  type: "string",
+                  minLength: 1,
+                },
+                agents: {
+                  title: "Agents",
+                  type: "integer",
+                },
+              },
+              "x-nullable": true,
+            },
+            evidence: {
+              required: [
+                "before_traces",
+                "after_traces",
+                "agents",
+                "truncated",
+              ],
+              type: "object",
+              properties: {
+                before_traces: {
+                  title: "Before traces",
+                  type: "integer",
+                },
+                after_traces: {
+                  title: "After traces",
+                  type: "integer",
+                },
+                agents: {
+                  title: "Agents",
+                  type: "integer",
+                },
+                truncated: {
+                  title: "Truncated",
+                  type: "boolean",
+                },
+              },
+            },
+            evaluated_at: {
+              title: "Evaluated at",
+              type: "string",
+              format: "date-time",
+            },
+          },
+          "x-nullable": true,
+        },
+        can_rollback: {
+          title: "Can rollback",
+          type: "boolean",
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        release: {
+          required: ["packet", "fingerprint"],
+          type: "object",
+          properties: {
+            packet: {
+              $ref: "#/definitions/SkillsContextReleasePacket",
+            },
+            fingerprint: {
+              title: "Fingerprint",
+              type: "string",
+              pattern: "^sha256:[a-f0-9]{64}$",
+              minLength: 1,
+            },
+          },
+          "x-nullable": true,
+        },
+        from: {
+          required: ["version", "version_id", "digest"],
+          type: "object",
+          properties: {
+            version: {
+              title: "Version",
+              type: "integer",
+            },
+            version_id: {
+              title: "Version id",
+              type: "string",
+              format: "uuid",
+            },
+            digest: {
+              title: "Digest",
+              type: "string",
+              minLength: 1,
+            },
+          },
+        },
+        to: {
+          required: ["version", "version_id", "digest"],
+          type: "object",
+          properties: {
+            version: {
+              title: "Version",
+              type: "integer",
+            },
+            version_id: {
+              title: "Version id",
+              type: "string",
+              format: "uuid",
+            },
+            digest: {
+              title: "Digest",
+              type: "string",
+              minLength: 1,
+            },
+          },
+        },
+      },
+    },
+    SkillsHubLabelRollbackReceipt: {
+      required: ["path", "operation_key", "rolled_back_event_id"],
+      type: "object",
+      properties: {
+        path: {
+          title: "Path",
+          type: "string",
+          enum: ["label_move", "release_request"],
+        },
+        operation_key: {
+          title: "Operation key",
+          type: "string",
+          format: "uuid",
+        },
+        rolled_back_event_id: {
+          title: "Rolled back event id",
+          type: "string",
+          format: "uuid",
+        },
+        event_id: {
+          title: "Event id",
+          type: "string",
+          format: "uuid",
+        },
+        request: {
+          $ref: "#/definitions/SkillsContextRequestReceipt",
+        },
+        recipient_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+      },
+    },
+    SkillsHubLabelRollbackResult: {
+      required: ["path"],
+      type: "object",
+      properties: {
+        path: {
+          title: "Path",
+          type: "string",
+          enum: ["label_move", "release_request"],
+        },
+        label: {
+          $ref: "#/definitions/SkillsHubLabelOut",
+        },
+        event_id: {
+          title: "Event id",
+          type: "string",
+          format: "uuid",
+        },
+        request: {
+          $ref: "#/definitions/SkillsContextRequestReceipt",
+        },
+      },
+    },
     LatestLoadResult: {
       required: ["load", "fetch"],
       type: "object",
@@ -166342,6 +166832,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Totals note",
           type: "string",
           minLength: 1,
+        },
+        consequence: {
+          title: "Consequence",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          "x-nullable": true,
         },
       },
     },
@@ -191688,6 +192187,88 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Created at",
           type: "string",
           format: "date-time",
+        },
+        consequence: {
+          required: [
+            "outcome",
+            "verdict",
+            "window_hours",
+            "window_complete",
+            "trigger",
+            "evidence",
+            "evaluated_at",
+          ],
+          type: "object",
+          properties: {
+            outcome: {
+              title: "Outcome",
+              type: "string",
+              enum: ["regressed", "held", "insufficient_evidence"],
+            },
+            verdict: {
+              title: "Verdict",
+              type: "string",
+              minLength: 1,
+            },
+            window_hours: {
+              title: "Window hours",
+              type: "integer",
+            },
+            window_complete: {
+              title: "Window complete",
+              type: "boolean",
+            },
+            trigger: {
+              required: ["metric", "agents"],
+              type: "object",
+              properties: {
+                metric: {
+                  title: "Metric",
+                  type: "string",
+                  minLength: 1,
+                },
+                agents: {
+                  title: "Agents",
+                  type: "integer",
+                },
+              },
+              "x-nullable": true,
+            },
+            evidence: {
+              required: [
+                "before_traces",
+                "after_traces",
+                "agents",
+                "truncated",
+              ],
+              type: "object",
+              properties: {
+                before_traces: {
+                  title: "Before traces",
+                  type: "integer",
+                },
+                after_traces: {
+                  title: "After traces",
+                  type: "integer",
+                },
+                agents: {
+                  title: "Agents",
+                  type: "integer",
+                },
+                truncated: {
+                  title: "Truncated",
+                  type: "boolean",
+                },
+              },
+            },
+            evaluated_at: {
+              title: "Evaluated at",
+              type: "string",
+              format: "date-time",
+            },
+          },
+          readOnly: true,
+          "x-nullable": true,
         },
       },
     },
