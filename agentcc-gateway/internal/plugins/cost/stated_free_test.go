@@ -107,9 +107,10 @@ func TestBareOverrideKeepsExactPriceKey(t *testing.T) {
 
 // embeddingRC is an embedding request the caller sent as alias, served by
 // provider, that used 1000 tokens. req is the request the handler recorded,
-// whose model is the one sent upstream; nil when none was recorded.
+// whose model the adapter sent upstream unchanged, as the handler records it;
+// nil when none was recorded.
 func embeddingRC(alias, provider string, req *models.EmbeddingRequest) *models.RequestContext {
-	return &models.RequestContext{
+	rc := &models.RequestContext{
 		Model:             alias,
 		Provider:          provider,
 		EndpointType:      "embedding",
@@ -117,6 +118,10 @@ func embeddingRC(alias, provider string, req *models.EmbeddingRequest) *models.R
 		EmbeddingResponse: &models.EmbeddingResponse{Usage: &models.EmbeddingUsage{PromptTokens: 1000, TotalTokens: 1000}},
 		Metadata:          make(map[string]string),
 	}
+	if req != nil {
+		rc.EmbeddingServedModel = req.Model
+	}
+	return rc
 }
 
 // An embedding alias with no price, routed to a model the catalogue states is
@@ -226,6 +231,96 @@ func TestRoutedEmbeddingServedKeyChangesOnlyTheLabel(t *testing.T) {
 			}
 			if routed.EmbeddingRequest.Model != "doubao-embedding" {
 				t.Fatalf("served key rewritten to %q", routed.EmbeddingRequest.Model)
+			}
+		})
+	}
+}
+
+// A served key the catalogue states free under its qualified name is not
+// labelled free when the calculator prices that key from its bare name, as it
+// does a direct call to it. That price only withholds the label: the alias is
+// not charged from it.
+func TestRoutedEmbeddingPricedServedKeyStaysUnpriced(t *testing.T) {
+	const alias, servedKey, provider = "team-embed-alias", "gigachat/Embeddings", "gigachat"
+	rate := 1e-7
+	for _, tc := range []struct {
+		name      string
+		overrides map[string]modeldb.ModelOverride
+		source    string
+	}{
+		{"qualified-free", nil, "catalogue"},
+		{"qualified-free-paid-bare", map[string]modeldb.ModelOverride{"Embeddings": {Pricing: &modeldb.PricingOverride{InputPerToken: &rate}}}, "unpriced"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := modeldb.New(modeldb.BundledModels, tc.overrides)
+			if !db.StatedFree(servedKey, provider, "") {
+				t.Fatalf("fixture: %s must be stated free", servedKey)
+			}
+			if _, direct := db.CalculateCost(db.PriceKey(servedKey, provider, ""), 1000, 0, modeldb.CostOptions{}); direct != (tc.overrides != nil) {
+				t.Fatalf("fixture: a direct call to %s priced = %t", servedKey, direct)
+			}
+			p := New(true, func() *modeldb.ModelDB { return db }, nil, nil)
+			rc := embeddingRC(alias, provider, &models.EmbeddingRequest{Model: servedKey})
+			p.ProcessResponse(context.Background(), rc)
+			cost, present := rc.Metadata["cost"]
+			if rc.Metadata["cost_source"] != tc.source || present {
+				t.Fatalf("cost_source=%q cost=%q present=%t; want %q with no cost", rc.Metadata["cost_source"], cost, present, tc.source)
+			}
+		})
+	}
+}
+
+// The org's config is read once per request. An org that moves its price from
+// the served model to the alias while the request is costed is judged by one
+// config, never by neither: here by the first, under which the served model's
+// org price keeps the request unpriced.
+func TestRoutedEmbeddingReadsOrgConfigOnce(t *testing.T) {
+	db := modeldb.New(modeldb.BundledModels, nil)
+	orgPrices := func(model string) *tenant.OrgConfig {
+		return &tenant.OrgConfig{CostTracking: &tenant.CostTrackingConfig{Enabled: true, CustomPricing: map[string]*tenant.CustomPricing{model: {InputPerMTok: 1}}}}
+	}
+	store := tenant.NewStore()
+	store.Set("org-1", orgPrices("doubao-embedding"))
+	p := New(true, func() *modeldb.ModelDB { return db }, store, nil)
+	// The price table is looked up after the alias's org price is checked and
+	// before the served model's is; the org's update lands in between.
+	p.SetPriceTables(func(*models.RequestContext) string {
+		store.Set("org-1", orgPrices("team-embed-alias"))
+		return ""
+	})
+	rc := embeddingRC("team-embed-alias", "volcengine", &models.EmbeddingRequest{Model: "doubao-embedding"})
+	rc.Metadata[tenant.MetadataKeyOrgID] = "org-1"
+	p.ProcessResponse(context.Background(), rc)
+	if cost, present := rc.Metadata["cost"]; present || rc.Metadata["cost_source"] != CostSourceUnpriced {
+		t.Fatalf("cost_source=%q cost=%q present=%t; want %q with no cost", rc.Metadata["cost_source"], cost, present, CostSourceUnpriced)
+	}
+}
+
+// An alias with a rate of its own that the embedding calculator does not
+// apply, here per query, is not a name with no price: routed to a free model,
+// it stays unpriced. An alias override that states no rate keeps the label.
+func TestRoutedEmbeddingAliasWithOwnRateStaysUnpriced(t *testing.T) {
+	const alias = "team-embed-alias"
+	perQuery, maxInput := 0.001, 8192
+	for _, tc := range []struct {
+		name     string
+		override modeldb.ModelOverride
+		source   string
+	}{
+		{"per-query-rate", modeldb.ModelOverride{Pricing: &modeldb.PricingOverride{InputPerQuery: &perQuery}}, "unpriced"},
+		{"no-rate", modeldb.ModelOverride{MaxInputTokens: &maxInput}, "catalogue"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := modeldb.New(modeldb.BundledModels, map[string]modeldb.ModelOverride{alias: tc.override})
+			if _, ok := db.CalculateCost(alias, 1000, 0, modeldb.CostOptions{}); ok || db.StatedFree(alias, "volcengine", "") {
+				t.Fatalf("fixture: %s must have no token price and not be stated free", alias)
+			}
+			p := New(true, func() *modeldb.ModelDB { return db }, nil, nil)
+			rc := embeddingRC(alias, "volcengine", &models.EmbeddingRequest{Model: "doubao-embedding"})
+			p.ProcessResponse(context.Background(), rc)
+			cost, present := rc.Metadata["cost"]
+			if rc.Metadata["cost_source"] != tc.source || present {
+				t.Fatalf("cost_source=%q cost=%q present=%t; want %q with no cost", rc.Metadata["cost_source"], cost, present, tc.source)
 			}
 		})
 	}

@@ -157,20 +157,23 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		model = rc.Model
 	}
 
-	// Check for per-org custom pricing.
+	// Check for per-org custom pricing. The org's config is read once, so the
+	// served-key check below sees the same config as this one.
+	var orgPricing *tenant.CostTrackingConfig
 	if p.tenantStore != nil {
-		orgID := rc.Metadata[tenant.MetadataKeyOrgID]
-		if orgID != "" {
-			orgCfg := p.tenantStore.Get(orgID)
-			if orgCfg != nil && orgCfg.CostTracking != nil && orgCfg.CostTracking.Enabled && len(orgCfg.CostTracking.CustomPricing) > 0 {
-				if orgCost, done := p.tryOrgPricing(rc, model, orgCfg.CostTracking); done {
-					if orgCost > 0 {
-						rc.Metadata["cost"] = fmt.Sprintf("%.6f", orgCost)
-						rc.Metadata["cost_source"] = CostSourceOrgCustom
-					}
-					return pipeline.ResultContinue()
-				}
+		if orgID := rc.Metadata[tenant.MetadataKeyOrgID]; orgID != "" {
+			if orgCfg := p.tenantStore.Get(orgID); orgCfg != nil && orgCfg.CostTracking != nil && orgCfg.CostTracking.Enabled {
+				orgPricing = orgCfg.CostTracking
 			}
+		}
+	}
+	if orgPricing != nil && len(orgPricing.CustomPricing) > 0 {
+		if orgCost, done := p.tryOrgPricing(rc, model, orgPricing); done {
+			if orgCost > 0 {
+				rc.Metadata["cost"] = fmt.Sprintf("%.6f", orgCost)
+				rc.Metadata["cost_source"] = CostSourceOrgCustom
+			}
+			return pipeline.ResultContinue()
 		}
 	}
 
@@ -197,16 +200,15 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	var billed float64
 	consultFree, consultRequested := false, false
 	priceHint := tokenPriceHint
-	// servedKey is the exact model an embedding was sent upstream as. It only
-	// labels a stated-free request; prices stay keyed by the requested name.
+	// servedKey is the exact model the adapter sent an embedding upstream as.
+	// It only labels a stated-free request; prices stay keyed by the requested
+	// name.
 	var servedKey string
 
 	switch rc.EndpointType {
 	case "embedding":
 		consultFree = true
-		if rc.EmbeddingRequest != nil {
-			servedKey = rc.EmbeddingRequest.Model
-		}
+		servedKey = rc.EmbeddingServedModel
 		if rc.EmbeddingResponse != nil && rc.EmbeddingResponse.Usage != nil {
 			billed = float64(rc.EmbeddingResponse.Usage.PromptTokens)
 			cost, ok = db.CalculateCost(model, rc.EmbeddingResponse.Usage.PromptTokens, 0, opts)
@@ -326,7 +328,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		if catalogueOK {
 			rc.Metadata[MetadataCatalogue] = fmt.Sprintf("%.6f", catalogue*factor)
 		}
-	} else if billed > 0 && consultFree && (db.StatedFree(served, rc.Provider, table) || (consultRequested && db.StatedFree(rc.Model, rc.Provider, table)) || p.servedKeyStatedFree(db, rc, servedKey, served, table)) {
+	} else if billed > 0 && consultFree && (db.StatedFree(served, rc.Provider, table) || (consultRequested && db.StatedFree(rc.Model, rc.Provider, table)) || servedKeyStatedFree(db, rc, orgPricing, servedKey, served, table)) {
 		// A stated zero corrects provenance only. Setting cost here would
 		// change budget and header behavior for previously unpriced requests.
 		rc.Metadata["cost_source"] = CostSourceCatalogue
@@ -356,16 +358,24 @@ func (p *Plugin) aliasCostFactor(rc *models.RequestContext) float64 {
 
 // servedKeyStatedFree reports whether an embedding routed from served, a name
 // with no price, to servedKey went to a model the catalogue states is free.
-// The lookup is exact and strips no namespace. An org price for servedKey
-// outranks the catalogue, so the request then stays unpriced.
-func (p *Plugin) servedKeyStatedFree(db *modeldb.ModelDB, rc *models.RequestContext, servedKey, served, table string) bool {
+// The free lookup is exact and strips no namespace. The request stays
+// unpriced when either name has a price the gateway did not charge: an org
+// price for servedKey (orgPricing, the config the alias was checked against),
+// a rate on served the embedding calculator does not apply, or a price the
+// calculator finds for servedKey, as a direct call to it would be charged.
+// Those prices only withhold the label; nothing is charged from them.
+func servedKeyStatedFree(db *modeldb.ModelDB, rc *models.RequestContext, orgPricing *tenant.CostTrackingConfig, servedKey, served, table string) bool {
 	if rc.EndpointType != "embedding" || rc.Provider == "" || servedKey == "" || servedKey == served {
 		return false
 	}
-	if orgID := rc.Metadata[tenant.MetadataKeyOrgID]; p.tenantStore != nil && orgID != "" {
-		if orgCfg := p.tenantStore.Get(orgID); orgCfg != nil && orgCfg.CostTracking != nil && orgCfg.CostTracking.Enabled && orgCfg.CostTracking.CustomPricing[servedKey] != nil {
-			return false
-		}
+	if orgPricing != nil && orgPricing.CustomPricing[servedKey] != nil {
+		return false
+	}
+	if m, ok := db.Get(db.PriceKey(served, rc.Provider, table)); ok && m.Pricing != (modeldb.PricingInfo{}) {
+		return false
+	}
+	if _, priced := db.CalculateCost(db.PriceKey(servedKey, rc.Provider, table), 0, 0, modeldb.CostOptions{}); priced {
+		return false
 	}
 	return db.StatedFree(servedKey, rc.Provider, table)
 }

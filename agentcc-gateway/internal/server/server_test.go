@@ -1779,6 +1779,17 @@ func (o *embeddingLabelObserver) ProcessResponse(_ context.Context, rc *models.R
 	return pipeline.ResultContinue()
 }
 
+// shutdownOnCleanup stops srv when the test ends. New starts the async
+// workers whether or not the server ever listens.
+func shutdownOnCleanup(t *testing.T, srv *Server) {
+	t.Helper()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+	})
+}
+
 // An embedding alias with no price, sent upstream as a model the catalogue
 // states is free, is labelled catalogue from the name it was sent as, on each
 // route that changes that name: a routing target's model_override, a
@@ -1876,6 +1887,7 @@ func TestCreateEmbedding_RoutedAliasLabelledFromServedModel(t *testing.T) {
 			observer := &embeddingLabelObserver{}
 			cost := costplugin.New(true, db.Load, tenantStore, nil)
 			srv := New(cfg, "", registry, pipeline.NewEngine(cost, observer), nil, nil, nil, nil, db, tenantStore, nil)
+			shutdownOnCleanup(t, srv)
 			cost.SetPriceTables(srv.ServedPriceTableName)
 			srv.ready.Store(true)
 
@@ -1922,6 +1934,211 @@ func TestCreateEmbedding_RoutedAliasLabelledFromServedModel(t *testing.T) {
 				t.Fatalf("ResolvedModel=%q Model=%q Provider=%q; want \"\", %q, embedder", got.resolvedModel, got.model, got.provider, alias)
 			}
 		})
+	}
+}
+
+// The Cohere adapter drops the "cohere/" prefix of a routing target's
+// model_override before sending it. The label follows the name the adapter
+// sent, a model the catalogue states is free, not the prefixed one it was
+// given, which the catalogue does not list. Nothing is priced.
+func TestCreateEmbedding_CohereRouteLabelledFromModelSent(t *testing.T) {
+	const alias, servedModel, internalKey = "team-embed-alias", "doubao-embedding", "sk-agentcc-embed-internal"
+	const override = "cohere/" + servedModel
+	var sent atomic.Value
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path != "/v2/embed" {
+			_, _ = io.WriteString(w, `{"object":"list","data":[]}`)
+			return
+		}
+		var req struct {
+			Model string `json:"model"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		sent.Store(req.Model)
+		_, _ = io.WriteString(w, `{"id":"embed-1","embeddings":{"float":[[0.1,0.2,0.3]]},"texts":["hello"],"meta":{"billed_units":{"input_tokens":3}}}`)
+	}))
+	defer mock.Close()
+
+	cfg := config.DefaultConfig()
+	cfg.Auth.Enabled = true
+	cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "embed-internal", Key: internalKey, Owner: "test-org", KeyType: "internal", Metadata: map[string]string{"org_id": "org-embed"}}}
+	cfg.Providers["embedder"] = config.ProviderConfig{BaseURL: mock.URL, APIKey: "platform-embed-key", APIFormat: "cohere", Models: []string{servedModel}}
+	// A second provider, so the alias has no only-provider default.
+	cfg.Providers["other"] = config.ProviderConfig{BaseURL: mock.URL, APIKey: "platform-other-key", APIFormat: "openai", Models: []string{"other-model"}}
+	cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{alias: {{Provider: "embedder", ModelOverride: override}}}
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("creating registry: %v", err)
+	}
+	tenantStore := tenant.NewStore()
+	db := testModelDBPtr()
+	if !db.Load().StatedFree(servedModel, "embedder", "") || db.Load().StatedFree(override, "embedder", "") || db.Load().StatedFree(alias, "embedder", "") {
+		t.Fatalf("fixture: %s must be stated free, and %s and %s not", servedModel, override, alias)
+	}
+	observer := &embeddingLabelObserver{}
+	cost := costplugin.New(true, db.Load, tenantStore, nil)
+	srv := New(cfg, "", registry, pipeline.NewEngine(cost, observer), nil, nil, nil, nil, db, tenantStore, nil)
+	shutdownOnCleanup(t, srv)
+	cost.SetPriceTables(srv.ServedPriceTableName)
+	srv.ready.Store(true)
+
+	req := httptest.NewRequest("POST", "/v1/embeddings", bytes.NewBufferString(fmt.Sprintf(`{"model":%q,"input":"hello"}`, alias)))
+	req.Header.Set("Authorization", "Bearer "+internalKey)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.httpServer.Handler.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d; body=%s", w.Code, http.StatusOK, w.Body.String())
+	}
+	if got, _ := sent.Load().(string); got != servedModel {
+		t.Fatalf("upstream model = %q, want %q", got, servedModel)
+	}
+	for _, header := range []string{"x-agentcc-cost", "x-agentcc-model-used"} {
+		if got := w.Header().Values(header); len(got) != 0 {
+			t.Fatalf("%s = %q, want no header", header, got)
+		}
+	}
+	observer.mu.Lock()
+	defer observer.mu.Unlock()
+	if len(observer.seen) != 1 {
+		t.Fatalf("post plugins ran %d times, want 1", len(observer.seen))
+	}
+	got := observer.seen[0]
+	if got.metadata["cost_source"] != costplugin.CostSourceCatalogue {
+		t.Fatalf("cost_source = %q, want %q", got.metadata["cost_source"], costplugin.CostSourceCatalogue)
+	}
+	if amount, ok := got.metadata["cost"]; ok {
+		t.Fatalf("cost = %q, want none", amount)
+	}
+	if got.resolvedModel != "" || got.model != alias || got.provider != "embedder" {
+		t.Fatalf("ResolvedModel=%q Model=%q Provider=%q; want \"\", %q, embedder", got.resolvedModel, got.model, got.provider, alias)
+	}
+}
+
+// An embedding is costed from the price table of the instance that served it,
+// even when the org's provider cache is evicted before costing and a lookup by
+// provider ID would reach the operator's instance. A model fallback sends the
+// unpriced alias to the org's provider as a model declared free only under
+// "gemini/": the Gemini table would label it catalogue, and the serving
+// instance's table leaves it unpriced.
+//
+// An org's own base_url cannot reach a loopback test server, so the org's
+// instance here is layered on the operator's OpenAI-format config and states
+// the same table. Swapping the operator's instance for a Gemini one while the
+// request is served gives the two different tables, as an org's own
+// OpenAI-compatible upstream and an operator Gemini provider sharing its ID
+// would have.
+func TestCreateEmbedding_PriceTableSurvivesOrgCacheEviction(t *testing.T) {
+	const alias, model, internalKey = "team-embed-alias", "team-free-embed", "sk-agentcc-embed-internal"
+	var onDispatch atomic.Value // func(), run while the upstream answers
+	var sent, auth atomic.Value
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		// The providers' async connectivity checks hit this mock too.
+		if !strings.HasSuffix(r.URL.Path, "/embeddings") {
+			_, _ = io.WriteString(w, `{"object":"list","data":[]}`)
+			return
+		}
+		var req models.EmbeddingRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		sent.Store(req.Model)
+		auth.Store(r.Header.Get("Authorization"))
+		if f, ok := onDispatch.Load().(func()); ok {
+			f()
+		}
+		_, _ = fmt.Fprintf(w, `{"object":"list","data":[{"object":"embedding","index":0,"embedding":[0.1,0.2,0.3]}],"model":%q,"usage":{"prompt_tokens":3,"total_tokens":3}}`, req.Model)
+	}))
+	defer mock.Close()
+
+	cfg := config.DefaultConfig()
+	cfg.Auth.Enabled = true
+	cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "embed-internal", Key: internalKey, Owner: "test-org", KeyType: "internal", Metadata: map[string]string{"org_id": "org-embed"}}}
+	cfg.Providers["embedder"] = config.ProviderConfig{BaseURL: mock.URL, APIKey: "platform-embed-key", APIFormat: "openai", Models: []string{"other-embed"}}
+	// A second provider, so the alias has no only-provider default.
+	cfg.Providers["other"] = config.ProviderConfig{BaseURL: mock.URL, APIKey: "platform-other-key", APIFormat: "openai", Models: []string{"other-model"}}
+	cfg.Routing.ModelFallbacks = map[string][]string{alias: {model}}
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("creating registry: %v", err)
+	}
+	geminiCfg := config.DefaultConfig()
+	geminiCfg.Providers["embedder"] = config.ProviderConfig{BaseURL: mock.URL, APIKey: "platform-gemini-key", APIFormat: "gemini"}
+	geminiRegistry, err := providers.NewRegistry(geminiCfg)
+	if err != nil {
+		t.Fatalf("creating gemini registry: %v", err)
+	}
+	geminiEmbedder, ok := geminiRegistry.GetProvider("embedder")
+	if !ok || providers.PriceTableName(geminiEmbedder) != "gemini" {
+		t.Fatal("fixture: the replacement instance must state the gemini table")
+	}
+
+	tenantStore := tenant.NewStore()
+	tenantStore.Set("org-embed", &tenant.OrgConfig{Providers: map[string]*tenant.ProviderConfig{
+		"embedder": {Enabled: true, APIKey: "org-embed-key", Models: []string{model}},
+	}})
+	zero := 0.0
+	db := modeldb.New(modeldb.BundledModels, map[string]modeldb.ModelOverride{
+		"gemini/" + model: {Pricing: &modeldb.PricingOverride{InputPerToken: &zero, OutputPerToken: &zero}},
+	})
+	if !db.StatedFree(model, "embedder", "gemini") || db.StatedFree(model, "embedder", "") || db.StatedFree(alias, "embedder", "gemini") {
+		t.Fatalf("fixture: %s must be stated free in the gemini table only, and %s nowhere", model, alias)
+	}
+	var dbPtr atomic.Pointer[modeldb.ModelDB]
+	dbPtr.Store(db)
+	observer := &embeddingLabelObserver{}
+	cost := costplugin.New(true, dbPtr.Load, tenantStore, nil)
+	srv := New(cfg, "", registry, pipeline.NewEngine(cost, observer), nil, nil, nil, nil, &dbPtr, tenantStore, nil)
+	shutdownOnCleanup(t, srv)
+	cost.SetPriceTables(srv.ServedPriceTableName)
+	srv.ready.Store(true)
+	onDispatch.Store(func() {
+		srv.handlers.orgProviderCache.Evict("org-embed")
+		registry.RegisterProvider("embedder", geminiEmbedder, nil)
+	})
+
+	req := httptest.NewRequest("POST", "/v1/embeddings", bytes.NewBufferString(fmt.Sprintf(`{"model":%q,"input":"hello"}`, alias)))
+	req.Header.Set("Authorization", "Bearer "+internalKey)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.httpServer.Handler.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d; body=%s", w.Code, http.StatusOK, w.Body.String())
+	}
+	if got, _ := sent.Load().(string); got != model {
+		t.Fatalf("upstream model = %q, want %q", got, model)
+	}
+	if got, _ := auth.Load().(string); got != "Bearer org-embed-key" {
+		t.Fatalf("upstream authorization = %q; the org's instance did not serve", got)
+	}
+	if got := srv.handlers.orgProviderCache.Get("org-embed", "embedder"); got != nil {
+		t.Fatal("fixture: the org's instance must be evicted before costing")
+	}
+	if got := srv.ServedPriceTableName(&models.RequestContext{Provider: "embedder", Metadata: map[string]string{"org_id": "org-embed", "org_provider_model_match": model}}); got != "gemini" {
+		t.Fatalf("fixture: a lookup by provider ID after the eviction reads %q, want gemini", got)
+	}
+	observer.mu.Lock()
+	defer observer.mu.Unlock()
+	if len(observer.seen) != 1 {
+		t.Fatalf("post plugins ran %d times, want 1", len(observer.seen))
+	}
+	got := observer.seen[0]
+	if got.metadata["org_provider_model_match"] == "" || got.metadata["fallback_model"] != model {
+		t.Fatalf("the request did not take the org's provider by model fallback: %v", got.metadata)
+	}
+	if got.metadata["cost_source"] != costplugin.CostSourceUnpriced {
+		t.Fatalf("cost_source = %q, want %q from the serving instance's table", got.metadata["cost_source"], costplugin.CostSourceUnpriced)
+	}
+	if amount, ok := got.metadata["cost"]; ok {
+		t.Fatalf("cost = %q, want none", amount)
 	}
 }
 

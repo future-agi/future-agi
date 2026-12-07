@@ -113,6 +113,10 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		// The cost plugin reads both from the instance that served: the
+		// model it sent upstream, and its price table (see pinPriceTable).
+		rc.EmbeddingServedModel = providers.EmbeddingModelName(ep, rc.EmbeddingRequest.Model)
+		pinPriceTable(rc, provider)
 		rc.EmbeddingResponse = resp
 		return nil
 	}
