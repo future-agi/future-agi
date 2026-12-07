@@ -19,6 +19,7 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import IntegrityError, connection, transaction
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
 from accounts.management.commands import backfill_default_workspace_access as cmd
 from accounts.models.organization import Organization
@@ -1124,3 +1125,132 @@ def test_inactive_and_soft_deleted_org_memberships_are_not_selected(tmp_path):
     assert _delta(after, before, cmd.LEGACY_ONLY) == 0
     for user in (inactive, removed):
         assert not WorkspaceMembership._base_manager.filter(user=user).exists()
+
+
+# Each way a member's workspace membership is turned off, written to the row
+# exactly as that path writes it. ``row`` is the member's active row in a team
+# workspace; ``workspace`` is that team workspace.
+
+
+def _removed_with_delete_flag(row, workspace):
+    # DeleteUserAPIView, workspace level (workspace_management.py).
+    row.is_active = False
+    row.deleted = True
+    row.save()
+
+
+def _removed_by_manage_team(row, workspace):
+    # ManageTeamView.delete with a workspace (workspace_management.py).
+    row.is_active = False
+    row.save()
+
+
+def _removed_from_workspace_members(row, workspace):
+    # WorkspaceMembershipView.delete (accounts/views/workspace.py).
+    row.is_active = False
+    row.save()
+
+
+def _removed_from_managed_workspaces(row, workspace):
+    # MemberRemoveAPIView by a Workspace Admin (rbac_views.py).
+    WorkspaceMembership._base_manager.filter(
+        user_id=row.user_id,
+        workspace_id__in={workspace.id},
+        is_active=True,
+        deleted=False,
+    ).update(is_active=False)
+
+
+def _revoked_by_role_update(row, workspace):
+    # The workspace-access revoke of a role update (member_role_service.py).
+    WorkspaceMembership._base_manager.filter(pk=row.pk, is_active=True).update(
+        is_active=False, deleted=True, deleted_at=timezone.now()
+    )
+
+
+def _removed_by_workspace_member_remove(row, workspace):
+    # WorkspaceMemberRemoveAPIView (rbac_views.py): the model's soft delete.
+    row.delete()
+
+
+def _workspace_deleted(row, workspace):
+    # Deleting the workspace (accounts/views/workspace.py): the workspace and
+    # every row in it are turned off; nothing is marked deleted.
+    workspace.is_active = False
+    workspace.save()
+    WorkspaceMembership.no_workspace_objects.filter(workspace=workspace).update(
+        is_active=False
+    )
+
+
+REMOVALS = [
+    _removed_with_delete_flag,
+    _removed_by_manage_team,
+    _removed_from_workspace_members,
+    _removed_from_managed_workspaces,
+    _revoked_by_role_update,
+    _removed_by_workspace_member_remove,
+    _workspace_deleted,
+]
+
+
+@pytest.mark.parametrize("remove", REMOVALS, ids=lambda remove: remove.__name__)
+def test_a_member_with_an_earlier_removal_is_skipped_and_counted(tmp_path, remove):
+    before = _counts(_run())
+    organization, owner, default = _organization()
+    team = _team(organization, owner)
+    member = _person(organization, OrganizationRoles.MEMBER, Level.MEMBER)
+    remove(_join(member, team, OrganizationRoles.WORKSPACE_MEMBER), team)
+
+    after = _counts(_run())
+    _run("--apply", "--backup-file", _backup(tmp_path))
+
+    assert _delta(after, before, cmd.EARLIER_REMOVAL) == 1
+    assert _delta(after, before, cmd.TO_ADD) == 0
+    assert not _rows(default, member).exists()
+
+
+def test_a_never_assigned_member_is_still_planned_beside_a_removed_one(tmp_path):
+    before = _counts(_run())
+    organization, owner, default = _organization()
+    team = _team(organization, owner)
+    never_assigned = _person(organization, OrganizationRoles.MEMBER, Level.MEMBER)
+    removed = _person(organization, OrganizationRoles.MEMBER, Level.MEMBER)
+    _removed_by_manage_team(
+        _join(removed, team, OrganizationRoles.WORKSPACE_MEMBER), team
+    )
+
+    out = _run()
+    _run("--apply", "--backup-file", _backup(tmp_path))
+
+    after = _counts(out)
+    # The dry run prints the new line with the other plan counts.
+    assert f"{cmd.EARLIER_REMOVAL}: {after[cmd.EARLIER_REMOVAL]}" in out.splitlines()
+    assert _delta(after, before, cmd.EARLIER_REMOVAL) == 1
+    assert _delta(after, before, cmd.TO_ADD) == 1
+    assert _rows(default, never_assigned).get().role == MEMBER_WS_ROLE
+    assert not _rows(default, removed).exists()
+
+
+@pytest.mark.parametrize("remove", REMOVALS, ids=lambda remove: remove.__name__)
+def test_a_removal_after_the_count_is_skipped_at_write_time(
+    tmp_path, monkeypatch, remove
+):
+    organization, owner, default = _organization()
+    team = _team(organization, owner)
+    member = _person(organization, OrganizationRoles.MEMBER, Level.MEMBER)
+    row = {}
+
+    def change():
+        # Joined and then turned off after the count, so only the write-time
+        # check can see it.
+        row["row"] = _join(member, team, OrganizationRoles.WORKSPACE_MEMBER)
+        remove(row["row"], team)
+
+    planned = _only(monkeypatch, organization, after_count=change)
+    counts = _counts(_run("--apply", "--backup-file", _backup(tmp_path)))
+
+    assert len(planned) == 1
+    assert counts[cmd.WRITTEN] == 0
+    assert counts[cmd.CHANGED_SINCE_COUNT] == 1
+    assert not _rows(default, member).exists()

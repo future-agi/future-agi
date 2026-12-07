@@ -11,11 +11,42 @@ coding-standards/03-architecture-and-layers.
 """
 
 import structlog
+from django.db.models import Q
 
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import WorkspaceMembership
 
 logger = structlog.get_logger(__name__)
+
+
+def _removed_workspace_memberships():
+    """Every workspace membership that was turned off or soft-deleted.
+
+    Includes soft-deleted rows, and rows in workspaces in any state: turning a
+    member off in a workspace and deleting the workspace write the same fields,
+    so a row either of them turned off counts.
+    """
+    return WorkspaceMembership._base_manager.filter(
+        Q(deleted=True) | Q(is_active=False)
+    )
+
+
+def has_removed_workspace_membership(user_id, organization_id) -> bool:
+    """Whether the user has a removed workspace membership in the organization."""
+    return (
+        _removed_workspace_memberships()
+        .filter(user_id=user_id, workspace__organization_id=organization_id)
+        .exists()
+    )
+
+
+def removed_workspace_membership_pairs() -> set:
+    """``(user id, organization id)`` of every removed workspace membership."""
+    return set(
+        _removed_workspace_memberships().values_list(
+            "user_id", "workspace__organization_id"
+        )
+    )
 
 
 def resolve_org_membership(user, organization):

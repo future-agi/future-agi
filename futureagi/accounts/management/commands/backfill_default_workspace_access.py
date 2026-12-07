@@ -6,7 +6,9 @@ This command gives each of them an active membership in the organization's
 default workspace, at the workspace role a first sign-in gives
 (``APIKeyAuthentication._get_or_create_default_workspace``), through the same
 ``create_workspace_membership`` service. It never creates a default workspace:
-an organization without one is skipped and counted.
+an organization without one is skipped and counted. A member with any turned
+off or soft-deleted workspace membership in the organization is skipped and
+counted too (``has_removed_workspace_membership``).
 
 The default run only counts. ``--apply`` first saves the rows it will write to
 ``--backup-file`` (a new file, mode 0600), each with the primary key and role it
@@ -34,7 +36,11 @@ from django.utils import timezone
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
-from accounts.services.workspace_membership import create_workspace_membership
+from accounts.services.workspace_membership import (
+    create_workspace_membership,
+    has_removed_workspace_membership,
+    removed_workspace_membership_pairs,
+)
 from accounts.utils import lock_account_and_membership
 from tfc.constants.levels import Level
 from tfc.routers import force_primary
@@ -57,6 +63,7 @@ CHECKED = "active organization memberships checked"
 ADMIN_OR_ABOVE = "at Admin or above (not changed)"
 IN_A_WORKSPACE = "below Admin, already in a workspace (skipped)"
 EARLIER_ROW = "below Admin, earlier row in the default workspace kept (skipped)"
+EARLIER_REMOVAL = "below Admin, earlier removal from a workspace kept (skipped)"
 NO_DEFAULT_PAIRS = "below Admin, organization has no default workspace (skipped)"
 NO_DEFAULT_ORGS = "organizations with no default workspace (skipped)"
 LEGACY_ONLY = "active accounts with no membership row for their organization"
@@ -67,6 +74,7 @@ PLAN_LABELS = (
     ADMIN_OR_ABOVE,
     IN_A_WORKSPACE,
     EARLIER_ROW,
+    EARLIER_REMOVAL,
     NO_DEFAULT_PAIRS,
     NO_DEFAULT_ORGS,
     LEGACY_ONLY,
@@ -173,6 +181,7 @@ def _plan():
     defaults = _default_workspace_ids()
     in_a_workspace = _pairs_in_a_workspace()
     default_rows = _default_workspace_rows()
+    removed = removed_workspace_membership_pairs()
     orgs_without_default = set()
     active = OrganizationMembership.no_workspace_objects.filter(
         is_active=True, user__is_active=True
@@ -195,6 +204,10 @@ def _plan():
             continue
         if (workspace_id, membership.user_id) in default_rows:
             counts[EARLIER_ROW] += 1
+            continue
+        # A member turned off in any workspace here is not added back.
+        if (membership.user_id, membership.organization_id) in removed:
+            counts[EARLIER_REMOVAL] += 1
             continue
         pairs.append(
             _Pair(
@@ -273,7 +286,11 @@ def _write_one(pair):
     earlier_row = WorkspaceMembership._base_manager.filter(
         workspace=workspace, user_id=pair.user_id
     ).exists()
-    if in_a_workspace or earlier_row:
+    if (
+        in_a_workspace
+        or earlier_row
+        or has_removed_workspace_membership(pair.user_id, pair.organization_id)
+    ):
         return CHANGED_SINCE_COUNT
     try:
         # A savepoint, so a concurrent insert of the same row does not end
