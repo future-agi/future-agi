@@ -393,6 +393,17 @@ class SecretKeyAPIViewSet(ViewSet):
                     return self._gm.not_found("Environment not found")
                 workspace = environment.workspace
 
+            # A key minted with a workspace-bound API key belongs to that key's
+            # workspace, so it acts only there too.
+            caller_key = getattr(request, "org_api_key", None)
+            if (
+                workspace is None
+                and caller_key is not None
+                and caller_key.workspace_id is not None
+                and caller_key.type != "system"
+            ):
+                workspace = caller_key.workspace
+
             # A coding agent or RL trainer key acts as its minter but names no user, so
             # builds that predate it refuse it instead of acting as that person.
             owner = (

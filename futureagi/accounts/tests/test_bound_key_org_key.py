@@ -84,3 +84,41 @@ def test_a_signed_in_admin_reads_the_organization_key():
     response = client.get(ORGANIZATION_KEY)
 
     assert response.status_code == status.HTTP_200_OK, response.data
+
+
+def _mint(client, name):
+    response = client.post(
+        "/accounts/key/generate_secret_key/", {"key_name": name}, format="json"
+    )
+    assert response.status_code == status.HTTP_200_OK, response.data
+    return OrgApiKey.no_workspace_objects.get(name=name)
+
+
+def _key_client(key):
+    client = APIClient()
+    client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+    return client
+
+
+def test_a_key_minted_with_a_workspace_bound_key_is_bound_to_that_workspace():
+    key = _admin_key()
+
+    minted = _mint(_key_client(key), "minted-by-bound-key")
+
+    assert minted.workspace_id == key.workspace_id
+    response = _read_organization_key(minted)
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.data
+
+
+def test_a_key_minted_without_a_workspace_bound_caller_is_not_bound():
+    key = _admin_key()
+    OrgApiKey.no_workspace_objects.filter(pk=key.pk).update(workspace=None)
+    admin = key.user
+    session = APIClient()
+    session.force_authenticate(user=admin)
+
+    by_key = _mint(_key_client(key), "minted-by-unbound-key")
+    by_session = _mint(session, "minted-by-session")
+
+    assert by_key.workspace_id is None
+    assert by_session.workspace_id is None
