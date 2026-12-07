@@ -12,6 +12,7 @@ import contextvars
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from copy import deepcopy
+from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
@@ -68,6 +69,25 @@ _engine_task_selection: contextvars.ContextVar[dict[str, Any] | None] = (
 # landing on the re-claimed row under the abandoned run's config hash.
 _engine_entry_epoch: contextvars.ContextVar[datetime | None] = contextvars.ContextVar(
     "eval_engine_entry_epoch", default=None
+)
+
+
+@dataclass
+class MaterializeTally:
+    """Counts kept across every ``materialize_pending`` call in one block.
+
+    ``skipped`` is the number of desired row ids that produced no entry: rows
+    whose span/root could not be found, or every row when the task has no
+    evals.
+    """
+
+    skipped: int = 0
+
+
+# Set by ``tallying_materialize`` so a reconcile pass can report its counts
+# without changing ``materialize_pending``'s signature or return value.
+_materialize_tally: contextvars.ContextVar[MaterializeTally | None] = (
+    contextvars.ContextVar("eval_materialize_tally", default=None)
 )
 
 # Identity / FK / lifecycle columns the materialized entry already owns — the
@@ -129,6 +149,18 @@ def running_entry_epoch(epoch: datetime) -> Iterator[None]:
         yield
     finally:
         _engine_entry_epoch.reset(token)
+
+
+@contextmanager
+def tallying_materialize() -> Iterator[MaterializeTally]:
+    """Within this block, ``materialize_pending`` adds its counts to the
+    yielded tally."""
+    tally = MaterializeTally()
+    token = _materialize_tally.set(tally)
+    try:
+        yield tally
+    finally:
+        _materialize_tally.reset(token)
 
 
 def in_engine_write_mode() -> bool:
@@ -209,8 +241,11 @@ def materialize_pending(
     ``ceiling`` (the reconcile pass's frozen now) upper-bounds the continuous
     arrival window so a slow pass can't leave rows above the next cursor.
     """
+    tally = _materialize_tally.get()
     evals = list(task.evals.all())
     if not evals:
+        if tally is not None and resolved_row_ids is not None:
+            tally.skipped += sum(1 for _ in resolved_row_ids)
         return 0
     hashes = {cfg.id: resolved_config_hash(cfg) for cfg in evals}
     target_type = _TARGET_TYPE[task.row_type]
@@ -239,6 +274,8 @@ def materialize_pending(
                 fks = fk_by_id.get(identity)
                 if fks is None:
                     # e.g. a trace with no root span, or a span gone from CH.
+                    if tally is not None:
+                        tally.skipped += 1
                     continue
                 for cfg in evals:
                     entry_fields = dict(fks)

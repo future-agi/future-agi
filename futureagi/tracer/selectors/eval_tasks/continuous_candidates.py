@@ -42,6 +42,9 @@ _SAMPLE_CHUNK = 1_000
 _SPAN_IDENTITY_BATCH_SIZE = 1_000
 _CANDIDATE_ID_BATCH_SIZE = 1_000
 _RELATION_PAGE_SIZE = 200
+# A CDC landing time before 2000-01-01 UTC (epoch microseconds) was never
+# filled in: the row carries the 1970 column zero instead of when it landed.
+_CDC_UNSET_SYNCED_AT_BEFORE_US = 946_684_800_000_000
 _MAX_STATEMENT_TIMEOUT_MS = 30_000
 _READ_SETTINGS = {
     "max_execution_time": 30,
@@ -732,7 +735,8 @@ def _read_changed_eval_refs(
         }
     else:
         arrival_column = "_peerdb_synced_at"
-        arrival_predicate = _arrival_window_sql(arrival_column)
+        # A row without a landing time is windowed on its own change time.
+        arrival_predicate = _cdc_arrival_window_sql(arrival_column, "updated_at")
         bounds = _arrival_window_bounds(floor, ceiling)
     return _read_relation_refs_paged(
         analytics,
@@ -757,12 +761,13 @@ def _read_changed_annotation_refs(
     # Production score rows carry the denormalized tracer project UUID. Scope
     # before LIMIT so unrelated tenants cannot crowd out this task, then map
     # the bounded refs through spans to preserve exact trace/span/session shape.
+    # A row without a landing time is windowed on its own change time.
     return _read_relation_refs_paged(
         analytics,
         project_id=project_id,
         table="model_hub_score",
         arrival_column="_peerdb_synced_at",
-        arrival_predicate=_arrival_window_sql("_peerdb_synced_at"),
+        arrival_predicate=_cdc_arrival_window_sql("_peerdb_synced_at", "updated_at"),
         bounds=_arrival_window_bounds(floor, ceiling),
         project_predicate="AND tracer_project_id = toUUID(%(project_id)s)",
         budget=budget,
@@ -1338,6 +1343,28 @@ def _arrival_window_sql(arrival_column: str) -> str:
     order_sql = _arrival_order_sql(arrival_column)
     return (
         f"{order_sql} >= %(arrival_floor_us)s AND {order_sql} < %(arrival_ceiling_us)s"
+    )
+
+
+def _cdc_arrival_window_sql(arrival_column: str, fallback_column: str) -> str:
+    """``[floor, ceiling)`` on a CDC landing time, else on the row's own time.
+
+    A CDC row is in the window when its landing time is. A row whose landing
+    time was never filled (the 1970 sentinel, anything before
+    ``_CDC_UNSET_SYNCED_AT_BEFORE_US``) is in the window when
+    ``fallback_column`` is. A row with a real landing time is judged on that
+    time only: landing outside the window keeps it out even when its change
+    time is inside. The whole predicate is parenthesized because callers AND
+    tenant and keyset predicates after it.
+    """
+
+    fallback_sql = _arrival_order_sql(fallback_column)
+    return (
+        f"(({_arrival_window_sql(arrival_column)}) "
+        f"OR ({_arrival_order_sql(arrival_column)} "
+        f"< {_CDC_UNSET_SYNCED_AT_BEFORE_US} "
+        f"AND {fallback_sql} >= %(arrival_floor_us)s "
+        f"AND {fallback_sql} < %(arrival_ceiling_us)s))"
     )
 
 

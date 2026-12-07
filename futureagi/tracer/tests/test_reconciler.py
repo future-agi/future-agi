@@ -6,6 +6,7 @@ from datetime import timedelta
 
 import pytest
 from django.utils import timezone
+from structlog.testing import capture_logs
 
 import tracer.services.eval_tasks.reconciler as reconciler_module
 from tracer.models.custom_eval_config import CustomEvalConfig
@@ -1255,3 +1256,192 @@ class TestLifecycleFlows:
         reconcile(task)
         assert _live(task, status=EvalEntryStatus.COMPLETED).count() == 5
         assert _live(task).count() == 5  # no duplicates
+
+
+# Every field of the per-pass line. Counts and window bounds only: a new field
+# carrying row ids or row content fails these tests.
+_PASS_FIELDS = {
+    "event",
+    "log_level",
+    "task_id",
+    "sampled",
+    "candidates",
+    "matched",
+    "created",
+    "skipped",
+    "requeued",
+    "dropped",
+    "window_floor",
+    "covered_through",
+    "duration_ms",
+}
+
+
+def _pass_lines(logs):
+    return [line for line in logs if line["event"] == "eval_task_continuous_pass"]
+
+
+def _continuous_pass_task(project, evals=()):
+    task = _task(project, evals=evals, run_type=RunType.CONTINUOUS)
+    EvalTask.objects.filter(id=task.id).update(
+        start_time=timezone.now() - timedelta(hours=1)
+    )
+    task.refresh_from_db()
+    return task
+
+
+def _no_materialize(*_args, **_kwargs):
+    return 0
+
+
+def _resolve_to(monkeypatch, resolved):
+    monkeypatch.setattr(
+        reconciler_module,
+        "resolve_desired_rows",
+        lambda _task, *, ceiling: resolved,
+    )
+
+
+def _assert_one_pass_line(logs, task, **counts):
+    (line,) = _pass_lines(logs)
+    assert set(line) == _PASS_FIELDS
+    assert line["log_level"] == "info"
+    assert line["task_id"] == str(task.id)
+    assert line["sampled"] is False
+    assert isinstance(line["duration_ms"], int)
+    assert line["duration_ms"] >= 0
+    for name, value in counts.items():
+        assert line[name] == value, name
+    return line
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+class TestContinuousPassLog:
+    """One summary line per continuous pass, with the pass's own counts."""
+
+    def test_no_candidates(self, monkeypatch, project, custom_eval_config):
+        task = _continuous_pass_task(project, evals=[custom_eval_config])
+        floor = timezone.now() - timedelta(minutes=10)
+        proven = timezone.now() - timedelta(minutes=1)
+        _resolve_to(
+            monkeypatch,
+            ResolvedRowSet((), (), False, covered_through=proven, window_floor=floor),
+        )
+        monkeypatch.setattr(reconciler_module, "materialize_pending", _no_materialize)
+
+        with capture_logs() as logs:
+            reconcile(task)
+
+        _assert_one_pass_line(
+            logs,
+            task,
+            candidates=0,
+            matched=0,
+            created=0,
+            skipped=0,
+            requeued=0,
+            dropped=0,
+            window_floor=floor.isoformat(),
+            covered_through=proven.isoformat(),
+        )
+
+    def test_candidates_without_matches(self, monkeypatch, project, custom_eval_config):
+        task = _continuous_pass_task(project, evals=[custom_eval_config])
+        floor = timezone.now() - timedelta(minutes=10)
+        _resolve_to(
+            monkeypatch,
+            ResolvedRowSet(("changed-a", "changed-b"), (), False, window_floor=floor),
+        )
+        monkeypatch.setattr(reconciler_module, "materialize_pending", _no_materialize)
+
+        with capture_logs() as logs:
+            reconcile(task)
+
+        line = _assert_one_pass_line(
+            logs,
+            task,
+            candidates=2,
+            matched=0,
+            created=0,
+            skipped=0,
+            window_floor=floor.isoformat(),
+        )
+        # Without a narrower proof ceiling the pass covered its frozen now.
+        assert line["covered_through"] is not None
+
+    def test_task_without_evals_counts_every_match_as_skipped(
+        self, monkeypatch, project
+    ):
+        task = _continuous_pass_task(project)
+        _resolve_to(
+            monkeypatch,
+            ResolvedRowSet(("row-a", "row-b"), ("row-a", "row-b"), False),
+        )
+
+        with capture_logs() as logs:
+            result = reconcile(task)
+
+        assert result.skipped == 2
+        _assert_one_pass_line(logs, task, candidates=2, matched=2, created=0, skipped=2)
+
+    def test_historical_pass_logs_no_continuous_line(
+        self, monkeypatch, project, custom_eval_config
+    ):
+        task = _task(project, evals=[custom_eval_config])
+        _resolve_to(monkeypatch, ResolvedRowSet((), (), True))
+        monkeypatch.setattr(reconciler_module, "materialize_pending", _no_materialize)
+
+        with capture_logs() as logs:
+            reconcile(task)
+
+        assert _pass_lines(logs) == []
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+class TestContinuousPassLogMaterialized:
+    """Counts that come from real materialization against seeded CH spans."""
+
+    def test_matches_are_created(self, monkeypatch, project, custom_eval_config):
+        spans = _make_spans(project, 2, prefix="pass-created")
+        ids = tuple(span.id for span in spans)
+        task = _continuous_pass_task(project, evals=[custom_eval_config])
+        _resolve_to(
+            monkeypatch,
+            ResolvedRowSet((*ids, "changed-not-matching"), ids, False),
+        )
+
+        with capture_logs() as logs:
+            result = reconcile(task)
+
+        assert result.created == 2
+        _assert_one_pass_line(
+            logs,
+            task,
+            candidates=3,
+            matched=2,
+            created=2,
+            skipped=0,
+            requeued=0,
+            dropped=0,
+        )
+
+    def test_match_without_a_span_is_skipped(
+        self, monkeypatch, project, custom_eval_config
+    ):
+        (span,) = _make_spans(project, 1, prefix="pass-skipped")
+        missing = f"missing-{uuid.uuid4().hex[:8]}"
+        task = _continuous_pass_task(project, evals=[custom_eval_config])
+        _resolve_to(
+            monkeypatch,
+            ResolvedRowSet((span.id, missing), (span.id, missing), False),
+        )
+
+        with capture_logs() as logs:
+            result = reconcile(task)
+
+        assert result.created == 1
+        assert result.skipped == 1
+        _assert_one_pass_line(logs, task, candidates=2, matched=2, created=1, skipped=1)
+        assert _live(task, observation_span_id=missing).count() == 0

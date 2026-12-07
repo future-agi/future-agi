@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import pytest
 from django.utils import timezone
+from structlog.testing import capture_logs
 
 from tracer.models.eval_sampling import EvalSamplingCohort, EvalSamplingMember
 from tracer.models.eval_task import EvalTask, RunType
@@ -171,6 +172,62 @@ def test_closed_membership_frozen_and_all_late_contact_rows_selected(
     assert sum("WHERE selected" in sql for sql in calls) == 1
     assert EvalSamplingMember.objects.filter(cohort__task=task).count() == 1
     assert EvalSamplingCohort.objects.get(task=task).complete
+
+
+def test_sampled_pass_logs_one_summary_line(project, custom_eval_config, monkeypatch):
+    task = make_task(project, custom_eval_config)
+    stub_materialization(monkeypatch, task)
+    rows = [
+        [
+            ("trace-a-span", "session:chosen", "", 0, False),
+            ("trace-b-span", "session:chosen", "", 0, False),
+            ("other-span", "session:other", "", 0, False),
+        ]
+    ]
+
+    def stream(sql, params):
+        if "WHERE selected" in sql:
+            yield [("session:chosen", '["control",[]]', 0.5, 2)]
+        else:
+            yield from rows
+
+    monkeypatch.setattr(
+        "tracer.services.eval_tasks.sampling.service.stream_query", stream
+    )
+
+    with capture_logs() as logs:
+        result = reconcile(task)
+
+    (line,) = [e for e in logs if e["event"] == "eval_task_continuous_pass"]
+    # Counts and window bounds only, never row ids or sampling units.
+    assert set(line) == {
+        "event",
+        "log_level",
+        "task_id",
+        "sampled",
+        "candidates",
+        "matched",
+        "created",
+        "skipped",
+        "requeued",
+        "dropped",
+        "window_floor",
+        "covered_through",
+        "duration_ms",
+    }
+    assert line["task_id"] == str(task.id)
+    assert line["sampled"] is True
+    assert line["candidates"] == 3
+    assert line["matched"] == 2
+    assert line["created"] == result.created
+    assert EvalLogger.objects.filter(eval_task_id=str(task.id)).count() == 2
+    assert line["skipped"] == 0
+    assert line["requeued"] == result.requeued
+    assert line["dropped"] == result.dropped
+    # The first pass is a full read: no arrival floor.
+    assert line["window_floor"] is None
+    assert line["covered_through"] is not None
+    assert isinstance(line["duration_ms"], int)
 
 
 def test_partial_freeze_failure_rolls_back_cohort_entries_and_cursor(

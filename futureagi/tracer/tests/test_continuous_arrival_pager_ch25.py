@@ -371,3 +371,129 @@ def test_live_remap_burst_in_one_microsecond_is_read_once(ch):
 
     assert set(ids) == {str(value) for row in rows for value in row[:2]}
     assert analytics.queries == 3
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("source", ["eval", "annotation"])
+def test_cdc_window_falls_back_inside_one_parenthesized_predicate(settings, source):
+    settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
+    calls = []
+
+    class Analytics:
+        def execute_ch_query(self, query, params, *, timeout_ms, settings):
+            calls.append((query, dict(params)))
+            return _Result([])
+
+    read = getattr(pager, f"_read_changed_{source}_refs")
+    floor = datetime(2026, 12, 4, 1, 0, 0, 250_000, tzinfo=UTC)
+    read(
+        Analytics(),
+        project_id=str(uuid.uuid4()),
+        floor=floor,
+        ceiling=floor + timedelta(seconds=1),
+        budget=_budget(),
+    )
+
+    # One statement per page, as before: the fallback is a predicate only.
+    ((query, params),) = calls
+    fallback = "toUnixTimestamp64Micro(updated_at)"
+    # The whole window is one parenthesized term, so the tenant and keyset
+    # predicates ANDed after it bound both of its branches.
+    where = query.split("WHERE", 1)[1].lstrip()
+    assert where.startswith(f"(({ARRIVAL} >= %(arrival_floor_us)s")
+    assert f"{ARRIVAL} < {pager._CDC_UNSET_SYNCED_AT_BEFORE_US}" in query
+    assert f"{fallback} >= %(arrival_floor_us)s" in query
+    assert f"{fallback} < %(arrival_ceiling_us)s" in query
+    assert set(params) == {
+        "arrival_floor_us",
+        "arrival_ceiling_us",
+        "project_id",
+        "nil_uuid",
+        "relation_page_size",
+    }
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("source", ["eval", "annotation"])
+def test_live_row_without_landing_time_is_windowed_on_its_change_time(
+    ch, monkeypatch, settings, source
+):
+    """A CDC row whose landing time was never filled keeps the 1970 column
+    zero. It is read when its own ``updated_at`` is in the window; a row with
+    a real landing time is judged on that time alone."""
+
+    monkeypatch.setattr(
+        pager, "_expand_relation_ref_page", lambda *_, refs, **__: list(refs)
+    )
+    settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
+    table = "tracer_eval_logger" if source == "eval" else "model_hub_score"
+    # No DEFAULT on the landing time: an insert that omits it stores 1970.
+    ch.execute(
+        f"CREATE TABLE {table} (id UUID, trace_id Nullable(UUID), "
+        "observation_span_id Nullable(String), trace_session_id Nullable(UUID), "
+        "tracer_project_id Nullable(UUID), updated_at DateTime64(6, 'UTC'), "
+        "_peerdb_synced_at DateTime64(6, 'UTC')) "
+        "ENGINE = MergeTree ORDER BY id"
+    )
+    project, other_project = uuid.uuid4(), uuid.uuid4()
+    floor = datetime(2026, 12, 4, 5, 0, 0, tzinfo=UTC)
+    ceiling = floor + timedelta(minutes=10)
+    inside, outside = floor + timedelta(minutes=3), floor - timedelta(hours=1)
+    names = (
+        "unset_inside",
+        "unset_outside",
+        "unset_at_ceiling",
+        "real_inside",
+        "real_outside_fallback_inside",
+        "other_project_unset_inside",
+        "other_project_real_inside",
+    )
+    traces = {name: uuid.uuid4() for name in names}
+    unset = [
+        ("unset_inside", project, inside),
+        ("unset_outside", project, outside),
+        ("unset_at_ceiling", project, ceiling),
+        ("other_project_unset_inside", other_project, inside),
+    ]
+    ch.execute(
+        f"INSERT INTO {table} (id, trace_id, tracer_project_id, updated_at) VALUES",
+        [(uuid.uuid4(), traces[name], proj, at) for name, proj, at in unset],
+    )
+    real = [
+        ("real_inside", project, inside, outside),
+        ("real_outside_fallback_inside", project, outside, inside),
+        ("other_project_real_inside", other_project, inside, inside),
+    ]
+    ch.execute(
+        f"INSERT INTO {table} "
+        "(id, trace_id, tracer_project_id, _peerdb_synced_at, updated_at) VALUES",
+        [
+            (uuid.uuid4(), traces[name], proj, synced, updated)
+            for name, proj, synced, updated in real
+        ],
+    )
+    # The omitted landing time really is the 1970 column zero.
+    unset_rows = ch.execute(
+        f"SELECT count() FROM {table} "
+        "WHERE toUnixTimestamp64Micro(_peerdb_synced_at) = 0"
+    )
+    assert unset_rows == [(len(unset),)]
+    analytics = _LiveAnalytics(ch)
+    read = getattr(pager, f"_read_changed_{source}_refs")
+
+    refs = read(
+        analytics,
+        project_id=str(project),
+        floor=floor,
+        ceiling=ceiling,
+        budget=_budget(),
+    )
+
+    expected = {"unset_inside", "real_inside"}
+    if source == "eval":
+        # Eval rows carry no tracer project; spans scope them downstream.
+        expected |= {"other_project_unset_inside", "other_project_real_inside"}
+    assert sorted(trace for trace, _, _ in refs) == sorted(
+        str(traces[name]) for name in expected
+    )
+    assert analytics.queries == 1

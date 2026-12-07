@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
 from math import ceil
@@ -293,7 +293,9 @@ class ResolvedRowSet:
     continuous passes are deltas, where only C may be removed/requeued.
     ``covered_through`` is the exclusive arrival ceiling actually proven by a
     continuous delta. It may precede the requested wall-clock ceiling when a
-    stale cursor is caught up through bounded subwindows.
+    stale cursor is caught up through bounded subwindows. ``window_floor`` is
+    the inclusive arrival floor a continuous pass read from; it is reported in
+    the per-pass log only.
     """
 
     candidate_ids: tuple[str, ...]
@@ -301,6 +303,8 @@ class ResolvedRowSet:
     full_state: bool
     trace_filter_witnesses: tuple[TraceFilterWitness, ...] = ()
     covered_through: datetime | None = None
+    # Diagnostic only: two proofs of the same rows compare equal regardless.
+    window_floor: datetime | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -847,7 +851,7 @@ def _resolve_continuous_rows(
         # This is a global predicate proof, not merely an empty arrival delta.
         # Mark it FULL so reconciliation can remove every pending stale row
         # without issuing any ClickHouse query.
-        return ResolvedRowSet((), (), True)
+        return ResolvedRowSet((), (), True, window_floor=floor)
     analytics = V2AnalyticsQueryService()
     try:
         discover = partial(
@@ -884,6 +888,7 @@ def _resolve_continuous_rows(
                 (),
                 full_state,
                 covered_through=candidates.covered_through,
+                window_floor=floor,
             )
 
         query_type, key_field = _BUILDER_BY_ROW_TYPE[task.row_type]
@@ -1047,6 +1052,7 @@ def _resolve_continuous_rows(
             full_state,
             witnesses,
             covered_through=candidates.covered_through,
+            window_floor=floor,
         )
     except EvalTaskReadBudgetExceeded:
         raise

@@ -681,16 +681,21 @@ def reconcile_policy(
 ) -> ReconcileResult:
     from tracer.models.observation_span import EvalEntryStatus, EvalLogger
     from tracer.selectors.eval_tasks.row_resolver import ResolvedRowSet
-    from tracer.services.eval_tasks.entries import materialize_pending
+    from tracer.services.eval_tasks.entries import (
+        materialize_pending,
+        tallying_materialize,
+    )
     from tracer.services.eval_tasks.reconciler import (
         ReconcileResult,
         _continuous_requires_full_reclassification,
         _live_count,
         _requeue_and_drop,
         _stamp_reclassified_revision,
+        log_continuous_pass,
     )
     from tracer.services.eval_tasks.sampling.pending import revalidate_pending
 
+    started = time.monotonic()
     now = _await_closed_settle(task)
     task, policy, version, cohort, fresh, fence = _acquire(
         task.pk, now, require_running=require_running
@@ -735,6 +740,8 @@ def reconcile_policy(
             if policy["mode"] == "live"
             else None
         )
+        candidate_count = 0
+        matched_count = 0
         for block in iter_selected_row_blocks(
             task, policy, version, cohort, now, floor, live_windows=live_windows
         ):
@@ -755,8 +762,10 @@ def reconcile_policy(
                     metadata[identity] = member_metadata(
                         member, policy, version, frozen_at=cohort.frozen_at
                     )
+            candidate_count += len(candidates)
+            matched_count += len(metadata)
             trace_witnesses = witnesses.read(metadata.keys())
-            with fence.write() as locked:
+            with fence.write() as locked, tallying_materialize() as tally:
                 if trace_witnesses:
                     materialize_pending(
                         locked,
@@ -775,6 +784,7 @@ def reconcile_policy(
                 )
             result.requeued += requeued
             result.dropped += dropped
+            result.skipped += tally.skipped
         result.dropped += _retire_pending_pages(
             EvalLogger.objects.filter(
                 eval_task_id=str(task.id), status=EvalEntryStatus.PENDING
@@ -799,6 +809,17 @@ def reconcile_policy(
                     Q(continuous_cursor__isnull=True) | Q(continuous_cursor__lt=parked)
                 ).update(continuous_cursor=parked)
             _stamp_reclassified_revision(locked)
+        # After the commit, so the line describes work that is durable.
+        log_continuous_pass(
+            task,
+            candidates=candidate_count,
+            matched=matched_count,
+            result=result,
+            window_floor=floor,
+            covered_through=now,
+            started=started,
+            sampled=True,
+        )
         return result
     finally:
         try:
