@@ -38,6 +38,7 @@ import {
   discoverConnectorTools,
   authenticateConnector,
 } from "src/sections/falcon-ai/hooks/useFalconAPI";
+import { safeOAuthAuthorizationUrl } from "src/utils/oauth-redirect";
 import { buildConnectorSavePayload } from "./utils";
 
 // ---------------------------------------------------------------------------
@@ -526,8 +527,19 @@ function ConnectorDetail({ connector, loading, onEdit, onDelete, onRefresh }) {
         result?.oauth_url ||
         result?.result?.authorizationUrl ||
         result?.result?.authorization_url;
-      if (authUrl) {
-        window.open(authUrl, "falcon_oauth", "width=600,height=700,popup=yes");
+      // Only an https authorization page is opened.
+      const safeAuthUrl = safeOAuthAuthorizationUrl(authUrl);
+      if (safeAuthUrl) {
+        window.open(
+          safeAuthUrl.href,
+          "falcon_oauth",
+          "width=600,height=700,popup=yes",
+        );
+      } else if (authUrl) {
+        setFeedback({
+          severity: "error",
+          message: "The connector's sign-in address is not allowed.",
+        });
       } else {
         setFeedback({
           severity: "success",

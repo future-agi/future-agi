@@ -497,6 +497,9 @@ func collectTraceWithIO(ids *curatedwriter.Batch, row map[string]any, rawProject
 	if sid, ok := row["trace_session_id"].(string); ok {
 		t.SessionID = sid // nil (no session) stays "" → NULL
 	}
+	if vid, ok := row["project_version_id"].(string); ok {
+		t.ProjectVersionID = vid
+	}
 	ids.AddTrace(t)
 }
 
@@ -742,6 +745,10 @@ func spanToRow(
 		"_version":          versionNanos,
 		"is_deleted":        uint8(0),
 	}
+	// Only the auth stamp populates this; raw SDK input stays in resource_attrs.
+	versionID, _ := resourceAttrs["fi.project_version_id"].(string)
+	versionID, _ = canonicalUUID(versionID)
+	row["project_version_id"] = nullableUUID(versionID)
 	return row, identity, input, output, nil
 }
 
@@ -797,15 +804,18 @@ type spanIdentity struct {
 //	  - user.id must be present AND truthy (Python's `if attributes.get(USER_ID):`
 //	    — empty-string / numeric-zero are falsy and produce no end_user).
 //
-// SESSION gate (mirror of create_otel_span.py L170 / otel.py L820):
+// SESSION gate (mirror of otel.py session_name_from_attributes, used by
+// create_otel_span.py and trace_ingestion.py):
 //
-//	session_name = attributes.get(SESSION_ID)
+//	session_name = session_name_from_attributes(attributes)
 //	if session_name is not None:
 //	    ts_id = deterministic_trace_session_id(project.id, session_name)
 //
-//	  - PRESENT session.id (even empty-string "") stamps; ABSENT does not — so
-//	    presence (comma-ok), NOT truthiness. No project_type gate (Django stamps
-//	    the session for any project type; only end_user is observe-gated).
+//	  - An ABSENT session.id does not stamp. A PRESENT session.id stamps unless
+//	    normalization.NoSession says it means "no session": an empty string,
+//	    an int or double 0, false, or a valueless attribute. The strings "0"
+//	    and "false" still stamp. No project_type gate (Django stamps the
+//	    session for any project type; only end_user is observe-gated).
 //
 // The user.id / session.id values are coerced with AsString() so a numeric id
 // matches Python's f-string str() (and never loses precision via the float64
@@ -843,7 +853,7 @@ func newSpanIdentity(attrs pcommon.Map, projectID, orgID, projectType string) sp
 
 	// ── session half (independent gate; no project_type requirement) ────────
 	if pid, ok := canonicalUUID(projectID); ok {
-		if v, ok := attrs.Get(attrSessionID); ok {
+		if v, ok := attrs.Get(attrSessionID); ok && !normalization.NoSession(v) {
 			name := v.AsString()
 			id.hasSession = true
 			id.sessionID = detid.TraceSessionID(pid, name).String()
@@ -1093,6 +1103,14 @@ var (
 		"gen_ai.output.messages",
 	}
 )
+
+// InputContentKeys returns a copy of the keys whose value can be written to
+// the input column, so the request size scan can stay in step with them.
+func InputContentKeys() []string { return append([]string(nil), inputContentKeys...) }
+
+// OutputContentKeys returns a copy of the keys whose value can be written to
+// the output column, so the request size scan can stay in step with them.
+func OutputContentKeys() []string { return append([]string(nil), outputContentKeys...) }
 
 // contentValueWithSource returns the first non-empty value among keys along
 // with the winning key name and whether a non-string overflow object/slice was

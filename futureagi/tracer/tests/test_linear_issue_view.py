@@ -86,9 +86,11 @@ def _cluster(
     rca_fix=None,
     rca_confidence=None,
     rca_evidence_trace_ids=None,
+    project_id="11111111-1111-1111-1111-111111111111",
 ):
     """Cluster fixture with every field _build_issue_description reads."""
     return SimpleNamespace(
+        project_id=project_id,
         cluster_id=cluster_id,
         priority=priority,
         unique_traces=unique_traces,
@@ -193,9 +195,11 @@ class TestBuildIssueDescriptionTraceJudge(SimpleTestCase):
         mock_judge.return_value = ("Output drifted from the rubric.", 0.42)
 
         trace_id = uuid.uuid4()
-        body = _build_issue_description(_cluster("E-1"), trace_id=trace_id)
+        cluster = _cluster("E-1")
+        body = _build_issue_description(cluster, trace_id=trace_id)
 
-        mock_judge.assert_called_once_with(str(trace_id))
+        # The judge reads only the issue's own project's eval rows.
+        mock_judge.assert_called_once_with(str(trace_id), cluster.project_id)
         assert "## Evaluator reasoning — sampled trace (0.42/1.00)" in body
         assert "Output drifted from the rubric." in body
 

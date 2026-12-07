@@ -24,8 +24,11 @@ on:
   # Pull requests start this workflow on dev's path list, the push list without
   # api_contracts/host-update/** (a push to dev still covers that path). The
   # `changes` job then selects jobs with UPDATE_CI_PATHS in .github/scripts/ci_scope.py.
+  # A draft's runs skip the unit, e2e and backup jobs (their own draft
+  # condition) and the Real rehearsals (the changes job's decision, unless the
+  # update-rehearsal label is set); ready_for_review starts the full run.
   pull_request:
-    types: [opened, synchronize, reopened, edited, labeled]
+    types: [opened, synchronize, reopened, edited, labeled, ready_for_review]
     branches: [dev, main]
     paths:
       - "bin/update"
@@ -132,6 +135,10 @@ on:
       - "futureagi/scripts/property_catalog_oss/**"
       - "futureagi/tracer/services/clickhouse/v2/observed_catalog/**"
       - ".gitattributes"
+  # No path filter. With the repository variable MERGE_GROUP_SCOPE set to "on",
+  # the changes job runs the ordinary jobs only when the group lands an
+  # UPDATE_CI_PATHS file or anything under .github/ (ci_scope.py), and runs
+  # them all when it cannot tell. Any other value runs them all.
   merge_group:
   workflow_dispatch:
     inputs:
@@ -166,7 +173,11 @@ jobs:
     if: ${{ !((github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) || (github.event.action == 'labeled' && github.event.label.name != 'update-rehearsal')) }}
     name: Update-relevant changes
     runs-on: ubuntu-24.04
-    # The proof check below is bounded to 4 minutes on its own.
+    # Pull requests spend this on the checkout, the planner and the proof check
+    # below (bounded to 4 minutes on its own). Merge groups spend it on a
+    # full-history checkout, the landed-base step (bounded to 3 minutes) and
+    # the planner. Neither budget has been measured against run history yet.
+    # A timeout fails this job, and every ordinary job then runs.
     timeout-minutes: 10
     permissions:
       # Other runs, their jobs and artifacts, for the proof check.
@@ -190,11 +201,44 @@ jobs:
           sparse-checkout: |
             .github/scripts
             scripts
+      - name: Resolve the landed base of a merge group
+        # merge_group.base_sha is the entry ahead in the queue, which has not
+        # landed, and a passing group lands it too. With MERGE_GROUP_SCOPE on,
+        # the planner selects the ordinary jobs from what the group lands since
+        # this base (the same resolution as api-contracts.yml). Any failure or
+        # timeout here leaves the base empty, and the planner then runs every
+        # ordinary job.
+        id: landed
+        if: github.event_name == 'merge_group'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/github-script@v7
+        with:
+          retries: 3
+          result-encoding: string
+          script: |
+            const { head_sha, base_ref } = context.payload.merge_group;
+            const branchPrefix = 'refs/heads/';
+            if (!base_ref?.startsWith(branchPrefix) || base_ref === branchPrefix) {
+              throw new Error(`Invalid merge group target ref: ${base_ref}`);
+            }
+            const branch = base_ref.slice(branchPrefix.length);
+            const { data: comparison } = await github.request('GET /repos/{owner}/{repo}/compare/{basehead}', {
+              ...context.repo, basehead: `${branch}...${head_sha}`,
+            });
+            const landedBase = comparison.merge_base_commit?.sha;
+            if (!landedBase) throw new Error('Cannot resolve landed base for merge group');
+            if (landedBase === head_sha) throw new Error('Empty merge group: head already landed on target branch');
+            return landedBase;
       - name: Plan from the event base and complete candidate diff
         id: filter
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          # Read for merge groups only; empty there runs every ordinary job.
+          LANDED_BASE_SHA: ${{ steps.landed.outputs.result }}
+          # The planner reads the landed base only when this is exactly "on".
+          MERGE_GROUP_SCOPE: ${{ vars.MERGE_GROUP_SCOPE }}
           CI_SCOPE_MODE: ${{ vars.CI_SCOPE_MODE }}
           STANDALONE_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'e2e-standalone') }}
         # Bootstrap is workflow policy; never execute a candidate loader.
@@ -310,6 +354,7 @@ jobs:
           BUILT_CHANGED: ${{ steps.filter.outputs.built }}
           PROVEN: ${{ steps.proven.outputs.proven == 'true' }}
           PROVEN_RUN: ${{ steps.proven.outputs.proven_run }}
+          DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
         run: |
           # The candidate does not decide whether its own Real rehearsals run.
           if [[ $(git ls-tree "$POLICY" -- scripts/update-rehearsal-decision.sh) ]]; then
@@ -320,6 +365,16 @@ jobs:
           else
             printf 'upgrade=true\nabc=true\n' >> "$GITHUB_OUTPUT"
           fi
+      # Draft pull requests: the unit, e2e and backup jobs carry the draft
+      # condition and skip. The Real rehearsals skip through the decision
+      # above (DRAFT), not through their own conditions, so the
+      # update-rehearsal label still runs them on a draft. The safety, compose
+      # and daemon storage checks still run. Marking the pull request ready for
+      # review starts a full run.
+      - name: Draft pull request, heavy suites wait for ready for review
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft
+        run: |
+          echo "::notice title=Draft pull request::The unit, e2e and backup suites, and the Real rehearsals unless the update-rehearsal label is set, are skipped while this pull request is a draft. Mark it ready for review to start the full run."
 
   safety:
     needs: changes
@@ -359,7 +414,7 @@ jobs:
 
   unit:
     needs: changes
-    if: ${{ !cancelled() && !((github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) || (github.event.action == 'labeled' && github.event.label.name != 'update-rehearsal')) && (needs.changes.result != 'success' || needs.changes.outputs.ordinary != 'false') }}
+    if: ${{ !cancelled() && !((github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) || (github.event.action == 'labeled' && github.event.label.name != 'update-rehearsal')) && (needs.changes.result != 'success' || needs.changes.outputs.ordinary != 'false') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     name: unit (Python ${{ matrix.python }}, ${{ matrix.chunk }}/3)
     # Python 3.9 (the oldest bin/update supports) has setup-python builds for
     # Ubuntu 22.04 and 24.04 only; ubuntu-latest is moving to 26.04.
@@ -484,7 +539,7 @@ jobs:
   # suite's prefix and is removed at the end, so the suites run side by side.
   e2e:
     needs: changes
-    if: ${{ !cancelled() && !((github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) || (github.event.action == 'labeled' && github.event.label.name != 'update-rehearsal')) && (needs.changes.result != 'success' || needs.changes.outputs.ordinary != 'false') }}
+    if: ${{ !cancelled() && !((github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) || (github.event.action == 'labeled' && github.event.label.name != 'update-rehearsal')) && (needs.changes.result != 'success' || needs.changes.outputs.ordinary != 'false') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     name: e2e (${{ matrix.suite }}, Compose ${{ matrix.compose }})
     # Python 3.9 (the oldest bin/update supports) has setup-python builds for
     # Ubuntu 22.04 and 24.04 only; ubuntu-latest is moving to 26.04.
@@ -807,16 +862,61 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Resolve the current published stable release (no older fallback)
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check out the merge ref for the shared resolver
+        # This workflow file comes from the merge ref, so the resolver it calls
+        # runs from the same commit: a pull request whose head predates the
+        # resolver still resolves. The upgrade legs run acceptance.py from the
+        # merge ref too. Tags are needed for the one-release fallback.
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: merge-ref
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve the upgrade source the upgrade legs use
+        # The same resolver as the upgrade legs (latest_source in acceptance.py):
+        # the latest stable release when all its images are on Docker Hub, else,
+        # while it is under a day old, the release before it, with a warning and
+        # upgrade-source.json. Never a source build of the stable release.
         id: stable
         env:
-          GH_TOKEN: ${{ github.token }}
+          # Only api.github.com release metadata; acceptance strips it from children.
+          FAGI_UPDATE_RELEASE_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag=$(gh api repos/future-agi/future-agi/releases/latest \
-            --jq 'select(.draft == false and .prerelease == false) | .tag_name')
+          umask 077
+          docker context create colima-fagi-update --docker host=unix:///var/run/docker.sock
+          out="$HOME/fagi-upd-e2e-real-distributed-source-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          cd merge-ref
+          python -I deploy/tests/update_e2e/acceptance.py --mode upgrade --resolve-source --out "$out"
+          cd ..
+          rm -rf merge-ref
+          tag=$(cat "$out/source-tag")
           [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          # A fallback is never quiet: the run summary names both releases.
+          if [[ -f $out/upgrade-source.json ]]; then
+            latest=$(jq -r .latest "$out/upgrade-source.json")
+            [[ $latest =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            printf '### Upgrade source: %s, not %s\n\n%s has no complete image set on Docker Hub yet, so these trials start from %s.\n' \
+              "$tag" "$latest" "$latest" "$tag" >> "$GITHUB_STEP_SUMMARY"
+          fi
           printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+      - name: Retain the upgrade source record
+        # upgrade-source.json exists only when the source fell back; the other
+        # two are the bounded public summaries of a refusal.
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: distributed-trials-upgrade-source
+          path: |
+            ~/fagi-upd-e2e-real-distributed-source-${{ github.run_id }}-${{ github.run_attempt }}/upgrade-source.json
+            ~/fagi-upd-e2e-real-distributed-source-${{ github.run_id }}-${{ github.run_attempt }}/failure.json
+            ~/fagi-upd-e2e-real-distributed-source-${{ github.run_id }}-${{ github.run_attempt }}/command-diagnostics.json
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Reclaim runner disk for stable and PR images
         run: scripts/reclaim-runner-disk.sh
       - name: Install current stable, upgrade retained data and reapply the CDC bootstrap
@@ -1027,7 +1127,7 @@ jobs:
 
   backup:
     needs: changes
-    if: ${{ !cancelled() && !((github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) || (github.event.action == 'labeled' && github.event.label.name != 'update-rehearsal')) && (needs.changes.result != 'success' || needs.changes.outputs.ordinary != 'false') }}
+    if: ${{ !cancelled() && !((github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) || (github.event.action == 'labeled' && github.event.label.name != 'update-rehearsal')) && (needs.changes.result != 'success' || needs.changes.outputs.ordinary != 'false') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     name: Native vendor cold backup and crash-restore matrices
     runs-on: ubuntu-24.04
     timeout-minutes: 90

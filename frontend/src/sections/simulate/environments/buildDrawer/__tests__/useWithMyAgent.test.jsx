@@ -194,7 +194,7 @@ describe("Use with my agent", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "A case can only be graded if your agent has the tool it needs — pair each world tool with yours.",
+        "A case can only be graded if your agent has the tool it needs. Pair each world tool with yours.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("World tool")).toBeInTheDocument();

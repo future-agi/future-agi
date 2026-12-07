@@ -67,6 +67,8 @@ from simulate.services.code_archives import (
     stored_commit_archive,
 )
 from simulate.services.harness_credential_probes import (
+    AGENTCC_BASE_ALIASES,
+    AGENTCC_DEFAULT_HOST,
     ANTHROPIC_BASE_ALIASES,
     OPENAI_BASE_ALIASES,
     configured_base,
@@ -86,10 +88,13 @@ from simulate.services.hosted_harness import (
     APPROVED_DESIGN_NOT_USED,
     APPROVED_DESIGN_NOT_USED_MESSAGE,
     HostedHarnessError,
+    LaunchStopped,
     NothingToLaunch,
     activate_attempt_capability,
+    build_lost,
     current_run_receipts,
     design_ignored,
+    ensure_launch_not_stopped,
     executions_without_result,
     fail_ignored_design,
     fail_lost_attempt,
@@ -103,7 +108,6 @@ from simulate.services.hosted_harness import (
     request_cancellation,
     scope_dispatch_to_registered,
     scope_dispatch_to_rerun,
-    validate_cancellation_reason,
 )
 from simulate.services.hosted_harness_conversation import (
     _unacked_commands,
@@ -214,6 +218,18 @@ _CHAT_RUNTIME_PATH = (
     "/usr/sbin:/usr/bin:/sbin:/bin"
 )
 _CHAT_POLICY_PATH = "/run/futureagi/chat-capabilities.yaml"
+# The platform model routing a long-lived ALK process in a sandbox runs with.
+MODEL_ROUTING_EXPORTS = frozenset(
+    {
+        "ALK_HARNESS",
+        "ALK_HARNESS_MODEL",
+        "AGENTCC_BASE_URL",
+        "AGENTCC_API_KEY",
+        "ALK_CLAUDE_GATEWAY_URL",
+        "ALK_CLAUDE_GATEWAY_API_KEY",
+        "CLAUDE_CODE_USE_VERTEX",
+    }
+)
 # Where the builder chat keeps its spend ledger (ALK reads ALK_SPEND_JOURNAL); a build runs
 # as a chat turn, so its spend is here. Outside /work/authoring: a chat beside a CLI build
 # would otherwise overwrite that build's cost.json, and checkpoints of that directory would
@@ -263,7 +279,32 @@ _ATTEMPT_ENDING_FIELDS = (
     "terminal_failure",
     "state",
 )
-# Capped so pkill 10 + seal 45 + provider get about 30 + delete 120 stays inside the cancel activity's 4-minute timeout.
+# The seal is one step of the cancel activity (4-minute start_to_close_timeout, up to
+# 3 attempts). The activity's bounded steps, in order:
+# - guest signal exec, 10 s; the seal, up to 45 s. For a completed guest the seal
+#   includes the spool recovery, whose lookup, tar and download each get at most
+#   what is left of the window;
+# - the delete: sandbox lookup 15 s; the final diagnostics, only when not already
+#   final (command-id download, command status, command logs and two execs, up to
+#   30 s each: at most 150 s; some failures skip later calls); usage read 5 s;
+#   delete 120 s; a second lookup 15 s when the delete does not confirm absence;
+# - after every delete, the conversation-runtime cleanup when a chat lease is live:
+#   lookup 15 s, delete 120 s, lookup 15 s;
+# - for platform phone telephony, a phone-room cleanup before and after the delete:
+#   each is a room list, one delete per matching room and a second list, 10 s per
+#   request, so at least 20 s each.
+# Provider defaults only: the first sandbox lookup, the cancel-file upload and the
+# two spend-ledger downloads. Not sized here: the diagnostics' secret lookup and
+# storage write. Not bounded: a spool entry whose replay started before the seal
+# ended (an artifact can be up to the job's byte budget) and the reading of the
+# archive's file list.
+# Worst case of the bounded steps: 210 s with neither diagnostics, a chat lease nor
+# phone telephony (30 s spare for everything else); phone telephony alone adds at
+# least 40 s, and diagnostics or a chat lease add 150 s each, so any of them takes
+# the activity past the 4-minute timeout.
+# A timed-out activity is retried; the retry returns at the seal's cache check and
+# skips the spool recovery and the wait: a result kept only in the spool is then
+# lost, and the Run ends canceled.
 _CANCEL_SEAL_CAP_SECONDS = 45
 _CANCEL_SEAL_POLL_SECONDS = 2
 _CANCEL_SIGNAL_TIMEOUT_SECONDS = 10
@@ -524,15 +565,18 @@ _ADAPTATION_MAX_BYTES = 64 * 1024 * 1024
 _ADAPTATION_TOO_LARGE_EXIT = 90
 
 
-def _extract_adaptation(body: bytes, directory: str) -> bool:
+def _extract_adaptation(
+    body: bytes, directory: str, *, max_bytes: int | None = None
+) -> bool:
     """Unpack an adaptation's output, or say that it can't be: the builder's session writes the
     directory it is packed from."""
+    limit = _ADAPTATION_MAX_BYTES if max_bytes is None else max_bytes
     try:
         with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
             total = 0
             for member in archive:
                 total += member.size
-                if total > _ADAPTATION_MAX_BYTES:
+                if total > limit:
                     return False
             archive.extractall(directory, filter="data")
     except (tarfile.TarError, OSError, EOFError, zlib.error):
@@ -1137,9 +1181,9 @@ _VERTEX_ADC_SIGNATURES = (
     ),
     re.compile(r"google\.auth\.default\s*\(", re.IGNORECASE),
     re.compile(r"from_service_account_file\s*\(", re.IGNORECASE),
-    re.compile(
-        r"genai\.Client\s*\([^)]*vertexai\s*=\s*True", re.IGNORECASE | re.DOTALL
-    ),
+    # Any constructor switched to Vertex: genai.Client(vertexai=True), LiveKit's
+    # google.LLM(vertexai=True), langchain's ChatGoogleGenerativeAI(vertexai=True).
+    re.compile(r"\bvertexai\s*=\s*True\b"),
 )
 
 TARGET_GOOGLE_ADC_ALIAS = "GOOGLE_APPLICATION_CREDENTIALS_JSON"
@@ -1194,7 +1238,8 @@ def detect_source_credentials(
         for name, text in _source_texts(archive, subfolder):
             scanned += 1
             found |= _connectors_in(name, text)
-            if any(signature.search(text) for signature in _VERTEX_ADC_SIGNATURES):
+            code = _code_only(name, text)
+            if any(signature.search(code) for signature in _VERTEX_ADC_SIGNATURES):
                 required_files.add(TARGET_GOOGLE_ADC_ALIAS)
     except (tarfile.TarError, OSError, EOFError):
         return [], [], scanned
@@ -1202,14 +1247,16 @@ def detect_source_credentials(
 
 
 _API_KEY = r"([A-Z][A-Z0-9_]*_API_KEY)"
+# A read that fails without the key: ``os.environ["X"]``. These keys are required.
 _API_KEY_READS = (
-    re.compile(
-        r"""\b(?:environ(?:\.get\s*\(|\s*\[)|getenv\s*\()\s*["']"""
-        + _API_KEY
-        + r"""["']"""
-    ),
+    re.compile(r"""\benviron\s*\[\s*["']""" + _API_KEY + r"""["']"""),
     re.compile(r"""\bprocess\.env\.""" + _API_KEY + r"\b"),
     re.compile(r"""\bprocess\.env\[\s*["'`]""" + _API_KEY + r"""["'`]\s*\]"""),
+)
+# A nullable Python read (``environ.get``, ``getenv``) is often a dead fallback, so its key
+# is listed as optional: asked for, never required.
+_OPTIONAL_API_KEY_READS = (
+    re.compile(r"""\b(?:environ\.get|getenv)\s*\(\s*["']""" + _API_KEY + r"""["']"""),
 )
 _SCRIPT_SUFFIXES = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx")
 _STATEMENT_STARTS = frozenset({tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT})
@@ -1222,7 +1269,11 @@ def _code_only(name: str, text: str) -> str:
         return _python_code_only(text)
     if name.endswith(_SCRIPT_SUFFIXES):
         return _script_code_only(text)
-    return text
+    if name.endswith(".json"):
+        return text
+    # .env, TOML, YAML, cfg, requirements and Dockerfiles comment with ``#``, on a line of its
+    # own or after whitespace: a commented-out ``# GOOGLE_APPLICATION_CREDENTIALS=`` declares nothing.
+    return re.sub(r"(?m)(?:^|(?<=[ \t]))#.*$", "", text)
 
 
 def _python_code_only(text: str) -> str:
@@ -1300,15 +1351,26 @@ def _script_code_only(text: str) -> str:
 def detect_source_api_keys(
     archive: bytes, *, subfolder: str | None = None
 ) -> list[str]:
-    names: set[str] = set()
+    """The API keys the code cannot run without."""
+    return detect_source_api_key_reads(archive, subfolder=subfolder)[0]
+
+
+def detect_source_api_key_reads(
+    archive: bytes, *, subfolder: str | None = None
+) -> tuple[list[str], list[str]]:
+    """The API keys the code reads: required ones, then optional ones read only nullably."""
+    required: set[str] = set()
+    optional: set[str] = set()
     try:
         for name, text in _source_texts(archive, subfolder):
             code = _code_only(name, text)
             for read in _API_KEY_READS:
-                names.update(read.findall(code))
+                required.update(read.findall(code))
+            for read in _OPTIONAL_API_KEY_READS:
+                optional.update(read.findall(code))
     except (tarfile.TarError, OSError, EOFError):
-        return []
-    return sorted(names)
+        return [], []
+    return sorted(required), sorted(optional - required)
 
 
 def detect_source_connectors(archive: bytes) -> tuple[list[str], int]:
@@ -1343,6 +1405,7 @@ FAILURE_CAUSES = frozenset(
         "dependency_not_ready_in_time",
         "chat_target_timeout",
         "chat_target_refused",
+        "chat_target_failed",
     }
 )
 UNKNOWN_FAILURE_CAUSE = "unknown"
@@ -1882,6 +1945,7 @@ def _bound_agent_definition(job: HostedHarnessJob, payload: Mapping[str, Any]):
     from django.core.exceptions import ValidationError
 
     from simulate.models import AgentDefinition
+    from simulate.services.voice_binding import workspace_scope_q
 
     metadata = payload.get("metadata")
     agent_id = (
@@ -1895,9 +1959,9 @@ def _bound_agent_definition(job: HostedHarnessJob, payload: Mapping[str, Any]):
     try:
         # The id may have come from the request, so it must belong to this job's tenant.
         agent = AgentDefinition.no_workspace_objects.filter(
+            workspace_scope_q(job.workspace, job.organization_id),
             id=agent_id,
             organization=job.organization,
-            workspace=job.workspace,
             deleted=False,
         ).first()
     except (ValueError, ValidationError):
@@ -2210,6 +2274,28 @@ def attach_observability_export_secret_refs(
     agent["secret_refs"] = refs
     dispatched["agent"] = agent
     return dispatched
+
+
+def _with_policy_endpoint(payload: Mapping[str, Any], base_url: str) -> dict[str, Any]:
+    """A copy of the document naming the trainer's endpoint and a value-free ref for its key,
+    which ALK hands only to the relay in front of the agent (RL path B)."""
+    from simulate.services.rl_runs import POLICY_SECRET_ALIAS, POLICY_SECRET_PURPOSE
+
+    document = dict(payload)
+    metadata = dict(document.get("metadata") or {})
+    metadata["policy_endpoint"] = {"base_url": base_url}
+    document["metadata"] = metadata
+    agent = dict(document.get("agent") or {})
+    agent["secret_refs"] = {
+        **(agent.get("secret_refs") or {}),
+        POLICY_SECRET_ALIAS: {
+            "manager": "platform-config",
+            "key": POLICY_SECRET_ALIAS,
+            "purpose": POLICY_SECRET_PURPOSE,
+        },
+    }
+    document["agent"] = agent
+    return document
 
 
 def _ingest_key_values(organization_id: Any) -> tuple[str, ...]:
@@ -2624,6 +2710,14 @@ def _provider_egress_domains(secrets_map: Mapping[str, Any]) -> set[str]:
         domains.add(
             _base_url_host(values, ANTHROPIC_BASE_ALIASES) or "api.anthropic.com"
         )
+    if "AGENTCC_API_KEY" in aliases:
+        base_host = _base_url_host(values, AGENTCC_BASE_ALIASES)
+        if base_host:
+            domains.add(base_host)
+        elif not configured_base(values, AGENTCC_BASE_ALIASES)[0]:
+            # A configured-but-refused base (e.g. self-hosted private URL) must fail
+            # closed rather than falling back to the cloud gateway.
+            domains.add(AGENTCC_DEFAULT_HOST)
     return domains
 
 
@@ -3288,6 +3382,18 @@ class HostedHarnessGateway:
         launched = launched_attempt(job.id)
         if launched is not None:
             return launched
+        from simulate.services.phone_telephony import (
+            refuse_while_platform_telephony_paused,
+        )
+
+        # A run or rerun that would call over the platform LiveKit project stops while
+        # it is paused, before source, attempt or sandbox. Its credential names resolve
+        # `auto` as the egress policy does; resolve_authored_connector below only ever
+        # turns `auto` into LiveKit, which needs no platform telephony.
+        credential_names = (job.payload.get("agent") or {}).get("secret_refs") or {}
+        refuse_while_platform_telephony_paused(
+            job.payload, _effective_connector(job.payload, credential_names)
+        )
         validation = certify_only(job)
         # A certified pairing's check only reads its agent version's tools, or only proves its scenarios.
         only_reading = validation and (reading_only(job) or proving_only(job))
@@ -3308,7 +3414,10 @@ class HostedHarnessGateway:
             assembly_error = bundle_cache.assembly_unavailable()
         certify = assembled is not None and not assembled.hit
         authoring_archive = None if reviewed else _authoring_archive_for(job)
-        from simulate.services.harness_designs import design_launch_for
+        from simulate.services.harness_designs import (
+            design_launch_for,
+            with_design_attempt,
+        )
         from simulate.services.harness_releases import (
             CODE_AGENT,
             adaptation_launch_for,
@@ -3317,17 +3426,23 @@ class HostedHarnessGateway:
             customization_launch_for,
             release_launch_for,
         )
+        from simulate.services.public_benchmark_runtime.e2b_jobs import (
+            benchmark_job_egress_domains,
+            benchmark_launch_for,
+        )
 
         # A run of a composition receives immutable releases instead of an authoring archive;
         # an adaptation receives the releases it adapts the agent to and runs nothing else; a
-        # design receives its template, its documents and, continued, its checkpoint.
+        # design receives its template, its documents and, continued, its checkpoint; a public
+        # benchmark worker runs parity/sealing inside E2B.
         release = release_launch_for(job)
         adaptation = adaptation_launch_for(job)
         design = design_launch_for(job)
         # A copy of a ready environment receives the releases its builder starts from.
         customization = customization_launch_for(job)
+        benchmark_job = benchmark_launch_for(job)
         # What is staged in the sandbox: a job carries one of these at most.
-        staged = release or adaptation or design or customization
+        staged = release or adaptation or design or customization or benchmark_job
         payload = dict(job.payload)
         if authoring_archive is not None:
             # Resolve cached authoring created before connector resolution shipped as well as
@@ -3356,6 +3471,7 @@ class HostedHarnessGateway:
         if (
             authoring_archive is None
             and customization is None
+            and benchmark_job is None
             and not (payload.get("metadata") or {}).get("simulation_only")
             and getattr(settings, "ALK_HOSTED_BUILDER_SESSION", True)
         ):
@@ -3387,6 +3503,13 @@ class HostedHarnessGateway:
         # Bundle authoring is performed inside the sandbox. The platform sends source plus any
         # frozen authoring inputs; it does not select or execute a host-side bundle.
         secrets_map = PlatformSecretResolver().resolve(job)
+        from simulate.services.rl_runs import POLICY_SECRET_ALIAS, policy_launch
+
+        # RL path B: the trainer's key rides secrets.json beside the agent's own, and only
+        # the relay in front of the agent reads it.
+        policy = policy_launch(job)
+        if policy is not None:
+            secrets_map = {**secrets_map, POLICY_SECRET_ALIAS: policy[1]}
         # A job still stored on ``auto`` with Vapi or Retell keys is refused below,
         # before any sandbox exists: no launch reads a connector from key names.
         connector_error = _explicit_connector_refusal(payload, secrets_map)
@@ -3420,6 +3543,7 @@ class HostedHarnessGateway:
             and adaptation is None
             and design is None
             and customization is None
+            and benchmark_job is None
             and seed_profile is None
             else ({}, "")
         )
@@ -3458,6 +3582,26 @@ class HostedHarnessGateway:
                     ),
                 ]
             )
+        if benchmark_job is not None:
+            allowed_domains = _normalize_egress_domains(
+                [*allowed_domains, *benchmark_job_egress_domains(job)]
+            )
+        if policy is not None:
+            # The agent's model is the trainer's: the provider hosts its own keys would open
+            # stay closed, so it cannot answer without the trainer. Hosts the run itself needs
+            # (the trainer's, the simulator's providers and gateway, Platform) stay open.
+            # shortcut: exact hosts only, so a provider host the simulator shares (Vertex),
+            # a customer wildcard covering one, or unrestricted egress leaves it reachable;
+            # policy_not_called still leaves such an episode unlabelled.
+            policy_host = _hostname_from_url(policy[0])
+            needed = _provider_egress_domains(simulator_env) | {
+                policy_host,
+                platform_host,
+                _hostname_from_url(simulator_env.get("AGENTCC_BASE_URL")),
+            }
+            allowed_domains -= _provider_egress_domains(secrets_map) - needed
+            if policy_host:
+                allowed_domains.add(policy_host)
         # Validate customer inputs independently so their existing API-level cap and
         # private-host protection remain fail-closed; the resolved cap is checked
         # after wildcard minimization and provider/connector additions.
@@ -3497,6 +3641,8 @@ class HostedHarnessGateway:
         dispatch_payload = _with_used_scenario_keys(
             _with_simulation_mark(dispatch_payload, simulation_mark), job
         )
+        if policy is not None:
+            dispatch_payload = _with_policy_endpoint(dispatch_payload, policy[0])
         registered_snapshot_digest = (
             capacity.snapshot_digest or self.client.runtime_digest
         )
@@ -3535,7 +3681,11 @@ class HostedHarnessGateway:
         except NothingToLaunch as settled:
             # Every call this retry was for delivered its result after cleanup, or an
             # earlier launch of this step already settled the job or started its guest:
-            # nothing is launched, and the workflow polls the attempt handed back.
+            # nothing is launched, and the workflow polls the attempt handed back. A
+            # stopped job with no attempt has none to hand back: the launch fails
+            # (non-retryable) and the workflow's recovery finishes the stop.
+            if settled.attempt is None:
+                raise
             return settled.attempt
         attempt = capability.attempt
         # The document was built before registration, which may have dropped calls whose
@@ -3543,6 +3693,11 @@ class HostedHarnessGateway:
         dispatch_payload = scope_dispatch_to_registered(dispatch_payload, attempt.job)
         if design is not None:
             dispatch_payload["metadata"] = design.guest_metadata(
+                dispatch_payload["metadata"], attempt.id
+            )
+        elif customization is not None:
+            # A copy runs the same design control process, which needs its attempt too.
+            dispatch_payload["metadata"] = with_design_attempt(
                 dispatch_payload["metadata"], attempt.id
             )
         self._delete_superseded_sandboxes(job.id, attempt.attempt_number)
@@ -3605,9 +3760,9 @@ class HostedHarnessGateway:
             sandbox = self.client.create(
                 launch_spec, timeout=self.client.create_timeout_seconds
             )
-            attempt.provider_ref = sandbox.id
-            attempt.state = HostedHarnessAttempt.State.PROVISIONING
-            attempt.save(update_fields=["provider_ref", "state", "updated_at"])
+            if not self._record_created_sandbox(attempt, sandbox):
+                # A Stop landed (or the job settled) while the sandbox was created.
+                return self._end_stopped_launch(attempt, sandbox)
             conversation = ensure_conversation(job)
             # A new attempt is chat's new home. Fence out whatever process held the previous
             # lease; chat starts here on demand once this attempt is running.
@@ -3685,6 +3840,7 @@ class HostedHarnessGateway:
             # The guest has not received its token yet. Start the runnable deadline here,
             # after E2B/Daytona creation and source/secret uploads, which can consume many
             # minutes without any guest work. Never refresh it after the guest starts.
+            # A Stop that landed during the uploads refuses it (LaunchStopped).
             capability = activate_attempt_capability(capability)
             sandbox.fs.upload_file(
                 json.dumps(
@@ -3735,7 +3891,11 @@ class HostedHarnessGateway:
                 "mkdir -p /work/authoring && "
                 "tar -xzf /work/authoring.tar.gz -C /work/authoring && "
                 "rm /work/authoring.tar.gz; fi && "
-                + (f"{staged.prepare_command} && " if staged is not None else "")
+                + (
+                    f"{staged.prepare_command} && "
+                    if staged is not None and staged.prepare_command
+                    else ""
+                )
                 + (f"{reviewed_builds.PRIVATE_PERMISSIONS} && " if reviewed else "")
                 + "tar -xzf /work/source.tar.gz -C /work && "
                 "rm /work/source.tar.gz && "
@@ -3808,6 +3968,7 @@ class HostedHarnessGateway:
                 and adaptation is None
                 and design is None
                 and customization is None
+                and benchmark_job is None
                 and getattr(settings, "ALK_HOSTED_BUILDER_SESSION", True)
             )
             bundle_command = (
@@ -3889,6 +4050,9 @@ class HostedHarnessGateway:
             elif customization is not None:
                 # A copy is designed by the builder; the design's control process waits for it.
                 steps = [SandboxCommandStep(customization.command)]
+            elif benchmark_job is not None:
+                # Public benchmark parity/seal runs exclusively inside E2B.
+                steps = [SandboxCommandStep(benchmark_job.command)]
             elif release is not None:
                 # A release run composes its bundle from the staged releases, then runs it.
                 steps = [SandboxCommandStep(release.bundle_command)]
@@ -3923,6 +4087,8 @@ class HostedHarnessGateway:
             # reviewed end with the entrypoint.
             if runs_entrypoint:
                 steps.append(entrypoint)
+            # The last point a Stop can keep the guest from starting at all.
+            ensure_launch_not_stopped(attempt)
             command = sandbox.process.execute_session_command(
                 _ENTRYPOINT_SESSION,
                 SandboxCommandRequest(
@@ -3953,6 +4119,10 @@ class HostedHarnessGateway:
             elif customization is not None:
                 _ask_harness_to_customize(job, attempt, endpoint_base_url)
             return attempt
+        except LaunchStopped:
+            # A Stop landed (or the job settled) during the uploads, before the guest
+            # started: the launch ends as one stopped during creation does.
+            return self._end_stopped_launch(attempt, sandbox)
         except Exception as exc:
             provider_status_code = getattr(exc, "status_code", None)
             provider_reason = None
@@ -4034,6 +4204,62 @@ class HostedHarnessGateway:
             # already been marked terminal and leave the job in a poisoned state.
             attempt.job = job
             return attempt
+
+    @staticmethod
+    def _record_created_sandbox(attempt: HostedHarnessAttempt, sandbox: Any) -> bool:
+        """Record a just-created sandbox on its attempt, under the attempt's and job's
+        locks. The reference is always written, so a Stop whose cleanup has not run yet
+        finds the sandbox, but a stopped or settled job is never moved on: the attempt
+        only becomes PROVISIONING when no Stop was requested.
+
+        Returns whether the launch may go on.
+        """
+        with transaction.atomic():
+            locked = (
+                HostedHarnessAttempt.no_workspace_objects.select_for_update()
+                .select_related("job")
+                .get(id=attempt.id)
+            )
+            job = locked.job
+            proceed = (
+                job.cancel_requested_at is None
+                and job.state not in _ENDED_JOB_STATES
+                and locked.cleanup_verified_at is None
+            )
+            locked.provider_ref = sandbox.id
+            fields = ["provider_ref", "updated_at"]
+            if proceed and locked.state == HostedHarnessAttempt.State.REGISTERED:
+                locked.state = HostedHarnessAttempt.State.PROVISIONING
+                fields.append("state")
+            locked.save(update_fields=fields)
+        attempt.provider_ref = locked.provider_ref
+        attempt.state = locked.state
+        attempt.job = job
+        return proceed
+
+    def _end_stopped_launch(
+        self, attempt: HostedHarnessAttempt, sandbox: Any
+    ) -> HostedHarnessAttempt:
+        """End a launch whose job had a Stop requested (or settled) between creating its
+        sandbox and starting its guest: nothing more starts in the sandbox, and it is
+        deleted here. The attempt is handed back for the workflow's stop to finish.
+
+        If this delete fails, a Stop whose cleanup has not run yet finds the recorded
+        sandbox and deletes it. A Stop whose cleanup already settled the job before the
+        sandbox was recorded (as the direct fallback cancel can) does not run again, and
+        nothing else deletes it: the sandbox then lasts until its launch TTL ends.
+        """
+        try:
+            self.client.delete(sandbox, timeout=120, wait=True)
+        except Exception:  # noqa: BLE001 - logged with the sandbox to find
+            logger.exception(
+                "hosted stopped launch could not delete sandbox "
+                "attempt=%s provider_ref=%s",
+                attempt.id,
+                sandbox.id,
+            )
+        attempt.job.refresh_from_db()
+        return attempt
 
     def _complete_without_sandbox(
         self, job: HostedHarnessJob, endpoint_base_url: str
@@ -4657,16 +4883,7 @@ class HostedHarnessGateway:
             chat_exports = {
                 name: value
                 for name, value in simulator_env.items()
-                if name
-                in {
-                    "ALK_HARNESS",
-                    "ALK_HARNESS_MODEL",
-                    "AGENTCC_BASE_URL",
-                    "AGENTCC_API_KEY",
-                    "ALK_CLAUDE_GATEWAY_URL",
-                    "ALK_CLAUDE_GATEWAY_API_KEY",
-                    "CLAUDE_CODE_USE_VERTEX",
-                }
+                if name in MODEL_ROUTING_EXPORTS
             }
             chat_exports["PATH"] = _CHAT_RUNTIME_PATH
             chat_exports["ALK_SPEND_JOURNAL"] = _BUILDER_SPEND_PATH
@@ -4720,7 +4937,13 @@ class HostedHarnessGateway:
         secret_values = cached_attempt_redaction_values(attempt.id)
         if secret_values is None:
             try:
+                from simulate.services.rl_runs import POLICY_SECRET_ALIAS, policy_launch
+
                 target_secrets = PlatformSecretResolver().resolve(attempt.job)
+                # A path-B run's trainer key is scrubbed from the sandbox's logs too.
+                policy = policy_launch(attempt.job)
+                if policy is not None:
+                    target_secrets = {**target_secrets, POLICY_SECRET_ALIAS: policy[1]}
                 simulator_secrets = resolve_platform_simulator_secrets()
                 secret_values = cache_attempt_redaction_values(
                     attempt.id,
@@ -5355,7 +5578,9 @@ class HostedHarnessGateway:
         job.payload = locked.payload
         job.updated_at = locked.updated_at
 
-    def _recover_offline_delivery(self, attempt: HostedHarnessAttempt) -> bool:
+    def _recover_offline_delivery(
+        self, attempt: HostedHarnessAttempt, *, within: float | None = None
+    ) -> bool:
         """Replay the guest's durable outbound mirror through normal ingestion.
 
         Some Daytona organizations enforce their own outbound allow-list and reject a
@@ -5363,15 +5588,33 @@ class HostedHarnessGateway:
         cannot POST results to the platform.  Because the control plane owns the sandbox, recover
         the signed, redacted wire records before cleanup instead of converting a completed run
         into ``evidence_undeliverable``.
+
+        ``within`` bounds recovery by that many seconds (a Stop's seal window): the
+        sandbox lookup, the tar exec and the download each get a timeout of at most
+        what is left, and a provider call or a downloaded chunk with under a second
+        left raises ``TimeoutError``. Replay then stops before the next spool entry
+        once the window has passed and returns ``False``; an ingestion already
+        started runs to its end.
         """
 
+        stop_at = None if within is None else time.monotonic() + within
+
+        def bounded(cap: int) -> int:
+            if stop_at is None:
+                return cap
+            left = int(stop_at - time.monotonic())
+            if left < 1:
+                raise TimeoutError("offline delivery recovery window ended")
+            return min(cap, left)
+
         sandbox = self.client.get(
-            str(attempt.provider_ref), request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS
+            str(attempt.provider_ref),
+            request_timeout=bounded(_PROVIDER_POLL_TIMEOUT_SECONDS),
         )
         packed = sandbox.process.exec(
             "umask 077; test -d /work/outbound-spool && "
             "tar -czf /tmp/offline-outbound.tar.gz -C /work outbound-spool",
-            timeout=120,
+            timeout=bounded(120),
         )
         if packed.exit_code:
             return False
@@ -5381,13 +5624,14 @@ class HostedHarnessGateway:
         # seek in a gzip stream would re-inflate it from the first byte.
         with tempfile.TemporaryFile() as tar:
             chunks = sandbox.fs.download_file_stream(
-                "/tmp/offline-outbound.tar.gz", 180
+                "/tmp/offline-outbound.tar.gz", bounded(180)
             )
             inflater = zlib.decompressobj(wbits=zlib.MAX_WBITS | 16)
             received = 0
             inflated = 0
             try:
                 for chunk in chunks:
+                    bounded(1)  # A stream still running past the window stops here.
                     received += len(chunk)
                     if received > max_bytes:
                         raise HostedHarnessError(
@@ -5422,11 +5666,24 @@ class HostedHarnessGateway:
                 raise EOFError("offline outbound archive is truncated")
             tar.seek(0)
             with tarfile.open(fileobj=tar, mode="r:") as archive:
-                return self._replay_offline_spool(attempt, archive, max_bytes)
+                return self._replay_offline_spool(
+                    attempt, archive, max_bytes, stop_at=stop_at
+                )
 
     def _replay_offline_spool(
-        self, attempt: HostedHarnessAttempt, archive: tarfile.TarFile, max_bytes: int
+        self,
+        attempt: HostedHarnessAttempt,
+        archive: tarfile.TarFile,
+        max_bytes: int,
+        *,
+        stop_at: float | None = None,
     ) -> bool:
+        """Ingest the spool's artifacts, events, receipts and manifest, in that order.
+
+        With ``stop_at`` (a ``time.monotonic()`` deadline) no further entry starts once
+        it has passed: what was replayed stays, the rest (the manifest included) is
+        left out, and this returns ``False``.
+        """
         from simulate.services.hosted_harness_ingestion import (
             ingest_artifact,
             ingest_event_batch,
@@ -5466,11 +5723,27 @@ class HostedHarnessGateway:
                 raise ValueError(f"{name} must contain an object")
             return value
 
+        def window_ended(entry: str) -> bool:
+            if stop_at is None or time.monotonic() < stop_at:
+                return False
+            # The end state is decided from the persisted results: a receipt not
+            # replayed leaves its result missing, and the Run canceled, only if that
+            # result did not already arrive live. Cutting only the manifest leaves no
+            # result missing, so the Run stays completed when every result is in.
+            logger.warning(
+                "hosted offline replay stopped at its window attempt=%s before=%s",
+                attempt.id,
+                entry,
+            )
+            return True
+
         artifact_prefix = "outbound-spool/artifacts/"
         recovered_by_scenario: dict[str, list[str]] = {}
         for name in sorted(members):
             if not name.startswith(artifact_prefix) or not name.endswith(".json"):
                 continue
+            if window_ended(name):
+                return False
             metadata = json_file(name)
             digest = str(metadata["digest"])
             ingest_artifact(
@@ -5487,6 +5760,8 @@ class HostedHarnessGateway:
             )
 
         events_name = "outbound-spool/events.spool.jsonl"
+        if events_name in members and window_ended(events_name):
+            return False
         events_body = read(events_name) if events_name in members else b""
         events = [
             json.loads(line)
@@ -5494,6 +5769,8 @@ class HostedHarnessGateway:
             if line.strip()
         ]
         for offset in range(0, len(events), 100):
+            if window_ended(f"{events_name}@{offset}"):
+                return False
             ingest_event_batch(attempt, events[offset : offset + 100])
 
         receipt_prefix = "outbound-spool/receipts/"
@@ -5503,6 +5780,8 @@ class HostedHarnessGateway:
             if name.startswith(receipt_prefix) and name.endswith(".json")
         ]
         for name in receipts:
+            if window_ended(name):
+                return False
             receipt = json_file(name)
             ingest_result_receipt(
                 attempt,
@@ -5515,7 +5794,7 @@ class HostedHarnessGateway:
             )
 
         manifest_name = "outbound-spool/manifest.json"
-        if manifest_name not in members:
+        if manifest_name not in members or window_ended(manifest_name):
             return False
         manifest = json_file(manifest_name)
         ingest_manifest(attempt, manifest, digest_body=manifest)
@@ -5536,49 +5815,64 @@ class HostedHarnessGateway:
     ) -> HostedHarnessJob:
         """Stop the job and remove its sandbox; `await_seal` (the cancel activity only, never a request) first waits,
         bounded, for the guest to seal the call in flight."""
-        from simulate.services.harness_cancel import confirm_cancel
+        from simulate.services.harness_cancel import (
+            Confirmation,
+            confirm_cancel,
+            record_confirmation,
+            stop_pending,
+        )
 
-        job = self._cancel(job, reason=reason, await_seal=await_seal)
-        confirm_cancel(job)
+        job, hang_up_failed = self._cancel(job, reason=reason, await_seal=await_seal)
+        if not hang_up_failed:
+            confirm_cancel(job)
+        elif stop_pending(job):
+            # The phone rooms may still be open: the stop is not confirmed as ended.
+            # A later Stop whose hang-up succeeds confirms it.
+            record_confirmation(job.id, Confirmation.CLEANUP_FAILED)
         return job
 
     def _cancel(
         self, job: HostedHarnessJob, *, reason: str, await_seal: bool = False
-    ) -> HostedHarnessJob:
+    ) -> tuple[HostedHarnessJob, bool]:
+        """Stop the job; also say whether a best-effort phone hang-up failed."""
         from simulate.services.phone_telephony import cleanup_hosted_phone_rooms
 
-        validate_cancellation_reason(reason)
-        settled = HostedHarnessAttempt.no_workspace_objects.filter(
-            job=job,
-            attempt_number=job.current_attempt_number,
-            cleanup_verified_at__isnull=False,
-        ).exists()
-        if settled:
-            # A prior platform version considered sandbox absence sufficient cleanup.
-            # Re-run the idempotent telephony backstop so cancelling such a job again
-            # also repairs an orphaned SIP call.
-            cleanup_hosted_phone_rooms(job)
-            return job
         job = request_cancellation(job, reason)
         attempt = HostedHarnessAttempt.no_workspace_objects.filter(
             job=job, attempt_number=job.current_attempt_number
         ).first()
-        if attempt is None or not attempt.provider_ref:
-            cleanup_hosted_phone_rooms(job)
-            if attempt is not None:
-                attempt.terminal_stage = "canceled"
-                attempt.terminal_reason = reason
-                attempt.terminal_failure = None
-                attempt.save(
-                    update_fields=[
-                        "terminal_stage",
-                        "terminal_reason",
-                        "terminal_failure",
-                        "updated_at",
-                    ]
+
+        # Where no sandbox is left to hold the stop open, the job is settled first and
+        # the phone rooms are closed best effort after, so a failing hangup can never
+        # leave the job stuck in cleaning_up. A failed hangup is reported back, so the
+        # stop is recorded as a failed cleanup, not as ended.
+        def hang_up_best_effort() -> bool:
+            try:
+                cleanup_hosted_phone_rooms(job)
+            except Exception:
+                logger.exception(
+                    "hosted phone cleanup failed after stop job=%s", job.id
                 )
+                return True
+            return False
+
+        if attempt is not None and attempt.cleanup_verified_at is not None:
+            # Sandbox absence does not prove the phone call or the job ended. A Stop
+            # during retry backoff lands here, with the last attempt already cleaned.
+            if job.state not in _ENDED_JOB_STATES:
+                job = record_cleanup(
+                    attempt.id,
+                    provider_ref=attempt.provider_ref or "",
+                    verified_absent=True,
+                )
+            return job, hang_up_best_effort()
+        if attempt is None or not attempt.provider_ref:
+            if attempt is None and job.state in _ENDED_JOB_STATES:
+                return job, hang_up_best_effort()
+            if attempt is not None:
+                self._mark_attempt_canceled(attempt, reason, clear_failure=True)
                 forget_attempt_redaction_values(attempt.id)
-                return record_cleanup(
+                settled = record_cleanup(
                     attempt.id,
                     provider_ref="",
                     verified_absent=True,
@@ -5588,6 +5882,7 @@ class HostedHarnessGateway:
                         "sandbox_created": False,
                     },
                 )
+                return settled, hang_up_best_effort()
             job.state = HostedHarnessJob.State.CANCELED
             job.current_stage = HostedHarnessJob.State.CANCELED
             job.terminal_at = timezone.now()
@@ -5621,7 +5916,7 @@ class HostedHarnessGateway:
             from simulate.services.harness_versioning.validation import on_terminal
 
             on_terminal(job)
-            return job
+            return job, hang_up_best_effort()
 
         if self._provider_error is not None:
             raise self._provider_error
@@ -5643,17 +5938,16 @@ class HostedHarnessGateway:
             # Sandbox deletion and SIP hangup are separate provider boundaries.
             # A missing sandbox therefore does not prove that the call ended.
             cleanup_hosted_phone_rooms(job)
-            attempt.terminal_stage = "canceled"
-            attempt.terminal_reason = reason
-            attempt.save(
-                update_fields=["terminal_stage", "terminal_reason", "updated_at"]
-            )
+            self._mark_attempt_canceled(attempt, reason, clear_failure=False)
             forget_attempt_redaction_values(attempt.id)
-            return record_cleanup(
-                attempt.id,
-                provider_ref=str(attempt.provider_ref),
-                verified_absent=True,
-                details={"provider": self.client.name, "already_absent": True},
+            return (
+                record_cleanup(
+                    attempt.id,
+                    provider_ref=str(attempt.provider_ref),
+                    verified_absent=True,
+                    details={"provider": self.client.name, "already_absent": True},
+                ),
+                False,
             )
         try:
             try:
@@ -5676,32 +5970,42 @@ class HostedHarnessGateway:
         finally:
             # Guest signaling is best effort. Provider deletion is the cleanup
             # contract and must still run when the guest control channel is gone.
-            attempt.terminal_stage = "canceled"
-            attempt.terminal_reason = reason
-            attempt.terminal_failure = None
-            attempt.save(
-                update_fields=[
-                    "terminal_stage",
-                    "terminal_reason",
-                    "terminal_failure",
-                    "updated_at",
-                ]
-            )
+            self._mark_attempt_canceled(attempt, reason, clear_failure=True)
 
         # The guest seals the call in flight with what it kept before its sandbox goes; off the request path only.
         if await_seal:
             self._await_guest_seal(attempt)
-        return self._delete_and_record(
+        deleted = self._delete_and_record(
             attempt,
             # Re-run after sandbox termination to close the create/delete race. Do
             # not record cleanup complete until room absence is independently
             # verified. A transient failure is retried through SandboxNotFound.
             after_provider_cleanup=lambda: cleanup_hosted_phone_rooms(job),
         )
+        return deleted, False
+
+    @staticmethod
+    def _mark_attempt_canceled(
+        attempt: HostedHarnessAttempt, reason: str, *, clear_failure: bool
+    ) -> None:
+        """Record a Stop on an unfinished attempt. One that already completed (only its
+        sandbox is being torn down) keeps its ending, so the job stays COMPLETED."""
+        if attempt.terminal_stage == "completed":
+            return
+        attempt.terminal_stage = "canceled"
+        attempt.terminal_reason = reason
+        fields = ["terminal_stage", "terminal_reason", "updated_at"]
+        if clear_failure:
+            attempt.terminal_failure = None
+            fields.append("terminal_failure")
+        attempt.save(update_fields=fields)
 
     def _await_guest_seal(self, attempt: HostedHarnessAttempt) -> None:
         """Wait, bounded, until every call of this job still in flight has its receipt or the attempt's terminal
-        event arrived. Never raises; a retried cancel never waits twice."""
+        event arrived. Never raises; a retried cancel never waits twice.
+
+        A guest that completed is waited on until every result it sent is in, its
+        offline spool replayed first in the same window."""
 
         def in_flight() -> bool:
             # Pending too: a call under way may read pending until its "scenario started" event arrives with the receipt.
@@ -5717,8 +6021,16 @@ class HostedHarnessGateway:
                 ),
             ).exists()
 
+        # A guest that already reported completed (a Stop during its teardown) is
+        # waited on for the results it sent, not for its ending: the Run then ends
+        # COMPLETED only with every result in (see record_cleanup).
+        completed = attempt.terminal_stage == "completed"
+
+        def results_missing() -> bool:
+            return bool(executions_without_result(attempt.job, attempt.attempt_number))
+
         try:
-            if not in_flight():
+            if not (results_missing() if completed else in_flight()):
                 return
             key = f"hosted-cancel-seal:{attempt.id}"
             try:
@@ -5731,15 +6043,48 @@ class HostedHarnessGateway:
                     "hosted_cancel_seal_cache_unavailable attempt=%s", attempt.id
                 )
             deadline = time.monotonic() + _cancel_seal_seconds()
+            if completed:
+                self._recover_spool_on_stop(attempt, deadline)
             while time.monotonic() < deadline:
+                if completed:
+                    if not results_missing():
+                        return
+                    time.sleep(_CANCEL_SEAL_POLL_SECONDS)
+                    continue
                 attempt.refresh_from_db(fields=["terminal_event_received"])
                 # Not `terminal_stage`: cancel itself sets it to "canceled" before this wait.
                 if attempt.terminal_event_received or not in_flight():
                     return
                 time.sleep(_CANCEL_SEAL_POLL_SECONDS)
+            if completed and not results_missing():
+                return  # The spool recovery spent the window but left nothing missing.
             logger.warning("hosted_cancel_seal_timeout attempt=%s", attempt.id)
         except Exception:
             logger.exception("hosted cancel seal wait failed attempt=%s", attempt.id)
+
+    def _recover_spool_on_stop(
+        self, attempt: HostedHarnessAttempt, deadline: float
+    ) -> None:
+        """Replay a completed guest's offline spool before its sandbox is deleted,
+        bounded by the seal window ending at ``deadline`` as
+        ``_recover_offline_delivery`` describes for ``within``. Never raises.
+
+        A Stop signals the guest before this wait, so results it kept only in the
+        spool would otherwise go with the sandbox and the Run would end canceled."""
+        window = deadline - time.monotonic()
+        if window < 1:
+            return
+        try:
+            self._recover_offline_delivery(attempt, within=window)
+        except Exception as error:  # noqa: BLE001 - the live wait below still runs
+            # The error type only, no message or traceback: a provider or ingestion
+            # error can carry a URL, a token or the guest's data.
+            logger.warning(
+                "hosted stop spool recovery failed attempt=%s provider_ref=%s error=%s",
+                attempt.id,
+                attempt.provider_ref,
+                type(error).__name__,
+            )
 
     def _should_retry(self, attempt: HostedHarnessAttempt, domain: str) -> bool:
         # An infrastructure/connectivity failure is worth a fresh attempt while
@@ -5857,12 +6202,19 @@ class HostedHarnessGateway:
             customization_of,
             customization_settled,
         )
+        from simulate.services.public_benchmark_runtime.e2b_jobs import (
+            benchmark_job_of,
+            benchmark_job_settled,
+            complete_benchmark_job,
+        )
 
         if adaptation_settled(job):
             # A worker died after recording it: only its run and its sandbox's end are left.
             return self._end_adaptation(attempt, complete_adaptation(job, None))
         if customization_settled(job):
             return self._end_adaptation(attempt, complete_customization(job, None))
+        if benchmark_job_settled(job):
+            return self._end_adaptation(attempt, complete_benchmark_job(job, None))
 
         try:
             observation = self.inspect(attempt)
@@ -5950,7 +6302,7 @@ class HostedHarnessGateway:
                 )
                 return None
         exit_code = observation["exit_code"]
-        if exit_code is None and design_ignored(attempt):
+        if exit_code is None and (design_ignored(attempt) or build_lost(attempt)):
             return self._delete_and_record(attempt)
         if exit_code is None:
             attempt.heartbeat_at = timezone.now()
@@ -5964,6 +6316,8 @@ class HostedHarnessGateway:
             return self._finish_design(attempt)
         if exit_code in {0, 2} and customization_of(job) is not None:
             return self._finish_customization(attempt)
+        if exit_code in {0, 2} and benchmark_job_of(job) is not None:
+            return self._finish_benchmark_job(attempt)
         if exit_code == 0 and reviewed_builds.sourced(job):
             sandbox = self.client.get(
                 str(attempt.provider_ref),
@@ -6343,7 +6697,44 @@ class HostedHarnessGateway:
                         # A checkpoint that can't be kept never will be.
                         job = fail_customization(attempt.job, exc.code, exc.message)
             else:
-                job = complete_customization(attempt.job, output)
+                job = complete_customization(attempt.job, output, attempt.id)
+        return self._end_adaptation(attempt, job)
+
+    def _finish_benchmark_job(self, attempt: HostedHarnessAttempt) -> HostedHarnessJob:
+        """Settle a public benchmark parity/seal worker job from `/work/benchmark-output`,
+        then clean up through the normal attempt protocol."""
+        from simulate.services.public_benchmark_runtime.e2b_jobs import (
+            BENCHMARK_OUTPUT,
+            BENCHMARK_OUTPUT_MAX_BYTES,
+            complete_benchmark_job,
+        )
+
+        sandbox = self.client.get(
+            str(attempt.provider_ref), request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS
+        )
+        packed = sandbox.process.exec(
+            f"mkdir -p {BENCHMARK_OUTPUT} && "
+            f"tar -czf /tmp/benchmark-output.tar.gz -C {BENCHMARK_OUTPUT} . && "
+            '{ test "$(stat -c %s /tmp/benchmark-output.tar.gz)" '
+            f"-le {BENCHMARK_OUTPUT_MAX_BYTES} || (exit {_ADAPTATION_TOO_LARGE_EXIT}); }}",
+            timeout=180,
+        )
+        if packed.exit_code and packed.exit_code != _ADAPTATION_TOO_LARGE_EXIT:
+            raise HostedHarnessError(
+                "benchmark_output_pack_failed",
+                str(packed.result or "")[-500:],
+                status_code=502,
+                retryable=True,
+            )
+        with tempfile.TemporaryDirectory() as directory:
+            output: Path | None = None
+            if not packed.exit_code:
+                body = sandbox.fs.download_file("/tmp/benchmark-output.tar.gz", 300)
+                if _extract_adaptation(
+                    body, directory, max_bytes=BENCHMARK_OUTPUT_MAX_BYTES
+                ):
+                    output = Path(directory)
+            job = complete_benchmark_job(attempt.job, output)
         return self._end_adaptation(attempt, job)
 
     def _end_adaptation(
@@ -6362,6 +6753,7 @@ class HostedHarnessGateway:
         then clean up through the normal attempt protocol, which reads its spend first."""
         from simulate.services.harness_designs import (
             DESIGN_OUTPUT,
+            DESIGN_OUTPUT_MAX_BYTES,
             complete_design,
             unpack_output,
         )
@@ -6370,24 +6762,32 @@ class HostedHarnessGateway:
             str(attempt.provider_ref), request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS
         )
         packed = sandbox.process.exec(
-            f"mkdir -p {DESIGN_OUTPUT} && tar -czf /tmp/design.tar.gz -C {DESIGN_OUTPUT} .",
+            f"mkdir -p {DESIGN_OUTPUT} && "
+            f"tar -czf /tmp/design.tar.gz -C {DESIGN_OUTPUT} . && "
+            '{ test "$(stat -c %s /tmp/design.tar.gz)" '
+            f"-le {DESIGN_OUTPUT_MAX_BYTES} || (exit {_ADAPTATION_TOO_LARGE_EXIT}); }}",
             timeout=180,
         )
-        if packed.exit_code:
+        if packed.exit_code and packed.exit_code != _ADAPTATION_TOO_LARGE_EXIT:
             raise HostedHarnessError(
                 "design_pack_failed",
                 str(packed.result or "")[-500:],
                 status_code=502,
                 retryable=True,
             )
-        body = sandbox.fs.download_file("/tmp/design.tar.gz", 300)
-        try:
-            scratch = unpack_output(body)
-        except tarfile.TarError:
+        if packed.exit_code:
+            # Packing again would find it as large: the design ends without an output.
             job = complete_design(attempt, None)
         else:
-            with scratch:
-                job = complete_design(attempt, Path(scratch.name))
+            body = sandbox.fs.download_file("/tmp/design.tar.gz", 300)
+            try:
+                scratch = unpack_output(body)
+            except (tarfile.TarError, OSError, EOFError, zlib.error):
+                # Too large, or unreadable: reading it again would end the same way.
+                job = complete_design(attempt, None)
+            else:
+                with scratch:
+                    job = complete_design(attempt, Path(scratch.name))
         attempt.terminal_stage = (
             "completed" if job.state == HostedHarnessJob.State.COMPLETED else "failed"
         )
@@ -7126,6 +7526,8 @@ _SERVER_ONLY_METADATA = (
     "source_review_basis",
     "source_review_receipt",
     "assigned_source_cases",
+    # Names the stored key; the launch sends the sandbox its own view (``_with_policy_endpoint``).
+    "policy_endpoint",
 )
 
 
@@ -7206,7 +7608,7 @@ def prepare_dispatch_payload(
         # Phone targets read the platform URL from simulator secrets. Mirroring
         # it into target config would violate ALK's platform-owned dialer guard.
         and not (connector in {"vapi", "retell"} and config.get("phone_number"))
-        and not config.get("livekit_url")
+        and (connector == "livekit" or not config.get("livekit_url"))
         and livekit_url
     ):
         config["livekit_url"] = livekit_url
@@ -7242,7 +7644,8 @@ def _offered_eval_catalogue(job: Any, *, seeded: bool = False) -> list[dict[str,
         return briefing_evals(
             job.organization,
             job.workspace,
-            "" if seeded else _authored_modality(job),
+            "" if seeded else authored_modality(job),
+            artifact_level=getattr(job, "artifact_level", None),
         )
     except Exception:  # noqa: BLE001 - a catalogue is an offer; never fail a launch over it
         structlog_logger.exception(
@@ -7252,20 +7655,34 @@ def _offered_eval_catalogue(job: Any, *, seeded: bool = False) -> list[dict[str,
         return []
 
 
-def _authored_modality(job: Any) -> str:
-    """Voice or text where a contract has been authored, empty where none exists yet.
-
-    Empty is the ordinary case at launch on a fresh run and must stay distinguishable from a
-    contract that really says text, or a voice run is filtered down to the wrong catalogue.
-    """
+def _contract_modalities(job: Any) -> Iterator[str]:
+    """The modality each of a job's authored contracts states, lowercased as written."""
     for output in job.stage_outputs or []:
         if not isinstance(output, dict) or output.get("kind") != "contract":
             continue
         data = output.get("data")
-        if isinstance(data, dict):
-            authored = str(data.get("modality") or "").lower()
-            if authored in {"text", "voice"}:
-                return authored
+        if isinstance(data, dict) and (authored := str(data.get("modality") or "")):
+            yield authored.lower()
+
+
+def contract_modality(job: Any) -> str:
+    """The modality a job's authored contract states, as written (a build writes ``chat``
+    for a text agent); empty where none exists yet."""
+    return next(_contract_modalities(job), "")
+
+
+def authored_modality(job: Any) -> str:
+    """Voice or text where a contract has been authored, empty where none exists yet.
+
+    Builds write "chat" for a chat agent; it is the same modality as "text" and reads as text.
+    Empty is the ordinary case at launch on a fresh run and must stay distinguishable from a
+    contract that really says text, or a voice run is filtered down to the wrong catalogue.
+    """
+    for authored in _contract_modalities(job):
+        if authored in {"chat", "text"}:
+            return "text"
+        if authored == "voice":
+            return authored
     return ""
 
 

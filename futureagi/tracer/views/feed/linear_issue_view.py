@@ -138,9 +138,11 @@ def _build_issue_description(cluster: TraceErrorGroup, trace_id: str | None) -> 
         return "\n\n".join(parts)
 
     # Eval clusters have no deep analysis; the evaluator's reasoning for the
-    # sampled trace is the per-trace context worth shipping instead.
+    # sampled trace is the per-trace context worth shipping instead. Only the
+    # issue's own project's eval rows are read: the same trace id can carry
+    # eval rows from another organization.
     try:
-        judge_reason, judge_score = trace_judge(str(trace_id))
+        judge_reason, judge_score = trace_judge(str(trace_id), cluster.project_id)
     except Exception:
         logger.warning("trace_judge_failed", exc_info=True)
         judge_reason, judge_score = None, None
