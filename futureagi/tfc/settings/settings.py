@@ -817,6 +817,17 @@ API_SCHEMA_PUBLIC = api_schema_public()
 CLOUD_DEPLOYMENT_SECRET = os.environ.get("CLOUD_DEPLOYMENT_SECRET", "")
 AVAILABLE_REGIONS = os.environ.get("AVAILABLE_REGIONS", "")
 
+# The Insights hub on a self-hosted install: the reads only the hub makes
+# (recent Instant eval questions across projects) answer 404 unless this is
+# on. The frontend build has its own switch, VITE_INSIGHTS_HUB; set both. A
+# hosted deployment (CLOUD_DEPLOYMENT names a region) ignores this and reads
+# the insightsHub PostHog flag for the organization instead.
+INSIGHTS_HUB = os.environ.get("INSIGHTS_HUB", "off").strip().lower() in (
+    "on",
+    "true",
+    "1",
+)
+
 # Addresses (CIDRs, comma-separated) of the reverse proxies in front of the
 # API. When set, the client address is read from X-Forwarded-For only through
 # them (tfc.utils.client_ip); when empty, the first forwarded entry is used.

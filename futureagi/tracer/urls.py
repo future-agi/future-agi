@@ -52,7 +52,7 @@ from tracer.views.insights import (
     InsightRunUnitsView,
 )
 from tracer.views.insights_evidence import InsightEvidenceView
-from tracer.views.instant_eval import InstantEvalRunsView
+from tracer.views.instant_eval import InstantEvalRecentView, InstantEvalRunsView
 from tracer.views.instant_eval_scale import (
     InstantEvalControlView,
     InstantEvalEstimateView,
@@ -327,6 +327,11 @@ urlpatterns = [
         "instant-eval/runs/",
         InstantEvalRunsView.as_view(),
         name="instant-eval-runs",
+    ),
+    path(
+        "instant-eval/recent/",
+        InstantEvalRecentView.as_view(),
+        name="instant-eval-recent",
     ),
     path(
         "instant-eval/estimate/",
