@@ -301,6 +301,65 @@ def test_the_simulation_route_closes_old_connections_before_the_lookup_only_when
     assert order == expected
 
 
+@pytest.mark.parametrize("route", ["simulation", "dataset"])
+def test_each_evaluation_looks_its_template_up_once(organization, workspace, route):
+    from model_hub.services import optimiser_eval_template as module
+
+    template = saved_template(organization, workspace)
+    config = binding(rebuilt(template.id))
+    with patch.object(
+        module,
+        "template_for_optimiser_eval",
+        side_effect=module.template_for_optimiser_eval,
+    ) as lookup:
+        if route == "simulation":
+            run_simulation(simulation_evaluator(organization), config, 1)
+        else:
+            run_dataset(dataset_evaluator(organization), config, 1)
+
+    lookup.assert_called_once()
+
+
+def test_a_scenario_task_built_from_stored_data_hands_in_the_version(
+    organization, workspace
+):
+    # Stored data -> rebuild -> serialised for the scenario task -> rebuilt
+    # there as proxies -> graded.
+    pytest.importorskip("optuna")  # optional agent-optimizer extra
+    from ee.tests.test_optimize_from_execution_shell_reconstruction import (
+        _eval_data,
+        _execution_data,
+        _reconstruct_eval_configs,
+    )
+    from tfc.temporal.agent_prompt_optimiser.eval_activities import (
+        _reconstruct_evaluator,
+        serialize_evaluator_config,
+    )
+
+    template = saved_template(organization, workspace)
+    data = {
+        **_eval_data(
+            template_id=str(template.id),
+            template_name=template.name,
+            template_config=dict(STALE_CONFIG),
+            model=ROW_MODEL,
+            mapping={"input": "transcript"},
+        ),
+        "binding_model": None,
+    }
+    with override_settings(EVAL_BUILD_FROM_VERSION_ENABLED=1):
+        (config,) = _reconstruct_eval_configs(_execution_data(data))
+        stored = serialize_evaluator_config(
+            [config], [], use_synthetic=False, organization=organization
+        )
+        evaluator = _reconstruct_evaluator(stored)
+    (held,) = evaluator.user_eval_configs
+
+    engine, _, _ = run_simulation(evaluator, held, 1)
+
+    handed_the_version(engine, template)
+
+
 def test_the_rebuild_gives_the_binding_its_own_model_and_the_template_the_stored_one():
     pytest.importorskip("optuna")  # optional agent-optimizer extra
     from ee.tests.test_optimize_from_execution_shell_reconstruction import (
@@ -369,17 +428,24 @@ def test_a_template_whose_row_is_gone_runs_as_today(organization, route):
 # --- with the setting off -----------------------------------------------------
 
 
-@pytest.mark.parametrize("route", ["activity", "scenario task", "dataset"])
+@pytest.mark.parametrize(
+    "route, queries", [("activity", 0), ("scenario task", 1), ("dataset", 1)]
+)
 def test_with_the_setting_off_each_route_hands_in_todays_template_and_model(
-    organization, workspace, route
+    organization, workspace, route, queries, django_assert_num_queries
 ):
     template = saved_template(organization, workspace)
     held = proxy(template) if route == "scenario task" else rebuilt(template.id)
     # With the setting off the binding holds the stored model, as today.
     config = binding(held, model=ROW_MODEL)
-    with patch(
-        "evaluations.engine.instance.resolve_version",
-        side_effect=AssertionError("a version was looked up"),
+    # Only today's row read: the scenario task and the dataset read it, the
+    # activity holds it already.
+    with (
+        patch(
+            "evaluations.engine.instance.resolve_version",
+            side_effect=AssertionError("a version was looked up"),
+        ),
+        django_assert_num_queries(queries),
     ):
         if route == "dataset":
             engine, _, _ = run_dataset(dataset_evaluator(organization), config, 0)

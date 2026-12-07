@@ -334,6 +334,19 @@ class TestTemplateForOptimiserEval:
         assert result.version is None
         assert result.built_from_row is False
 
+    def test_switch_on_reads_the_row_and_its_version_in_two_queries(
+        self, django_assert_num_queries
+    ):
+        # The row and its organization in one query, the version in the other.
+        _org, _ws, _user, template, version = _make_diverged_template()
+        held = SimpleNamespace(id=template.id)
+
+        with override_settings(**{SETTING_NAME: 1}):
+            with django_assert_num_queries(2):
+                result = template_for_optimiser_eval(held)
+
+        assert result.version == version
+
     def test_pin_switch_on_soft_deleted_row_returns_held_object(self):
         _org, _ws, _user, template, _version = _make_diverged_template()
         EvalTemplate.all_objects.filter(pk=template.pk).update(deleted=True)
