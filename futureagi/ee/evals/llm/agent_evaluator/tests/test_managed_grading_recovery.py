@@ -139,6 +139,29 @@ def test_managed_transient_failure_recovers_within_shared_budget(
     assert not [event for event in logs if event.get("log_level") == "error"]
 
 
+@pytest.mark.parametrize("first", [VALID, "```json\n" + VALID + "\n```"])
+def test_usable_first_answer_makes_no_structured_recovery_call(
+    managed_transport, first
+):
+    calls, sleep = managed_transport([first, VALID])
+    _, result, error, _ = evaluate()
+    assert error is None
+    assert len(calls) == 1
+    graded = result.eval_results[0]
+    assert graded["data"]["result"] == "Pass"
+    assert graded["reason"] == "Correct."
+    sleep.assert_not_awaited()
+
+
+def test_unusable_first_answer_gets_exactly_one_recovery_call(managed_transport):
+    calls, _ = managed_transport([TRUNCATED, TRUNCATED, VALID])
+    _, result, error, _ = evaluate()
+    assert len(calls) == 2
+    assert not calls[1].get("tools")
+    assert result is None
+    assert error.code == "invalid_output"
+
+
 @pytest.mark.parametrize("failure", TRANSIENT_FAILURES)
 def test_managed_transient_retry_exhaustion_is_ungraded(managed_transport, failure):
     calls, sleep = managed_transport([failure])
