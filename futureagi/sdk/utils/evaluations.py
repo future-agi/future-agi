@@ -401,7 +401,20 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
     return eval_result
 
 
-def _format_standalone_eval_result(eval_template, eval_result, eval_id):
+SKIPPED_STEP_KEY = "skipped_step"
+SKIPPED_STEP_NOT_STORED = "not_stored"
+SKIPPED_STEP_ERROR_LOCALIZATION_NOT_STARTED = "error_localization_not_started"
+SKIPPED_STEP_NOT_ATTACHED_TO_SPAN = "not_attached_to_span"
+SKIPPED_STEP_VALUES = (
+    SKIPPED_STEP_NOT_STORED,
+    SKIPPED_STEP_ERROR_LOCALIZATION_NOT_STARTED,
+    SKIPPED_STEP_NOT_ATTACHED_TO_SPAN,
+)
+
+
+def _format_standalone_eval_result(
+    eval_template, eval_result, eval_id, *, skipped_step=None
+):
     result = {
         "name": eval_result.get("name", eval_template.name),
         "reason": eval_result.get("reason", ""),
@@ -410,6 +423,8 @@ def _format_standalone_eval_result(eval_template, eval_result, eval_id):
         "output_type": eval_result.get("output", ""),
         "eval_id": eval_id,
     }
+    if skipped_step is not None:
+        result[SKIPPED_STEP_KEY] = skipped_step
 
     return result
 
@@ -464,9 +479,22 @@ def _create_evaluation(
     )
 
     if error_localizer_enabled:
-        error_localize = trigger_error_localization_for_standalone(evaluation)
-        evaluation.error_localizer = error_localize
-        evaluation.save()
+        try:
+            error_localize = trigger_error_localization_for_standalone(evaluation)
+            if error_localize is None:
+                logger.warning(
+                    "standalone_eval_error_localization_not_started",
+                    evaluation_id=str(evaluation.id),
+                )
+            else:
+                evaluation.error_localizer = error_localize
+                evaluation.save()
+        except Exception:
+            logger.exception(
+                "standalone_eval_error_localization_failed",
+                evaluation_id=str(evaluation.id),
+            )
+            evaluation.error_localizer = None
 
     return evaluation
 
@@ -484,24 +512,45 @@ def _run_standalone_eval(
     span_id,
 ):
     result = _run_eval(eval_template, inputs, model, user, workspace, eval_config)
-    evaluation = _create_evaluation(
-        eval_template,
-        inputs,
-        user,
-        eval_config,
-        result,
-        error_localizer_enabled,
-        trace_eval,
-        custom_eval_name,
-        span_id,
-        workspace=workspace,
-    )
-    formatted_result = _format_standalone_eval_result(
-        eval_template, result, evaluation.id
-    )
-    trigger_inline_eval(evaluation)
+    skipped_step = None
+    eval_id = None
+    try:
+        evaluation = _create_evaluation(
+            eval_template,
+            inputs,
+            user,
+            eval_config,
+            result,
+            error_localizer_enabled,
+            trace_eval,
+            custom_eval_name,
+            span_id,
+            workspace=workspace,
+        )
+    except Exception:
+        logger.exception(
+            "standalone_eval_save_failed",
+            eval_template_id=str(eval_template.id),
+            user_id=str(user.id),
+        )
+        skipped_step = SKIPPED_STEP_NOT_STORED
+    else:
+        eval_id = evaluation.id
+        if error_localizer_enabled and evaluation.error_localizer is None:
+            skipped_step = SKIPPED_STEP_ERROR_LOCALIZATION_NOT_STARTED
+        try:
+            trigger_inline_eval(evaluation)
+        except Exception:
+            logger.exception(
+                "standalone_eval_inline_trigger_failed",
+                evaluation_id=str(eval_id),
+            )
+            if skipped_step is None:
+                skipped_step = SKIPPED_STEP_NOT_ATTACHED_TO_SPAN
 
-    return formatted_result
+    return _format_standalone_eval_result(
+        eval_template, result, eval_id, skipped_step=skipped_step
+    )
 
 
 NOT_GRADED = "not_graded"
@@ -551,8 +600,8 @@ def _run_batched_standalone_eval(
     num_items = len(inputs[keys[0]])
 
     for i in range(num_items):
-        input_item = {key: inputs[key][i] for key in keys}
         try:
+            input_item = {key: inputs[key][i] for key in keys}
             result = _run_standalone_eval(
                 eval_template,
                 input_item,
@@ -578,9 +627,12 @@ def _run_batched_standalone_eval(
             # client, grading and charging the earlier items again.
             results.append(_refused_batch_entry(eval_template, refusal))
             continue
-        except EvaluationDenied as denial:
-            denial.completed_results = results
-            denial.failed_index = i
+        except Exception as failure:
+            try:
+                failure.completed_results = results  # type: ignore[attr-defined]
+                failure.failed_index = i  # type: ignore[attr-defined]
+            except (AttributeError, TypeError):
+                pass
             raise
         results.append(result)
 
