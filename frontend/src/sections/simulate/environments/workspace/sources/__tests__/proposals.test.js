@@ -200,3 +200,11 @@ describe("mergePrepared", () => {
     expect(merged.ui.sources).toEqual(sources);
   });
 });
+
+describe("reference usedAsValue", () => {
+  it("names a policy-role source a policy, not a reference", () => {
+    const { usedAsValue } = PROPOSALS_COPY.reference;
+    expect(usedAsValue(true, "policy")).toMatch(/^Policy,/);
+    expect(usedAsValue(null, "reference")).toBe("Reference");
+  });
+});

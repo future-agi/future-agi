@@ -242,12 +242,14 @@ export const PROPOSALS_COPY = {
   reference: {
     file: "File",
     usedAs: "Used as",
-    // Plain "Reference" when the tested-agent switch isn't known (outside a ready review).
-    usedAsValue: (testedAgent) => {
-      if (testedAgent == null) return "Reference";
+    // Plain "Reference" or "Policy" when the tested-agent switch isn't known
+    // (outside a ready review).
+    usedAsValue: (testedAgent, role) => {
+      const used = role === "policy" ? "Policy" : "Reference";
+      if (testedAgent == null) return used;
       return testedAgent
-        ? "Reference, the agent can look things up in it"
-        : "Reference, kept from the tested agent";
+        ? `${used}, the agent can look things up in it`
+        : `${used}, kept from the tested agent`;
     },
     rules: "Rules",
     // Withheld policy text has no titles yet, so its count would be false.

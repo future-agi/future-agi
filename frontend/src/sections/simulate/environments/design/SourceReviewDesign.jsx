@@ -41,7 +41,7 @@ export default function SourceReviewDesign({
   const rows = designBuild
     ? [
         ["Description", requirements || "None"],
-        ["Channel", CHANNELS[modality] || CHANNELS.chat],
+        ["Channel", CHANNELS[modality] || "Not decided yet"],
         ["Agent", "None yet. Connect one after you save."],
       ]
     : [
