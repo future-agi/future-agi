@@ -4,15 +4,21 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 import reprlib
 from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any
 
 from django.conf import settings
 
 from evaluations.engine.instance import resolve_pass_threshold
 from simulate.models import SimulateEvalConfig
+from simulate.services.run_results_v3_expressions import (
+    NUMERIC_TEXT_PATTERN,
+    score_text_in_range,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -189,8 +195,18 @@ def _number(value: Any) -> float | None:
         return float(value)
     try:
         number = float(value)
-    except (TypeError, ValueError):
+        # A stored number, as the read models range check it: jsonb's plain text.
+        text = value
+        if isinstance(value, int):
+            text = format(Decimal(value), "f")
+        elif isinstance(value, float):
+            text = format(Decimal(float.__repr__(value)), "f")
+    except (TypeError, ValueError, OverflowError):
         return None
+    if isinstance(text, str):
+        text = text.strip().lower()
+        if re.fullmatch(NUMERIC_TEXT_PATTERN, text) and not score_text_in_range(text):
+            return None
     return number if math.isfinite(number) else None
 
 

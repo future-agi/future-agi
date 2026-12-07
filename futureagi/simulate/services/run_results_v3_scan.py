@@ -35,6 +35,7 @@ from simulate.services.run_results_v3 import _row_dimensions
 from simulate.services.run_results_v3_expressions import (
     NUMERIC_JSON_PATTERN,
     NUMERIC_TEXT_PATTERN,
+    score_text_in_range,
 )
 from simulate.services.run_results_v3_queries import UNGROUPED, call_actor_keys
 from simulate.services.run_results_v3_scoring import (
@@ -213,6 +214,8 @@ _SPACE = "[ \t\n\r\f\v\u1680\u180e\u2000-\u2006\u2008-\u200a\u2028\u2029\u205f\u
 def _numeric_score(normalized: str | None, pass_fail: bool) -> float | None:
     """``NormalizedEvalNumber``."""
     if normalized is None or not _NUMERIC_TEXT.fullmatch(normalized):
+        return None
+    if not score_text_in_range(normalized):
         return None
     number = float(normalized)
     if pass_fail:

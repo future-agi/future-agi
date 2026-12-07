@@ -20,6 +20,7 @@ from simulate.services.harness_agent_versions import (
     _own_provider_row,
     _row_values,
     _side_row,
+    browser_gate,
     credential_set,
     values_gate,
     version_credential_names,
@@ -715,6 +716,157 @@ def test_a_build_goes_ahead_whatever_required_value_is_missing(
     assert "required_values_missing" not in response.content.decode()
     # Past the gate, the next thing a build asks is whether it may spend.
     usage.assert_called_once()
+
+
+def _read_as(version, needs):
+    """The document a reading stores for an agent: a browser agent is saved as a
+    chat agent whose contract needs a browser."""
+    from simulate.services.agent_setup import store_agent
+    from simulate.tests.test_agent_setup_service import source_agent
+
+    contract = {"modality": "chat", "environment_needs": needs}
+    assert store_agent(
+        agent_version_id=version.id,
+        agent=source_agent(extension={"contract": contract}),
+        sdk_version="0.2.3",
+    )
+
+
+@pytest.mark.parametrize("needs", [["browser"], []])
+def test_a_build_of_a_browser_agent_is_refused_before_any_job(
+    auth_client, agent, production, workspace, needs
+):
+    _read_as(production, needs)
+    before = HostedHarnessJob.no_workspace_objects.count()
+
+    response, start, usage = _build_with(
+        auth_client, agent, workspace, f"browser-{len(needs)}"
+    )
+
+    if not needs:
+        usage.assert_called_once()
+        return
+    assert response.status_code == 409, response.content
+    body = response.json()
+    assert body["error"] == "agent_type_unsupported"
+    assert "aren't supported yet" in body["message"]
+    assert body["environment_needs"] == ["browser"]
+    assert HostedHarnessJob.no_workspace_objects.count() == before
+    start.assert_not_called()
+    usage.assert_not_called()
+
+
+def test_the_browser_gate_lets_through_what_it_cannot_judge(agent, production):
+    browser_gate(None)
+    # Not read yet, then read with a contract that needs no browser.
+    browser_gate(_side_row(production.id))
+    _read_as(production, ["network"])
+    browser_gate(_side_row(production.id))
+
+
+def _job_of(organization, workspace, version, state):
+    from simulate.services.hosted_harness import create_hosted_job
+    from simulate.tests.test_harness_provider import _v1_payload
+
+    job, _ = create_hosted_job(
+        organization,
+        _v1_payload(scenario_count=3),
+        idempotency_key=uuid.uuid4().hex,
+        workspace=workspace,
+        state=state,
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        agent_version=version
+    )
+    job.refresh_from_db()
+    return job
+
+
+@pytest.mark.parametrize("needs", [["browser"], []])
+def test_approving_the_design_of_a_browser_agent_starts_no_build(
+    user, organization, workspace, production, needs
+):
+    from types import SimpleNamespace
+
+    from simulate.services.harness_design_review import (
+        AWAITING_APPROVAL,
+        approve,
+        create_design_review,
+        review_revision,
+        stored_review,
+    )
+    from simulate.tests.test_harness_design_review import CONTRACT
+
+    job = _job_of(organization, workspace, production, HostedHarnessJob.State.RECEIVED)
+    create_design_review(job, SimpleNamespace(agent_version_id=None), CONTRACT)
+    # Read after the build was created, as a design reading stores it.
+    _read_as(production, needs)
+    revision = review_revision(stored_review(job))
+
+    with (
+        patch("simulate.services.harness_usage.require_harness_authoring"),
+        patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+        ) as start,
+    ):
+        if needs:
+            with pytest.raises(HostedHarnessError) as refused:
+                approve(job, user=user, base_url="https://x.test", revision=revision)
+        else:
+            approve(job, user=user, base_url="https://x.test", revision=revision)
+
+    job.refresh_from_db()
+    if not needs:
+        start.assert_called_once()
+        assert job.state == HostedHarnessJob.State.QUEUED
+        return
+    assert (refused.value.code, refused.value.status_code) == (
+        "agent_type_unsupported",
+        409,
+    )
+    start.assert_not_called()
+    assert job.state == HostedHarnessJob.State.RECEIVED
+    assert stored_review(job)["status"] == AWAITING_APPROVAL
+
+
+@pytest.mark.parametrize("needs", [["browser"], []])
+def test_retrying_a_failed_build_of_a_browser_agent_starts_no_build(
+    user, organization, workspace, production, needs
+):
+    from django.utils import timezone
+
+    from simulate.services.harness_build_retry import retry_failed_build
+
+    job = _job_of(organization, workspace, production, HostedHarnessJob.State.FAILED)
+    job.current_stage = "failed"
+    job.terminal_at = timezone.now()
+    job.failure = {"domain": "agent", "code": "agent_type_unsupported"}
+    job.save()
+    _read_as(production, needs)
+
+    with (
+        patch("simulate.services.harness_usage.require_harness_authoring"),
+        patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+        ) as start,
+    ):
+        if needs:
+            with pytest.raises(HostedHarnessError) as refused:
+                retry_failed_build(job, user=user, base_url="https://x.test")
+        else:
+            retry_failed_build(job, user=user, base_url="https://x.test")
+
+    job.refresh_from_db()
+    if not needs:
+        start.assert_called_once()
+        assert job.state == HostedHarnessJob.State.QUEUED
+        return
+    assert (refused.value.code, refused.value.status_code) == (
+        "agent_type_unsupported",
+        409,
+    )
+    start.assert_not_called()
+    assert job.state == HostedHarnessJob.State.FAILED
 
 
 def test_a_run_with_a_value_the_environment_makes_is_refused_and_reads_once(
