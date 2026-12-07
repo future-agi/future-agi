@@ -860,8 +860,10 @@ def render_manifest(manifest: dict) -> str:
     if manifest.get("passed_on_retry"):
         lines += [
             "",
-            "Passed on retry: its failed jobs passed when re-run on the same head"
-            f" (first red read as {manifest['passed_on_retry']}).",
+            (
+                "Passed on retry: its failed jobs passed when re-run on the same head"
+                f" (first red read as {manifest['passed_on_retry']})."
+            ),
         ]
     lines += [
         "",
