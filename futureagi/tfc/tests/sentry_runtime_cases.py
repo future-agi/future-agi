@@ -609,17 +609,39 @@ def test_structured_provider_log(monkeypatch, pipeline):
             task_queue="tasks_l",
         )
         assert result == {"status": "completed", "result": False}
-        # Reload so an unsaved outer failure reason cannot mask the inner saved one.
+        # Reload: the stored row, as the fenced writes left it. The send's own
+        # failure write stores its reason; the conversation's later one keeps
+        # a FAILED call as it is.
         call.refresh_from_db()
         assert call.call_metadata["chat_provider"] == "vapi"
         assert call.call_metadata["chat_session_id"] == "example"
         assert call.status == call.CallStatus.FAILED
-        assert call.ended_reason == (
-            "Error sending message to chat: Chat session not found: Session not found"
-        )
-        call.save.assert_called_with(
-            update_fields=["status", "ended_reason", "ended_at"]
-        )
+        assert call.ended_reason == "Chat session not found: Session not found"
+        assert call.ended_at is not None
+        # initiate_chat's start is one UPDATE fenced on the attempt's claim,
+        # never a plain save of the call.
+        call.save.assert_not_called()
+        [start] = [u for u in call.row_updates if "call_metadata" in u.fields]
+        assert start.lookups == {"id", "started_at", "status__in", "completed_at"}
+        assert start.fields == {
+            "assistant_id",
+            "call_metadata",
+            "status",
+            "started_at",
+            "simulation_call_type",
+            "ended_reason",
+            "ended_at",
+        }
+        assert start.rows == 1
+        # The send's failure is the one fenced UPDATE that lands after it; the
+        # conversation's later failure write misses on the FAILED row.
+        landed_failures = [
+            u
+            for u in call.row_updates
+            if u.fields == {"status", "ended_reason", "ended_at"} and u.rows
+        ]
+        assert len(landed_failures) == 1
+        assert "started_at" in landed_failures[0].lookups
         structlog.get_logger(VapiService.__module__).error(
             unknown_name, status_code=unknown_name, count=2
         )
