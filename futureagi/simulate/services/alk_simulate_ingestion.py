@@ -39,6 +39,7 @@ from simulate.models.chat_message import ChatMessageModel
 from simulate.models.test_execution import CallTranscript
 from simulate.pydantic_schemas.chat import ChatRole
 from simulate.semantics import SupportedProviders
+from simulate.serializers.alk_simulate_ingestion import MAX_RESULT_DURATION_SECONDS
 from simulate.services.call_provider import HOSTED_TARGET_PROVIDER
 from simulate.services.call_transcripts import SpokenTurn, store_transcript
 from simulate.services.harness_run_evals import stamp_eval_queued
@@ -73,6 +74,10 @@ logger = structlog.get_logger(__name__)
 DEFAULT_BATCH_SIZE = 9
 # The origin of a run test's one scenario that holds every persona as a dataset row.
 GROUPED_SCENARIOS_ORIGIN = "alk_sdk_ingestion_grouped"
+# Where an execution's call results come from. The platform's hosted runner
+# records the calls of the executions it starts; no other caller does.
+RESULT_SINK_KEY = "result_sink"
+HOSTED_RUNNER_RESULT_SINK = "hosted_runner"
 _ALK_BATCH_CLAIMED_KEY = "alk_batch_claimed"
 # Bookkeeping keys the backend owns inside ``call_metadata``. A result PATCH
 # merges caller-supplied ``call_metadata`` caller-wins, so the caller must not be
@@ -82,6 +87,8 @@ _RESERVED_CALL_METADATA_KEYS = frozenset(
     {
         _ALK_BATCH_CLAIMED_KEY,
         HOSTED_TARGET_PROVIDER,
+        # Marks a call an ALK runner records; the per-call routes read it.
+        "external_runner",
         "cost_deducted",
         "csat_dispatched",
         # Eval/CSAT idempotency guards + failure diagnostics the backend owns;
@@ -1560,9 +1567,15 @@ def _apply_payload(call_execution: CallExecution, payload: dict[str, Any]) -> No
     if duration is not None:
         call_execution.duration_seconds = duration
     elif call_execution.started_at and call_execution.ended_at:
-        call_execution.duration_seconds = int(
+        derived = int(
             (call_execution.ended_at - call_execution.started_at).total_seconds()
         )
+        # The same limit the result's own duration_seconds has.
+        if derived > MAX_RESULT_DURATION_SECONDS:
+            raise ALKSimulateIngestionError(
+                "started_at and ended_at span longer than the longest call"
+            )
+        call_execution.duration_seconds = derived
 
     for field in ("ended_reason", "error_message", "call_summary"):
         value = payload.get(field)

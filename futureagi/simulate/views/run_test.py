@@ -1357,6 +1357,8 @@ class RunTestExecutionView(APIView):
         starts SimulationRunnerWorkflow; results stream back via ALK ingestion.
         """
         from simulate.services.alk_simulate_ingestion import (
+            HOSTED_RUNNER_RESULT_SINK,
+            RESULT_SINK_KEY,
             precreate_alk_sim_call_executions,
         )
         from simulate.temporal.client import start_simulation_runner_workflow
@@ -1373,6 +1375,8 @@ class RunTestExecutionView(APIView):
 
             exec_metadata: dict = {
                 GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
+                # The hosted runner records this execution's call results.
+                RESULT_SINK_KEY: HOSTED_RUNNER_RESULT_SINK,
             }
             test_execution = TestExecution.objects.create(
                 run_test=run_test,

@@ -12,6 +12,10 @@ ALLOWED_INGESTION_STATUSES = (
     CallExecutionStatus.CANCELLED.value,
 )
 
+# The longest call a simulator agent can be set to run: its
+# ``max_call_duration_in_minutes`` allows at most 180 minutes.
+MAX_RESULT_DURATION_SECONDS = 180 * 60
+
 
 class ALKSimulateTranscriptSegmentSerializer(serializers.Serializer):
     speaker_role = serializers.ChoiceField(choices=CallTranscript.SpeakerRole.values)
@@ -55,7 +59,10 @@ class ALKSimulateResultSerializer(serializers.Serializer):
     started_at = serializers.DateTimeField(required=False, allow_null=True)
     ended_at = serializers.DateTimeField(required=False, allow_null=True)
     duration_seconds = serializers.IntegerField(
-        required=False, allow_null=True, min_value=0
+        required=False,
+        allow_null=True,
+        min_value=0,
+        max_value=MAX_RESULT_DURATION_SECONDS,
     )
     ended_reason = serializers.CharField(
         required=False, allow_blank=True, max_length=10000

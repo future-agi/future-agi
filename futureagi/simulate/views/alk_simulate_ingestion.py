@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 
 import structlog
+from django.db.models import Exists, OuterRef
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from rest_framework.decorators import action
@@ -26,6 +27,7 @@ from rest_framework.viewsets import ViewSet
 from accounts.authentication import APIKeyAuthentication
 from simulate.authentication import InternalServiceAuthentication
 from simulate.models import CallExecution, RunTest, SimulatorAgent, TestExecution
+from simulate.models.run_test import CreateCallExecution
 from simulate.serializers.alk_simulate_ingestion import (
     ALKSimulateBatchCreateRequestSerializer,
     ALKSimulateBatchCreateResponseSerializer,
@@ -42,6 +44,8 @@ from simulate.serializers.alk_simulate_ingestion import (
 )
 from simulate.services.alk_simulate_ingestion import (
     FINISHED_CALL_WRITE_REFUSAL,
+    HOSTED_RUNNER_RESULT_SINK,
+    RESULT_SINK_KEY,
     ALKSimulateIngestionError,
     create_alk_sim_call_execution_batch,
     create_alk_sim_test_execution,
@@ -131,9 +135,24 @@ class ALKSimulateIngestionViewSet(ViewSet):
         )
         is_internal_service = self._is_internal_service(request)
         if not is_internal_service:
-            # Only calls of runs in the caller's active workspace are reachable.
+            # Only calls of runs in the caller's active workspace are reachable,
+            # and only calls the caller's own ALK runner records: marked for an
+            # ALK runner, never queued for the platform to place, and not on an
+            # execution whose results the hosted runner records. Any other call
+            # answers as a missing call.
+            placed_by_platform = Exists(
+                CreateCallExecution._base_manager.filter(
+                    call_execution_id=OuterRef("pk")
+                )
+            )
+            hosted_runner_sink = {RESULT_SINK_KEY: HOSTED_RUNNER_RESULT_SINK}
             queryset = queryset.filter(
-                run_test_workspace_filter(request, "test_execution__run_test")
+                run_test_workspace_filter(request, "test_execution__run_test"),
+                ~placed_by_platform,
+                call_metadata__contains={"external_runner": "alk"},
+            )
+            queryset = queryset.exclude(
+                test_execution__execution_metadata__contains=hosted_runner_sink
             )
         call_execution = get_object_or_404(
             queryset,

@@ -3020,6 +3020,414 @@ class TestFinishedCallsRefuseSdkWrites:
         assert _finished_call_snapshot(call) == before
 
 
+# ---------------------------------------------------------------------------
+# The per-call routes reach the calls an ALK runner records
+# ---------------------------------------------------------------------------
+
+_INTERNAL_SECRET = "hosted-runner-internal-secret"
+
+
+def _platform_voice_call(run_test, scenario):
+    """A voice call the platform places itself, queued and not yet started."""
+    execution = SimTestExecution.objects.create(
+        run_test=run_test,
+        agent_definition=run_test.agent_definition,
+        status=SimTestExecution.ExecutionStatus.RUNNING,
+        total_scenarios=1,
+        scenario_ids=[str(scenario.id)],
+    )
+    return CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        phone_number="+12813716796",
+        status=CallExecution.CallStatus.PENDING,
+        simulation_call_type=CallExecution.SimulationCallType.VOICE,
+        call_metadata={"call_direction": "inbound", "row_id": None},
+    )
+
+
+def _org_key_client(user, organization, workspace):
+    """A client signed in with an organization API key for ``workspace``."""
+    from rest_framework.test import APIClient
+
+    from accounts.models import OrgApiKey
+    from tfc.middleware.workspace_context import clear_workspace_context
+
+    key = OrgApiKey.no_workspace_objects.create(
+        name="alk-runner-key",
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        type="user",
+    )
+    client = APIClient()
+    client.defaults.update(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+    # A request starts with no workspace in context.
+    clear_workspace_context()
+    return client
+
+
+def _per_call_responses(client, call_id):
+    """A runner's status, recording and result for one call id, in the order
+    it sends them, and the answer to each."""
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    call_base = f"{ALK_BASE}/call-executions/{call_id}"
+    return (
+        client.patch(f"{call_base}/status/", {"status": "ongoing"}, format="json"),
+        client.post(
+            f"{call_base}/recording/",
+            {"file": SimpleUploadedFile("call.wav", b"RIFFaudio")},
+            format="multipart",
+        ),
+        client.patch(
+            f"{call_base}/result/",
+            {
+                "status": "completed",
+                "transcript": _transcript_payload(),
+                "result_digest": _STORED_DIGEST,
+                "duration_seconds": 1,
+            },
+            format="json",
+        ),
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestPerCallRoutesReachRunnerCalls:
+    def test_an_api_key_caller_finds_no_native_call(
+        self, user, organization, workspace, run_test, scenario
+    ):
+        from unittest.mock import MagicMock
+
+        call = _platform_voice_call(run_test, scenario)
+        before = _finished_call_snapshot(call)
+        client = _org_key_client(user, organization, workspace)
+        storage = MagicMock()
+
+        with (
+            patch(
+                "simulate.services.alk_simulate_ingestion.get_storage_client",
+                return_value=storage,
+            ),
+            patch(
+                "simulate.services.test_executor.TestExecutor._deduct_call_cost"
+            ) as deduct,
+        ):
+            platform = _per_call_responses(client, call.id)
+            missing = _per_call_responses(client, uuid.uuid4())
+
+        for answer, missing_answer in zip(platform, missing, strict=True):
+            assert answer.status_code == 404, answer.content
+            assert answer.json() == missing_answer.json()
+        deduct.assert_not_called()
+        storage.put_object.assert_not_called()
+        assert _finished_call_snapshot(call) == before
+        assert call.status == CallExecution.CallStatus.PENDING
+        assert "alk_recording_artifacts" not in call.call_metadata
+
+    def test_an_api_key_caller_still_records_its_runner_s_calls(
+        self, user, organization, workspace, run_test
+    ):
+        from unittest.mock import MagicMock
+
+        client = _org_key_client(user, organization, workspace)
+        _, call_ids = _start_and_batch(client, run_test)
+        storage = MagicMock()
+
+        with (
+            patch(
+                "simulate.services.alk_simulate_ingestion.get_storage_client",
+                return_value=storage,
+            ),
+            patch(
+                "simulate.services.alk_simulate_ingestion.get_object_url",
+                return_value="https://storage.example.com/recording.wav",
+            ),
+            patch(
+                "simulate.services.test_executor.TestExecutor._deduct_call_cost"
+            ) as deduct,
+        ):
+            status, recording, result = _per_call_responses(client, call_ids[0])
+
+        assert status.status_code == 200, status.content
+        assert status.json()["result"]["updated"] is True
+        assert recording.status_code == 200, recording.content
+        assert result.status_code == 200, result.content
+        assert deduct.call_count == 1
+        storage.put_object.assert_called_once()
+        call = CallExecution.objects.get(id=call_ids[0])
+        assert call.status == CallExecution.CallStatus.COMPLETED
+        assert call.recording_url == "https://storage.example.com/recording.wav"
+        assert call.duration_seconds == 1
+
+    def test_an_api_key_caller_finds_no_call_the_platform_reruns(
+        self, user, organization, workspace, run_test
+    ):
+        from unittest.mock import MagicMock
+
+        from simulate.services.call_rerun import clear_call_for_rerun
+        from simulate.views.run_test import _create_rerun_call_execution
+
+        client = _org_key_client(user, organization, workspace)
+        _, call_ids = _start_and_batch(client, run_test)
+        with patch("simulate.services.test_executor.TestExecutor._deduct_call_cost"):
+            first = client.patch(
+                f"{ALK_BASE}/call-executions/{call_ids[0]}/result/",
+                {
+                    "status": "completed",
+                    "transcript": _transcript_payload(),
+                    "result_digest": _STORED_DIGEST,
+                },
+                format="json",
+            )
+        assert first.status_code == 200, first.content
+        call = CallExecution.objects.get(id=call_ids[0])
+        # A native rerun keeps the call's metadata and queues the call for the
+        # platform to place, as the rerun view does.
+        clear_call_for_rerun(call, clear_metadata=False)
+        _create_rerun_call_execution(call)
+        assert call.call_metadata["external_runner"] == "alk"
+        before = _finished_call_snapshot(call)
+        assert call.status == CallExecution.CallStatus.PENDING
+        storage = MagicMock()
+
+        with (
+            patch(
+                "simulate.services.alk_simulate_ingestion.get_storage_client",
+                return_value=storage,
+            ),
+            patch(
+                "simulate.services.test_executor.TestExecutor._deduct_call_cost"
+            ) as deduct,
+        ):
+            answers = _per_call_responses(client, call.id)
+
+        for answer in answers:
+            assert answer.status_code == 404, answer.content
+        deduct.assert_not_called()
+        storage.put_object.assert_not_called()
+        assert _finished_call_snapshot(call) == before
+
+    def test_a_hosted_runner_call_answers_only_the_internal_runner(
+        self, user, organization, workspace, api_client, run_test, scenario
+    ):
+        from unittest.mock import MagicMock
+
+        from django.test import override_settings
+
+        from simulate.views.run_test import RunTestExecutionView
+
+        view = RunTestExecutionView()
+        with (
+            patch.object(view, "_hosted_runner_mode", return_value="voice_webrtc"),
+            patch(
+                "simulate.temporal.client.start_simulation_runner_workflow",
+                return_value="sim-runner-workflow",
+            ),
+        ):
+            started = view._execute_with_hosted_runner(
+                run_test=run_test,
+                scenario_ids=[str(scenario.id)],
+                simulator_id=None,
+            )
+        assert started["success"] is True, started
+        execution = SimTestExecution.objects.get(id=started["execution_id"])
+        assert execution.execution_metadata["result_sink"] == "hosted_runner"
+        call = execution.calls.get()
+        assert call.call_metadata["external_runner"] == "alk"
+        before = _finished_call_snapshot(call)
+        client = _org_key_client(user, organization, workspace)
+        storage = MagicMock()
+
+        with (
+            patch(
+                "simulate.services.alk_simulate_ingestion.get_storage_client",
+                return_value=storage,
+            ),
+            patch(
+                "simulate.services.test_executor.TestExecutor._deduct_call_cost"
+            ) as deduct,
+        ):
+            answers = _per_call_responses(client, call.id)
+
+        for answer in answers:
+            assert answer.status_code == 404, answer.content
+        deduct.assert_not_called()
+        storage.put_object.assert_not_called()
+        assert _finished_call_snapshot(call) == before
+
+        api_client.credentials(HTTP_AUTHORIZATION=f"Bearer {_INTERNAL_SECRET}")
+        with (
+            override_settings(INTERNAL_API_SECRET=_INTERNAL_SECRET),
+            patch("simulate.services.test_executor.TestExecutor._deduct_call_cost"),
+        ):
+            result = api_client.patch(
+                f"{ALK_BASE}/call-executions/{call.id}/result/",
+                {
+                    "status": "completed",
+                    "transcript": _transcript_payload(),
+                    "duration_seconds": 15,
+                },
+                format="json",
+            )
+
+        assert result.status_code == 200, result.content
+        call.refresh_from_db()
+        assert call.status == CallExecution.CallStatus.COMPLETED
+        assert call.duration_seconds == 15
+
+    def test_a_result_leaves_the_runner_mark_as_it_is(self, auth_client, run_test):
+        _, call_ids = _start_and_batch(auth_client, run_test)
+        endpoint = f"{ALK_BASE}/call-executions/{call_ids[0]}/result/"
+
+        with patch("simulate.services.test_executor.TestExecutor._deduct_call_cost"):
+            response = auth_client.patch(
+                endpoint,
+                {
+                    "status": "completed",
+                    "transcript": _transcript_payload(),
+                    "result_digest": _STORED_DIGEST,
+                    "call_metadata": {"external_runner": "platform", "label": "kept"},
+                },
+                format="json",
+            )
+            retry = auth_client.patch(
+                endpoint,
+                {"status": "completed", "result_digest": _STORED_DIGEST},
+                format="json",
+            )
+
+        assert response.status_code == 200, response.content
+        call = CallExecution.objects.get(id=call_ids[0])
+        assert call.call_metadata["external_runner"] == "alk"
+        assert call.call_metadata["label"] == "kept"
+        # The call keeps its mark, so its runner still reaches it.
+        assert retry.status_code == 200, retry.content
+
+    def test_the_internal_runner_still_reaches_a_native_call(
+        self, api_client, run_test, scenario
+    ):
+        from django.test import override_settings
+
+        call = _platform_voice_call(run_test, scenario)
+        call_base = f"{ALK_BASE}/call-executions/{call.id}"
+        api_client.credentials(HTTP_AUTHORIZATION=f"Bearer {_INTERNAL_SECRET}")
+
+        with (
+            override_settings(INTERNAL_API_SECRET=_INTERNAL_SECRET),
+            patch("simulate.services.test_executor.TestExecutor._deduct_call_cost"),
+        ):
+            status = api_client.patch(
+                f"{call_base}/status/", {"status": "ongoing"}, format="json"
+            )
+            result = api_client.patch(
+                f"{call_base}/result/",
+                {
+                    "status": "completed",
+                    "transcript": _transcript_payload(),
+                    "duration_seconds": 15,
+                },
+                format="json",
+            )
+
+        assert status.status_code == 200, status.content
+        assert status.json()["result"]["updated"] is True
+        assert result.status_code == 200, result.content
+        call.refresh_from_db()
+        assert call.status == CallExecution.CallStatus.COMPLETED
+        assert call.duration_seconds == 15
+
+    def test_a_duration_longer_than_the_longest_call_is_refused(
+        self, auth_client, run_test
+    ):
+        from simulate.serializers.alk_simulate_ingestion import (
+            MAX_RESULT_DURATION_SECONDS,
+        )
+
+        _, call_ids = _start_and_batch(auth_client, run_test)
+        call = CallExecution.objects.get(id=call_ids[0])
+        endpoint = f"{ALK_BASE}/call-executions/{call.id}/result/"
+        before = _finished_call_snapshot(call)
+
+        with patch(
+            "simulate.services.test_executor.TestExecutor._deduct_call_cost"
+        ) as deduct:
+            over = auth_client.patch(
+                endpoint,
+                {
+                    "status": "completed",
+                    "transcript": _transcript_payload(),
+                    "duration_seconds": MAX_RESULT_DURATION_SECONDS + 1,
+                },
+                format="json",
+            )
+            assert over.status_code == 400, over.content
+            deduct.assert_not_called()
+            assert _finished_call_snapshot(call) == before
+
+            at_limit = auth_client.patch(
+                endpoint,
+                {
+                    "status": "completed",
+                    "transcript": _transcript_payload(),
+                    "duration_seconds": MAX_RESULT_DURATION_SECONDS,
+                },
+                format="json",
+            )
+
+        assert at_limit.status_code == 200, at_limit.content
+        call.refresh_from_db()
+        assert call.duration_seconds == MAX_RESULT_DURATION_SECONDS
+
+    def test_a_time_span_longer_than_the_longest_call_is_refused(
+        self, auth_client, run_test
+    ):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from simulate.serializers.alk_simulate_ingestion import (
+            MAX_RESULT_DURATION_SECONDS,
+        )
+
+        _, call_ids = _start_and_batch(auth_client, run_test)
+        call = CallExecution.objects.get(id=call_ids[0])
+        endpoint = f"{ALK_BASE}/call-executions/{call.id}/result/"
+        ended_at = timezone.now()
+        before = _finished_call_snapshot(call)
+
+        def _spanning(seconds):
+            """A result with no duration of its own, timed to span ``seconds``."""
+            return {
+                "status": "completed",
+                "transcript": _transcript_payload(),
+                "started_at": (ended_at - timedelta(seconds=seconds)).isoformat(),
+                "ended_at": ended_at.isoformat(),
+            }
+
+        with patch(
+            "simulate.services.test_executor.TestExecutor._deduct_call_cost"
+        ) as deduct:
+            over = auth_client.patch(
+                endpoint, _spanning(MAX_RESULT_DURATION_SECONDS + 1), format="json"
+            )
+            assert over.status_code == 400, over.content
+            deduct.assert_not_called()
+            assert _finished_call_snapshot(call) == before
+            assert call.started_at is None
+
+            at_limit = auth_client.patch(
+                endpoint, _spanning(MAX_RESULT_DURATION_SECONDS), format="json"
+            )
+
+        assert at_limit.status_code == 200, at_limit.content
+        call.refresh_from_db()
+        assert call.duration_seconds == MAX_RESULT_DURATION_SECONDS
+
+
 @pytest.mark.integration
 @pytest.mark.django_db
 class TestBuildVoiceRunnerJob:
