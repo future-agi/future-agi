@@ -2,10 +2,6 @@
 
 ## Unreleased
 
-### Features
-
-- **simulate:** Reuse an organisation workspace's existing `instant-eval` template when a typed run question grades identically to it, instead of creating a duplicate library copy on every ask.
-
 ### Bug Fixes
 
 - **evals:** Editing one dataset column's evaluation no longer changes the evaluation's default version for everyone else.
