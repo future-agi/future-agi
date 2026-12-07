@@ -7,6 +7,7 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
+from urllib3.exceptions import ReadTimeoutError
 
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
@@ -567,8 +568,9 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             # Only the URL checks' own messages are shown. Any other error's
             # text can carry the key (an invalid header repeats its value, and
             # the Gemini listing sends it in the URL), so its class stands in.
-            if str(e) in _LISTING_URL_ERRORS:
-                return self._gm.bad_request(str(e))
+            for message in _LISTING_URL_ERRORS:
+                if e.args == (message,):
+                    return self._gm.bad_request(message)
             logger.warning(
                 "fetch_models_refused",
                 provider_name=provider_name,
@@ -579,21 +581,38 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 f"Failed to fetch models from provider ({type(e).__name__})."
             )
         except Exception as e:
+            # Requests wraps a read timeout during response body consumption
+            # in ConnectionError rather than raising its Timeout subclass.
+            if isinstance(e, http_requests.Timeout) or (
+                isinstance(e, http_requests.ConnectionError)
+                and isinstance(e.__context__, ReadTimeoutError)
+            ):
+                logger.warning("fetch_models_timeout")
+                return self._gm.custom_error_response(
+                    504,
+                    "Model lookup timed out. Check the provider's base URL and try "
+                    "again, or enter model IDs manually.",
+                    code="provider_timeout",
+                )
             # The class and status only: an HTTP error's text carries the
             # request URL, and the Gemini listing sends the key in its query.
-            response = getattr(e, "response", None)
+            status = getattr(getattr(e, "response", None), "status_code", None)
             logger.warning(
-                "fetch_models_error",
-                provider_name=provider_name,
-                api_format=api_format,
-                base_url=base_url,
-                error_type=type(e).__name__,
-                status_code=getattr(response, "status_code", None),
+                "fetch_models_error", error_type=type(e).__name__, status_code=status
             )
-            # Never expose raw exception message — may contain credentials/URLs
-            return self._gm.success_response(
-                {"models": [], "error": "Failed to fetch models from provider"}
+            if status in (401, 403):
+                return self._gm.custom_error_response(
+                    502,
+                    "Provider denied model lookup. Check the API key and permissions.",
+                    code="provider_auth_rejected",
+                )
+            message = (
+                "Model list not found. Check the provider's base URL and API path."
+                if status == 404
+                else "Could not load the provider's models. Check the base URL or "
+                "enter model IDs manually."
             )
+            return self._gm.custom_error_response(502, message)
 
     def _fetch_models_from_provider(
         self, provider_name, base_url, api_key, api_format, api_path_prefix=None
@@ -613,7 +632,7 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
         if api_format == "azure":
             return []
 
-        timeout = 15
+        timeout = (3.05, 15)  # Connect, then read (seconds).
 
         # Validate user-supplied base_url and use safe session to prevent SSRF
         # (including DNS rebinding).

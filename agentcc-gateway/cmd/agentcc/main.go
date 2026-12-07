@@ -201,32 +201,19 @@ func main() {
 		// Seed budget counters from historical spend in Postgres (with retry).
 		if cfg.ControlPlane.URL != "" {
 			go func() {
-				period := cfg.Budgets.DefaultPeriod
-				if period == "" {
-					period = "monthly"
+				period := budgetpkg.CanonicalPeriod(cfg.Budgets.DefaultPeriod)
+				load := func(period string) *tenant.SpendSummary {
+					return loadSpendSummary(cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, period)
 				}
-
-				var summary *tenant.SpendSummary
-				backoff := 2 * time.Second
-				maxAttempts := 5
-				for attempt := 1; attempt <= maxAttempts; attempt++ {
-					seedCtx, seedCancel := context.WithTimeout(context.Background(), 30*time.Second)
-					var err error
-					summary, err = tenant.SyncSpendFromControlPlane(seedCtx, cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, period)
-					seedCancel()
-					if err == nil {
-						break
+				summary := load(period)
+				if org := cfg.Budgets.Org; org != nil {
+					globalPeriod, globalSummary := period, summary
+					if org.Period != "" && budgetpkg.CanonicalPeriod(org.Period) != period {
+						globalPeriod = budgetpkg.CanonicalPeriod(org.Period)
+						globalSummary = load(globalPeriod)
 					}
-					slog.Warn("spend seed failed, retrying",
-						"attempt", attempt, "max", maxAttempts, "backoff", backoff, "error", err)
-					if attempt == maxAttempts {
-						slog.Error("spend seed exhausted retries (counters start at zero)")
-						return
-					}
-					time.Sleep(backoff)
-					backoff = time.Duration(float64(backoff) * 1.5)
+					seedGlobalOrgSpend(tracker, globalPeriod, globalSummary)
 				}
-
 				if summary == nil {
 					return
 				}
@@ -237,8 +224,6 @@ func main() {
 						PerUser:    orgSpend.PerUser,
 						PerModel:   orgSpend.PerModel,
 					})
-					// Seed global tracker org level.
-					tracker.SeedSpend("org", orgID, orgSpend.TotalSpend, orgSpend.PerModel)
 					// Also seed Redis if available.
 					if redisBudgetStore != nil {
 						redisBudgetStore.SeedSpend(orgID, "org", "", period, orgSpend.TotalSpend, orgSpend.PerModel)

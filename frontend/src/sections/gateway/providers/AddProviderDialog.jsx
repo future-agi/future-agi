@@ -508,17 +508,18 @@ const AddProviderDialog = ({
           },
           onError: (err) => {
             if (isStale()) return;
-            // A request that failed reached no verdict on the key, so
-            // `hasFetched` stays false and the API Key field is left alone.
+            // Only an explicit rejection from the provider is a key verdict.
+            const rejected = err?.code === "provider_auth_rejected";
             const message = err?.message || "Failed to fetch models";
             setFetchError(message);
             setModelOptions([]);
-            setHasFetched(false);
+            setHasFetched(rejected);
+            if (rejected && blameKey) setKeyFetchError(KEY_FETCH_FAILED);
             if (providerName) {
               storedKeyResult.current = {
                 options: [],
                 error: message,
-                hasFetched: false,
+                hasFetched: rejected,
               };
             }
           },
@@ -763,6 +764,7 @@ const AddProviderDialog = ({
   ]);
 
   const resetForm = () => {
+    fetchSeqRef.current += 1;
     const defaultPreset = PROVIDER_PRESETS.openai;
     setName("openai");
     setCustomName("custom");
@@ -1002,9 +1004,8 @@ const AddProviderDialog = ({
         newErrors.apiKey = REENTER_KEY_FOR_DESTINATION;
       }
 
-      // Only a listing that came back empty counts, and only until models are
-      // entered by hand. System One providers are never listed, so their key
-      // has no verdict to fail.
+      // An empty list or an explicit key rejection needs a manual model.
+      // A timeout says nothing about the key, and System One is never listed.
       if (
         !isSystemOne &&
         apiKey.trim() &&
@@ -1106,6 +1107,7 @@ const AddProviderDialog = ({
   };
 
   const modelsLoading = fetchScheduled || fetchModels.isPending;
+  const waitingForModels = modelsLoading && !manualModels;
 
   // A typed key answered with an empty list; hand-entered models lift it.
   const typedKeyUnverified = !!keyFetchError && !manualModels;
@@ -1646,13 +1648,13 @@ const AddProviderDialog = ({
           disabled={
             !name.trim() ||
             updateProvider.isPending ||
-            modelsLoading ||
+            waitingForModels ||
             typedKeyUnverified ||
             savedKeyUnverified ||
             models.length === 0
           }
         >
-          {modelsLoading
+          {waitingForModels
             ? "Loading models..."
             : updateProvider.isPending
               ? isEditMode

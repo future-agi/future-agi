@@ -471,6 +471,25 @@ describe("AddProviderDialog validation", () => {
     expect(updateMutate).not.toHaveBeenCalled();
   });
 
+  it("can save a manually entered model while discovery is pending", async () => {
+    fetchState.isPending = true;
+    fetchMutate.mockImplementation(() => {});
+    renderEditDialog({
+      base_url: "https://api.openai.com/v1",
+      models: ["gpt-4o"],
+    });
+
+    const input = screen.getByPlaceholderText("Fetching models...");
+    await userEvent.type(input, "custom-model{enter}");
+    const save = screen.getByRole("button", { name: "Save Changes" });
+    expect(save.disabled).toBe(false);
+    await userEvent.click(save);
+    expect(updateMutate.mock.calls[0][0].config.models).toEqual([
+      "gpt-4o",
+      "custom-model",
+    ]);
+  });
+
   it("blames the API key when the provider returns no models", async () => {
     // An empty 200 used to move nothing but the warning under Models.
     fetchMutate.mockImplementation(
@@ -503,9 +522,9 @@ describe("AddProviderDialog validation", () => {
     // longer works, and saving would just keep it.
     fetchMutate.mockImplementation(
       deferred((_vars, opts) =>
-        opts?.onSuccess?.({
-          models: [],
-          error: "Failed to fetch models from provider",
+        opts?.onError?.({
+          code: "provider_auth_rejected",
+          message: "Provider denied model lookup.",
         }),
       ),
     );
@@ -514,8 +533,12 @@ describe("AddProviderDialog validation", () => {
       models: ["gpt-3.5-turbo-0125", "gpt-3.5-turbo-1106"],
     });
 
-    const save = await screen.findByRole("button", { name: "Save Changes" });
-    expect(save.disabled).toBe(true);
+    expect(
+      await screen.findByText("Provider denied model lookup."),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save Changes" }).disabled).toBe(
+      true,
+    );
     expect(
       screen.getByText(/Enter a new API key, or add model IDs manually/i),
     ).toBeTruthy();
