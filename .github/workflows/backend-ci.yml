@@ -658,8 +658,13 @@ jobs:
     # these strings ignoring case, so Blacksmith selects the same as blacksmith.
     runs-on: ${{ (github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && ((vars.BACKEND_QUEUE_RUNNER == 'blacksmith' && needs.queue-pool.outputs.pool == 'blacksmith') || (vars.BACKEND_QUEUE_RUNNER == 'blacksmith-overflow' && needs.shard-runner.outputs.runner == 'blacksmith' && needs.queue-pool.outputs.pool == 'blacksmith'))) && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: ${{ matrix.timeout }}
+    # A merge group stops at its first red shard: the gate needs every shard,
+    # so the siblings cannot change the verdict, and the entry leaves the
+    # queue without waiting for the slowest shard. A shard is red only after
+    # its failed tests' one retry (Run shard). Pull requests and pushes run
+    # every shard, for the full list of failures.
     strategy:
-      fail-fast: false
+      fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix: ${{ fromJSON(needs.changes.outputs.shards) }}
     defaults:
       run:
@@ -872,12 +877,16 @@ jobs:
             --arg durations "$(sha256sum .test_durations | cut -d' ' -f1)" \
             --arg temporal "$(sha256sum "$TEMPORAL_TEST_SERVER" | cut -d' ' -f1)" \
             '$ARGS.named' > "$RUNNER_TEMP/shard-receipt/receipt.json"
+          retry=$RUNNER_TEMP/shard-retry
+          mkdir -p "$retry"
           # pytest.ini adds -v; -q restores compact module progress. Verbose
           # auto-generated parameter IDs can exceed 1 MiB and stall Actions log
           # processing after the tests have passed. Keep full JUnit results.
+          status=0
           uv run pytest -q -ra --ignore=tests/stress -p collected_ids \
             --ci-collected-ids="$RUNNER_TEMP/shard-receipt/collected-ids.txt" \
             --ci-terminal-ids="$RUNNER_TEMP/shard-receipt/terminal.jsonl" \
+            --ci-failed-ids="$retry/failed-ids.txt" \
             --ci-test-timeout=${{ matrix.suite == 'metrics' && 1500 || 600 }} \
             --ci-test-timeout-overrides=.ci/test_timeout_overrides.json \
             --ci-hang-dump="$RUNNER_TEMP/shard-receipt/hang-traceback.txt" \
@@ -887,8 +896,51 @@ jobs:
             --durations-path .test_durations \
             --durations=25 --durations-min=1.0 \
             ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && '--store-durations' || '' }} \
-            --junitxml=junit-${{ matrix.group }}.xml
+            --junitxml=junit-${{ matrix.group }}.xml || status=$?
+          # A finished session (exit 1, the file written at its end; the hang
+          # watchdog writes none) with 1 to 10 failed tests re-runs them once,
+          # in a new process: more failures are a break, not a flake. The ids
+          # are read from the file (pytest's @file), since one can exceed the
+          # argument size limit. The shard passes only if each of them passes
+          # again; terminal parity reads the retry's receipt as well
+          # (check_collected_ids.py apply_retries). No splitting, no durations,
+          # no collection record: those belong to the first pass.
+          failed=0
+          if [[ $status == 1 && -f $retry/failed-ids.txt ]]; then failed=$(( $(wc -l < "$retry/failed-ids.txt") )); fi
+          if (( failed >= 1 && failed <= 10 )); then
+            retried=$RUNNER_TEMP/shard-receipt/terminal-retry.jsonl
+            echo "::group::Retry of $failed failed test(s)"
+            status=0
+            uv run pytest -q -ra -n 0 -p collected_ids \
+              --ci-terminal-ids="$retried" \
+              --ci-test-timeout=${{ matrix.suite == 'metrics' && 1500 || 600 }} \
+              --ci-test-timeout-overrides=.ci/test_timeout_overrides.json \
+              --ci-hang-dump="$RUNNER_TEMP/shard-receipt/hang-traceback.txt" \
+              -m "($PYTEST_MARKERS) and $SUITE_MARKERS" \
+              "@$retry/failed-ids.txt" || status=$?
+            echo "::endgroup::"
+            # pytest exits 0 when an id selects nothing: count the retry's rows.
+            if [[ $status == 0 && ! -f $retried ]]; then
+              status=1
+            elif [[ $status == 0 ]] && (( $(wc -l < "$retried") != failed )); then
+              status=1
+            fi
+            if [[ $status == 0 ]]; then
+              # Full ids: the receipt's labels are cut at 300 characters.
+              jq -Rn --arg suite "$SUITE" --argjson group "$GROUP" --arg sha "$GITHUB_SHA" \
+                '{suite: $suite, group: $group, sha: $sha, passed_on_retry: [inputs]}' \
+                "$retry/failed-ids.txt" > "flaky-tests-$SUITE-$GROUP.json"
+              echo "::warning title=Flaky tests::$failed test(s) failed, then passed on retry (step summary; flaky-tests-$SUITE-$GROUP.json in junit-results-$SUITE-$GROUP)"
+              {
+                echo "### Passed on retry (flaky): $failed"
+                echo '```'
+                cat "$retry/failed-ids.txt"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
           echo "Restore through last test: $(( $(date +%s) - $(cat "$RUNNER_TEMP/backend-setup-start") ))s" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
 
       - name: Upload JUnit results
         # Skip when the shard never ran: a missing-file error here would bury
@@ -897,7 +949,11 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: junit-results-${{ matrix.suite }}-${{ matrix.group }}
-          path: futureagi/junit-${{ matrix.group }}.xml
+          # The tests that passed on retry ride along: a merge group's run
+          # lists its artifacts in one page (gce_route RERUN_PARITY_PAGES).
+          path: |
+            futureagi/junit-${{ matrix.group }}.xml
+            futureagi/flaky-tests-${{ matrix.suite }}-${{ matrix.group }}.json
           overwrite: true
           if-no-files-found: error
 
@@ -1552,8 +1608,9 @@ jobs:
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.gce.result == 'success' && needs.gce.outputs.leg == 'gce' && needs.gce-result.result == 'success' && needs.gce-result.outputs.rerun != '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.timeout }}
+    # As the test job: a merge group stops at its first red shard.
     strategy:
-      fail-fast: false
+      fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix: ${{ fromJSON(needs.gce-result.outputs.rerun) }}
     defaults:
       run:
@@ -1695,7 +1752,10 @@ jobs:
     # this run. Skipped otherwise; its result is not read here.
     needs: [changes, test, queue-pool, gce, gce-records, gce-result, gce-rerun]
     # The shards ran as the hosted test job, or on the GCE pool (gce leg).
-    if: ${{ !cancelled() && (needs.test.result != 'skipped' || needs.gce.outputs.leg == 'gce') }}
+    # Not in a merge group whose hosted shards failed or were cancelled
+    # (fail-fast leaves the siblings without records): the gate is red
+    # anyway, and the entry leaves the queue sooner.
+    if: ${{ !cancelled() && (needs.test.result != 'skipped' || needs.gce.outputs.leg == 'gce') && (github.event_name != 'merge_group' || needs.test.result == 'success' || needs.test.result == 'skipped') }}
     runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 5
     # No permissions block: the workflow default (contents: read), as before
@@ -1756,7 +1816,8 @@ jobs:
       actions: read
     name: Backend terminal inventory qualification
     needs: [changes, test, queue-pool, gce, gce-result, gce-rerun]
-    if: ${{ !cancelled() && (needs.test.result != 'skipped' || needs.gce.outputs.leg == 'gce') }}
+    # As collection: not in a merge group whose hosted shards are red.
+    if: ${{ !cancelled() && (needs.test.result != 'skipped' || needs.gce.outputs.leg == 'gce') && (github.event_name != 'merge_group' || needs.test.result == 'success' || needs.test.result == 'skipped') }}
     runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     # Usually about 15 s. Room for the listings to catch up (90 s of pauses)
     # while API reads are also being retried, so a run that still lacks a
