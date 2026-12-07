@@ -801,7 +801,9 @@ def test_a_signalled_duration_past_the_longest_call_is_refused(credential):
         patch(REPO, _repo()),
         patch(GET_CLIENT, new_callable=AsyncMock) as get_client,
     ):
-        response = _send(TemporalSignalView, _request("post", SIGNAL_PATH, bearer, body))
+        response = _send(
+            TemporalSignalView, _request("post", SIGNAL_PATH, bearer, body)
+        )
 
     assert response.status_code == 400
     get_client.assert_not_awaited()
