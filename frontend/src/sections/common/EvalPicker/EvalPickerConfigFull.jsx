@@ -183,7 +183,7 @@ const EvalPickerConfigFull = ({
   );
   const { data: versionsData } = useEvalVersions(templateId);
   const versions = useMemo(() => versionsData?.versions || [], [versionsData]);
-  const updateEval = useUpdateEval(templateId);
+  const updateEval = useUpdateEval(templateId, { isDraft: true });
   const createVersion = useCreateEvalVersion(templateId);
 
   // ── Editable state (mirrors EvalDetailPage) ──
