@@ -34,6 +34,7 @@ import {
 } from "./hooks/useGatewayConfig";
 import {
   DEFAULT_API_PATH_PREFIX,
+  DEEPGRAM_API_FORMAT,
   SYSTEMONE_API_FORMAT,
   apiFormatLabel,
   getApiPathPrefix,
@@ -142,6 +143,13 @@ const PROVIDER_PRESETS = {
     apiFormat: "openai",
     keyPlaceholder: "pplx-...",
     supportedFormats: ["openai"],
+  },
+  deepgram: {
+    label: "Deepgram",
+    baseUrl: "https://api.deepgram.com",
+    apiFormat: DEEPGRAM_API_FORMAT,
+    keyPlaceholder: "Enter your Deepgram API key",
+    supportedFormats: [DEEPGRAM_API_FORMAT],
   },
   // OpenAI-compatible. Public base URL: https://www.api-route.com/integrations
   "api-route": {
