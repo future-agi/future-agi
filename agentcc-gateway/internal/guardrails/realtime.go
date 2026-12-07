@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"maps"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,9 +25,10 @@ var ErrRealtimeUnavailable = errors.New("realtime guardrail unavailable")
 // fail closed, and never share a request with another check or with the relay.
 // Reconnect after changing org/key policy to start a session with the new policy.
 type RealtimePolicy struct {
-	rules    [2][]resolvedRule
-	metadata map[string]string
-	model    string
+	rules      [2][]resolvedRule
+	metadata   map[string]string
+	callerKeys []string // CheckInput.CallerMetadataKeys
+	model      string
 }
 
 // RealtimeText names the directions in which a realtime session carries text
@@ -46,7 +48,7 @@ func (p *GuardrailPlugin) BindRealtime(rc *models.RequestContext, readable Realt
 	if err != nil {
 		return nil, err
 	}
-	bound := &RealtimePolicy{metadata: maps.Clone(rc.Metadata), model: rc.Model}
+	bound := &RealtimePolicy{metadata: maps.Clone(rc.Metadata), callerKeys: slices.Clone(rc.CustomMetadataKeys), model: rc.Model}
 	if requested == policy.RequestPolicyDisabled {
 		// A request override never turns off the key's own policies, as on chat.
 		if err := p.bindRealtimeKeyPolicies(bound, rc, readable); err != nil {
@@ -274,7 +276,7 @@ func (p *RealtimePolicy) CheckModel(ctx context.Context, stage Stage, model, tex
 		// keeps only the model, as a chat post check sees the text once. Checks
 		// that read only request messages receive it as a request message.
 		request := &models.ChatCompletionRequest{Model: model}
-		input := &CheckInput{Request: request, Metadata: maps.Clone(p.metadata)}
+		input := &CheckInput{Request: request, Metadata: maps.Clone(p.metadata), CallerMetadataKeys: slices.Clone(p.callerKeys)}
 		if _, requestOnly := rule.guardrail.(RequestTextChecker); stage == StagePost && !requestOnly {
 			input.Response = &models.ChatCompletionResponse{Model: model, Choices: []models.Choice{{Message: models.Message{Role: "assistant", Content: content}}}}
 		} else {
