@@ -553,6 +553,14 @@ def _resolve_example_hosts(host, *_args, **_kwargs):
             {"LLM_API_KEY": "k", "LLM_BASE_URL": "https://llm.example.com/v1"},
             {"llm.example.com"},
         ),
+        # A tool's base URL opens too.
+        (
+            {
+                "LLM_BASE_URL": "https://llm.example.com/v1",
+                "CRM_BASE_URL": "https://gateway.example.com",
+            },
+            {"llm.example.com", "gateway.example.com"},
+        ),
         # A known provider keeps its own host beside the agent's own base URL.
         (
             {"OPENAI_API_KEY": "k", "LLM_BASE_URL": "https://LLM.example.com/v1/"},
