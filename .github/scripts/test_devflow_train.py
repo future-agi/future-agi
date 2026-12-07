@@ -487,8 +487,11 @@ class Checks(unittest.TestCase):
         )
         query = next(v["q"] for v in seen if "q" in v)
         for part in ("repo:o/r", "is:open", "base:dev", "review:approved", "draft:false",
-                     "status:success", '-label:"devflow:rollup"'):
+                     '-label:"devflow:rollup"'):
             self.assertIn(part, query)
+        # Search files most green pull requests under a stale status; the
+        # train reads each node's own check state instead.
+        self.assertNotIn("status:", query)
 
     def test_rollup_members_the_search_missed_are_read_by_number(self):
         asked = []
@@ -537,6 +540,13 @@ class Checks(unittest.TestCase):
             pr_node(1, isInMergeQueue=True),
         ):
             self.assertFalse(train.needs_checks(node, REQUIRED, cfg()))
+        # A head whose check rollup is not green is held whatever its required
+        # checks say: no REST reads for it.
+        for state in ("PENDING", "FAILURE", None):
+            node = pr_node(1, commits={"nodes": [{"commit": {"statusCheckRollup": {"state": state}}}]})
+            with self.subTest(state=state):
+                self.assertFalse(train.needs_checks(node, REQUIRED, cfg()))
+                self.assertTrue(train.exclusion(view(node), cfg(), {}).startswith(train.CHECKS_NOT_GREEN))
 
     def test_exclusion_names_the_real_reason_before_checks(self):
         node = pr_node(1, reviewDecision="REVIEW_REQUIRED")

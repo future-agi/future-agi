@@ -753,11 +753,14 @@ def waits_on_checks(m: dict, reason: str | None) -> bool:
 
 
 def needs_checks(node: dict, required: list, cfg: Config) -> bool:
-    """Whether this candidate's checks decide anything: only if every other
-    rule lets it ride or go alone. Saves the REST calls for the rest."""
+    """Whether this candidate's checks decide anything: only if its head's
+    check rollup is green (else exclusion holds it whatever they say) and
+    every other rule lets it ride or go alone. Saves the REST calls for the
+    rest."""
+    if rollup_state(node) != "SUCCESS":
+        return False
     m = member_view(node, required, cfg.train_login)
     m["checks"] = {r["context"]: "success" for r in required}
-    m["rollup_state"] = "SUCCESS"
     reason = exclusion(m, cfg, {})
     return reason is None or isinstance(reason, Alone)
 
@@ -1377,11 +1380,11 @@ PR_FIELDS = """
 PAGE_SIZE = 25
 MAX_PAGES = 40  # 1,000 pull requests, GitHub search's own cap
 # The candidates: open pull requests into dev that GitHub reports approved,
-# with every check and status green, rollups aside. The train's own rules
-# (exclusion) decide the rest; members of open rollups are read by number.
-CANDIDATES = (
-    f'is:pr is:open base:{BASE} review:approved draft:false status:success -label:"{ROLLUP_LABEL}"'
-)
+# rollups aside. No status: qualifier: search keeps the status a pull request
+# had when it was last indexed, and filed 9 of 10 green ones as pending
+# (7 Dec 2026). Each node's statusCheckRollup and its required check runs
+# decide (exclusion); members of open rollups are read by number.
+CANDIDATES = f'is:pr is:open base:{BASE} review:approved draft:false -label:"{ROLLUP_LABEL}"'
 REPO_VARS = "query($owner: String!, $name: String!{}) {{ repository(owner: $owner, name: $name) {{ {} }} }}"
 PAGE = "{{ pageInfo {{ hasNextPage endCursor }} nodes {{ {} }} }}"
 
