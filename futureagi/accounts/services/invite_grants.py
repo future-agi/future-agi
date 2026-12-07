@@ -122,7 +122,8 @@ def check_pending_invite_grant(
     Below org Admin, on every operation, the actor:
     - offers org Viewer at most, and on an existing invite exactly the level
       it already offers;
-    - names only workspaces they administer, each below Workspace Admin;
+    - names only workspaces they administer, each below Workspace Admin, and
+      on create, resend and overwrite at least one;
     - administers every workspace on an existing invite, each held there
       below Workspace Admin, and an invite with no workspace is not theirs;
     - does not act on an expired invite.
@@ -152,6 +153,8 @@ def check_pending_invite_grant(
     if org_level > SUB_ADMIN_MAX_ORG_LEVEL or not can_invite_at_level(
         actor_level, org_level
     ):
+        raise InviteGrantRefused()
+    if operation != INVITE_CANCEL and not workspace_levels:
         raise InviteGrantRefused()
 
     # None here would mean org-wide authority, which this branch has already

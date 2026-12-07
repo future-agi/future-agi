@@ -29,6 +29,7 @@ from tfc.middleware.workspace_context import (
     clear_workspace_context,
     set_workspace_context,
 )
+from tfc.utils.error_codes import get_error_message
 
 # =====================================================================
 # Helpers
@@ -426,10 +427,11 @@ class TestInvitePermissionBoundaries:
         resp = _invite_user(client, ["anyone@example.com"], Level.VIEWER)
         assert resp.status_code == status.HTTP_403_FORBIDDEN
 
-    def test_workspace_admin_invite_downgrades_to_viewer(
+    def test_workspace_admin_invite_without_workspace_is_refused(
         self, org, default_ws, second_ws
     ):
-        """Workspace Admin (not org Admin) can invite but only at org Viewer level."""
+        """Workspace Admin (not org Admin) cannot send an invite that names no
+        workspace: it is refused and nothing is written."""
         # Create a user who is only workspace admin, not org admin
         ws_admin = _make_user(
             org,
@@ -449,16 +451,16 @@ class TestInvitePermissionBoundaries:
             },
         )
         # WS Admin needs IsOrganizationAdminOrWorkspaceAdmin which checks
-        # org level >= ADMIN or workspace level >= WORKSPACE_ADMIN.
-        # Since they're only org Member, the view should downgrade to Viewer.
+        # org level >= ADMIN or workspace level >= WORKSPACE_ADMIN. Below org
+        # Admin an invite must name a workspace.
         client = _make_client(ws_admin, second_ws)
         resp = _invite_user(client, ["downgraded@example.com"], Level.MEMBER)
-        assert resp.status_code == status.HTTP_200_OK
-        user = User.objects.get(email="downgraded@example.com")
-        mem = OrganizationMembership.no_workspace_objects.get(
-            user=user, organization=org
-        )
-        assert mem.level == Level.VIEWER
+        assert resp.status_code == status.HTTP_403_FORBIDDEN
+        assert get_error_message("INVITE_WS_ACCESS_FORBIDDEN") in str(resp.json())
+        assert not OrganizationInvite.objects.filter(
+            organization=org, target_email="downgraded@example.com"
+        ).exists()
+        assert not User.objects.filter(email="downgraded@example.com").exists()
 
     def test_invite_invalid_workspace_in_different_org(self, owner_client, org, owner):
         """Cannot invite with workspace_access pointing to another org's workspace."""

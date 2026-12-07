@@ -3719,6 +3719,86 @@ def _post_access(client, address, org_level, workspace_access):
 
 @pytest.mark.integration
 @pytest.mark.api
+@pytest.mark.parametrize("asked", ["empty_list", "key_missing"])
+def test_workspace_admin_org_invite_without_workspace_is_refused(
+    asked, ws_admin_client, organization, sent_emails
+):
+    """Below org Admin an invite names a workspace: one with none would seat
+    the invitee in the Default Workspace on first sign-in. An empty list and
+    a missing key are both refused, and nothing is written or queued."""
+    address = _address("no_account")
+    body = {"emails": [address], "org_level": Level.VIEWER}
+    if asked == "empty_list":
+        body["workspace_access"] = []
+    rows_before = _rows_snapshot()
+
+    with patch.object(address_invite, "enqueue_invite_delivery") as enqueue:
+        response = ws_admin_client.post(
+            "/accounts/organization/invite/", body, format="json"
+        )
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.json()
+    assert get_error_message("INVITE_WS_ACCESS_FORBIDDEN") in str(response.json())
+    assert not OrganizationInvite.objects.filter(
+        organization=organization, target_email=address
+    ).exists()
+    enqueue.assert_not_called()
+    assert sent_emails == []
+    # Nothing the Default Workspace auto-join could later reach.
+    assert not User.objects.filter(email__iexact=address).exists()
+    assert not OrganizationMembership._base_manager.filter(
+        user__email__iexact=address
+    ).exists()
+    assert not WorkspaceMembership._base_manager.filter(
+        user__email__iexact=address
+    ).exists()
+    assert _rows_snapshot() == rows_before
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_org_admin_org_invite_without_workspace_still_succeeds(
+    org_admin_client, organization
+):
+    """An org Admin may still invite with no workspace, as before."""
+    address = _address("no_account")
+
+    response = _post_access(org_admin_client, address, Level.VIEWER, [])
+
+    assert response.status_code == status.HTTP_200_OK, response.json()
+    assert response.json()["result"]["invited"] == [address]
+    invite = _pending(organization, address)
+    assert (invite.level, invite.workspace_access) == (Level.VIEWER, [])
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_invite_address_without_workspace_writes_and_queues_nothing(
+    ws_admin, organization
+):
+    """The shared path below org Admin refuses an invite with no workspace
+    (``check_pending_invite_grant``) before any write or queued delivery."""
+    address = _address("no_account")
+    rows_before = _rows_snapshot()
+
+    with patch.object(address_invite, "enqueue_invite_delivery") as enqueue:
+        invite = address_invite.invite_address(
+            email=address,
+            organization=organization,
+            workspace_access=[],
+            invited_by=ws_admin,
+        )
+
+    assert invite is None
+    assert not OrganizationInvite.objects.filter(
+        organization=organization, target_email=address
+    ).exists()
+    enqueue.assert_not_called()
+    assert _rows_snapshot() == rows_before
+
+
+@pytest.mark.integration
+@pytest.mark.api
 @pytest.mark.parametrize("asked", ["no_workspace", "lower_level"])
 def test_org_admin_resend_keeps_the_workspaces_of_an_admin_invite(
     asked, org_admin_client, user, organization, workspace

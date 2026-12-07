@@ -213,7 +213,7 @@ def test_org_admin_level_changes(
 # id, actor, requested org level, requested workspaces, allowed
 _SUB_CREATE_CASES = [
     ("sub-offers-viewer", "sub", V, [("a", WM)], True),
-    ("sub-offers-viewer-no-workspace", "sub", V, [], True),
+    ("sub-offers-viewer-no-workspace", "sub", V, [], False),
     ("sub-offers-member", "sub", M, [("a", WM)], False),
     ("sub-names-unmanaged-workspace", "sub", V, [("a", WM), ("b", WV)], False),
     ("sub-offers-workspace-admin", "sub", V, [("a", WA)], False),
@@ -278,6 +278,16 @@ def test_below_admin_existing_invite_rules(
     _expect(
         allowed, lambda: _check(world, actor, operation, org_level, requested, invite)
     )
+
+
+@pytest.mark.parametrize("operation", [CR, RS, OV])
+def test_below_admin_must_name_a_workspace(world, operation):
+    """Below org Admin, create, resend and overwrite with no workspace are
+    refused, also on a live invite whose workspaces the actor administers."""
+    invite = None if operation == CR else _invite(world, V, [("a", WM)])
+
+    with pytest.raises(InviteGrantRefused):
+        _check(world, "sub", operation, V, [], invite)
 
 
 @pytest.mark.parametrize("operation", ON_EXISTING)

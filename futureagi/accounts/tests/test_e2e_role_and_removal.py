@@ -2080,9 +2080,15 @@ class TestWorkspaceAdminScope:
         )
 
         # An address-based request: the answer any address gets, and the
-        # invite is left as it is.
-        assert resp.status_code == status.HTTP_200_OK, resp.json()
-        assert resp.json()["result"]["invited"] == [email]
+        # invite is left as it is. With no workspace the request is refused.
+        if include_managed:
+            assert resp.status_code == status.HTTP_200_OK, resp.json()
+            assert resp.json()["result"]["invited"] == [email]
+        else:
+            assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.json()
+            assert get_error_message("INVITE_WS_ACCESS_FORBIDDEN") in str(
+                resp.json()
+            )
         invite.refresh_from_db()
         assert invite.status == InviteStatus.PENDING
         assert invite.workspace_access == before

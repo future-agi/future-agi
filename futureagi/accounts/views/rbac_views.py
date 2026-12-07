@@ -354,6 +354,13 @@ class InviteCreateAPIView(APIView):
             ).exists():
                 return gm.bad_request(get_error_message("WS_NOT_IN_ORG"))
 
+        # Below org Admin an invite names a workspace: one with none would
+        # seat the invitee in the Default Workspace on first sign-in.
+        if actor_level < Level.ADMIN and not workspace_access:
+            return gm.forbidden_response(
+                get_error_message("INVITE_WS_ACCESS_FORBIDDEN")
+            )
+
         # R1: WS Admins can only invite to workspaces they manage
         if actor_level < Level.ADMIN and workspace_access:
             for ws_entry in workspace_access:
