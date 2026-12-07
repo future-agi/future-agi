@@ -2792,7 +2792,7 @@ def execute(result: dict, live: Live, red_runs: dict):
     if adopt and not live.adoption_paused():
         try:
             fresh = live.still_queued(list(adopt.values()))
-        except RuntimeError as err:
+        except WRITE_ERRORS as err:
             print(f"::warning title=train adoption::queue not read again, nothing adopted: {err}", flush=True)
     for batch in result["batches"]:
         # Build the rollup from the adoptees' heads first, take them out of
