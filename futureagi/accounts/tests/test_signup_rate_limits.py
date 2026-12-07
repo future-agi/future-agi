@@ -9,6 +9,7 @@ capped.
 
 import os
 import threading
+from collections.abc import Iterator
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -62,20 +63,37 @@ def no_outbound_email():
 
 @pytest.fixture
 def capped(no_outbound_email, settings):
-    """A deployment where signup is capped: not OSS, not local, reCAPTCHA ok.
+    """A deployment where signup is capped and reCAPTCHA is disabled.
 
     The accounts conftest switches the caps off; this turns on the defaults,
     and a test's own ``override_settings`` still wins.
     """
     settings.SIGNUP_MAX_PER_IP_PER_DAY = 3
+    settings.SIGNUP_VERIFIED_MAX_PER_IP_PER_DAY = 20
     settings.SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY = 5
     settings.SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY = 500
     with (
         patch.dict(os.environ, {"ENV_TYPE": "test", "ALLOW_ANY_EMAIL": "true"}),
         patch("accounts.views.signup.is_oss", return_value=False),
-        patch("accounts.views.signup.verify_recaptcha", return_value=True),
+        patch("accounts.views.signup.RECAPTCHA_ENABLED", False),
     ):
         yield
+
+
+@pytest.fixture
+def recaptcha_post(capped: None) -> Iterator[MagicMock]:
+    with (
+        patch("accounts.views.signup.RECAPTCHA_ENABLED", True),
+        patch("accounts.views.signup.RECAPTCHA_SECRET_KEY", "test-key"),
+        override_settings(RECAPTCHA_SIGNUP_MIN_SCORE=0.5, RECAPTCHA_HOSTNAMES=()),
+        patch("accounts.views.signup.requests.post") as post,
+    ):
+        post.return_value.json.return_value = {
+            "success": True,
+            "action": "signup",
+            "score": 0.9,
+        }
+        yield post
 
 
 @pytest.fixture
@@ -110,6 +128,48 @@ def _user_exists(email):
 @pytest.mark.api
 @pytest.mark.usefixtures("capped")
 class TestSignupIpCap:
+    def test_verification_uses_the_same_ip_count(self, db, api_client, recaptcha_post):
+        cache.set(_ip_key(), 2, 60)
+        with patch("accounts.views.signup.RECAPTCHA_ENABLED", False):
+            assert _signup(api_client, "third@example.invalid").status_code == 200
+            refused = _signup(api_client, "fourth@example.invalid")
+
+        assert refused.status_code == status.HTTP_403_FORBIDDEN
+        assert refused.json()["code"] == "SIGNUP_IP_RATE_LIMITED"
+        assert not _user_exists("fourth@example.invalid")
+        assert cache.get(_ip_key()) == 3
+        recaptcha_post.assert_not_called()
+
+        assert _signup(api_client, "fourth@example.invalid").status_code == 200
+        recaptcha_post.assert_called_once()
+        assert _user_exists("fourth@example.invalid")
+        assert cache.get(_ip_key()) == 4
+
+    @pytest.mark.parametrize("limit", [20, 7])
+    def test_verified_ip_limit(self, db, api_client, recaptcha_post, settings, limit):
+        settings.SIGNUP_VERIFIED_MAX_PER_IP_PER_DAY = limit
+        cache.set(_ip_key(), limit - 1, 60)
+
+        assert _signup(api_client, "last@example.invalid").status_code == 200
+        refused = _signup(api_client, "next@example.invalid")
+
+        assert refused.status_code == status.HTTP_403_FORBIDDEN
+        assert refused.json()["code"] == "SIGNUP_IP_RATE_LIMITED"
+        assert not _user_exists("next@example.invalid")
+        assert cache.get(_ip_key()) == limit
+
+    @pytest.mark.parametrize("base, verified", [(0, 20), (3, 0)])
+    def test_zero_ip_limit_after_verification(
+        self, db, api_client, recaptcha_post, settings, base, verified
+    ):
+        settings.SIGNUP_MAX_PER_IP_PER_DAY = base
+        settings.SIGNUP_VERIFIED_MAX_PER_IP_PER_DAY = verified
+        cache.set(_ip_key(), 20, 60)
+
+        assert _signup(api_client, "member@example.invalid").status_code == 200
+        assert cache.get(_ip_key()) == 20
+        assert cache.get(_domain_key("example.invalid")) == 1
+
     @override_settings(
         SIGNUP_MAX_PER_IP_PER_DAY=2, SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY=0
     )
@@ -234,6 +294,20 @@ class TestSignupIpCap:
 @pytest.mark.api
 @pytest.mark.usefixtures("capped")
 class TestSignupDomainCap:
+    def test_verified_signup_refunds_ip_slot_at_domain_cap(
+        self, db, api_client, recaptcha_post
+    ):
+        cache.set(_ip_key(), 3, 60)
+        cache.set(_domain_key("example.invalid"), 5, 60)
+
+        refused = _signup(api_client, "member@example.invalid")
+
+        assert refused.status_code == status.HTTP_403_FORBIDDEN
+        assert refused.json()["code"] == "SIGNUP_DOMAIN_RATE_LIMITED"
+        assert not _user_exists("member@example.invalid")
+        assert cache.get(_ip_key()) == 3
+        assert cache.get(_domain_key("example.invalid")) == 5
+
     def test_six_free_mail_signups_are_allowed(self, db, api_client):
         for i in range(6):
             email = f"member{i}@gmail.com"
@@ -351,6 +425,17 @@ class TestSignupDomainCap:
 @pytest.mark.api
 @pytest.mark.usefixtures("capped", "caps_of_one")
 class TestFailedSignupsDoNotCount:
+    def test_recaptcha_refusal_takes_no_slot(self, db, api_client, recaptcha_post):
+        recaptcha_post.return_value.json.return_value = {"success": False}
+
+        refused = _signup(api_client, "member@example.invalid")
+
+        assert refused.status_code == status.HTTP_400_BAD_REQUEST
+        recaptcha_post.assert_called_once()
+        assert not _user_exists("member@example.invalid")
+        assert cache.get(_ip_key()) is None
+        assert cache.get(_domain_key("example.invalid")) is None
+
     def test_existing_email(self, db, api_client):
         from accounts.models import User
 

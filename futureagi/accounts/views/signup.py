@@ -329,7 +329,7 @@ def _signup_email_domain(email):
         return domain
 
 
-def _reserve_signup_slots(request, email):
+def _reserve_signup_slots(request, email, *, recaptcha_verified: bool):
     """Count this signup against the caps on its client IP and email domain.
 
     Returns ``(refusal, reserved_keys)``. ``refusal`` is the response to send
@@ -343,6 +343,8 @@ def _reserve_signup_slots(request, email):
     client_ip, routable = get_client_ip(request)
     domain = _signup_email_domain(email)
     ip_limit = getattr(settings, "SIGNUP_MAX_PER_IP_PER_DAY", 3)
+    if recaptcha_verified and ip_limit > 0:
+        ip_limit = settings.SIGNUP_VERIFIED_MAX_PER_IP_PER_DAY
     domain_limit = (
         settings.SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY
         if domain in SHARED_MAIL_PROVIDER_DOMAINS
@@ -492,6 +494,7 @@ def user_signup(request):
             )
 
         is_local = os.getenv("ENV_TYPE") == "local"
+        recaptcha_verified = False
 
         if is_local or is_oss():
             logger.debug(
@@ -501,7 +504,8 @@ def user_signup(request):
         elif not verify_recaptcha(recaptcha_token, action="signup"):
             logger.error("recaptcha verification failed")
             return _gm.bad_request("reCAPTCHA verification failed")
-        else:
+        elif RECAPTCHA_ENABLED:
+            recaptcha_verified = True
             logger.info("recaptcha verification passed")
 
         # Check if a user with the provided email already exists
@@ -531,7 +535,11 @@ def user_signup(request):
         # own users, often from one address, so it is never capped.
         reserved_slots = []
         if not (is_local or is_oss()):
-            refused, reserved_slots = _reserve_signup_slots(request, email)
+            refused, reserved_slots = _reserve_signup_slots(
+                request,
+                email,
+                recaptcha_verified=recaptcha_verified,
+            )
             if refused is not None:
                 return refused
         try:
