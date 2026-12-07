@@ -27,6 +27,36 @@ without opening the spec. Review it as strictly as an assertion.
 - `userGoal` names a user's goal, not a mechanism. "A developer sends a trace and inspects it" is a
   goal; "exercise the span list endpoint" is not.
 
+## The customer's journey
+
+Every new test, and every existing test whose body the diff touches, follows the journey rule in
+`writing-e2e-flows` ("The journey rule"): in through the sign-in page, then clicks and typing. Run,
+from the repository root:
+
+```
+node e2e/scripts/journey-check.mjs --base origin/<base>
+```
+
+- A `FOUND` line is a finding: a `page.goto` other than the sign-in page, script in the page, a faked
+  request, an injected session (the test's fixtures, `addCookies`, `storageState`, a `storageState`
+  fixture or `test.use` value), or a browser test
+  that never signs in through the page.
+- An `allowed` line carries a `// journey: <reason>`. Read each one: it must be one of the skill's
+  three exceptions, and a link the flow follows must come from where the customer gets it, not be
+  built in the spec.
+- The check reads every added or changed file under `e2e/flows/` and `e2e/lib/` (`.spec.ts` or not).
+  A test is touched when the diff reaches its body, a hook, `test.use`, fixture or in-file function it
+  runs with, or deletes or replaces a hook it ran with; for each it reads the hooks, the fixtures the
+  test runs, the functions called or passed by name (also through `import * as`, default exports and
+  `export *`), and the methods called (matched by name in the e2e files imported). A changed line
+  outside a test is judged by its whole call; a changed path constant or import binding (new name or switched module) counts where it is used. It does not follow a value built at run
+  time: open those helpers yourself, and treat a jump or injected session there as a finding.
+- Methods never count as the sign-in. A test on `lib/fixtures` or a fixture built on it, or on a
+  `scopeActors.openContext` context, is an injected session; a browserless test needs no sign-in.
+- Exit 2 is an error, not a pass: the check did not read the change (or found no test in a spec).
+- Tests the diff does not touch are not reviewed for this, and a changed `e2e/lib/` helper does not
+  make the specs that import it touched.
+
 ## Assertions that can fail
 
 An assertion that cannot fail is worse than no assertion, because it reads as coverage.
