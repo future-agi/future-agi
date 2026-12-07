@@ -584,9 +584,7 @@ def test_blind_test_trials_hold_their_own_threads_and_leave_advance_running():
     async def run():
         loop = asyncio.get_running_loop()
         # Default pool as small as one org's trials: shared, they would fill it.
-        interceptor = ap.install(
-            loop, specs=dict(ap.POOLS), default_max_workers=trials
-        )
+        interceptor = ap.install(loop, specs=dict(ap.POOLS), default_max_workers=trials)
         pool = interceptor.pools["rl_test_trials"]
         inbound = interceptor.intercept_activity(_AsgirefNext())
         held = [
@@ -623,4 +621,6 @@ def test_blind_test_trials_hold_their_own_threads_and_leave_advance_running():
 def test_the_trial_pool_is_sized_to_one_orgs_test_trial_cap():
     from django.conf import settings
 
-    assert ap.POOLS["rl_test_trials"].threads == settings.RL_TEST_EVALUATION_ORG_SANDBOXES
+    assert (
+        ap.POOLS["rl_test_trials"].threads == settings.RL_TEST_EVALUATION_ORG_SANDBOXES
+    )
