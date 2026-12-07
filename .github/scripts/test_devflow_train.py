@@ -858,7 +858,7 @@ class MinBatch(unittest.TestCase):
         })
         live = train.Live("o/r", app, FakeGitHub({}), cfg(min_batch=3))
         out = live.open_rollup([view(pr_node(1))], parent="r70")
-        self.assertEqual(out, {"opened": 80, "conflicts": []})
+        self.assertEqual(out, {"opened": 80, "conflicts": [], "included": [1]})
 
     def test_open_rollup_below_the_minimum_after_conflicts_opens_nothing(self):
         def merge(body):
@@ -2331,7 +2331,8 @@ class LiveWrites(unittest.TestCase):
         )
         actions = FakeGitHub({})
         out = train.Live(self.REPO, app, actions, cfg()).open_rollup(self.members(1, 2, 3))
-        self.assertEqual(out, {"opened": 80, "conflicts": [2]})
+        self.assertEqual((out["opened"], out["conflicts"]), (80, [2]))
+        self.assertNotIn(2, out["included"])
         merges = [c[2] for c in app.calls if c[1].endswith("/merges")]
         self.assertEqual([m["head"] for m in merges], [sha(1), sha(2), sha(3)])
         self.assertTrue(all(m["base"].startswith(train.BRANCH_PREFIX) for m in merges))
@@ -3085,6 +3086,180 @@ class WakeAfterBaseRed(unittest.TestCase):
         self.assertNotIn("devflow:rollup", cond)
 
 
+class Adoption(unittest.TestCase):
+    """Decision 3 (7 Dec): approved, green pull requests their authors
+    enqueued alone ride rollups, back of the queue first."""
+
+    BACK = list(range(113, 121))  # positions 13..20: behind one more build round
+
+    def payload(self, extra=(), adopted=(), build=6):
+        normal = [pr_node(n) for n in (1, 2, 3)]
+        queued = [pr_node(n, isInMergeQueue=True) for n in range(107, 121)]
+        payload = data(normal + queued + list(extra))
+        entries = [(p, "AWAITING_CHECKS") for p in range(1, 7)] + [(p, "QUEUED") for p in range(7, 21)]
+        payload["repository"]["mergeQueue"] = {
+            "configuration": {"mergeMethod": "MERGE", "maximumEntriesToBuild": build},
+            "entries": {
+                "nodes": [
+                    {"position": p, "state": s, "jump": False, "solo": False,
+                     "pullRequest": {"number": 100 + p, "files": {"nodes": []}}}
+                    for p, s in entries
+                ]
+            },
+        }
+        return payload
+
+    def config(self, **over):
+        return cfg(**{"adopt_queued": True, "max_adopt": 2, "min_batch": 3, **over})
+
+    def test_defaults(self):
+        import os
+        from unittest import mock
+
+        with mock.patch.dict(os.environ, {}, clear=True):
+            c = train.Config()
+            self.assertEqual((c.adopt_queued, c.max_adopt, c.nonrequired_grace_min), (False, 12, 30))
+        for value, on in (("true", True), ("1", False), ("TRUE", False), ("false", False)):
+            with mock.patch.dict(os.environ, {"DEVFLOW_TRAIN_ADOPT_QUEUED": value}):
+                self.assertEqual(train.Config().adopt_queued, on, value)
+
+    def test_only_queued_entries_far_from_the_head_back_first(self):
+        repo = self.payload()["repository"]
+        self.assertEqual([n for n, _ in train.adoptable(repo)], list(range(120, 112, -1)))
+        nodes = repo["mergeQueue"]["entries"]["nodes"]
+        nodes[19]["jump"] = True  # position 20
+        nodes[18]["solo"] = True  # position 19
+        nodes[8]["state"] = "LOCKED"  # position 9: the busy zone ends at 9, the floor is 15
+        self.assertEqual([n for n, _ in train.adoptable(repo)], [118, 117, 116])
+        repo["mergeQueue"]["configuration"]["maximumEntriesToBuild"] = None
+        self.assertEqual(train.adoptable(repo), [], "unknown build size: none")
+
+    def test_plan_adopts_into_batches_and_respects_holds(self):
+        held = pr_node(120, isInMergeQueue=True, labels=(train.HOLD_LABEL,))
+        once = pr_node(119, isInMergeQueue=True)
+        once["comments"]["nodes"] = [
+            comment_by_train(f"<!-- devflow-train:adopted pr=119 sha={sha(119)} -->")
+        ]
+        payload = self.payload()
+        nodes = payload["repository"]["admitted"]["nodes"]
+        nodes[:] = [n for n in nodes if n["number"] not in (119, 120)] + [held, once]
+        out = train.plan(payload, REQUIRED, self.config())
+        self.assertEqual(out["batches"], [[1, 2, 3, 118, 117]])
+        self.assertEqual([(a["pr"], a["position"], a["queue"]) for a in out["adopt"]], [(118, 18, 20), (117, 17, 20)])
+        self.assertNotIn(118, out["excluded"])
+        self.assertIn("train:hold", out["excluded"][120])
+        self.assertEqual(out["excluded"][119], "already in the merge queue", "adopted once per head")
+        self.assertEqual(out["excluded"][113], "already in the merge queue", "over the per-tick cap")
+        off = train.plan(self.payload(), REQUIRED, self.config(adopt_queued=False))
+        self.assertEqual((off["batches"], off["adopt"]), ([[1, 2, 3]], []))
+        self.assertIn("off", off["adoption"])
+
+    def test_a_refused_dequeue_adopts_nothing_and_everything_else_goes_on(self):
+        # Fails if a refusal stops the tick, dequeues anything else, or
+        # keeps the next ticks from batching as with adoption off.
+        out = train.plan(self.payload(), REQUIRED, self.config())
+        self.assertEqual(out["batches"], [[1, 2, 3, 120, 119]])
+
+        class Refused(FakeGitHub):
+            def graphql(self, query, **variables):
+                super().graphql(query, **variables)
+                if "dequeuePullRequest" in query:
+                    raise RuntimeError("Resource not accessible by integration")
+                return {}
+
+        opened = []
+
+        class Spy(train.Live):
+            def open_rollup(self, members, parent=None):
+                opened.append([m["number"] for m in members])
+                return {"opened": 80, "conflicts": [], "included": [m["number"] for m in members]}
+
+        app = Refused({})
+        live = Spy("o/r", app, Queued([120, 119]), self.config())
+        train.execute(out, live, {})
+        self.assertEqual(opened, [[1, 2, 3]])
+        dequeues = [c for c in app.calls if c[:2] == ("GRAPHQL", "dequeuePullRequest")]
+        self.assertEqual(dequeues, [("GRAPHQL", "dequeuePullRequest", {"id": "PR_120"})], "one refusal, then none")
+        self.assertNotIn(("GRAPHQL", "enqueuePullRequest"), [c[:2] for c in app.calls])
+        self.assertFalse([c for c in app.calls if c[0] == "POST" and "/issues/1" in c[1] and "comments" in c[1]])
+        self.assertIn("refused", live.adoption_paused())
+        self.assertEqual([a["done"] for a in out["adopt"]], ["left in the queue"] * 2)
+        # The next ticks plan as with adoption off.
+        paused = self.payload()
+        paused["adopt_paused"] = live.adoption_paused()
+        nxt = train.plan(paused, REQUIRED, self.config())
+        off = train.plan(self.payload(), REQUIRED, self.config(adopt_queued=False))
+        self.assertEqual((nxt["batches"], nxt["solo"], nxt["adopt"]), (off["batches"], off["solo"], []))
+        self.assertTrue(nxt["adoption"].startswith("paused: dequeue of #120 refused"))
+        self.assertEqual(train.GitHub.adoption_window(paused, REQUIRED, self.config()), set())
+
+    def test_a_dequeued_pull_request_rides_or_goes_back_to_the_queue(self):
+        out = train.plan(self.payload(), REQUIRED, self.config())
+        app = FakeGitHub({})
+        result = {"opened": 80, "conflicts": [120], "included": [1, 2, 3, 119]}
+
+        class Spy(train.Live):
+            def open_rollup(self, members, parent=None):
+                return result
+
+        train.execute(out, Spy("o/r", app, Queued([120, 119]), self.config()), {})
+        self.assertIn(("GRAPHQL", "dequeuePullRequest", {"id": "PR_119"}), app.calls)
+        comments = {c[1]: c[2]["body"] for c in app.calls if c[0] == "POST" and c[1].endswith("/comments")}
+        self.assertIn("rollup #80", comments["repos/o/r/issues/119/comments"])
+        self.assertIn(f"devflow-train:adopted pr=119 sha={sha(119)}", comments["repos/o/r/issues/119/comments"])
+        self.assertIn("conflicts with another", comments["repos/o/r/issues/120/comments"])
+        self.assertIn(("GRAPHQL", "enqueuePullRequest", {"id": "PR_120", "head": sha(120)}), app.calls)
+
+        # Building the rollup fails after the dequeue: both go back, the error stays.
+        class Broken(train.Live):
+            def open_rollup(self, members, parent=None):
+                raise RuntimeError("merge is not signed")
+
+        app = FakeGitHub({})
+        with self.assertRaisesRegex(RuntimeError, "not signed"):
+            train.execute(train.plan(self.payload(), REQUIRED, self.config()),
+                          Broken("o/r", app, Queued([120, 119]), self.config()), {})
+        enqueued = [c[2]["id"] for c in app.calls if c[:2] == ("GRAPHQL", "enqueuePullRequest")]
+        self.assertEqual(enqueued, ["PR_120", "PR_119"])
+
+    def test_an_entry_that_moved_since_the_read_is_left_alone(self):
+        out = train.plan(self.payload(), REQUIRED, self.config())
+        app = FakeGitHub({})
+
+        class Spy(train.Live):
+            def open_rollup(self, members, parent=None):
+                return {"opened": 80, "conflicts": [], "included": [m["number"] for m in members]}
+
+        train.execute(out, Spy("o/r", app, Queued([120]), self.config()), {})
+        dequeued = [c[2]["id"] for c in app.calls if c[:2] == ("GRAPHQL", "dequeuePullRequest")]
+        self.assertEqual(dequeued, ["PR_120"])
+
+    def test_checks_are_read_for_at_most_the_cap_and_never_with_every_slot_building(self):
+        payload = self.payload()
+        self.assertEqual(train.GitHub.adoption_window(payload, REQUIRED, self.config()), {120, 119})
+        busy = [without_person(rollup_node(70 + i, [(10 + i, sha(10 + i))])) for i in range(4)]
+        payload["repository"]["rollups"]["nodes"] = busy
+        self.assertEqual(train.GitHub.adoption_window(payload, REQUIRED, self.config()), set())
+        self.assertEqual(train.GitHub.adoption_window(self.payload(), REQUIRED, self.config(adopt_queued=False)), set())
+
+
+class Queued(FakeGitHub):
+    """A reader whose GraphQL says these pull requests are still QUEUED at their head."""
+
+    def __init__(self, numbers):
+        super().__init__({})
+        self.numbers = numbers
+
+    def graphql(self, query, **variables):
+        super().graphql(query, **variables)
+        return {
+            "repository": {
+                f"pr{n}": {"number": n, "headRefOid": sha(n), "mergeQueueEntry": {"state": "QUEUED"}}
+                for n in self.numbers
+            }
+        }
+
+
 class ReviewFixes(unittest.TestCase):
     """Each test fails without its fix (review items 3, 4b, 5, 6, 8d)."""
 
@@ -3267,7 +3442,7 @@ class ReviewFixes(unittest.TestCase):
                 self.assertEqual((out["batches"], out["solo"]), ([], []))
                 self.assertEqual(out["rollup_actions"][0]["action"], "wait")
                 self.assertIn("paused: not MERGE", train.summary({**out, "mode": "dark"}))
-        self.assertIn("configuration { mergeMethod }", train.queue_query())
+        self.assertIn("configuration { mergeMethod maximumEntriesToBuild }", train.queue_query())
 
     # 6c: a member that turns red after batching is dropped
     def test_a_member_that_turns_red_is_dropped_and_a_running_one_waits(self):
