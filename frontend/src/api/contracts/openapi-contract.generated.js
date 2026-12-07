@@ -43438,6 +43438,197 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/api/harness-image-worlds/": {
+      get: {
+        operationId: "simulate_api_harness-image-worlds_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessImageWorldListResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-image-worlds/inspect/": {
+      post: {
+        operationId: "simulate_api_harness-image-worlds_inspect",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HarnessImageWorldInspectRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/HarnessImageWorldResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          409: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          422: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-image-worlds/{id}/": {
+      get: {
+        operationId: "simulate_api_harness-image-worlds_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessImageWorldResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-image-worlds/{id}/prove/": {
+      post: {
+        operationId: "simulate_api_harness-image-worlds_prove",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessImageWorldResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          422: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-image-worlds/{id}/publish/": {
+      post: {
+        operationId: "simulate_api_harness-image-worlds_publish",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HarnessImageWorldPublishRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/HarnessImageWorldResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          422: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-image-worlds/{id}/review/": {
+      post: {
+        operationId: "simulate_api_harness-image-worlds_review",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HarnessImageWorldReviewRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessImageWorldResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/harness-jobs/": {
       get: {
         operationId: "simulate_api_harness-jobs_list",
@@ -89787,6 +89978,264 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Agent version id",
           type: "string",
           format: "uuid",
+        },
+      },
+    },
+    HarnessImageWorldInspectRequest: {
+      required: ["image_ref", "runtime"],
+      type: "object",
+      properties: {
+        image_ref: {
+          title: "Image ref",
+          description:
+            "Pinned OCI image reference with lowercase @sha256:<64-hex> digest.",
+          type: "string",
+          maxLength: 1024,
+        },
+        runtime: {
+          title: "Runtime",
+          description:
+            "Container world runtime (postgres_rest, mysql_rest, sqlite_mcp).",
+          type: "string",
+          maxLength: 64,
+        },
+        name: {
+          title: "Name",
+          description: "Optional release slug matching ^[a-z][a-z0-9_]*$.",
+          type: "string",
+          pattern: "^[a-z][a-z0-9_]*$",
+          maxLength: 128,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        registry_auth: {
+          $ref: "#/definitions/HarnessImageWorldRegistryAuth",
+        },
+      },
+    },
+    HarnessImageWorldListResponse: {
+      required: ["results"],
+      type: "object",
+      properties: {
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessImageWorldResponse",
+          },
+        },
+      },
+    },
+    HarnessImageWorldPublishRequest: {
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          description: "Optional release slug matching ^[a-z][a-z0-9_]*$.",
+          type: "string",
+          pattern: "^[a-z][a-z0-9_]*$",
+          maxLength: 128,
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    HarnessImageWorldResponse: {
+      required: [
+        "id",
+        "name",
+        "image_ref",
+        "runtime",
+        "probe_source",
+        "resolved_image_digest",
+        "status",
+        "tables",
+        "tools",
+        "personal_data",
+        "relationships",
+        "stages",
+        "not_read",
+        "reviews",
+        "checks",
+        "check_details",
+        "release_digest",
+        "suite_digest",
+        "scenario_count",
+        "inspected_at",
+        "created_at",
+        "updated_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        image_ref: {
+          title: "Image ref",
+          type: "string",
+          minLength: 1,
+        },
+        runtime: {
+          title: "Runtime",
+          type: "string",
+          minLength: 1,
+        },
+        probe_source: {
+          title: "Probe source",
+          type: "string",
+        },
+        resolved_image_digest: {
+          title: "Resolved image digest",
+          type: "string",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        tables: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        tools: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        personal_data: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        relationships: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        stages: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        not_read: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        reviews: {
+          title: "Reviews",
+          type: "object",
+          additionalProperties: {
+            type: "boolean",
+          },
+        },
+        checks: {
+          title: "Checks",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        check_details: {
+          title: "Check details",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        release_digest: {
+          title: "Release digest",
+          type: "string",
+          "x-nullable": true,
+        },
+        suite_digest: {
+          title: "Suite digest",
+          type: "string",
+          "x-nullable": true,
+        },
+        scenario_count: {
+          title: "Scenario count",
+          type: "integer",
+        },
+        inspected_at: {
+          title: "Inspected at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    HarnessImageWorldReviewRequest: {
+      required: ["section", "approved"],
+      type: "object",
+      properties: {
+        section: {
+          title: "Section",
+          type: "string",
+          enum: ["tables", "tools", "personal_data", "relationships"],
+        },
+        approved: {
+          title: "Approved",
+          type: "boolean",
+        },
+        personal_data_actions: {
+          title: "Personal data actions",
+          description:
+            "Optional per-column personal data action overrides keyed by 'table.column'.",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            enum: ["replace_with_generated_data", "drop_column"],
+          },
         },
       },
     },
@@ -144130,6 +144579,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         agent: {
           $ref: "#/definitions/HarnessEnvironmentAgent",
         },
+        container_image: {
+          $ref: "#/definitions/HarnessReleaseContainerImage",
+        },
         connect: {
           $ref: "#/definitions/HarnessEnvironmentConnect",
         },
@@ -144793,6 +145245,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
       },
+    },
+    HarnessImageWorldRegistryAuth: {
+      description: "Optional ephemeral read-only registry credentials.",
+      required: ["token"],
+      type: "object",
+      properties: {
+        username: {
+          title: "Username",
+          type: "string",
+          default: "",
+          maxLength: 256,
+        },
+        token: {
+          title: "Token",
+          type: "string",
+          maxLength: 2048,
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
     },
     HarnessAgent: {
       description:
@@ -146141,6 +146613,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         derived_from: {
           $ref: "#/definitions/HarnessReleaseSource",
+        },
+        container_image: {
+          $ref: "#/definitions/HarnessReleaseContainerImage",
         },
         benchmark_release: {
           title: "Benchmark release",
@@ -181338,6 +181813,42 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
       },
+    },
+    HarnessReleaseContainerImage: {
+      required: [
+        "image_ref",
+        "resolved_image_digest",
+        "runtime",
+        "inspected_at",
+      ],
+      type: "object",
+      properties: {
+        image_ref: {
+          title: "Image ref",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        resolved_image_digest: {
+          title: "Resolved image digest",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        runtime: {
+          title: "Runtime",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        inspected_at: {
+          title: "Inspected at",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
     },
     HarnessEnvironmentDoorProblem: {
       required: ["code", "message"],

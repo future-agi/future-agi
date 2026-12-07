@@ -41,8 +41,20 @@ import { BTN_SX, T12, T14 } from "./drawerStyles";
 import { FORMS_BY_PANEL } from "./forms/formsByPanel";
 import WorldsBrowser from "./starts/WorldsBrowser";
 import { QuietTag } from "./starts/startBits";
-import { SCRATCH_ITEM, worldItem, worldWayOf } from "./starts/startItems";
+import { resolveContainerImageWorldsEnabled } from "src/config-global";
+import {
+  CONTAINER_IMAGE_ITEM,
+  FROM_CODE_ITEM,
+  SCRATCH_ITEM,
+  worldItem,
+  worldWayOf,
+} from "./starts/startItems";
 import EnvironmentCatalogueView from "../catalogue/EnvironmentCatalogueView";
+
+const activeStartItems = () =>
+  resolveContainerImageWorldsEnabled()
+    ? [SCRATCH_ITEM, FROM_CODE_ITEM, CONTAINER_IMAGE_ITEM]
+    : [SCRATCH_ITEM, FROM_CODE_ITEM];
 
 const DRAWER_WIDTH = 960;
 
@@ -100,6 +112,7 @@ export default function BuildEnvironmentDrawer({
   onWayChange,
   onBrowseCatalogue,
   onBackFromCatalogue,
+  initialContainerImage = null,
 }) {
   // Keep the last open view while closing so the Build screen doesn't flash
   // during MUI Drawer's exit slide transition.
@@ -271,10 +284,11 @@ export default function BuildEnvironmentDrawer({
     });
   }, [open, catalogueOpen]);
 
+  const startItemsForResume = activeStartItems();
   const resumeWorld = open && !showingCatalogue && way ? worldWayOf(way) : null;
   const resumeItem =
     open && !showingCatalogue && way
-      ? [SCRATCH_ITEM, ...CATALOG_ITEMS].find((it) => it.id === way)
+      ? [...startItemsForResume, ...CATALOG_ITEMS].find((it) => it.id === way)
       : null;
   // While resuming a deep link into a setup layer, keep the catalog drop zone
   // disabled so it never briefly mounts a folder input that unmounts when the
@@ -289,7 +303,7 @@ export default function BuildEnvironmentDrawer({
         worldsLoaded &&
         worlds.some((w) => w.id === resumeWorld.worldId)) ||
         (resumeItem &&
-          (resumeItem === SCRATCH_ITEM ||
+          (startItemsForResume.includes(resumeItem) ||
             availableItems.includes(resumeItem)))),
   );
 
@@ -305,8 +319,9 @@ export default function BuildEnvironmentDrawer({
     // A ready environment's way waits for its list, unless another is picked meanwhile.
     const picked = count > 0 || Boolean(agentWay);
     if (worldWay && !worldsLoaded && !picked) return;
+    const startItems = activeStartItems();
     const item =
-      way && [SCRATCH_ITEM, ...CATALOG_ITEMS].find((it) => it.id === way);
+      way && [...startItems, ...CATALOG_ITEMS].find((it) => it.id === way);
     if (requiresReading(item) && availabilityPending && !picked) return;
     resumed.current = true;
     setResumeFrom(way ?? "");
@@ -316,7 +331,7 @@ export default function BuildEnvironmentDrawer({
         push({ kind: "setup", item: worldItem(world, worldWay.tab) });
       return;
     }
-    if (!picked && (item === SCRATCH_ITEM || availableItems.includes(item)))
+    if (!picked && (startItems.includes(item) || availableItems.includes(item)))
       push({ kind: "setup", item });
   }, [
     open,
@@ -512,6 +527,13 @@ export default function BuildEnvironmentDrawer({
       return <Alert severity="info">This setup is unavailable.</Alert>;
     }
     const Form = FORMS_BY_PANEL[layer.item.setup.panel];
+    const containerImageProps =
+      layer.item.setup.panel === "containerImage" && initialContainerImage
+        ? {
+            initialWorldName: initialContainerImage.worldName,
+            initialRuntime: initialContainerImage.runtime,
+          }
+        : {};
     const form = (
       <Form
         item={layer.item}
@@ -522,6 +544,7 @@ export default function BuildEnvironmentDrawer({
           if (onBrowseCatalogue) onBrowseCatalogue();
           else setView("worlds");
         }}
+        {...containerImageProps}
       />
     );
     return layer.connect ? (
@@ -660,4 +683,8 @@ BuildEnvironmentDrawer.propTypes = {
   onWayChange: PropTypes.func,
   onBrowseCatalogue: PropTypes.func,
   onBackFromCatalogue: PropTypes.func,
+  initialContainerImage: PropTypes.shape({
+    worldName: PropTypes.string,
+    runtime: PropTypes.string,
+  }),
 };

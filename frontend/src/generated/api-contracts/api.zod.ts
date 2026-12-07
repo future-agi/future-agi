@@ -68411,6 +68411,14 @@ export const SimulateApiHarnessEnvironmentsReadResponse = zod.object({
       versions_count: zod.number(),
       active_version: zod.string().min(1),
     }),
+    container_image: zod
+      .object({
+        image_ref: zod.string().min(1),
+        resolved_image_digest: zod.string().min(1),
+        runtime: zod.string().min(1),
+        inspected_at: zod.string().min(1),
+      })
+      .optional(),
     connect: zod.object({
       job_id: zod.string().uuid(),
       state: zod.enum([
@@ -69364,6 +69372,14 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateResponse = zod.object({
       versions_count: zod.number(),
       active_version: zod.string().min(1),
     }),
+    container_image: zod
+      .object({
+        image_ref: zod.string().min(1),
+        resolved_image_digest: zod.string().min(1),
+        runtime: zod.string().min(1),
+        inspected_at: zod.string().min(1),
+      })
+      .optional(),
     connect: zod.object({
       job_id: zod.string().uuid(),
       state: zod.enum([
@@ -81063,6 +81079,14 @@ export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationRespo
         versions_count: zod.number(),
         active_version: zod.string().min(1),
       }),
+      container_image: zod
+        .object({
+          image_ref: zod.string().min(1),
+          resolved_image_digest: zod.string().min(1),
+          runtime: zod.string().min(1),
+          inspected_at: zod.string().min(1),
+        })
+        .optional(),
       connect: zod.object({
         job_id: zod.string().uuid(),
         state: zod.enum([
@@ -82259,6 +82283,14 @@ export const SimulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponse =
         versions_count: zod.number(),
         active_version: zod.string().min(1),
       }),
+      container_image: zod
+        .object({
+          image_ref: zod.string().min(1),
+          resolved_image_digest: zod.string().min(1),
+          runtime: zod.string().min(1),
+          inspected_at: zod.string().min(1),
+        })
+        .optional(),
       connect: zod.object({
         job_id: zod.string().uuid(),
         state: zod.enum([
@@ -92571,6 +92603,209 @@ export const SimulateApiHarnessHostedAgentsCreateBody = zod.object({
     ),
 });
 
+export const SimulateApiHarnessImageWorldsListResponse = zod.object({
+  results: zod.array(
+    zod.object({
+      id: zod.string().uuid(),
+      name: zod.string().min(1),
+      image_ref: zod.string().min(1),
+      runtime: zod.string().min(1),
+      probe_source: zod.string(),
+      resolved_image_digest: zod.string(),
+      status: zod.string().min(1),
+      tables: zod.array(zod.record(zod.string(), zod.string())),
+      tools: zod.array(zod.record(zod.string(), zod.string())),
+      personal_data: zod.array(zod.record(zod.string(), zod.string())),
+      relationships: zod.array(zod.record(zod.string(), zod.string())),
+      stages: zod.array(zod.record(zod.string(), zod.string())),
+      not_read: zod.array(zod.record(zod.string(), zod.string())),
+      reviews: zod.record(zod.string(), zod.boolean()),
+      checks: zod.record(zod.string(), zod.string().min(1)),
+      check_details: zod.record(zod.string(), zod.string()),
+      release_digest: zod.string(),
+      suite_digest: zod.string(),
+      scenario_count: zod.number(),
+      inspected_at: zod.string().datetime({ offset: true }),
+      created_at: zod.string().datetime({ offset: true }),
+      updated_at: zod.string().datetime({ offset: true }),
+    }),
+  ),
+});
+
+export const simulateApiHarnessImageWorldsInspectBodyImageRefMax = 1024;
+
+export const simulateApiHarnessImageWorldsInspectBodyRuntimeMax = 64;
+
+export const simulateApiHarnessImageWorldsInspectBodyNameMax = 128;
+
+export const simulateApiHarnessImageWorldsInspectBodyNameRegExp = new RegExp(
+  "^[a-z][a-z0-9_]*$",
+);
+export const simulateApiHarnessImageWorldsInspectBodyRegistryAuthUsernameDefault = ``;
+export const simulateApiHarnessImageWorldsInspectBodyRegistryAuthUsernameMax = 256;
+
+export const simulateApiHarnessImageWorldsInspectBodyRegistryAuthTokenMax = 2048;
+
+export const SimulateApiHarnessImageWorldsInspectBody = zod.object({
+  image_ref: zod
+    .string()
+    .max(simulateApiHarnessImageWorldsInspectBodyImageRefMax)
+    .describe(
+      "Pinned OCI image reference with lowercase @sha256:<64-hex> digest.",
+    ),
+  runtime: zod
+    .string()
+    .max(simulateApiHarnessImageWorldsInspectBodyRuntimeMax)
+    .describe(
+      "Container world runtime (postgres_rest, mysql_rest, sqlite_mcp).",
+    ),
+  name: zod
+    .string()
+    .min(1)
+    .max(simulateApiHarnessImageWorldsInspectBodyNameMax)
+    .regex(simulateApiHarnessImageWorldsInspectBodyNameRegExp)
+    .optional()
+    .describe("Optional release slug matching ^[a-z][a-z0-9_]*$."),
+  registry_auth: zod
+    .object({
+      username: zod
+        .string()
+        .max(simulateApiHarnessImageWorldsInspectBodyRegistryAuthUsernameMax)
+        .default(
+          simulateApiHarnessImageWorldsInspectBodyRegistryAuthUsernameDefault,
+        ),
+      token: zod
+        .string()
+        .min(1)
+        .max(simulateApiHarnessImageWorldsInspectBodyRegistryAuthTokenMax),
+    })
+    .optional()
+    .describe("Optional ephemeral read-only registry credentials."),
+});
+
+export const SimulateApiHarnessImageWorldsReadParams = zod.object({
+  id: zod.string(),
+});
+
+export const SimulateApiHarnessImageWorldsReadResponse = zod.object({
+  id: zod.string().uuid(),
+  name: zod.string().min(1),
+  image_ref: zod.string().min(1),
+  runtime: zod.string().min(1),
+  probe_source: zod.string(),
+  resolved_image_digest: zod.string(),
+  status: zod.string().min(1),
+  tables: zod.array(zod.record(zod.string(), zod.string())),
+  tools: zod.array(zod.record(zod.string(), zod.string())),
+  personal_data: zod.array(zod.record(zod.string(), zod.string())),
+  relationships: zod.array(zod.record(zod.string(), zod.string())),
+  stages: zod.array(zod.record(zod.string(), zod.string())),
+  not_read: zod.array(zod.record(zod.string(), zod.string())),
+  reviews: zod.record(zod.string(), zod.boolean()),
+  checks: zod.record(zod.string(), zod.string().min(1)),
+  check_details: zod.record(zod.string(), zod.string()),
+  release_digest: zod.string(),
+  suite_digest: zod.string(),
+  scenario_count: zod.number(),
+  inspected_at: zod.string().datetime({ offset: true }),
+  created_at: zod.string().datetime({ offset: true }),
+  updated_at: zod.string().datetime({ offset: true }),
+});
+
+export const SimulateApiHarnessImageWorldsProveParams = zod.object({
+  id: zod.string(),
+});
+
+export const SimulateApiHarnessImageWorldsProveBody = zod.object({});
+
+export const SimulateApiHarnessImageWorldsProveResponse = zod.object({
+  id: zod.string().uuid(),
+  name: zod.string().min(1),
+  image_ref: zod.string().min(1),
+  runtime: zod.string().min(1),
+  probe_source: zod.string(),
+  resolved_image_digest: zod.string(),
+  status: zod.string().min(1),
+  tables: zod.array(zod.record(zod.string(), zod.string())),
+  tools: zod.array(zod.record(zod.string(), zod.string())),
+  personal_data: zod.array(zod.record(zod.string(), zod.string())),
+  relationships: zod.array(zod.record(zod.string(), zod.string())),
+  stages: zod.array(zod.record(zod.string(), zod.string())),
+  not_read: zod.array(zod.record(zod.string(), zod.string())),
+  reviews: zod.record(zod.string(), zod.boolean()),
+  checks: zod.record(zod.string(), zod.string().min(1)),
+  check_details: zod.record(zod.string(), zod.string()),
+  release_digest: zod.string(),
+  suite_digest: zod.string(),
+  scenario_count: zod.number(),
+  inspected_at: zod.string().datetime({ offset: true }),
+  created_at: zod.string().datetime({ offset: true }),
+  updated_at: zod.string().datetime({ offset: true }),
+});
+
+export const SimulateApiHarnessImageWorldsPublishParams = zod.object({
+  id: zod.string(),
+});
+
+export const simulateApiHarnessImageWorldsPublishBodyNameMax = 128;
+
+export const simulateApiHarnessImageWorldsPublishBodyNameRegExp = new RegExp(
+  "^[a-z][a-z0-9_]*$",
+);
+
+export const SimulateApiHarnessImageWorldsPublishBody = zod.object({
+  name: zod
+    .string()
+    .min(1)
+    .max(simulateApiHarnessImageWorldsPublishBodyNameMax)
+    .regex(simulateApiHarnessImageWorldsPublishBodyNameRegExp)
+    .optional()
+    .describe("Optional release slug matching ^[a-z][a-z0-9_]*$."),
+});
+
+export const SimulateApiHarnessImageWorldsReviewParams = zod.object({
+  id: zod.string(),
+});
+
+export const SimulateApiHarnessImageWorldsReviewBody = zod.object({
+  section: zod.enum(["tables", "tools", "personal_data", "relationships"]),
+  approved: zod.boolean(),
+  personal_data_actions: zod
+    .record(
+      zod.string(),
+      zod.enum(["replace_with_generated_data", "drop_column"]),
+    )
+    .optional()
+    .describe(
+      "Optional per-column personal data action overrides keyed by 'table.column'.",
+    ),
+});
+
+export const SimulateApiHarnessImageWorldsReviewResponse = zod.object({
+  id: zod.string().uuid(),
+  name: zod.string().min(1),
+  image_ref: zod.string().min(1),
+  runtime: zod.string().min(1),
+  probe_source: zod.string(),
+  resolved_image_digest: zod.string(),
+  status: zod.string().min(1),
+  tables: zod.array(zod.record(zod.string(), zod.string())),
+  tools: zod.array(zod.record(zod.string(), zod.string())),
+  personal_data: zod.array(zod.record(zod.string(), zod.string())),
+  relationships: zod.array(zod.record(zod.string(), zod.string())),
+  stages: zod.array(zod.record(zod.string(), zod.string())),
+  not_read: zod.array(zod.record(zod.string(), zod.string())),
+  reviews: zod.record(zod.string(), zod.boolean()),
+  checks: zod.record(zod.string(), zod.string().min(1)),
+  check_details: zod.record(zod.string(), zod.string()),
+  release_digest: zod.string(),
+  suite_digest: zod.string(),
+  scenario_count: zod.number(),
+  inspected_at: zod.string().datetime({ offset: true }),
+  created_at: zod.string().datetime({ offset: true }),
+  updated_at: zod.string().datetime({ offset: true }),
+});
+
 /**
  * Validates the v1.6 request contract and delegates execution to the public backend selected by
 ``settings.HARNESS_PROVIDER`` (``hosted`` or ``sandbox``). The hosted backend independently
@@ -96355,6 +96590,14 @@ export const SimulateApiHarnessReleasesListResponse = zod.object({
         .describe(
           "For a private copy, the ready environment it was customized from.",
         ),
+      container_image: zod
+        .object({
+          image_ref: zod.string().min(1),
+          resolved_image_digest: zod.string().min(1),
+          runtime: zod.string().min(1),
+          inspected_at: zod.string().min(1),
+        })
+        .optional(),
       benchmark_release: zod.record(zod.string(), zod.string()).optional(),
     }),
   ),
@@ -96583,6 +96826,14 @@ export const SimulateApiHarnessReleasesCatalogueResponse = zod.object({
           .describe(
             "For a private copy, the ready environment it was customized from.",
           ),
+        container_image: zod
+          .object({
+            image_ref: zod.string().min(1),
+            resolved_image_digest: zod.string().min(1),
+            runtime: zod.string().min(1),
+            inspected_at: zod.string().min(1),
+          })
+          .optional(),
         benchmark_release: zod.record(zod.string(), zod.string()).optional(),
       }),
     }),
@@ -96836,6 +97087,14 @@ export const SimulateApiHarnessReleasesCatalogueOpenEnvironmentsResponse =
           .describe(
             "For a private copy, the ready environment it was customized from.",
           ),
+        container_image: zod
+          .object({
+            image_ref: zod.string().min(1),
+            resolved_image_digest: zod.string().min(1),
+            runtime: zod.string().min(1),
+            inspected_at: zod.string().min(1),
+          })
+          .optional(),
         benchmark_release: zod.record(zod.string(), zod.string()).optional(),
       }),
     }),

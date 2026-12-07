@@ -167,7 +167,7 @@ describe("EnvironmentsHome", () => {
     expect(screen.queryByText("Connect your agent")).toBeNull();
   });
 
-  it("opens the drawer from the empty list's Build an environment button", async () => {
+  it("renders the Build environment catalog inline when empty and hides both build buttons", async () => {
     const user = userEvent.setup();
     listHarnessEnvironments.mockResolvedValue({
       ...HARNESS_ENVS,
@@ -176,11 +176,25 @@ describe("EnvironmentsHome", () => {
     });
     renderHome("/dashboard/simulate/environments?tab=my-environments");
 
+    const fromCodeRow = await screen.findByRole("listitem", {
+      name: "Build from code",
+    });
+    expect(fromCodeRow).toBeInTheDocument();
+    expect(screen.getByText("Connect your agent")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Build from scratch" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Build environment" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Build an environment" }),
+    ).toBeNull();
+
     await user.click(
-      await screen.findByRole("button", { name: "Build an environment" }),
+      within(fromCodeRow).getByRole("button", { name: "Open setup" }),
     );
-    expect(await screen.findByText("Connect your agent")).toBeInTheDocument();
-    expect(lastSearch).toBe("?tab=my-environments&build=");
+    expect(lastSearch).toBe("?tab=my-environments&build=from-code");
   });
 
   it("switches tabs and writes the choice to the url", async () => {
@@ -203,7 +217,7 @@ describe("EnvironmentsHome", () => {
       renderHome(`/dashboard/simulate/environments?tab=${tab}`);
 
       await user.click(
-        screen.getByRole("button", { name: "Build environment" }),
+        await screen.findByRole("button", { name: "Build environment" }),
       );
       expect(await screen.findByText("Connect your agent")).toBeInTheDocument();
       expect(lastSearch).toBe(`?tab=${tab}&build=`);
