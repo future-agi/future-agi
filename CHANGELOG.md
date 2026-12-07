@@ -50,6 +50,46 @@ Without them, calls fail with `google_credentials_missing` or `google_cloud_spee
 
 **Deprecation:** the Compose fallback to the runner's own Google settings is planned to be removed in a later release. After that, the `HOSTED_SIMULATOR_GOOGLE_*` keys will be required for Vertex AI and Google voice.
 
+## [1.65.0](https://github.com/future-agi/future-agi/compare/v1.64.0...v1.65.0) (2026-12-07)
+
+
+### Features
+
+* **simulate:** agent Constraints, read by every Epoch ([0e1eac4](https://github.com/future-agi/future-agi/commit/0e1eac49caf349cb3fc1bf39a26343b03864bfaf))
+
+
+### Bug Fixes
+
+* **accounts:** accept only password reset links at reset confirmation ([30c66f8](https://github.com/future-agi/future-agi/commit/30c66f863a4a2824f3d54ab8bdc3282ed3f16109))
+* **accounts:** accept only password reset links at reset confirmation ([bba6a8c](https://github.com/future-agi/future-agi/commit/bba6a8c2588f8835b620969fe7af3965dcbf0d5e))
+* **accounts:** check workspace admin rank on invites and member removal ([8705e2c](https://github.com/future-agi/future-agi/commit/8705e2cff1ccf118a2d126ff930ad75e02b73da3))
+* **accounts:** mark reset links so they never sign in, and end pending second-step challenges on reset ([b4d0a2f](https://github.com/future-agi/future-agi/commit/b4d0a2f50002e13680885291f6031ea98fe1f496))
+* **accounts:** mark second-step challenges ended inside the reset transaction ([4af8e5f](https://github.com/future-agi/future-agi/commit/4af8e5fe7374e265c4abf694abd5101b3f768760))
+* **accounts:** read legacy workspace role names at organization scope as organization levels ([797632b](https://github.com/future-agi/future-agi/commit/797632b5e8625f0a3b683b490384dcae8faf75b1))
+* **ci:** name an upgrade-source fallback in the run summary ([fde1f83](https://github.com/future-agi/future-agi/commit/fde1f83d3f8d13e4d0da0befb0389dc995c53895))
+* **ci:** start the distributed update trial from the newest release with published images ([f6c1ace](https://github.com/future-agi/future-agi/commit/f6c1ace73a9721d5164b610d3777643a2b3d4f38))
+* **ci:** start the distributed update trial from the newest release with published images [agent] ([2328563](https://github.com/future-agi/future-agi/commit/2328563115fc6fa5c0f3da3491b31a8fba0051ac))
+* **evals:** keep eval playground session mapping and evaluation trace reads within the caller's organization and project [agent] ([a44c35b](https://github.com/future-agi/future-agi/commit/a44c35b1f54bf2f52de490dbc8aa308239003426))
+* **falcon:** connector credentials follow the server; only the creator and admins manage it ([2ac967f](https://github.com/future-agi/future-agi/commit/2ac967f261d63cf5362e558ad42a4127d37efc08))
+* **temporal:** give eval activities their own threads and stop the feed sweep chain [agent] ([d1d9a95](https://github.com/future-agi/future-agi/commit/d1d9a953b55c8c5a6b85c537d089008c8a38de30))
+* **temporal:** type the activity pool settings so the type gate passes ([dfa85b8](https://github.com/future-agi/future-agi/commit/dfa85b80ee158b2de1df493579722eb560e900fb))
+* **temporal:** warn about a full activity pool only while work waits for it ([c21b05a](https://github.com/future-agi/future-agi/commit/c21b05af0d5205181aaba7b260a4e731d222ff4d))
+* **tracer:** read refresh state before the snapshot so a racing publish is never reported as failed [agent] ([f8596cf](https://github.com/future-agi/future-agi/commit/f8596cf3bccb02dd0ef77f167fffb63c2e9a7255))
+* **tracer:** read refresh state before the snapshot so a racing publish is never reported as failed [agent] ([1b182c9](https://github.com/future-agi/future-agi/commit/1b182c98a516e05f567645d956ebc5d12a5a0b24))
+* **tracer:** read refresh state first on a warm poll as well [agent] ([67c7f02](https://github.com/future-agi/future-agi/commit/67c7f0228cc175c56677e136126117337878b276))
+* **tracer:** read the sweep time budget from the wall clock ([2a35038](https://github.com/future-agi/future-agi/commit/2a3503867e55c0442bc54d69ee52bf1400ebfe75))
+
+
+### Performance Improvements
+
+* **ci:** bound the migration-leaf read and fail closed on a timeout ([0c2c24a](https://github.com/future-agi/future-agi/commit/0c2c24a62ac4ed7a5f69bb6b5042cfdfe5a61aba))
+* **ci:** fail a merge group fast on a migration double leaf ([7e4693d](https://github.com/future-agi/future-agi/commit/7e4693dd5515335fb29c91d3dd5c5b60ba04ad2e))
+* **ci:** let a slow migration-leaf read pass with a warning and log its time ([672c5aa](https://github.com/future-agi/future-agi/commit/672c5aa724269086c74bf7cdd304d6e519188fe1))
+* **ci:** lift the merge-chain provenance cap with batched lookups ([1c4a36d](https://github.com/future-agi/future-agi/commit/1c4a36da2f5c089e155a9f2d8413ceadf9f51944))
+* **ci:** lift the merge-chain provenance cap with batched lookups [agent] ([d137529](https://github.com/future-agi/future-agi/commit/d137529ced646e0dab31e0b8b20ab0f351f5bb20))
+* **ci:** name the queued pull request behind a migration clash, and stop the frontend pipeline on one [agent] ([5d41364](https://github.com/future-agi/future-agi/commit/5d4136435339039d8ece94f257ef4825f094ed00))
+* **ci:** run every merge-queue job on the selected runner pool ([2c05dec](https://github.com/future-agi/future-agi/commit/2c05dec7de04db6b61f9990010d12a157994c7b4))
+
 ## [1.64.0](https://github.com/future-agi/future-agi/compare/v1.63.0...v1.64.0) (2026-12-06)
 
 
