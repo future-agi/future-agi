@@ -88,6 +88,11 @@ def _policy(policy: Mapping[str, str]) -> tuple[str, str]:
         scheme, hostname = "", None
     if scheme != "https" or not hostname:
         raise _refuse("policy_invalid", "policy.base_url must be an https:// URL.")
+    if target.username is not None or target.password is not None or target.query:
+        raise _refuse(
+            "policy_invalid",
+            "policy.base_url must not include credentials or query parameters.",
+        )
     from simulate.services.hosted_harness_gateway import _validate_egress_host
 
     try:
@@ -324,19 +329,37 @@ def policy_launch(job: HostedHarnessJob) -> tuple[str, str] | None:
 
 
 def forget_ended_policy_keys() -> int:
-    """Delete the stored trainer keys of path-B runs that have ended, as a terminal run
-    never launches again. Returns how many were deleted."""
+    """Delete the stored trainer keys of path-B runs and test evaluations that have ended, as a
+    terminal run never launches again. Returns how many were deleted."""
+    from simulate.models import RlEvaluation
 
     stored = HostedHarnessSecret.no_workspace_objects.filter(
         name__startswith=_POLICY_SECRET_PREFIX
     )
-    ended = HostedHarnessJob.no_workspace_objects.filter(
-        state__in=TERMINAL_JOB_STATES,
-        payload__metadata__policy_endpoint__secret__in=list(
-            stored.values_list("name", flat=True)
-        ),
-    ).values_list("payload__metadata__policy_endpoint__secret", flat=True)
-    deleted, _ = stored.filter(name__in=list(ended)).delete()
+    stored_names = list(stored.values_list("name", flat=True))
+    if not stored_names:
+        return 0
+    ended_jobs = list(
+        HostedHarnessJob.no_workspace_objects.filter(
+            state__in=TERMINAL_JOB_STATES,
+            payload__metadata__policy_endpoint__secret__in=stored_names,
+        ).values_list("payload__metadata__policy_endpoint__secret", flat=True)
+    )
+    ended_evals = list(
+        RlEvaluation.no_workspace_objects.filter(
+            state__in=(
+                RlEvaluation.State.COMPLETED,
+                RlEvaluation.State.FAILED,
+                RlEvaluation.State.CANCELED,
+            ),
+            policy_secret__in=stored_names,
+        ).values_list("policy_secret", flat=True)
+    )
+    deleted, _ = stored.filter(name__in=ended_jobs + ended_evals).delete()
+    if ended_evals:
+        RlEvaluation.no_workspace_objects.filter(policy_secret__in=ended_evals).update(
+            policy_secret=""
+        )
     return deleted
 
 

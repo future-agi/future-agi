@@ -75,7 +75,10 @@ def test_an_unfinished_evaluation_shows_counts_but_no_rate(workspace, state):
     assert body["pass_rate"] is None
     assert body["state"] == state
     if state in ("canceled", "failed"):
-        assert (body["graded"], body["passed"]) == (29, 10)
+        assert (body["graded"], body["passed"], body["failed"]) == (29, 10, 19)
+    else:
+        assert body["passed"] is None
+        assert body["failed"] is None
 
 
 def test_few_test_tasks_are_flagged(workspace):
@@ -133,8 +136,8 @@ def test_a_platform_only_failure_gives_its_cap_place_back(
     assert exposures_of(evaluation) == 1
 
 
-@pytest.mark.parametrize("started", [False, True])
-def test_a_timeout_before_any_trial_started_gives_its_place_back(workspace, started):
+@pytest.mark.parametrize("graded", [0, 1])
+def test_a_timeout_consumes_cap_only_when_graded(workspace, graded):
     from django.utils import timezone
 
     from simulate.models import RlEvaluationTrial
@@ -144,7 +147,9 @@ def test_a_timeout_before_any_trial_started_gives_its_place_back(workspace, star
         workspace,
         state="failed",
         stop_reason="evaluation_timeout",
-        ungraded_by={"evaluation_timeout": 30},
+        graded=graded,
+        passed=graded,
+        ungraded_by={"evaluation_timeout": 30 - graded},
         started_at=timezone.now(),
     )
     RlEvaluationTrial.no_workspace_objects.create(
@@ -153,10 +158,10 @@ def test_a_timeout_before_any_trial_started_gives_its_place_back(workspace, star
         trial_index=0,
         state="ungraded",
         ungraded_code="evaluation_timeout",
-        claimed_at=timezone.now() if started else None,
+        claimed_at=timezone.now(),
     )
 
     places = _counted(RlEvaluation.no_workspace_objects.all()).count()
 
-    assert places == (1 if started else 0)
+    assert places == (1 if graded > 0 else 0)
     assert exposures_of(evaluation) == 1

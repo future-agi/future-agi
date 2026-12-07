@@ -131,6 +131,12 @@ class _Checkpoint:
         self.preflight_headers = {}
         self.preflights = 0
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return None
+
     def post(self, url, json=None, headers=None, **kwargs):
         if (json or {}).get("max_tokens") == 1:
             self.preflights += 1
@@ -837,7 +843,7 @@ def test_mid_episode_stop_after_customer_turn_charges_once(
 def test_lost_worker_after_customer_turn_charges_once_and_infra_fault_does_not(
     trainer, lock, provider, monkeypatch, kicked, django_capture_on_commit_callbacks
 ):
-    """LOST_AFTER recovery charges once if a customer turn ran; Platform/E2B faults never charge."""
+    """LOST_AFTER recovery and Platform/E2B faults never charge; only the retried graded run charges."""
     emitted: list[Any] = []
     monkeypatch.setattr(rl_sessions, "is_oss", lambda: False, raising=False)
     monkeypatch.setattr("tfc.ee_gating.is_oss", lambda: False)
@@ -868,7 +874,7 @@ def test_lost_worker_after_customer_turn_charges_once_and_infra_fault_does_not(
             )
         )
 
-    assert [(e.event_type, e.amount) for e in emitted] == [("text_call", 1)]
+    assert emitted == []
 
     # Platform/E2B infra fault never charges even if a customer turn had run.
     emitted.clear()
@@ -1054,3 +1060,603 @@ def test_playable_stops_when_ready_world_becomes_withheld(
     settings.RL_READY_WITHHELD = [f"{ready.environment.name}@{ready.name}"]
     with pytest.raises(rl_test_trials._Stop, match="release_removed"):
         rl_test_trials._playable(evaluation)
+
+
+def test_running_policy_only_hides_passed_failed_and_omits_episode_id_header(
+    trainer, lock, provider, checkpoint, kicked
+):
+    evaluation = _evaluation(_start(trainer))
+    running_view = trainer.get(f"{BASE}/evaluations/{evaluation.id}").json()
+    assert running_view["state"] == "running"
+    assert running_view["passed"] is None
+    assert running_view["failed"] is None
+
+    trial = _claim(evaluation)[0]
+    rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+    assert checkpoint.seen
+    for req in checkpoint.seen:
+        header_names = {k.lower() for k in (req.get("headers") or {})}
+        assert "x-fi-episode-id" not in header_names
+
+
+def test_slow_drip_checkpoint_aborts_at_total_deadline_and_closes_socket(
+    trainer, lock, monkeypatch, settings
+):
+    import socket
+    import threading
+    import time
+
+    settings.RL_TEST_EVALUATION_CHECKPOINT_TIMEOUT_SECONDS = 0.25
+    monkeypatch.setattr(rl_test_trials, "CHECKPOINT_RETRY_SECONDS", 0)
+    monkeypatch.setattr(
+        "agentcc.services.url_safety.build_ssrf_safe_session",
+        lambda message, **kwargs: requests.Session(),
+    )
+
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    port = server.getsockname()[1]
+
+    closed_by_client = threading.Event()
+
+    def _serve():
+        conn, _ = server.accept()
+        try:
+            conn.settimeout(1.0)
+            buf = b""
+            while b"\r\n\r\n" not in buf:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    break
+                buf += chunk
+            conn.sendall(
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n"
+            )
+            stop_drip = threading.Event()
+            for _ in range(40):
+                conn.sendall(b"x")
+                stop_drip.wait(0.05)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            closed_by_client.set()
+        finally:
+            conn.close()
+            server.close()
+
+    thread = threading.Thread(target=_serve, daemon=True)
+    thread.start()
+
+    evaluation = RlEvaluation(
+        policy_base_url=f"http://127.0.0.1:{port}",
+        policy_model="m",
+    )
+    trial = RlEvaluationTrial(evaluation=evaluation, task="t", trial_index=0)
+    started_at = time.monotonic()
+    with pytest.raises(rl_test_trials._CheckpointFault) as exc:
+        rl_test_trials._ask(evaluation, "k", trial, [], [])
+    elapsed = time.monotonic() - started_at
+
+    assert exc.value.code == "checkpoint_timeout"
+    assert elapsed < 1.2
+    thread.join(timeout=2.0)
+    assert closed_by_client.is_set()
+
+
+def test_all_sandbox_failed_policy_only_finalizes_failed_refunds_cap_and_allows_retry(
+    trainer, lock, provider, checkpoint, kicked
+):
+    from simulate.services.rl_evaluations import _counted
+
+    first_res = _start(trainer)
+    assert first_res.status_code == 202
+    evaluation = _evaluation(first_res)
+    evaluation.trial_rows.update(state="ungraded", ungraded_code="sandbox_failed")
+
+    rl_evaluations.advance_one(evaluation.id)
+    evaluation.refresh_from_db()
+
+    assert evaluation.state == "failed"
+    assert evaluation.stop_reason == "sandbox_failed"
+    assert _counted(RlEvaluation.no_workspace_objects.all()).count() == 0
+
+    retry_res = _start(trainer)
+    assert retry_res.status_code == 202
+    assert retry_res.json()["evaluation_id"] != str(evaluation.id)
+
+
+def test_trial_cut_off_by_deadline_is_ungraded_evaluation_timeout(
+    trainer, lock, provider, checkpoint, kicked
+):
+    import time
+
+    evaluation = _evaluation(_start(trainer))
+    evaluation.deadline_at = timezone.now() + timedelta(seconds=0.15)
+    evaluation.save(update_fields=["deadline_at"])
+
+    def _expire_on_turn(*args, **kwargs):
+        time.sleep(0.2)
+        return {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "c1",
+                    "type": "function",
+                    "function": {
+                        "name": "lookup_order",
+                        "arguments": '{"order_id": "1"}',
+                    },
+                },
+            ],
+        }
+
+    checkpoint.script = []
+    from unittest.mock import patch
+
+    trial = _claim(evaluation)[0]
+    with patch.object(rl_test_trials, "_ask", side_effect=_expire_on_turn):
+        rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+
+    trial.refresh_from_db()
+    assert (trial.state, trial.ungraded_code) == ("ungraded", "evaluation_timeout")
+
+
+def test_mid_run_429_waits_instead_of_failing_trial(
+    trainer, lock, provider, checkpoint, kicked, monkeypatch
+):
+    monkeypatch.setattr(rl_test_trials, "CHECKPOINT_RETRY_SECONDS", 0)
+    evaluation = _evaluation(_start(trainer))
+    trial = _claim(evaluation)[0]
+    # Preflight passes (200), then _ask gets 429 twice.
+    checkpoint.status = 429
+    checkpoint.script = [{"content": None}, {"content": None}]
+    orig_post = checkpoint.post
+
+    def _post_with_headers(url, json=None, headers=None, **kwargs):
+        resp = orig_post(url, json=json, headers=headers, **kwargs)
+        if (json or {}).get("max_tokens") != 1:
+            resp.headers = {"Retry-After": "12"}
+        return resp
+
+    monkeypatch.setattr(checkpoint, "post", _post_with_headers)
+    before = timezone.now()
+    rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+
+    trial.refresh_from_db()
+    assert (trial.state, trial.attempts, trial.session_id) == ("pending", 0, None)
+    assert abs((trial.not_before - before).total_seconds() - 12) < 5
+
+
+def test_play_trial_settles_before_close_and_logs_close_error(
+    trainer, lock, provider, checkpoint, kicked, monkeypatch
+):
+    evaluation = _evaluation(_start(trainer))
+    trial = _claim(evaluation)[0]
+    monkeypatch.setattr(
+        rl_test_trials,
+        "_close",
+        lambda t: (_ for _ in ()).throw(RuntimeError("transient db error")),
+    )
+    rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+
+    trial.refresh_from_db()
+    assert trial.state == "graded"
+
+
+def test_expired_api_key_stops_evaluation_as_key_revoked(
+    trainer, lock, provider, checkpoint, kicked
+):
+    from accounts.models.user import OrgApiKey
+
+    evaluation = _evaluation(_start(trainer))
+    OrgApiKey.no_workspace_objects.filter(id=evaluation.api_key_id).update(
+        expires_at=timezone.now() - timedelta(minutes=1)
+    )
+    assert rl_test_trials.stop_reason_of(evaluation) == "key_revoked"
+
+
+def test_lost_worker_retry_graded_charges_once_total(
+    trainer,
+    lock,
+    provider,
+    checkpoint,
+    kicked,
+    monkeypatch,
+    django_capture_on_commit_callbacks,
+):
+    emitted: list[Any] = []
+    monkeypatch.setattr(rl_sessions, "is_oss", lambda: False, raising=False)
+    monkeypatch.setattr("tfc.ee_gating.is_oss", lambda: False)
+    monkeypatch.setattr("ee.usage.services.emitter.emit", emitted.append)
+
+    evaluation = _evaluation(_start(trainer))
+    trial = _claim(evaluation)[0]
+    session = RlSession.no_workspace_objects.create(
+        organization=lock.environment.organization,
+        workspace=lock.environment.workspace,
+        locked_version=lock,
+        sandbox_token="t",
+        last_seen_at=timezone.now(),
+        expires_at=timezone.now(),
+        task=trial.task,
+        test_evaluation=evaluation,
+    )
+    rl_sessions.mark_customer_turn(session)
+    old = timezone.now() - rl_test_trials.LOST_AFTER - timedelta(seconds=1)
+    RlEvaluationTrial.no_workspace_objects.filter(id=trial.id).update(
+        state="running", claimed_at=old, session=session
+    )
+    with django_capture_on_commit_callbacks(execute=True):
+        rl_test_trials._recover_lost(
+            RlEvaluationTrial.no_workspace_objects.select_related("session").get(
+                id=trial.id
+            )
+        )
+    assert emitted == []
+
+    # Retry succeeds and grades -> exactly 1 usage event total.
+    trial.refresh_from_db()
+    assert trial.state == "pending"
+    claimed_at = timezone.now()
+    RlEvaluationTrial.no_workspace_objects.filter(id=trial.id).update(
+        state="running", claimed_at=claimed_at
+    )
+    with django_capture_on_commit_callbacks(execute=True):
+        rl_test_trials.play_trial(str(trial.id), claimed_at)
+    assert [(e.event_type, e.amount) for e in emitted] == [("text_call", 1)]
+
+
+def test_customer_spoke_terminal_with_empty_usage_bills_once_and_double_emit_same_event_id(
+    trainer, lock, monkeypatch, django_capture_on_commit_callbacks
+):
+    emitted: list[Any] = []
+    monkeypatch.setattr(rl_sessions, "is_oss", lambda: False, raising=False)
+    monkeypatch.setattr("tfc.ee_gating.is_oss", lambda: False)
+    monkeypatch.setattr("ee.usage.services.emitter.emit", emitted.append)
+
+    session = RlSession.no_workspace_objects.create(
+        organization=lock.environment.organization,
+        workspace=lock.environment.workspace,
+        locked_version=lock,
+        sandbox_token="t",
+        last_seen_at=timezone.now(),
+        expires_at=timezone.now() + timedelta(minutes=10),
+        task="refund-within-window",
+    )
+    rl_sessions.mark_customer_turn(session)
+    session.refresh_from_db()
+
+    # Terminal call with ungraded / empty usage still bills 1 when customer_spoke is True.
+    payload_json = __import__("json").dumps(
+        {
+            "ok": True,
+            "output": {
+                "finished": True,
+                "reward": None,
+                "metadata": {
+                    "futureagi_grading": {"graded": False},
+                    "futureagi_usage": None,
+                },
+            },
+        }
+    )
+    stream = f"event: end\ndata: {payload_json}\n\n".encode()
+    with django_capture_on_commit_callbacks(execute=True):
+        rl_sessions.record_call(session.id, b'{"name":"submit","input":{}}', stream)
+
+    assert len(emitted) == 1
+    assert emitted[0].amount == 1
+
+    # Same-session emit_interrupted_usage uses identical event_id (and skips once finished_at is set).
+    expected_id = str(rl_sessions._usage_event_id(session))
+    assert emitted[0].event_id == expected_id
+    session.finished_at = None
+    session.save(update_fields=["finished_at"])
+    with django_capture_on_commit_callbacks(execute=True):
+        rl_sessions.emit_interrupted_usage(session)
+    assert len(emitted) == 2
+    assert emitted[1].event_id == expected_id
+
+
+def test_dedupe_is_workspace_scoped_for_ready_environment(
+    trainer, lock, provider, checkpoint, kicked, settings
+):
+    from accounts.models.user import Workspace
+
+    settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = True
+    from accounts.models.user import OrgApiKey
+
+    other_ws = Workspace.objects.create(
+        name="Other WS",
+        organization=lock.environment.organization,
+        created_by=lock.environment.workspace.created_by,
+    )
+    other_key = OrgApiKey.no_workspace_objects.create(
+        organization=lock.environment.organization,
+        workspace=other_ws,
+        name="other-ws-key",
+        type="org",
+    )
+    # Create a ready-like release evaluation in workspace A, then verify workspace B
+    # (with a workspace-scoped key) does not dedupe onto workspace A's evaluation.
+    from simulate.models import HarnessEnvironmentRelease, HarnessSuiteRelease
+
+    env_rel = HarnessEnvironmentRelease.no_workspace_objects.create(
+        organization=None,
+        name="ready-env-scope",
+        digest="sha256:" + "1" * 64,
+        object_key="ready/env-scope",
+        manifest={},
+    )
+    suite_rel = HarnessSuiteRelease.no_workspace_objects.create(
+        organization=None,
+        name="ready-suite-scope",
+        digest="sha256:" + "2" * 64,
+        environment=env_rel,
+        object_key="ready/suite-scope",
+        manifest={},
+    )
+    eval_a = RlEvaluation.no_workspace_objects.create(
+        organization=lock.environment.organization,
+        workspace=lock.environment.workspace,
+        mode="policy_only",
+        checkpoint_id="ckpt-ws",
+        env_name="ready-env-scope",
+        environment_release=env_rel,
+        suite_release=suite_rel,
+        target_key=f"release:{suite_rel.id}",
+        policy_base_url="https://checkpoint.example.com/v1",
+        policy_model="m",
+        trials=1,
+        test_tasks=1,
+        total=1,
+        state="running",
+        started_at=timezone.now(),
+    )
+
+    playable = SimpleNamespace(
+        public_name="ready-env-scope",
+        name="ready-env-scope",
+        lock=None,
+        environment_release=env_rel,
+        suite_release=suite_rel,
+        roster={"t1": "test"},
+        release_record={
+            "environment": {"name": "e", "digest": "d1"},
+            "suite": {"name": "s", "digest": "s1"},
+        },
+        unserved=frozenset(),
+    )
+    with (
+        __import__("unittest.mock").mock.patch.object(
+            rl_sessions, "resolve_playable", return_value=playable
+        ),
+        __import__("unittest.mock").mock.patch.object(
+            rl_sessions, "require_rl_usage", return_value=None
+        ),
+    ):
+        from django.test import RequestFactory
+
+        req = RequestFactory().post(f"{BASE}/evaluations")
+        req.org_api_key = other_key
+        req.organization = lock.environment.organization
+        req.user = SimpleNamespace(
+            is_authenticated=False,
+            organization=lock.environment.organization,
+        )
+        eval_b, created = rl_evaluations.start_evaluation(
+            req,
+            {
+                "env_name": "ready-env-scope",
+                "checkpoint_id": "ckpt-ws",
+                "mode": "policy_only",
+                "policy": {
+                    "base_url": "https://checkpoint.example.com/v1",
+                    "api_key": "k",
+                    "model": "m",
+                },
+                "trials": 1,
+            },
+            idempotency_key=None,
+        )
+    assert created is True
+    assert eval_b.id != eval_a.id
+
+
+@pytest.mark.parametrize("phase", ["ask", "preflight"])
+def test_slow_drip_headers_abort_at_total_deadline_and_close_socket(
+    trainer, lock, monkeypatch, settings, phase
+):
+    import socket
+    import threading
+    import time
+
+    settings.RL_TEST_EVALUATION_CHECKPOINT_TIMEOUT_SECONDS = 0.25
+    monkeypatch.setattr(rl_test_trials, "CHECKPOINT_RETRY_SECONDS", 0)
+    monkeypatch.setattr(
+        "agentcc.services.url_safety.build_ssrf_safe_session",
+        lambda message, **kwargs: requests.Session(),
+    )
+
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.bind(("127.0.0.1", 0))
+    server.listen(4)
+    port = server.getsockname()[1]
+
+    closed_by_client = threading.Event()
+    stop_server = threading.Event()
+
+    def _serve():
+        conns = []
+        try:
+            for _ in range(2):
+                if stop_server.is_set():
+                    break
+                server.settimeout(2.0)
+                try:
+                    conn, _ = server.accept()
+                except OSError:
+                    break
+                conns.append(conn)
+                try:
+                    conn.settimeout(1.0)
+                    buf = b""
+                    while b"\r\n\r\n" not in buf:
+                        chunk = conn.recv(4096)
+                        if not chunk:
+                            break
+                        buf += chunk
+                    header_bytes = (
+                        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                        b"X-Drip: " + b"a" * 80 + b"\r\n\r\n"
+                    )
+                    for i in range(len(header_bytes)):
+                        if stop_server.is_set():
+                            break
+                        conn.sendall(header_bytes[i : i + 1])
+                        stop_server.wait(0.05)
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    closed_by_client.set()
+        finally:
+            for c in conns:
+                try:
+                    c.close()
+                except OSError:
+                    pass
+            try:
+                server.close()
+            except OSError:
+                pass
+
+    thread = threading.Thread(target=_serve, daemon=True)
+    thread.start()
+
+    evaluation = RlEvaluation(
+        policy_base_url=f"http://127.0.0.1:{port}",
+        policy_model="m",
+    )
+    trial = RlEvaluationTrial(evaluation=evaluation, task="t", trial_index=0)
+    started_at = time.monotonic()
+    try:
+        if phase == "ask":
+            with pytest.raises(rl_test_trials._CheckpointFault) as exc:
+                rl_test_trials._ask(evaluation, "k", trial, [], [])
+            assert exc.value.code == "checkpoint_timeout"
+        else:
+            code = rl_test_trials._preflight(evaluation, "k")
+            assert code == "checkpoint_unreachable"
+    finally:
+        stop_server.set()
+    elapsed = time.monotonic() - started_at
+
+    assert elapsed < 1.2
+    thread.join(timeout=2.0)
+    assert closed_by_client.is_set()
+
+
+def test_partly_graded_with_platform_failures_finalizes_failed_refunds_cap_and_allows_retry(
+    trainer, lock, provider, checkpoint, kicked, settings
+):
+    from simulate.services.rl_evaluations import _counted
+
+    settings.RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT = 90
+    first_res = _start(trainer, {"trials": 2, "checkpoint_id": "ckpt-partly-pf"})
+    assert first_res.status_code == 202
+    evaluation = _evaluation(first_res)
+
+    rows = list(evaluation.trial_rows.order_by("trial_index", "task"))
+    assert len(rows) >= 2
+    rows[0].state = "graded"
+    rows[0].reward = 1.0
+    rows[0].save(update_fields=["state", "reward"])
+    evaluation.trial_rows.exclude(id=rows[0].id).update(
+        state="ungraded", ungraded_code="sandbox_failed"
+    )
+
+    rl_evaluations.advance_one(evaluation.id)
+    evaluation.refresh_from_db()
+
+    assert evaluation.state == "failed"
+    assert evaluation.stop_reason == "sandbox_failed"
+    assert evaluation.graded == 1
+    assert _counted(RlEvaluation.no_workspace_objects.all()).count() == 0
+
+    retry_res = _start(trainer, {"trials": 2, "checkpoint_id": "ckpt-partly-pf"})
+    assert retry_res.status_code == 202
+    assert retry_res.json()["evaluation_id"] != str(evaluation.id)
+
+
+def test_all_checkpoint_faults_finalize_failed_with_checkpoint_stop_reason_and_keep_cap(
+    trainer, lock, provider, checkpoint, kicked
+):
+    from simulate.services.rl_evaluations import _counted
+
+    res = _start(trainer, {"checkpoint_id": "ckpt-all-timeout"})
+    assert res.status_code == 202
+    evaluation = _evaluation(res)
+    evaluation.trial_rows.update(
+        state="ungraded",
+        ungraded_code="checkpoint_timeout",
+        claimed_at=timezone.now(),
+    )
+
+    rl_evaluations.advance_one(evaluation.id)
+    evaluation.refresh_from_db()
+
+    assert evaluation.state == "failed"
+    assert evaluation.stop_reason == "checkpoint_timeout"
+    assert _counted(RlEvaluation.no_workspace_objects.all()).count() == 1
+
+
+def test_interrupted_usage_skips_moves_without_customer_turn_and_release_removed_stop(
+    trainer, lock, provider, checkpoint, kicked, monkeypatch
+):
+    from django.db import transaction
+
+    from simulate.models import RlSession
+
+    emitted = []
+    monkeypatch.setattr(
+        rl_sessions, "_emit_usage_event", lambda **kw: emitted.append(kw)
+    )
+
+    evaluation = _evaluation(_start(trainer, {"checkpoint_id": "ckpt-s3"}))
+    session_moves = RlSession.no_workspace_objects.create(
+        organization=evaluation.organization,
+        workspace=evaluation.workspace,
+        locked_version=lock,
+        sandbox_token="t-moves",
+        last_seen_at=timezone.now(),
+        expires_at=timezone.now(),
+        task="t1",
+        test_evaluation=evaluation,
+        moves=[{"tool": "lookup", "args": {}}],
+        grading={},
+    )
+    with transaction.atomic():
+        rl_sessions.emit_interrupted_usage(session_moves)
+    assert emitted == []
+
+    trial = _claim(evaluation)[0]
+    session_rel = RlSession.no_workspace_objects.create(
+        organization=evaluation.organization,
+        workspace=evaluation.workspace,
+        locked_version=lock,
+        sandbox_token="t-rel",
+        last_seen_at=timezone.now(),
+        expires_at=timezone.now(),
+        task=trial.task,
+        test_evaluation=evaluation,
+        grading={"customer_spoke": True},
+    )
+    trial.session = session_rel
+    trial.save(update_fields=["session"])
+
+    def _stop_release_removed(*args, **kwargs):
+        raise rl_test_trials._Stop("release_removed")
+
+    monkeypatch.setattr(rl_test_trials, "_play", _stop_release_removed)
+    monkeypatch.setattr(rl_test_trials, "_safe_close", lambda *a, **k: None)
+
+    rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+    assert emitted == []

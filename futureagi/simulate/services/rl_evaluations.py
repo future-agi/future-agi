@@ -28,7 +28,7 @@ from typing import Any, cast
 import structlog
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Count, Exists, OuterRef, Q
+from django.db.models import Count, Exists, F, OuterRef, Q
 from django.utils import timezone
 
 from simulate.models import HostedHarnessJob, HostedHarnessSecret, RlEvaluation
@@ -151,13 +151,24 @@ def _policy_target(request, env_name: str | None) -> _Target:
 # --- POST /rl/v1/evaluations -----------------------------------------------------------------
 
 
-def _digest(body: Mapping[str, Any]) -> str:
+def _digest(
+    body: Mapping[str, Any], target_key: str = "", workspace_id: Any = None
+) -> str:
     """The request as a fingerprint: the same body gives the same digest, and the key is in it
     only as its own hash."""
     policy = dict(body.get("policy") or {})
     if "api_key" in policy:
         policy["api_key"] = hashlib.sha256(str(policy["api_key"]).encode()).hexdigest()
-    canonical = json.dumps({**body, "policy": policy}, sort_keys=True, default=str)
+    canonical = json.dumps(
+        {
+            **body,
+            "policy": policy,
+            "target_key": target_key,
+            "workspace_id": str(workspace_id) if workspace_id is not None else None,
+        },
+        sort_keys=True,
+        default=str,
+    )
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
@@ -170,7 +181,7 @@ def _exposed(queryset):
 
 
 # Ungraded codes that say the trainer's side took part: its checkpoint answered badly or not at
-# all, a judge graded nothing, its credits ran out, or its run outlasted the wall clock.
+# all, a judge graded nothing, or its credits ran out.
 _TRAINER_SIDE_CODES = [
     "checkpoint_unreachable",
     "checkpoint_timeout",
@@ -179,18 +190,24 @@ _TRAINER_SIDE_CODES = [
     "policy_not_called",
     "not_graded",
     "out_of_credits",
-    "evaluation_timeout",
 ]
 
 
 def _counted(queryset):
     """The evaluations that use up a place under the caps: every one exposed, except one that
-    failed on the platform's side alone (no trial graded, and no code that names the trainer's
-    side). That one gives its place back; it still counts in ``test_exposures``."""
+    failed on the platform's side alone (no trial graded or coverage shortfall from platform
+    failures, and no code that names the trainer's side). That one gives its place back; it
+    still counts in ``test_exposures``."""
+    min_coverage = int(settings.RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT)
+    insufficient_coverage = Q(graded=0) | (
+        ~Q(stop_reason="evaluation_timeout")
+        & Q(graded__lt=F("total") * (min_coverage / 100.0))
+    )
     platform_failed = (
-        Q(state=RlEvaluation.State.FAILED, graded=0)
+        Q(state=RlEvaluation.State.FAILED)
+        & insufficient_coverage
         & ~Q(ungraded_by__has_any_keys=_TRAINER_SIDE_CODES)
-        & ~Q(stop_reason__in=["out_of_credits", "evaluation_timeout"])
+        & ~Q(stop_reason__in=[*_TRAINER_SIDE_CODES, "out_of_credits"])
     )
     # A policy_only evaluation that timed out before any trial started (the org's test places were
     # full, or admissions were closed): its checkpoint saw nothing, so the place comes back.
@@ -294,11 +311,17 @@ def start_evaluation(
             "evaluation_too_large",
             f"test tasks x trials must not exceed {limit}; ask for fewer trials.",
         )
+    if mode == HOSTED_AGENT and target.lock is None:
+        raise _refuse(
+            "environment_not_found",
+            "A locked environment is required.",
+            404,
+        )
     rl_sessions.require_rl_usage(target.lock, target.organization.id)
 
     from simulate.services.harness_agent_versions import advisory_xact_lock
 
-    digest = _digest(body)
+    digest = _digest(body, target.target_key, getattr(target.workspace, "id", None))
     key = getattr(request, "org_api_key", None)
     with transaction.atomic():
         # One lock per organization covers idempotency, dedupe and both caps.
@@ -316,11 +339,17 @@ def start_evaluation(
                         409,
                     )
                 return repeat, False
+        # Natural dedupe intentionally spans modes: one live or completed evaluation per
+        # (target_key, checkpoint_id) prevents double-exposing the test split across modes.
         existing = (
-            evaluations.filter(
-                target_key=target.target_key,
-                checkpoint_id=body["checkpoint_id"],
-                state__in=_LIVE_STATES,
+            rl_sessions.rl_scope(
+                request,
+                evaluations.filter(
+                    target_key=target.target_key,
+                    checkpoint_id=body["checkpoint_id"],
+                    state__in=_LIVE_STATES,
+                ),
+                "locked_version__environment_id",
             )
             .order_by("-created_at")
             .first()
@@ -360,12 +389,6 @@ def start_evaluation(
 
             begin(evaluation, target.test_keys, target.unserved)
     if mode == HOSTED_AGENT:
-        if target.lock is None:
-            raise _refuse(
-                "environment_not_found",
-                "A locked environment is required.",
-                404,
-            )
         _launch_hosted(request, evaluation, target.lock)
     return evaluation, True
 
@@ -499,14 +522,16 @@ def _hosted_counts(evaluation: RlEvaluation) -> Counts:
         body = receipt.body or {}
         call = body.get("call") or {}
         failure = body.get("failure") or {}
-        if live and failure.get("domain") in PLATFORM_FAILURE_DOMAINS:
-            # The platform lost this attempt and the run will play it again.
+        if failure.get("domain") in PLATFORM_FAILURE_DOMAINS:
+            if not live:
+                counts.add(None, "sandbox_failed")
+            # While live, the platform lost this attempt and the run will play it again.
             continue
         value, code = rl_runs.reward(
             receipt.status, call.get("policy_calls"), call.get("reward_definition")
         )
         counts.add(value, code)
-    if played:
+    if played or not live:
         left_out = max(0, evaluation.test_tasks - len(played)) * evaluation.trials
         if left_out:
             counts.ungraded_by["task_unservable"] += left_out
@@ -541,6 +566,37 @@ def _finalize(
     )
 
 
+def finalize_finished(evaluation: RlEvaluation, counts: Counts) -> None:
+    """Finalize a finished evaluation as FAILED when 0 graded or when a coverage shortfall
+    comes from platform codes (avoiding COMPLETED lockout and refunding caps for
+    platform-only failures), otherwise COMPLETED."""
+    if counts.graded == 0:
+        stop_reason = (
+            max(counts.ungraded_by, key=counts.ungraded_by.__getitem__)
+            if counts.ungraded_by
+            else "sandbox_failed"
+        )
+        _finalize(evaluation, RlEvaluation.State.FAILED, counts, stop_reason)
+        return
+    min_coverage = int(settings.RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT)
+    coverage_too_low = counts.graded * 100 < evaluation.total * min_coverage
+    platform_codes = {
+        code: n
+        for code, n in counts.ungraded_by.items()
+        if code not in _TRAINER_SIDE_CODES
+    }
+    platform_ungraded = sum(platform_codes.values())
+    if (
+        coverage_too_low
+        and platform_codes
+        and (counts.graded + platform_ungraded) * 100 >= evaluation.total * min_coverage
+    ):
+        stop_reason = max(platform_codes, key=platform_codes.__getitem__)
+        _finalize(evaluation, RlEvaluation.State.FAILED, counts, stop_reason)
+        return
+    _finalize(evaluation, RlEvaluation.State.COMPLETED, counts)
+
+
 def _advance_hosted(evaluation: RlEvaluation) -> None:
     from simulate.services.hosted_harness import TERMINAL_JOB_STATES
 
@@ -559,7 +615,7 @@ def _advance_hosted(evaluation: RlEvaluation) -> None:
         return
     counts = _hosted_counts(evaluation)
     if run.state == HostedHarnessJob.State.COMPLETED:
-        _finalize(evaluation, RlEvaluation.State.COMPLETED, counts)
+        finalize_finished(evaluation, counts)
     elif run.state == HostedHarnessJob.State.CANCELED:
         _finalize(
             evaluation,
@@ -701,6 +757,12 @@ def evaluation_view(evaluation: RlEvaluation) -> dict[str, Any]:
         if rated
         else None
     )
+    terminal = evaluation.state in _TERMINAL_STATES
+    ungraded = (
+        sum(counts.ungraded_by.values())
+        if evaluation.mode == HOSTED_AGENT and not terminal
+        else max(0, total - counts.graded - running - waiting)
+    )
     return {
         "evaluation_id": str(evaluation.id),
         "env_name": evaluation.env_name,
@@ -713,10 +775,10 @@ def evaluation_view(evaluation: RlEvaluation) -> dict[str, Any]:
         "test_tasks": evaluation.test_tasks,
         "total": total,
         "graded": counts.graded,
-        "passed": counts.passed,
-        "failed": counts.failed,
+        "passed": counts.passed if terminal else None,
+        "failed": counts.failed if terminal else None,
         # Finished without a grade. Trials still playing or not started are not in it.
-        "ungraded": max(0, total - counts.graded - running - waiting),
+        "ungraded": ungraded,
         # Trials playing now. Always 0 once the evaluation ends, and for hosted_agent.
         "running": running,
         # Trials not started yet: waiting for a test place in the org, for admissions, or for
