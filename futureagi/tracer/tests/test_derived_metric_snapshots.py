@@ -361,6 +361,72 @@ def test_native_failure_is_ambiguous_until_observed_server_restart(
 
 
 @pytest.mark.django_db(transaction=True)
+def test_server_error_on_private_insert_is_terminal_without_restart(
+    snapshot_metric, user
+):
+    from unittest.mock import Mock
+
+    from clickhouse_driver.errors import ServerException
+
+    run = running_capture(snapshot_metric, user)
+    store = Mock()
+    store.execute.return_value = [("server", 1000, 500)]
+    # Private rollups disable the query log: no terminal record will appear.
+    store.client.execute.side_effect = ServerException("memory limit", code=241)
+    with pytest.raises(ServerException):
+        snapshots._write(store, run, "INSERT INTO unused VALUES (1)", {}, private=True)
+    job = MetricErasureRequest.objects.get(
+        store_payload__protocol=snapshots.SUBMISSION_PROTOCOL
+    )
+    assert job.status == "done"
+    assert job.receipts == {"server_exception": {"drained": 1}}
+    # The retry/takeover drain needs no process, query-log or restart proof.
+    store.execute.reset_mock()
+    snapshots.drain_submissions(store, organization_id=snapshot_metric.organization_id)
+    store.execute.assert_not_called()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    "sql, error",
+    [
+        ("INSERT INTO unused VALUES (1)", "timeout"),
+        ("INSERT INTO unused VALUES (1)", "network"),
+        ("INSERT INTO unused VALUES (1)", "duplicate_query_id"),
+        ("ALTER TABLE unused DELETE WHERE 1", "server"),
+    ],
+)
+def test_unknown_outcome_errors_stay_dispatching(snapshot_metric, user, sql, error):
+    from unittest.mock import Mock
+
+    from clickhouse_driver import errors
+
+    from tracer.models.derived_metric import MetricStateConflict
+
+    run = running_capture(snapshot_metric, user)
+    store = Mock()
+    store.execute.return_value = [("server", 1000, 500)]
+    store.client.execute.side_effect = {
+        "timeout": errors.SocketTimeoutError("read timed out"),
+        "network": errors.NetworkError("connection reset"),
+        "duplicate_query_id": errors.ServerException("same id", code=216),
+        "server": errors.ServerException("mutation failed", code=341),
+    }[error]
+    with pytest.raises(errors.Error):
+        snapshots._write(store, run, sql, {}, private=True)
+    job = MetricErasureRequest.objects.get(
+        store_payload__protocol=snapshots.SUBMISSION_PROTOCOL
+    )
+    assert job.status != "done" and job.receipts == {}
+    assert job.store_payload["phase"] == "dispatching"
+    store.execute.side_effect = [[(0,)], [(0,)], [("server", 1100, 600)]]
+    with pytest.raises(MetricStateConflict, match="drainage"):
+        snapshots.drain_submissions(
+            store, organization_id=snapshot_metric.organization_id
+        )
+
+
+@pytest.mark.django_db(transaction=True)
 def test_legacy_unsealed_submission_cannot_infer_restart_proof(snapshot_metric):
     from unittest.mock import Mock
 

@@ -329,7 +329,8 @@ def _write(store, run, sql, params, *, capturing=False, private=False):
     Drains can retire prepared intents, even while the native clock probe is
     blocked. A short transaction serializes that retirement with the committed
     dispatching decision. No lifecycle lock spans native I/O. Once dispatching
-    commits, neither an exception nor an empty process list proves drainage.
+    commits, only a server error response to an INSERT proves drainage among
+    exceptions; transport errors, timeouts and an empty process list do not.
     """
     if connection.in_atomic_block:
         raise RuntimeError("snapshot dispatch requires independent committed phases")
@@ -393,18 +394,43 @@ def _write(store, run, sql, params, *, capturing=False, private=False):
             raise
         # Private key ranges disable query logging and use restart recovery for
         # ambiguous IO. Keep the marker even for failures before native submission.
-        store.client.execute(
-            sql,
-            params,
-            query_id=submission.store_payload["query_id"],
-            settings={
-                **QUERY_SETTINGS,
-                "max_threads": 1,
-                "enable_analyzer": 0,
-                "log_queries": 0 if private else 1,
-            },
-        )
+        try:
+            store.client.execute(
+                sql,
+                params,
+                query_id=submission.store_payload["query_id"],
+                settings={
+                    **QUERY_SETTINGS,
+                    "max_threads": 1,
+                    "enable_analyzer": 0,
+                    "log_queries": 0 if private else 1,
+                },
+            )
+        except Exception as exc:
+            if _terminal_insert_error(sql, exc):
+                _submission_done(submission, "server_exception")
+            raise
         _submission_done(submission, "synchronous_response")
+
+
+# QUERY_WITH_SAME_ID_IS_ALREADY_RUNNING: another statement may still own the id.
+_DUPLICATE_QUERY_ID = 216
+
+
+def _terminal_insert_error(sql, exc):
+    """A server error response for an INSERT proves that statement has ended.
+
+    It carries the same proof as an exception record in system.query_log, which
+    private writes never have. Transport errors and client socket timeouts stay
+    ambiguous. An ALTER mutation can outlive its failed statement: never proof.
+    """
+    from clickhouse_driver.errors import ServerException
+
+    return (
+        isinstance(exc, ServerException)
+        and exc.code != _DUPLICATE_QUERY_ID
+        and sql.lstrip()[:6].upper() == "INSERT"
+    )
 
 
 def arm_submission_recovery(submission_id, *, store):
