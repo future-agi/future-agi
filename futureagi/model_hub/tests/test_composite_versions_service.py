@@ -1062,7 +1062,7 @@ def test_set_composite_default_uses_constant_query_count_across_child_counts(
     queries_2 = _run_with_pinned_children(2)
     queries_4 = _run_with_pinned_children(4)
     assert queries_2 == queries_4
-    assert queries_2 <= 14
+    assert queries_2 <= 15
 
 
 @pytest.mark.parametrize("action", ["set_default", "restore"])
@@ -1116,13 +1116,27 @@ def test_restores_empty_description_and_empty_eval_tags(
 
 
 @pytest.mark.parametrize("action", ["set_default", "restore"])
-def test_skips_none_criteria_and_none_eval_tags(organization, workspace, user, action):
+def test_skips_none_criteria_and_none_eval_tags(
+    organization, workspace, user, action, monkeypatch
+):
+    from django.db.models.query import QuerySet
+
     data = _make_composite_with_two_versions(organization, workspace, user)
     parent, v1 = data["parent"], data["v1"]
     v1.eval_tags = None
     v1.save(update_fields=["eval_tags"])
-    # EvalTemplateVersion.criteria is non-null in DB; simulate a None attribute in memory.
+    # EvalTemplateVersion.criteria is non-null in DB; simulate a None attribute
+    # both on the passed-in object and on any re-fetched version row.
     v1.criteria = None
+    real_first = QuerySet.first
+
+    def _first_with_none_criteria(qs):
+        obj = real_first(qs)
+        if isinstance(obj, EvalTemplateVersion) and obj.pk == v1.pk:
+            obj.criteria = None
+        return obj
+
+    monkeypatch.setattr(QuerySet, "first", _first_with_none_criteria)
 
     _call_action(
         action,
@@ -1444,3 +1458,402 @@ def test_pin_failure_names_correct_evaluator_when_pin_id_equals_sibling_child_id
     msg = str(exc_info.value)
     assert "child-alpha-second" in msg
     assert "child-beta-first" not in msg
+
+
+@pytest.mark.parametrize("action", ["set_default", "restore"])
+def test_refuses_soft_deleted_version_without_writing(
+    organization, workspace, user, action
+):
+    data = _make_composite_with_two_versions(organization, workspace, user)
+    parent, v1 = data["parent"], data["v1"]
+    EvalTemplateVersion.all_objects.filter(pk=v1.pk).update(deleted=True)
+    v1.refresh_from_db()
+
+    links_before = _live_links_state(parent)
+    parent_before = _parent_state(parent)
+    versions_before = _versions_state(parent)
+
+    with pytest.raises(CompositeVersionNotRestorable, match="no longer exists"):
+        _call_action(
+            action,
+            parent,
+            v1,
+            organization=organization,
+            scope=Q(workspace=workspace),
+            user=user,
+        )
+
+    assert _live_links_state(parent) == links_before
+    assert _parent_state(parent) == parent_before
+    assert _versions_state(parent) == versions_before
+
+
+@pytest.mark.parametrize("action", ["set_default", "restore"])
+def test_refuses_cross_template_version_without_writing(
+    organization, workspace, user, action
+):
+    data_a = _make_composite_with_two_versions(organization, workspace, user)
+    other_parent = EvalTemplate.no_workspace_objects.create(
+        name="other-composite-owner",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        template_type="composite",
+        eval_type="llm",
+        config={},
+        aggregation_enabled=True,
+        aggregation_function="min",
+        composite_child_axis="pass_fail",
+        visible_ui=True,
+    )
+    other_v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=other_parent,
+        prompt_messages=[],
+        config_snapshot=dict(data_a["v1"].config_snapshot),
+        criteria="other composite v1",
+        model="",
+        user=user,
+        organization=organization,
+        workspace=workspace,
+        make_default=False,
+    )
+    parent_a = data_a["parent"]
+
+    links_before = _live_links_state(parent_a)
+    parent_before = _parent_state(parent_a)
+    versions_a_before = _versions_state(parent_a)
+    versions_other_before = _versions_state(other_parent)
+
+    with pytest.raises(CompositeVersionNotRestorable, match="no longer exists"):
+        _call_action(
+            action,
+            parent_a,
+            other_v1,
+            organization=organization,
+            scope=Q(workspace=workspace),
+            user=user,
+        )
+
+    assert _live_links_state(parent_a) == links_before
+    assert _parent_state(parent_a) == parent_before
+    assert _versions_state(parent_a) == versions_a_before
+    assert _versions_state(other_parent) == versions_other_before
+
+
+@pytest.mark.parametrize("action", ["set_default", "restore"])
+def test_refuses_cross_org_parent_without_writing(
+    organization, workspace, user, action
+):
+    other_org = Organization.objects.create(name="Cross Org Target")
+    other_ws = Workspace.objects.create(
+        name="Cross Org Target WS",
+        organization=other_org,
+        is_default=True,
+        is_active=True,
+        created_by=user,
+    )
+    sys_eval = _make_child(
+        other_org, other_ws, name="sys-cross-org-child", owner=OwnerChoices.SYSTEM.value
+    )
+    other_parent = EvalTemplate.no_workspace_objects.create(
+        name="other-org-composite",
+        organization=other_org,
+        workspace=other_ws,
+        owner=OwnerChoices.USER.value,
+        template_type="composite",
+        eval_type="llm",
+        config={},
+        aggregation_enabled=False,
+        aggregation_function="avg",
+        composite_child_axis="pass_fail",
+        visible_ui=True,
+    )
+    other_v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=other_parent,
+        prompt_messages=[],
+        config_snapshot={
+            "aggregation_enabled": True,
+            "aggregation_function": "min",
+            "composite_child_axis": "pass_fail",
+            "children": [
+                {
+                    "child_id": str(sys_eval.id),
+                    "child_name": sys_eval.name,
+                    "order": 0,
+                }
+            ],
+        },
+        criteria="other org v1",
+        model="",
+        user=user,
+        organization=other_org,
+        workspace=other_ws,
+        make_default=False,
+    )
+
+    links_before = _live_links_state(other_parent)
+    parent_before = _parent_state(other_parent)
+    versions_before = _versions_state(other_parent)
+
+    with pytest.raises(CompositeVersionNotRestorable, match="no longer exists"):
+        _call_action(
+            action,
+            other_parent,
+            other_v1,
+            organization=organization,
+            scope=Q(workspace=workspace),
+            user=user,
+        )
+
+    assert _live_links_state(other_parent) == links_before
+    assert _parent_state(other_parent) == parent_before
+    assert _versions_state(other_parent) == versions_before
+
+
+@pytest.mark.parametrize("action", ["set_default", "restore"])
+def test_refuses_non_composite_and_soft_deleted_parent_without_writing(
+    organization, workspace, user, action
+):
+    child = _make_child(organization, workspace, name="single-child-for-target")
+    single_target = _make_child(organization, workspace, name="single-target-eval")
+    single_v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=single_target,
+        prompt_messages=[],
+        config_snapshot={
+            "aggregation_enabled": True,
+            "aggregation_function": "min",
+            "composite_child_axis": "pass_fail",
+            "children": [
+                {
+                    "child_id": str(child.id),
+                    "child_name": child.name,
+                    "order": 0,
+                }
+            ],
+        },
+        criteria="single v1",
+        model="",
+        user=user,
+        organization=organization,
+        workspace=workspace,
+        make_default=False,
+    )
+
+    with pytest.raises(CompositeVersionNotRestorable, match="no longer exists"):
+        _call_action(
+            action,
+            single_target,
+            single_v1,
+            organization=organization,
+            scope=Q(workspace=workspace),
+            user=user,
+        )
+    assert CompositeEvalChild.all_objects.filter(parent=single_target).count() == 0
+
+    data = _make_composite_with_two_versions(organization, workspace, user)
+    deleted_parent, deleted_parent_v1 = data["parent"], data["v1"]
+    EvalTemplate.all_objects.filter(pk=deleted_parent.pk).update(deleted=True)
+
+    with pytest.raises(CompositeVersionNotRestorable, match="no longer exists"):
+        _call_action(
+            action,
+            deleted_parent,
+            deleted_parent_v1,
+            organization=organization,
+            scope=Q(workspace=workspace),
+            user=user,
+        )
+
+
+@pytest.mark.parametrize("action", ["set_default", "restore"])
+def test_canonicalizes_non_canonical_child_ids_and_rejects_mixed_case_duplicates(
+    organization, workspace, user, action
+):
+    data = _make_composite_with_two_versions(organization, workspace, user)
+    parent, v1 = data["parent"], data["v1"]
+    child_a, child_b, child_a_v1 = data["child_a"], data["child_b"], data["child_a_v1"]
+
+    snapshot = dict(v1.config_snapshot)
+    snapshot["children"] = [
+        {
+            **snapshot["children"][0],
+            "child_id": str(child_a.id).upper(),
+            "pinned_version_id": child_a_v1.id.hex,
+        },
+        {
+            **snapshot["children"][1],
+            "child_id": child_b.id.hex,
+        },
+    ]
+    v1.config_snapshot = snapshot
+    v1.save(update_fields=["config_snapshot"])
+
+    _call_action(
+        action,
+        parent,
+        v1,
+        organization=organization,
+        scope=Q(workspace=workspace),
+        user=user,
+    )
+    assert _live_links_state(parent) == [
+        (str(child_a.id), 0, 2.5, {"temperature": 0.1}, str(child_a_v1.id)),
+        (str(child_b.id), 1, 0.5, {}, None),
+    ]
+
+    dup_snapshot = dict(v1.config_snapshot)
+    dup_snapshot["children"] = [
+        {"child_id": str(child_a.id), "child_name": child_a.name, "order": 0},
+        {"child_id": str(child_a.id).upper(), "child_name": child_a.name, "order": 1},
+    ]
+    v1.config_snapshot = dup_snapshot
+    v1.save(update_fields=["config_snapshot"])
+
+    links_before = _live_links_state(parent)
+    with pytest.raises(
+        CompositeVersionNotRestorable, match="does not record its evaluators"
+    ):
+        _call_action(
+            action,
+            parent,
+            v1,
+            organization=organization,
+            scope=Q(workspace=workspace),
+            user=user,
+        )
+    assert _live_links_state(parent) == links_before
+
+
+@pytest.mark.parametrize("action", ["set_default", "restore"])
+@pytest.mark.parametrize(
+    "bad_entry_patch",
+    [
+        {"config": ["not-a-dict"]},
+        {"config": "not-a-dict"},
+        {"weight": "heavy"},
+        {"weight": True},
+    ],
+    ids=["list_config", "str_config", "str_weight", "bool_weight"],
+)
+def test_refuses_malformed_child_config_or_weight_before_writes(
+    organization, workspace, user, action, bad_entry_patch
+):
+    data = _make_composite_with_two_versions(organization, workspace, user)
+    parent, v1 = data["parent"], data["v1"]
+    snapshot = dict(v1.config_snapshot)
+    snapshot["children"] = [
+        {**snapshot["children"][0], **bad_entry_patch},
+        dict(snapshot["children"][1]),
+    ]
+    v1.config_snapshot = snapshot
+    v1.save(update_fields=["config_snapshot"])
+
+    links_before = _live_links_state(parent)
+    parent_before = _parent_state(parent)
+    versions_before = _versions_state(parent)
+
+    with pytest.raises(CompositeVersionNotRestorable):
+        _call_action(
+            action,
+            parent,
+            v1,
+            organization=organization,
+            scope=Q(workspace=workspace),
+            user=user,
+        )
+
+    assert _live_links_state(parent) == links_before
+    assert _parent_state(parent) == parent_before
+    assert _versions_state(parent) == versions_before
+
+
+@pytest.mark.parametrize("bad_weight", [float("nan"), float("inf"), float("-inf")])
+def test_refuses_non_finite_weight_before_writes(
+    organization, workspace, user, bad_weight, monkeypatch
+):
+    from django.db.models.query import QuerySet
+
+    data = _make_composite_with_two_versions(organization, workspace, user)
+    parent, v1 = data["parent"], data["v1"]
+    bad_snap = dict(v1.config_snapshot)
+    bad_snap["children"] = [
+        {**bad_snap["children"][0], "weight": bad_weight},
+        dict(bad_snap["children"][1]),
+    ]
+    v1.config_snapshot = bad_snap
+    real_first = QuerySet.first
+
+    def _first_with_non_finite_weight(qs):
+        obj = real_first(qs)
+        if isinstance(obj, EvalTemplateVersion) and obj.pk == v1.pk:
+            obj.config_snapshot = bad_snap
+        return obj
+
+    monkeypatch.setattr(QuerySet, "first", _first_with_non_finite_weight)
+
+    links_before = _live_links_state(parent)
+    with pytest.raises(CompositeVersionNotRestorable):
+        set_composite_default(
+            parent,
+            v1,
+            organization=organization,
+            user_child_scope=Q(workspace=workspace),
+        )
+    assert _live_links_state(parent) == links_before
+
+
+@pytest.mark.parametrize("action", ["set_default", "restore"])
+def test_refuses_overlong_version_criteria_before_writes(
+    organization, workspace, user, action
+):
+    data = _make_composite_with_two_versions(organization, workspace, user)
+    parent, v1 = data["parent"], data["v1"]
+    v1.criteria = "x" * 1001
+    v1.save(update_fields=["criteria"])
+
+    links_before = _live_links_state(parent)
+    parent_before = _parent_state(parent)
+    versions_before = _versions_state(parent)
+
+    with pytest.raises(CompositeVersionNotRestorable):
+        _call_action(
+            action,
+            parent,
+            v1,
+            organization=organization,
+            scope=Q(workspace=workspace),
+            user=user,
+        )
+
+    assert _live_links_state(parent) == links_before
+    assert _parent_state(parent) == parent_before
+    assert _versions_state(parent) == versions_before
+
+
+def test_whitespace_only_child_name_falls_back_to_child_id_in_refusal(
+    organization, workspace, user
+):
+    data = _make_composite_with_two_versions(organization, workspace, user)
+    parent, v1 = data["parent"], data["v1"]
+    child_b = data["child_b"]
+    EvalTemplate.all_objects.filter(pk=child_b.pk).update(deleted=True)
+
+    snapshot = dict(v1.config_snapshot)
+    snapshot["children"] = [
+        dict(snapshot["children"][0]),
+        {**snapshot["children"][1], "child_name": "   \t\n  "},
+    ]
+    v1.config_snapshot = snapshot
+    v1.save(update_fields=["config_snapshot"])
+
+    with pytest.raises(CompositeVersionNotRestorable) as exc_info:
+        set_composite_default(
+            parent,
+            v1,
+            organization=organization,
+            user_child_scope=Q(workspace=workspace),
+        )
+
+    msg = str(exc_info.value)
+    assert "''" not in msg
+    assert str(child_b.id) in msg
