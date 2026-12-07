@@ -366,5 +366,7 @@ describe("Agent type", () => {
     fireEvent.mouseDown(screen.getByRole("combobox"));
     fireEvent.click(screen.getByRole("option", { name: "Chat" }));
     expect(send).toHaveBeenCalledWith("Revise the design. Agent type: Chat");
+    expect(screen.getByRole("combobox")).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("status")).toHaveTextContent(/redrawing/);
   });
 });

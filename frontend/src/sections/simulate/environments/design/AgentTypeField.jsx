@@ -1,6 +1,23 @@
 import PropTypes from "prop-types";
 import { useState } from "react";
-import { MenuItem, Stack, TextField, Typography } from "@mui/material";
+import {
+  CircularProgress,
+  Collapse,
+  MenuItem,
+  Stack,
+  TextField,
+  Typography,
+  useMediaQuery,
+} from "@mui/material";
+
+// Stands in for the select's chevron while the builder redraws the design.
+const BusyIcon = (props) => (
+  <CircularProgress
+    size={14}
+    {...props}
+    sx={{ right: 10, top: "calc(50% - 7px)", color: "text.tertiary" }}
+  />
+);
 
 /* The kind of agent the environment tests, on the design's brief. The builder
    proposes it with a reason or asks; picking here answers in the chat. Keyed
@@ -15,6 +32,8 @@ export default function AgentTypeField({
 }) {
   // The pick stays shown, and can't be sent twice, until the builder replies.
   const [sent, setSent] = useState(null);
+  const reduce = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const busy = sent !== null;
   const picked = options.find((o) => o.id === value || o.label === value);
   if (fixed || !options.length)
     return (
@@ -29,7 +48,7 @@ export default function AgentTypeField({
         select
         size="small"
         value={sent ?? picked?.id ?? ""}
-        disabled={disabled || sent !== null}
+        disabled={disabled || busy}
         onChange={(event) => {
           const option = options.find((o) => o.id === event.target.value);
           setSent(option.id);
@@ -37,6 +56,8 @@ export default function AgentTypeField({
         }}
         SelectProps={{
           displayEmpty: true,
+          SelectDisplayProps: { "aria-busy": busy },
+          ...(busy && { IconComponent: BusyIcon }),
           renderValue: (id) =>
             options.find((o) => o.id === id)?.label || value || "Pick one",
         }}
@@ -56,6 +77,14 @@ export default function AgentTypeField({
           </MenuItem>
         ))}
       </TextField>
+      <Collapse in={busy} timeout={reduce ? 0 : "auto"} unmountOnExit>
+        <Typography
+          role="status"
+          sx={{ typography: "s3", color: "text.secondary" }}
+        >
+          The builder is redrawing the design for this agent type.
+        </Typography>
+      </Collapse>
       {reason && <Reason text={reason} />}
     </Stack>
   );
