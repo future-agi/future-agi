@@ -162,31 +162,72 @@ def _auto_create_edges_for_node(
                         )
 
 
-def create_node(
+def _create_ports_from_template(node: Node, skip_validation: bool = True) -> None:
+    """
+    Auto-create ports from the node's template input/output definitions.
+
+    For strict/extensible modes: create ports from definition entries.
+    For dynamic mode: no-op (ports come from prompt data or FE).
+    """
+    template = node.node_template
+    if not template:
+        return
+
+    if template.input_mode in (PortMode.STRICT, PortMode.EXTENSIBLE):
+        for defn in template.input_definition:
+            Port(
+                node=node,
+                key=defn["key"],
+                display_name=defn.get("display_name", defn["key"]),
+                direction=PortDirection.INPUT,
+                data_schema=defn.get("data_schema", {}),
+            ).save(skip_validation=skip_validation)
+
+    if template.output_mode in (PortMode.STRICT, PortMode.EXTENSIBLE):
+        for defn in template.output_definition:
+            Port(
+                node=node,
+                key=defn["key"],
+                display_name=defn.get("display_name", defn["key"]),
+                direction=PortDirection.OUTPUT,
+                data_schema=defn.get("data_schema", {}),
+            ).save(skip_validation=skip_validation)
+
+
+def create_node_with_ports(
     version: GraphVersion,
     data: dict[str, Any],
     user: Any,
     organization: Any,
     workspace: Any,
-) -> tuple[Node, NodeConnection | None]:
+    skip_validation: bool = True,
+) -> Node:
     """
-    Create a node within a draft graph version.
+    Create a node with its ports and entities (if applicable).
 
-    Returns (node, node_connection_or_None).
+    This is the shared core for both single-node creation (API) and
+    bulk snapshot replace (update_version_content). It does NOT create
+    NodeConnections or Edges — callers handle those separately.
+
+    Port creation is delegated to a registered NodePortHandler looked up
+    by template name or node type. If no handler is found, the DefaultHandler
+    is used (FE ports passthrough or template-based auto-creation).
+
+    Returns:
+        The created Node instance.
     """
     node_type = data["type"]
     node_id = data["id"]
     name = data["name"]
     position = data.get("position", {})
-    source_node_id = data.get("source_node_id")
-    prompt_data = data.get("prompt_template")
-    ports_data = data.get("ports", [])
 
     node_template = None
     ref_graph_version = None
 
     if node_type == NodeType.ATOMIC:
-        node_template = _resolve_node_template(data["node_template_id"])
+        node_template_id = data.get("node_template_id")
+        if node_template_id:
+            node_template = _resolve_node_template(node_template_id)
     elif node_type == NodeType.SUBGRAPH:
         ref_gv_id = data.get("ref_graph_version_id")
         if ref_gv_id:
@@ -202,56 +243,44 @@ def create_node(
         ref_graph_version=ref_graph_version,
         type=node_type,
         name=name,
-        config={},
+        config=data.get("config", {}),
         position=position,
     )
-    node.save(skip_validation=True)
+    node.save(skip_validation=skip_validation)
 
-    # Handle LLM prompt nodes (DYNAMIC input_mode)
-    if node_template and node_template.input_mode == PortMode.DYNAMIC:
-        # LLM-type node — always create PT/PTV/PTN
-        effective_prompt = prompt_data or _default_prompt_data()
-        pt, pv = _resolve_or_create_pt_ptv(
-            effective_prompt, name, user, organization, workspace
-        )
-        PromptTemplateNode.no_workspace_objects.create(
-            node=node,
-            prompt_template=pt,
-            prompt_version=pv,
-        )
-        # Auto-create input ports from messages variables (only if prompt provided)
-        if prompt_data:
-            _create_input_ports_from_prompt(node, prompt_data)
-        # Use FE-supplied output ports if provided, otherwise auto-create default
-        if ports_data:
-            _create_ports_from_fe_array(node, ports_data)
-        else:
-            _create_default_output_port_from_prompt(node, effective_prompt)
+    # Dispatch to handler for port + side-entity creation
+    from agent_playground.services.handlers import get_handler
 
-    # Handle subgraph nodes — auto-create input ports from exposed ports or mappings
-    elif node_type == NodeType.SUBGRAPH and ref_graph_version:
-        input_mappings = data.get("input_mappings", [])
+    handler = get_handler(
+        template_name=node_template.name if node_template else None,
+        node_type=node_type,
+    )
+    handler.handle(node, data, user, organization, workspace, skip_validation)
 
-        # Check if explicit input_mappings provided
-        if input_mappings:
-            _create_subgraph_input_ports_from_mappings(node, input_mappings)
-        else:
-            # Backwards compatible: auto-create from exposed ports
-            _create_subgraph_input_ports(node, ref_graph_version)
+    return node
 
-        # Use FE-supplied ports if provided, otherwise auto-create output ports
-        if ports_data:
-            _validate_subgraph_fe_ports(ports_data, ref_graph_version)
-            _create_ports_from_fe_array(node, ports_data)
-        else:
-            _create_subgraph_output_ports(node, ref_graph_version)
 
-    # Handle explicit FE ports (used for non-LLM atomic nodes or when FE sends ports)
-    elif ports_data:
-        _create_ports_from_fe_array(node, ports_data)
+def create_node(
+    version: GraphVersion,
+    data: dict[str, Any],
+    user: Any,
+    organization: Any,
+    workspace: Any,
+) -> tuple[Node, NodeConnection | None]:
+    """
+    Create a node within a graph version, including ports, connections, and edges.
+
+    This is the API-facing function for single-node creation. It delegates to
+    create_node_with_ports() for node + port creation, then handles
+    NodeConnection and Edge creation.
+
+    Returns (node, node_connection_or_None).
+    """
+    node = create_node_with_ports(version, data, user, organization, workspace)
 
     # Create NodeConnection if source_node_id provided
     nc = None
+    source_node_id = data.get("source_node_id")
     if source_node_id:
         source_node = Node.no_workspace_objects.get(
             id=source_node_id, graph_version=version
@@ -265,7 +294,7 @@ def create_node(
 
     # Auto-create edges based on input ports and existing NodeConnections
     input_mappings = (
-        data.get("input_mappings") if node_type == NodeType.SUBGRAPH else None
+        data.get("input_mappings") if node.type == NodeType.SUBGRAPH else None
     )
     _auto_create_edges_for_node(node, input_mappings)
 
@@ -410,7 +439,10 @@ def cascade_soft_delete_node_connection(nc: NodeConnection) -> None:
 
 
 def _resolve_node_template(node_template_id: UUID) -> NodeTemplate:
-    return NodeTemplate.no_workspace_objects.get(id=node_template_id)
+    try:
+        return NodeTemplate.no_workspace_objects.get(id=node_template_id)
+    except NodeTemplate.DoesNotExist as exc:
+        raise ValidationError("Node template not found.") from exc
 
 
 def _resolve_ref_graph_version(
@@ -434,7 +466,10 @@ def _resolve_ref_graph_version(
             Q(graph__is_template=True) | Q(graph__workspace_id=workspace_id)
         )
 
-    ref_version = queryset.get()
+    try:
+        ref_version = queryset.get()
+    except GraphVersion.DoesNotExist as exc:
+        raise ValidationError("Referenced graph version not found.") from exc
     ref_graph = ref_version.graph
 
     if ref_version.status not in (
@@ -796,37 +831,9 @@ def _reconcile_prompt_ports(node: Node, prompt_data: dict[str, Any]) -> None:
             output_port.save(skip_validation=True)
 
 
-def _create_ports_from_prompt(node: Node, prompt_data: dict[str, Any]) -> None:
-    """Create ports for an LLM prompt node from its messages."""
-    messages = prompt_data.get("messages", [])
-    _tf = prompt_data.get("template_format") or prompt_data.get(
-        "configuration", {}
-    ).get("template_format")
-    variables = _extract_variables(messages, template_format=_tf)
-
-    # Input ports for each variable
-    for var in variables:
-        Port(
-            node=node,
-            key="custom",  # Always use "custom" for dynamic prompt variables
-            display_name=var,
-            direction=PortDirection.INPUT,
-            data_schema={"type": "string"},
-        ).save(skip_validation=True)
-
-    # Output port
-    response_format = prompt_data.get("response_format", "text")
-    response_schema = prompt_data.get("response_schema")
-    Port(
-        node=node,
-        key=_get_port_key_for_template(node, PortDirection.OUTPUT, "response"),
-        display_name="response",
-        direction=PortDirection.OUTPUT,
-        data_schema=_output_data_schema(response_format, response_schema),
-    ).save(skip_validation=True)
-
-
-def _create_input_ports_from_prompt(node: Node, prompt_data: dict[str, Any]) -> None:
+def _create_input_ports_from_prompt(
+    node: Node, prompt_data: dict[str, Any], skip_validation: bool = True
+) -> None:
     """Create input ports for an LLM prompt node from variables in messages."""
     messages = prompt_data.get("messages", [])
     _tf = prompt_data.get("template_format") or prompt_data.get(
@@ -840,12 +847,14 @@ def _create_input_ports_from_prompt(node: Node, prompt_data: dict[str, Any]) -> 
             key="custom",  # Always use "custom" for dynamic prompt variables
             display_name=var,
             direction=PortDirection.INPUT,
-            data_schema={"type": "string"},
-        ).save(skip_validation=True)
+            data_schema={
+                "type": "string"
+            },  # TODO: check this we should support nested data types
+        ).save(skip_validation=skip_validation)
 
 
 def _create_default_output_port_from_prompt(
-    node: Node, prompt_data: dict[str, Any]
+    node: Node, prompt_data: dict[str, Any], skip_validation: bool = True
 ) -> None:
     """Fallback: create the default 'response' output port for an LLM node."""
     response_format = prompt_data.get("response_format", "text")
@@ -856,21 +865,37 @@ def _create_default_output_port_from_prompt(
         display_name="response",
         direction=PortDirection.OUTPUT,
         data_schema=_output_data_schema(response_format, response_schema),
-    ).save(skip_validation=True)
+    ).save(skip_validation=skip_validation)
 
 
-def _create_ports_from_fe_array(node: Node, ports_data: list[dict]) -> None:
-    """Create ports using FE-provided IDs."""
+def _create_ports_from_fe_array(
+    node: Node, ports_data: list[dict], skip_validation: bool = True
+) -> None:
+    """Create ports using FE-provided IDs, preserving port metadata and validating ref_port_id."""
     for pd in ports_data:
-        Port(
-            id=pd["id"],
-            node=node,
-            key=pd["key"],
-            display_name=pd["display_name"],
-            direction=pd["direction"],
-            data_schema=pd.get("data_schema", {}),
-            ref_port_id=pd.get("ref_port_id"),
-        ).save(skip_validation=True)
+        ref_port_id = pd.get("ref_port_id")
+        ref_port = None
+        if ref_port_id:
+            try:
+                ref_port = Port.no_workspace_objects.get(id=ref_port_id)
+            except Port.DoesNotExist:
+                raise ValidationError(
+                    f"Referenced port '{ref_port_id}' not found"
+                ) from None
+        port_kwargs: dict[str, Any] = {
+            "node": node,
+            "key": pd["key"],
+            "display_name": pd["display_name"],
+            "direction": pd["direction"],
+            "data_schema": pd.get("data_schema", {}),
+            "required": pd.get("required", True),
+            "default_value": pd.get("default_value"),
+            "metadata": pd.get("metadata", {}),
+            "ref_port": ref_port,
+        }
+        if pd.get("id"):
+            port_kwargs["id"] = pd["id"]
+        Port(**port_kwargs).save(skip_validation=skip_validation)
 
 
 def _create_subgraph_ports(node: Node, ref_graph_version: GraphVersion) -> None:
@@ -909,7 +934,9 @@ def _dedupe_name(name: str, seen: set[str]) -> str:
     return result
 
 
-def _create_subgraph_input_ports(node: Node, ref_graph_version: GraphVersion) -> None:
+def _create_subgraph_input_ports(
+    node: Node, ref_graph_version: GraphVersion, skip_validation: bool = True
+) -> None:
     """Auto-create input ports for a subgraph node from exposed input ports."""
     exposed_map = get_exposed_ports_for_versions([ref_graph_version.id])
     exposed_ports = exposed_map.get(ref_graph_version.id, [])
@@ -926,10 +953,12 @@ def _create_subgraph_input_ports(node: Node, ref_graph_version: GraphVersion) ->
             direction=PortDirection.INPUT,
             data_schema=ep.get("data_schema", {}),
             ref_port_id=ep.get("id"),
-        ).save(skip_validation=True)
+        ).save(skip_validation=skip_validation)
 
 
-def _create_subgraph_output_ports(node: Node, ref_graph_version: GraphVersion) -> None:
+def _create_subgraph_output_ports(
+    node: Node, ref_graph_version: GraphVersion, skip_validation: bool = True
+) -> None:
     """Fallback: auto-create output ports for a subgraph node from exposed output ports."""
     exposed_map = get_exposed_ports_for_versions([ref_graph_version.id])
     exposed_ports = exposed_map.get(ref_graph_version.id, [])
@@ -946,7 +975,7 @@ def _create_subgraph_output_ports(node: Node, ref_graph_version: GraphVersion) -
             direction=PortDirection.OUTPUT,
             data_schema=ep.get("data_schema", {}),
             ref_port_id=ep.get("id"),
-        ).save(skip_validation=True)
+        ).save(skip_validation=skip_validation)
 
 
 def _validate_subgraph_fe_ports(
@@ -967,14 +996,30 @@ def _validate_subgraph_fe_ports(
 
 
 def _create_subgraph_input_ports_from_mappings(
-    node: Node, input_mappings: list[dict[str, str | None]]
+    node: Node,
+    input_mappings: list[dict[str, str | None]],
+    ref_graph_version: GraphVersion | None = None,
+    skip_validation: bool = True,
 ) -> None:
     """Create input ports for subgraph node from input_mappings list.
 
     Args:
         node: The subgraph node to create ports for.
         input_mappings: List of mappings with 'key' (port name) and 'value' (source ref or null).
+        ref_graph_version: Optional referenced graph version to resolve ref_port_ids.
+        skip_validation: If True, skip model-level validation.
     """
+    # Build exposed input port lookup if ref_graph_version is available
+    exposed_by_name: dict[str, Any] = {}
+    if ref_graph_version:
+        exposed_map = get_exposed_ports_for_versions([ref_graph_version.id])
+        exposed_ports = exposed_map.get(ref_graph_version.id, [])
+        exposed_by_name = {
+            ep["display_name"]: ep["id"]
+            for ep in exposed_ports
+            if ep["direction"] == PortDirection.INPUT
+        }
+
     for mapping in input_mappings:
         display_name = mapping["key"]
         Port(
@@ -983,7 +1028,8 @@ def _create_subgraph_input_ports_from_mappings(
             display_name=display_name,
             direction=PortDirection.INPUT,
             data_schema={"type": "string"},
-        ).save(skip_validation=True)
+            ref_port_id=exposed_by_name.get(display_name) if display_name else None,
+        ).save(skip_validation=skip_validation)
 
 
 def _create_edges_from_input_mappings(
@@ -1155,7 +1201,9 @@ def _update_subgraph_input_mappings(
     existing_input_ports.update(deleted=True, deleted_at=now)
 
     # Create new ports and edges from mappings
-    _create_subgraph_input_ports_from_mappings(node, input_mappings)
+    _create_subgraph_input_ports_from_mappings(
+        node, input_mappings, ref_graph_version=node.ref_graph_version
+    )
     _create_edges_from_input_mappings(node, input_mappings)
 
 
