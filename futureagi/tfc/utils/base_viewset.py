@@ -77,7 +77,7 @@ def _workspace_lookup_for(model):
     return None
 
 
-def _reads_every_workspace(request):
+def _reads_every_workspace(request: Any) -> bool:
     """True when the requesting user may read every workspace of the organization.
 
     Uses the existing rule for global workspace access: an organization Admin
