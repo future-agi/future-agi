@@ -3,12 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import {
+  act,
   fireEvent,
   render,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
@@ -244,35 +246,110 @@ describe("Reports rail card legend", () => {
     },
   });
 
-  const renderOne = (one) =>
+  const renderOne = (one, { onOpen = () => {} } = {}) =>
     renderIn(
       <ReportRail
         configsQuery={{ data: [one], isLoading: false, isError: false }}
         onToggle={() => {}}
         onNew={() => {}}
-        onOpen={() => {}}
+        onOpen={onOpen}
         onRerun={() => {}}
         onDeleted={() => {}}
       />,
       { hub: true },
     );
 
-  it("keeps unmatched rows out of +N more and lists them last as Other", async () => {
+  it("counts unmatched rows in +N more and lists them last as Other", async () => {
     // Five named categories plus 25 unmatched, of 125.
     renderOne(withUnmatched(config.latest_run.distribution));
     expect(screen.queryByText("Other")).toBeNull();
-    const more = screen.getByRole("button", { name: /^2 more: / });
-    expect(more).toHaveTextContent("+2 more");
+    const more = screen.getByRole("button", { name: /^3 more: / });
+    expect(more).toHaveTextContent("+3 more");
     fireEvent.mouseOver(more);
     const tip = await screen.findByRole("tooltip");
     expect(tip).toHaveTextContent("Returns 8% · Discounts 4% · Other 20%");
   });
 
-  it("shows Other in the legend when 3 named categories or fewer remain", () => {
+  it("counts Other in +N more past 3 named categories", async () => {
+    // Three named categories plus 25 unmatched, of 110.
     renderOne(withUnmatched(config.latest_run.distribution.slice(0, 3)));
     expect(screen.getByText("Sizing")).toBeInTheDocument();
+    expect(screen.queryByText("Other")).toBeNull();
+    const more = screen.getByRole("button", { name: /^1 more: / });
+    expect(more).toHaveTextContent("+1 more");
+    fireEvent.mouseOver(more);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Other 23%");
+  });
+
+  it("shows Other in the legend when fewer than 3 named categories remain", () => {
+    renderOne(withUnmatched(config.latest_run.distribution.slice(0, 2)));
+    expect(screen.getByText("Order status")).toBeInTheDocument();
     expect(screen.getByText("Other")).toBeInTheDocument();
     expect(screen.queryByText(/^\+\d+ more$/)).toBeNull();
+  });
+
+  it("ranks the legend by the run's counts, not the bar's colour slots", async () => {
+    // Nine saved categories: the ninth has no colour slot of its own, so the
+    // bar folds it into Other, yet it is the run's largest (64 of 100).
+    const nine = [
+      ["c1", "Refunds", 8],
+      ["c2", "Order status", 7],
+      ["c3", "Sizing", 6],
+      ["c4", "Returns", 5],
+      ["c5", "Discounts", 4],
+      ["c6", "Shipping", 3],
+      ["c7", "Gift cards", 2],
+      ["c8", "Warranty", 1],
+      ["c9", "Billing", 64],
+    ];
+    renderOne({
+      ...config,
+      taxonomy: { tops: nine.map(([id, name]) => ({ id, name, level: 1 })) },
+      latest_run: {
+        ...config.latest_run,
+        distribution: nine.map(([id, name, count]) => ({
+          category_id: id,
+          name,
+          count,
+          share: count / 100,
+          status: "active",
+        })),
+      },
+    });
+    expect(screen.getByText("Billing")).toBeInTheDocument();
+    expect(screen.getByText("Refunds")).toBeInTheDocument();
+    expect(screen.getByText("Order status")).toBeInTheDocument();
+    expect(screen.queryByText("Sizing")).toBeNull();
+    const more = screen.getByRole("button", { name: /^6 more: / });
+    expect(more).toHaveTextContent("+6 more");
+    fireEvent.mouseOver(more);
+    const tip = await screen.findByRole("tooltip");
+    expect(tip).toHaveTextContent("Sizing 6%");
+    expect(tip).not.toHaveTextContent("Billing");
+  });
+
+  it("names the hidden categories on keyboard focus and never opens the report from +N more", async () => {
+    const onOpen = vi.fn();
+    const user = userEvent.setup();
+    renderOne(config, { onOpen });
+    act(() =>
+      screen
+        .getByRole("button", { name: `Actions for ${config.name}` })
+        .focus(),
+    );
+    await user.tab();
+    const more = screen.getByRole("button", { name: /^2 more: / });
+    expect(more).toHaveFocus();
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Returns 10% · Discounts 5%",
+    );
+    await user.keyboard("{Enter}");
+    await user.click(more);
+    expect(onOpen).not.toHaveBeenCalled();
+    await user.click(
+      screen.getByRole("link", { name: `Open report ${config.name}` }),
+    );
+    expect(onOpen).toHaveBeenCalledWith(config.id);
   });
 
   it("keeps the full legend on the Observe page", () => {

@@ -35,6 +35,8 @@ import {
   runFailureReason,
 } from "./insightsApi";
 import {
+  OTHER_COLOR,
+  OTHER_ID,
   buildColorOrder,
   buildSegments,
   isMutedCategory,
@@ -70,40 +72,51 @@ const lensLabel = (key) => {
   return lens.key === "custom" ? "Custom" : lens.title;
 };
 
-// Every named category of the run past the ones shown, largest first, and
-// what no category took as one trailing Other. Counted from the run itself:
-// the bar's segments fold the smallest into Other.
-function legendOverflow(items = [], shown = []) {
-  const shownIds = new Set(shown.map((segment) => segment.id));
+// The run's own legend entries: every named category largest first, then
+// what no category took as one trailing Other. Ranked from the run itself,
+// since the bar folds categories past its colour slots into Other; each
+// swatch keeps the colour its category has in the bar.
+function hubLegendEntries(items, segments, otherColor) {
   const total = items.reduce((sum, item) => sum + (item.count || 0), 0);
   const shareOf = (count) => (total ? count / total : 0);
+  const colorOf = (id) =>
+    segments.find((segment) => segment.id === id)?.color || otherColor;
   const named = items
-    .filter((item) => !isMutedCategory(item) && !shownIds.has(item.id))
+    .filter((item) => !isMutedCategory(item))
     .sort((a, b) => (b.count || 0) - (a.count || 0))
-    .map((item) => ({ name: item.name, share: shareOf(item.count || 0) }));
+    .map((item) => ({
+      id: item.id,
+      name: item.name,
+      share: shareOf(item.count || 0),
+      color: colorOf(item.id),
+    }));
   const otherCount = items
     .filter((item) => isMutedCategory(item))
     .reduce((sum, item) => sum + (item.count || 0), 0);
-  return {
-    named,
-    other:
-      otherCount > 0 ? { name: "Other", share: shareOf(otherCount) } : null,
-  };
+  if (otherCount <= 0) return named;
+  return [
+    ...named,
+    {
+      id: OTHER_ID,
+      name: "Other",
+      share: shareOf(otherCount),
+      color: otherColor,
+    },
+  ];
 }
 
 function CardLegend({ segments, items = [] }) {
   const { inHub } = useInsightsHub();
-  // Only named categories overflow; Other is never counted in "+N more".
-  const overflows =
-    inHub &&
-    items.filter((item) => !isMutedCategory(item)).length > HUB_LEGEND_ITEMS;
-  const shown = overflows
-    ? segments.filter((segment) => !segment.muted).slice(0, HUB_LEGEND_ITEMS)
-    : segments.slice(0, LEGEND_ITEMS);
-  const { named: hidden, other } = overflows
-    ? legendOverflow(items, shown)
-    : { named: [], other: null };
-  const hiddenText = [...hidden, ...(other ? [other] : [])]
+  const mode = useTheme().palette.mode;
+  const otherColor = OTHER_COLOR[mode] || OTHER_COLOR.light;
+  // In the hub the top 3 entries show and every one past them, Other
+  // included, is counted in "+N more" and named in its tooltip.
+  const entries = inHub
+    ? hubLegendEntries(items, segments, otherColor)
+    : segments;
+  const shown = entries.slice(0, inHub ? HUB_LEGEND_ITEMS : LEGEND_ITEMS);
+  const hidden = inHub ? entries.slice(HUB_LEGEND_ITEMS) : [];
+  const hiddenText = hidden
     .map((item) => `${item.name} ${formatPercent(item.share)}`)
     .join(" · ");
   return (
