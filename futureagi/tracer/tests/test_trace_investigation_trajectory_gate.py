@@ -212,6 +212,43 @@ def test_scope_probe_error_holds_the_project(monkeypatch, observe_project):
     assert _waiting_unclaimed(job)
 
 
+def test_first_probe_error_holds_the_rest_of_the_pass(monkeypatch, observe_project):
+    _read_state(monkeypatch, TrajectoryReadState.READY)
+    second = _project(observe_project, "second")
+    first_job = _trace_job(observe_project, age_days=2)
+    second_job = _trace_job(second, age_days=1)
+    trajectory_sql.reset_compacted_scope_cache()
+    before = dict(
+        TraceScanConfig.no_workspace_objects.values_list(
+            "project_id", "omega_last_claimed_at"
+        )
+    )
+    asked = []
+
+    def run(sql, params, names):
+        asked.append(params["traj_scope_project_ids"])
+        raise ConnectionError("clickhouse unreachable")
+
+    monkeypatch.setattr(
+        trajectory_hydration,
+        "_default_probe",
+        lambda: ReadStateProbe("trace-claim-gate-test", run),
+    )
+
+    assert _claim(2) == []
+    # One probe for the pass, then every other candidate is held unprobed and
+    # no project moves in the rotation.
+    assert len(asked) == 1
+    after = dict(
+        TraceScanConfig.no_workspace_objects.values_list(
+            "project_id", "omega_last_claimed_at"
+        )
+    )
+    assert after == before
+    assert _waiting_unclaimed(first_job)
+    assert _waiting_unclaimed(second_job)
+
+
 def test_scope_helper_failure_holds_the_project(monkeypatch, observe_project):
     _read_state(monkeypatch, TrajectoryReadState.READY)
     job = _trace_job(observe_project, age_days=1)

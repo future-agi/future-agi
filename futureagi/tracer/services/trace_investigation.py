@@ -7,6 +7,7 @@ import uuid
 from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 
 import structlog
 from django.conf import settings
@@ -40,8 +41,11 @@ from tracer.models.trace_investigation import (
 from tracer.models.trace_scan import TraceScanConfig
 from tracer.queries.grouping import groupable_findings
 from tracer.queries.trace_scanner import is_trace_sampled
-from tracer.services.clickhouse.v2 import trajectory_sql
-from tracer.services.clickhouse.v2.trajectory_hydration import TrajectoryReadState
+from tracer.services.clickhouse.v2 import trajectory_hydration, trajectory_sql
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    ReadStateProbe,
+    TrajectoryReadState,
+)
 from tracer.services.grouping_features import enqueue_grouping_features
 from tracer.services.trace_investigation_billing import charge_trace_investigation
 
@@ -524,21 +528,46 @@ def _trace_claim_read_state(now: datetime) -> TrajectoryReadState | None:
         return None
 
 
+def _failure_recording_probe(failures: list[str]) -> ReadStateProbe:
+    """The span store's scope probe, noting each failed run, so one claim pass
+    stops probing ClickHouse after its first error."""
+    base = trajectory_hydration._default_probe()
+
+    def run(
+        sql: str, params: dict[str, Any], names: tuple[str, ...]
+    ) -> list[tuple[Any, ...]]:
+        try:
+            return base.run(sql, params, names)
+        except Exception:
+            failures.append(base.endpoint)
+            raise
+
+    return ReadStateProbe(base.endpoint, run)
+
+
 def _trace_claims_held(
-    project_id: uuid.UUID, state: TrajectoryReadState, now: datetime
+    project_id: uuid.UUID,
+    state: TrajectoryReadState,
+    now: datetime,
+    probe: ReadStateProbe | None,
+    failures: list[str],
 ) -> bool:
     """Whether this project's trace claims must wait.
 
     The investigation worker reads spans as stored, so on a compacted span it
     would see only the preview. NOT_READY holds nothing and probes nothing.
     Otherwise a project whose scope can hold compacted rows, or whose probe
-    fails, is held; its jobs stay waiting.
+    fails, is held; its jobs stay waiting. A failure is also recorded in
+    ``failures`` so the caller stops probing for the rest of the pass.
     """
     if state is TrajectoryReadState.NOT_READY:
         return False
     try:
-        held = trajectory_sql.scope_has_compacted_content([project_id], state=state)
+        held = trajectory_sql.scope_has_compacted_content(
+            [project_id], state=state, probe=probe
+        )
     except Exception:
+        failures.append("scope_helper")
         held = True
     if held:
         _log_trace_claim_hold(
@@ -598,12 +627,23 @@ def claim_due_investigations(
     read_state = (
         _trace_claim_read_state(now) if candidates and trace_claim_limit > 0 else None
     )
+    # After the first scope-probe failure the rest of the pass is held without
+    # probing again or moving any project in the rotation, so a ClickHouse
+    # outage costs one probe per pass, not one per candidate.
+    probe_failures: list[str] = []
+    scope_probe: ReadStateProbe | None = None
+    if read_state is not None and read_state is not TrajectoryReadState.NOT_READY:
+        scope_probe = _failure_recording_probe(probe_failures)
     claims = []
     for config_id, candidate_project_id in candidates:
         if read_state is None or len(claims) >= trace_claim_limit:
             break
         # Probed before any row lock is taken: the probe reads ClickHouse.
-        held = _trace_claims_held(candidate_project_id, read_state, now)
+        held = _trace_claims_held(
+            candidate_project_id, read_state, now, scope_probe, probe_failures
+        )
+        if probe_failures:
+            break
         with transaction.atomic():
             config = (
                 TraceScanConfig.no_workspace_objects.select_for_update(skip_locked=True)
