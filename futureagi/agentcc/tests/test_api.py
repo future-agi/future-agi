@@ -26,6 +26,7 @@ from agentcc.models import (
     AgentccRequestLog,
 )
 from agentcc.services import analytics as analytics_service
+from agentcc.services.config_push import _transform_budgets
 from integrations.services.credentials import CredentialManager
 
 
@@ -605,7 +606,43 @@ class TestAgentccGatewayAPI:
             organization=organization, is_active=True, deleted=False
         )
         assert new_active.budgets  # not empty
+        assert new_active.budgets["enabled"] is True
         assert new_active.version == 2
+
+    @patch("agentcc.views.gateway.push_org_config", return_value=True)
+    def test_set_budget_turns_enforcement_on_when_budgets_start_disabled(
+        self, mock_push, auth_client, gateway_id, organization
+    ):
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization,
+            version=1,
+            is_active=True,
+            budgets={"enabled": False},
+        )
+
+        response = auth_client.post(
+            f"/agentcc/gateways/{gateway_id}/set-budget/",
+            {
+                "level": "org_limit",
+                "config": {"limit": 100, "on_exceed": "block"},
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        new_active = AgentccOrgConfig.no_workspace_objects.get(
+            organization=organization, is_active=True, deleted=False
+        )
+        assert new_active.budgets["enabled"] is True
+        assert new_active.budgets["org_limit"] == {
+            "limit": 100,
+            "on_exceed": "block",
+        }
+        # The gateway receives the switch with the limit it now enforces.
+        gateway_budgets = _transform_budgets(new_active.budgets)
+        assert gateway_budgets["enabled"] is True
+        assert gateway_budgets["org_limit"] == 100
+        assert gateway_budgets["hard_limit"] is True
 
     def test_set_budget_rejects_missing_fields(
         self, auth_client, gateway_id, organization

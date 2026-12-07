@@ -178,28 +178,34 @@ func main() {
 		)
 	}
 
-	// Create budget plugin.
+	// Create budget plugin. It is always registered: an org's own budgets
+	// apply whether or not the global budgets are enabled, and the plugin
+	// checks the global levels only when they are.
 	var budgetPlugin *budgetplugin.Plugin
-	if cfg.Budgets.Enabled {
+	{
 		tracker := budgetpkg.NewTracker(cfg.Budgets)
 		pricing := budgetplugin.NewPricingLookup(cfg.CostTracking.CustomPricing)
-		budgetPlugin = budgetplugin.New(tracker, pricing, true, tenantStore)
+		budgetPlugin = budgetplugin.New(tracker, pricing, cfg.Budgets.Enabled, tenantStore)
 		sharedGlobal := false
 		if redisBudgetStore != nil {
 			budgetPlugin.SetRedisBudget(redisBudgetStore)
 			// Global levels join the shared ledger only when video is on, so
 			// video reservations and ordinary spend count against one ceiling.
 			// Without video, global levels stay pod-local as before.
-			if cfg.Video.Enabled {
+			if cfg.Budgets.Enabled && cfg.Video.Enabled {
 				budgetPlugin.ShareGlobalBudgets()
 				sharedGlobal = true
 			}
 		}
 		plugins = append(plugins, budgetPlugin)
-		slog.Info("budgets enabled", "default_period", cfg.Budgets.DefaultPeriod, "redis", redisBudgetStore != nil, "shared_global_levels", sharedGlobal)
+		if cfg.Budgets.Enabled {
+			slog.Info("budgets enabled", "default_period", cfg.Budgets.DefaultPeriod, "redis", redisBudgetStore != nil, "shared_global_levels", sharedGlobal)
+		}
 
 		// Seed budget counters from historical spend in Postgres (with retry).
-		if cfg.ControlPlane.URL != "" {
+		// Only with the global budgets enabled, as before: a gateway without
+		// them makes no spend-summary call at startup.
+		if cfg.Budgets.Enabled && cfg.ControlPlane.URL != "" {
 			go func() {
 				period := cfg.Budgets.DefaultPeriod
 				if period == "" {
