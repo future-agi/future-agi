@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1442,
+  endpointCount: 1454,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -34258,7 +34258,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
         requestBody: {
           $ref: "#/definitions/SkillsHubEmptyRequest",
         },
-        queryParameters: {},
+        queryParameters: {
+          revision: {
+            required: true,
+            schema: {
+              type: "integer",
+              minimum: 0,
+            },
+          },
+        },
         responses: {
           400: {
             $ref: "#/definitions/SkillsError",
@@ -37074,7 +37082,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/SDKStandaloneEvalResponse",
           },
           400: {
-            $ref: "#/definitions/SDKErrorResponse",
+            $ref: "#/definitions/SDKEvaluationFailedResponse",
           },
           402: {
             $ref: "#/definitions/SDKEvaluationDenialResponse",
@@ -38142,6 +38150,102 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
         },
       },
+    "/simulate/agent-definitions/{agent_id}/versions/{version_id}/logs/": {
+      get: {
+        operationId: "simulate_agent_version_preflight_logs",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          attempt: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          level: {
+            required: false,
+            schema: {
+              type: "string",
+              default: "",
+            },
+          },
+          source: {
+            required: false,
+            schema: {
+              type: "string",
+              default: "",
+            },
+          },
+          q: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 200,
+              default: "",
+            },
+          },
+          world: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 64,
+              default: "",
+            },
+          },
+          trial_key: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 255,
+              default: "",
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 5000,
+              default: 2000,
+            },
+          },
+          cursor: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              default: 0,
+            },
+          },
+          download: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["text", "json"],
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/SimulateSandboxLogResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/agent-definitions/{agent_id}/versions/{version_id}/production/":
       {
         post: {
@@ -38398,6 +38502,102 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           404: {
             $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/agents/scan/{scan_id}/logs/": {
+      get: {
+        operationId: "simulate_agent_scan_logs",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          attempt: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          level: {
+            required: false,
+            schema: {
+              type: "string",
+              default: "",
+            },
+          },
+          source: {
+            required: false,
+            schema: {
+              type: "string",
+              default: "",
+            },
+          },
+          q: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 200,
+              default: "",
+            },
+          },
+          world: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 64,
+              default: "",
+            },
+          },
+          trial_key: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 255,
+              default: "",
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 5000,
+              default: 2000,
+            },
+          },
+          cursor: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              default: 0,
+            },
+          },
+          download: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["text", "json"],
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/SimulateSandboxLogResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -39209,6 +39409,102 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/AgentFixRun",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/agent-fix-runs/{id}/logs/": {
+      get: {
+        operationId: "simulate_api_agent-fix-runs_logs",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          attempt: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          level: {
+            required: false,
+            schema: {
+              type: "string",
+              default: "",
+            },
+          },
+          source: {
+            required: false,
+            schema: {
+              type: "string",
+              default: "",
+            },
+          },
+          q: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 200,
+              default: "",
+            },
+          },
+          world: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 64,
+              default: "",
+            },
+          },
+          trial_key: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 255,
+              default: "",
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 5000,
+              default: 2000,
+            },
+          },
+          cursor: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              default: 0,
+            },
+          },
+          download: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["text", "json"],
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/SimulateSandboxLogResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -41947,6 +42243,102 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/api/harness-environments/{id}/logs/": {
+      get: {
+        operationId: "simulate_api_harness-environments_logs",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          attempt: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          level: {
+            required: false,
+            schema: {
+              type: "string",
+              default: "",
+            },
+          },
+          source: {
+            required: false,
+            schema: {
+              type: "string",
+              default: "",
+            },
+          },
+          q: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 200,
+              default: "",
+            },
+          },
+          world: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 64,
+              default: "",
+            },
+          },
+          trial_key: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 255,
+              default: "",
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 5000,
+              default: 2000,
+            },
+          },
+          cursor: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              default: 0,
+            },
+          },
+          download: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["text", "json"],
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/SimulateSandboxLogResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/harness-environments/{id}/nudges/": {
       get: {
         operationId: "simulate_api_harness-environments_nudges",
@@ -43237,6 +43629,102 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           403: {
             $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-jobs/{id}/logs/": {
+      get: {
+        operationId: "simulate_api_harness-jobs_logs",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          attempt: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          level: {
+            required: false,
+            schema: {
+              type: "string",
+              default: "",
+            },
+          },
+          source: {
+            required: false,
+            schema: {
+              type: "string",
+              default: "",
+            },
+          },
+          q: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 200,
+              default: "",
+            },
+          },
+          world: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 64,
+              default: "",
+            },
+          },
+          trial_key: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 255,
+              default: "",
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 5000,
+              default: 2000,
+            },
+          },
+          cursor: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              default: 0,
+            },
+          },
+          download: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["text", "json"],
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/SimulateSandboxLogResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -47562,6 +48050,102 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/v3/call-executions/{call_execution_id}/sandbox-logs/": {
+      get: {
+        operationId: "simulate_v3_call_execution_sandbox_logs",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          attempt: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          level: {
+            required: false,
+            schema: {
+              type: "string",
+              default: "",
+            },
+          },
+          source: {
+            required: false,
+            schema: {
+              type: "string",
+              default: "",
+            },
+          },
+          q: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 200,
+              default: "",
+            },
+          },
+          world: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 64,
+              default: "",
+            },
+          },
+          trial_key: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 255,
+              default: "",
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 5000,
+              default: 2000,
+            },
+          },
+          cursor: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              default: 0,
+            },
+          },
+          download: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["text", "json"],
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/SimulateSandboxLogResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/v3/call-executions/{call_execution_id}/workers/": {
       get: {
         operationId: "simulate_v3_call_execution_workers",
@@ -47871,6 +48455,102 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/Reliability",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/v3/test-executions/{test_execution_id}/sandbox-logs/": {
+      get: {
+        operationId: "simulate_v3_test_execution_sandbox_logs",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          attempt: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          level: {
+            required: false,
+            schema: {
+              type: "string",
+              default: "",
+            },
+          },
+          source: {
+            required: false,
+            schema: {
+              type: "string",
+              default: "",
+            },
+          },
+          q: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 200,
+              default: "",
+            },
+          },
+          world: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 64,
+              default: "",
+            },
+          },
+          trial_key: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 255,
+              default: "",
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 5000,
+              default: 2000,
+            },
+          },
+          cursor: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              default: 0,
+            },
+          },
+          download: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["text", "json"],
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/SimulateSandboxLogResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -62471,6 +63151,240 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/workspace-config/plans/": {
+      get: {
+        operationId: "workspace-config_plans_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          applied: {
+            required: false,
+            schema: {
+              type: "boolean",
+            },
+          },
+          status: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "pending",
+                "applying",
+                "applied",
+                "partially_applied",
+                "failed",
+              ],
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+              default: 20,
+            },
+          },
+          offset: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: 1000000,
+              default: 0,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/ConfigPlanListResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "workspace-config_plans_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/CreatePlanRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/ConfigPlanResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/workspace-config/plans/{ref}/": {
+      get: {
+        operationId: "workspace-config_plans_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ConfigPlanResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/workspace-config/plans/{ref}/apply/": {
+      post: {
+        operationId: "workspace-config_plans_apply_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ApplyPlanRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ConfigPlanResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/workspace-config/plans/{ref}/rollback/": {
+      post: {
+        operationId: "workspace-config_plans_rollback_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/RollbackPlanRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/ConfigPlanResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/workspace-config/state/": {
+      get: {
+        operationId: "workspace-config_state_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WorkspaceConfigStateResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
   },
   definitions: {
     AIEvalWriterRequest: {
@@ -67695,7 +68609,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         kind: {
           title: "Kind",
           type: "string",
-          enum: ["sync", "upload", "credentials", "manual"],
+          enum: ["sync", "upload", "credentials", "manual", "move"],
         },
         archive_artifact_id: {
           title: "Archive artifact id",
@@ -67710,6 +68624,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         settings: {
           $ref: "#/definitions/HarnessAgentConfigChange",
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+          enum: ["vapi", "retell", "retell_chat", "livekit", "livekit_bridge"],
+        },
+        assistant_id: {
+          title: "Assistant id",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
         },
         secret_values: {
           title: "Secret values",
@@ -71023,6 +71948,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
               minLength: 1,
             },
           },
+        },
+      },
+    },
+    ApplyPlanRequest: {
+      type: "object",
+      properties: {
+        acknowledge_irreversible: {
+          title: "Acknowledge irreversible",
+          type: "boolean",
+          default: false,
         },
       },
     },
@@ -74708,6 +75643,140 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ConfigPlanListResponse: {
+      required: ["count", "results"],
+      type: "object",
+      properties: {
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ConfigPlanResponse",
+          },
+        },
+      },
+    },
+    ConfigPlanResponse: {
+      required: [
+        "id",
+        "ref",
+        "workspace",
+        "origin",
+        "source_label",
+        "source_workspace",
+        "source_plan_ref",
+        "status",
+        "summary",
+        "has_irreversible",
+        "can_rollback",
+        "changes",
+        "results",
+        "is_stale",
+        "stale_items",
+        "created_by",
+        "created_at",
+        "applied_by",
+        "applied_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        ref: {
+          title: "Ref",
+          type: "string",
+          minLength: 1,
+        },
+        workspace: {
+          $ref: "#/definitions/WorkspaceRef",
+        },
+        origin: {
+          title: "Origin",
+          type: "string",
+          enum: ["file", "promote", "rollback"],
+        },
+        source_label: {
+          title: "Source label",
+          type: "string",
+        },
+        source_workspace: {
+          $ref: "#/definitions/WorkspaceRef",
+        },
+        source_plan_ref: {
+          title: "Source plan ref",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: [
+            "pending",
+            "applying",
+            "applied",
+            "partially_applied",
+            "failed",
+          ],
+        },
+        summary: {
+          $ref: "#/definitions/PlanSummaryCounts",
+        },
+        has_irreversible: {
+          title: "Has irreversible",
+          type: "boolean",
+        },
+        can_rollback: {
+          title: "Can rollback",
+          type: "boolean",
+        },
+        changes: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/PlanChange",
+          },
+        },
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ChangeResult",
+          },
+        },
+        is_stale: {
+          title: "Is stale",
+          type: "boolean",
+        },
+        stale_items: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/StaleItem",
+          },
+        },
+        created_by: {
+          $ref: "#/definitions/ActorRef",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        applied_by: {
+          $ref: "#/definitions/ActorRef",
+        },
+        applied_at: {
+          title: "Applied at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+      },
+    },
     ConnectedAgentResponse: {
       type: "object",
       properties: {
@@ -75120,6 +76189,33 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Target node id",
           type: "string",
           format: "uuid",
+        },
+      },
+    },
+    CreatePlanRequest: {
+      type: "object",
+      properties: {
+        origin: {
+          title: "Origin",
+          type: "string",
+          enum: ["file", "promote"],
+          default: "file",
+        },
+        document: {
+          title: "Document",
+          type: "object",
+        },
+        source_label: {
+          title: "Source label",
+          type: "string",
+          default: "",
+          maxLength: 255,
+        },
+        source_workspace_id: {
+          title: "Source workspace id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
         },
       },
     },
@@ -85730,6 +86826,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
         },
+        category: {
+          title: "Category",
+          type: "string",
+        },
+        runner_kind: {
+          title: "Runner kind",
+          type: "string",
+        },
         determinism: {
           title: "Determinism",
           type: "string",
@@ -87101,7 +88205,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Modality",
           type: "string",
           enum: ["chat", "voice"],
-          default: "chat",
+          "x-nullable": true,
         },
         template_suite_id: {
           title: "Template suite id",
@@ -88918,11 +90022,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     HarnessReleaseAgentRequest: {
-      required: ["suite_id", "agent_version_id", "name", "idempotency_key"],
+      required: ["agent_version_id", "name", "idempotency_key"],
       type: "object",
       properties: {
         suite_id: {
           title: "Suite id",
+          description:
+            "The ready environment's suite. Optional with environment_id.",
+          type: "string",
+          format: "uuid",
+        },
+        environment_id: {
+          title: "Environment id",
+          description:
+            "Connect the agent onto this finished Build from scratch environment instead of making a new one; it is adapted to the suite that environment runs, and replaces an agent connected before.",
           type: "string",
           format: "uuid",
         },
@@ -104616,6 +105729,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RollbackPlanRequest: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
     RootSpansResponse: {
       required: ["result"],
       type: "object",
@@ -106027,6 +107145,52 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Reset at",
           type: "string",
           format: "date-time",
+        },
+      },
+    },
+    SDKEvaluationFailedResponse: {
+      required: ["status"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          title: "Result",
+          type: "string",
+          "x-nullable": true,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          "x-nullable": true,
+        },
+        errors: {
+          title: "Errors",
+          type: "object",
+          additionalProperties: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+        },
+        code: {
+          title: "Code",
+          type: "string",
+        },
+        completed_results: {
+          type: "array",
+          items: {
+            type: "object",
+          },
+        },
+        failed_index: {
+          title: "Failed index",
+          type: "integer",
+          minimum: 0,
         },
       },
     },
@@ -108676,6 +109840,186 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Editable",
           type: "boolean",
           readOnly: true,
+        },
+      },
+    },
+    SimulateSandboxLogResponse: {
+      required: [
+        "sandbox_id",
+        "scope",
+        "title",
+        "available",
+        "unavailable_reason",
+        "live",
+        "outcome",
+        "status_line",
+        "exit_code",
+        "cpu",
+        "memory_gb",
+        "disk_gb",
+        "kept_days",
+        "total_duration_ms",
+        "slowest_step_id",
+        "error_count",
+        "warning_count",
+        "started_at",
+        "finished_at",
+        "cleaned_at",
+        "host",
+        "span",
+        "trial_spans",
+        "turn_error_markers",
+        "truncated",
+        "total_entries",
+        "returned_entries",
+        "next_cursor",
+        "steps",
+      ],
+      type: "object",
+      properties: {
+        sandbox_id: {
+          title: "Sandbox id",
+          type: "string",
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+          enum: ["run", "trial", "build", "connect", "scan", "epoch"],
+        },
+        title: {
+          title: "Title",
+          type: "string",
+        },
+        available: {
+          title: "Available",
+          type: "boolean",
+        },
+        unavailable_reason: {
+          title: "Unavailable reason",
+          type: "string",
+          "x-nullable": true,
+        },
+        live: {
+          title: "Live",
+          type: "boolean",
+        },
+        outcome: {
+          title: "Outcome",
+          type: "string",
+          enum: ["passed", "failed", "warning", "stopped", "running"],
+        },
+        status_line: {
+          title: "Status line",
+          type: "string",
+          minLength: 1,
+        },
+        exit_code: {
+          title: "Exit code",
+          type: "integer",
+          "x-nullable": true,
+        },
+        cpu: {
+          title: "Cpu",
+          type: "integer",
+          "x-nullable": true,
+        },
+        memory_gb: {
+          title: "Memory gb",
+          type: "integer",
+          "x-nullable": true,
+        },
+        disk_gb: {
+          title: "Disk gb",
+          type: "integer",
+          "x-nullable": true,
+        },
+        kept_days: {
+          title: "Kept days",
+          type: "integer",
+          minimum: 1,
+        },
+        total_duration_ms: {
+          title: "Total duration ms",
+          type: "integer",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        slowest_step_id: {
+          title: "Slowest step id",
+          type: "string",
+          "x-nullable": true,
+        },
+        error_count: {
+          title: "Error count",
+          type: "integer",
+          minimum: 0,
+        },
+        warning_count: {
+          title: "Warning count",
+          type: "integer",
+          minimum: 0,
+        },
+        started_at: {
+          title: "Started at",
+          type: "string",
+          "x-nullable": true,
+        },
+        finished_at: {
+          title: "Finished at",
+          type: "string",
+          "x-nullable": true,
+        },
+        cleaned_at: {
+          title: "Cleaned at",
+          type: "string",
+          "x-nullable": true,
+        },
+        host: {
+          $ref: "#/definitions/SimulateSandboxLogHost",
+        },
+        span: {
+          $ref: "#/definitions/SimulateSandboxLogSpan",
+        },
+        trial_spans: {
+          title: "Trial spans",
+          type: "object",
+          additionalProperties: {
+            $ref: "#/definitions/SimulateSandboxLogSpan",
+          },
+        },
+        turn_error_markers: {
+          title: "Turn error markers",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        truncated: {
+          title: "Truncated",
+          type: "boolean",
+        },
+        total_entries: {
+          title: "Total entries",
+          type: "integer",
+          minimum: 0,
+        },
+        returned_entries: {
+          title: "Returned entries",
+          type: "integer",
+          minimum: 0,
+        },
+        next_cursor: {
+          title: "Next cursor",
+          type: "integer",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        steps: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SimulateSandboxLogStep",
+          },
         },
       },
     },
@@ -120099,6 +121443,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WorkspaceConfigStateResponse: {
+      required: ["workspace", "items", "document"],
+      type: "object",
+      properties: {
+        workspace: {
+          $ref: "#/definitions/WorkspaceRef",
+        },
+        items: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ManagedSettingItem",
+          },
+        },
+        document: {
+          $ref: "#/definitions/WorkspaceSettingsDocument",
+        },
+      },
+    },
     WorkspaceCreateRequest: {
       required: ["name"],
       type: "object",
@@ -124334,6 +125696,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "array",
           items: {
             $ref: "#/definitions/AgentPromptOptimiserColumnConfig",
+          },
+          readOnly: true,
+        },
+        not_measured: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AgentPromptOptimiserNotMeasured",
           },
           readOnly: true,
         },
@@ -128586,6 +129955,243 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Evaluation id",
           type: "string",
           "x-nullable": true,
+        },
+      },
+    },
+    ActorRef: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
+    },
+    ChangeResult: {
+      required: [
+        "kind",
+        "key",
+        "status",
+        "error_code",
+        "message",
+        "object_id",
+        "after_hash",
+        "new_version_id",
+        "removed_at",
+      ],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["prompts"],
+        },
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["applied", "failed", "not_started"],
+        },
+        error_code: {
+          title: "Error code",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        object_id: {
+          title: "Object id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        after_hash: {
+          title: "After hash",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        new_version_id: {
+          title: "New version id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        removed_at: {
+          title: "Removed at",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    PlanChange: {
+      required: [
+        "kind",
+        "key",
+        "op",
+        "summary",
+        "object_id",
+        "base_hash",
+        "target_hash",
+        "before_spec",
+        "before_version_id",
+        "removed_at",
+        "reversible",
+        "undo_note",
+        "drift",
+      ],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["prompts"],
+        },
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        op: {
+          title: "Op",
+          type: "string",
+          enum: [
+            "add",
+            "change",
+            "remove",
+            "adopt",
+            "revert",
+            "restore",
+            "release",
+          ],
+        },
+        summary: {
+          title: "Summary",
+          type: "string",
+          minLength: 1,
+        },
+        object_id: {
+          title: "Object id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        base_hash: {
+          title: "Base hash",
+          type: "string",
+          minLength: 1,
+        },
+        target_hash: {
+          title: "Target hash",
+          type: "string",
+          minLength: 1,
+        },
+        before_spec: {
+          title: "Before spec",
+          type: "object",
+          "x-nullable": true,
+        },
+        before_version_id: {
+          title: "Before version id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        removed_at: {
+          title: "Removed at",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        reversible: {
+          title: "Reversible",
+          type: "boolean",
+        },
+        undo_note: {
+          title: "Undo note",
+          type: "string",
+          minLength: 1,
+        },
+        drift: {
+          title: "Drift",
+          type: "boolean",
+        },
+      },
+    },
+    PlanSummaryCounts: {
+      required: ["add", "change", "remove", "adopt"],
+      type: "object",
+      properties: {
+        add: {
+          title: "Add",
+          type: "integer",
+        },
+        change: {
+          title: "Change",
+          type: "integer",
+        },
+        remove: {
+          title: "Remove",
+          type: "integer",
+        },
+        adopt: {
+          title: "Adopt",
+          type: "integer",
+        },
+      },
+    },
+    StaleItem: {
+      required: ["kind", "key", "reason"],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+        },
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    WorkspaceRef: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -137653,6 +139259,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
         },
+        category: {
+          title: "Category",
+          type: "string",
+        },
+        runner_kind: {
+          title: "Runner kind",
+          type: "string",
+        },
         modality: {
           title: "Modality",
           type: "string",
@@ -140427,6 +142041,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "evaluations_count",
         "run",
         "agent",
+        "connect",
       ],
       type: "object",
       properties: {
@@ -140461,6 +142076,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Agent type",
           type: "string",
           enum: ["voice", "chat"],
+          "x-nullable": true,
         },
         status: {
           title: "Status",
@@ -140562,6 +142178,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         agent: {
           $ref: "#/definitions/HarnessEnvironmentAgent",
+        },
+        connect: {
+          $ref: "#/definitions/HarnessEnvironmentConnect",
         },
       },
     },
@@ -140871,6 +142490,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Agent type",
           type: "string",
           enum: ["voice", "chat"],
+          "x-nullable": true,
         },
         status: {
           title: "Status",
@@ -142595,6 +144215,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         nl_assertions_matched: {
           title: "Nl assertions matched",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        fail_to_pass_matched: {
+          title: "Fail to pass matched",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        pass_to_pass_matched: {
+          title: "Pass to pass matched",
           type: "boolean",
           "x-nullable": true,
         },
@@ -155210,6 +156840,135 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SimulateSandboxLogHost: {
+      required: ["kind", "label", "where"],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["sandbox", "platform", "endpoint", "builtin"],
+        },
+        label: {
+          title: "Label",
+          type: "string",
+        },
+        where: {
+          title: "Where",
+          type: "string",
+        },
+      },
+      "x-nullable": true,
+    },
+    SimulateSandboxLogSpan: {
+      required: ["start_ms", "end_ms", "world", "err_turn"],
+      type: "object",
+      properties: {
+        start_ms: {
+          title: "Start ms",
+          type: "integer",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        end_ms: {
+          title: "End ms",
+          type: "integer",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        world: {
+          title: "World",
+          type: "string",
+          "x-nullable": true,
+        },
+        err_turn: {
+          title: "Err turn",
+          type: "integer",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        call_execution_id: {
+          title: "Call execution id",
+          type: "string",
+          "x-nullable": true,
+        },
+        title: {
+          title: "Title",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    SimulateSandboxLogStep: {
+      required: [
+        "id",
+        "name",
+        "summary",
+        "status",
+        "start_ms",
+        "duration_ms",
+        "duration_share_pct",
+        "error_count",
+        "warning_count",
+        "entries",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        summary: {
+          title: "Summary",
+          type: "string",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["done", "failed", "warning", "running", "pending"],
+        },
+        start_ms: {
+          title: "Start ms",
+          type: "integer",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        duration_ms: {
+          title: "Duration ms",
+          type: "integer",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        duration_share_pct: {
+          title: "Duration share pct",
+          type: "number",
+          minimum: 0,
+        },
+        error_count: {
+          title: "Error count",
+          type: "integer",
+          minimum: 0,
+        },
+        warning_count: {
+          title: "Warning count",
+          type: "integer",
+          minimum: 0,
+        },
+        entries: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SimulateSandboxLogEntry",
+          },
+        },
+      },
+    },
     SimulationEvidenceCall: {
       required: [
         "call_execution_id",
@@ -167114,6 +168873,55 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ManagedSettingItem: {
+      required: ["kind", "key", "object_id", "state", "last_plan"],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["prompts"],
+        },
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        object_id: {
+          title: "Object id",
+          type: "string",
+          format: "uuid",
+        },
+        state: {
+          title: "State",
+          type: "string",
+          enum: ["in_sync", "drift", "missing"],
+        },
+        last_plan: {
+          title: "Last plan",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    WorkspaceSettingsDocument: {
+      required: ["version"],
+      type: "object",
+      properties: {
+        version: {
+          title: "Version",
+          type: "integer",
+        },
+        prompts: {
+          title: "Prompts",
+          type: "object",
+          additionalProperties: {
+            $ref: "#/definitions/PromptSettingSpec",
+          },
+        },
+      },
+    },
     WorkspaceCreateResult: {
       required: [
         "workspace",
@@ -168070,6 +169878,35 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "number",
           readOnly: true,
           "x-nullable": true,
+        },
+      },
+    },
+    AgentPromptOptimiserNotMeasured: {
+      required: ["row_id", "eval", "reason"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          description:
+            "The listed row's id; absent when no eval of the call was graded.",
+          type: "string",
+          minLength: 1,
+        },
+        row_id: {
+          title: "Row id",
+          description: "The call execution's id.",
+          type: "string",
+          minLength: 1,
+        },
+        eval: {
+          title: "Eval",
+          type: "string",
+          minLength: 1,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -176979,6 +178816,37 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       "x-nullable": true,
     },
+    HarnessEnvironmentConnect: {
+      required: ["job_id", "state", "agent", "failure"],
+      type: "object",
+      properties: {
+        job_id: {
+          title: "Job id",
+          type: "string",
+          format: "uuid",
+        },
+        state: {
+          title: "State",
+          type: "string",
+          enum: [
+            "checking",
+            "awaiting_approval",
+            "building",
+            "ready",
+            "failed",
+          ],
+        },
+        agent: {
+          $ref: "#/definitions/HarnessEnvironmentConnectAgent",
+        },
+        failure: {
+          title: "Failure",
+          type: "object",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
     HarnessEnvironmentRunLink: {
       required: ["run_test_id", "test_execution_id", "simulation_url"],
       type: "object",
@@ -184123,6 +185991,73 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Created at",
           type: "string",
           minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    SimulateSandboxLogEntry: {
+      required: [
+        "id",
+        "ts",
+        "ts_ms",
+        "level",
+        "source",
+        "message",
+        "world",
+        "trial_key",
+        "turn_index",
+        "detail",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        ts: {
+          title: "Ts",
+          type: "string",
+        },
+        ts_ms: {
+          title: "Ts ms",
+          type: "integer",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        level: {
+          title: "Level",
+          type: "string",
+          enum: ["debug", "info", "warn", "error"],
+        },
+        source: {
+          title: "Source",
+          type: "string",
+          enum: ["agent", "system", "world"],
+        },
+        message: {
+          title: "Message",
+          type: "string",
+        },
+        world: {
+          title: "World",
+          type: "string",
+          "x-nullable": true,
+        },
+        trial_key: {
+          title: "Trial key",
+          type: "string",
+          "x-nullable": true,
+        },
+        turn_index: {
+          title: "Turn index",
+          type: "integer",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        detail: {
+          title: "Detail",
+          type: "string",
           "x-nullable": true,
         },
       },
@@ -191718,6 +193653,37 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    PromptSettingSpec: {
+      required: ["messages"],
+      type: "object",
+      properties: {
+        description: {
+          title: "Description",
+          type: "string",
+          default: "",
+        },
+        model: {
+          title: "Model",
+          type: "string",
+        },
+        configuration: {
+          title: "Configuration",
+          type: "object",
+        },
+        messages: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/PromptSettingMessage",
+          },
+        },
+        placeholders: {
+          type: "array",
+          items: {
+            type: "object",
+          },
+        },
+      },
+    },
     WorkspaceCreateUserError: {
       required: ["email", "error"],
       type: "object",
@@ -193939,6 +195905,34 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
         },
       },
+    },
+    HarnessEnvironmentConnectAgent: {
+      required: ["id", "name", "version_id", "version"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        version_id: {
+          title: "Version id",
+          type: "string",
+          format: "uuid",
+        },
+        version: {
+          title: "Version",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
     },
     HarnessEnvironmentScenarioActorAction: {
       required: ["action", "when_label"],
@@ -196572,6 +198566,35 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Count",
           type: "integer",
           minimum: 0,
+        },
+      },
+    },
+    PromptSettingMessage: {
+      required: ["role", "content"],
+      type: "object",
+      properties: {
+        role: {
+          title: "Role",
+          type: "string",
+          minLength: 1,
+        },
+        content: {
+          title: "Content",
+          type: "object",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        tool_calls: {
+          type: "array",
+          items: {
+            type: "object",
+          },
+        },
+        tool_call_id: {
+          title: "Tool call id",
+          type: "string",
         },
       },
     },

@@ -1024,6 +1024,10 @@ def test_workspace_none_matches_only_workspace_none(
     [
         {"pass_threshold": None},
         {"choice_scores": None},
+        {"choices": None},
+        {"choices": ["Drifted"]},
+        {"multi_choice": None},
+        {"multi_choice": True},
         {"output_type_normalized": None},
         {"error_localizer_enabled": None},
         {"error_localizer_enabled": True},
