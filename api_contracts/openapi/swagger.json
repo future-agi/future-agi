@@ -69302,6 +69302,13 @@
                         "schema": {
                             "$ref": "#/definitions/SDKStandaloneEvalV2Request"
                         }
+                    },
+                    {
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "description": "Optional opaque key: 1 to 255 printable ASCII characters (0x20-0x7E; spaces allowed inside, leading and trailing spaces ignored), for example a UUID or \"order-42/retry\". Keys are case-sensitive. An empty or whitespace-only value is treated as no key. A retry with the same key and body within 24 hours returns the original result without running or billing again. Any other value is a 400 idempotency_key_invalid.",
+                        "required": false,
+                        "type": "string"
                     }
                 ],
                 "responses": {
@@ -69329,8 +69336,20 @@
                             "$ref": "#/definitions/SDKEvaluationDenialResponse"
                         }
                     },
+                    "409": {
+                        "description": "Idempotency-Key conflict: idempotency_in_progress (the first request is still running; retry later with the same key), idempotency_stale (the first request never finished; use a new key), idempotency_original_failed (the first request failed with a server error and will not run again under this key; use a new key), idempotency_key_reused (the key was used with a different body) or idempotency_replay_unavailable.",
+                        "schema": {
+                            "$ref": "#/definitions/SDKErrorResponse"
+                        }
+                    },
                     "500": {
                         "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SDKErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "idempotency_unavailable: the Idempotency-Key could not be checked, so nothing ran. Retry later with the same key; if that reports in progress or stale, a new key will work.",
                         "schema": {
                             "$ref": "#/definitions/SDKErrorResponse"
                         }

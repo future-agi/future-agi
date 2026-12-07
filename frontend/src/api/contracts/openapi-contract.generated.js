@@ -37127,10 +37127,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
           402: {
             $ref: "#/definitions/SDKEvaluationDenialResponse",
           },
+          409: {
+            $ref: "#/definitions/SDKErrorResponse",
+          },
           429: {
             $ref: "#/definitions/SDKEvaluationDenialResponse",
           },
           500: {
+            $ref: "#/definitions/SDKErrorResponse",
+          },
+          503: {
             $ref: "#/definitions/SDKErrorResponse",
           },
           default: {
