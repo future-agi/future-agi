@@ -507,7 +507,34 @@ describe("RunDialog", () => {
     );
   });
 
-  it("keeps the disabled submit CTA as Run instead of Run anyway when 0 scenarios are selected despite warnings", async () => {
+  it("keeps the disabled submit CTA as Run instead of Run anyway when blocked despite warnings", async () => {
+    const user = userEvent.setup();
+    state.plans[JSON.stringify({ environment: "e1" })] = {
+      runnable: false,
+      blocked_tools: [
+        {
+          tool: "issue_refund",
+          scenarios: [{ key: "k1", name: "Refund a late ride" }],
+        },
+      ],
+      warnings: [
+        {
+          code: "suite_unproved",
+          message: "Suite v3 hasn't been proved against environment v1",
+          piece: "suite",
+        },
+      ],
+    };
+    renderDialog();
+
+    await pickOption(user, "Environment", "v1");
+    expect(screen.getAllByTestId("run-warning")).toHaveLength(1);
+    expect(runButton()).toBeDisabled();
+    expect(runButton()).toHaveTextContent("Run");
+    expect(runButton()).not.toHaveTextContent("Run anyway");
+  });
+
+  it("keeps the disabled submit CTA as Run instead of Run anyway when 0 scenarios are selected", async () => {
     const user = userEvent.setup();
     state.plans[JSON.stringify({ environment: "e1" })] = {
       warnings: [
@@ -521,7 +548,6 @@ describe("RunDialog", () => {
     renderDialog({ scenarioIds: [] });
 
     await pickOption(user, "Environment", "v1");
-    expect(screen.getAllByTestId("run-warning")).toHaveLength(1);
     expect(screen.getByTestId("run-blocked")).toHaveTextContent(
       "Pick at least one scenario to run.",
     );
