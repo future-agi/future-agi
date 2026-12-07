@@ -365,6 +365,10 @@ def update_node(
     handler = _get_node_handler(node)
     if data.get("prompt_template") is not None and not handler.accepts_prompt_template:
         raise ValidationError("prompt_template can only be set on llm_prompt nodes")
+    if "ports" in data and handler.derives_ports:
+        from agent_playground.services.handlers.base import DERIVED_PORTS_MESSAGE
+
+        raise ValidationError(DERIVED_PORTS_MESSAGE)
 
     prompt_template_for_name_sync = None
     if "name" in data:
@@ -832,6 +836,21 @@ def _handle_ptv_lifecycle_on_update(
         _auto_create_edges_for_node(node)
 
 
+def _soft_delete_ports(ports: list[Port]) -> None:
+    """Soft-delete ports and every edge that starts or ends on them."""
+    now = timezone.now()
+    for port in ports:
+        Edge.no_workspace_objects.filter(source_port=port).update(
+            deleted=True, deleted_at=now
+        )
+        Edge.no_workspace_objects.filter(target_port=port).update(
+            deleted=True, deleted_at=now
+        )
+        port.deleted = True
+        port.deleted_at = now
+        port.save(skip_validation=True)
+
+
 def _reconcile_prompt_ports(node: Node, prompt_data: dict[str, Any]) -> None:
     """
     Reconcile input ports against {{variables}} in messages,
@@ -839,7 +858,6 @@ def _reconcile_prompt_ports(node: Node, prompt_data: dict[str, Any]) -> None:
 
     Uses set operations for efficient diff computation (O(n) instead of O(n²)).
     """
-    now = timezone.now()
     messages = prompt_data.get("messages", [])
     _tf = prompt_data.get("template_format") or prompt_data.get(
         "configuration", {}
@@ -870,18 +888,7 @@ def _reconcile_prompt_ports(node: Node, prompt_data: dict[str, Any]) -> None:
         ).save(skip_validation=True)
 
     # Soft-delete ports for removed variables + cascade edges
-    for name in to_remove:
-        port = existing_names[name]
-        # Cascade edges on this port
-        Edge.no_workspace_objects.filter(source_port=port).update(
-            deleted=True, deleted_at=now
-        )
-        Edge.no_workspace_objects.filter(target_port=port).update(
-            deleted=True, deleted_at=now
-        )
-        port.deleted = True
-        port.deleted_at = now
-        port.save(skip_validation=True)
+    _soft_delete_ports([existing_names[name] for name in to_remove])
 
     # Update output port data_schema if response_format provided
     response_format = prompt_data.get("response_format")

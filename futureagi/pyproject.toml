@@ -206,6 +206,8 @@ dependencies = [
     "livekit>=1.0.0",
     "retell-sdk",
     "stripe",
+    # conditional node: regex search with a timeout (stdlib re holds the GIL)
+    "regex>=2024.11.6",
 ]
 
 [project.optional-dependencies]

@@ -129,6 +129,9 @@ class GetReadyNodesOutput:
         str
     ]  # Nodes still waiting (not ready, not skip, not terminal)
     status: str
+    branch_skip_node_ids: list[str] = field(
+        default_factory=list
+    )  # Subset of skip_nodes skipped as "Branch not taken"
 
 
 @dataclass
