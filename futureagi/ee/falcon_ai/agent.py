@@ -25,6 +25,10 @@ logger = structlog.get_logger(__name__)
 
 SELF_CORRECTION_THRESHOLD = 3  # inject hint after this many consecutive errors
 REPETITION_THRESHOLD = 3  # warn if same tool called this many times
+TURN_BUDGET_NOTICE = (
+    "I stopped here because this reply reached its per-turn token limit. "
+    "Ask me to continue and I will pick up from what I have so far."
+)
 
 _UUID = r"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"
 _UUID_IN_BACKTICKS = re.compile(rf"`{_UUID}`")
@@ -49,9 +53,9 @@ def _extract_primary_entity_id(result_text: str) -> str | None:
 
 class AgentLoop:
     # Pure safety circuit breaker — should never be hit.
-    # The token budget warning (at 80% of MAX_TURN_TOKENS) is the real stopping mechanism.
     MAX_ITERATIONS = 200
-    # Token budget per turn — warn model when approaching this
+    # Token budget per turn (input + output). The model is warned at 80%; at
+    # 100% the loop stops before another model call or tool batch.
     MAX_TURN_TOKENS = 500000
 
     def __init__(self, tool_context: ToolContext, conversation):
@@ -72,6 +76,25 @@ class AgentLoop:
         self.final_turn_content = ""
         self.partial_tool_calls = []
         self.assistant_message_id = None
+        self.conversation_deleted = False
+
+    async def _conversation_deleted(self):
+        """Whether the chat was deleted while this turn ran (sticky once seen)."""
+        from ee.falcon_ai.models import Conversation
+
+        if self.conversation_deleted:
+            return True
+        if not isinstance(self.conversation, Conversation):
+            return False  # evaluation callers pass a stand-in, never deleted
+        # Read the row, not this instance: DELETE may run in another worker.
+        rows = Conversation._base_manager.filter(pk=self.conversation.pk, deleted=True)
+        self.conversation_deleted = await database_sync_to_async(rows.exists)()
+        return self.conversation_deleted
+
+    def _turn_budget_reached(self):
+        """True once this turn's input + output tokens reach MAX_TURN_TOKENS."""
+        turn_tokens = self.total_input_tokens + self.total_output_tokens
+        return bool(self.MAX_TURN_TOKENS) and turn_tokens >= self.MAX_TURN_TOKENS
 
     @staticmethod
     def _apply_precontent_to_last_user_message(
@@ -329,10 +352,18 @@ class AgentLoop:
         model_used = ""
         tool_call_counter = 0
         consecutive_errors = 0
+        budget_exhausted = False
+        repetition_warned = set()
 
         finish_reason = None
         for iteration in range(self.MAX_ITERATIONS):
-            # Force wrap-up when approaching the limit
+            # Hard stop: no new model request once the turn budget is spent.
+            if self._turn_budget_reached():
+                budget_exhausted = True
+                break
+            # A deleted chat starts no further model calls.
+            if iteration and await self._conversation_deleted():
+                break
             # Token-budget-based warning — more natural than iteration count
             turn_tokens = self.total_input_tokens + self.total_output_tokens
             budget_used = (
@@ -500,6 +531,15 @@ class AgentLoop:
 
             # If no tool calls, we're done
             if not tool_calls_accumulator:
+                break
+
+            # Usage is drained: the call that reached the budget keeps its
+            # text and billing, but its tool calls are not dispatched.
+            if self._turn_budget_reached():
+                budget_exhausted = True
+                break
+            # Nor any tool calls, if the chat was deleted during the model call.
+            if await self._conversation_deleted():
                 break
 
             # Build assistant message with tool calls for conversation.
@@ -763,7 +803,10 @@ class AgentLoop:
                 tn = log_entry["tool_name"]
                 tool_name_counts[tn] = tool_name_counts.get(tn, 0) + 1
             for tn, count in tool_name_counts.items():
-                if count == REPETITION_THRESHOLD:
+                # Once per tool, the first time its count reaches the threshold
+                # (a parallel batch can jump past it).
+                if count >= REPETITION_THRESHOLD and tn not in repetition_warned:
+                    repetition_warned.add(tn)
                     messages.append(
                         {
                             "role": "system",
@@ -786,8 +829,25 @@ class AgentLoop:
                 )
                 break
 
+        if budget_exhausted:
+            logger.warning(
+                "falcon_ai_turn_token_budget_reached",
+                conversation_id=str(getattr(self.conversation, "id", "")),
+                turn_tokens=self.total_input_tokens + self.total_output_tokens,
+            )
+            # Keep the completed work and tell the user why the reply ended.
+            notice = ("\n\n" if full_content else "") + TURN_BUDGET_NOTICE
+            full_content += notice
+            self.partial_content = full_content
+            await send_callback(
+                {
+                    "type": "text_delta",
+                    "data": {"delta": notice, "message_id": assistant_message_id},
+                }
+            )
+
         # Send completion card if we have one
-        if completion_card:
+        if completion_card and not self.conversation_deleted:
             await send_callback(
                 {
                     "type": "completion",
@@ -798,10 +858,12 @@ class AgentLoop:
                 }
             )
 
-        # Auto-generate title for new conversations
-        title = await self._maybe_generate_title(
-            user_message, full_content, send_callback
-        )
+        # Auto-generate title for new conversations (not past the turn budget)
+        title = None
+        if not self._turn_budget_reached():
+            title = await self._maybe_generate_title(
+                user_message, full_content, send_callback
+            )
 
         # Return data for saving
         return {
@@ -822,6 +884,8 @@ class AgentLoop:
     ):
         """Generate a short title for new conversations (title == 'New conversation')."""
         if self.conversation.title != "New conversation":
+            return None
+        if await self._conversation_deleted():
             return None
 
         try:

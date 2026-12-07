@@ -605,7 +605,9 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
 
             # Save assistant message to DB (includes mode update in same transaction)
             mode = result.get("mode", "")
-            await self._save_assistant_message(conversation_id, result, mode=mode)
+            saved = await self._save_assistant_message(
+                conversation_id, result, mode=mode
+            )
 
             # Emit usage event for AI credit billing.
             # The cluster-RCA agent tracks cost directly from gateway headers
@@ -626,6 +628,17 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                     str(conversation_id),
                     getattr(agent.llm_client, "_gateway_cost", 0),
                 )
+
+            if saved is None:
+                # The chat was deleted during the turn, so no reply was saved:
+                # end the stream as cancelled and announce nothing as done.
+                logger.info(
+                    "falcon_ai_turn_conversation_deleted",
+                    conversation_id=conversation_id,
+                )
+                await database_sync_to_async(stream_buffer.set_status)("cancelled")
+                self._agent_task = None
+                return
 
             # Update conversation total_tokens for compaction tracking
             turn_tokens = result.get("input_tokens", 0) + result.get("output_tokens", 0)
