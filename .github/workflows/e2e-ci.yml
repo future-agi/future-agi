@@ -191,9 +191,19 @@ jobs:
           # This checkout holds no file contents: Git fetches the script and
           # the candidate's files now. A failed fetch leaves nothing to judge,
           # and a doubt passes. Only a clash the script has read says no.
+          # git archive leaves out every path the candidate marks export-ignore
+          # in .gitattributes, so a migration could hide from the check.
+          # $GIT_DIR/info/attributes outranks every .gitattributes, so this
+          # line makes git archive keep every path (it turns off only export-ignore
+          # and export-subst; eol or filter attributes still apply, and none of
+          # them can leave a file out).
+          all_paths() {
+            local file; file=$(git rev-parse --git-path info/attributes) &&
+              mkdir -p "${file%/*}" && echo '* -export-ignore -export-subst' >> "$file"
+          }
           mkdir "$RUNNER_TEMP/candidate"
           if ! git show "$policy:$script" > "$RUNNER_TEMP/migration-leaves.py" ||
-            ! git archive HEAD ':(glob)futureagi/**/migrations/*.py' ':(glob)futureagi/**/apps.py' |
+            ! all_paths || ! git archive HEAD ':(glob)futureagi/**/migrations/*.py' ':(glob)futureagi/**/apps.py' |
               tar -x -C "$RUNNER_TEMP/candidate"; then
             echo "::warning title=Migration check::Could not read the migration files out of Git; Django's check in Backend CI decides."
             exit 0
@@ -234,9 +244,15 @@ jobs:
             exit 0
           fi
           # As above: a failed fetch leaves nothing to judge, and a doubt passes.
+          # As above: info/attributes outranks the candidate's .gitattributes,
+          # so a spec marked export-ignore is still archived and read.
+          all_paths() {
+            local file; file=$(git rev-parse --git-path info/attributes) &&
+              mkdir -p "${file%/*}" && echo '* -export-ignore -export-subst' >> "$file"
+          }
           mkdir -p "$RUNNER_TEMP/flow-ids/e2e"
           if ! git show "$policy:$script" > "$RUNNER_TEMP/flow-ids/flow-ids.mjs" ||
-            ! git archive HEAD ':(glob)e2e/flows/**/*.spec.ts' | tar -x -C "$RUNNER_TEMP/flow-ids/e2e" --strip-components=1; then
+            ! all_paths || ! git archive HEAD ':(glob)e2e/flows/**/*.spec.ts' | tar -x -C "$RUNNER_TEMP/flow-ids/e2e" --strip-components=1; then
             echo "::warning title=Flow id check::Could not read the flow specs out of Git; the flow catalog check on the last shard decides."
             exit 0
           fi
@@ -644,6 +660,15 @@ jobs:
         run: python3 -m pip install 'PyYAML==6.0.2'
       - name: Check the producer and package verification controls
         run: python3 -I -m unittest discover -s e2e/stack -p 'test_skill_*.py'
+      - name: Check the mock sign-in providers
+        # The providers' self-tests need PyJWT and cryptography, pinned as in
+        # futureagi/requirements.txt (the mock runs on the backend image). They
+        # go into a throwaway environment, so the SDK build below sees the same
+        # Python as before. A failed self-test fails this job.
+        run: |
+          uv venv --python 3.11 "$RUNNER_TEMP/mock-providers"
+          uv pip install --python "$RUNNER_TEMP/mock-providers/bin/python" 'PyJWT==2.15.1' 'cryptography==46.0.5'
+          "$RUNNER_TEMP/mock-providers/bin/python3" -I -m unittest discover -s e2e/stack/mock-google -p 'test_*.py'
       - name: Regenerate the SDK and build and verify the five Skills packages
         id: build
         env:
