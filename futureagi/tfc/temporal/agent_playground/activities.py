@@ -136,7 +136,6 @@ def _resolve_sinks(
     output_sink_configs: list | None,
     node_sink_overrides: dict | None,
     node_id: str,
-    config: dict,
 ) -> list:
     """Merge all sink sources into one flat list for a given node.
 
@@ -147,15 +146,12 @@ def _resolve_sinks(
             Passed from ExecuteGraphInput.node_sink_overrides. We pick out
             only the sinks for *this* node_id.
         node_id: The current node's ID — used to look up its overrides.
-        config: The node's Node.config from the database. May contain a
-            "_output_sinks" key with statically-configured sinks.
 
     Returns:
         Flat list of sink config dicts (each has "name" and "config" keys).
     """
     resolved = list(output_sink_configs or [])
     resolved += (node_sink_overrides or {}).get(node_id, [])
-    resolved += config.get("_output_sinks", [])
     return resolved
 
 
@@ -167,9 +163,13 @@ def _call_sinks_safe(
     inputs: dict,
     outputs: dict,
     status: str,
-    metadata: dict,
+    graph_execution_id: UUID,
+    metadata: dict | None = None,
 ) -> None:
-    """Call output sinks if any are configured. Failures are logged, never raised."""
+    """Call output sinks if any are configured. Failures are logged, never raised.
+
+    Sinks get the run id as a typed field and as metadata["graph_execution_id"].
+    """
     if not resolved_sinks:
         return
     from agent_playground.services.engine.output_sink import call_sinks
@@ -183,7 +183,11 @@ def _call_sinks_safe(
             "inputs": inputs,
             "outputs": outputs,
             "status": status,
-            "metadata": metadata,
+            "metadata": {
+                "graph_execution_id": str(graph_execution_id),
+                **(metadata or {}),
+            },
+            "graph_execution_id": graph_execution_id,
         },
     )
 
@@ -244,7 +248,6 @@ def _execute_node_sync(
             output_sink_configs,
             node_sink_overrides,
             node_id,
-            config,
         )
 
         try:
@@ -285,7 +288,7 @@ def _execute_node_sync(
                 inputs=inputs,
                 outputs=outputs,
                 status="SUCCESS",
-                metadata={"graph_execution_id": graph_execution_id},
+                graph_execution_id=UUID(graph_execution_id),
             )
 
             # Mark as SUCCESS
@@ -314,7 +317,8 @@ def _execute_node_sync(
                 inputs=locals().get("inputs", {}),
                 outputs={},
                 status="FAILED",
-                metadata={"graph_execution_id": graph_execution_id, "error": str(e)},
+                graph_execution_id=UUID(graph_execution_id),
+                metadata={"error": str(e)},
             )
 
             # Mark as FAILED
@@ -406,7 +410,7 @@ def _mark_node_skipped_sync(
 
         # Call sinks with SKIPPED status so cells get error state
         resolved_sinks = _resolve_sinks(
-            output_sink_configs, node_sink_overrides, node_id, {}
+            output_sink_configs, node_sink_overrides, node_id
         )
         _call_sinks_safe(
             resolved_sinks,
@@ -416,10 +420,8 @@ def _mark_node_skipped_sync(
             inputs={},
             outputs={},
             status="SKIPPED",
-            metadata={
-                "graph_execution_id": graph_execution_id,
-                "error": reason,
-            },
+            graph_execution_id=UUID(graph_execution_id),
+            metadata={"error": reason},
         )
 
         return {
@@ -797,7 +799,7 @@ def _finalize_module_execution_sync(
 
             # Call sinks so cell shows error state
             resolved_sinks = _resolve_sinks(
-                output_sink_configs, node_sink_overrides, module_node_id, {}
+                output_sink_configs, node_sink_overrides, module_node_id
             )
             _call_sinks_safe(
                 resolved_sinks,
@@ -807,10 +809,8 @@ def _finalize_module_execution_sync(
                 inputs={},
                 outputs={},
                 status="FAILED",
-                metadata={
-                    "graph_execution_id": parent_graph_execution_id,
-                    "error": f"Child graph execution failed: {child_status}",
-                },
+                graph_execution_id=UUID(parent_graph_execution_id),
+                metadata={"error": f"Child graph execution failed: {child_status}"},
             )
 
             return {
@@ -849,7 +849,7 @@ def _finalize_module_execution_sync(
 
         # Call sinks so cell shows the module output
         resolved_sinks = _resolve_sinks(
-            output_sink_configs, node_sink_overrides, module_node_id, {}
+            output_sink_configs, node_sink_overrides, module_node_id
         )
         _call_sinks_safe(
             resolved_sinks,
@@ -859,7 +859,7 @@ def _finalize_module_execution_sync(
             inputs={},
             outputs=module_outputs,
             status="SUCCESS",
-            metadata={"graph_execution_id": parent_graph_execution_id},
+            graph_execution_id=UUID(parent_graph_execution_id),
         )
 
         activity.logger.info(
@@ -896,7 +896,7 @@ def _finalize_module_execution_sync(
         # Best-effort sink call for error state
         try:
             resolved_sinks = _resolve_sinks(
-                output_sink_configs, node_sink_overrides, module_node_id, {}
+                output_sink_configs, node_sink_overrides, module_node_id
             )
             _call_sinks_safe(
                 resolved_sinks,
@@ -906,10 +906,8 @@ def _finalize_module_execution_sync(
                 inputs={},
                 outputs={},
                 status="FAILED",
-                metadata={
-                    "graph_execution_id": parent_graph_execution_id,
-                    "error": str(e),
-                },
+                graph_execution_id=UUID(parent_graph_execution_id),
+                metadata={"error": str(e)},
             )
         except Exception:
             pass

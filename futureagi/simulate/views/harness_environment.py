@@ -123,6 +123,7 @@ from simulate.serializers.harness_environment import (
     HarnessCapabilitySelectionReportSerializer,
     HarnessCapabilitySelectionSerializer,
     HarnessCertifiedPairingPageSerializer,
+    HarnessChooseSplitSerializer,
     HarnessDefaultMoveSerializer,
     HarnessDefaultMoveValidatingSerializer,
     HarnessDraftReviewSerializer,
@@ -184,6 +185,7 @@ from simulate.serializers.harness_environment import (
     HarnessSourcePrepareSerializer,
     HarnessSourceSummarySerializer,
     HarnessSourceUploadPrepareSerializer,
+    HarnessSplitBoardSerializer,
     HarnessSuiteMemberPageSerializer,
     HarnessSuiteMemberSerializer,
     HarnessSuiteMembersQuerySerializer,
@@ -200,6 +202,7 @@ from simulate.serializers.harness_job import (
     HARNESS_OPERATION_KEY,
     HarnessRunCreateResponseSerializer,
     HarnessRunCreateSerializer,
+    RunLimitRefusalSerializer,
 )
 from simulate.serializers.harness_run_report import (
     HarnessRunReportQuerySerializer,
@@ -606,6 +609,57 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if job is None:
             return self._not_found()
         return Response(lock_preview(job))
+
+    @validated_request(responses={200: HarnessSplitBoardSerializer})
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path="versions/lock-split",
+        url_name="lock_split",
+    )
+    def lock_split(self, request, pk=None):
+        """The default pair's tasks and the split each has or would get at lock: fixed
+        by an earlier lock, picked by a user, or the lock's own pick."""
+        from simulate.services.harness_versioning.locked_versions import split_board
+
+        version_reads.require_versioning()
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        return Response(split_board(job))
+
+    @viewer_denied("move a task between train and test")
+    @validated_request(
+        request_serializer=HarnessChooseSplitSerializer,
+        responses={
+            200: HarnessSplitBoardSerializer,
+            409: HarnessLockRefusalSerializer,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="versions/lock-split/choose",
+        url_name="lock_split_choose",
+    )
+    def lock_split_choose(self, request, pk=None):
+        """Move one task to train or test before the pair is locked (split null gives it
+        back to the lock's pick). A task an earlier lock fixed never moves."""
+        from simulate.services.harness_versioning.locked_versions import choose_split
+
+        version_reads.require_versioning()
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        return Response(
+            choose_split(
+                job,
+                request.validated_data["scenario_id"],
+                request.validated_data["split"],
+                user=request.user,
+            )
+        )
 
     @validated_request(
         query_serializer=HarnessVersionDiffQuerySerializer,
@@ -1654,6 +1708,11 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         job = self._job(request, pk)
         if job is None:
             return self._not_found()
+        # A coding agent's held-back case reads as one the environment does not have.
+        if key in _held_back_from(request, job):
+            return Response(
+                {"detail": "Scenario not found"}, status=status.HTTP_404_NOT_FOUND
+            )
         return Response(
             scenario_run_history(
                 job,
@@ -2780,14 +2839,26 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             split=query.get("split"),
             suite=lambda: all_run_keys(job, picks=picks, hidden=hidden),
         )
+        plan = preview_run(
+            job,
+            picks,
+            scenario_keys=scenario_keys,
+            hidden=hidden,
+            split=query.get("split"),
+            trials=query["trials"],
+        )
+        selected = plan["scenario_keys"] if "scenario_keys" in plan else scenario_keys
+        if selected is None:
+            selected = all_run_keys(job, picks=picks, hidden=hidden)
         return Response(
-            preview_run(
-                job,
-                picks,
-                scenario_keys=scenario_keys,
-                hidden=hidden,
-                split=query.get("split"),
-            )
+            {
+                **plan,
+                "trials": query["trials"],
+                "calls": len(selected) * query["trials"],
+                "max_executions": int(
+                    getattr(settings, "HARNESS_MAX_EXECUTIONS_PER_RUN", 200)
+                ),
+            }
         )
 
     @validated_request(
@@ -2804,6 +2875,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
 
         from simulate.models import TestExecution
         from simulate.selectors.debug_failures import connected_call_counts
+        from simulate.selectors.run_cost import run_cost_summaries
         from simulate.selectors.run_resume import resume_states
         from simulate.services.harness_versioning.read import run_version_labels
         from simulate.services.run_compare import run_versions
@@ -2874,15 +2946,20 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         )
         resumes = resume_states(runs)
         connected = connected_call_counts([run.id for run in runs])
+        costs = run_cost_summaries(runs)
         for index, (run, line) in enumerate(zip(runs, page["runs"], strict=True)):
-            line["execution"] = _execution_payload(
-                run,
-                line.pop("execution_summary"),
-                ordinal=ordinals[f"run_{index}"],
-                pinned=pinned.get(str(run.id)) or {},
-                resume=resumes[run.id],
-                connected_calls=connected[str(run.id)],
-            )
+            line["execution"] = {
+                **_execution_payload(
+                    run,
+                    line.pop("execution_summary"),
+                    ordinal=ordinals[f"run_{index}"],
+                    pinned=pinned.get(str(run.id)) or {},
+                    resume=resumes[run.id],
+                    connected_calls=connected[str(run.id)],
+                    cost=costs[run.id],
+                ),
+                **line.pop("scenario_totals"),
+            }
         return Response(page)
 
     @validated_request(
@@ -3004,7 +3081,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
     @validated_request(
         request_serializer=HarnessRunCreateSerializer,
         manual_parameters=[HARNESS_OPERATION_KEY],
-        responses={202: HarnessRunCreateResponseSerializer},
+        responses={
+            202: HarnessRunCreateResponseSerializer,
+            422: RunLimitRefusalSerializer,
+        },
         reject_unknown_fields=True,
     )
     @action(detail=True, methods=["post"])
@@ -3137,7 +3217,13 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if refusal is not None:
             return refusal
         return Response(
-            {"evaluations": addable_evals(job.run_test, eval_modality(job))}
+            {
+                "evaluations": addable_evals(
+                    job.run_test,
+                    eval_modality(job),
+                    artifact_level=job.artifact_level,
+                )
+            }
         )
 
     @viewer_denied("add evaluations")
@@ -3172,6 +3258,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 eval_modality(job),
                 required=request.validated_data.get("required"),
                 pass_threshold=request.validated_data.get("pass_threshold"),
+                artifact_level=job.artifact_level,
             )
         except EvalSelectionFull as full:
             return Response({"detail": str(full)}, status=status.HTTP_409_CONFLICT)
@@ -3247,6 +3334,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             EvalSelectionRefused,
             add_selected_eval,
             regrade_mapping,
+            require_recording_if_mapped,
         )
         from simulate.services.harness_run_evals import queue_eval_for_finished_calls
 
@@ -3295,9 +3383,13 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         try:
             with transaction.atomic():
                 eval_config = _bound_by_name(job.run_test, wanted) or add_selected_eval(
-                    job.run_test, wanted, modality
+                    job.run_test,
+                    wanted,
+                    modality,
+                    artifact_level=job.artifact_level,
                 )
-                if regrade_mapping(eval_config) is None:
+                mapping = regrade_mapping(eval_config)
+                if mapping is None:
                     # The bind above can return a row with an empty mapping
                     # -- a harness result column, or a person's eval with no
                     # inputs. A harness suite eval can still be graded, by
@@ -3314,6 +3406,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                         },
                         status=status.HTTP_400_BAD_REQUEST,
                     )
+                require_recording_if_mapped(wanted, mapping, job.artifact_level)
                 counts = queue_eval_for_finished_calls(execution, eval_config)
         except EvalSelectionFull as full:
             return Response({"detail": str(full)}, status=status.HTTP_409_CONFLICT)
@@ -3364,7 +3457,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         the run's status were put back.
         """
         from simulate.models import TestExecution
-        from simulate.services.harness_evals import is_harness_run_test
+        from simulate.services.harness_evals import (
+            EvalSelectionRefused,
+            is_harness_run_test,
+        )
         from simulate.services.run_regrade import (
             RegradeAlreadyRunning,
             RegradeDispatchFailed,
@@ -3435,6 +3531,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 eval_config_ids,
                 harness_run=harness_run,
                 enable_tool_evaluation=enable_tool_evaluation,
+                artifact_level=job.artifact_level,
             )
         except RegradeEvalNotFound:
             # An eval removed between the check above and the service's own.
@@ -3444,7 +3541,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 ),
                 status=status.HTTP_404_NOT_FOUND,
             )
-        except RegradeRefused as refused:
+        except (RegradeRefused, EvalSelectionRefused) as refused:
             return Response(
                 build_error_envelope(
                     str(refused), status_code=status.HTTP_400_BAD_REQUEST
@@ -3612,7 +3709,11 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             has_own_mapping,
             update_eval_config,
         )
-        from simulate.services.harness_evals import is_harness_run_test
+        from simulate.services.harness_evals import (
+            EvalSelectionRefused,
+            is_harness_run_test,
+            require_recording_if_mapped,
+        )
 
         job, refusal = self._run_test_job(request, pk)
         if refusal is not None:
@@ -3652,6 +3753,8 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         def keeps_its_inputs(edited):
             if not has_own_mapping(edited):
                 raise EvalConfigEditRefused(f"{name} needs at least one input mapped")
+            if "mapping" in request.validated_data:
+                require_recording_if_mapped(name, edited.mapping, job.artifact_level)
 
         try:
             with transaction.atomic():
@@ -3663,7 +3766,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                     before_save=keeps_its_inputs,
                 )
                 _touch_content(job)
-        except EvalConfigEditRefused as refused:
+        except (EvalConfigEditRefused, EvalSelectionRefused) as refused:
             return Response(
                 build_error_envelope(
                     str(refused), status_code=status.HTTP_400_BAD_REQUEST

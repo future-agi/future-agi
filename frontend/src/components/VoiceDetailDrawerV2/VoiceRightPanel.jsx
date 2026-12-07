@@ -12,6 +12,7 @@ import {
 import { normalizeEvalResult } from "src/sections/develop-detail/DataTab/common";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import CallAnalyticsView from "./CallAnalyticsView";
+import { apiMetricsOf, simulateAnalyticsProps } from "./formatters";
 import { isLiveKitProvider } from "src/sections/agents/constants";
 import ScoresListSection from "src/components/ScoresListSection/ScoresListSection";
 import { buildVoiceCallScoreSource } from "src/components/voiceAnnotationSources";
@@ -93,9 +94,7 @@ const VoiceRightPanel = ({
     const tree = data?.observation_spans || data?.observation_span;
     if (!Array.isArray(tree)) return null;
     const root = tree.find(
-      (entry) =>
-        entry?.eval_rollup &&
-        !entry?.observation_span?.parent_span_id,
+      (entry) => entry?.eval_rollup && !entry?.observation_span?.parent_span_id,
     );
     return root?.eval_rollup || null;
   }, [data?.eval_rollup, data?.observation_span, data?.observation_spans]);
@@ -183,29 +182,7 @@ const VoiceRightPanel = ({
   }, [hasLogs, hasScenarioData, hideAnnotationTab]);
 
   const analyticsProps = useMemo(() => {
-    // API-provided per-call metrics (prefer over client-computed values)
-    const apiMetrics = {
-      turnCount: data?.turn_count,
-      talkRatio: data?.talk_ratio,
-      agentTalkPercentage: data?.agent_talk_percentage,
-      avgAgentLatencyMs: data?.avg_agent_latency_ms ?? data?.avg_agent_latency,
-      userWpm: data?.user_wpm,
-      botWpm: data?.bot_wpm,
-      userInterruptionCount: data?.user_interruption_count,
-      aiInterruptionCount: data?.ai_interruption_count,
-      avgStopTimeAfterInterruptionMs: data?.avg_stop_time_after_interruption,
-    };
-
-    if (isSimulate) {
-      return {
-        transcript: data?.transcript,
-        latencies: data?.customer_latency_metrics?.system_metrics,
-        analysisSummary: data?.call_summary,
-        costBreakdown: data?.customer_cost_breakdown,
-        isLiveKit: isLiveKitProvider(data?.provider),
-        apiMetrics,
-      };
-    }
+    if (isSimulate) return simulateAnalyticsProps(data);
     const rawLog = getSpanAttributes(observationSpan)?.rawLog;
     // Prefer the customer-agent metrics the backend now surfaces
     // (voice_call_detail looks them up from the matching CallExecution).
@@ -223,7 +200,7 @@ const VoiceRightPanel = ({
       costBreakdown:
         customerCost || extractCostBreakdown(rawLog?.costBreakdown),
       isLiveKit: isLiveKitProvider(data?.provider),
-      apiMetrics,
+      apiMetrics: apiMetricsOf(data),
     };
   }, [isSimulate, data, observationSpan]);
 
@@ -513,7 +490,7 @@ const VoiceRightPanel = ({
                   },
                 });
               }}
-              />
+            />
           </ShowComponent>
 
           <ShowComponent condition={currentTab === TABS.MESSAGES}>

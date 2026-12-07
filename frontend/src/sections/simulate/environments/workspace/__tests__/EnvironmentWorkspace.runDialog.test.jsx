@@ -347,12 +347,19 @@ describe("EnvironmentWorkspace run start", () => {
           return Promise.resolve({
             data: {
               agent: [
-                { id: "a1", status: "active", is_default: true, pickable: true },
+                {
+                  id: "a1",
+                  status: "active",
+                  is_default: true,
+                  pickable: true,
+                },
               ],
               environment: [
                 { id: "e1", status: "active", is_default: true, pickable },
               ],
-              suite: [{ id: "s1", status: "active", is_default: true, pickable }],
+              suite: [
+                { id: "s1", status: "active", is_default: true, pickable },
+              ],
             },
           });
         }
@@ -440,6 +447,19 @@ describe("EnvironmentWorkspace run start", () => {
         },
         { headers: { "Idempotency-Key": "key-1" } },
       ),
+    );
+  });
+
+  it("keeps an open plan's trials when the selection bar's Run changes its scenarios", async () => {
+    getHarnessJob.mockResolvedValue(VERSIONED_JOB);
+    const user = userEvent.setup();
+    renderWorkspace();
+
+    await user.click(await headerRun());
+    await user.click(screen.getByRole("menuitem", { name: /Run here/ }));
+    await user.click(screen.getByRole("button", { name: "run selection" }));
+    expect(screen.getByTestId("run-dialog")).toHaveTextContent(
+      JSON.stringify({ scenarioIds: ["k1", "k2"], trials: 1 }),
     );
   });
 

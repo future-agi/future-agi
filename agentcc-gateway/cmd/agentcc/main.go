@@ -38,6 +38,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/webhook"
 	"github.com/futureagi/agentcc-gateway/internal/metrics"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	alertplugin "github.com/futureagi/agentcc-gateway/internal/plugins/alerting"
 	auditplugin "github.com/futureagi/agentcc-gateway/internal/plugins/audit"
@@ -85,6 +86,9 @@ func main() {
 		slog.Error("failed to resolve secrets", "error", err)
 		os.Exit(1)
 	}
+	// Configured provider credentials are removed from every error text the
+	// gateway records, whichever path served the request.
+	models.AddConfigSecrets(cfg.ProviderCredentials()...)
 
 	// Initialize logger.
 	initLogger(cfg.Logging.Level)
@@ -570,6 +574,16 @@ func main() {
 	var metricsRegistry *metrics.Registry
 	if cfg.Prometheus.Enabled {
 		metricsRegistry = metrics.NewRegistry()
+		reg := metricsRegistry
+		budgetpkg.SetUnknownPeriodObserver(func(level string) {
+			// Only known scope levels become label values, so the series stay bounded.
+			switch level {
+			case "org", "team", "user", "key", "tag", "global_org", "global_team", "global_user", "global_key", "global_tag":
+			default:
+				level = "other"
+			}
+			reg.CounterInc("agentcc_budget_unknown_period_total", "Budget counter accesses whose period name was not recognised and was treated as monthly", map[string]string{"level": level})
+		})
 		plugins = append(plugins, promplugin.New(metricsRegistry, true))
 		slog.Info("prometheus metrics enabled")
 	}
