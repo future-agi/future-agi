@@ -253,6 +253,10 @@ RETRY_WAIT_SECONDS = 3 * 3600
 ASK_AGAIN_SECONDS = 30 * 60
 # After GitHub refuses a dequeue, the loop adopts nothing for this long.
 ADOPT_PAUSE_SECONDS = 30 * 60
+# GitHub refusing the train App's merge of one member into a rollup (403:
+# the App may lack a permission the member's files need, such as
+# workflows). That member goes to the queue alone; the rest ride on.
+REFUSED_MERGE = (403, 422)
 # What a GitHub call raises: an error answer, a network failure or timeout
 # (OSError), or a broken HTTP answer.
 WRITE_ERRORS = (RuntimeError, OSError, http.client.HTTPException)
@@ -2467,6 +2471,8 @@ class Live:
                 e["done"] = "left in the queue: " + (
                     "it conflicts with dev or its batch"
                     if e["pr"] in out.get("conflicts", ())
+                    else "GitHub refused its merge into the rollup"
+                    if e["pr"] in out.get("refused", ())
                     else "the rollup did not open"
                 )
         if not inside:
@@ -2585,34 +2591,43 @@ class Live:
             f"repos/{self.repo}/git/refs",
             {"ref": f"refs/heads/{branch}", "sha": base_sha},
         )
-        head, included, conflicts = base_sha, [], []
-        for member in manifest["members"]:
-            status, out = self.app.request(
-                "POST",
-                f"repos/{self.repo}/merges",
-                {
-                    "base": branch,
-                    "head": member["head_sha"],
-                    "commit_message": merge_message(member, self.owner),
-                },
-            )
-            if status == 201:
-                if not merge_chain.signed_by(out, self.cfg.train_login):
-                    # merge_chain would read the rollup as pushed to and close
-                    # it every tick, each time after a full CI run.
-                    self.app.call("DELETE", f"repos/{self.repo}/git/refs/heads/{branch}")
-                    raise RuntimeError(
-                        f"merge {out.get('sha')} of #{member['pr']} is not signed by"
-                        f" {merge_chain.SIGNER} for {self.cfg.train_login}: no rollup opened"
-                    )
-                head = out["sha"]
-                included.append(member)
-            elif status == 409:
-                conflicts.append(member["pr"])
-            elif status != 204:  # 204: already in dev, so nothing to land
-                raise RuntimeError(
-                    f"merging #{member['pr']} into {branch}: {status} {str(out)[:300]}"
+        head, included, conflicts, refused = base_sha, [], [], {}
+        try:
+            for member in manifest["members"]:
+                status, out = self.app.request(
+                    "POST",
+                    f"repos/{self.repo}/merges",
+                    {
+                        "base": branch,
+                        "head": member["head_sha"],
+                        "commit_message": merge_message(member, self.owner),
+                    },
                 )
+                if status == 201:
+                    if not merge_chain.signed_by(out, self.cfg.train_login):
+                        # merge_chain would read the rollup as pushed to and close
+                        # it every tick, each time after a full CI run.
+                        raise RuntimeError(
+                            f"merge {out.get('sha')} of #{member['pr']} is not signed by"
+                            f" {merge_chain.SIGNER} for {self.cfg.train_login}: no rollup opened"
+                        )
+                    head = out["sha"]
+                    included.append(member)
+                elif status == 409:
+                    conflicts.append(member["pr"])
+                elif status in REFUSED_MERGE and "rate limit" not in str(out).lower():
+                    refused[member["pr"]] = f"GitHub refused the train's merge ({status}): goes alone"
+                    print(
+                        f"::warning title=train merge #{member['pr']}::{status} {str(out)[:300]}",
+                        flush=True,
+                    )
+                elif status != 204:  # 204: already in dev, so nothing to land
+                    raise RuntimeError(
+                        f"merging #{member['pr']} into {branch}: {status} {str(out)[:300]}"
+                    )
+        except Exception:
+            self.delete_branch(branch)
+            raise
         views = {m["number"]: m for m in members}
         for pr in conflicts:
             if views[pr]["in_queue"]:
@@ -2621,11 +2636,30 @@ class Live:
                 self.adopt_conflicts[pr] = (views[pr]["head_sha"], base_sha)
             else:
                 self.conflict(views[pr], base_sha)
+        for pr, why in refused.items():
+            if views[pr]["in_queue"]:
+                # Like a conflict: it stays queued, not tried again here.
+                self.adopt_conflicts[pr] = (views[pr]["head_sha"], base_sha)
+                continue
+            # Alone, like an Alone exclusion: auto-merge and the solo marker
+            # keep it off later batches on this head.
+            try:
+                self.solo(solo_entry(views[pr], why))
+            except WRITE_ERRORS as err:
+                print(f"::warning title=train solo #{pr}::{err}", flush=True)
+        if len(refused) == len(manifest["members"]):
+            # Maybe the App, not a pull request, is wrong: the tick fails and
+            # the loop stops after MAX_FAILED_TICKS. Each member went alone
+            # above, so a batch of real refusals does not come back.
+            self.delete_branch(branch)
+            raise RuntimeError(
+                f"GitHub refused the train's merge of every member {sorted(refused)}: no rollup opened"
+            )
         least = 1 if parent else max(1, min(self.cfg.min_batch, self.cfg.max_batch))
         if len(included) < least:
             # Too few to pay for a rollup's run: they re-batch next tick.
-            self.app.call("DELETE", f"repos/{self.repo}/git/refs/heads/{branch}")
-            return {"opened": None, "conflicts": conflicts}
+            self.delete_branch(branch)
+            return {"opened": None, "conflicts": conflicts, "refused": sorted(refused)}
         manifest["members"], manifest["head_sha"] = included, head
         pr = self.app.call(
             "POST",
@@ -2663,8 +2697,17 @@ class Live:
             "id": pr["node_id"],
             "branch": branch,
             "conflicts": conflicts,
+            "refused": sorted(refused),
             "included": [m["pr"] for m in included],
         }
+
+    def delete_branch(self, branch: str):
+        """A half-built rollup branch: a failed delete only warns, so the
+        error that stopped the build is the one raised."""
+        try:
+            self.app.call("DELETE", f"repos/{self.repo}/git/refs/heads/{branch}")
+        except WRITE_ERRORS as err:
+            print(f"::warning title=train branch {branch}::not deleted: {err}", flush=True)
 
     def enqueue(self, rollup: dict):
         """Into the merge queue at the head the person approved and the checks

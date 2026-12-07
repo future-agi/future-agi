@@ -1138,7 +1138,7 @@ class MinBatch(unittest.TestCase):
         })
         live = train.Live("o/r", app, FakeGitHub({}), cfg(min_batch=3))
         out = live.open_rollup([view(pr_node(n)) for n in (1, 2, 3)])
-        self.assertEqual(out, {"opened": None, "conflicts": [2]})
+        self.assertEqual(out, {"opened": None, "conflicts": [2], "refused": []})
         self.assertFalse([c for c in app.calls if c[1] == "repos/o/r/pulls"])
         self.assertTrue(any(c[0] == "DELETE" and "/git/refs/heads/" in c[1] for c in app.calls))
 
@@ -2660,7 +2660,7 @@ class LiveWrites(unittest.TestCase):
             }
         )
         out = train.Live(self.REPO, app, FakeGitHub({}), cfg()).open_rollup(self.members(1))
-        self.assertEqual(out, {"opened": None, "conflicts": [1]})
+        self.assertEqual(out, {"opened": None, "conflicts": [1], "refused": []})
         self.assertTrue(
             any(
                 c[0] == "DELETE" and "/git/refs/heads/chore/devflow-train-" in c[1]
@@ -2681,6 +2681,86 @@ class LiveWrites(unittest.TestCase):
                 train.Live(self.REPO, app, FakeGitHub({}), cfg()).open_rollup(self.members(1))
             self.assertFalse([c for c in app.calls if c[1] == f"repos/{self.REPO}/pulls"])
             self.assertTrue(any(c[0] == "DELETE" for c in app.calls), "the branch goes")
+
+    def refusing(self, refused=(2,), status=403, answer=None):
+        """The train App's client: GitHub refuses the merge of `refused`."""
+        heads = iter(["c1", "c2", "c3"])
+
+        def merge(body):
+            if int(body["head"], 16) in refused:
+                return status, answer or {"message": "Resource not accessible by integration"}
+            return 201, signed_merge(next(heads))
+
+        return FakeGitHub({
+            ("GET", f"repos/{self.REPO}/branches/dev"): (200, {"commit": {"sha": "base"}}),
+            ("POST", f"repos/{self.REPO}/merges"): merge,
+            ("POST", f"repos/{self.REPO}/pulls"): (201, {"number": 80, "node_id": "PR_80", "head": {"sha": "c2"}}),
+        })
+
+    def test_a_refused_member_goes_alone_and_the_rest_ride(self):
+        nodes = [pr_node(n) for n in (1, 2, 3)]
+        result = train.plan(data(nodes), REQUIRED, cfg(max_rollups=1))
+        self.assertEqual(result["batches"], [[1, 2, 3]])
+        app = self.refusing()
+        live = train.Live(self.REPO, app, FakeGitHub({}), cfg())
+        train.execute(result, live, {})  # no error: the loop goes on
+        body = next(c[2] for c in app.calls if c[:2] == ("POST", f"repos/{self.REPO}/pulls"))
+        self.assertEqual([m["pr"] for m in train.parse_manifest(body["body"])["members"]], [1, 3])
+        self.assertIn(("GRAPHQL", "enablePullRequestAutoMerge", {"id": "PR_2", "head": sha(2)}), app.calls)
+        solo = next(c[2]["body"] for c in app.calls if c[1] == f"repos/{self.REPO}/issues/2/comments")
+        self.assertIn("GitHub refused the train's merge (403): goes alone", solo)
+        self.assertFalse([c for c in app.calls if "/git/refs/" in c[1] and c[0] == "DELETE"], "the rollup opened")
+        # The next tick does not batch it again on this head.
+        nodes[1]["comments"]["nodes"] = [comment_by_train(solo)]
+        again = train.plan(data(nodes[1:2]), REQUIRED, cfg())
+        self.assertEqual(again["batches"], [])
+        self.assertIn("sent to the queue alone", again["excluded"][2])
+
+    def test_a_refusal_below_the_minimum_deletes_the_branch(self):
+        live = train.Live(self.REPO, self.refusing(refused=(2, 3)), FakeGitHub({}), cfg(min_batch=2))
+        out = live.open_rollup(self.members(1, 2, 3))
+        self.assertEqual(out, {"opened": None, "conflicts": [], "refused": [2, 3]})
+        self.assertTrue(any(c[0] == "DELETE" and "/git/refs/heads/" in c[1] for c in live.app.calls))
+        self.assertFalse([c for c in live.app.calls if c[1] == f"repos/{self.REPO}/pulls"])
+
+    def test_every_member_refused_fails_the_tick_and_deletes_the_branch(self):
+        for status in train.REFUSED_MERGE:
+            app = self.refusing(refused=(1, 2), status=status)
+            live = train.Live(self.REPO, app, FakeGitHub({}), cfg())
+            # The loop counts a RuntimeError as a failed tick (MAX_FAILED_TICKS).
+            with self.assertRaisesRegex(RuntimeError, r"refused the train's merge of every member \[1, 2\]"):
+                live.open_rollup(self.members(1, 2))
+            self.assertTrue(any(c[0] == "DELETE" and "/git/refs/heads/" in c[1] for c in app.calls))
+            self.assertFalse([c for c in app.calls if c[1] == f"repos/{self.REPO}/pulls"])
+            # Each goes alone first: a batch of real refusals is not tried again.
+            self.assertEqual([c[2]["id"] for c in app.calls if c[0] == "GRAPHQL"], ["PR_1", "PR_2"])
+
+    def test_a_refused_adoptee_stays_in_the_queue(self):
+        members = self.members(1, 2, 3)
+        members[1]["in_queue"] = True
+        live = train.Live(self.REPO, self.refusing(), FakeGitHub({}), cfg())
+        out = live.open_rollup(members)
+        self.assertEqual((out["opened"], out["refused"], out["included"]), (80, [2], [1, 3]))
+        self.assertEqual(live.adopt_conflicts, {2: (sha(2), "base")}, "not tried again here")
+        self.assertFalse([c for c in live.app.calls if c[0] == "GRAPHQL"], "not sent alone")
+        entry = {"pr": 2, "id": "PR_2", "head_sha": sha(2)}
+        live.take_adopted(out, [entry])
+        self.assertEqual(entry["done"], "left in the queue: GitHub refused its merge into the rollup")
+
+    def test_a_failed_solo_still_opens_the_rollup(self):
+        app = self.refusing()
+        app.graphql = mock.Mock(side_effect=RuntimeError("auto-merge refused"))
+        out = train.Live(self.REPO, app, FakeGitHub({}), cfg()).open_rollup(self.members(1, 2, 3))
+        self.assertEqual((out["opened"], out["refused"]), (80, [2]))
+
+    def test_a_server_error_or_rate_limit_fails_the_tick_and_deletes_the_branch(self):
+        for status, answer in ((502, {"message": "Bad Gateway"}),
+                               (403, {"message": "You have exceeded a secondary rate limit"})):
+            app = self.refusing(refused=(2,), status=status, answer=answer)
+            with self.assertRaisesRegex(RuntimeError, f"merging #2 into .*: {status}"):
+                train.Live(self.REPO, app, FakeGitHub({}), cfg()).open_rollup(self.members(1, 2, 3))
+            self.assertTrue(any(c[0] == "DELETE" and "/git/refs/heads/" in c[1] for c in app.calls))
+            self.assertFalse([c for c in app.calls if c[0] == "GRAPHQL"])
 
     def test_retry_reruns_failed_jobs_for_own_checks(self):
         app, actions = FakeGitHub({}), FakeGitHub({})
