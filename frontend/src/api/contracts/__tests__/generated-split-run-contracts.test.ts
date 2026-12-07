@@ -25,6 +25,21 @@ const plan = (versions: Record<string, unknown>) => ({
   runnable: true,
   blocked_code: null,
   held_back: 0,
+  // The run's calls (scenarios × trials) against the per-run ceiling.
+  trials: 2,
+  calls: 2,
+  max_executions: 200,
+  cost: {
+    available: false,
+    reason: "billing_off",
+    low: null,
+    high: null,
+    per_call_low: null,
+    per_call_high: null,
+    basis_runs: 0,
+    assumptions: [],
+    max_allowed: null,
+  },
 });
 
 describe("generated run-plan response", () => {
@@ -55,7 +70,8 @@ describe.each([
   ],
   [
     "analytics reliability row",
-    SimulateV3TestExecutionAnalyticsResponse.shape.reliability.shape.rows.element.shape,
+    SimulateV3TestExecutionAnalyticsResponse.shape.reliability.shape.rows
+      .element.shape,
   ],
   [
     "analytics evaluation",
@@ -63,20 +79,19 @@ describe.each([
   ],
   [
     "analytics provider",
-    SimulateV3TestExecutionAnalyticsResponse.shape.provider_breakdown.element.shape,
+    SimulateV3TestExecutionAnalyticsResponse.shape.provider_breakdown.element
+      .shape,
   ],
   [
     "analytics modality",
-    SimulateV3TestExecutionAnalyticsResponse.shape.modality_breakdown.element.shape,
+    SimulateV3TestExecutionAnalyticsResponse.shape.modality_breakdown.element
+      .shape,
   ],
   [
     "analytics trend",
     SimulateV3TestExecutionAnalyticsResponse.shape.trends.element.shape,
   ],
-  [
-    "calls summary",
-    SimulateV3TestExecutionCallsResponse.shape.summary.shape,
-  ],
+  ["calls summary", SimulateV3TestExecutionCallsResponse.shape.summary.shape],
 ])("generated analytics rate fields", (_name, shape) => {
   it("accepts null and zero but rejects strings", () => {
     expect(shape.pass_rate.safeParse(null).success).toBe(true);

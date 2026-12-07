@@ -58,6 +58,8 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     "/simulate/api/harness-environment-designs/documents/",
     "/simulate/api/harness-environments/*/sources/",
     "/simulate/api/harness-source-reviews/",
+    # Carries ephemeral private registry credentials on /inspect/.
+    "/simulate/api/harness-image-worlds/",
     # Signed over its raw bytes and may carry committer emails; never read early.
     "/simulate/api/harness/github/webhook/",
     # A transcript import carries the raw transcript, before redaction.
