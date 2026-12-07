@@ -689,6 +689,45 @@ class TestMCPConnectorDetailView:
         connector.refresh_from_db()
         assert connector.transport == "streamable_http"
 
+    def test_update_rejects_a_live_duplicate_name(self, auth_client, user, workspace):
+        self._connector(user, workspace)
+        other = MCPConnector.objects.create(
+            organization=user.organization,
+            workspace=workspace,
+            name="Wiki",
+            server_url="https://example.com/wiki-mcp",
+            created_by=user,
+        )
+
+        resp = auth_client.patch(self._url(other.id), {"name": "Docs"}, format="json")
+
+        assert resp.status_code == 409
+        assert resp.data["status"] is False
+        other.refresh_from_db()
+        assert other.name == "Wiki"
+
+    def test_update_takes_the_name_of_a_deleted_connector(
+        self, auth_client, user, workspace
+    ):
+        deleted = self._connector(user, workspace)
+        deleted.delete()
+        other = MCPConnector.objects.create(
+            organization=user.organization,
+            workspace=workspace,
+            name="Wiki",
+            server_url="https://example.com/wiki-mcp",
+            created_by=user,
+        )
+
+        resp = auth_client.patch(self._url(other.id), {"name": "Docs"}, format="json")
+
+        assert resp.status_code == 200
+        other.refresh_from_db()
+        assert other.name == "Docs"
+        deleted = MCPConnector.all_objects.get(id=deleted.id)
+        assert deleted.deleted is True
+        assert deleted.name != "Docs"
+
     def test_get_missing_connector_uses_error_envelope(self, auth_client):
         resp = auth_client.get(self._url(uuid.uuid4()))
 
