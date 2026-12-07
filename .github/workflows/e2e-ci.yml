@@ -71,8 +71,60 @@ env:
   BUILD_CACHE: ghcr.io/future-agi/future-agi/build-cache
 
 jobs:
-  changes:
+  queue-pool:
+    # Paid queue runners only for a candidate whose every pull request comes
+    # from this repository. Skipped unless a merge group here opted in with
+    # BACKEND_QUEUE_RUNNER=blacksmith; then no output, so every runs-on that
+    # reads it keeps its hosted label. Dependent jobs use !cancelled(), so a
+    # skipped or failed pool job never skips them. The check runs from the
+    # landed target branch (base_sha can be an unlanded entry ahead), not from
+    # the candidate, and any error answers hosted. A failed or timed-out step
+    # also answers hosted without failing this job (continue-on-error). The
+    # job continues on error too: a lost runner or the job timeout leaves no
+    # output (hosted) and does not fail the workflow, so it cannot turn a
+    # required aggregate red. No aggregate reads this job's result.
+    # !cancelled() first: a called workflow's first jobs inherit the calling
+    # job's ancestors, so the implicit success() would skip this job below a
+    # skipped caller ancestor and silently keep hosted.
+    name: Queue runner pool
+    if: ${{ !cancelled() && github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.BACKEND_QUEUE_RUNNER == 'blacksmith' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      contents: read
+      pull-requests: read # each queued pull request's head repository
+    outputs:
+      pool: ${{ steps.pool.outputs.pool }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        # A failed checkout leaves no script, and the next step answers hosted.
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          ref: ${{ github.event.merge_group.base_ref }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Paid pool only when no queued pull request comes from a fork
+        id: pool
+        # The script stops itself after 90 s. Killed or failed, it writes no
+        # output, which every consumer reads as hosted.
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ -f .github/scripts/merge_group_forks.py ]]; then
+            python3 -I .github/scripts/merge_group_forks.py
+          else
+            echo "::notice title=Queue runner pool::hosted: the target branch has no fork check yet"
+            echo "pool=hosted" >> "$GITHUB_OUTPUT"
+          fi
+
+  changes:
+    needs: queue-pool
+    if: ${{ !cancelled() }}
+    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     # The shards step retries its one GitHub API read for up to 300 s plus a
     # last 60 s try (360 s); the db step stops at 2 minutes; checkout, the
     # migration check and planning take about 2: about 10 minutes, 5 short.
@@ -120,6 +172,7 @@ jobs:
         # authority.
         env:
           BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          BASE_REF: ${{ github.event.merge_group.base_ref }}
         run: |
           set -euo pipefail
           policy=${BASE_SHA:-$GITHUB_SHA}
@@ -138,15 +191,37 @@ jobs:
           # This checkout holds no file contents: Git fetches the script and
           # the candidate's files now. A failed fetch leaves nothing to judge,
           # and a doubt passes. Only a clash the script has read says no.
+          # git archive leaves out every path the candidate marks export-ignore
+          # in .gitattributes, so a migration could hide from the check.
+          # $GIT_DIR/info/attributes outranks every .gitattributes, so this
+          # line makes git archive keep every path (it turns off only export-ignore
+          # and export-subst; eol or filter attributes still apply, and none of
+          # them can leave a file out).
+          all_paths() {
+            local file; file=$(git rev-parse --git-path info/attributes) &&
+              mkdir -p "${file%/*}" && echo '* -export-ignore -export-subst' >> "$file"
+          }
           mkdir "$RUNNER_TEMP/candidate"
           if ! git show "$policy:$script" > "$RUNNER_TEMP/migration-leaves.py" ||
-            ! git archive HEAD ':(glob)futureagi/**/migrations/*.py' ':(glob)futureagi/**/apps.py' |
+            ! all_paths || ! git archive HEAD ':(glob)futureagi/**/migrations/*.py' ':(glob)futureagi/**/apps.py' |
               tar -x -C "$RUNNER_TEMP/candidate"; then
             echo "::warning title=Migration check::Could not read the migration files out of Git; Django's check in Backend CI decides."
             exit 0
           fi
+          # In a merge group, the message also names the pull request that
+          # added each latest migration, read from this checkout's history
+          # (full, fetch-depth 0): this entry, one ahead of it in the queue, or
+          # the landed branch. On 6 Dec 2026 two queued pull requests clashed;
+          # the message told each author to merge dev, which could not show
+          # it, named neither entry, and the pair was found by hand about 40
+          # minutes later while builds behind it kept failing. This never
+          # changes the verdict. A base copy without these options ignores them.
+          queue=()
+          if [[ $GITHUB_EVENT_NAME == merge_group ]]; then
+            queue=(--git "$GITHUB_WORKSPACE" --landed "refs/remotes/origin/${BASE_REF#refs/heads/}")
+          fi
           cd "$RUNNER_TEMP/candidate"
-          python3 -I "$RUNNER_TEMP/migration-leaves.py" futureagi
+          python3 -I "$RUNNER_TEMP/migration-leaves.py" futureagi "${queue[@]}"
       - name: One spec per flow id
         # Two spec files that claim one flow id fail the flow catalog check, but
         # that check runs on each stack's last shard, after every image is built:
@@ -169,9 +244,15 @@ jobs:
             exit 0
           fi
           # As above: a failed fetch leaves nothing to judge, and a doubt passes.
+          # As above: info/attributes outranks the candidate's .gitattributes,
+          # so a spec marked export-ignore is still archived and read.
+          all_paths() {
+            local file; file=$(git rev-parse --git-path info/attributes) &&
+              mkdir -p "${file%/*}" && echo '* -export-ignore -export-subst' >> "$file"
+          }
           mkdir -p "$RUNNER_TEMP/flow-ids/e2e"
           if ! git show "$policy:$script" > "$RUNNER_TEMP/flow-ids/flow-ids.mjs" ||
-            ! git archive HEAD ':(glob)e2e/flows/**/*.spec.ts' | tar -x -C "$RUNNER_TEMP/flow-ids/e2e" --strip-components=1; then
+            ! all_paths || ! git archive HEAD ':(glob)e2e/flows/**/*.spec.ts' | tar -x -C "$RUNNER_TEMP/flow-ids/e2e" --strip-components=1; then
             echo "::warning title=Flow id check::Could not read the flow specs out of Git; the flow catalog check on the last shard decides."
             exit 0
           fi
@@ -517,9 +598,9 @@ jobs:
           echo "Registered Skills journeys for this run: $journeys"
 
   skill-packages:
-    needs: changes
-    if: needs.changes.outputs.any == 'true'
-    runs-on: ubuntu-latest
+    needs: [changes, queue-pool]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.any == 'true' }}
+    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 45
     outputs:
       sdk: ${{ fromJSON(steps.refs.outputs.sources).sdk.commit }}
@@ -579,6 +660,15 @@ jobs:
         run: python3 -m pip install 'PyYAML==6.0.2'
       - name: Check the producer and package verification controls
         run: python3 -I -m unittest discover -s e2e/stack -p 'test_skill_*.py'
+      - name: Check the mock sign-in providers
+        # The providers' self-tests need PyJWT and cryptography, pinned as in
+        # futureagi/requirements.txt (the mock runs on the backend image). They
+        # go into a throwaway environment, so the SDK build below sees the same
+        # Python as before. A failed self-test fails this job.
+        run: |
+          uv venv --python 3.11 "$RUNNER_TEMP/mock-providers"
+          uv pip install --python "$RUNNER_TEMP/mock-providers/bin/python" 'PyJWT==2.15.1' 'cryptography==46.0.5'
+          "$RUNNER_TEMP/mock-providers/bin/python3" -I -m unittest discover -s e2e/stack/mock-google -p 'test_*.py'
       - name: Regenerate the SDK and build and verify the five Skills packages
         id: build
         env:
@@ -592,8 +682,9 @@ jobs:
           retention-days: 3
           if-no-files-found: error
   application-wheels:
-    needs: skill-packages
-    runs-on: ubuntu-latest
+    needs: [skill-packages, queue-pool]
+    if: ${{ !cancelled() && needs.skill-packages.result == 'success' }}
+    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 15
     outputs:
       sha256: ${{ steps.application.outputs.sha256 }}
@@ -647,7 +738,9 @@ jobs:
     # installs it with --require-hashes against the same uv.lock sha256. It
     # runs beside the changes job, so it adds nothing to the critical path.
     name: Fetch and verify lock wheels
-    runs-on: ubuntu-latest
+    needs: queue-pool
+    if: ${{ !cancelled() }}
+    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     # The script stops retrying after 180 s; the step below caps a stalled
     # transfer at 4 minutes.
     timeout-minutes: 6
@@ -1473,12 +1566,12 @@ jobs:
       packages: read # The same read-only build cache as the ordinary legs.
     strategy:
       fail-fast: false
-      # Merge groups run all eight cohorts at once: the cohorts use the mock
+      # Merge groups run all nine cohorts at once: the cohorts use the mock
       # model, Slack and sandbox services, so the cap only spaces out runner
       # use. With four, the last wave started about 30 minutes in and set the
-      # queue's E2E wall time. Pull-request runs keep four, which keeps their
-      # share of the account's concurrent-job limit unchanged.
-      max-parallel: ${{ github.event_name == 'merge_group' && 8 || 4 }}
+      # queue's E2E wall time. Pull-request runs use five: still two waves for
+      # nine cohorts (four would make three), one job more than before.
+      max-parallel: ${{ github.event_name == 'merge_group' && 9 || 5 }}
       matrix:
         include:
           - {cohort: host, stack: distributed}
@@ -1486,7 +1579,10 @@ jobs:
           - {cohort: typescript, stack: standalone}
           - {cohort: install-turn, stack: standalone}
           - {cohort: native, stack: standalone}
+          # SKILLS-E2E-052 and 053 each have their own leg (they shared one
+          # stack and set the queue's E2E wall time); 054 is one test.
           - {cohort: campaign-sdk, stack: distributed}
+          - {cohort: campaign-installation-only, stack: distributed}
           - {cohort: campaign-cold, stack: distributed}
           - {cohort: campaign-configured, stack: distributed}
     env:
@@ -1739,6 +1835,45 @@ jobs:
           [ -s /tmp/e2e-pull.status ] || { echo "::error::The vendor image prefetch did not finish."; exit 1; }
           exit "$(cat /tmp/e2e-pull.status)"
 
+      # The saved database (futureagi/.ci/e2e_db.py), as on the ordinary legs:
+      # restored here before the boot when this run restores the stack. The
+      # run's e2e shard 2 still boots from zero and its shard 3 still checks
+      # the dump, so every cohort here restores. Not the native cohort, whose
+      # driver boots its own stack, nor the JavaScript executor's leg.
+      - name: Download the saved database dump
+        if: ${{ matrix.cohort != 'campaign-executor' && matrix.cohort != 'native' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true }}
+        # A missing copy makes the restore fall back; it never fails the leg.
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.changes.outputs.db_artifact }}
+          path: ${{ runner.temp }}/e2e-db-record
+      - name: Restore the saved database dump
+        id: db-restore
+        # Only Postgres is up: the stack's own database gets the saved dump,
+        # and the boot's migrate below has nothing to apply. On any failure,
+        # or after ten minutes, the stack is taken down with its volumes and
+        # the boot migrates from zero. The leg fails here only when a volume
+        # is left after that (exit 5): its boot would run on the database
+        # that was refused. The e2e job's count of each leg's result reads
+        # the ordinary legs alone, so no result is uploaded from here.
+        if: ${{ matrix.cohort != 'campaign-executor' && matrix.cohort != 'native' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].restore == true }}
+        env:
+          KEY: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].key }}
+          STACK: ${{ matrix.stack }}
+          RESTORE: "true"
+          ROLE: restore
+          RECORD: ${{ runner.temp }}/e2e-db-record/${{ matrix.stack }}
+          RESULT: ${{ runner.temp }}/e2e-db-result
+        run: |
+          status=0
+          timeout 600 bash futureagi/.ci/e2e-db-restore.sh || status=$?
+          if [[ $status != 0 && $status != 5 ]]; then
+            status=0
+            bash futureagi/.ci/e2e-db-restore.sh undo "the restore step stopped" || status=$?
+          fi
+          exit "$status"
+
       - name: Boot the e2e stack
         if: matrix.cohort != 'native' # the serial native driver builds its guest before boot
         id: boot
@@ -1772,11 +1907,70 @@ jobs:
           overwrite: true
           retention-days: 7
           if-no-files-found: error
+      - name: Check Temporal's eval-task search attributes
+        # As on the ordinary legs: in a run where Distributed restores, each
+        # cohort that booted lists them after its suite and fails if one the
+        # product defines is missing: without them every eval-task workflow
+        # hangs. A cohort that restored gets them from the bridge in
+        # e2e-db-restore.sh; one that fell back, from migration tracer 0093.
+        # Not the JavaScript executor's leg, which restores nothing.
+        if: ${{ !cancelled() && steps.boot.outcome == 'success' && matrix.cohort != 'campaign-executor' && matrix.stack == 'distributed' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].restore == true }}
+        timeout-minutes: 3
+        env:
+          RESULT: ${{ runner.temp }}/e2e-db-result
+        run: |
+          if ! names=$(python3 -I futureagi/.ci/e2e_db.py search-attributes futureagi/tfc/temporal/eval_tasks/search_attributes.py); then
+            # A leg whose restore read the same file fell back for it and
+            # registered nothing; only a leg that restored cannot be trusted.
+            reason=${names#*::error title=E2E database dump::}
+            if [[ $(head -n 1 "$RESULT" 2> /dev/null) == restored ]]; then
+              echo "::error title=E2E database reuse::Cannot check Temporal's eval-task search attributes on a leg that restored: ${reason//$'\n'/ }"
+              exit 1
+            fi
+            echo "::warning title=E2E database reuse::Temporal's eval-task search attributes were not checked on this leg: ${reason//$'\n'/ }"
+            exit 0
+          fi
+          errors=$(mktemp)
+          for try in 1 2 3; do
+            if listed=$(bin/e2e compose exec -T temporal temporal operator search-attribute list --address temporal:7233 --namespace default 2> "$errors"); then
+              break
+            fi
+            if [[ $try == 3 ]]; then
+              echo "::error title=E2E database reuse::Could not list Temporal's search attributes in 3 tries. The last one printed:"
+              tail -n 20 "$errors"
+              exit 1
+            fi
+            sleep 5
+          done
+          missing=()
+          for name in $names; do
+            line=$(grep -w -- "$name" <<< "$listed" || true)
+            if grep -qw Keyword <<< "$line"; then
+              echo "Temporal search attribute on this leg: $(tr -s ' \t|' ' ' <<< "$line" | sed 's/^ //; s/ $//')"
+            else
+              missing+=("$name")
+            fi
+          done
+          if ((${#missing[@]})); then
+            echo "::error title=E2E database reuse::Temporal on this leg lacks the eval-task search attributes ${missing[*]} (as Keyword). Every eval-task workflow would hang."
+            exit 1
+          fi
+      - name: Fail a dev push whose leg could not restore the saved dump
+        # After the suite and the uploads: the leg's tests ran on a database
+        # migrated from zero. A pull request or queue entry is never failed
+        # for this; a dev push shows it.
+        if: ${{ always() && steps.db-restore.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
+        run: |
+          result=$(head -n 1 "$RUNNER_TEMP/e2e-db-result")
+          if [[ $result == "fell back:"* ]]; then
+            echo "::error title=E2E database reuse::This leg could not restore the saved dump ($result). Its suite ran on a database migrated from zero."
+            exit 1
+          fi
 
   # The JavaScript executor needs no package pin, so it does not wait for the pair.
   campaign-executor:
     needs: [changes, lock-wheels]
-    if: needs.changes.outputs.any == 'true'
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.lock-wheels.result == 'success' && needs.changes.outputs.any == 'true' }}
     name: skills (${{ matrix.cohort }})
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -2033,6 +2227,45 @@ jobs:
           [ -s /tmp/e2e-pull.status ] || { echo "::error::The vendor image prefetch did not finish."; exit 1; }
           exit "$(cat /tmp/e2e-pull.status)"
 
+      # The saved database (futureagi/.ci/e2e_db.py), as on the ordinary legs:
+      # restored here before the boot when this run restores the stack. The
+      # run's e2e shard 2 still boots from zero and its shard 3 still checks
+      # the dump, so every cohort here restores. Not the native cohort, whose
+      # driver boots its own stack, nor the JavaScript executor's leg.
+      - name: Download the saved database dump
+        if: ${{ matrix.cohort != 'campaign-executor' && matrix.cohort != 'native' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true }}
+        # A missing copy makes the restore fall back; it never fails the leg.
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.changes.outputs.db_artifact }}
+          path: ${{ runner.temp }}/e2e-db-record
+      - name: Restore the saved database dump
+        id: db-restore
+        # Only Postgres is up: the stack's own database gets the saved dump,
+        # and the boot's migrate below has nothing to apply. On any failure,
+        # or after ten minutes, the stack is taken down with its volumes and
+        # the boot migrates from zero. The leg fails here only when a volume
+        # is left after that (exit 5): its boot would run on the database
+        # that was refused. The e2e job's count of each leg's result reads
+        # the ordinary legs alone, so no result is uploaded from here.
+        if: ${{ matrix.cohort != 'campaign-executor' && matrix.cohort != 'native' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].restore == true }}
+        env:
+          KEY: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].key }}
+          STACK: ${{ matrix.stack }}
+          RESTORE: "true"
+          ROLE: restore
+          RECORD: ${{ runner.temp }}/e2e-db-record/${{ matrix.stack }}
+          RESULT: ${{ runner.temp }}/e2e-db-result
+        run: |
+          status=0
+          timeout 600 bash futureagi/.ci/e2e-db-restore.sh || status=$?
+          if [[ $status != 0 && $status != 5 ]]; then
+            status=0
+            bash futureagi/.ci/e2e-db-restore.sh undo "the restore step stopped" || status=$?
+          fi
+          exit "$status"
+
       - name: Boot the e2e stack
         if: matrix.cohort != 'native' # the serial native driver builds its guest before boot
         id: boot
@@ -2066,12 +2299,74 @@ jobs:
           overwrite: true
           retention-days: 7
           if-no-files-found: error
+      - name: Check Temporal's eval-task search attributes
+        # As on the ordinary legs: in a run where Distributed restores, each
+        # cohort that booted lists them after its suite and fails if one the
+        # product defines is missing: without them every eval-task workflow
+        # hangs. A cohort that restored gets them from the bridge in
+        # e2e-db-restore.sh; one that fell back, from migration tracer 0093.
+        # Not the JavaScript executor's leg, which restores nothing.
+        if: ${{ !cancelled() && steps.boot.outcome == 'success' && matrix.cohort != 'campaign-executor' && matrix.stack == 'distributed' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].restore == true }}
+        timeout-minutes: 3
+        env:
+          RESULT: ${{ runner.temp }}/e2e-db-result
+        run: |
+          if ! names=$(python3 -I futureagi/.ci/e2e_db.py search-attributes futureagi/tfc/temporal/eval_tasks/search_attributes.py); then
+            # A leg whose restore read the same file fell back for it and
+            # registered nothing; only a leg that restored cannot be trusted.
+            reason=${names#*::error title=E2E database dump::}
+            if [[ $(head -n 1 "$RESULT" 2> /dev/null) == restored ]]; then
+              echo "::error title=E2E database reuse::Cannot check Temporal's eval-task search attributes on a leg that restored: ${reason//$'\n'/ }"
+              exit 1
+            fi
+            echo "::warning title=E2E database reuse::Temporal's eval-task search attributes were not checked on this leg: ${reason//$'\n'/ }"
+            exit 0
+          fi
+          errors=$(mktemp)
+          for try in 1 2 3; do
+            if listed=$(bin/e2e compose exec -T temporal temporal operator search-attribute list --address temporal:7233 --namespace default 2> "$errors"); then
+              break
+            fi
+            if [[ $try == 3 ]]; then
+              echo "::error title=E2E database reuse::Could not list Temporal's search attributes in 3 tries. The last one printed:"
+              tail -n 20 "$errors"
+              exit 1
+            fi
+            sleep 5
+          done
+          missing=()
+          for name in $names; do
+            line=$(grep -w -- "$name" <<< "$listed" || true)
+            if grep -qw Keyword <<< "$line"; then
+              echo "Temporal search attribute on this leg: $(tr -s ' \t|' ' ' <<< "$line" | sed 's/^ //; s/ $//')"
+            else
+              missing+=("$name")
+            fi
+          done
+          if ((${#missing[@]})); then
+            echo "::error title=E2E database reuse::Temporal on this leg lacks the eval-task search attributes ${missing[*]} (as Keyword). Every eval-task workflow would hang."
+            exit 1
+          fi
+      - name: Fail a dev push whose leg could not restore the saved dump
+        # After the suite and the uploads: the leg's tests ran on a database
+        # migrated from zero. A pull request or queue entry is never failed
+        # for this; a dev push shows it.
+        if: ${{ always() && steps.db-restore.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
+        run: |
+          result=$(head -n 1 "$RUNNER_TEMP/e2e-db-result")
+          if [[ $result == "fell back:"* ]]; then
+            echo "::error title=E2E database reuse::This leg could not restore the saved dump ($result). Its suite ran on a database migrated from zero."
+            exit 1
+          fi
 
   skills-journeys:
     needs: [changes, skill-packages, application-wheels]
+    # Its needs read queue-pool, which is usually skipped: name their results.
     if: >-
-      needs.changes.outputs.any == 'true' && needs.changes.outputs.journeys != '[]' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+      ${{ !cancelled() && needs.changes.result == 'success' && needs.skill-packages.result == 'success'
+      && needs.application-wheels.result == 'success'
+      && needs.changes.outputs.any == 'true' && needs.changes.outputs.journeys != '[]' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     permissions:
       contents: read
     uses: ./.github/workflows/skills-e2e-journeys.yml
@@ -2087,9 +2382,9 @@ jobs:
   # run on this commit, with the package pair this run built.
   skills-receipts:
     name: Skills E2E receipts
-    needs: [changes, skill-packages, application-wheels, skills, campaign-executor, skills-journeys]
+    needs: [changes, skill-packages, application-wheels, skills, campaign-executor, skills-journeys, queue-pool]
     if: ${{ !cancelled() && needs.changes.outputs.any == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - name: Every Skills job finished as this run requires
@@ -2133,9 +2428,9 @@ jobs:
             --traceai "$TRACEAI_COMMIT" --pair-sha "$PAIR_SHA" --sdk-sha "$SDK_SHA" --application-sha "$APP_SHA"
 
   error-feed:
-    name: Error Feed E2E
+    name: Error Feed E2E (${{ matrix.leg }}/3)
     needs: [changes, lock-wheels]
-    if: needs.changes.outputs.error_feed_needed == 'true'
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.lock-wheels.result == 'success' && needs.changes.outputs.error_feed_needed == 'true' }}
     runs-on: ubuntu-latest
     # Stays inside the merge queue's 240-minute check timeout: at most 45 minutes of setup,
     # 170 for the suite and 20 for receipts and teardown.
@@ -2143,9 +2438,20 @@ jobs:
     permissions:
       contents: read
       packages: read
+    strategy:
+      fail-fast: false
+      # Each leg boots its own entitled stack and runs a third of the specs,
+      # split by their test budgets (e2e/lib/shard.ts errorFeedLegSpecs), so
+      # every spec runs on exactly one leg. The job succeeds only when every
+      # leg does, and each leg's receipt also checks the whole case manifest.
+      # One leg ran the 12 cases in 24 to 32 minutes after 22 to 24 minutes
+      # of build and boot, the slowest E2E job of the run.
+      matrix:
+        leg: [1, 2, 3]
     env:
       E2E_STACK: error-feed
       E2E_ERROR_FEED_ONLY: '1'
+      E2E_ERROR_FEED_LEG: ${{ matrix.leg }}/3
       E2E_INCLUDE_QUARANTINED: '1' # Every case in this profile must actually pass.
       IMAGE_TAG: ${{ github.sha }}
     steps:
@@ -2286,7 +2592,8 @@ jobs:
         if: ${{ !cancelled() && (steps.suite.outcome == 'success' || steps.suite.outcome == 'failure') }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: error-feed-${{ github.run_id }}-${{ github.run_attempt }}
+          # One name per leg and attempt, so a re-run keeps the failed attempt's receipt.
+          name: error-feed-${{ github.run_id }}-${{ github.run_attempt }}-leg-${{ matrix.leg }}
           path: ${{ runner.temp }}/error-feed-receipt.json
           if-no-files-found: error
           retention-days: 7
@@ -2300,13 +2607,13 @@ jobs:
     permissions:
       contents: read
       actions: read
-    needs: [changes, e2e]
+    needs: [changes, e2e, queue-pool]
     if: ${{ !cancelled() && needs.changes.outputs.any == 'true' }}
     strategy:
       fail-fast: false
       matrix:
         stack: ${{ fromJSON(needs.changes.outputs.stacks) }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     # The receipts step retries GitHub API reads (shard-report.mjs: up to
     # 300 s a read, no retry pause later than 540 s after it starts), so it
     # has its own 13-minute limit: 540 s + one 60 s try in flight + about 90 s
@@ -2331,7 +2638,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22.18"
-          cache: yarn
+          cache: ${{ needs.queue-pool.outputs.pool != 'blacksmith' && 'yarn' || '' }}
           cache-dependency-path: e2e/yarn.lock
 
       - name: Install harness
@@ -2405,7 +2712,7 @@ jobs:
     # did with it (restored, fell back and why, missed, booted from zero),
     # in the run's summary. Nothing waits for this job.
     name: e2e saved database (${{ matrix.stack }})
-    needs: [changes, e2e]
+    needs: [changes, e2e, queue-pool]
     # A job's condition cannot read its matrix: any stack restoring starts
     # the job, and each stack's steps check their own. Not when the change
     # needs no E2E: no leg ran.
@@ -2414,7 +2721,7 @@ jobs:
       fail-fast: false
       matrix:
         stack: ${{ fromJSON(needs.changes.outputs.stacks) }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 5
     # The workflow's own permissions (contents: read): nothing more.
     steps:
@@ -2437,9 +2744,9 @@ jobs:
 
   e2e-tests:
     name: E2E Tests Pass
-    needs: [changes, e2e, report, skills-receipts, error-feed]
+    needs: [changes, e2e, report, skills-receipts, error-feed, queue-pool]
     if: ${{ always() }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - name: Fail closed unless the suite and its report passed, or nothing needed to run
@@ -2498,7 +2805,7 @@ jobs:
     # failure never changes the required verdict. Default permissions (read).
     name: Record the tested merge candidate
     needs: [changes, e2e-tests]
-    if: ${{ github.event_name == 'pull_request' && needs.e2e-tests.result == 'success' && needs.changes.outputs.any == 'true' }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.e2e-tests.result == 'success' && needs.changes.outputs.any == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

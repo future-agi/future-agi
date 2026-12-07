@@ -168,6 +168,7 @@ describe("toVersion", () => {
       checkFailure: null,
       environmentsCount: 0,
       source: null,
+      librarySkills: [],
     });
   });
 

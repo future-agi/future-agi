@@ -921,6 +921,7 @@ def _connector_credential_readiness(
     scanned_files=0,
     required_credential_files=(),
     source_api_keys=(),
+    optional_source_api_keys=(),
 ):
     """Readiness report the create form renders: which target aliases are still missing.
 
@@ -964,6 +965,15 @@ def _connector_credential_readiness(
         [] if remote else sorted((set(source_api_keys) & verifiable) - required_files)
     )
     api_missing = [name for name in api_keys if name not in provided]
+    optional_api_keys = (
+        []
+        if remote
+        else sorted(
+            (set(optional_source_api_keys) & verifiable)
+            - required_files
+            - set(api_keys)
+        )
+    )
     if connector == "auto":
         families = dict(CONNECTOR_ALIASES)
         # A complete family of any kind satisfies the run (see missing_provider_credentials),
@@ -1012,6 +1022,15 @@ def _connector_credential_readiness(
         }
         for name in api_keys
     )
+    requirements.extend(
+        {
+            "environment_name": name,
+            "purpose": "API key the agent's code reads",
+            "required": False,
+            "status": "configured" if name in provided else "optional",
+        }
+        for name in optional_api_keys
+    )
     choices = []
     if connector == "auto" and len(required) > 1:
         choices.append(
@@ -1042,7 +1061,7 @@ def _preflight_source_connectors(organization, payload, workspace_id=None):
     credential family the agent actually uses instead of every family."""
     from simulate.services.hosted_harness_gateway import (
         HostedSourceAcquirer,
-        detect_source_api_keys,
+        detect_source_api_key_reads,
         detect_source_credentials,
     )
 
@@ -1050,7 +1069,7 @@ def _preflight_source_connectors(organization, payload, workspace_id=None):
     # is checked through its authenticated target lookup below, not by invoking
     # the repository source scanner with a synthetic source.
     if payload["source"]["kind"] in {"remote", "provider"}:
-        return [], [], 0, []
+        return [], [], 0, [], []
     probe = HostedHarnessJob(
         organization=organization, workspace_id=workspace_id, payload=payload
     )
@@ -1059,21 +1078,31 @@ def _preflight_source_connectors(organization, payload, workspace_id=None):
     detected, required_files, scanned = detect_source_credentials(
         archive, subfolder=subfolder
     )
-    api_keys = detect_source_api_keys(archive, subfolder=subfolder)
+    api_keys, optional_api_keys = detect_source_api_key_reads(
+        archive, subfolder=subfolder
+    )
     if payload["agent"]["connector"] != "auto":
         detected = []
-    return detected, required_files, scanned, api_keys
+    return detected, required_files, scanned, api_keys, optional_api_keys
 
 
-def scan_parts(analysis) -> tuple[list[str], list[str], int, list[str]]:
-    if len(analysis) == 2:
-        detected, scanned = analysis
-        return list(detected), [], scanned, []
-    if len(analysis) == 3:
-        detected, required_files, scanned = analysis
-        return list(detected), list(required_files), scanned, []
-    detected, required_files, scanned, api_keys = analysis
-    return list(detected), list(required_files), scanned, list(api_keys)
+def scan_parts(
+    analysis,
+) -> tuple[list[str], list[str], int, list[str], list[str]]:
+    """A source scan as (connectors, required files, files scanned, required API keys,
+    optional API keys); an older, shorter scan has none of the later parts."""
+    detected, required_files, scanned, api_keys, optional_api_keys = (
+        [*analysis[:1], [], analysis[1], [], []]
+        if len(analysis) == 2
+        else [*analysis, [], [], []][:5]
+    )
+    return (
+        list(detected),
+        list(required_files),
+        scanned,
+        list(api_keys),
+        list(optional_api_keys),
+    )
 
 
 def _validate_required_credential_files(
@@ -1473,10 +1502,12 @@ def run_preflight_checks(
             )
         except HostedHarnessError as exc:
             source_error = exc
-            analysis = ([], [], 0, [])
-    detected, required_files, scanned, api_keys = scan_parts(analysis)
+            analysis = ([], [], 0, [], [])
+    detected, required_files, scanned, api_keys, optional_api_keys = scan_parts(
+        analysis
+    )
     secret_readiness = _connector_credential_readiness(
-        secret_payload, detected, scanned, required_files, api_keys
+        secret_payload, detected, scanned, required_files, api_keys, optional_api_keys
     )
     secret_probe = _preflight_credential_probe(secret_payload)
     secret_readiness["report"]["probe"] = secret_probe
@@ -1494,7 +1525,7 @@ def run_preflight_checks(
         secret_readiness,
         secret_probe,
         source_error,
-        (detected, required_files, scanned, api_keys),
+        (detected, required_files, scanned, api_keys, optional_api_keys),
     )
 
 
@@ -3162,6 +3193,7 @@ class HostedHarnessProvider:
             VersionPicks,
             create_selected_harness_run,
             fail_unscheduled_run,
+            requeue_unscheduled_run,
         )
         from simulate.services.hosted_harness_ingress import _public_base_url
         from simulate.temporal.client import start_hosted_harness_gateway_workflow
@@ -3246,54 +3278,10 @@ class HostedHarnessProvider:
                 apply_policy=True,
             )
             retry_dispatch = False
-            if (
-                not created
-                and child.state == HostedHarnessJob.State.FAILED
-                and (child.failure or {}).get("code") == "scheduler_unavailable"
-            ):
-                with transaction.atomic():
-                    child = (
-                        HostedHarnessJob.no_workspace_objects.select_for_update().get(
-                            id=child.id
-                        )
-                    )
-                    if (
-                        child.state == HostedHarnessJob.State.FAILED
-                        and (child.failure or {}).get("code") == "scheduler_unavailable"
-                    ):
-                        now = timezone.now()
-                        child.state = HostedHarnessJob.State.QUEUED
-                        child.current_stage = "queued"
-                        child.completed_count = 0
-                        child.failed_count = 0
-                        child.uploaded_artifact_bytes = 0
-                        child.terminal_at = None
-                        child.failure = None
-                        child.content_updated_at = now
-                        child.save(
-                            update_fields=[
-                                "state",
-                                "current_stage",
-                                "completed_count",
-                                "failed_count",
-                                "uploaded_artifact_bytes",
-                                "terminal_at",
-                                "failure",
-                                "content_updated_at",
-                                "updated_at",
-                            ]
-                        )
-                        TestExecution.no_workspace_objects.filter(
-                            id=child.test_execution_id
-                        ).update(
-                            status=TestExecution.ExecutionStatus.PENDING,
-                            started_at=now,
-                            completed_at=None,
-                            completed_calls=0,
-                            failed_calls=0,
-                            error_reason=None,
-                        )
-                        retry_dispatch = True
+            if not created:
+                requeued = requeue_unscheduled_run(child)
+                if requeued is not None:
+                    child, retry_dispatch = requeued, True
 
             if created or retry_dispatch:
                 retry_cfg = child.payload["retry"]

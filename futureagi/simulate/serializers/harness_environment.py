@@ -2269,6 +2269,49 @@ class HarnessLockPreviewSerializer(serializers.Serializer):
     test_target = serializers.IntegerField(allow_null=True)
 
 
+class HarnessSplitBoardTaskSerializer(serializers.Serializer):
+    scenario_id = serializers.UUIDField()
+    key = serializers.CharField()
+    name = serializers.CharField(allow_blank=True)
+    category = serializers.CharField(allow_blank=True)
+    split = serializers.ChoiceField(choices=["train", "test"])
+
+    def get_fields(self) -> dict[str, serializers.Field]:
+        # `source` is also an attribute every Field has, so the field is added here, not declared.
+        return {
+            **super().get_fields(),
+            "source": serializers.ChoiceField(
+                choices=["fixed", "chosen", "planned"],
+                help_text=(
+                    "fixed: an earlier lock fixed it, it can't move; chosen: a user picked it;"
+                    " planned: the lock's own pick, still movable."
+                ),
+            ),
+        }
+
+
+class HarnessSplitBoardSerializer(serializers.Serializer):
+    """The default pair's tasks with the split each has or would get at lock."""
+
+    locked_version = serializers.CharField(
+        allow_null=True, help_text="The lock label once this pair is locked."
+    )
+    tasks = HarnessSplitBoardTaskSerializer(many=True)
+    preview = HarnessLockPreviewSerializer()
+
+
+class HarnessChooseSplitSerializer(StrictInputSerializer):
+    scenario_id = serializers.UUIDField()
+    split = serializers.ChoiceField(
+        choices=["train", "test"],
+        allow_null=True,
+        help_text="null gives the task back to the lock's own pick.",
+    )
+
+    class Meta:
+        swagger_schema_fields = {"additionalProperties": False}
+
+
 class HarnessVersionsSerializer(serializers.Serializer):
     """Every version of an environment's three pieces, newest first."""
 
