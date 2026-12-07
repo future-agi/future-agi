@@ -77,6 +77,10 @@ _NEVER_ALLOWED_NETWORKS = tuple(
 # NAT64 prefix (RFC 8215) can embed it anywhere, so it is never reachable.
 _NAT64_WELL_KNOWN = ipaddress.ip_network("64:ff9b::/96")
 _NAT64_LOCAL_USE = ipaddress.ip_network("64:ff9b:1::/48")
+# ::/8 holds the unspecified and loopback addresses and the IPv4-compatible
+# (RFC 4291) and IPv4-translated (RFC 2765) forms, as well as the IPv4-mapped
+# and well-known NAT64 ranges, which are classified by the address they carry.
+_IPV6_ZERO_BLOCK = ipaddress.ip_network("::/8")
 # 100.64.0.0/10 is RFC 6598 carrier-grade NAT (used by some cloud providers,
 # Tailscale). Not covered by ipaddress.is_private/is_reserved.
 _CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
@@ -145,7 +149,8 @@ def is_valid_url(url_string: str) -> bool:
 def classify_ip(ip: str | ipaddress.IPv4Address | ipaddress.IPv6Address) -> IPClass:
     """Classify an address. IPv6 forms that embed an IPv4 address (mapped,
     6to4, NAT64) count as that IPv4 address; Teredo, local-use NAT64 and the
-    deprecated IPv4-compatible form are never reachable."""
+    rest of ::/8 (IPv4-compatible and IPv4-translated forms) are never
+    reachable."""
     ip = ipaddress.ip_address(ip)
     if ip.version == 6:
         if ip.teredo:
@@ -154,8 +159,13 @@ def classify_ip(ip: str | ipaddress.IPv4Address | ipaddress.IPv6Address) -> IPCl
             # The IPv4 address may sit anywhere in it (RFC 8215), so the
             # address it reaches cannot be told.
             return IPClass.NEVER
-        if int(ip) >> 32 == 0:
-            # ::, ::1 and the deprecated IPv4-compatible ::a.b.c.d (RFC 4291).
+        if (
+            ip in _IPV6_ZERO_BLOCK
+            and ip.ipv4_mapped is None
+            and ip not in _NAT64_WELL_KNOWN
+        ):
+            # ::, ::1, IPv4-compatible ::a.b.c.d and IPv4-translated
+            # ::ffff:0:a.b.c.d: never unpacked, so they can only be refused.
             return IPClass.NEVER
         if ip.ipv4_mapped:
             ip = ip.ipv4_mapped

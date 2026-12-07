@@ -21,6 +21,11 @@ from tfc.utils.ssrf_guard import IPClass, classify_ip
         ("::a9fe:a9fe", IPClass.NEVER),  # ::169.254.169.254
         ("::a00:5", IPClass.NEVER),  # ::10.0.0.5
         ("::808:808", IPClass.NEVER),  # ::8.8.8.8
+        # IPv4-translated form (RFC 2765), whatever it embeds.
+        ("::ffff:0:7f00:1", IPClass.NEVER),  # 127.0.0.1
+        ("::ffff:0:808:808", IPClass.NEVER),  # 8.8.8.8
+        # Elsewhere in ::/8.
+        ("::1:0:0:1", IPClass.NEVER),
         # 6to4: bits 16-48 are the IPv4 address.
         ("2002:7f00:1::", IPClass.NEVER),  # 127.0.0.1
         ("2002:a9fe:a9fe::1", IPClass.NEVER),  # 169.254.169.254
@@ -89,7 +94,7 @@ def test_safe_fetch_refuses_embedded_forms_when_private_addresses_are_allowed(ur
 
 @pytest.mark.parametrize(
     "address",
-    ["64:ff9b:1::a00:5", "::a00:5", "::808:808", "::", "::1"],
+    ["64:ff9b:1::a00:5", "::a00:5", "::808:808", "::ffff:0:a00:5", "::", "::1"],
 )
 def test_forms_that_cannot_be_told_stay_refused_when_private_is_allowed(address):
     from tfc.utils.ssrf_guard import SsrfBlocked, _reject_unsafe_ip
