@@ -244,7 +244,9 @@ class Config:
         # A rollup costs its own full run: fewer members than this go to the
         # queue alone after max_wait_min instead.
         self.min_batch = env_int("DEVFLOW_TRAIN_MIN_BATCH", 3)
-        self.max_wait_min = env_int("DEVFLOW_TRAIN_MAX_WAIT_MIN", 20)
+        # At 2 to 4 merges an hour, 3 ready pull requests rarely meet within
+        # 20 min: a short wait sends most of them alone.
+        self.max_wait_min = env_int("DEVFLOW_TRAIN_MAX_WAIT_MIN", 120)
         # Rollups in flight. A rollup runs its own CI for an hour or more
         # before it enqueues, so the queue's depth does not gate building one.
         self.max_rollups = env_int("DEVFLOW_TRAIN_MAX_ROLLUPS", 4)

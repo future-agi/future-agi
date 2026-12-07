@@ -776,10 +776,14 @@ class MinBatch(unittest.TestCase):
 
         with mock.patch.dict(os.environ, {}, clear=True):
             c = train.Config()
-            self.assertEqual((c.min_batch, c.max_wait_min), (3, 20))
+            self.assertEqual((c.min_batch, c.max_wait_min), (3, 120))
+            self.assertFalse(c.auto_approve, "rollup auto-approval is off unless asked")
         with mock.patch.dict(os.environ, {"DEVFLOW_TRAIN_MIN_BATCH": "4", "DEVFLOW_TRAIN_MAX_WAIT_MIN": "5"}):
             c = train.Config()
             self.assertEqual((c.min_batch, c.max_wait_min), (4, 5))
+        for value, on in (("true", True), ("1", False), ("TRUE", False), ("yes", False)):
+            with mock.patch.dict(os.environ, {"DEVFLOW_TRAIN_AUTO_APPROVE": value}):
+                self.assertEqual(train.Config().auto_approve, on, value)
 
     def test_two_fresh_wait_then_go_alone(self):
         c = cfg(min_batch=3)
