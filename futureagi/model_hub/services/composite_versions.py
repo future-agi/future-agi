@@ -1,6 +1,7 @@
 """Composite evaluator version snapshots and restore operations."""
 
 import copy
+import math
 import uuid
 
 from django.db import transaction
@@ -151,7 +152,7 @@ def _resolve_child_pinned_versions(child_ids, child_pinned_versions):
         try:
             child_uuid = uuid.UUID(child_id)
             version_uuid = uuid.UUID(version_id)
-        except (ValueError, TypeError) as exc:
+        except ValueError as exc:
             raise ValueError(
                 f"Pinned version {version_id} is invalid for child template {child_id}."
             ) from exc
@@ -254,6 +255,7 @@ def _validate_and_apply_restore(
     child_ids: list[str] = []
     seen_child_ids: set[str] = set()
     recorded_names: dict[str, str] = {}
+    parsed_children: list[tuple[str, int, float | int, dict, object]] = []
     for entry in children_spec:
         if not isinstance(entry, dict):
             raise CompositeVersionNotRestorable(
@@ -270,14 +272,57 @@ def _validate_and_apply_restore(
             raise CompositeVersionNotRestorable(
                 "This version does not record its evaluators."
             )
-        cid = str(raw_child_id)
+        raw_id_str = str(raw_child_id).strip()
+        try:
+            cid = str(uuid.UUID(raw_id_str))
+        except ValueError:
+            cid = raw_id_str
         if cid in seen_child_ids:
             raise CompositeVersionNotRestorable(
                 "This version does not record its evaluators."
             )
         seen_child_ids.add(cid)
         child_ids.append(cid)
-        recorded_names[cid] = str(entry.get("child_name") or cid)
+        normalized_name = " ".join(str(entry.get("child_name") or "").split())
+        recorded_names[cid] = normalized_name or cid
+
+        raw_config = entry.get("config")
+        if raw_config is not None and not isinstance(raw_config, dict):
+            raise CompositeVersionNotRestorable(
+                f"Evaluator '{_format_eval_name(recorded_names[cid])}' has an "
+                "invalid configuration."
+            )
+        raw_weight = entry.get("weight")
+        if raw_weight is not None and (
+            isinstance(raw_weight, bool)
+            or not isinstance(raw_weight, (int, float))
+            or not math.isfinite(raw_weight)
+        ):
+            raise CompositeVersionNotRestorable(
+                f"Evaluator '{_format_eval_name(recorded_names[cid])}' has an "
+                "invalid weight."
+            )
+        parsed_children.append(
+            (
+                cid,
+                order,
+                1.0 if raw_weight is None else raw_weight,
+                raw_config or {},
+                entry.get("pinned_version_id"),
+            )
+        )
+
+    max_desc_len = getattr(
+        EvalTemplate._meta.get_field("description"), "max_length", None
+    )
+    if (
+        version.criteria is not None
+        and max_desc_len is not None
+        and len(version.criteria) > max_desc_len
+    ):
+        raise CompositeVersionNotRestorable(
+            f"This version's description exceeds the {max_desc_len}-character limit."
+        )
 
     found_children = find_composite_children(
         child_ids,
@@ -310,14 +355,14 @@ def _validate_and_apply_restore(
                 raise CompositeVersionNotRestorable(str(exc)) from exc
 
     pin_map = {
-        str(entry["child_id"]): entry["pinned_version_id"]
-        for entry in children_spec
-        if entry.get("pinned_version_id")
+        cid: pinned_version_id
+        for cid, _order, _weight, _cfg, pinned_version_id in parsed_children
+        if pinned_version_id
     }
     resolved_pins: dict[str, EvalTemplateVersion | None] = {}
     if pin_map:
         try:
-            resolved_pins = _resolve_child_pinned_versions(child_ids, pin_map) or {}
+            resolved_pins = _resolve_child_pinned_versions(child_ids, pin_map)
         except ValueError as exc:
             failed_name = _name_for_failed_pin(str(exc), recorded_names)
             raise CompositeVersionNotRestorable(
@@ -347,13 +392,13 @@ def _validate_and_apply_restore(
         [
             CompositeEvalChild(
                 parent=locked_parent,
-                child=found_children[str(entry["child_id"])],
-                order=entry["order"],
-                weight=1.0 if entry.get("weight") is None else entry["weight"],
-                config=copy.deepcopy(entry.get("config") or {}),
-                pinned_version=resolved_pins.get(str(entry["child_id"])),
+                child=found_children[cid],
+                order=order,
+                weight=weight,
+                config=copy.deepcopy(cfg),
+                pinned_version=resolved_pins.get(cid),
             )
-            for entry in children_spec
+            for cid, order, weight, cfg, _pinned_version_id in parsed_children
         ]
     )
 
@@ -383,26 +428,59 @@ def _validate_and_apply_restore(
     locked_parent.save(update_fields=update_fields)
 
 
+def _lock_parent_and_version(
+    parent, version, *, organization
+) -> tuple[EvalTemplate, EvalTemplateVersion]:
+    if parent is None or getattr(parent, "pk", None) is None:
+        raise CompositeVersionNotRestorable("Composite evaluator no longer exists.")
+    if version is None or getattr(version, "pk", None) is None:
+        raise CompositeVersionNotRestorable("This version no longer exists.")
+
+    locked_parent = (
+        EvalTemplate.no_workspace_objects.select_for_update()
+        .filter(
+            pk=parent.pk,
+            deleted=False,
+            organization=organization,
+            owner=OwnerChoices.USER.value,
+            template_type="composite",
+        )
+        .first()
+    )
+    if locked_parent is None:
+        raise CompositeVersionNotRestorable("Composite evaluator no longer exists.")
+
+    locked_version = EvalTemplateVersion.objects.filter(
+        pk=version.pk,
+        eval_template=locked_parent,
+        deleted=False,
+    ).first()
+    if locked_version is None:
+        raise CompositeVersionNotRestorable("This version no longer exists.")
+
+    return locked_parent, locked_version
+
+
 def set_composite_default(parent, version, *, organization, user_child_scope) -> None:
     if organization is None:
         raise CompositeVersionNotRestorable(
             "Organization is required to restore a composite version."
         )
     with transaction.atomic():
-        locked_parent = EvalTemplate.no_workspace_objects.select_for_update().get(
-            pk=parent.pk
+        locked_parent, locked_version = _lock_parent_and_version(
+            parent, version, organization=organization
         )
         _validate_and_apply_restore(
             locked_parent,
-            version,
+            locked_version,
             organization=organization,
             user_child_scope=user_child_scope,
         )
         EvalTemplateVersion.objects.filter(
             eval_template=locked_parent, is_default=True
-        ).exclude(pk=version.pk).update(is_default=False)
-        version.is_default = True
-        version.save(update_fields=["is_default"])
+        ).exclude(pk=locked_version.pk).update(is_default=False)
+        locked_version.is_default = True
+        locked_version.save(update_fields=["is_default"])
 
 
 def restore_composite_as_new_version(
@@ -413,35 +491,35 @@ def restore_composite_as_new_version(
             "Organization is required to restore a composite version."
         )
     with transaction.atomic():
-        locked_parent = EvalTemplate.no_workspace_objects.select_for_update().get(
-            pk=parent.pk
+        locked_parent, locked_version = _lock_parent_and_version(
+            parent, source_version, organization=organization
         )
         _validate_and_apply_restore(
             locked_parent,
-            source_version,
+            locked_version,
             organization=organization,
             user_child_scope=user_child_scope,
         )
         new_version: EvalTemplateVersion = EvalTemplateVersion.objects.create_version(
             eval_template=locked_parent,
-            prompt_messages=copy.deepcopy(source_version.prompt_messages or []),
-            config_snapshot=copy.deepcopy(source_version.config_snapshot or {}),
-            criteria=source_version.criteria or "",
-            model=source_version.model or "",
+            prompt_messages=copy.deepcopy(locked_version.prompt_messages or []),
+            config_snapshot=copy.deepcopy(locked_version.config_snapshot or {}),
+            criteria=locked_version.criteria or "",
+            model=locked_version.model or "",
             user=user,
             organization=organization,
             workspace=getattr(locked_parent, "workspace", None),
-            output_type_normalized=source_version.output_type_normalized,
-            pass_threshold=source_version.pass_threshold,
-            choice_scores=copy.deepcopy(source_version.choice_scores),
-            error_localizer_enabled=source_version.error_localizer_enabled,
+            output_type_normalized=locked_version.output_type_normalized,
+            pass_threshold=locked_version.pass_threshold,
+            choice_scores=copy.deepcopy(locked_version.choice_scores),
+            error_localizer_enabled=locked_version.error_localizer_enabled,
             eval_tags=(
-                list(source_version.eval_tags)
-                if source_version.eval_tags is not None
+                list(locked_version.eval_tags)
+                if locked_version.eval_tags is not None
                 else None
             ),
-            choices=copy.deepcopy(source_version.choices),
-            multi_choice=source_version.multi_choice,
+            choices=copy.deepcopy(locked_version.choices),
+            multi_choice=locked_version.multi_choice,
             make_default=True,
         )
         return new_version
