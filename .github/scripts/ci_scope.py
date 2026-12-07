@@ -20,12 +20,20 @@ METADATA = {b".git-blame-ignore-revs", b"BRANCH_NAMING_CONVENTION.md"}
 # only these (and nothing in BACKEND_READS) leaves the backend suite to the
 # merge queue, which runs it in full on every group.
 BACKEND_FREE = ("frontend/**", "docs/**", "e2e/**", "*.md")
-# What the backend suite reads from those trees. test_ci_scope.py collects
-# the paths the backend sources name and keeps this list complete.
+# What the backend suite reads from those trees. test_ci_scope.py fails when
+# a backend source names an existing path there (a quoted "frontend/..."
+# literal, or a ROOT / "frontend" / ... chain) that this list does not cover.
+# A path built another way is not seen; the merge queue still tests it.
+# README.md and docs/readme/ link into the configuration reference, whose
+# anchors tests/test_env_reference.py checks in every tracked file.
 BACKEND_READS = (
     "INSTALLATION.md",
-    "e2e/lib/**",
-    "e2e/scripts/**",
+    "README.md",
+    "docs/readme/**",
+    "e2e/lib/managed-mock-background.py",
+    # typesafe-live-provisioning.mjs imports these two.
+    "e2e/lib/typesafe-*.ts",
+    "e2e/scripts/typesafe-live-provisioning.mjs",
     "e2e/stack/**",
     "frontend/Dockerfile*",
     "frontend/docker-entrypoint.sh",
@@ -449,13 +457,13 @@ def plan(
                 pass
     proposed = paths is None or bool(paths - METADATA)
     active = mode == "qualified" and candidate
-    # No narrowing until a trusted repository variable explicitly opts in.
+    # No metadata-only narrowing until a trusted repository variable opts in.
     selected = proposed or not active
     flags = dict.fromkeys(SUITES, selected)
-    # backend_to_queue: a pull request into dev, without the ci:full label or
-    # the BACKEND_FULL_ON_PULL_REQUESTS switch. Its merge group runs the full
-    # backend suite, so the pull request skips it when nothing it changed is
-    # backend input. Unknown impact runs it.
+    # Separate and on by default: backend_to_queue is a pull request into dev,
+    # without the ci:full label or the BACKEND_FULL_ON_PULL_REQUESTS=on switch.
+    # Its merge group runs the full backend suite, so the pull request skips
+    # it when nothing it changed is backend input. Unknown impact runs it.
     backend_left = (
         backend_to_queue
         and event == "pull_request"

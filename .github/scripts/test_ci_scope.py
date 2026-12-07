@@ -973,7 +973,7 @@ class CandidateScope(unittest.TestCase):
             ("frontend/src/pages/home.jsx",),
             ("frontend/package.json", "frontend/yarn.lock"),
             ("docs/guide.md", "e2e/flows/login.spec.ts"),
-            ("README.md", ".git-blame-ignore-revs"),
+            ("CONTRIBUTING.md", ".git-blame-ignore-revs"),
             ("frontend/src/sections/evals/other.jsx",),
         ):
             with self.subTest(paths=paths):
@@ -995,6 +995,8 @@ class CandidateScope(unittest.TestCase):
             ("frontend/Dockerfile",),
             ("e2e/stack/e2e.env",),
             ("INSTALLATION.md",),
+            ("README.md",),
+            ("docs/readme/README.fr.md",),
             # Backend code, CI and Markdown outside the repository root.
             ("frontend/src/pages/home.jsx", "futureagi/tracer/views.py"),
             ("frontend/src/pages/home.jsx", ".github/workflows/backend-ci.yml"),
@@ -1664,8 +1666,7 @@ class CandidateScope(unittest.TestCase):
 
 # Paths outside the backend that its sources name without reading them.
 NAMED_NOT_READ = {
-    # .ci/test_e2e_db.py writes these into a temporary repository.
-    "README.md",
+    # .ci/test_e2e_db.py writes it into a temporary repository.
     "frontend/package.json",
     # tracer/tests/test_simulation_managers.py joins the generated contract
     # files to it; BACKEND_READS lists those files.
@@ -1702,9 +1703,38 @@ class BackendReads(unittest.TestCase):
                 continue
             seen.add(path)
             with self.subTest(path=path):
-                self.assertIn(path, NAMED_NOT_READ)
+                self.assertIn(
+                    path,
+                    NAMED_NOT_READ,
+                    "A backend source names this path. If a backend test reads"
+                    " it, add it to BACKEND_READS in ci_scope.py; if not (a"
+                    " temporary file, say), add it to NAMED_NOT_READ here.",
+                )
         # Each exception is still named; drop it when its source goes.
-        self.assertEqual(seen, NAMED_NOT_READ)
+        self.assertEqual(
+            seen, NAMED_NOT_READ, "Remove the entries no source names any more."
+        )
+
+    def test_files_linking_into_the_checked_reference_start_the_suite(self):
+        # tests/test_env_reference.py checks the anchor of every link into the
+        # configuration reference page, in every tracked file.
+        site = runpy.run_path(str(ROOT / "scripts/docs_site.py"))
+        page = (site["SITE"] + site["REFERENCE_PATH"] + "#").encode()
+        tracked = subprocess.check_output(["git", "-C", str(ROOT), "ls-files", "-z"])
+        linking = [
+            name
+            for name in tracked.split(b"\0")[:-1]
+            if (ROOT / name.decode()).is_file()
+            and page in (ROOT / name.decode()).read_bytes()
+        ]
+        self.assertIn(b"INSTALLATION.md", linking)
+        for name in linking:
+            with self.subTest(path=name):
+                self.assertFalse(
+                    scope["backend_untouched"]({name}),
+                    "This file links into the configuration reference: add it"
+                    " to BACKEND_READS in ci_scope.py.",
+                )
         for pattern in scope["BACKEND_READS"]:
             with self.subTest(pattern=pattern):
                 self.assertTrue(
