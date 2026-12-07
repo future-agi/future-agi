@@ -17744,7 +17744,7 @@ tool_config_rows AS (
   WHERE cfg.deleted = false
 ),
 session_rows AS (
-  SELECT session.id, session.status
+  SELECT session.id, session.status, session.last_activity_at
   FROM mcp_server_mcpsession session
   JOIN requested r ON session.organization_id = r.organization_id
 ),
@@ -17765,7 +17765,8 @@ SELECT json_build_object(
   'enabled_groups', COALESCE((SELECT enabled_groups FROM tool_config_rows LIMIT 1), '[]'::jsonb),
   'disabled_tools', COALESCE((SELECT disabled_tools FROM tool_config_rows LIMIT 1), '[]'::jsonb),
   'session_count', (SELECT count(*) FROM session_rows),
-  'active_session_count', (SELECT count(*) FROM session_rows WHERE status = 'active'),
+  'active_session_count', (SELECT count(*) FROM session_rows
+    WHERE status = 'active' AND last_activity_at >= now() - interval '24 hours'),
   'revoked_session_count', (SELECT count(*) FROM session_rows WHERE status = 'revoked'),
   'usage_count', (SELECT count(*) FROM usage_rows),
   'distinct_usage_tool_count', (SELECT count(DISTINCT tool_name) FROM usage_rows),

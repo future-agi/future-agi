@@ -164,6 +164,7 @@ describe("mapConnectedAgent", () => {
       environments: [{ id: "e5391b8a", name: "ride-voice-agent" }],
       environmentCount: 1,
       testedByEnvironment: true,
+      managedByEnvironment: false,
       createdAt: "2026-10-14T11:50:22.093543Z",
       updatedAt: "2026-10-20T08:01:10.000000Z",
     });

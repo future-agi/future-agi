@@ -2661,6 +2661,24 @@ def test_a_person_cannot_mark_their_message_as_sent_by_the_platform(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("run_id", ["latest", "z" * 64])
+def test_chat_run_lookup_returns_not_found_for_malformed_ids(organization, run_id):
+    _, conversation, _, capability = _post_build_turn(organization, "chat-lookup")
+
+    response = APIClient().post(
+        f"{BASE}/{conversation.id}/runs/",
+        {"run_id": run_id},
+        format="json",
+        **_headers(capability),
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "error": "no Run with that id belongs to this environment",
+    }
+
+
+@pytest.mark.django_db
 def test_chat_runs_carry_the_graded_pass_rate_next_to_the_harness_counters(
     organization, workspace
 ):
