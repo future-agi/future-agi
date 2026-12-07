@@ -735,6 +735,12 @@ class TraceExplorerTool(BaseTool):
                     content=f"No spans found for trace `{trace_id}`.",
                     data={"span_count": 0},
                 )
+            # Trace-wide totals come from every eligible span, not the
+            # display cap, so a hidden error never reads as zero errors.
+            total_count = len(ch_spans_raw)
+            error_count = sum(1 for s in ch_spans_raw if s.status == "ERROR")
+            omitted = ch_spans_raw[len(spans) :]
+            omitted_error_ids = [str(s.id) for s in omitted if s.status == "ERROR"]
 
             # Build a tree view
             children = {}
@@ -748,11 +754,23 @@ class TraceExplorerTool(BaseTool):
             if not roots:
                 roots = spans
 
-            error_count = sum(1 for s in spans if s.get("status") == "ERROR")
             lines = [
                 f"## Spans for trace `{trace_id}` "
-                f"({len(spans)} spans, {error_count} errors)\n",
+                f"({total_count} spans, {error_count} errors in the whole trace)",
             ]
+            if omitted:
+                note = (
+                    f"Showing the first {len(spans)} spans; {len(omitted)} "
+                    f"omitted. The counts above include the omitted spans."
+                )
+                if omitted_error_ids:
+                    shown_ids = ", ".join(f"`{i}`" for i in omitted_error_ids[:5])
+                    note += (
+                        f" {len(omitted_error_ids)} of the errors are in omitted "
+                        f"spans (ids: {shown_ids}); use action='span_detail'."
+                    )
+                lines.append(note)
+            lines.append("")
 
             def _render(span, depth=0):
                 indent = "  " * depth
@@ -777,7 +795,13 @@ class TraceExplorerTool(BaseTool):
 
             return ToolResult(
                 content="\n".join(lines),
-                data={"span_count": len(spans), "trace_id": trace_id},
+                data={
+                    "span_count": total_count,
+                    "error_count": error_count,
+                    "displayed_count": len(spans),
+                    "omitted_count": len(omitted),
+                    "trace_id": trace_id,
+                },
             )
         except Exception as e:
             logger.warning(f"_list_trace_spans failed for {trace_id}: {e}")
