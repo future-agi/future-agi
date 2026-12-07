@@ -18,30 +18,13 @@ from agent_playground.models.node_connection import NodeConnection
 from agent_playground.models.node_template import NodeTemplate
 from agent_playground.models.port import Port
 from agent_playground.models.prompt_template_node import PromptTemplateNode
+from agent_playground.tests.conftest import _make_ref_port
 from agent_playground.utils.version_content import (
     create_edge,
-    create_node,
-    create_port,
     update_version_content,
 )
 
 # Use fixtures from conftest.py: node_template, graph, graph_version, etc.
-
-
-@pytest.fixture
-def dynamic_template(db):
-    """Dynamic template for tests needing arbitrary port keys."""
-    return NodeTemplate.no_workspace_objects.create(
-        name="version_content_test_template",
-        display_name="Version Content Test Template",
-        description="Template for version content tests",
-        categories=["testing"],
-        input_definition=[],
-        output_definition=[],
-        input_mode=PortMode.DYNAMIC,
-        output_mode=PortMode.DYNAMIC,
-        config_schema={},
-    )
 
 
 @pytest.fixture
@@ -70,202 +53,6 @@ def strict_template(db):
         output_mode=PortMode.STRICT,
         config_schema={},
     )
-
-
-class TestCreateNode:
-    """Tests for create_node function."""
-
-    def test_creates_atomic_node(self, graph_version, node_template):
-        """Test creating an atomic node."""
-        node_data = {
-            "id": str(uuid.uuid4()),
-            "type": NodeType.ATOMIC,
-            "name": "Test Node",
-            "node_template_id": str(node_template.id),
-            "config": {"param": "value"},
-            "position": {"x": 100, "y": 200},
-        }
-
-        node = create_node(graph_version, node_data)
-
-        assert node.id is not None
-        assert node.graph_version == graph_version
-        assert node.type == NodeType.ATOMIC
-        assert node.name == "Test Node"
-        assert node.node_template == node_template
-        assert node.config == {"param": "value"}
-        assert node.position == {"x": 100, "y": 200}
-
-    def test_creates_node_with_defaults(self, graph_version, node_template):
-        """Test creating a node with default config and position."""
-        node_data = {
-            "id": str(uuid.uuid4()),
-            "type": NodeType.ATOMIC,
-            "name": "Test Node",
-            "node_template_id": str(node_template.id),
-        }
-
-        node = create_node(graph_version, node_data)
-
-        assert node.config == {}
-        assert node.position == {}
-
-    def test_creates_subgraph_node(
-        self, graph_version, active_referenced_graph_version
-    ):
-        """Test creating a subgraph node."""
-        node_data = {
-            "id": str(uuid.uuid4()),
-            "type": NodeType.SUBGRAPH,
-            "name": "Subgraph Node",
-            "ref_graph_version_id": str(active_referenced_graph_version.id),
-        }
-
-        node = create_node(graph_version, node_data)
-
-        assert node.type == NodeType.SUBGRAPH
-        assert node.ref_graph_version == active_referenced_graph_version
-        assert node.node_template is None
-
-
-class TestCreatePort:
-    """Tests for create_port function."""
-
-    def test_creates_input_port(self, graph_version, node_template):
-        """Test creating an input port."""
-        node = Node.no_workspace_objects.create(
-            graph_version=graph_version,
-            type=NodeType.ATOMIC,
-            name="Test Node",
-            node_template=node_template,
-        )
-
-        port_data = {
-            "id": str(uuid.uuid4()),
-            "key": "input1",
-            "display_name": "input1",
-            "direction": PortDirection.INPUT,
-            "data_schema": {"type": "string"},
-            "required": True,
-        }
-
-        port = create_port(node, port_data)
-
-        assert port.id is not None
-        assert port.node == node
-        assert port.key == "input1"
-        assert port.direction == PortDirection.INPUT
-        assert port.data_schema == {"type": "string"}
-        assert port.required is True
-
-    def test_creates_output_port(self, graph_version, node_template):
-        """Test creating an output port."""
-        node = Node.no_workspace_objects.create(
-            graph_version=graph_version,
-            type=NodeType.ATOMIC,
-            name="Test Node",
-            node_template=node_template,
-        )
-
-        port_data = {
-            "id": str(uuid.uuid4()),
-            "key": "output1",
-            "display_name": "output1",
-            "direction": PortDirection.OUTPUT,
-            "required": False,
-            "default_value": "default",
-            "metadata": {"description": "Output port"},
-        }
-
-        port = create_port(node, port_data)
-
-        assert port.direction == PortDirection.OUTPUT
-        assert port.required is False
-        assert port.default_value == "default"
-        assert port.metadata == {"description": "Output port"}
-
-    def test_creates_port_with_defaults(self, graph_version, node_template):
-        """Test creating a port with default values."""
-        node = Node.no_workspace_objects.create(
-            graph_version=graph_version,
-            type=NodeType.ATOMIC,
-            name="Test Node",
-            node_template=node_template,
-        )
-
-        port_data = {
-            "id": str(uuid.uuid4()),
-            "key": "input1",
-            "display_name": "input1",
-            "direction": PortDirection.INPUT,
-        }
-
-        port = create_port(node, port_data)
-
-        assert port.data_schema == {}
-        assert port.required is True
-        assert port.default_value is None
-        assert port.metadata == {}
-        assert port.ref_port is None
-
-    def test_creates_port_with_ref_port(
-        self, graph_version, active_referenced_graph_version, node_template
-    ):
-        """Test creating a subgraph port with ref_port_id."""
-        child_node = Node.no_workspace_objects.create(
-            graph_version=active_referenced_graph_version,
-            type=NodeType.ATOMIC,
-            name="Child Node",
-            node_template=node_template,
-        )
-        child_port = Port.no_workspace_objects.create(
-            node=child_node,
-            key="input1",
-            display_name="input1",
-            direction=PortDirection.INPUT,
-        )
-
-        subgraph_node = Node.no_workspace_objects.create(
-            graph_version=graph_version,
-            type=NodeType.SUBGRAPH,
-            name="Subgraph Node",
-            ref_graph_version=active_referenced_graph_version,
-        )
-
-        port_data = {
-            "id": str(uuid.uuid4()),
-            "key": "custom",
-            "display_name": "My Input",
-            "direction": PortDirection.INPUT,
-            "ref_port_id": str(child_port.id),
-        }
-
-        port = create_port(subgraph_node, port_data)
-
-        assert port.ref_port == child_port
-        assert port.ref_port_id == child_port.id
-
-    def test_creates_port_with_invalid_ref_port_id_raises(
-        self, graph_version, active_referenced_graph_version
-    ):
-        """Test that create_port with nonexistent ref_port_id raises ValidationError."""
-        subgraph_node = Node.no_workspace_objects.create(
-            graph_version=graph_version,
-            type=NodeType.SUBGRAPH,
-            name="Subgraph Node",
-            ref_graph_version=active_referenced_graph_version,
-        )
-
-        port_data = {
-            "id": str(uuid.uuid4()),
-            "key": "custom",
-            "display_name": "My Input",
-            "direction": PortDirection.INPUT,
-            "ref_port_id": str(uuid.uuid4()),
-        }
-
-        with pytest.raises(ValidationError, match="not found"):
-            create_port(subgraph_node, port_data)
 
 
 class TestCreateEdge:
@@ -491,21 +278,376 @@ class TestUpdateVersionContent:
         edges = Edge.no_workspace_objects.filter(graph_version=graph_version)
         assert edges.count() == 0
 
-    def test_replaces_existing_content(self, graph, graph_version, dynamic_template):
+    def test_preserves_port_required_default_value_and_metadata(
+        self, graph, graph_version, strict_template
+    ):
+        """Saving version content preserves FE port required, default_value, and metadata."""
+        port_id = str(uuid.uuid4())
+        nodes_data = [
+            {
+                "id": str(uuid.uuid4()),
+                "type": NodeType.ATOMIC,
+                "name": "Node With Port Meta",
+                "node_template_id": str(strict_template.id),
+                "ports": [
+                    {
+                        "id": port_id,
+                        "key": "data_out",
+                        "display_name": "data_output",
+                        "direction": PortDirection.OUTPUT,
+                        "data_schema": {"type": "string"},
+                        "required": False,
+                        "default_value": "fallback",
+                        "metadata": {"source": "trace"},
+                    },
+                ],
+            },
+        ]
+
+        update_version_content(
+            graph=graph,
+            version=graph_version,
+            nodes_data=nodes_data,
+            new_status=GraphVersionStatus.DRAFT,
+            commit_message=None,
+        )
+
+        port = Port.no_workspace_objects.get(
+            node__graph_version=graph_version, display_name="data_output"
+        )
+        assert port.required is False
+        assert port.default_value == "fallback"
+        assert port.metadata == {"source": "trace"}
+
+    def test_preserves_valid_ref_port_id_and_port_defaults(
+        self,
+        graph,
+        graph_version,
+        active_referenced_graph_version,
+        organization,
+        workspace,
+    ):
+        """Saving version content stores valid ref_port_id and defaults omitted port fields."""
+        exposed_out = _make_ref_port(
+            active_referenced_graph_version, PortDirection.OUTPUT, "summary"
+        )
+        sub_id = str(uuid.uuid4())
+        nodes_data = [
+            {
+                "id": sub_id,
+                "type": NodeType.SUBGRAPH,
+                "name": "Sub With Ref Port",
+                "ref_graph_version_id": str(active_referenced_graph_version.id),
+                "ports": [
+                    {
+                        "id": str(uuid.uuid4()),
+                        "key": "custom",
+                        "display_name": "summary",
+                        "direction": PortDirection.OUTPUT,
+                        "ref_port_id": exposed_out.id,
+                    },
+                ],
+            },
+        ]
+
+        update_version_content(
+            graph=graph,
+            version=graph_version,
+            nodes_data=nodes_data,
+            new_status=GraphVersionStatus.DRAFT,
+            commit_message=None,
+            organization=organization,
+            workspace=workspace,
+        )
+
+        port = Port.no_workspace_objects.get(
+            node_id=sub_id, direction=PortDirection.OUTPUT
+        )
+        assert port.ref_port_id == exposed_out.id
+        assert port.required is True
+        assert port.default_value is None
+        assert port.metadata == {}
+        assert port.data_schema == {}
+
+    def test_rejects_invalid_ref_port_id_on_fe_port(
+        self, graph, graph_version, strict_template
+    ):
+        """Saving a port with nonexistent ref_port_id raises ValidationError."""
+        nodes_data = [
+            {
+                "id": str(uuid.uuid4()),
+                "type": NodeType.ATOMIC,
+                "name": "Bad Ref Port Node",
+                "node_template_id": str(strict_template.id),
+                "ports": [
+                    {
+                        "id": str(uuid.uuid4()),
+                        "key": "data_out",
+                        "display_name": "data_output",
+                        "direction": PortDirection.OUTPUT,
+                        "ref_port_id": str(uuid.uuid4()),
+                    },
+                ],
+            },
+        ]
+
+        with pytest.raises(ValidationError, match="not found"):
+            update_version_content(
+                graph=graph,
+                version=graph_version,
+                nodes_data=nodes_data,
+                new_status=GraphVersionStatus.DRAFT,
+                commit_message=None,
+            )
+
+    def test_validates_subgraph_ref_port_id_against_exposed_ports(
+        self,
+        graph,
+        graph_version,
+        active_referenced_graph_version,
+        node_template,
+        organization,
+        workspace,
+    ):
+        """update_version_content rejects subgraph FE ports whose ref_port_id is not exposed in ref_graph_version."""
+        # Create an unrelated port not belonging to active_referenced_graph_version
+        other_node = Node.no_workspace_objects.create(
+            graph_version=graph_version,
+            type=NodeType.ATOMIC,
+            name="Unrelated Node",
+            node_template=node_template,
+        )
+        unrelated_port = Port.no_workspace_objects.create(
+            node=other_node,
+            key="output1",
+            display_name="output1",
+            direction=PortDirection.OUTPUT,
+        )
+
+        nodes_data = [
+            {
+                "id": str(uuid.uuid4()),
+                "type": NodeType.SUBGRAPH,
+                "name": "Sub With Bad Ref Port",
+                "ref_graph_version_id": str(active_referenced_graph_version.id),
+                "ports": [
+                    {
+                        "id": str(uuid.uuid4()),
+                        "key": "custom",
+                        "display_name": "summary",
+                        "direction": PortDirection.OUTPUT,
+                        "ref_port_id": str(unrelated_port.id),
+                    },
+                ],
+            },
+        ]
+
+        with pytest.raises(ValidationError, match="does not match any exposed port"):
+            update_version_content(
+                graph=graph,
+                version=graph_version,
+                nodes_data=nodes_data,
+                new_status=GraphVersionStatus.DRAFT,
+                commit_message=None,
+                organization=organization,
+                workspace=workspace,
+            )
+
+    def test_rejects_cross_tenant_ref_graph_version(
+        self, graph, graph_version, organization, workspace, user
+    ):
+        """update_version_content rejects ref_graph_version_id from another org or workspace."""
+        from accounts.models import User
+        from accounts.models.organization import Organization
+        from accounts.models.organization_membership import OrganizationMembership
+        from accounts.models.workspace import Workspace
+        from agent_playground.models.graph import Graph
+
+        other_org = Organization.objects.create(name="Foreign Org")
+        other_user = User.objects.create_user(
+            email="foreign-org@test.com",
+            password="testpass",
+            name="Foreign User",
+            organization=other_org,
+        )
+        OrganizationMembership.no_workspace_objects.get_or_create(
+            user=other_user, organization=other_org, defaults={"is_active": True}
+        )
+        other_org_graph = Graph.no_workspace_objects.create(
+            organization=other_org,
+            workspace=None,
+            name="Foreign Graph",
+            created_by=other_user,
+        )
+        other_org_version = GraphVersion.no_workspace_objects.create(
+            graph=other_org_graph,
+            version_number=1,
+            status=GraphVersionStatus.ACTIVE,
+        )
+
+        other_ws = Workspace.objects.create(
+            name="Other Workspace",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        other_ws_graph = Graph.no_workspace_objects.create(
+            organization=organization,
+            workspace=other_ws,
+            name="Other WS Graph",
+            created_by=user,
+        )
+        other_ws_version = GraphVersion.no_workspace_objects.create(
+            graph=other_ws_graph,
+            version_number=1,
+            status=GraphVersionStatus.ACTIVE,
+        )
+
+        for forbidden_id in (other_org_version.id, other_ws_version.id, uuid.uuid4()):
+            with pytest.raises(
+                ValidationError, match="Referenced graph version not found"
+            ):
+                update_version_content(
+                    graph=graph,
+                    version=graph_version,
+                    nodes_data=[
+                        {
+                            "id": str(uuid.uuid4()),
+                            "type": NodeType.SUBGRAPH,
+                            "name": "Cross Tenant Sub",
+                            "ref_graph_version_id": str(forbidden_id),
+                        },
+                    ],
+                    new_status=GraphVersionStatus.DRAFT,
+                    commit_message=None,
+                    user=user,
+                    organization=organization,
+                    workspace=workspace,
+                )
+
+    def test_rejects_draft_ref_graph_version(
+        self,
+        graph,
+        graph_version,
+        referenced_graph_version,
+        user,
+        organization,
+        workspace,
+    ):
+        """update_version_content rejects subgraph references to DRAFT versions."""
+        with pytest.raises(
+            ValidationError, match="Draft versions cannot be referenced"
+        ):
+            update_version_content(
+                graph=graph,
+                version=graph_version,
+                nodes_data=[
+                    {
+                        "id": str(uuid.uuid4()),
+                        "type": NodeType.SUBGRAPH,
+                        "name": "Draft Ref Sub",
+                        "ref_graph_version_id": str(referenced_graph_version.id),
+                    },
+                ],
+                new_status=GraphVersionStatus.DRAFT,
+                commit_message=None,
+                user=user,
+                organization=organization,
+                workspace=workspace,
+            )
+
+    def test_rejects_same_graph_ref_graph_version(
+        self,
+        graph,
+        graph_version,
+        user,
+        organization,
+        workspace,
+    ):
+        """update_version_content rejects subgraph references to versions of the same graph."""
+        same_graph_active = GraphVersion.no_workspace_objects.create(
+            graph=graph,
+            version_number=2,
+            status=GraphVersionStatus.ACTIVE,
+        )
+        with pytest.raises(
+            ValidationError, match="cannot reference versions of the same graph"
+        ):
+            update_version_content(
+                graph=graph,
+                version=graph_version,
+                nodes_data=[
+                    {
+                        "id": str(uuid.uuid4()),
+                        "type": NodeType.SUBGRAPH,
+                        "name": "Self Ref Sub",
+                        "ref_graph_version_id": str(same_graph_active.id),
+                    },
+                ],
+                new_status=GraphVersionStatus.DRAFT,
+                commit_message=None,
+                user=user,
+                organization=organization,
+                workspace=workspace,
+            )
+
+    def test_rejects_cyclic_ref_graph_version(
+        self,
+        graph,
+        graph_version,
+        active_referenced_graph_version,
+        user,
+        organization,
+        workspace,
+    ):
+        """update_version_content rejects subgraph references that create a two-graph cycle."""
+        active_owner_version = GraphVersion.no_workspace_objects.create(
+            graph=graph,
+            version_number=2,
+            status=GraphVersionStatus.ACTIVE,
+        )
+        Node.no_workspace_objects.create(
+            graph_version=active_referenced_graph_version,
+            type=NodeType.SUBGRAPH,
+            name="Back Ref",
+            ref_graph_version=active_owner_version,
+        )
+        with pytest.raises(ValidationError, match="circular dependency between graphs"):
+            update_version_content(
+                graph=graph,
+                version=graph_version,
+                nodes_data=[
+                    {
+                        "id": str(uuid.uuid4()),
+                        "type": NodeType.SUBGRAPH,
+                        "name": "Cycle Sub",
+                        "ref_graph_version_id": str(active_referenced_graph_version.id),
+                    },
+                ],
+                new_status=GraphVersionStatus.DRAFT,
+                commit_message=None,
+                user=user,
+                organization=organization,
+                workspace=workspace,
+            )
+
+    def test_replaces_existing_content(self, graph, graph_version, llm_node_template):
         """Test that update replaces existing content."""
         # Create initial content
         node1 = Node.no_workspace_objects.create(
             graph_version=graph_version,
             type=NodeType.ATOMIC,
             name="Old Node",
-            node_template=dynamic_template,
+            node_template=llm_node_template,
         )
-        Port.no_workspace_objects.create(
+        port = Port(
             node=node1,
             key="custom",
             display_name="old_port",
             direction=PortDirection.OUTPUT,
         )
+        port.save(skip_validation=True)
 
         # Update with new content
         nodes_data = [
@@ -513,7 +655,7 @@ class TestUpdateVersionContent:
                 "id": str(uuid.uuid4()),
                 "type": NodeType.ATOMIC,
                 "name": "New Node",
-                "node_template_id": str(dynamic_template.id),
+                "node_template_id": str(llm_node_template.id),
             },
         ]
 
@@ -590,7 +732,7 @@ class TestUpdateVersionContent:
         assert new_version.status == GraphVersionStatus.ACTIVE
 
     def test_saves_commit_message_for_draft(
-        self, graph, graph_version, dynamic_template
+        self, graph, graph_version, llm_node_template
     ):
         """Test that commit message is saved even for draft saves."""
         nodes_data = [
@@ -598,7 +740,7 @@ class TestUpdateVersionContent:
                 "id": str(uuid.uuid4()),
                 "type": NodeType.ATOMIC,
                 "name": "Node 1",
-                "node_template_id": str(dynamic_template.id),
+                "node_template_id": str(llm_node_template.id),
             },
         ]
 
@@ -615,7 +757,13 @@ class TestUpdateVersionContent:
         assert graph_version.commit_message == "Work in progress"
 
     def test_creates_subgraph_node_with_input_mappings(
-        self, graph, graph_version, active_referenced_graph_version, dynamic_template
+        self,
+        graph,
+        graph_version,
+        active_referenced_graph_version,
+        llm_node_template,
+        organization,
+        workspace,
     ):
         """Test creating a subgraph node with input_mappings creates input ports."""
         atomic_node_id = str(uuid.uuid4())
@@ -626,7 +774,7 @@ class TestUpdateVersionContent:
                 "id": atomic_node_id,
                 "type": NodeType.ATOMIC,
                 "name": "Source Node",
-                "node_template_id": str(dynamic_template.id),
+                "node_template_id": str(llm_node_template.id),
             },
             {
                 "id": subgraph_node_id,
@@ -662,6 +810,8 @@ class TestUpdateVersionContent:
             new_status=GraphVersionStatus.DRAFT,
             commit_message=None,
             node_connections_data=node_connections_data,
+            organization=organization,
+            workspace=workspace,
         )
 
         nodes = Node.no_workspace_objects.filter(graph_version=graph_version)
@@ -677,7 +827,13 @@ class TestUpdateVersionContent:
         assert ("question", PortDirection.INPUT) in port_info
 
     def test_subgraph_input_mappings_create_edges(
-        self, graph, graph_version, active_referenced_graph_version, dynamic_template
+        self,
+        graph,
+        graph_version,
+        active_referenced_graph_version,
+        llm_node_template,
+        organization,
+        workspace,
     ):
         """Test that non-null input_mappings values create edges from source node."""
         # Source node needs an output port named "response" for the mapping to resolve
@@ -689,7 +845,7 @@ class TestUpdateVersionContent:
                 "id": source_node_id,
                 "type": NodeType.ATOMIC,
                 "name": "Source Node",
-                "node_template_id": str(dynamic_template.id),
+                "node_template_id": str(llm_node_template.id),
                 # Dynamic template: ports come from prompt_template. Let's add manually.
                 "prompt_template": {
                     "messages": [
@@ -727,6 +883,8 @@ class TestUpdateVersionContent:
             new_status=GraphVersionStatus.DRAFT,
             commit_message=None,
             node_connections_data=node_connections_data,
+            organization=organization,
+            workspace=workspace,
         )
 
         edges = Edge.no_workspace_objects.filter(graph_version=graph_version)
@@ -737,7 +895,13 @@ class TestUpdateVersionContent:
         assert edge.target_port.display_name == "context"
 
     def test_subgraph_null_mapping_creates_no_edge(
-        self, graph, graph_version, active_referenced_graph_version, dynamic_template
+        self,
+        graph,
+        graph_version,
+        active_referenced_graph_version,
+        llm_node_template,
+        organization,
+        workspace,
     ):
         """Test that null input_mappings values create no edge."""
         source_node_id = str(uuid.uuid4())
@@ -748,7 +912,7 @@ class TestUpdateVersionContent:
                 "id": source_node_id,
                 "type": NodeType.ATOMIC,
                 "name": "Source Node",
-                "node_template_id": str(dynamic_template.id),
+                "node_template_id": str(llm_node_template.id),
             },
             {
                 "id": subgraph_node_id,
@@ -775,10 +939,109 @@ class TestUpdateVersionContent:
             new_status=GraphVersionStatus.DRAFT,
             commit_message=None,
             node_connections_data=node_connections_data,
+            organization=organization,
+            workspace=workspace,
         )
 
         edges = Edge.no_workspace_objects.filter(graph_version=graph_version)
         assert edges.count() == 0
+
+    def test_subgraph_without_mappings_or_ports_uses_exposed_ports(
+        self,
+        graph,
+        graph_version,
+        active_referenced_graph_version,
+        strict_template,
+        organization,
+        workspace,
+    ):
+        exposed_in = _make_ref_port(
+            active_referenced_graph_version, PortDirection.INPUT, "context"
+        )
+        exposed_out = _make_ref_port(
+            active_referenced_graph_version, PortDirection.OUTPUT, "answer"
+        )
+
+        source_id = str(uuid.uuid4())
+        sub_id = str(uuid.uuid4())
+        sink_id = str(uuid.uuid4())
+        nodes_data = [
+            {
+                "id": source_id,
+                "type": NodeType.ATOMIC,
+                "name": "Source",
+                "node_template_id": str(strict_template.id),
+                "ports": [
+                    {
+                        "id": str(uuid.uuid4()),
+                        "key": "data_out",
+                        "display_name": "context",
+                        "direction": PortDirection.OUTPUT,
+                        "data_schema": {"type": "string"},
+                    },
+                ],
+            },
+            {
+                "id": sub_id,
+                "type": NodeType.SUBGRAPH,
+                "name": "Sub",
+                "ref_graph_version_id": str(active_referenced_graph_version.id),
+            },
+            {
+                "id": sink_id,
+                "type": NodeType.ATOMIC,
+                "name": "Sink",
+                "node_template_id": str(strict_template.id),
+                "ports": [
+                    {
+                        "id": str(uuid.uuid4()),
+                        "key": "data_in",
+                        "display_name": "answer",
+                        "direction": PortDirection.INPUT,
+                        "data_schema": {"type": "string"},
+                    },
+                ],
+            },
+        ]
+        node_connections_data = [
+            {"source_node_id": source_id, "target_node_id": sub_id},
+            {"source_node_id": sub_id, "target_node_id": sink_id},
+        ]
+
+        update_version_content(
+            graph=graph,
+            version=graph_version,
+            nodes_data=nodes_data,
+            new_status=GraphVersionStatus.DRAFT,
+            commit_message=None,
+            node_connections_data=node_connections_data,
+            organization=organization,
+            workspace=workspace,
+        )
+
+        assert {
+            (p.display_name, p.direction, p.ref_port_id)
+            for p in Port.no_workspace_objects.filter(node_id=sub_id)
+        } == {
+            ("context", PortDirection.INPUT, exposed_in.id),
+            ("answer", PortDirection.OUTPUT, exposed_out.id),
+        }
+
+        edges = Edge.no_workspace_objects.filter(
+            graph_version=graph_version
+        ).select_related("source_port__node", "target_port__node")
+        assert {
+            (
+                e.source_port.node.name,
+                e.source_port.display_name,
+                e.target_port.node.name,
+                e.target_port.display_name,
+            )
+            for e in edges
+        } == {
+            ("Source", "context", "Sub", "context"),
+            ("Sub", "answer", "Sink", "answer"),
+        }
 
     def test_llm_node_creates_ptn_and_ports(
         self, graph, graph_version, user, organization, workspace, llm_node_template
@@ -883,21 +1146,22 @@ class TestUpdateVersionContent:
         assert edges.count() == 0
 
     def test_update_clears_existing_content_even_with_empty_data(
-        self, graph, graph_version, dynamic_template
+        self, graph, graph_version, llm_node_template
     ):
         """Test that updating with empty data clears existing content."""
         node = Node.no_workspace_objects.create(
             graph_version=graph_version,
             type=NodeType.ATOMIC,
             name="Existing Node",
-            node_template=dynamic_template,
+            node_template=llm_node_template,
         )
-        Port.no_workspace_objects.create(
+        port = Port(
             node=node,
             key="custom",
             display_name="existing_port",
             direction=PortDirection.OUTPUT,
         )
+        port.save(skip_validation=True)
 
         update_version_content(
             graph=graph,
@@ -914,7 +1178,7 @@ class TestUpdateVersionContent:
         assert ports.count() == 0
 
     def test_raises_on_invalid_node_connection_temp_id(
-        self, graph, graph_version, dynamic_template
+        self, graph, graph_version, llm_node_template
     ):
         """Test that invalid temp_id in node_connections raises ValidationError."""
         node_1_id = str(uuid.uuid4())
@@ -925,7 +1189,7 @@ class TestUpdateVersionContent:
                 "id": node_1_id,
                 "type": NodeType.ATOMIC,
                 "name": "Node 1",
-                "node_template_id": str(dynamic_template.id),
+                "node_template_id": str(llm_node_template.id),
             },
         ]
         node_connections_data = [
@@ -1166,11 +1430,10 @@ class TestInputMappingsEndToEnd:
         graph,
         graph_version,
         active_referenced_graph_version,
-        dynamic_template,
+        llm_node_template,
         user,
         organization,
         workspace,
-        llm_node_template,
     ):
         """Test that input_mappings with non-null values are correctly
         reconstructed in the serialized response."""
@@ -1255,7 +1518,9 @@ class TestInputMappingsEndToEnd:
         graph,
         graph_version,
         active_referenced_graph_version,
-        dynamic_template,
+        llm_node_template,
+        organization,
+        workspace,
     ):
         """Test that all-null input_mappings (globally exposed inputs)
         serialize correctly."""
@@ -1272,7 +1537,7 @@ class TestInputMappingsEndToEnd:
                 "id": source_id,
                 "type": NodeType.ATOMIC,
                 "name": "Source",
-                "node_template_id": str(dynamic_template.id),
+                "node_template_id": str(llm_node_template.id),
             },
             {
                 "id": subgraph_id,
@@ -1297,6 +1562,8 @@ class TestInputMappingsEndToEnd:
             new_status=GraphVersionStatus.DRAFT,
             commit_message=None,
             node_connections_data=node_connections_data,
+            organization=organization,
+            workspace=workspace,
         )
 
         prefetched = prefetch_version_detail(graph_version)
