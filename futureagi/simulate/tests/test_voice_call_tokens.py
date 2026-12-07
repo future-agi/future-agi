@@ -434,6 +434,13 @@ def test_phone_resolution_mints_no_token_when_the_call_is_not_found():
     assert response.data == config
 
 
+def test_phone_resolution_mints_no_token_when_nothing_resolves():
+    response = _resolve(None)
+
+    assert response.status_code == 404
+    assert "call_token" not in response.data
+
+
 # ============================================================================
 # Shared secret
 # ============================================================================
