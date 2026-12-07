@@ -49,6 +49,16 @@ describe("compareRunsParams", () => {
     });
   });
 
+  it("sends the scenario chips' filter as the server reads it", () => {
+    const params = compareRunsParams(RUN_IDS, {
+      filters: { status: ["failed"], scenario_result: ["flaky"] },
+    });
+    expect(JSON.parse(params.filters)).toEqual({
+      status: ["failed"],
+      scenario_result: ["flaky"],
+    });
+  });
+
   it("leaves group_by out for no grouping, like the calls table", () => {
     const params = compareRunsParams(RUN_IDS, {
       groupBy: "",
@@ -101,6 +111,25 @@ describe("mapCompareResponse", () => {
       agentLabel: "v2",
       environmentLabel: "v3",
     });
+  });
+
+  it("reads each run's whole-run scenario pass rate and counts, null without them", () => {
+    const response = compareRunsResponse();
+    response.runs[0].scenario_pass_rate = 66.67;
+    response.runs[0].scenario_result_counts = {
+      passed: 2,
+      flaky: 1,
+      failed: 0,
+      not_scored: 1,
+      scored: 3,
+    };
+    const [first, second] = mapCompareResponse(response).runs;
+    expect(first.scenarioPassRate).toBe(67);
+    expect(first.scenarioCounts).toMatchObject({ passed: 2, scored: 3 });
+    expect([second.scenarioPassRate, second.scenarioCounts]).toEqual([
+      null,
+      null,
+    ]);
   });
 
   it("maps every call with the run detail's mapCallRow", () => {
@@ -164,6 +193,46 @@ describe("mapCompareResponse", () => {
     const response = compareRunsResponse();
     delete response.rows[2].edited_run_ids;
     expect(mapCompareResponse(response).rows[2].editedRunIds).toEqual([]);
+  });
+
+  it("maps a scenario row's per-run results and nests its trials, leading with the first trial's calls", () => {
+    const response = compareRunsResponse();
+    const [first, second] = response.rows;
+    response.rows = [
+      {
+        ...first,
+        calls: undefined,
+        results: {
+          [RUN.a]: { result: "flaky", trials_passed: 1, trials_run: 2 },
+          [RUN.b]: {
+            result: "failed",
+            trials_passed: 0,
+            trials_run: 2,
+            cause: "Said, not done",
+          },
+        },
+        trials: [
+          { trial_index: 1, calls: first.calls },
+          { trial_index: 2, calls: second.calls },
+        ],
+      },
+    ];
+    const [row] = mapCompareResponse(response).rows;
+    expect(row.results[RUN.a]).toEqual({
+      result: "flaky",
+      trialsPassed: 1,
+      trialsRun: 2,
+      cause: null,
+    });
+    expect(row.results[RUN.b].cause).toBe("Said, not done");
+    expect(row.trials.map((trial) => trial.trialIndex)).toEqual([1, 2]);
+    expect(row.calls).toEqual(row.trials[0].calls);
+    expect(row.trials[1].calls[RUN.a].map((call) => call.id)).toEqual(
+      (second.calls[RUN.a] ?? []).map((call) => call.id),
+    );
+    // A trial row has neither.
+    expect(data.rows[0].results).toBeNull();
+    expect(data.rows[0].trials).toBeNull();
   });
 
   it("maps the runs whose scenario version can't be checked, none when absent", () => {

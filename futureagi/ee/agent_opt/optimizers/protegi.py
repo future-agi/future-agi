@@ -12,7 +12,7 @@ from ..base.base_optimizer import BaseOptimizer
 from ..datamappers.basic_mapper import BasicDataMapper
 from ..base.evaluator import Evaluator
 from ..generators.litellm_generator import LiteLLMGenerator
-from ..types import IterationHistory, OptimizationResult
+from ..types import IterationHistory, OptimizationResult, average_score
 from simulate.utils.agent_prompt_optimiser import update_agent_optimiser_run_step
 from .stepper import ProTeGiStepper
 
@@ -82,7 +82,8 @@ class ProTeGi(BaseOptimizer):
         self.prompts_per_gradient = prompts_per_gradient
         self.beam_size = beam_size
         logging.info("--- ProTeGi Optimizer Initialized ---")
-        self.api_key = None
+        # This optimizer passes the key straight to LiteLLM, which takes a string.
+        self.api_key: str | None = None
 
     def optimize(
         self,
@@ -265,7 +266,18 @@ class ProTeGi(BaseOptimizer):
         ]
         results = evaluator.evaluate(eval_inputs)
 
-        scored = sorted(zip(results, subset), key=lambda x: x[0].score)
+        # A row refused unsent has no score to rank: it is not an error
+        # example. With nothing measured there is none to learn from.
+        scored = sorted(
+            (
+                (res, ex)
+                for res, ex in zip(results, subset, strict=False)
+                if res.measured
+            ),
+            key=lambda x: x[0].score,
+        )
+        if not scored:
+            return []
         num_errors = max(1, len(scored) // 2)
         errors = [ex for _, ex in scored[:num_errors]]
         logging.debug(
@@ -288,7 +300,7 @@ class ProTeGi(BaseOptimizer):
             task_description_section=task_desc_section,
         )
 
-        generate_kwargs = {"response_format": {"type": "json_object"}}
+        generate_kwargs: dict[str, Any] = {"response_format": {"type": "json_object"}}
         if self.api_key:
             generate_kwargs["api_key"] = self.api_key
 
@@ -325,7 +337,7 @@ class ProTeGi(BaseOptimizer):
             task_description_section=task_desc_section,
         )
 
-        generate_kwargs = {"response_format": {"type": "json_object"}}
+        generate_kwargs: dict[str, Any] = {"response_format": {"type": "json_object"}}
         if self.api_key:
             generate_kwargs["api_key"] = self.api_key
 
@@ -377,9 +389,9 @@ class ProTeGi(BaseOptimizer):
                 if repaired != prompt:
                     stored_prompt = repaired
 
-            avg_score = (
-                sum(res.score for res in results) / len(results) if results else 0.0
-            )
+            # A row whose every eval was refused unsent is not measured: it
+            # is kept in the results but left out of the average.
+            avg_score = average_score(results)
             logging.info(f"    Average score: {avg_score:.4f}")
             histories.append(
                 IterationHistory(

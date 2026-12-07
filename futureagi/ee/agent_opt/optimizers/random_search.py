@@ -10,7 +10,12 @@ from ..base.base_optimizer import BaseOptimizer
 from ..base.base_generator import BaseGenerator
 
 from ..datamappers import BasicDataMapper
-from ..types import IterationHistory, OptimizationResult
+from ..types import (
+    IterationHistory,
+    OptimizationResult,
+    average_score,
+    measured_results,
+)
 from simulate.utils.agent_prompt_optimiser import update_agent_optimiser_run_step
 from .stepper import RandomSearchStepper
 
@@ -63,7 +68,8 @@ class RandomSearchOptimizer(BaseOptimizer):
         else:
             self.teacher_model_kwargs = teacher_model_kwargs or {}
 
-        self.api_key = None
+        # This optimizer passes the key straight to LiteLLM, which takes a string.
+        self.api_key: str | None = None
         super().__init__()
 
     def optimize(
@@ -179,9 +185,10 @@ class RandomSearchOptimizer(BaseOptimizer):
                 f"Evaluation for {len(dataset)} examples took {evaluation_end_time - evaluation_start_time:.2f} seconds."
             )
 
-            if not evaluation_results:
+            if not measured_results(evaluation_results):
+                # No result, or every row refused unsent: nothing to score.
                 logger.warning(
-                    "No evaluation results were returned for this variation."
+                    "No evaluation results were measured for this variation."
                 )
                 stepper.on_result(prompt=variation, score=float("-inf"))
                 if max_new_trials is not None:
@@ -189,9 +196,8 @@ class RandomSearchOptimizer(BaseOptimizer):
                 continue
 
             # Calculate average score for decision-making
-            avg_score = sum(res.score for res in evaluation_results) / len(
-                evaluation_results
-            )
+            # Rows refused unsent are kept but not averaged.
+            avg_score = average_score(evaluation_results)
             logger.info(f"Average Score for Variation {trial_number}: {avg_score:.4f}")
 
             iteration_history = IterationHistory(

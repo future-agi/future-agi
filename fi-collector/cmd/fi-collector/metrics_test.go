@@ -78,12 +78,30 @@ fi_collector_usage_events_enabled 1
 # HELP fi_collector_start_time_seconds Start time of the collector process since the Unix epoch, in seconds.
 # TYPE fi_collector_start_time_seconds gauge
 fi_collector_start_time_seconds 1700000000
+# HELP fi_collector_session_id_non_scalar_total Span session.id values that were a list or a map and were read as no session since the process started.
+# TYPE fi_collector_session_id_non_scalar_total counter
+fi_collector_session_id_non_scalar_total 0
 # HELP fi_collector_writer_dead_letter_write_failures_total Span dead-letter file writes that failed since the process started.
 # TYPE fi_collector_writer_dead_letter_write_failures_total counter
 fi_collector_writer_dead_letter_write_failures_total 2
 # HELP fi_collector_writer_rows_lost_total Span rows neither confirmed inserted nor durably dead-lettered since the process started.
 # TYPE fi_collector_writer_rows_lost_total counter
 fi_collector_writer_rows_lost_total 9
+# HELP fi_collector_writer_rows_accepted_total Span rows acknowledged to clients and parked for the writer since the process started.
+# TYPE fi_collector_writer_rows_accepted_total counter
+fi_collector_writer_rows_accepted_total 15
+# HELP fi_collector_writer_rows_inserted_total Span rows whose insert ClickHouse answered with success since the process started.
+# TYPE fi_collector_writer_rows_inserted_total counter
+fi_collector_writer_rows_inserted_total 4
+# HELP fi_collector_writer_rows_dead_lettered_total Span rows written to the dead-letter file since the process started.
+# TYPE fi_collector_writer_rows_dead_lettered_total counter
+fi_collector_writer_rows_dead_lettered_total 2
+# HELP fi_collector_writer_curated_rows_dead_lettered_total Curated rows written to the curated dead-letter file since the process started.
+# TYPE fi_collector_writer_curated_rows_dead_lettered_total counter
+fi_collector_writer_curated_rows_dead_lettered_total 3
+# HELP fi_collector_writer_curated_rows_lost_total Curated rows whose insert and dead-letter write both failed since the process started.
+# TYPE fi_collector_writer_curated_rows_lost_total counter
+fi_collector_writer_curated_rows_lost_total 1
 # HELP fi_collector_usage_events_dropped_total Usage events dropped before reaching Redis since the process started.
 # TYPE fi_collector_usage_events_dropped_total counter
 fi_collector_usage_events_dropped_total 5
@@ -100,7 +118,11 @@ fi_collector_usage_queue_depth 7
 
 func TestMetricsGolden(t *testing.T) {
 	var buf bytes.Buffer
-	writeMetrics(&buf, chwriter.Stats{DeadLetterWriteFailures: 2, RowsLost: 9}, usageStub{Queued: 7, Written: 12345678901, Failed: 3, Dropped: 5}, time.Unix(1700000000, 250_000_000))
+	// Once no row is parked or in flight (no series reports those), accepted
+	// rows reconcile: 4 inserted + 2 dead-lettered + 9 lost = 15.
+	stats := chwriter.Stats{DeadLetterWriteFailures: 2, RowsLost: 9, RowsAccepted: 15, RowsInserted: 4, RowsDeadLettered: 2,
+		CuratedRowsDeadLettered: 3, CuratedRowsLost: 1}
+	writeMetrics(&buf, stats, usageStub{Queued: 7, Written: 12345678901, Failed: 3, Dropped: 5}, time.Unix(1700000000, 250_000_000))
 	if buf.String() != goldenMetrics {
 		t.Fatalf("/metrics body:\n%s\nwant:\n%s", buf.String(), goldenMetrics)
 	}
@@ -108,8 +130,14 @@ func TestMetricsGolden(t *testing.T) {
 	want := map[string]parsedMetric{
 		"fi_collector_usage_events_enabled":                    {kind: "gauge", value: 1},
 		"fi_collector_start_time_seconds":                      {kind: "gauge", value: 1700000000},
+		"fi_collector_session_id_non_scalar_total":             {kind: "counter", value: 0},
 		"fi_collector_writer_dead_letter_write_failures_total": {kind: "counter", value: 2},
 		"fi_collector_writer_rows_lost_total":                  {kind: "counter", value: 9},
+		"fi_collector_writer_rows_accepted_total":              {kind: "counter", value: 15},
+		"fi_collector_writer_rows_inserted_total":              {kind: "counter", value: 4},
+		"fi_collector_writer_rows_dead_lettered_total":         {kind: "counter", value: 2},
+		"fi_collector_writer_curated_rows_dead_lettered_total": {kind: "counter", value: 3},
+		"fi_collector_writer_curated_rows_lost_total":          {kind: "counter", value: 1},
 		"fi_collector_usage_events_dropped_total":              {kind: "counter", value: 5},
 		"fi_collector_usage_events_failed_total":               {kind: "counter", value: 3},
 		"fi_collector_usage_events_written_total":              {kind: "counter", value: 12345678901},
@@ -156,7 +184,11 @@ func TestMetricsWithUsageEventsDisabled(t *testing.T) {
 	}
 	metrics, order := parseExposition(t, rec.Body.String())
 	if want := []string{"fi_collector_usage_events_enabled", "fi_collector_start_time_seconds",
-		"fi_collector_writer_dead_letter_write_failures_total", "fi_collector_writer_rows_lost_total"}; !slices.Equal(order, want) {
+		"fi_collector_session_id_non_scalar_total",
+		"fi_collector_writer_dead_letter_write_failures_total", "fi_collector_writer_rows_lost_total",
+		"fi_collector_writer_rows_accepted_total", "fi_collector_writer_rows_inserted_total",
+		"fi_collector_writer_rows_dead_lettered_total", "fi_collector_writer_curated_rows_dead_lettered_total",
+		"fi_collector_writer_curated_rows_lost_total"}; !slices.Equal(order, want) {
 		t.Fatalf("series = %v, want %v", order, want)
 	}
 	for _, name := range []string{"fi_collector_writer_dead_letter_write_failures_total", "fi_collector_writer_rows_lost_total"} {
@@ -319,5 +351,23 @@ func TestHealthDegradedOnOneLostRow(t *testing.T) {
 		if !strings.Contains(rec.Body.String(), key) {
 			t.Errorf("/healthz lacks %s: %s", key, rec.Body.String())
 		}
+	}
+}
+
+// The rows the server counts as accepted appear on the real /metrics.
+func TestMetricsReportAcceptedRows(t *testing.T) {
+	writer, err := chwriter.New(chwriter.Config{URL: "http://127.0.0.1:1", DeadLetterFile: t.TempDir() + "/dl.jsonl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	writer.CountAccepted(3)
+	writer.CountAccepted(4)
+	writer.CountAccepted(0)
+	rec := httptest.NewRecorder()
+	adminHandler(writer, nil, nil, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	metrics, _ := parseExposition(t, rec.Body.String())
+	if got, ok := metrics["fi_collector_writer_rows_accepted_total"]; !ok || got.kind != "counter" || got.value != 7 {
+		t.Fatalf("fi_collector_writer_rows_accepted_total = %+v, want counter 7", got)
 	}
 }

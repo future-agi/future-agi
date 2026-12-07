@@ -1,3 +1,5 @@
+import io
+import itertools
 import json as jsonlib
 import socket
 import threading
@@ -7,6 +9,7 @@ from unittest.mock import Mock, patch
 import jwt
 import pytest
 import requests
+import urllib3
 from google.protobuf import json_format
 from structlog.testing import capture_logs
 
@@ -17,7 +20,9 @@ from simulate.services.harness_credential_probes import (
     LIVEKIT_MAX_RESPONSE_BYTES,
     ProbeResult,
     _cloud_phone_numbers,
+    _livekit_call,
     _phone_routing_verdict,
+    _stop_at_redirect,
     probe,
     probe_all,
     probe_livekit_phone_routing,
@@ -37,8 +42,12 @@ def public_hosts():
         yield guard
 
 
+def _body(content):
+    return urllib3.HTTPResponse(body=io.BytesIO(content), preload_content=False)
+
+
 def _answer(response, payload):
-    response.raw.read.return_value = (
+    response.raw = _body(
         jsonlib.dumps(payload).encode() if payload is not None else b""
     )
     return response
@@ -183,6 +192,9 @@ def test_livekit_target_probe_passes_once_the_dispatched_agent_joins(sleep, came
     assert calls[-1][1] == {"room": room}
 
 
+PAST_THE_JOIN_DEADLINE = [0.0, 0.0, LIVEKIT_AGENT_JOIN_TIMEOUT_SECONDS + 1.0]
+
+
 def _probe_until_deadline(post, ticks):
     with (
         patch("simulate.services.harness_credential_probes.requests.post", post),
@@ -198,7 +210,7 @@ def _probe_until_deadline(post, ticks):
 def test_livekit_target_probe_ignores_an_unrelated_agent_while_unassigned():
     post, calls = _livekit_server(participants=[[UNRELATED_AGENT]])
 
-    result = _probe_until_deadline(post, [0.0, 0.0, 9.0])
+    result = _probe_until_deadline(post, PAST_THE_JOIN_DEADLINE)
 
     assert result is not None and result.ok is False
     assert "ListParticipants" not in [method for method, _ in calls]
@@ -209,7 +221,7 @@ def test_livekit_target_probe_waits_for_the_assigned_identity_to_join():
         jobs=[[TARGET_IDENTITY]], participants=[[UNRELATED_AGENT]]
     )
 
-    result = _probe_until_deadline(post, [0.0, 0.0, 9.0])
+    result = _probe_until_deadline(post, PAST_THE_JOIN_DEADLINE)
 
     assert result is not None and result.ok is False
     assert [method for method, _ in calls].count("ListParticipants") == 1
@@ -237,7 +249,12 @@ def test_livekit_target_probe_fails_when_no_agent_joins_in_time():
         patch("simulate.services.harness_credential_probes.time.sleep"),
         patch(
             "simulate.services.harness_credential_probes.time.monotonic",
-            side_effect=[0.0, 0.0, 4.0, 8.0],
+            side_effect=[
+                0.0,
+                0.0,
+                LIVEKIT_AGENT_JOIN_TIMEOUT_SECONDS / 2,
+                LIVEKIT_AGENT_JOIN_TIMEOUT_SECONDS,
+            ],
         ),
     ):
         result = probe_provider_target("livekit", "returns-agent", LIVEKIT_VALUES)
@@ -999,7 +1016,7 @@ def test_routing_probe_reports_an_unreadable_response():
 
     def post_with_bad_json(url, headers, json, timeout, **kwargs):
         response = post(url, headers, json, timeout, **kwargs)
-        response.raw.read.return_value = b"not json"
+        response.raw = _body(b"not json")
         return response
 
     with patch(
@@ -1027,7 +1044,7 @@ def test_routing_probe_treats_a_list_or_oversized_reply_as_unreadable(body):
     def post_with_body(url, headers, json, timeout, **kwargs):
         response = post(url, headers, json, timeout, **kwargs)
         if url.endswith("/ListPhoneNumbers"):
-            response.raw.read.return_value = (
+            response.raw = _body(
                 body if isinstance(body, bytes) else jsonlib.dumps(body).encode()
             )
         return response
@@ -1055,11 +1072,85 @@ def test_livekit_requests_never_follow_redirects_and_read_a_capped_body():
         probe_livekit_phone_routing(NUMBER, ROUTING_VALUES, CALLER)
 
     assert seen and all(
-        kwargs == {"allow_redirects": False, "stream": True} for kwargs, _h in seen
+        kwargs
+        == {
+            "allow_redirects": False,
+            "stream": True,
+            "hooks": {"response": _stop_at_redirect},
+        }
+        for kwargs, _h in seen
     )
     token = seen[0][1]["Authorization"].removeprefix("Bearer ")
     claims = jwt.decode(token, options={"verify_signature": False})
     assert claims["exp"] - claims["nbf"] <= 60
+
+
+def test_a_livekit_answer_that_never_ends_stops_at_the_deadline():
+    answer = Mock(status_code=200)
+    answer.raw.read1.return_value = b" "
+
+    with (
+        patch(
+            "simulate.services.harness_credential_probes.requests.post",
+            return_value=answer,
+        ),
+        # Each clock reading is one second after the last.
+        patch(
+            "simulate.services.harness_credential_probes.time.perf_counter",
+            side_effect=itertools.count(),
+        ),
+        pytest.raises(requests.Timeout),
+    ):
+        _livekit_call(
+            "https://demo.livekit.cloud", {}, "RoomService", "ListRooms", {}, 5.0
+        )
+
+    assert 0 < answer.raw.read1.call_count <= 4
+    answer.close.assert_called_once()
+
+
+class _DroppedBody(io.BytesIO):
+    def read(self, *args):
+        raise ConnectionResetError("connection dropped")
+
+    read1 = read
+
+
+class _StalledBody(io.BytesIO):
+    def read(self, *args):
+        raise TimeoutError("timed out")
+
+    read1 = read
+
+
+@pytest.mark.parametrize(
+    "headers, body",
+    [
+        ({}, _DroppedBody),
+        ({}, _StalledBody),
+        ({"Content-Encoding": "gzip"}, lambda: io.BytesIO(b"not gzip data")),
+    ],
+    ids=["dropped", "stalled", "undecodable"],
+)
+def test_a_failed_livekit_body_read_is_a_connection_error(headers, body):
+    answer = Mock(status_code=200)
+    answer.raw = urllib3.HTTPResponse(
+        body=body(), headers=headers, preload_content=False
+    )
+
+    with (
+        patch(
+            "simulate.services.harness_credential_probes.requests.post",
+            return_value=answer,
+        ),
+        pytest.raises(requests.ConnectionError) as raised,
+    ):
+        _livekit_call(
+            "https://demo.livekit.cloud", {}, "RoomService", "ListRooms", {}, 1e12
+        )
+
+    assert not isinstance(raised.value, requests.HTTPError)
+    assert isinstance(raised.value.__cause__, urllib3.exceptions.HTTPError)
 
 
 @pytest.mark.parametrize("status", [301, 302, 307])

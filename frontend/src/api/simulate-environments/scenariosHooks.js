@@ -14,6 +14,7 @@ import {
   getScenarioValidation,
   getRunningScenarioValidation,
   archiveScenario,
+  bulkArchiveScenarios,
   restoreScenario,
   getSourceChanges,
 } from "src/api/simulate-environments/scenarios";
@@ -38,7 +39,14 @@ export const harnessScenariosListKey = (jobId) => ["harness-scenarios", jobId];
 
 export const harnessScenariosKey = (
   jobId,
-  { page = 0, pageSize = 25, search = "", groupBy, ordering, filters = {} } = {},
+  {
+    page = 0,
+    pageSize = 25,
+    search = "",
+    groupBy,
+    ordering,
+    filters = {},
+  } = {},
 ) => [
   ...harnessScenariosListKey(jobId),
   { page, pageSize, search, groupBy, ordering, filters },
@@ -59,6 +67,8 @@ const toPage = (data) => ({
   // Proved, kept as written and not proved over the whole suite; the lifecycle counts carry the
   // same three keys plus the four states and replace the proof counts when present.
   proofCounts: data?.lifecycle_counts ?? data?.proof_counts ?? null,
+  mustPassSummary: data?.must_pass_summary ?? null,
+  qualityReviewCounts: data?.quality_review_counts ?? null,
   // The scenario fields only the grader reads, decided by the environment's rules.
   privateFields: Array.isArray(data?.private_fields) ? data.private_fields : [],
 });
@@ -73,7 +83,14 @@ export function useHarnessScenarios({
   filters = {},
 } = {}) {
   return useQuery({
-    queryKey: harnessScenariosKey(jobId, { page, pageSize, search, groupBy, ordering, filters }),
+    queryKey: harnessScenariosKey(jobId, {
+      page,
+      pageSize,
+      search,
+      groupBy,
+      ordering,
+      filters,
+    }),
     queryFn: () =>
       listScenarios(jobId, {
         page: page + 1,
@@ -97,14 +114,23 @@ export function useHarnessScenarios({
 export const harnessScenarioCoverageKey = (
   jobId,
   { search = "", filters = {}, rowAxis, colAxis } = {},
-) => [...harnessScenariosListKey(jobId), "coverage", { search, filters, rowAxis, colAxis }];
+) => [
+  ...harnessScenariosListKey(jobId),
+  "coverage",
+  { search, filters, rowAxis, colAxis },
+];
 
 export function useScenarioCoverage(
   jobId,
   { search = "", filters = {}, rowAxis, colAxis } = {},
 ) {
   return useQuery({
-    queryKey: harnessScenarioCoverageKey(jobId, { search, filters, rowAxis, colAxis }),
+    queryKey: harnessScenarioCoverageKey(jobId, {
+      search,
+      filters,
+      rowAxis,
+      colAxis,
+    }),
     queryFn: () =>
       scenarioCoverage(jobId, {
         search,
@@ -131,7 +157,9 @@ export function useAmendScenarios(jobId) {
     meta: { errorHandled: true },
     mutationFn: (body) => amendScenarios(jobId, body),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: harnessScenariosListKey(jobId) });
+      queryClient.invalidateQueries({
+        queryKey: harnessScenariosListKey(jobId),
+      });
       // The header and tab badge read the scenario count from the detail.
       queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(jobId) });
       // Only the list: a saved version's own diff and scenarios never change.
@@ -235,6 +263,21 @@ export function useArchiveScenario(envId) {
       queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(envId) });
       // A restore that isn't live lands in the unsaved changes.
       if (data?.live === false) refreshDrafts(queryClient, envId);
+    },
+  });
+}
+
+export function useBulkArchiveScenarios(envId) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: ({ scenarioKeys, reason }) =>
+      bulkArchiveScenarios(envId, { scenarioKeys, reason }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({
+        queryKey: harnessScenariosListKey(envId),
+      });
+      queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(envId) });
     },
   });
 }

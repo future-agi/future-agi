@@ -66,3 +66,21 @@ export function designApproved(conversation) {
     );
   });
 }
+
+// The builder asks the agent type before its first proposal, in the chat, with
+// "Chat: …" and "Voice call: …" options. Gone once answered.
+export function typeQuestion(conversation) {
+  const input = conversation?.blocking_input;
+  if (
+    !input ||
+    input.design_proposal ||
+    conversation.messages?.some((m) => m.reply_to === input.message_id)
+  )
+    return null;
+  const labels = (input.options || []).map((o) =>
+    typeof o === "string" ? o.split(":")[0].trim() : o?.label,
+  );
+  return labels.includes("Chat") && labels.includes("Voice call")
+    ? input
+    : null;
+}

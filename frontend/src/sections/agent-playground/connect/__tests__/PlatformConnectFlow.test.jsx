@@ -101,6 +101,39 @@ describe("PlatformConnectFlow", () => {
     );
   });
 
+  it("saves a Retell chat agent with no call details and hands it back", async () => {
+    mockPost.mockResolvedValue({
+      data: { agent: { id: "agent-9", agent_name: "Returns line" } },
+    });
+    const onConnected = vi.fn();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <PlatformConnectFlow
+          platform="retell"
+          agentType="text"
+          onConnected={onConnected}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.queryByPlaceholderText(/Number to call/)).toBeNull();
+    type("Agent name", "Returns line");
+    type("Chat agent ID", "agent_123");
+    typeSecret("Retell API key", "key_test");
+    fireEvent.click(connect());
+
+    await waitFor(() =>
+      expect(onConnected).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "agent-9", name: "Returns line" }),
+      ),
+    );
+    const body = mockPost.mock.calls[0][1];
+    expect(body).toMatchObject({ agent_type: "text", provider: "retell" });
+    expect(body.inbound).toBeUndefined();
+    expect(body.contact_number).toBeUndefined();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
   it("sends one request for two clicks in the same tick", async () => {
     mockPost.mockReturnValue(new Promise(() => {}));
     renderFlow("vapi");
@@ -249,19 +282,40 @@ describe("PlatformConnectFlow", () => {
     );
   });
 
-  it("asks a LiveKit project for its URL and secret too", () => {
+  it("asks a LiveKit project for its URL, secret and system prompt", async () => {
+    mockPost.mockResolvedValue({ data: { agent: { id: "agent-9" } } });
     renderFlow("livekit");
 
+    expect(
+      screen.getByText(
+        "Enter it exactly as it appears in your LiveKit dashboard, including case.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("LiveKit API key")).toHaveAttribute(
+      "placeholder",
+      "APIxxxxxxxxxxxx",
+    );
     type("Agent name", "Returns line");
     type("LiveKit agent name", "returns-agent");
     typeSecret("LiveKit API key", "key");
     expect(connect()).toBeDisabled();
     type("LiveKit URL", "wss://acme.livekit.cloud");
     typeSecret("LiveKit API secret", "secret");
+    expect(connect()).toBeDisabled();
+    type("System prompt", "You handle returns.");
     expect(connect()).toBeEnabled();
+    fireEvent.click(connect());
+
+    await waitFor(() => expect(mockPost).toHaveBeenCalled());
+    const body = mockPost.mock.calls[0][1];
+    expect(body).toMatchObject({
+      livekit_agent_name: "returns-agent",
+      system_prompt: "You handle returns.",
+    });
+    expect(body).not.toHaveProperty("description");
   });
 
-  it("needs only a name and a number for a phone agent", async () => {
+  it("needs a name, a number and the system prompt for a phone agent", async () => {
     mockPost.mockResolvedValue({ data: { agent: { id: "agent-8" } } });
     renderFlow("phone");
 
@@ -270,13 +324,47 @@ describe("PlatformConnectFlow", () => {
     fireEvent.change(screen.getByPlaceholderText(/Number to call/), {
       target: { value: "4155551234" },
     });
+    expect(connect()).toBeDisabled();
+    expect(screen.getByText("Add the system prompt")).toBeInTheDocument();
+    type("System prompt", "Book clinic visits.");
+    expect(connect()).toBeEnabled();
     fireEvent.click(connect());
 
     await waitFor(() => expect(mockPost).toHaveBeenCalled());
-    expect(mockPost.mock.calls[0][1]).toMatchObject({
+    const body = mockPost.mock.calls[0][1];
+    expect(body).toMatchObject({
       provider: "others",
       contact_number: "+14155551234",
+      system_prompt: "Book clinic visits.",
     });
+    expect(body).not.toHaveProperty("description");
+  });
+
+  it("says what a reconnect did with the prompt", async () => {
+    mockPost.mockResolvedValue({
+      data: {
+        agent: { id: "agent-9" },
+        exists: true,
+        message:
+          "This agent is already connected; its system prompt was left unchanged",
+      },
+    });
+    renderFlow("livekit");
+
+    type("Agent name", "Returns line");
+    type("LiveKit agent name", "returns-agent");
+    typeSecret("LiveKit API key", "key");
+    type("LiveKit URL", "wss://acme.livekit.cloud");
+    typeSecret("LiveKit API secret", "secret");
+    type("System prompt", "You handle returns.");
+    fireEvent.click(connect());
+
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "This agent is already connected; its system prompt was left unchanged",
+        { variant: "info" },
+      ),
+    );
   });
 
   it("asks a phone agent for no tracing project and reserves none", async () => {
@@ -286,6 +374,7 @@ describe("PlatformConnectFlow", () => {
     expect(screen.queryByTestId("connect-tracing-project-line")).toBeNull();
     expect(screen.queryByTestId("hosted-observability-row")).toBeNull();
     type("Agent name", "Front desk");
+    type("System prompt", "You answer front desk calls.");
     fireEvent.change(screen.getByPlaceholderText(/Number to call/), {
       target: { value: "4155551234" },
     });
@@ -306,18 +395,67 @@ describe("PlatformConnectFlow", () => {
     ).toBeInTheDocument();
   });
 
-  it("holds a number the agent API won't save, and says why", () => {
+  it("uses the same E.164 phone error in the field and footer without contradictory 10–12 digit copy", () => {
     renderFlow("phone");
 
     type("Agent name", "Front desk");
+    type("System prompt", "Help callers.");
     fireEvent.change(screen.getByPlaceholderText(/Number to call/), {
-      target: { value: "+4915123456789" },
+      target: { value: "4155551234" },
     });
+    expect(connect()).toBeEnabled();
+
+    fireEvent.change(screen.getByPlaceholderText(/Number to call/), {
+      target: { value: "41555" },
+    });
+    expect(connect()).toBeDisabled();
+    expect(
+      screen.getAllByText(/Enter exactly 10 digits after \+1/).length,
+    ).toBeGreaterThan(0);
+    expect(
+      screen.queryByText(/Use 10–12 digits with the country code/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("lets a standalone Retell AI connect choose Chat and submits agent_type text", async () => {
+    mockPost.mockResolvedValue({
+      data: {
+        exists: false,
+        agent: { id: "a-chat", agent_name: "Parcel Chat" },
+      },
+    });
+    renderFlow("retell");
+
+    fireEvent.click(screen.getByRole("tab", { name: "Chat" }));
+    type("Agent name", "Parcel Chat");
+    type("Chat agent ID", "agent_chat_1");
+    typeSecret("Retell API key", "key_chat");
+    fireEvent.click(connect());
+
+    await waitFor(() => expect(mockPost).toHaveBeenCalled());
+    const [, body] = mockPost.mock.calls[0];
+    expect(body.provider).toBe("retell");
+    expect(body.agent_type).toBe("text");
+  });
+
+  it("rejects insecure or malformed LiveKit URLs inline and accepts wss:// or https://", () => {
+    renderFlow("livekit");
+
+    type("Agent name", "LiveKit voice");
+    type("LiveKit agent name", "my-agent");
+    type("LiveKit URL", "http://insecure.example.invalid");
+    typeSecret("LiveKit API key", "key");
+    typeSecret("LiveKit API secret", "secret");
+    type("System prompt", "Help callers.");
 
     expect(connect()).toBeDisabled();
     expect(
-      screen.getByText("Use 10–12 digits with the country code"),
-    ).toBeInTheDocument();
+      screen.getAllByText(/LiveKit URL must start with wss:\/\/ or https:\/\//)
+        .length,
+    ).toBeGreaterThan(0);
+
+    type("LiveKit URL", "https://acme.livekit.cloud");
+    expect(connect()).toBeEnabled();
   });
 
   it("won't let a viewer connect", () => {

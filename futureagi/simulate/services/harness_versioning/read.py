@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Collection, Iterable, Mapping
-from typing import TYPE_CHECKING, Any, TypedDict
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 
 from django.conf import settings
 from django.db.models import (
@@ -33,6 +33,7 @@ from simulate.services.harness_releases import composition_of
 from simulate.services.harness_versioning import diffs
 from simulate.services.harness_versioning.versions import (
     actors_enabled,
+    default_agent_version_id,
     default_pair,
     versioning_enabled,
     with_actor_digests,
@@ -80,8 +81,17 @@ _PROMPT_KINDS = ("provider", "phone", "livekit")
 SUITE_MEMBERS_PAGE = 50
 
 
-def versioning_flags() -> dict[str, bool]:
-    enabled = versioning_enabled()
+def versioning_flags(job: HostedHarnessJob | None = None) -> dict[str, bool]:
+    """The deployment's flags, or for `job` whether it shows versions. A design or a
+    customize copy has none; a Build from scratch environment gains release-backed
+    versions once an agent is connected onto it (`connect_target`)."""
+    metadata = ((job.payload or {}).get("metadata") or {}) if job is not None else {}
+    unversioned = (
+        job is not None
+        and isinstance(metadata.get("design"), dict)
+        and composition_of(job) is None
+    )
+    enabled = versioning_enabled() and not unversioned
     nudges = bool(getattr(settings, "HARNESS_VERSIONING_NUDGES_ENABLED", False))
     return {"enabled": enabled, "nudges_enabled": enabled and nudges}
 
@@ -263,7 +273,7 @@ def _candidate_state(version: Any, states: Mapping[str, str]) -> str | None:
     return None
 
 
-def _agent_definition_id(job: HostedHarnessJob) -> Any:
+def environment_agent_definition_id(job: HostedHarnessJob) -> Any:
     if job.agent_version_id:
         definition_id = (
             AgentVersion._base_manager.filter(id=job.agent_version_id)
@@ -302,7 +312,7 @@ def agent_in_lineage(job: HostedHarnessJob, agent_id: Any) -> bool:
     from a request scopes it here."""
     from simulate.services.harness_agent_versions import lineage_version_ids
 
-    definition_id = _agent_definition_id(job)
+    definition_id = environment_agent_definition_id(job)
     if (
         definition_id is None
         or not AgentVersion.no_workspace_objects.filter(
@@ -326,7 +336,7 @@ def _agent_versions(
     so a stray pin never lists another workspace's versions. The environment's pinned
     version is always listed, even soft-deleted, so a pin always has its default row.
     """
-    definition_id = _agent_definition_id(job)
+    definition_id = environment_agent_definition_id(job)
     if definition_id is None:
         return []
     scope = {
@@ -491,6 +501,7 @@ def _agent_item(
     from simulate.services.harness_agent_versions import (
         _held_elsewhere,
         agent_pick_allowed,
+        public_preflight_report,
         requested_here,
         version_credential_names,
     )
@@ -561,7 +572,7 @@ def _agent_item(
         "preflight_status": (
             (runtime.preflight_status or None) if runtime is not None else None
         ),
-        "preflight_report": report,
+        "preflight_report": public_preflight_report(report),
         "preflighted_at": (
             runtime.preflighted_at.isoformat()
             if runtime is not None and runtime.preflighted_at
@@ -623,6 +634,8 @@ class VersionsRead(TypedDict):
     environment: list[dict[str, Any]]
     suite: list[dict[str, Any]]
     locked_versions: list[LockedVersionItem]
+    benchmark_release: NotRequired[dict[str, Any] | None]
+    upstream_update: NotRequired[dict[str, Any] | None]
 
 
 def list_versions(job: HostedHarnessJob) -> VersionsRead:
@@ -671,12 +684,18 @@ def list_versions(job: HostedHarnessJob) -> VersionsRead:
     runtimes = _runtimes(job, agents)
     parents = _parent_agent_versions(job, runtimes)
     lineage = _default_lineage(job)
-    return {
+    agent_default = default_agent_version_id(job)
+    from simulate.services.public_benchmarks import (
+        benchmark_release_metadata,
+        benchmark_upstream_update,
+    )
+
+    payload: VersionsRead = {
         "agent": [
             _agent_item(
                 version,
                 runtimes.get(version.id),
-                job.agent_version_id,
+                agent_default,
                 parents,
                 job,
                 lineage,
@@ -701,6 +720,13 @@ def list_versions(job: HostedHarnessJob) -> VersionsRead:
         ],
         "locked_versions": locked_versions.locked_version_items(job),
     }
+    bench_meta = benchmark_release_metadata(job)
+    if bench_meta is not None:
+        payload["benchmark_release"] = bench_meta
+    upstream_upd = benchmark_upstream_update(job)
+    if upstream_upd is not None:
+        payload["upstream_update"] = upstream_upd
+    return payload
 
 
 def _piece_version(
@@ -948,15 +974,23 @@ def suite_member_page(
     limit: int = SUITE_MEMBERS_PAGE,
     cursor: int = 0,
     split: str | None = None,
+    agent_version_id: Any = None,
+    environment_version_id: Any = None,
 ) -> SuiteMemberPage:
     """One page of a suite version's members matching ``search`` (key, name or use
     case), without the ``hidden`` ones; ``cursor`` is the count already read and
     ``total`` counts every match. A ``split`` keeps only the scenarios the run plan
-    names for it on this suite version, and is refused as the run plan refuses it."""
+    names for it on this suite version with the same agent and environment version
+    picks, and is refused as the run plan refuses it."""
     suite = _piece_version(job, "suite", version_id)
     members = _members_of(suite).exclude(scenario_key__in=hidden)
     if split is not None:
-        members = members.filter(scenario_key__in=_split_keys(job, suite.id, split))
+        picks = VersionPicks(
+            agent_version_id=agent_version_id,
+            environment_version_id=environment_version_id,
+            suite_version_id=suite.id,
+        )
+        members = members.filter(scenario_key__in=_split_keys(job, picks, split))
     if search:
         members = members.filter(
             Q(scenario_key__icontains=search)
@@ -971,17 +1005,16 @@ def suite_member_page(
     }
 
 
-def _split_keys(job: HostedHarnessJob, suite_version_id: Any, split: str) -> list[str]:
-    """The scenarios a run of ``split`` on this suite version would run, as the run
-    plan resolves them for the default environment and agent versions; with other
-    picks, the run plan's ``scenario_keys`` is the answer. Pins resolve with
-    ``documents=actors_enabled()``, as a run does; a list read never runs the agent,
-    so its credential blob is not read."""
+def _split_keys(job: HostedHarnessJob, picks: VersionPicks, split: str) -> list[str]:
+    """The scenarios a run of ``split`` on these picks would run, as the run plan
+    resolves them: the same pins, refused as the run plan refuses them; an absent
+    pick is the default. Pins resolve with ``documents=actors_enabled()``, as a run
+    does; a list read never runs the agent, so its credential blob is not read."""
     from simulate.services.harness_versioning.locked_versions import select_split
 
     pins = resolve_run_pins(
         job,
-        picks=VersionPicks(suite_version_id=suite_version_id),
+        picks=picks,
         credential_blob=False,
         documents=actors_enabled(),
     )

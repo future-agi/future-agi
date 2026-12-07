@@ -118,14 +118,57 @@ class AgentVersionCreateRequestSerializer(serializers.Serializer):
         return value
 
 
+class AgentVersionSkillSelectorSerializer(serializers.Serializer):
+    """Target selector for an attached library skill: either a label or a pinned version_id."""
+
+    label = serializers.CharField(required=False, max_length=40)  # type: ignore[assignment]
+    version_id = serializers.UUIDField(required=False)
+
+    def validate(self, attrs):
+        has_label = "label" in attrs and bool(str(attrs["label"]).strip())
+        has_version = "version_id" in attrs and attrs["version_id"] is not None
+        if has_label == has_version:
+            raise serializers.ValidationError(
+                "Choose either a label or a version_id, not both."
+            )
+        if has_label:
+            attrs["label"] = str(attrs["label"]).strip()
+            attrs.pop("version_id", None)
+        else:
+            attrs["version_id"] = str(attrs["version_id"])
+            attrs.pop("label", None)
+        return attrs
+
+
+class AgentVersionSkillAttachItemSerializer(serializers.Serializer):
+    """One library skill to attach (or update selector for) on the next agent version."""
+
+    skill_id = serializers.UUIDField()
+    selector = AgentVersionSkillSelectorSerializer()
+
+
+MOVE_PROVIDER_CHOICES = (
+    "vapi",
+    "retell",
+    "retell_chat",
+    "livekit",
+    "livekit_bridge",
+)
+
+
 class AgentVersionChangeRequestSerializer(serializers.Serializer):
     """One change to a connected agent, by kind: sync the branch, a new upload, a
-    prompt or settings edit, or changed credentials."""
+    prompt or settings edit, changed credentials, library skill bindings, or moving
+    a hosted agent to another platform or ID."""
 
-    kind = serializers.ChoiceField(choices=("sync", "upload", "credentials", "manual"))
+    kind = serializers.ChoiceField(
+        choices=("sync", "upload", "credentials", "manual", "skills", "move")
+    )
     archive_artifact_id = serializers.UUIDField(required=False)
     prompt = serializers.CharField(required=False, max_length=65_536)
     settings = HarnessAgentConfigChangeSerializer(required=False)
+    provider = serializers.ChoiceField(choices=MOVE_PROVIDER_CHOICES, required=False)
+    assistant_id = serializers.CharField(required=False, max_length=255)
     secret_values = serializers.DictField(
         child=serializers.CharField(max_length=65_536, trim_whitespace=False),
         required=False,
@@ -144,6 +187,12 @@ class AgentVersionChangeRequestSerializer(serializers.Serializer):
         max_length=10,
         help_text="Credential files staged through secret-files/, by their refs.",
     )
+    attach = AgentVersionSkillAttachItemSerializer(many=True, required=False)
+    detach = serializers.ListField(
+        child=serializers.UUIDField(),
+        required=False,
+        max_length=200,
+    )
 
     def validate_secret_values(self, value):
         problems = check_credential_values(value)
@@ -157,8 +206,29 @@ class AgentVersionChangeRequestSerializer(serializers.Serializer):
             "upload": ("archive_artifact_id",),
             "manual": ("prompt", "settings"),
             "credentials": ("secret_values", "remove_names", "files"),
+            "skills": ("attach", "detach"),
+            "move": ("provider", "assistant_id"),
         }.get(kind, ())
-        if needed and not any(name in attrs for name in needed):
+        allowed = {
+            "upload": ("archive_artifact_id",),
+            "manual": ("prompt", "settings"),
+            "credentials": ("secret_values", "remove_names", "files"),
+            "skills": ("attach", "detach"),
+            "move": ("provider", "assistant_id", "secret_values"),
+        }.get(kind, ())
+        if kind == "move":
+            for required_field in needed:
+                if not attrs.get(required_field):
+                    raise serializers.ValidationError(
+                        {required_field: f"required for kind {kind}"}
+                    )
+            trimmed_id = str(attrs.get("assistant_id") or "").strip()
+            if not trimmed_id:
+                raise serializers.ValidationError(
+                    {"assistant_id": "required for kind move"}
+                )
+            attrs["assistant_id"] = trimmed_id
+        elif needed and not any(name in attrs for name in needed):
             raise serializers.ValidationError({needed[0]: f"required for kind {kind}"})
         extra = [
             name
@@ -166,11 +236,15 @@ class AgentVersionChangeRequestSerializer(serializers.Serializer):
                 "archive_artifact_id",
                 "prompt",
                 "settings",
+                "provider",
+                "assistant_id",
                 "secret_values",
                 "remove_names",
                 "files",
+                "attach",
+                "detach",
             )
-            if name in attrs and name not in needed
+            if name in attrs and name not in allowed
         ]
         if extra:
             raise serializers.ValidationError(
@@ -192,6 +266,28 @@ class AgentVersionChangeRequestSerializer(serializers.Serializer):
                     {
                         "remove_names": "a name can't be both set and removed: "
                         + ", ".join(both)
+                    }
+                )
+        if kind == "skills":
+            attach_items = attrs.get("attach") or []
+            detach_ids = attrs.get("detach") or []
+            if not attach_items and not detach_ids:
+                raise serializers.ValidationError({"attach": "nothing to change"})
+            if len(attach_items) > 200:
+                raise serializers.ValidationError(
+                    {"attach": "attach at most 200 skills at once"}
+                )
+            attach_ids = [item["skill_id"] for item in attach_items]
+            if len(attach_ids) != len(set(attach_ids)):
+                raise serializers.ValidationError(
+                    {"attach": "each skill_id may appear only once"}
+                )
+            overlap = sorted(str(sid) for sid in set(attach_ids) & set(detach_ids))
+            if overlap:
+                raise serializers.ValidationError(
+                    {
+                        "detach": "a skill can't be both attached and detached: "
+                        + ", ".join(overlap)
                     }
                 )
         if "settings" in attrs and not attrs["settings"]:
