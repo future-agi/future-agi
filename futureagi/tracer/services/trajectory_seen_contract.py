@@ -40,6 +40,14 @@ EPOCH_KEY = "traj:epoch"
 SEEN_KEY_PREFIX = "traj:seen:"
 SEEN_V2_KEY_PREFIX = "traj:seen:v2:"
 ALL_SEEN_KEYS_PATTERN = SEEN_KEY_PREFIX + "*"
+# The seen store's reservation ledger and its witness (Go: seenBudgetKey,
+# seenBudgetWitness) and their empty values. A collector creates them together
+# with the epoch, all three with one MSETNX, and refuses every shared seen
+# write while the epoch exists without a consistent ledger.
+BUDGET_LEDGER_KEY = "traj:budget:reservations:1"
+BUDGET_WITNESS_KEY = "traj:budget:initialized:1"
+EMPTY_BUDGET_LEDGER = "1;"
+EMPTY_BUDGET_WITNESS = "0"
 
 SCAN_COUNT = 1000
 UNLINK_BATCH = 500
@@ -72,9 +80,27 @@ def reset_seen_store(client) -> tuple[str, int]:
     the new epoch token and the number of keys removed. Seen sets are a cache
     of what is stored; removing them makes collectors write items again and
     removes no stored item.
+
+    The reservation ledger is handled as the collector handles it. When the
+    epoch and both ledger records are all absent (nothing has run yet, or
+    Redis was emptied), they are created together with MSETNX, so collectors
+    can admit shared writes after the reset. Otherwise only the epoch changes:
+    the ledger is never created or zeroed beside an existing epoch, because
+    writes in flight may hold reservations it records, and dropping them would
+    grant headroom those writes already use. A ledger already missing beside an
+    epoch stays missing and collectors keep refusing shared writes; see
+    fi-collector/config/seen-budget.md for that recovery.
     """
     epoch = uuid.uuid4().hex
-    client.set(EPOCH_KEY, epoch)
+    created = client.msetnx(
+        {
+            EPOCH_KEY: epoch,
+            BUDGET_LEDGER_KEY: EMPTY_BUDGET_LEDGER,
+            BUDGET_WITNESS_KEY: EMPTY_BUDGET_WITNESS,
+        }
+    )
+    if not created:
+        client.set(EPOCH_KEY, epoch)
     return epoch, scan_unlink(client, (ALL_SEEN_KEYS_PATTERN,))
 
 
@@ -105,6 +131,10 @@ def open_seen_redis():
 
 __all__ = [
     "ALL_SEEN_KEYS_PATTERN",
+    "BUDGET_LEDGER_KEY",
+    "BUDGET_WITNESS_KEY",
+    "EMPTY_BUDGET_LEDGER",
+    "EMPTY_BUDGET_WITNESS",
     "EPOCH_KEY",
     "GC_MARGIN",
     "IN_FLIGHT_MARGIN",
