@@ -308,11 +308,20 @@ def user_has_annotation_queue_admin_access(queue, user):
     if not workspace:
         return False
 
+    from accounts.models.organization_membership import OrganizationMembership
     from accounts.models.workspace import WorkspaceMembership
     from tfc.constants.levels import Level
 
+    # A workspace row counts only alongside an active membership of the
+    # workspace's organization, as in the central RBAC helpers.
+    org_member_ids = OrganizationMembership.no_workspace_objects.filter(
+        user=user,
+        organization_id=workspace.organization_id,
+        is_active=True,
+    ).values("user_id")
     membership = (
         WorkspaceMembership.no_workspace_objects.filter(
+            Q(user_id__in=org_member_ids),
             workspace=workspace,
             user=user,
             is_active=True,
@@ -321,6 +330,96 @@ def user_has_annotation_queue_admin_access(queue, user):
         .first()
     )
     return bool(membership and membership.level_or_legacy >= Level.WORKSPACE_ADMIN)
+
+
+def annotation_queue_scope_users(queue):
+    """Active users who may hold a role on ``queue`` right now.
+
+    A user counts when they have an active membership of the queue's
+    organization and, for a workspace queue, either an active row in that
+    workspace or an organization Admin/Owner membership (global workspace
+    access). This is the set the annotator picker offers
+    (``develop_annotations`` user list). ``User.organization`` alone never
+    counts, and neither does a workspace row without the organization row.
+    """
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import WorkspaceMembership
+
+    org_memberships = OrganizationMembership.no_workspace_objects.filter(
+        organization_id=queue.organization_id,
+        is_active=True,
+    )
+    users = User.objects.filter(
+        is_active=True,
+        id__in=org_memberships.values("user_id"),
+    )
+    if not queue.workspace_id:
+        return users
+
+    workspace_member_ids = WorkspaceMembership.no_workspace_objects.filter(
+        workspace_id=queue.workspace_id,
+        is_active=True,
+    ).values("user_id")
+    org_admin_ids = org_memberships.filter(_org_admin_membership_q()).values("user_id")
+    return users.filter(Q(id__in=workspace_member_ids) | Q(id__in=org_admin_ids))
+
+
+def _org_admin_membership_q():
+    """Organization memberships with global workspace access: Admin and above,
+    or a legacy Admin/Owner role on a row without a numeric level."""
+    from tfc.constants.levels import Level
+
+    legacy_admin = Q(level__isnull=True, role__in=["Admin", "Owner"])
+    return Q(level__gte=Level.ADMIN) | legacy_admin
+
+
+def annotation_queues_in_user_scope_q(user, queue_path=""):
+    """``Q`` matching the annotation queues ``user`` is still in scope for.
+
+    The per-user side of ``annotation_queue_scope_users``: an active
+    membership of the queue's organization and, for a workspace queue, an
+    active row in that workspace or an organization Admin/Owner membership.
+    ``queue_path`` is the lookup from the filtered model to the queue, e.g.
+    ``"queue"`` on ``QueueItem`` or ``AnnotationQueueAnnotator``.
+    """
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import WorkspaceMembership
+
+    prefix = f"{queue_path}__" if queue_path else ""
+    org_memberships = OrganizationMembership.no_workspace_objects.filter(
+        user=user,
+        is_active=True,
+    )
+    org_ids = org_memberships.values("organization_id")
+    admin_org_ids = org_memberships.filter(_org_admin_membership_q()).values(
+        "organization_id"
+    )
+    workspace_ids = WorkspaceMembership.no_workspace_objects.filter(
+        user=user,
+        is_active=True,
+    ).values("workspace_id")
+
+    in_org = Q(**{f"{prefix}organization__in": org_ids})
+    no_workspace = Q(**{f"{prefix}workspace__isnull": True})
+    in_workspace = Q(**{f"{prefix}workspace__in": workspace_ids})
+    org_admin = Q(**{f"{prefix}organization__in": admin_org_ids})
+    return in_org & (no_workspace | in_workspace | org_admin)
+
+
+def active_queue_annotators(queue, queryset=None):
+    """Live ``AnnotationQueueAnnotator`` rows of ``queue`` whose user is still
+    in the queue's scope (see ``annotation_queue_scope_users``).
+
+    Removing someone from the organization or workspace leaves their queue row
+    in place, so every path that assigns, mentions or notifies queue members
+    reads them through this filter.
+    """
+    if queryset is None:
+        queryset = AnnotationQueueAnnotator.objects.filter(queue=queue)
+    return queryset.filter(
+        deleted=False,
+        user_id__in=annotation_queue_scope_users(queue).values("id"),
+    )
 
 
 def annotation_queue_effective_roles(queue, user, membership=None):

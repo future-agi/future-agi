@@ -229,11 +229,14 @@ const TABLE_QUERY = {
 
 // Whether the stubbed table reports a call that can be ticked for a re-run.
 let stubTickable = true;
+// The stubbed table's calls-request error, as it reports it up.
+let stubLoadError = null;
 
 // The per-call table owns its own network hook, so stub it to a marker that
 // reports its query, can open a call, and shows which call/page it follows.
 function RunTraceTableStub({
   onTickableChange,
+  onLoadErrorChange,
   onOpenCall,
   onQueryChange,
   activeCallId,
@@ -251,6 +254,9 @@ function RunTraceTableStub({
   useEffect(() => {
     onTickableChange?.(stubTickable);
   }, [onTickableChange]);
+  useEffect(() => {
+    onLoadErrorChange?.(stubLoadError);
+  }, [onLoadErrorChange]);
   return (
     <div>
       run-trace-table:{JSON.stringify(initialFilters || {})}
@@ -286,6 +292,7 @@ function RunTraceTableStub({
 }
 RunTraceTableStub.propTypes = {
   onTickableChange: PropTypes.func,
+  onLoadErrorChange: PropTypes.func,
   initialFilters: PropTypes.object,
   onOpenCall: PropTypes.func,
   onQueryChange: PropTypes.func,
@@ -543,6 +550,7 @@ const locationText = () => screen.getByTestId("location").textContent;
 const navArgs = () => callListNavigation.mock.calls.at(-1)[0];
 
 beforeEach(() => {
+  stubLoadError = null;
   fixLaunchOptions.mockReset();
   fixLaunchOptions.mockReturnValue({ options: undefined });
   useSelfImprovementOpen.mockReturnValue(true);
@@ -717,16 +725,54 @@ describe("RunDetail", () => {
     expect(subLine).toHaveAttribute("aria-describedby", tip.id);
   });
 
-  it("names the environment, not 'agent -', while the run summary is missing", () => {
+  // The first frame must already be this page: no made-up "Run complete"
+  // title, environment sub-line or zero task count swapping for the run's own.
+  it("holds placeholders, not a made-up title, while the run summary loads", () => {
     useRunDetail.mockReturnValue({
       identity: null,
       stats: STATS,
       isLoading: true,
     });
     renderDetail();
-    expect(screen.getByText("Run complete")).toBeInTheDocument();
+    expect(screen.getByTestId("run-title-skeleton")).toBeInTheDocument();
+    expect(screen.queryByText("Run complete")).toBeNull();
+    expect(screen.queryByText("Refund Copilot")).toBeNull();
+    expect(screen.queryByText(/^agent -/)).toBeNull();
+    expect(screen.getByRole("tab", { name: "Test runs" })).toBeInTheDocument();
+  });
+
+  it("names the environment, not 'agent -', when the run summary fails", () => {
+    useRunDetail.mockReturnValue({
+      identity: null,
+      stats: STATS,
+      isLoading: false,
+      error: new Error("boom"),
+    });
+    renderDetail();
+    expect(screen.queryByTestId("run-title-skeleton")).toBeNull();
+    expect(screen.getByText("Run")).toBeInTheDocument();
     expect(screen.getByText("Refund Copilot")).toBeInTheDocument();
     expect(screen.queryByText(/^agent -/)).toBeNull();
+  });
+
+  // On "Test runs" the calls table feeds the header and the header's own read
+  // is off, so the table's failed request has to end the wait too.
+  it("drops the placeholders when the calls request fails on Test runs", () => {
+    useRunDetail.mockReturnValue({
+      identity: null,
+      stats: STATS,
+      isLoading: false,
+      error: null,
+    });
+    stubLoadError = new Error("404");
+    renderDetail();
+    expect(screen.getByRole("tab", { name: "Test runs" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.queryByTestId("run-title-skeleton")).toBeNull();
+    expect(screen.getByText("Run")).toBeInTheDocument();
+    expect(screen.getByText("Refund Copilot")).toBeInTheDocument();
   });
 
   it.each([
@@ -1457,6 +1503,21 @@ describe("RunDetail", () => {
       split: "test",
     });
     stubTickable = true;
+  });
+
+  it("opens ticked calls of a split run on All scenarios, the split still offered", async () => {
+    const user = userEvent.setup();
+    const onStartRun = vi.fn();
+    useRunDetail.mockReturnValue({
+      identity: { ...IDENTITY, split: "test" },
+      stats: STATS,
+      isLoading: false,
+    });
+    renderDetail({ onStartRun });
+
+    await user.click(screen.getByRole("button", { name: "rerun ticked" }));
+    expect(onStartRun.mock.calls[0][0]).toEqual(["scenario-a"]);
+    expect(onStartRun.mock.calls[0][2].initialPicks.split).toBeUndefined();
   });
 
   it("hides Run Epoch in Debug failures for hosted non-code agents and shows the diagnosis-only note", async () => {
