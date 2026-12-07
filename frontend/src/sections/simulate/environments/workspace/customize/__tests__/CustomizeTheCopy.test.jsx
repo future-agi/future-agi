@@ -249,3 +249,28 @@ describe("Validation progress and timeout recovery", () => {
     ).not.toBeInTheDocument();
   });
 });
+
+it("stops showing active validation when the turn fails before the job settles", () => {
+  const job = jobOf("provisioning");
+  job.conversation = {
+    events: [
+      {
+        kind: "authoring_activity",
+        sequence: 1,
+        payload: {
+          event_type: "design_validation_progress",
+          event: {
+            phase: "sqlite",
+            completed: 20,
+            total: 100,
+            state: "running",
+          },
+        },
+      },
+      { kind: "turn_completed", sequence: 2, payload: { outcome: "failed" } },
+    ],
+  };
+  render(job);
+  expect(screen.getByText("Validation stopped")).toBeInTheDocument();
+  expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+});
