@@ -39,7 +39,9 @@ def _make_consumer(query_string="workspace_id=ws-123", user=None):
     consumer.channel_name = "synthetic-channel"
     # Membership revalidation has its own tests (test_consumer_membership.py).
     consumer._membership = MagicMock(
-        spec=consumer._membership, ensure_member=AsyncMock(return_value=True)
+        spec=consumer._membership,
+        ensure_member=AsyncMock(return_value=True),
+        closed=False,
     )
     return consumer
 
@@ -430,8 +432,10 @@ class TestFalconAIConsumer:
         consumer.workspace_id = str(workspace.id)
         # connect() sets the user; this test drives receive_json directly.
         consumer.user = consumer.scope["user"]
-        # Conversation scoping has its own tests (test_workspace_memories.py).
+        # Conversation scoping and workspace access have their own tests
+        # (test_workspace_memories.py); the workspace here is not a stored row.
         consumer._owns_conversation = AsyncMock(return_value=True)
+        consumer._workspace_still_allowed = AsyncMock(return_value=True)
 
         conversation_id = str(uuid.uuid4())
         await consumer.receive_json(
@@ -548,8 +552,10 @@ class TestFalconAIConsumer:
         consumer.workspace_id = str(workspace.id)
         # connect() sets the user; this test drives receive_json directly.
         consumer.user = consumer.scope["user"]
-        # Conversation scoping has its own tests (test_workspace_memories.py).
+        # Conversation scoping and workspace access have their own tests
+        # (test_workspace_memories.py); the workspace here is not a stored row.
         consumer._owns_conversation = AsyncMock(return_value=True)
+        consumer._workspace_still_allowed = AsyncMock(return_value=True)
 
         conversation_id = str(uuid.uuid4())
         await consumer.receive_json(

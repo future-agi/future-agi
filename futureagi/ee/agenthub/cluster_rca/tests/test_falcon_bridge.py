@@ -1,4 +1,4 @@
-"""Tests for the falcon_bridge — no duplicate reasoning, cost passthrough."""
+"""Tests for the falcon_bridge — no duplicate reasoning, billing from the worker."""
 
 from unittest.mock import patch
 
@@ -6,7 +6,7 @@ import pytest
 
 from ee.agenthub.cluster_rca.constants import Confidence
 from ee.agenthub.cluster_rca.falcon_bridge import _format_synthesis_message
-from ee.agenthub.cluster_rca.types import ClusterSynthesis
+from ee.agenthub.cluster_rca.types import ClusterAnalysisResult, ClusterSynthesis
 
 
 class TestFormatSynthesisMessage:
@@ -179,8 +179,12 @@ class TestRunClusterRcaPersistsThroughTheWorker:
         )
 
     @staticmethod
-    def _fake_agent_class(result):
-        """Stand-in whose ``run()`` returns ``result`` without any LLM call."""
+    def _fake_agent_class(result, last_turn=None):
+        """Stand-in whose ``run()`` returns ``result`` without any LLM call.
+
+        ``last_turn``, when given, is called in the worker thread before
+        ``run()`` returns, as the agent's last turn.
+        """
 
         class _FakeAgent:
             def __init__(self, **kwargs):
@@ -188,6 +192,8 @@ class TestRunClusterRcaPersistsThroughTheWorker:
 
             def run(self):
                 result.kwargs = self.kwargs
+                if last_turn is not None:
+                    last_turn()
                 return result
 
         return _FakeAgent
@@ -343,3 +349,465 @@ class TestRunClusterRcaPersistsThroughTheWorker:
         assert cluster.rca_confidence == "L"
         assert cluster.rca_failures_at_run == 12
         assert posted == [str(cluster.id)], "the carve-out did not notify"
+
+
+EARLIER_DIAGNOSIS = "Earlier completed root cause."
+NEW_DIAGNOSIS = "Auth pool exhaustion causes the timeout."
+
+
+def _authored_result():
+    return ClusterAnalysisResult(
+        cluster_id="E-x",
+        synthesis=ClusterSynthesis(
+            synthesis=NEW_DIAGNOSIS,
+            fix="Enlarge the pool.",
+            confidence=Confidence.HIGH,
+        ),
+        terminated_reason="synthesis_submitted",
+        investigation_complete=True,
+        synthesis_is_last_resort=False,
+        cost_usd=0.25,
+    )
+
+
+class TestRunWhoseAccessEndedStoresNothing:
+    """A run whose access ended stores no diagnosis; an explicit Stop alone does.
+
+    The worker thread finishes its last turn after a stop, so it reaches the
+    persist step either way. Once the consumer has stopped the run because
+    access ended, or has recorded a refusal for the socket, the cluster row and
+    the linked issue stay as they were: also when the refusal comes after an
+    explicit Stop ended the run's task, and when it is recorded before the run
+    is asked to stop. The spend of a stopped run is still billed.
+    """
+
+    _worker = TestRunClusterRcaPersistsThroughTheWorker
+
+    def _drive(self, stop):
+        """Run the bridge as the consumer starts it, and apply ``stop`` while
+        the stand-in agent is in its last turn:
+
+        - "access_ended": the consumer stops every run of the socket.
+        - "explicit": the user's Stop.
+        - "explicit_then_refused": the user's Stop ends the run's task, then
+          the sign-in is refused.
+        - "refused_while_stopping": the consumer stops every run of the
+          socket while the run is still unwinding from the user's Stop.
+        - "refused_before_stop": the workspace check records a refusal and the
+          socket's close is still awaited, so the run is not yet asked to stop.
+        - "already_stopping": a run already stopping for another reason is
+          then marked as stopped because access ended.
+        - None: no stop.
+
+        Returns ``(cluster, rca_at_before, posted, billed, returned)``, where
+        ``billed`` holds ``(cost_usd, stopped)`` for each bill from the worker
+        and ``returned`` is the result the run handed back, if it did.
+        """
+        import asyncio
+        from types import SimpleNamespace as _NS
+        from unittest.mock import AsyncMock
+
+        from ee.agenthub.cluster_rca import falcon_bridge as _fb
+        from ee.falcon_ai.consumers import FalconAIConsumer
+
+        cluster = self._worker._cluster()
+        before_at = cluster.rca_at
+        posted: list[str] = []
+        billed: list[tuple] = []
+        applied: list[str] = []
+        running: dict = {}
+        consumer = FalconAIConsumer()
+        consumer.close = AsyncMock()
+
+        async def wait_for(task):
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+        async def stop_then_refuse(task):
+            await consumer._cancel_agent_task(task)
+            # The Stop has ended the task, so the refusal no longer reaches it.
+            assert task.done() and task not in consumer._agent_runs
+            await consumer._guard._revoke("token_inactive")
+            assert consumer._guard.revoked
+
+        async def refuse_while_stopping(task):
+            stopping = asyncio.ensure_future(consumer._cancel_agent_task(task))
+            await asyncio.sleep(0)
+            # The Stop has asked the run to stop; it has not finished yet.
+            assert task.cancelling() and not task.done()
+            await consumer._stop_all_agent_runs()
+            await stopping
+            assert task._rca_access_ended.is_set()
+
+        async def refuse_before_stop(task):
+            closing = asyncio.Event()
+            release = asyncio.Event()
+
+            async def slow_close(code=None):
+                closing.set()
+                await release.wait()
+
+            consumer.close = slow_close
+            consumer._workspace_still_allowed = AsyncMock(return_value=False)
+            running["check"] = asyncio.ensure_future(consumer._ensure_workspace())
+            running["release"] = release
+            await closing.wait()
+            # Recorded, while the run has not been asked to stop yet.
+            assert consumer._workspace_closed
+            assert not task.done()
+            assert not task._rca_stop_event.is_set()
+            assert not task._rca_access_ended.is_set()
+
+        async def mark_stopping_run(task):
+            task.cancel()
+            assert consumer._request_agent_cancel(task, access_ended=True)
+            assert not task._rca_stop_event.is_set()
+            await wait_for(task)
+
+        def last_turn():
+            # Runs in the worker thread, before the stand-in returns its result.
+            loop, task = running["loop"], running["task"]
+            if stop == "access_ended":
+                coro = consumer._stop_all_agent_runs()
+            elif stop == "explicit":
+                coro = consumer._cancel_agent_task(task)
+            elif stop == "explicit_then_refused":
+                coro = stop_then_refuse(task)
+            elif stop == "refused_while_stopping":
+                coro = refuse_while_stopping(task)
+            elif stop == "refused_before_stop":
+                coro = refuse_before_stop(task)
+            elif stop == "already_stopping":
+                coro = mark_stopping_run(task)
+            else:
+                coro = None
+            if coro is not None:
+                asyncio.run_coroutine_threadsafe(coro, loop).result(timeout=10)
+            applied.append(stop or "none")
+
+        def resolve(*args, **kwargs):
+            return str(cluster.id), str(cluster.project_id), 12
+
+        async def send_callback(frame):
+            return None
+
+        async def main():
+            running["loop"] = asyncio.get_running_loop()
+            ctx = _NS(organization=object(), workspace=object())
+            # Started as the consumer starts a run, so the run is registered
+            # with the socket and carries the consumer's access callable.
+            task = consumer._start_agent_run(
+                _fb.run_cluster_rca(
+                    tool_context=ctx,
+                    context_info={
+                        "entity_type": "error_cluster",
+                        "entity_id": cluster.cluster_id,
+                    },
+                    user_message="/cluster-rca",
+                    send_callback=send_callback,
+                )
+            )
+            running["task"] = task
+            await wait_for(task)
+            if not task.cancelled():
+                running["returned"] = task.result()
+            # The worker waits for the stop from its thread; keep the loop
+            # running until that has been answered.
+            for _ in range(1000):
+                if applied:
+                    break
+                await asyncio.sleep(0.01)
+            if "release" in running:
+                running["release"].set()
+                assert await running["check"] is False
+
+        def bill(organization, cost_usd, *, source_id=None, stopped=False):
+            billed.append((cost_usd, stopped))
+
+        with (
+            patch.object(_fb, "_resolve_cluster", resolve),
+            patch.object(_fb, "_bill_cost_from_thread", bill),
+            patch(
+                "ee.agenthub.cluster_rca.agent.ClusterAnalysisAgent",
+                self._worker._fake_agent_class(_authored_result(), last_turn),
+            ),
+            patch(
+                "tracer.utils.feed.post_rca_comment_to_linked_issue",
+                lambda cluster_pk: posted.append(cluster_pk) or True,
+            ),
+        ):
+            # asyncio.run waits for the worker thread before it returns.
+            asyncio.run(main())
+
+        assert applied == [stop or "none"], "the stop was never applied"
+        cluster.refresh_from_db()
+        return cluster, before_at, posted, billed, running.get("returned")
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.parametrize(
+        "stop, stopped_when_billed",
+        [
+            ("access_ended", True),
+            ("explicit_then_refused", True),
+            ("refused_while_stopping", True),
+            # The worker reaches the bill before the run is asked to stop.
+            ("refused_before_stop", False),
+            ("already_stopping", True),
+        ],
+    )
+    def test_run_whose_access_ended_stores_nothing(self, stop, stopped_when_billed):
+        cluster, before_at, posted, billed, _returned = self._drive(stop)
+
+        assert cluster.rca_synthesis == EARLIER_DIAGNOSIS
+        assert cluster.rca_fix == "Earlier fix."
+        assert cluster.rca_at == before_at
+        assert posted == [], "the linked issue was posted to after the refusal"
+        # Every run is billed once, from the worker.
+        assert billed == [(0.25, stopped_when_billed)]
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.parametrize("stop", ["explicit", None])
+    def test_explicit_stop_or_no_stop_stores_the_diagnosis(self, stop):
+        cluster, _before_at, posted, billed, returned = self._drive(stop)
+
+        assert cluster.rca_synthesis == NEW_DIAGNOSIS
+        assert cluster.rca_failures_at_run == 12
+        assert posted == [str(cluster.id)]
+        # Billed once, from the worker, with or without a stop.
+        assert billed == [(0.25, stop is not None)]
+        if stop is None:
+            # The run hands back no cost, so the consumer bills nothing more.
+            assert returned["cost_usd"] == 0.0
+            assert NEW_DIAGNOSIS in returned["content"]
+
+    @pytest.mark.django_db(transaction=True)
+    def test_access_is_checked_right_before_each_write(self):
+        """Ended before the persist: nothing is written. A check that fails
+        counts as a refusal. Refused once the row is written: the row stays,
+        the linked issue is not posted to."""
+        import threading
+
+        from ee.agenthub.cluster_rca import falcon_bridge as _fb
+
+        cluster = self._worker._cluster()
+        before_at = cluster.rca_at
+        posted: list[str] = []
+
+        def persist(**access):
+            with patch(
+                "tracer.utils.feed.post_rca_comment_to_linked_issue",
+                lambda cluster_pk: posted.append(cluster_pk) or True,
+            ):
+                stored = _fb.persist_run_result(
+                    str(cluster.id), _authored_result(), 12, [], **access
+                )
+            cluster.refresh_from_db()
+            return stored
+
+        ended = threading.Event()
+        ended.set()
+        assert persist(access_ended=ended) is False
+
+        def failing_check():
+            raise RuntimeError("synthetic check failure")
+
+        assert persist(access_refused=failing_check) is False
+        assert cluster.rca_synthesis == EARLIER_DIAGNOSIS
+        assert cluster.rca_at == before_at
+        assert posted == []
+
+        answers = iter([False, True])
+        asked: list[bool] = []
+
+        def refused_once_the_row_is_written():
+            asked.append(True)
+            return next(answers)
+
+        assert persist(access_refused=refused_once_the_row_is_written) is True
+        assert len(asked) == 2
+        assert cluster.rca_synthesis == NEW_DIAGNOSIS
+        assert posted == [], "the linked issue was posted to after the refusal"
+
+
+class TestEachStepWaitsForItsCheck:
+    """The worker runs a step only once its start frame has been checked and
+    sent.
+
+    A run stopped while that check runs goes on as a stopped run does: after
+    an explicit Stop the diagnosis is stored as before. A step whose check can
+    no longer come, because the run's stream ended without a stop, was not
+    confirmed, so the run stores nothing. Each run is billed once, from the
+    worker.
+    """
+
+    _worker = TestRunClusterRcaPersistsThroughTheWorker
+
+    def _drive(self, mode):
+        """Run the bridge as the consumer starts it. The stand-in agent starts
+        one step, records which frames had been sent when the step went on,
+        and returns its result. The step's start frame is:
+
+        - "sent": sent after a slow check.
+        - "explicit_stop": held while the user's Stop ends the run.
+        - "stream_failed": never sent; sending it fails and ends the stream.
+
+        Returns ``(cluster, posted, billed, sent_when_the_step_ran)``.
+        """
+        import asyncio
+        from types import SimpleNamespace as _NS
+
+        from ee.agenthub.cluster_rca import falcon_bridge as _fb
+        from ee.falcon_ai.consumers import FalconAIConsumer
+
+        cluster = self._worker._cluster()
+        result = _authored_result()
+        posted: list[str] = []
+        billed: list[tuple] = []
+        sent: list[str] = []
+        sent_when_the_step_ran: list[list[str]] = []
+        running: dict = {}
+        consumer = FalconAIConsumer()
+
+        def last_turn():
+            # Runs in the worker thread, as the agent's concluding step.
+            result.kwargs["on_event"](
+                "tool_call", {"tool": "submit_synthesis", "args": {}}
+            )
+            sent_when_the_step_ran.append(list(sent))
+
+        async def send_callback(frame):
+            if frame["type"] != "rca_step_start":
+                sent.append(frame["type"])
+            elif mode == "sent":
+                await asyncio.sleep(0.3)
+                sent.append(frame["type"])
+            elif mode == "explicit_stop":
+                running["sending"].set()
+                await asyncio.Event().wait()
+            else:
+                raise RuntimeError("synthetic send failure")
+
+        async def main():
+            running["sending"] = asyncio.Event()
+            task = consumer._start_agent_run(
+                _fb.run_cluster_rca(
+                    tool_context=_NS(organization=object(), workspace=object()),
+                    context_info={
+                        "entity_type": "error_cluster",
+                        "entity_id": cluster.cluster_id,
+                    },
+                    user_message="/cluster-rca",
+                    send_callback=send_callback,
+                )
+            )
+            if mode == "explicit_stop":
+                await running["sending"].wait()
+                await consumer._cancel_agent_task(task)
+            try:
+                await task
+            except (asyncio.CancelledError, RuntimeError):
+                pass
+
+        def resolve(*args, **kwargs):
+            return str(cluster.id), str(cluster.project_id), 12
+
+        def bill(organization, cost_usd, *, source_id=None, stopped=False):
+            billed.append((cost_usd, stopped))
+
+        with (
+            patch.object(_fb, "_resolve_cluster", resolve),
+            patch.object(_fb, "_bill_cost_from_thread", bill),
+            patch(
+                "ee.agenthub.cluster_rca.agent.ClusterAnalysisAgent",
+                self._worker._fake_agent_class(result, last_turn),
+            ),
+            patch(
+                "tracer.utils.feed.post_rca_comment_to_linked_issue",
+                lambda cluster_pk: posted.append(cluster_pk) or True,
+            ),
+        ):
+            # asyncio.run waits for the worker thread before it returns.
+            asyncio.run(main())
+
+        cluster.refresh_from_db()
+        return cluster, posted, billed, sent_when_the_step_ran
+
+    @pytest.mark.django_db(transaction=True)
+    def test_step_goes_on_once_its_frame_is_sent(self):
+        cluster, posted, billed, sent_when_the_step_ran = self._drive("sent")
+
+        assert sent_when_the_step_ran == [["rca_step_start"]]
+        assert cluster.rca_synthesis == NEW_DIAGNOSIS
+        assert posted == [str(cluster.id)]
+        assert billed == [(0.25, False)]
+
+    @pytest.mark.django_db(transaction=True)
+    def test_explicit_stop_during_the_step_check_still_stores_the_diagnosis(self):
+        cluster, posted, billed, sent_when_the_step_ran = self._drive("explicit_stop")
+
+        # The worker went on once the run was stopped; it did not wait for a
+        # check the Stop ended.
+        assert sent_when_the_step_ran == [[]]
+        assert cluster.rca_synthesis == NEW_DIAGNOSIS
+        assert posted == [str(cluster.id)]
+        assert billed == [(0.25, True)]
+
+    @pytest.mark.django_db(transaction=True)
+    def test_step_whose_check_never_comes_stores_nothing(self):
+        cluster, posted, billed, sent_when_the_step_ran = self._drive("stream_failed")
+
+        assert sent_when_the_step_ran == [[]]
+        assert cluster.rca_synthesis == EARLIER_DIAGNOSIS
+        assert posted == []
+        assert billed == [(0.25, True)]
+
+
+class TestWorkerUsageEvent:
+    """The worker's usage event carries what the consumer's own cost-based
+    event carries, plus ``stopped`` for a run that was stopped."""
+
+    @staticmethod
+    def _bill(cost_usd, **kwargs):
+        from types import SimpleNamespace as _NS
+        from unittest.mock import MagicMock
+
+        from ee.agenthub.cluster_rca import falcon_bridge as _fb
+
+        config = MagicMock()
+        config.calculate_ai_credits.return_value = 3.0
+        with (
+            patch("ee.usage.services.emitter.emit") as emit,
+            patch("ee.usage.services.config.BillingConfig.get", return_value=config),
+        ):
+            _fb._bill_cost_from_thread(_NS(id="synthetic-org"), cost_usd, **kwargs)
+        return emit, config
+
+    @pytest.mark.parametrize("stopped", [False, True])
+    def test_usage_event(self, stopped):
+        emit, config = self._bill(
+            0.25, source_id="synthetic-conversation", stopped=stopped
+        )
+
+        emit.assert_called_once()
+        config.calculate_ai_credits.assert_called_once_with(0.25)
+        event = emit.call_args[0][0]
+        assert event.org_id == "synthetic-org"
+        assert event.event_type == "falcon_ai_chat"
+        assert event.amount == 3.0
+        expected = {
+            "source": "falcon_ai",
+            "source_id": "synthetic-conversation",
+            "model_used": "cluster-rca",
+            "raw_cost_usd": "0.25",
+            "pricing_source": "gateway_header",
+        }
+        if stopped:
+            expected["stopped"] = "true"
+        assert event.properties == expected
+
+    def test_no_spend_is_not_billed(self):
+        emit, _config = self._bill(0.0, stopped=True)
+
+        emit.assert_not_called()
