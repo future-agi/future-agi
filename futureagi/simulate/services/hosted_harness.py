@@ -3202,6 +3202,34 @@ def design_ignored(attempt: HostedHarnessAttempt) -> bool:
     return (platform_set_failure(attempt) or {}).get("code") == APPROVED_DESIGN_NOT_USED
 
 
+# A build whose sandbox stopped reaching the platform: it is failed, not restarted forever.
+PLATFORM_UNREACHABLE = "platform_unreachable"
+CONVERSATION_LEASE_LOST = "conversation_lease_lost"
+_BUILD_LOST_CODES = frozenset({PLATFORM_UNREACHABLE, CONVERSATION_LEASE_LOST})
+
+
+def fail_lost_build(
+    attempt: HostedHarnessAttempt, *, lease_expired: bool, quiet_seconds: int
+) -> None:
+    """Fail a build whose harness has not reached the platform for ``quiet_seconds``. Its lease
+    ran out (nothing renewed it), or the sandbox could no longer call back while the lease held."""
+    minutes = max(1, quiet_seconds // 60)
+    _fail_attempt_from_platform(
+        attempt,
+        stage=attempt.job.current_stage or "running",
+        code=CONVERSATION_LEASE_LOST if lease_expired else PLATFORM_UNREACHABLE,
+        message=(
+            f"The build's conversation lease expired and nothing renewed it for {minutes} min"
+            if lease_expired
+            else f"The build's sandbox has not reached the platform for {minutes} min"
+        ),
+    )
+
+
+def build_lost(attempt: HostedHarnessAttempt) -> bool:
+    return (platform_set_failure(attempt) or {}).get("code") in _BUILD_LOST_CODES
+
+
 def _check_subfolder_echo(
     attempt: HostedHarnessAttempt, payload: dict[str, Any]
 ) -> None:

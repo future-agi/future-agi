@@ -868,6 +868,18 @@ TEMPORAL_TEST_EXECUTION_ENABLED = os.getenv(
     "TEMPORAL_TEST_EXECUTION_ENABLED", "false"
 ).lower() in ("true", "1", "yes")
 
+# Start the run summary and Fix My Agent jobs under MarksFailedTaskWorkflow,
+# which marks a job's row failed when the job dies. Off: they start under the
+# shared TaskRunnerWorkflow, as before. Read only where a job is started (web).
+# Turn it on only once every worker of tasks_l runs a release that has the
+# class (workers register it whatever this says). Before rolling those workers
+# back past that release: turn it off, then wait out the longest of the two
+# jobs (the Fix My Agent job, OPTIMISER_RUN_TIME_LIMIT_SECONDS plus its queue
+# wait) so no run started under the class is left on a worker without it.
+TEMPORAL_MARKS_FAILED_WORKFLOW_ENABLED = os.getenv(
+    "TEMPORAL_MARKS_FAILED_WORKFLOW_ENABLED", "false"
+).lower() in ("true", "1", "yes")
+
 # Let the eval-task recovery sweep restart FAILED tasks as well as pending and
 # running ones. Default OFF, deliberately: a failed task's undrained entries are
 # re-evaluated when it restarts, and that spends evaluation calls the owner did
