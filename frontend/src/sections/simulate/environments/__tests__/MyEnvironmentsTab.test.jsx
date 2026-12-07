@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, useLocation, useNavigationType } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 
@@ -8,6 +9,7 @@ const useMyEnvironments = vi.fn();
 vi.mock("src/api/simulate-environments/environments", () => ({
   useMyEnvironments: (...args) => useMyEnvironments(...args),
   useDeleteEnvironment: () => ({ mutate: vi.fn() }),
+  myEnvironmentsQueryKey: (...args) => ["simulate-environments", "list", args],
 }));
 
 vi.mock("src/api/agents/connectedAgents", () => ({
@@ -36,12 +38,16 @@ function LocationProbe() {
   return null;
 }
 
+// The tab reads the query client to refresh the page it steps back to; the
+// list itself is mocked, so the client stays empty.
 const renderTab = (route = "/dashboard/simulate/environments") =>
   render(
-    <MemoryRouter initialEntries={[route]}>
-      <MyEnvironmentsTab />
-      <LocationProbe />
-    </MemoryRouter>,
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter initialEntries={[route]}>
+        <MyEnvironmentsTab />
+        <LocationProbe />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 
 const listResult = (over = {}) => ({
