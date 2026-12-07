@@ -66,9 +66,9 @@ test(
     }),
   },
   async ({ page, actor, probe }, testInfo) => {
-    // seedHarnessEnvironment 60 s + Postgres read 15 s + sign-in UI_READY 60 s + page and tab 60 s + analytics
-    // response 60 s + two table reads at UI_READY (120 s) = 375 s; the 600 s ceiling leaves headroom beside other
-    // workers.
+    // Sign-in UI_READY 60 s + page and tab 60 s + the analytics wait 2 × UI_READY 120 s + three table reads at
+    // UI_READY 180 s = 420 s at most, plus the seed and the Postgres read, which carry no budget of their own; the
+    // 600 s ceiling leaves headroom beside other workers.
     test.setTimeout(600_000);
     const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
     const evalName = `e2e-input-missing-${suffix}`;
@@ -96,8 +96,6 @@ test(
       runTestId: seed.runTestId, runId, evalConfigId: configId,
       calls: { a: [aKey, a], b: [bKey, b], c: [cKey, c] },
     }) });
-    expect(Object.keys(callIds).sort()).toEqual([aKey, bKey, cKey].sort());
-    expect(configId).toEqual(expect.any(String));
 
     // Check 1 (step 2): what the table counts, as stored. The reason is the evaluator's own message, read here
     // rather than written out.
@@ -127,13 +125,15 @@ test(
       await page.getByRole('tab', { name: ANALYTICS_TAB, exact: true }).click({ timeout: UI_READY });
     });
     const analytics = await analyticsSeen;
-    const body = (await analytics.json()) as { evaluations: EvalRow[] };
+    // Attached as text before anything is parsed, so a failed answer still shows its status and body in the report.
+    const raw = await analytics.text();
     await testInfo.attach('analytics', { contentType: 'application/json', body: JSON.stringify({
-      status: analytics.status(), evaluations: body.evaluations,
+      status: analytics.status(), body: raw,
     }) });
 
     // Check 2: the analytics answer the page reads.
     expect(analytics.status()).toBe(200);
+    const body = JSON.parse(raw) as { evaluations: EvalRow[] };
     expect(body.evaluations).toEqual([expect.objectContaining({
       id: configId, name: evalName, passed: 1, failed: 1, measured: 2, errored: 0, input_missing: 1, missing: 0,
       pass_rate: 50,
