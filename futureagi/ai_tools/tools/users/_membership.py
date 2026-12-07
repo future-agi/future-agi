@@ -16,12 +16,15 @@ def org_member_user_ids(organization):
     with no membership row of any state (deleted rows included) for that
     organization, the legacy ``User.organization`` link. A removed member, whose
     row is inactive or deleted, is not a member whatever ``User.organization``
-    still says.
+    still says. No organization has no members: the legacy link counts only
+    when it names an organization.
     """
     from accounts.models.organization_membership import OrganizationMembership
     from accounts.models.user import User
 
     org_id = _organization_id(organization)
+    if org_id is None:
+        return User.objects.none().values("id")
     active = OrganizationMembership.no_workspace_objects.filter(
         organization_id=org_id, is_active=True
     ).values("user_id")

@@ -37,6 +37,7 @@ class ListWorkspaceMembersTool(BaseTool):
         self, params: ListWorkspaceMembersInput, context: ToolContext
     ) -> ToolResult:
 
+        from accounts.models.user import User
         from accounts.models.workspace import Workspace, WorkspaceMembership
         from ai_tools.tools.users._membership import org_member_user_ids
 
@@ -71,12 +72,23 @@ class ListWorkspaceMembersTool(BaseTool):
         )
 
         total = qs.count()
-        memberships = qs[params.offset : params.offset + params.limit]
+        memberships = list(qs[params.offset : params.offset + params.limit])
+
+        # An inviter is shown only when they are a member of the organization
+        # too, as in get_user.
+        inviter_ids = {m.invited_by_id for m in memberships if m.invited_by_id}
+        member_inviter_ids = set(
+            User.objects.filter(id__in=org_member_ids)
+            .filter(id__in=inviter_ids)
+            .values_list("id", flat=True)
+        )
 
         rows = []
         data_list = []
         for m in memberships:
-            invited_by = m.invited_by.email if m.invited_by else "—"
+            invited_by = (
+                m.invited_by.email if m.invited_by_id in member_inviter_ids else "—"
+            )
             rows.append(
                 [
                     format_uuid(m.user.id),

@@ -53,13 +53,13 @@ class GetUserTool(BaseTool):
             .first()
         )
         org_role = user.get_organization_role(org)
-        # The inviter recorded on this organization's membership, none if it
-        # records none; the account's inviter only for a legacy member with no
-        # membership. Shown only when the inviter is a member of this
-        # organization too.
-        if org_membership is not None:
-            inviter = org_membership.invited_by
-        else:
+        # The inviter recorded on this organization's membership. When it
+        # records none (a legacy member with no membership, or a membership
+        # created without an inviter), the account's inviter, but only when the
+        # account's home organization is this one. Shown only when the inviter
+        # is a member of this organization too.
+        inviter = org_membership.invited_by if org_membership is not None else None
+        if inviter is None and user.organization_id == org.id:
             inviter = user.invited_by
         if (
             inviter is not None

@@ -355,6 +355,9 @@ def test_a_member_from_another_organization_shows_this_organizations_role(
     from tfc.constants.levels import Level
     from tfc.constants.roles import OrganizationRoles
 
+    before = run_tool("get_organization", {}, tool_context)
+    assert not before.is_error, before.content
+
     home_org = _other_org("Home Org")
     home_inviter = User.objects.create_user(
         email=f"home-inviter-{uuid.uuid4().hex[:8]}@futureagi.com",
@@ -401,9 +404,23 @@ def test_a_member_from_another_organization_shows_this_organizations_role(
     org_rows = {row["id"]: row for row in org_members.data["members"]}
     assert org_rows[str(member.id)]["organization_role"] == OrganizationRoles.MEMBER
 
+    perms = run_tool("get_user_permissions", {"user_id": str(member.id)}, tool_context)
+    assert not perms.is_error, perms.content
+    assert perms.data["user_id"] == str(member.id)
+    assert perms.data["organization_role"] == OrganizationRoles.MEMBER
+
+    # Counted once here, as an active member.
+    counts = run_tool("get_organization", {}, tool_context)
+    assert not counts.is_error, counts.content
+    assert counts.data["total_members"] == before.data["total_members"] + 1
+    assert counts.data["active_members"] == before.data["active_members"] + 1
+
     # The home organization's inviter is not a member here.
     assert str(home_inviter.id) not in rows
     assert str(home_inviter.id) not in org_rows
+    for tool_name in ("get_user", "get_user_permissions"):
+        result = run_tool(tool_name, {"user_id": str(home_inviter.id)}, tool_context)
+        _assert_not_found(result, home_inviter)
 
 
 def _set_org_row_inviter(user, organization, inviter):
@@ -478,6 +495,161 @@ def test_a_legacy_member_profile_shows_the_account_inviter(tool_context):
     assert not result.is_error, result.content
     assert result.data["user"]["organization_memberships"] == []
     assert f"**Invited By:** {inviter.email}" in result.content
+
+
+def test_a_profile_shows_the_account_inviter_when_a_home_membership_has_none(
+    tool_context,
+):
+    """A membership backfilled without an inviter, for an account whose home
+    organization is this one: the account's inviter is this organization's."""
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import User
+
+    org = tool_context.organization
+    inviter = _active_member(tool_context)
+    member = _active_member(tool_context)
+    User.objects.filter(pk=member.pk).update(invited_by=inviter)
+    row_here = OrganizationMembership._base_manager.get(
+        user=member, organization=org, is_active=True, deleted=False
+    )
+    assert row_here.invited_by_id is None
+    member.refresh_from_db()
+    assert member.organization_id == org.id
+
+    result = run_tool("get_user", {"user_id": str(member.id)}, tool_context)
+
+    assert not result.is_error, result.content
+    assert f"**Invited By:** {inviter.email}" in result.content
+
+
+def _inviter_not_a_member(tool_context, state):
+    """A user who is not a current member of the context organization:
+    removed here (inactive or deleted row) or only in another organization."""
+    from accounts.models.user import User
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    if state in REMOVED_STATES:
+        inviter = _seat_without_org_membership(tool_context, state)
+    else:
+        other_org = _other_org("Inviter Only Org")
+        inviter = User.objects.create_user(
+            email=f"outside-inviter-{uuid.uuid4().hex[:8]}@futureagi.com",
+            password="testpassword123",
+            name="outside-inviter",
+            organization=other_org,
+            organization_role=OrganizationRoles.OWNER,
+        )
+        _org_row(inviter, other_org, OrganizationRoles.OWNER, Level.OWNER)
+    assert inviter.get_membership_level(tool_context.organization) is None
+    return inviter
+
+
+INVITER_STATES = [*REMOVED_STATES, "other_org_only"]
+
+
+def _assert_inviter_hidden(result, inviter):
+    assert not result.is_error, result.content
+    assert inviter.email not in result.content
+    assert inviter.email not in str(result.data)
+    assert "**Invited By:** —" in result.content
+
+
+@pytest.mark.parametrize("inviter_state", INVITER_STATES)
+def test_a_profile_hides_a_membership_inviter_who_is_not_a_member(
+    tool_context, inviter_state
+):
+    inviter = _inviter_not_a_member(tool_context, inviter_state)
+    member = _active_member(tool_context)
+    _set_org_row_inviter(member, tool_context.organization, inviter)
+
+    result = run_tool("get_user", {"user_id": str(member.id)}, tool_context)
+
+    _assert_inviter_hidden(result, inviter)
+
+
+@pytest.mark.parametrize("inviter_state", INVITER_STATES)
+def test_a_legacy_member_profile_hides_an_account_inviter_who_is_not_a_member(
+    tool_context, inviter_state
+):
+    from accounts.models.user import User
+
+    inviter = _inviter_not_a_member(tool_context, inviter_state)
+    seat = _seat_without_org_membership(tool_context, LEGACY_STATE)
+    User.objects.filter(pk=seat.pk).update(invited_by=inviter)
+
+    result = run_tool("get_user", {"user_id": str(seat.id)}, tool_context)
+
+    assert result.data["user"]["organization_memberships"] == []
+    _assert_inviter_hidden(result, inviter)
+
+
+@pytest.mark.parametrize("inviter_state", INVITER_STATES)
+def test_a_home_member_profile_hides_an_account_inviter_who_is_not_a_member(
+    tool_context, inviter_state
+):
+    from accounts.models.user import User
+
+    inviter = _inviter_not_a_member(tool_context, inviter_state)
+    member = _active_member(tool_context)
+    User.objects.filter(pk=member.pk).update(invited_by=inviter)
+
+    result = run_tool("get_user", {"user_id": str(member.id)}, tool_context)
+
+    _assert_inviter_hidden(result, inviter)
+
+
+def _set_ws_row_inviter(user, workspace, inviter):
+    from accounts.models.workspace import WorkspaceMembership
+
+    rows = WorkspaceMembership._base_manager.filter(
+        user=user, workspace=workspace, is_active=True, deleted=False
+    )
+    assert rows.update(invited_by=inviter) == 1
+
+
+@pytest.mark.parametrize("inviter_state", INVITER_STATES)
+def test_workspace_members_hide_an_inviter_who_is_not_a_member(
+    tool_context, inviter_state
+):
+    workspace = tool_context.workspace
+    outside_inviter = _inviter_not_a_member(tool_context, inviter_state)
+    current_inviter = _active_member(tool_context)
+    hidden = _active_member(tool_context)
+    shown = _active_member(tool_context)
+    _set_ws_row_inviter(hidden, workspace, outside_inviter)
+    _set_ws_row_inviter(shown, workspace, current_inviter)
+
+    result = run_tool("list_workspace_members", {"limit": 100}, tool_context)
+
+    assert not result.is_error, result.content
+    rows = {row["user_id"]: row for row in result.data["members"]}
+    assert rows[str(hidden.id)]["invited_by"] == "—"
+    assert rows[str(shown.id)]["invited_by"] == current_inviter.email
+    assert str(outside_inviter.id) not in rows
+    assert outside_inviter.email not in result.content
+    assert outside_inviter.email not in str(result.data)
+
+
+def test_no_organization_has_no_members(tool_context):
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import User
+    from ai_tools.tools.users._membership import org_member_user_ids
+    from tfc.constants.roles import OrganizationRoles
+
+    no_org = User.objects.create_user(
+        email=f"no-org-member-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="no-org-member",
+        organization=None,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    OrganizationMembership._base_manager.filter(user=no_org).delete()
+    assert not OrganizationMembership._base_manager.filter(user=no_org).exists()
+    no_org.refresh_from_db()
+    assert no_org.organization_id is None
+
+    assert not org_member_user_ids(None).exists()
 
 
 def test_the_member_rule_matches_get_membership_level(tool_context):
