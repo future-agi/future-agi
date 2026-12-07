@@ -1854,3 +1854,146 @@ class TestAnnotationsAuthentication:
             status.HTTP_401_UNAUTHORIZED,
             status.HTTP_403_FORBIDDEN,
         ]
+
+
+# ==================== Malformed Id Tests ====================
+
+
+@pytest.mark.django_db
+class TestMalformedIds:
+    """An id that is not a UUID is answered with 404 (path) or 400 (query). A
+    well-formed annotation id that names no reachable annotation is a 404."""
+
+    MALFORMED = "not-a-uuid"
+
+    # Control: read and delete answer a malformed id as not found.
+    @pytest.mark.parametrize("method", ["get", "delete"])
+    def test_annotation_detail_with_malformed_id_is_not_found(
+        self, auth_client, annotation, method
+    ):
+        response = getattr(auth_client, method)(
+            f"/model-hub/annotations/{self.MALFORMED}/"
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        annotation.refresh_from_db()
+        assert annotation.deleted is False
+
+    @pytest.mark.parametrize("method", ["put", "patch"])
+    def test_annotation_update_with_malformed_id_is_not_found(
+        self, auth_client, annotation, method
+    ):
+        response = getattr(auth_client, method)(
+            f"/model-hub/annotations/{self.MALFORMED}/",
+            {"name": "Renamed Through A Malformed Id"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        annotation.refresh_from_db()
+        assert annotation.name != "Renamed Through A Malformed Id"
+
+    @pytest.mark.parametrize("action", ["reset_annotations", "update_cells"])
+    def test_annotation_action_with_malformed_id_is_not_found(
+        self, auth_client, action
+    ):
+        response = auth_client.post(
+            f"/model-hub/annotations/{self.MALFORMED}/{action}/",
+            {"row_id": str(uuid.uuid4())},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_annotate_row_with_malformed_id_is_not_found(self, auth_client):
+        response = auth_client.get(
+            f"/model-hub/annotations/{self.MALFORMED}/annotate_row/?row_order=0"
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_annotation_update_with_unknown_id_is_not_found(
+        self, auth_client, annotation
+    ):
+        response = auth_client.put(
+            f"/model-hub/annotations/{uuid.uuid4()}/",
+            {"name": "Renamed Through An Unknown Id"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        annotation.refresh_from_db()
+        assert annotation.name != "Renamed Through An Unknown Id"
+
+    def test_update_cells_with_unknown_id_is_not_found(self, auth_client):
+        payload = {
+            "response_field_values": [
+                {
+                    "row_id": str(uuid.uuid4()),
+                    "column_id": str(uuid.uuid4()),
+                    "value": "unused",
+                }
+            ]
+        }
+        response = auth_client.post(
+            f"/model-hub/annotations/{uuid.uuid4()}/update_cells/",
+            payload,
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_reset_annotations_with_unknown_id_is_not_found(self, auth_client):
+        response = auth_client.post(
+            f"/model-hub/annotations/{uuid.uuid4()}/reset_annotations/",
+            {"row_id": str(uuid.uuid4())},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_annotate_row_with_unknown_id_is_not_found(self, auth_client):
+        response = auth_client.get(
+            f"/model-hub/annotations/{uuid.uuid4()}/annotate_row/?row_order=0"
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_annotation_list_with_malformed_dataset_is_a_bad_request(
+        self, auth_client, annotation
+    ):
+        response = auth_client.get(f"/model-hub/annotations/?dataset={self.MALFORMED}")
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_annotation_list_with_well_formed_dataset_still_lists(
+        self, auth_client, annotation, dataset
+    ):
+        response = auth_client.get(f"/model-hub/annotations/?dataset={dataset.id}")
+
+        assert response.status_code == status.HTTP_200_OK
+
+    def test_users_of_malformed_organization_id_are_not_found(self, auth_client):
+        response = auth_client.get(f"/model-hub/organizations/{self.MALFORMED}/users/")
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_user_detail_under_malformed_organization_id_is_not_found(
+        self, auth_client, user
+    ):
+        response = auth_client.get(
+            f"/model-hub/organizations/{self.MALFORMED}/users/{user.id}/"
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_user_queryset_accepts_a_uuid_organization_id(
+        self, organization, workspace, user
+    ):
+        from model_hub.views.develop_annotations import UserViewSet
+
+        view = UserViewSet()
+        view.kwargs = {"organization_id": organization.id}
+        view.request = SimpleNamespace(query_params={}, workspace=workspace, user=user)
+
+        assert user.id in set(view.get_queryset().values_list("id", flat=True))
