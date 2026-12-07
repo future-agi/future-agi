@@ -47,19 +47,22 @@ vi.mock("../../../store", () => ({
   useWorkflowRunStoreShallow: (selector) => selector(runState),
 }));
 
-const execution = (status, innerStatus) => ({
+// The execution detail endpoint's own shape: snake_case `node_execution` and
+// `sub_graph`, passed through by the query unchanged.
+const execution = (status, innerStatus, subStatus) => ({
   status,
   nodes: [
-    { id: "first", nodeExecution: { id: "first-exec", status: "success" } },
+    { id: "first", node_execution: { id: "first-exec", status: "success" } },
     {
       id: "agent",
-      nodeExecution: { id: "agent-exec", status: "running" },
-      subGraph: {
+      node_execution: { id: "agent-exec", status: "running" },
+      sub_graph: {
         id: "sub-exec",
+        status: subStatus,
         nodes: [
           {
             id: "inner",
-            nodeExecution: { id: "inner-exec", status: innerStatus },
+            node_execution: { id: "inner-exec", status: innerStatus },
           },
         ],
       },
@@ -69,13 +72,14 @@ const execution = (status, innerStatus) => ({
 
 const lastDetailProps = () => detailProps.mock.calls.at(-1)[0];
 
-const renderPanel = (executionData) =>
+const renderPanel = (executionData, props = {}) =>
   render(
     <RunAgentPanel
       panelHeight={300}
       onResize={vi.fn()}
       executionId="root-exec"
       executionData={executionData}
+      {...props}
     />,
   );
 
@@ -109,6 +113,19 @@ describe("RunAgentPanel - node detail wiring", () => {
     });
   });
 
+  it("gives a step of a failed sub-agent that sub-agent's status while the run goes on", () => {
+    runState.isRunning = true;
+    renderPanel(execution("running", "running", "failed"));
+
+    fireEvent.click(screen.getByRole("button", { name: "inner step" }));
+
+    expect(lastDetailProps()).toMatchObject({
+      executionId: "sub-exec",
+      nodeExecutionId: "inner-exec",
+      runStatus: "failed",
+    });
+  });
+
   it("auto-selects the last sub-agent step once the run has finished", () => {
     renderPanel(execution("success", "success"));
 
@@ -117,5 +134,16 @@ describe("RunAgentPanel - node detail wiring", () => {
       nodeExecutionId: "inner-exec",
       runStatus: "success",
     });
+  });
+
+  it("does not show a run as live when its latest read was refused", () => {
+    runState.isRunning = true;
+    renderPanel(execution("running", "running"), { runRefused: true });
+
+    expect(lastDetailProps()).toMatchObject({
+      executionId: "root-exec",
+      nodeExecutionId: "first-exec",
+    });
+    expect(lastDetailProps().runStatus).toBeUndefined();
   });
 });

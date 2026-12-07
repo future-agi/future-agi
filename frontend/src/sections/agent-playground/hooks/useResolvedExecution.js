@@ -2,6 +2,9 @@ import { useMemo } from "react";
 
 const getNodeExecution = (node) => node?.nodeExecution || node?.node_execution;
 
+const isLive = (status) =>
+  ["pending", "running"].includes(String(status ?? "").toLowerCase());
+
 /**
  * Resolve a React Flow node ID to the correct executionId and nodeExecutionId
  * for the node-execution-detail API call.
@@ -39,5 +42,19 @@ export default function useResolvedExecution({
     return executionId;
   }, [selectedNodeId, executionData, executionId]);
 
-  return { nodeExecutionId, resolvedExecutionId };
+  // Status of the execution that owns the step: the run's, or for a
+  // sub-agent step the sub-agent's own once it has finished, so its step
+  // stops polling while the run goes on.
+  const resolvedRunStatus = useMemo(() => {
+    const runStatus = executionData?.status;
+    if (!isLive(runStatus) || !selectedNodeId?.includes("__")) {
+      return runStatus;
+    }
+    const [parentId] = selectedNodeId.split("__");
+    const parentNode = executionData?.nodes?.find((n) => n.id === parentId);
+    const ownerStatus = (parentNode?.subGraph || parentNode?.sub_graph)?.status;
+    return ownerStatus && !isLive(ownerStatus) ? ownerStatus : runStatus;
+  }, [selectedNodeId, executionData]);
+
+  return { nodeExecutionId, resolvedExecutionId, resolvedRunStatus };
 }

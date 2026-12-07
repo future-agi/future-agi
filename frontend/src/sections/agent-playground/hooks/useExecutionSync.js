@@ -14,6 +14,7 @@ import {
 import {
   NODE_EXECUTION_STATE,
   EXECUTION_STATUS,
+  isRefusedRead,
   mapApiStatusToNodeState,
 } from "../utils/workflowExecution";
 import { EDGE_STATE } from "../utils/constants";
@@ -46,7 +47,13 @@ function buildEdgeStates(nodeStatesMap, edges) {
 
 export default function useExecutionSync(graphId, executionId) {
   const queryClient = useQueryClient();
-  const { data: executionData } = useGetExecutionDetail(graphId, executionId);
+  const { data: executionData, error: executionError } = useGetExecutionDetail(
+    graphId,
+    executionId,
+  );
+  // A refused refetch (access denied, run gone) keeps the last data, whose
+  // status may still read as running.
+  const isExecutionRefused = isRefusedRead(executionError);
 
   const { completeRun, failRun } = useWorkflowRunStoreShallow((s) => ({
     completeRun: s.completeRun,
@@ -161,5 +168,5 @@ export default function useExecutionSync(graphId, executionId) {
     setEdgeExecutionStates,
   ]);
 
-  return { executionData, executionStatusRef };
+  return { executionData, executionStatusRef, isExecutionRefused };
 }

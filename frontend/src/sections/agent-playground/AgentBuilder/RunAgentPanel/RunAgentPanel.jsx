@@ -17,6 +17,7 @@ export default function RunAgentPanel({
   onResize,
   executionId,
   executionData,
+  runRefused = false,
 }) {
   const resizeRef = useRef(null);
   const [isResizing, setIsResizing] = useState(false);
@@ -45,8 +46,9 @@ export default function RunAgentPanel({
     } else {
       // On completion, select the last executed node
       const lastNode = executedNodes[executedNodes.length - 1];
-      if (lastNode.subGraph?.nodes?.length) {
-        const executedInner = lastNode.subGraph.nodes.filter(
+      const lastSubGraph = lastNode.sub_graph || lastNode.subGraph;
+      if (lastSubGraph?.nodes?.length) {
+        const executedInner = lastSubGraph.nodes.filter(
           (n) => n.nodeExecution || n.node_execution,
         );
         if (executedInner.length > 0) {
@@ -59,8 +61,15 @@ export default function RunAgentPanel({
     }
   }, [executionData, selectedNodeId, isRunning]);
 
-  const { nodeExecutionId: selectedNodeExecutionId, resolvedExecutionId } =
-    useResolvedExecution({ selectedNodeId, executionData, executionId });
+  const {
+    nodeExecutionId: selectedNodeExecutionId,
+    resolvedExecutionId,
+    resolvedRunStatus,
+  } = useResolvedExecution({ selectedNodeId, executionData, executionId });
+
+  // A refused run read (access denied, run gone) keeps its last data; that
+  // data is not evidence that the run is still live.
+  const detailRunStatus = runRefused ? undefined : resolvedRunStatus;
 
   // Handle resize
   const handleMouseMove = useCallback(
@@ -166,7 +175,7 @@ export default function RunAgentPanel({
             <NodeOutputDetail
               executionId={resolvedExecutionId}
               nodeExecutionId={selectedNodeExecutionId}
-              runStatus={executionData?.status}
+              runStatus={detailRunStatus}
             />
           </PanelErrorBoundary>
         }
@@ -180,4 +189,5 @@ RunAgentPanel.propTypes = {
   onResize: PropTypes.func.isRequired,
   executionId: PropTypes.string,
   executionData: PropTypes.object,
+  runRefused: PropTypes.bool,
 };

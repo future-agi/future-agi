@@ -24,6 +24,7 @@ import { useGetNodeExecutionDetail } from "src/api/agent-playground/agent-playgr
 import CustomJsonViewer from "src/components/custom-json-viewer/CustomJsonViewer";
 import { formatDuration } from "src/utils/format-time";
 import SvgColor from "src/components/svg-color";
+import { isRefusedRead } from "../../utils/workflowExecution";
 
 const tryParseJson = (str) => {
   if (typeof str !== "string") return null;
@@ -230,8 +231,10 @@ const isInProgress = (status) =>
     typeof status === "string" ? status.toLowerCase() : status,
   );
 
-// Query data is the raw axios response (before `select`)
+// Query data is the raw axios response (before `select`). A refused read
+// (access denied, step gone) keeps the last data but stops the polling.
 const pollWhileStepInProgress = (query) =>
+  !isRefusedRead(query?.state?.error) &&
   isInProgress(query?.state?.data?.data?.result?.status)
     ? STEP_POLL_INTERVAL_MS
     : false;
@@ -253,29 +256,62 @@ export default function NodeOutputDetail({
     data: nodeDetail,
     isLoading,
     isError,
+    isFetching,
+    error,
+    refetch,
   } = useGetNodeExecutionDetail(executionId, nodeExecutionId, {
     refetchInterval: isRunLive ? pollWhileStepInProgress : false,
   });
+  const nodeStatus = nodeDetail?.status?.toLowerCase();
 
   // When the run finishes, mark every cached step detail stale (sub-agent
   // steps included) and refetch the shown one, so no step keeps a mid-run
-  // snapshot after the run is over.
+  // snapshot after the run is over. A finished run's step can still show
+  // one: cached before this view mounted, or answered by a request sent
+  // before the run ended. Such a step is read once more when no request for
+  // it is in flight; once per step, so a row the run left in progress is
+  // not polled.
   const queryClient = useQueryClient();
   const wasRunLiveRef = useRef(isRunLive);
+  const rereadStepsRef = useRef(new Set());
   useEffect(() => {
     const runJustFinished = wasRunLiveRef.current && !isRunLive;
     wasRunLiveRef.current = isRunLive;
-    if (!runJustFinished) return;
+    if (runJustFinished) {
+      queryClient.invalidateQueries({
+        queryKey: ["agent-playground", "node-execution-detail"],
+      });
+      return;
+    }
+    if (isRunLive || isFetching || isError || !isInProgress(nodeStatus)) {
+      return;
+    }
+    const stepKey = `${executionId}/${nodeExecutionId}`;
+    if (rereadStepsRef.current.has(stepKey)) return;
+    rereadStepsRef.current.add(stepKey);
     queryClient.invalidateQueries({
-      queryKey: ["agent-playground", "node-execution-detail"],
+      queryKey: [
+        "agent-playground",
+        "node-execution-detail",
+        executionId,
+        nodeExecutionId,
+      ],
+      exact: true,
     });
-  }, [isRunLive, queryClient]);
+  }, [
+    isRunLive,
+    isFetching,
+    isError,
+    nodeStatus,
+    executionId,
+    nodeExecutionId,
+    queryClient,
+  ]);
 
   const handleToggleInputs = useCallback((event) => {
     setShowInputs(event.target.checked);
   }, []);
 
-  const nodeStatus = nodeDetail?.status?.toLowerCase();
   const isNodeRunning = isRunLive && isInProgress(nodeStatus);
   const nodeExecutionIdentifier =
     nodeDetail?.nodeExecutionId ||
@@ -523,7 +559,14 @@ export default function NodeOutputDetail({
   }
 
   if (isError) {
-    return <ErrorState title="Failed to load node details" sx={{ flex: 1 }} />;
+    // A refused read (access denied, step gone) is not offered again.
+    return (
+      <ErrorState
+        title="Failed to load node details"
+        onRetry={isRefusedRead(error) ? undefined : () => refetch()}
+        sx={{ flex: 1 }}
+      />
+    );
   }
 
   if (!nodeDetail) {

@@ -104,8 +104,11 @@ export default function ExecutionDetailView({ graphId, executionId }) {
     setSelectedNodeId(lastNode.id);
   }, [executionId, executionData]);
 
-  const { nodeExecutionId: selectedNodeExecutionId, resolvedExecutionId } =
-    useResolvedExecution({ selectedNodeId, executionData, executionId });
+  const {
+    nodeExecutionId: selectedNodeExecutionId,
+    resolvedExecutionId,
+    resolvedRunStatus,
+  } = useResolvedExecution({ selectedNodeId, executionData, executionId });
 
   const handleGraphNodeClick = useCallback((_event, node) => {
     if (node.id === START_ID || node.id === END_ID) return;
@@ -193,7 +196,7 @@ export default function ExecutionDetailView({ graphId, executionId }) {
           <NodeOutputDetail
             executionId={resolvedExecutionId}
             nodeExecutionId={selectedNodeExecutionId}
-            runStatus={executionData?.status}
+            runStatus={resolvedRunStatus}
           />
         )
       }

@@ -31,7 +31,7 @@ vi.mock("src/components/resizablePanels/ResizablePanels", () => ({
   default: ({ rightPanel }) => rightPanel,
 }));
 
-const execution = (status) => ({
+const execution = (status, subStatus) => ({
   status,
   nodes: [
     {
@@ -39,6 +39,7 @@ const execution = (status) => ({
       node_execution: { id: "agent-exec", status: "running" },
       sub_graph: {
         id: "sub-exec",
+        status: subStatus,
         nodes: [
           {
             id: "inner",
@@ -73,4 +74,20 @@ describe("ExecutionDetailView - node detail wiring", () => {
       });
     },
   );
+
+  it("passes a failed sub-agent's own status with its step while the run goes on", () => {
+    useGetExecutionDetail.mockReturnValue({
+      data: execution("running", "failed"),
+      isLoading: false,
+      isError: false,
+    });
+
+    render(<ExecutionDetailView graphId="graph-1" executionId="root-exec" />);
+
+    expect(detailProps.mock.calls.at(-1)[0]).toMatchObject({
+      executionId: "sub-exec",
+      nodeExecutionId: "inner-exec",
+      runStatus: "failed",
+    });
+  });
 });

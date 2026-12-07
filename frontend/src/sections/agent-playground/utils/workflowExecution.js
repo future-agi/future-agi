@@ -30,6 +30,13 @@ export const EXECUTION_STATUS = {
 };
 
 /**
+ * Whether a read was refused for good: access to it was denied (403) or the
+ * record is gone (404). Reading it again on a timer cannot succeed.
+ */
+export const isRefusedRead = (error) =>
+  [403, 404].includes(error?.statusCode ?? error?.response?.status);
+
+/**
  * Map an API execution status string to the corresponding NODE_EXECUTION_STATE.
  * Returns null for unrecognized statuses.
  */
