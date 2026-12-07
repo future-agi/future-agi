@@ -66,15 +66,24 @@ const CHECK_COUNT_LINE = '2 evaluated of 2 requested';
 // evaluate/UseEvaluationComposer.jsx: the footer for a check priced by use, and the button once the check lands.
 const PRICE_LINE = "Extra to the run's task checks · priced on what it uses.";
 const EVALUATE_2 = 'Evaluate 2 trials';
-// evaluate/UseEvaluationComposer.jsx: the refusal and error alerts.
-const EVAL_REFUSAL = 'eval-refusal';
-const EVAL_ERROR = 'eval-error';
+// evaluate/UseEvaluationComposer.jsx: the composer opens with this line, a child of its root; its refusal, error and
+// notice (AskFooter.jsx AskFailure) are MUI Alerts, role "alert", inside that root. The run page's own notices are
+// outside it.
+const COMPOSER_OPENS = /^Scores saved trials\./;
+const ALERT = 'alert';
 // evaluate/EvaluateTab.jsx: the saved results rail (each result a button titled by askModel.js askTitleOf, the
 // question's name, which for an evaluation is the evaluation's name).
 const RESULTS_RAIL = 'evaluate-results';
-// evaluate/TrialAnswersView.jsx: the result's status line; askModel.js statusLineOf reads "Answering… …" while open.
+// evaluate/TrialAnswersView.jsx: the result's status line. askModel.js statusLineOf, once the ask has closed with
+// both trials read: "Completed · 2 trials read…", or "Couldn't grade any of 2 trials" when every grading came back an
+// error (resultStatus.js resultStatusOf). Which one is not claimed (see above).
 const ASK_STATUS = 'ask-status';
-const ANSWERING = /^Answering…/;
+const CLOSED_LINE = /^(Completed · 2 trials read|Couldn't grade any of 2 trials$)/;
+// evaluate/ResultIdentity.jsx: the result's own panel, a row per label, closed by "Original results are kept.". An
+// evaluation's Reads row is evalModel.js mappingSummaryOf: each input's key in words, then its kind's label.
+const IDENTITY_END = 'Original results are kept.';
+const EVALUATOR_ROW = 'Evaluator';
+const READS_ROW = 'Reads';
 
 // The states a grading can end in, pinned from futureagi/simulate/services/ask_engine.py COUNTED_STATES with the
 // values of futureagi/simulate/models/eval_result_store.py SimulateEvalResult.State ("pending" is the open one).
@@ -112,7 +121,10 @@ interface Counts {
 }
 interface Detail {
   id: string; status: string; requested: number; pending: number;
-  questions: { key: string; name: string; counts: Counts }[];
+  questions: {
+    key: string; name: string; counts: Counts;
+    configured_eval: { name: string; mapping: Record<string, string> } | null;
+  }[];
   results: { call_execution_id: string; question_key: string; state: string }[];
 }
 
@@ -141,13 +153,14 @@ test(
         'read the check: "2 evaluated of 2 requested", priced on what it uses, no refusal or error',
         'click "Evaluate 2 trials"',
         'wait for the ask to close, through the API, and read its Postgres rows',
+        'read the result\'s status line and its panel',
         'read the run\'s own rows again',
       ],
       backendChecks: [
         'the page\'s GET …/asks/evaluations/ answers 200 with no unavailable refusal and lists the minted eval once, with a null eval_config_id and exactly one input: the minted key, labelled by the key, with no kind; the picker shows it by name and its input\'s read select shows no read',
         'the page\'s check POST …/asks/check/ for the minted eval carries selection {kind: calls, call_ids = exactly {a,b}, note: "Failed trials"} and one question {configured_eval: {name: <minted>}, mapping: {<key>: transcript}} with no kinds; it answers 200 with requested 2, answers 2, priced by use holding the eval\'s name, refusal null, and the question ready 2, unmeasured 0; the page reads "2 evaluated of 2 requested", priced on what it uses, "Evaluate 2 trials"; no simulate_ask row holds the eval\'s name',
         'the launch POST …/asks/ sends the check\'s body with accepted {requested 2, credits_estimate as checked, answers 2} and answers 201 with an id; the rail holds exactly one result, titled with the eval\'s name; the API list holds count 1 and that id; exactly one simulate_ask row holds the eval\'s name',
-        'the ask closes (pending 0, status finished); its counts add up (requested 2, the six counted states sum to 2, nothing pending or gone); its rows are exactly a\'s and b\'s, question q1, each in a terminal state; simulate_eval_result holds exactly those two rows for the run\'s calls, origin ask, the ask\'s id; the page\'s status line no longer reads Answering',
+        'the ask closes (pending 0, status finished); its question keeps the eval\'s name and the mapping {<key>: transcript}; its counts add up (requested 2, the six counted states sum to 2, nothing pending or gone); its rows are exactly a\'s and b\'s, question q1, each in a terminal state; simulate_eval_result holds exactly those two rows for the run\'s calls, origin ask, the ask\'s id; the page\'s status line reads the close with both trials read, and the result\'s panel names the eval as its Evaluator and reads "<key in words>: Conversation"',
         'each call\'s status, eval_outputs and harness outcome, and the run\'s status, equal the "before" copy',
       ],
     }),
@@ -157,7 +170,7 @@ test(
     // and map, check, launch: 360 s) + EVAL_RESULT 90 s + API and Postgres reads 15 s = 530 s, plus 10 s headroom.
     test.setTimeout(540_000);
     const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
-    const tpl = `e2e-sim065-${suffix}`;
+    const tpl = `e2e-sim073-${suffix}`;
     // The e2e_input_ prefix is one the server has no name or kind for (SIM-E2E-064 pins that), so the input is
     // labelled by its key and starts with no read.
     const inputKey = `e2e_input_${suffix.replace(/-/g, '_')}`;
@@ -292,8 +305,9 @@ test(
       })]);
       await expect(page.getByText(CHECK_COUNT_LINE, { exact: true })).toBeVisible({ timeout: UI_READY });
       await expect(page.getByText(PRICE_LINE, { exact: true })).toBeVisible({ timeout: UI_READY });
-      await expect(page.getByTestId(EVAL_REFUSAL)).toHaveCount(0, { timeout: UI_READY });
-      await expect(page.getByTestId(EVAL_ERROR)).toHaveCount(0, { timeout: UI_READY });
+      const composer = page.getByText(COMPOSER_OPENS).locator('xpath=..');
+      await expect(composer.getByRole('combobox', { name: EVALUATION_PICKER })).toHaveText(tpl, { timeout: UI_READY });
+      await expect(composer.getByRole(ALERT)).toHaveCount(0, { timeout: UI_READY });
       await expect(page.getByRole('button', { name: EVALUATE_2, exact: true })).toBeEnabled({ timeout: UI_READY });
       expect(await asksHolding()).toEqual([]);
     });
@@ -338,7 +352,9 @@ test(
     await testInfo.attach('detail', { contentType: 'application/json', body: JSON.stringify(detail) });
     const closed = detail!;
     expect(closed).toMatchObject({ id: askId, status: 'finished', requested: 2, pending: 0 });
-    expect(closed.questions).toEqual([expect.objectContaining({ key: 'q1', name: tpl })]);
+    expect(closed.questions).toEqual([expect.objectContaining({
+      key: 'q1', name: tpl, configured_eval: { name: tpl, mapping: { [inputKey]: TRANSCRIPT } },
+    })]);
     const counts = closed.questions[0].counts;
     expect(counts).toMatchObject({ requested: 2, pending: 0, calls_gone: 0 });
     // The counts add up: each of the two calls is in exactly one terminal state.
@@ -356,7 +372,14 @@ test(
     expect(stored.map(row => [row.call, row.ask, row.origin]).sort())
       .toEqual([[a, askId, 'ask'], [b, askId, 'ask']].sort());
     for (const row of stored) expect(TERMINAL_STATES).toContain(row.state);
-    await expect(page.getByTestId(ASK_STATUS)).not.toHaveText(ANSWERING, { timeout: UI_READY });
+    await expect(page.getByTestId(ASK_STATUS)).toHaveText(CLOSED_LINE, { timeout: UI_READY });
+    const identity = page.getByText(IDENTITY_END, { exact: true }).locator('xpath=..');
+    const rowValue = (label: string) =>
+      identity.getByText(label, { exact: true }).locator('xpath=following-sibling::*[1]');
+    await expect(rowValue(EVALUATOR_ROW)).toHaveText(tpl, { timeout: UI_READY });
+    await expect(rowValue(READS_ROW)).toHaveText(`${inputKey.replace(/_/g, ' ')}: ${CONVERSATION}`, {
+      timeout: UI_READY,
+    });
 
     // Check 5 (step 11): the run's own rows equal the copy read before the launch.
     expect(await ownRows()).toEqual(before);
