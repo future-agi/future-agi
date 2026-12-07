@@ -169,6 +169,10 @@ jobs:
         run: python3 -I .github/scripts/test_check_buildx_driver_image.py
       - name: Every setup-buildx driver image comes from the pinned pull
         run: python3 -I .github/scripts/check_buildx_driver_image.py
+      - name: Public E2E cache secret guard on fixtures
+        run: python3 -I .github/scripts/test_check_public_cache_inputs.py
+      - name: The public E2E cache build takes no secret inputs
+        run: python3 -I .github/scripts/check_public_cache_inputs.py
       - name: Queue runner pool fork check on a fake API
         run: python3 -I .github/scripts/test_merge_group_forks.py
       - name: GCE shard routing and watchdog on constructed API payloads
