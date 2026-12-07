@@ -40,7 +40,7 @@ def _grant(user, workspace, level):
     )
 
 
-def _authenticated(key, *, header=None, body=None):
+def _authenticated(key, *, header=None, body=None, query=None):
     """A request authenticated with ``key``'s pair, as the REST API does."""
     request = MagicMock(spec=[])
     request.method = "GET"
@@ -48,7 +48,7 @@ def _authenticated(key, *, header=None, body=None):
     request.headers = {"X-Api-Key": key.api_key, "X-Secret-Key": key.secret_key}
     if header:
         request.headers["X-Workspace-Id"] = header
-    request.GET = {}
+    request.GET = request.query_params = query or {}
     request.META = {}
     request.data = body or {}
     request.user, request.auth = APIKeyAuthentication().authenticate(request)
@@ -79,15 +79,19 @@ def _allowed(request):
     return permission.has_permission(request, None), permission.message
 
 
-@pytest.mark.parametrize("named_by", ["header", "body"])
+NAMED_BY = {
+    "header": lambda other: {"header": other},
+    "body workspace_id": lambda other: {"body": {"workspace_id": other}},
+    "body workspaceId": lambda other: {"body": {"workspaceId": other}},
+    "query workspace_id": lambda other: {"query": {"workspace_id": other}},
+    "query workspaceId": lambda other: {"query": {"workspaceId": other}},
+}
+
+
+@pytest.mark.parametrize("named_by", NAMED_BY.values(), ids=list(NAMED_BY))
 def test_bound_key_cannot_name_another_workspace(named_by):
     _, key, admin_of = _member_setup()
-    other = str(admin_of.id)
-    request = (
-        _authenticated(key, header=other)
-        if named_by == "header"
-        else _authenticated(key, body={"workspace_id": other})
-    )
+    request = _authenticated(key, **named_by(str(admin_of.id)))
     assert request.workspace.id == key.workspace_id
 
     allowed, message = _allowed(request)

@@ -87,10 +87,13 @@ class IsOrganizationAdminOrWorkspaceAdmin(BasePermission):
 
     def has_permission(self, request, view):
         if _is_workspace_bound_key(request):
-            data = getattr(request, "data", None)
             named = [request.headers.get("X-Workspace-Id")]
-            if isinstance(data, Mapping):
-                named.append(data.get("workspace_id"))
+            for source in (
+                getattr(request, "data", None),
+                getattr(request, "query_params", None),
+            ):
+                if isinstance(source, Mapping):
+                    named += [source.get("workspace_id"), source.get("workspaceId")]
             if any(bound_key_names_other_workspace(request, ws) for ws in named):
                 self.message = BOUND_KEY_OTHER_WORKSPACE
                 return False
