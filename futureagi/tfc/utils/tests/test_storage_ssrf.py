@@ -1,7 +1,8 @@
 """SSRF guard on tfc.utils.storage's URL-download helpers (TH-5648 follow-up)."""
 
 import io
-from unittest.mock import MagicMock, patch
+import socket
+from unittest.mock import MagicMock, call, patch
 
 import httpcore
 import pytest
@@ -420,6 +421,43 @@ async def test_recording_rehost_connects_to_the_checked_address_without_a_proxy(
     assert (s3_url, size) == (url, 0)
 
 
+@pytest.mark.parametrize("authenticated", [False, True])
+async def test_pinned_recording_retries_dns_then_connects_to_the_checked_address(
+    authenticated, connections
+):
+    from simulate.temporal.utils.async_storage import download_audio_from_url_async
+
+    if authenticated:
+        host = "api.vapi.ai"
+        url = None
+        auth = {
+            "provider": "vapi",
+            "api_key": "k",
+            "call_id": "c",
+            "artifact_type": "stereo-recording",
+        }
+    else:
+        host = "recordings.example.com"
+        url = f"https://{host}/rec.mp3"
+        auth = {}
+
+    with (
+        patch(
+            "tfc.utils.ssrf_guard.socket.getaddrinfo",
+            side_effect=[
+                socket.gaierror(socket.EAI_AGAIN, "Try again"),
+                [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))],
+            ],
+        ) as resolve,
+        patch("asyncio.sleep"),
+        pytest.raises(_Connected),
+    ):
+        await download_audio_from_url_async(url, max_retries=2, pinned=True, **auth)
+
+    assert resolve.call_args_list == [call(host, None)] * 2
+    assert connections == [("93.184.216.34", 443)]
+
+
 async def test_recording_rehost_refuses_an_address_that_turns_private(connections):
     """A name that answers a public address at the check before the download and
     a private one as the download connects is refused: nothing is connected to,
@@ -430,13 +468,14 @@ async def test_recording_rehost_refuses_an_address_that_turns_private(connection
     with (
         patch(
             "tfc.utils.ssrf_guard.socket.getaddrinfo",
-            _resolving("93.184.216.34", "10.0.0.5"),
-        ),
+            side_effect=_resolving("93.184.216.34", "10.0.0.5"),
+        ) as resolve,
         patch.object(async_storage, "_existing_rehosted_audio", return_value=None),
     ):
         s3_url, size = await async_storage.convert_audio_url_to_s3_async_with_size(
             "call-1", url, "recording", provider="bland"
         )
 
+    assert resolve.call_count == 2  # One preflight check and one download attempt.
     assert connections == []
     assert (s3_url, size) == (url, 0)

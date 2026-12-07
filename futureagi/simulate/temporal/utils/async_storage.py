@@ -138,36 +138,38 @@ async def download_audio_from_url_async(
         bytes: Raw audio data
 
     Raises:
+        HostNotResolved: If the pinned host has no address after all attempts
         httpx.HTTPError: On download failure after retries
         ValueError: If file exceeds size limit
     """
+    from tfc.utils.ssrf_guard import HostNotResolved
+    from tfc.utils.ssrf_httpx import pinned_async_client
     from tracer.utils.vapi_recording import VapiRecordingService
 
-    if VapiRecordingService.is_authenticated_download(
+    authenticated = VapiRecordingService.is_authenticated_download(
         provider, api_key, call_id, artifact_type
-    ):
-        return await VapiRecordingService.download_artifact_async(
-            call_id=call_id,
-            artifact_type=artifact_type,
-            api_key=api_key,
-            timeout_seconds=timeout,
-        )
-
-    if not audio_url:
+    )
+    if not audio_url and not authenticated:
         raise ValueError("audio_url is required for unauthenticated download")
 
     last_error = None
-
-    if pinned:
-        from tfc.utils.ssrf_httpx import pinned_async_client
-
-        http_client = pinned_async_client(timeout=timeout)
-    else:
-        http_client = httpx.AsyncClient(timeout=timeout)
-
-    async with http_client as client:
+    retry_on = (
+        (HostNotResolved,)
+        if authenticated
+        else (HostNotResolved, httpx.HTTPError, httpx.StreamError)
+    )
+    make_client = pinned_async_client if pinned else httpx.AsyncClient
+    async with make_client(timeout=timeout, follow_redirects=authenticated) as client:
         for attempt in range(max_retries):
             try:
+                if authenticated:
+                    return await VapiRecordingService.download_artifact_async(
+                        call_id=call_id,
+                        artifact_type=artifact_type,
+                        api_key=api_key,
+                        client=client,
+                    )
+
                 # Stream the response to handle large files
                 async with client.stream("GET", audio_url) as response:
                     response.raise_for_status()
@@ -188,7 +190,7 @@ async def download_audio_from_url_async(
                     audio_data = b"".join(chunks)
                     return audio_data
 
-            except (httpx.HTTPError, httpx.StreamError) as e:
+            except retry_on as e:
                 last_error = e
                 logger.warning(
                     "recording_download_failed",
@@ -246,16 +248,10 @@ async def _convert_audio_url_to_s3_async_with_size(
         return existing
 
     try:
-        # SSRF guard: a recording URL arrives inside a provider's API response,
-        # so validate its host resolves to a public address before we fetch it —
-        # a tampered/unexpected value must not reach an internal or cloud-metadata
-        # endpoint. Reuses the shared ssrf_guard classifier. Skips the
-        # authenticated-provider download (fixed host, no free-form URL) and our
-        # own storage (already returned above). The download below is pinned:
-        # it connects to the address checked as the connection is made, with no
-        # proxy from the environment. Only the converter is guarded: the raw
-        # download_audio_from_url_async stays open by default because the
-        # LiveKit egress path fetches internal storage through it.
+        # Check provider-supplied URLs before downloading. Authenticated downloads
+        # start at a fixed endpoint; both paths check each new connection, including
+        # connections made for redirects. Pinning is opt-in on the raw downloader
+        # because LiveKit egress uses it to fetch from internal storage.
         if audio_url and not vapi_authenticated:
             import asyncio
 

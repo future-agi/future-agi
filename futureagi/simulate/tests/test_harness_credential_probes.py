@@ -31,7 +31,7 @@ from simulate.services.harness_provider import (
     _preflight_checks,
     _preflight_credential_probe,
 )
-from tfc.utils.ssrf_guard import BodyTooLarge, HostNotResolved, SsrfResponse
+from tfc.utils.ssrf_guard import HostNotResolved, SsrfResponse
 
 FETCH = "simulate.services.harness_credential_probes.safe_fetch"
 
@@ -56,17 +56,12 @@ def _answer(response, payload):
 
 
 def _fetching(post):
-    """``post`` (a stand-in LiveKit server) answering as ``safe_fetch`` does: a
-    2xx body is read up to ``max_bytes``, any other answer has no body."""
+    """Adapt a stand-in LiveKit server's replies to the probe's fetch interface."""
 
-    def fetch(url, *, method, headers, body, timeout, max_bytes, **kwargs):
+    def fetch(url, *, method, headers, body, timeout, **kwargs):
         assert method == "POST"
         response = post(url, headers, jsonlib.loads(body), timeout, **kwargs)
-        content = b""
-        if 200 <= response.status_code < 300:
-            content = response.raw.read()
-            if len(content) > max_bytes:
-                raise BodyTooLarge(f"URL body exceeds {max_bytes} byte limit.")
+        content = response.raw.read() if 200 <= response.status_code < 300 else b""
         return SsrfResponse(response.status_code, {}, content, url)
 
     return fetch
@@ -335,7 +330,7 @@ def test_livekit_target_probe_reports_an_unreachable_server():
     "error",
     [
         ValueError("Cannot access URL: cold connect"),
-        ValueError("Cannot access URL: Name or service not known"),
+        HostNotResolved("Name or service not known"),
         ValueError("Cannot access URL: handshake"),
     ],
 )
@@ -1040,26 +1035,16 @@ def test_routing_probe_reports_an_unreadable_response():
     )
 
 
-@pytest.mark.parametrize(
-    "body",
-    [
-        [{"e164_format": NUMBER}],
-        b"{" + b" " * LIVEKIT_MAX_RESPONSE_BYTES + b"}",
-    ],
-    ids=["a-json-list", "over-the-size-cap"],
-)
-def test_routing_probe_treats_a_list_or_oversized_reply_as_unreadable(body):
+def test_routing_probe_treats_a_phone_number_list_as_unreadable():
     post, _calls = _livekit_sip_server()
 
-    def post_with_body(url, headers, json, timeout, **kwargs):
+    def post_with_list(url, headers, json, timeout, **kwargs):
         response = post(url, headers, json, timeout, **kwargs)
         if url.endswith("/ListPhoneNumbers"):
-            response.raw = _body(
-                body if isinstance(body, bytes) else jsonlib.dumps(body).encode()
-            )
+            return _answer(response, [{"e164_format": NUMBER}])
         return response
 
-    with patch(FETCH, _fetching(post_with_body)):
+    with patch(FETCH, _fetching(post_with_list)):
         result = probe_livekit_phone_routing(NUMBER, ROUTING_VALUES, CALLER)
 
     assert result is not None and result.ok is False
@@ -1110,6 +1095,19 @@ def _livekit_pinned_answer(
         "tfc.utils.ssrf_guard.socket.getaddrinfo", _answers("93.184.215.14")
     )
     monkeypatch.setattr(urllib3.HTTPConnectionPool, "request", request)
+
+
+def test_routing_probe_treats_an_oversized_reply_as_unreadable(monkeypatch):
+    body = io.BytesIO(b"{" + b" " * LIVEKIT_MAX_RESPONSE_BYTES + b"}")
+    _livekit_pinned_answer(monkeypatch, body, {})
+
+    result = probe_livekit_phone_routing(NUMBER, ROUTING_VALUES, CALLER)
+
+    assert result is not None and result.ok is False
+    assert result.message == (
+        "LiveKit returned an unreadable response (LiveKitUnreadable); retry Preflight"
+    )
+    assert result.retryable is True
 
 
 class _EndlessBody(io.BytesIO):
@@ -1499,13 +1497,33 @@ def test_a_livekit_probe_connects_to_the_address_it_checked_without_a_proxy(
 
 
 @pytest.mark.parametrize("entry", sorted(LIVEKIT_PROBES))
+def test_livekit_lookup_failure_at_send_is_retryable(entry):
+    with patch(
+        "tfc.utils.ssrf_guard.socket.getaddrinfo",
+        side_effect=socket.gaierror(socket.EAI_AGAIN, "Try again"),
+    ) as resolve:
+        result = LIVEKIT_PROBES[entry]()
+
+    resolve.assert_called_once()
+    assert result is not None and result.ok is False
+    assert result.retryable is True
+    assert result.rejected is False
+    assert result.message == "Couldn't reach LiveKit (ConnectionError); try again"
+
+
+@pytest.mark.parametrize("entry", sorted(LIVEKIT_PROBES))
+@pytest.mark.parametrize(
+    ("address", "private_opt_in"),
+    [("169.254.169.254", "false"), ("10.0.0.5", "true")],
+)
 def test_a_livekit_server_that_resolves_privately_at_send_is_refused(
-    public_hosts, entry
+    monkeypatch, public_hosts, entry, address, private_opt_in
 ):
-    """A name that answers a public address when the URL is built and a private one
-    when the request connects is refused, and nothing is connected to."""
+    """LiveKit requires a public address regardless of the provider opt-in."""
+    from agentcc.services.url_safety import ALLOW_PRIVATE_PROVIDER_URLS_ENV
     from tfc.utils.ssrf_guard import assert_url_host_public
 
+    monkeypatch.setenv(ALLOW_PRIVATE_PROVIDER_URLS_ENV, private_opt_in)
     public_hosts.side_effect = assert_url_host_public
     connected = []
 
@@ -1516,7 +1534,7 @@ def test_a_livekit_server_that_resolves_privately_at_send_is_refused(
     with (
         patch(
             "tfc.utils.ssrf_guard.socket.getaddrinfo",
-            _answers("93.184.215.14", "169.254.169.254"),
+            _answers("93.184.215.14", address),
         ),
         patch("urllib3.util.connection.create_connection", connect),
     ):
@@ -1524,8 +1542,11 @@ def test_a_livekit_server_that_resolves_privately_at_send_is_refused(
 
     assert connected == []
     assert result is not None and result.ok is False
-    assert result.message.startswith("LiveKit URL refused: ")
-    assert "private/internal address" in result.message
+    assert result.retryable is False
+    assert result.message == (
+        "LiveKit URL refused: URL host 'demo.livekit.cloud' resolves to a "
+        "private/internal address."
+    )
 
 
 REAL_PROBES = "simulate.services.harness_agent_versions._probe_values"

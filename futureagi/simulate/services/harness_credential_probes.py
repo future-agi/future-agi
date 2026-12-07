@@ -31,6 +31,7 @@ from agentcc.services.url_safety import (
 from tfc.utils.lazy_extras import load_extra
 from tfc.utils.ssrf_guard import (
     BodyTooLarge,
+    HostNotResolved,
     SsrfBlocked,
     assert_url_host_public,
     safe_fetch,
@@ -286,6 +287,8 @@ def _livekit_call(
         raise LiveKitUnreadable("the response is larger than 1 MiB") from None
     except TimeoutError:
         raise requests.Timeout("the LiveKit check ran out of time") from None
+    except HostNotResolved as exc:
+        raise requests.ConnectionError(str(exc)) from None
     except SsrfBlocked:
         raise
     except ValueError as exc:
@@ -489,6 +492,8 @@ def _request(
             allow_private=bool(base_name) and private_provider_urls_allowed(),
             body=body,
         )
+    except HostNotResolved as exc:
+        raise requests.ConnectionError(str(exc)) from None
     except SsrfBlocked:
         if not base_name:
             raise
