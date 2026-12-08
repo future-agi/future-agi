@@ -12,7 +12,10 @@ import {
   REPLAY_MASK_INPUT_TYPES,
   SESSION_REPLAY_URL_BLOCKLIST,
 } from "src/utils/sessionReplayPolicy";
-import { hasVisitedTokenReplayPath } from "src/utils/saml-telemetry-urls";
+import {
+  hasVisitedTokenReplayPath,
+  noteSentryReplayPath,
+} from "src/utils/saml-telemetry-urls";
 import {
   clearOrganizationFlagsPending,
   currentOrganizationGroup,
@@ -27,14 +30,17 @@ let replayBlocked = false;
 export const syncPostHogReplay = (pathname) => {
   if (!initialized || !recordingEnabledByConfig()) return;
   // Once a one-time link page was shown, stay off until the next page load.
-  // The caller notes the path for saml-telemetry-urls before calling this.
+  // Noting the path here (repeat calls are harmless) keeps this independent
+  // of the caller's order.
+  noteSentryReplayPath(pathname);
   const blocked =
     isSessionReplayBlockedPath(pathname) || hasVisitedTokenReplayPath();
   if (blocked === replayBlocked) return;
 
   // Start and stop need not line up with the recorder script loading or with
-  // pushState, so the URL blocklist and the masking in session_recording
-  // below also apply.
+  // pushState, so the masking in session_recording below is what keeps
+  // authentication pages out of replay. A URL blocklist only takes effect
+  // when it is set in the PostHog project's replay settings.
   try {
     if (blocked) posthog.stopSessionRecording();
     else posthog.startSessionRecording();

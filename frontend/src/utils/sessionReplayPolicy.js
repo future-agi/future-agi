@@ -113,8 +113,9 @@ const isPasswordInput = (element) =>
   Boolean(element?.hasAttribute?.("data-rr-is-password"));
 
 // Decided when the recorder serializes each input value: passwords are masked
-// everywhere, and every value on authentication pages or inside an
-// authentication page root. Other values are recorded unchanged.
+// everywhere, and every value on pages replay must not show (authentication
+// and shared pages) or inside an authentication page root. Other values are
+// recorded unchanged.
 export const maskReplayInput = (text, element) => {
   const masked = "*".repeat(String(text ?? "").length);
   try {

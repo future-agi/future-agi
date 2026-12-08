@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -109,30 +108,14 @@ describe("PostHog replay route policy", () => {
     "after %s, starts recording %i time(s) on the same page load",
     async (path, starts) => {
       const navigate = await initAt("/dashboard/develop");
-      // Same specifier as posthog.js, so this is the module instance it reads.
-      const { noteSentryReplayPath } = await import(
-        "src/utils/saml-telemetry-urls"
-      );
-      // The route effect in main.jsx notes each path before the sync.
+      // The sync notes each path itself, so no other caller is needed.
       for (const pathname of [path, "/dashboard/develop", "/dashboard/prompt"]) {
-        noteSentryReplayPath(pathname);
         navigate(pathname);
       }
       expect(mocks.posthog.stopSessionRecording).toHaveBeenCalledOnce();
       expect(mocks.posthog.startSessionRecording).toHaveBeenCalledTimes(starts);
     },
   );
-
-  it("is called by the route effect after it notes the path", () => {
-    const main = readFileSync("src/main.jsx", "utf8");
-    const route = main.slice(
-      main.indexOf("function ReplayRoute()"),
-      main.indexOf("function AfterFirstPaint()"),
-    );
-    const note = route.indexOf("noteSentryReplayPath(pathname)");
-    expect(note).toBeGreaterThan(-1);
-    expect(route.indexOf("syncPostHogReplay(pathname)")).toBeGreaterThan(note);
-  });
 });
 
 describe("PostHog replay masking", () => {
