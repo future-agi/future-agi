@@ -241,7 +241,8 @@ func marshalContentString(s string) json.RawMessage {
 
 // applyRemediation replaces all detections in text with remediated values.
 // Overlapping detections (an email inside a url_credentials match, a phone
-// number inside a card number) keep only the outer one, so offsets stay valid.
+// number inside a card number) are merged into one span, so offsets stay valid
+// and no part of either value is left unredacted.
 func applyRemediation(text string, detections []Detection, rem Remediation) string {
 	sorted := make([]Detection, len(detections))
 	copy(sorted, detections)
@@ -254,7 +255,13 @@ func applyRemediation(text string, detections []Detection, rem Remediation) stri
 
 	kept := sorted[:0]
 	for _, d := range sorted {
-		if len(kept) > 0 && d.Start < kept[len(kept)-1].End {
+		if n := len(kept); n > 0 && d.Start < kept[n-1].End {
+			// A match that only partly overlaps would leave its tail
+			// unredacted, so grow the kept span to cover both.
+			if d.End > kept[n-1].End {
+				kept[n-1].End = d.End
+				kept[n-1].Value = text[kept[n-1].Start:d.End]
+			}
 			continue
 		}
 		kept = append(kept, d)

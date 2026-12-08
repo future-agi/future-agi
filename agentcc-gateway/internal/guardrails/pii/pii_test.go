@@ -544,6 +544,19 @@ func TestRemediation_OverlappingDetections(t *testing.T) {
 	}
 }
 
+func TestRemediation_PartialOverlap(t *testing.T) {
+	text := "0123456789abcdefghij"
+	detections := []Detection{
+		{EntityType: "a", Value: text[0:10], Start: 0, End: 10},
+		{EntityType: "b", Value: text[5:15], Start: 5, End: 15},
+	}
+
+	got := applyRemediation(text, detections, RemediationRedact)
+	if got != "[REDACTED:a]fghij" {
+		t.Errorf("got %q, want both values redacted as one span", got)
+	}
+}
+
 // --- Integration with Engine ---
 
 func TestIntegration_EngineBlock(t *testing.T) {
