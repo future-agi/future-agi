@@ -6,6 +6,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.permissions import ClosedToActingKeys
 from mcp_server.models.session import MCPSession
 from mcp_server.serializers.contracts import (
     MCPErrorResponseSerializer,
@@ -23,7 +24,7 @@ class MCPSessionListView(APIView):
 
     # Sessions are listed across the whole organization, so only organization
     # Owners and Admins may read them, matching the dashboard page.
-    permission_classes = [IsAuthenticated, IsOrganizationAdmin]
+    permission_classes = [ClosedToActingKeys, IsAuthenticated, IsOrganizationAdmin]
 
     @swagger_auto_schema(
         responses={
@@ -64,7 +65,7 @@ class MCPSessionDetailView(APIView):
 
     # Any session in the organization can be revoked here, so only organization
     # Owners and Admins may call it.
-    permission_classes = [IsAuthenticated, IsOrganizationAdmin]
+    permission_classes = [ClosedToActingKeys, IsAuthenticated, IsOrganizationAdmin]
 
     @swagger_auto_schema(
         responses={

@@ -3,12 +3,14 @@
 import pytest
 
 from accounts.models.user import OrgApiKey
+from accounts.services.key_acting import KeyActing, get_key_acting
 from accounts.tests._api_key_tenant import (
     SYSTEM_KEY_CASES,
     system_key_tenant,
     user_key_tenant,
 )
 from mcp_server import mcp_app
+from tfc.constants.levels import Level
 from tfc.middleware.workspace_context import clear_workspace_context
 
 pytestmark = pytest.mark.django_db
@@ -43,11 +45,19 @@ def test_key_of_inactive_user_is_refused(key_type):
 
 
 @pytest.mark.parametrize("key_type", ["user", "mcp"])
-def test_key_of_removed_member_is_refused(key_type):
-    # An enabled key whose user is active but no longer a member.
-    key, _ = user_key_tenant(key_type=key_type, active=True, membership_active=False)
+def test_key_of_removed_member_acts_at_member_level_in_its_workspace(key_type):
+    # An enabled key whose user is an active Owner with a kept, inactive
+    # membership.
+    key, user = user_key_tenant(key_type=key_type, active=True, membership_active=False)
 
-    assert _authenticate(key) is None
+    context = _authenticate(key)
+
+    assert context is not None
+    assert context.user == user
+    assert context.workspace == key.workspace
+    assert get_key_acting() == KeyActing(
+        user.pk, key.organization_id, Level.MEMBER, key.workspace_id
+    )
 
 
 def test_deleted_key_is_refused():

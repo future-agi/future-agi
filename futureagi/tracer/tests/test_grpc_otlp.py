@@ -24,20 +24,21 @@ from opentelemetry.proto.trace.v1.trace_pb2 import (
     Span,
     Status,
 )
-from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
+from rest_framework.exceptions import AuthenticationFailed
 
 from accounts.authentication import APIKeyAuthentication
 from accounts.services.api_key_user import INVALID_API_KEY_MESSAGE
+from accounts.services.key_acting import KeyActing, clear_key_acting, get_key_acting
 from accounts.tests._api_key_tenant import (
     SYSTEM_KEY_CASES,
     system_key_tenant,
     user_key_tenant,
 )
+from tfc.constants.levels import Level
 from tfc.middleware.workspace_context import clear_workspace_context
 from tracer.services.grpc import ObservationSpanService
 
 REFUSED = f"^{INVALID_API_KEY_MESSAGE}$"
-NOT_A_MEMBER = "^You're not a member of this organization.$"
 
 
 def create_test_otlp_request(num_spans: int = 1) -> ExportTraceServiceRequest:
@@ -268,6 +269,7 @@ class TestGRPCAPIKeyUser:
     @pytest.fixture(autouse=True)
     def _clear_context(self):
         yield
+        clear_key_acting()
         clear_workspace_context()
 
     @staticmethod
@@ -299,11 +301,18 @@ class TestGRPCAPIKeyUser:
         with pytest.raises(AuthenticationFailed, match=REFUSED):
             self._authenticate(key)
 
-    def test_key_of_removed_member_is_refused(self):
-        key, _ = user_key_tenant(key_type="user", active=True, membership_active=False)
+    def test_key_of_removed_member_acts_at_member_level_in_its_workspace(self):
+        # The key's user is an Owner whose membership is kept but inactive.
+        key, user = user_key_tenant(
+            key_type="user", active=True, membership_active=False
+        )
 
-        with pytest.raises(PermissionDenied, match=NOT_A_MEMBER):
-            self._authenticate(key)
+        authenticated, _ = self._authenticate(key)
+
+        assert authenticated == user
+        assert get_key_acting() == KeyActing(
+            user.pk, key.organization_id, Level.MEMBER, key.workspace_id
+        )
 
     @pytest.mark.parametrize("case", list(SYSTEM_KEY_CASES))
     def test_system_key_authenticates_as_its_user(self, case):

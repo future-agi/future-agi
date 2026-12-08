@@ -14,15 +14,24 @@ from contextvars import ContextVar
 import structlog
 from asgiref.sync import ThreadSensitiveContext, sync_to_async
 from django.conf import settings
-from django.core.exceptions import ValidationError
+from django.core.exceptions import TooManyFieldsSent, ValidationError
+from django.http import QueryDict
 from mcp.server import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, TextContent
+from rest_framework.exceptions import PermissionDenied
 from starlette.applications import Starlette
+from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from accounts.services.key_acting import (
+    clear_key_acting,
+    reset_key_acting,
+    resolve_key_scope,
+    set_key_acting,
+)
 from mcp_server.api_executor import (
     APIExecutionError,
     MCPRequestContext,
@@ -86,7 +95,12 @@ class WorkspaceDenied(Exception):
 
 
 def _authenticate_and_set_context(
-    api_key: str, secret_key: str, workspace_id: str | None = None
+    api_key: str,
+    secret_key: str,
+    workspace_id: str | None = None,
+    *,
+    headers: Headers | None = None,
+    query_string: bytes = b"",
 ) -> MCPRequestContext | None:
     """Authenticate via API key and set per-request context.
 
@@ -155,9 +169,35 @@ def _authenticate_and_set_context(
         )
         return None
 
+    organization = org_api_key.organization
+    # A user or MCP key whose user holds only a preserved membership of the
+    # key's organization acts at that level, capped at Member, in the workspace
+    # taken from the key; any other workspace or organization the request names
+    # is refused.
+    try:
+        key_scope = resolve_key_scope(org_api_key, user)
+        if key_scope is not None:
+            key_scope.check_selectors({"workspace_id": workspace_id})
+            key_scope.check_selectors(headers)
+            key_scope.check_selectors(QueryDict(query_string))
+    except (PermissionDenied, TooManyFieldsSent) as exc:
+        logger.warning("mcp_auth_workspace_denied", org=str(organization))
+        raise WorkspaceDenied from exc
+    if key_scope is not None:
+        context = _bind_context(
+            MCPRequestContext(
+                user=user,
+                organization=organization,
+                workspace=key_scope.workspace,
+                api_key=org_api_key,
+            )
+        )
+        # Set only once every check has passed; the request scope resets it.
+        set_key_acting(key_scope.acting)
+        return context
+
     # A user who is no longer a member of the key's organization is refused
     # the same way, as the OAuth entry does.
-    organization = org_api_key.organization
     if user.get_membership_level(organization) is None:
         logger.warning(
             "mcp_auth_not_a_member",
@@ -172,7 +212,9 @@ def _authenticate_and_set_context(
         # A key bound to a workspace acts in that workspace while it is active, in
         # the key's organization and open to the acting user. The organization's
         # system key otherwise chooses one as an unbound key does.
-        workspace = bound_key_workspace(org_api_key, user)
+        workspace = bound_key_workspace(org_api_key)
+        if workspace is not None and not user.can_access_workspace(workspace):
+            workspace = None
         if workspace is None and org_api_key.type != "system":
             logger.warning("mcp_auth_workspace_denied", org=str(organization))
             raise WorkspaceDenied
@@ -321,6 +363,7 @@ def _bind_context(context: MCPRequestContext) -> MCPRequestContext:
 
 
 def _clear_context() -> None:
+    clear_key_acting()
     _request_context.set(None)
     clear_workspace_context()
 
@@ -592,16 +635,23 @@ async def mcp_streamable_with_auth(scope, receive, send):
     from django.db import close_old_connections
 
     async with ThreadSensitiveContext():
-        _clear_context()
-        await sync_to_async(close_old_connections)()
-        # Import view modules before this request's workspace is bound; see
-        # ensure_urlconf_loaded for why the order matters on a cold worker.
-        await sync_to_async(ensure_urlconf_loaded)()
+        # The key acting value starts empty for this request, and the value it
+        # held before is restored when the request ends, whatever key
+        # authentication set in between.
+        acting_token = clear_key_acting()
         try:
-            await _mcp_streamable_with_auth(scope, receive, send)
-        finally:
             _clear_context()
             await sync_to_async(close_old_connections)()
+            # Import view modules before this request's workspace is bound; see
+            # ensure_urlconf_loaded for why the order matters on a cold worker.
+            await sync_to_async(ensure_urlconf_loaded)()
+            try:
+                await _mcp_streamable_with_auth(scope, receive, send)
+            finally:
+                _clear_context()
+                await sync_to_async(close_old_connections)()
+        finally:
+            reset_key_acting(acting_token)
 
 
 async def _mcp_streamable_with_auth(scope, receive, send):
@@ -665,7 +715,11 @@ async def _mcp_streamable_with_auth(scope, receive, send):
 
         try:
             context = await sync_to_async(_authenticate_and_set_context)(
-                api_key, secret_key, headers_str.get("x-workspace-id") or None
+                api_key,
+                secret_key,
+                headers_str.get("x-workspace-id") or None,
+                headers=Headers(scope=scope),
+                query_string=scope.get("query_string", b""),
             )
         except WorkspaceDenied:
             response = StarletteResponse(

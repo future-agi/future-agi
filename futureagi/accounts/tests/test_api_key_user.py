@@ -4,12 +4,13 @@ import base64
 from unittest.mock import MagicMock
 
 import pytest
-from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
+from rest_framework.exceptions import AuthenticationFailed
 
 from accounts.authentication import APIKeyAuthentication, LangfuseBasicAuthentication
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
 from accounts.services.api_key_user import INVALID_API_KEY_MESSAGE, api_key_user
+from accounts.services.key_acting import KeyActing, clear_key_acting, get_key_acting
 from accounts.tests._api_key_tenant import (
     SYSTEM_KEY_CASES,
     add_user,
@@ -24,12 +25,12 @@ from tfc.middleware.workspace_context import clear_workspace_context
 pytestmark = pytest.mark.django_db
 
 REFUSED = f"^{INVALID_API_KEY_MESSAGE}$"
-NOT_A_MEMBER = "^You're not a member of this organization.$"
 
 
 @pytest.fixture(autouse=True)
 def _clear_context():
     yield
+    clear_key_acting()
     clear_workspace_context()
 
 
@@ -83,11 +84,18 @@ def test_key_of_inactive_user_is_refused(authenticate, key_type):
 
 @each_path
 @pytest.mark.parametrize("key_type", ["user", "mcp"])
-def test_key_of_removed_member_is_refused(authenticate, key_type):
-    key, _ = user_key_tenant(key_type=key_type, active=True, membership_active=False)
+def test_key_of_removed_member_acts_at_member_level_in_its_workspace(
+    authenticate, key_type
+):
+    # The key's user is an Owner whose membership is kept but inactive.
+    key, user = user_key_tenant(key_type=key_type, active=True, membership_active=False)
 
-    with pytest.raises(PermissionDenied, match=NOT_A_MEMBER):
-        authenticate(key)
+    authenticated, _ = authenticate(key)
+
+    assert authenticated == user
+    assert get_key_acting() == KeyActing(
+        user.pk, key.organization_id, Level.MEMBER, key.workspace_id
+    )
 
 
 @each_system_key_case

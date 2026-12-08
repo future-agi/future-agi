@@ -30,6 +30,7 @@ def test_guard_is_installed_before_session_auth_and_other_db_middleware():
     assert GUARD in DEPLOYED_MIDDLEWARE
     position = DEPLOYED_MIDDLEWARE.index(GUARD)
     assert DEPLOYED_MIDDLEWARE[:position] == [
+        "tfc.middleware.key_acting.KeyActingMiddleware",
         "django.middleware.security.SecurityMiddleware",
         "whitenoise.middleware.WhiteNoiseMiddleware",
         "corsheaders.middleware.CorsMiddleware",

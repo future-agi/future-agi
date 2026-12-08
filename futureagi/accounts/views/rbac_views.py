@@ -17,6 +17,7 @@ from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.permissions import ClosedToActingKeys
 from accounts.serializers.contracts import ACCOUNTS_ERROR_RESPONSES
 from accounts.serializers.rbac import (
     InviteCancelSerializer,
@@ -172,7 +173,11 @@ class InviteCreateAPIView(APIView):
     Also dual-writes to legacy User/membership records for backward compat.
     """
 
-    permission_classes = [IsAuthenticated, IsOrganizationAdminOrWorkspaceAdmin]
+    permission_classes = [
+        ClosedToActingKeys,
+        IsAuthenticated,
+        IsOrganizationAdminOrWorkspaceAdmin,
+    ]
 
     @validated_request(
         request_serializer=InviteCreateSerializer,
@@ -541,7 +546,11 @@ class InviteResendAPIView(APIView):
     Resets expiration and resends the invite email.
     """
 
-    permission_classes = [IsAuthenticated, IsOrganizationAdminOrWorkspaceAdmin]
+    permission_classes = [
+        ClosedToActingKeys,
+        IsAuthenticated,
+        IsOrganizationAdminOrWorkspaceAdmin,
+    ]
 
     @validated_request(
         request_serializer=InviteResendSerializer,
@@ -617,7 +626,11 @@ class InviteCancelAPIView(APIView):
     Hard deletes the invite record.
     """
 
-    permission_classes = [IsAuthenticated, IsOrganizationAdminOrWorkspaceAdmin]
+    permission_classes = [
+        ClosedToActingKeys,
+        IsAuthenticated,
+        IsOrganizationAdminOrWorkspaceAdmin,
+    ]
 
     @validated_request(
         request_serializer=InviteCancelSerializer,
@@ -723,7 +736,7 @@ class MemberListAPIView(APIView):
     Status is derived at query time (Active / Pending / Expired).
     """
 
-    permission_classes = [IsAuthenticated, IsOrganizationAdmin]
+    permission_classes = [ClosedToActingKeys, IsAuthenticated, IsOrganizationAdmin]
 
     @validated_request(
         query_serializer=MemberListRequestSerializer,
@@ -1042,6 +1055,7 @@ class MemberRoleUpdateAPIView(APIView):
     """
 
     permission_classes = [
+        ClosedToActingKeys,
         IsAuthenticated,
         IsOrganizationAdminOrWorkspaceAdmin,
         CanManageTargetUser,
@@ -1106,6 +1120,7 @@ class MemberRemoveAPIView(APIView):
     """
 
     permission_classes = [
+        ClosedToActingKeys,
         IsAuthenticated,
         IsOrganizationAdminOrWorkspaceAdmin,
         CanManageTargetUser,
@@ -1328,6 +1343,7 @@ class MemberReactivateAPIView(APIView):
     """
 
     permission_classes = [
+        ClosedToActingKeys,
         IsAuthenticated,
         IsOrganizationAdminOrWorkspaceAdmin,
         CanManageTargetUser,
@@ -1571,7 +1587,7 @@ class WorkspaceMemberListAPIView(APIView):
     Org Admin+ users who auto-access are included with derived WS Admin role.
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [ClosedToActingKeys, IsAuthenticated]
 
     @validated_request(
         query_serializer=WorkspaceMemberListRequestSerializer,
@@ -1623,7 +1639,7 @@ class WorkspaceMemberRoleUpdateAPIView(APIView):
     Update a member's workspace role.
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [ClosedToActingKeys, IsAuthenticated]
 
     @validated_request(
         request_serializer=WorkspaceMemberRoleUpdateSerializer,
@@ -1727,7 +1743,7 @@ class WorkspaceMemberRemoveAPIView(APIView):
     Remove a member from a workspace only (keeps org membership).
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [ClosedToActingKeys, IsAuthenticated]
 
     @validated_request(
         request_serializer=WorkspaceMemberRemoveSerializer,

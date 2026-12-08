@@ -9,6 +9,7 @@ from rest_framework.views import APIView
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.permissions import ClosedToActingKeys
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     CurrentOrganizationResponseSerializer,
@@ -43,7 +44,7 @@ def _saml_scope_allows(request, organization_id):
 
 
 class OrganizationSelectionView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [ClosedToActingKeys, IsAuthenticated]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -212,7 +213,7 @@ class OrganizationSelectionView(APIView):
 
 
 class SwitchOrganizationView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [ClosedToActingKeys, IsAuthenticated]
     _gm = GeneralMethods()
 
     @validated_request(

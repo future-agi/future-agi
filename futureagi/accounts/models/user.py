@@ -14,6 +14,7 @@ from django.utils import timezone
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace
+from accounts.services.key_acting import key_acting_for
 from tfc.constants.roles import OrganizationRoles, RoleMapping
 from tfc.utils.base_model import BaseModel
 from tracer.services.derived_metrics.pg_response_hooks import (
@@ -337,6 +338,11 @@ class User(AbstractBaseUser, PermissionsMixin):
         membership = self.get_membership(organization)
         if membership:
             return membership.level_or_legacy
+        # A key whose user has left this organization acts, for its request, at
+        # its capped level. No membership row is created or changed.
+        acting = key_acting_for(self.pk, getattr(organization, "pk", None))
+        if acting is not None:
+            return acting.level
         # Fallback: legacy FK (only for users with no membership records for this org)
         # This covers truly legacy accounts created before the membership table existed.
         # Users with deactivated memberships should NOT get this fallback.
@@ -399,6 +405,9 @@ class User(AbstractBaseUser, PermissionsMixin):
             return False
 
         membership = self.get_membership(target_org)
+        if membership is None and key_acting_for(self.pk, target_org.pk) is not None:
+            # A key whose user has left the organization acts in one workspace.
+            return False
         if membership and membership.level is not None:
             from tfc.constants.levels import Level
 
@@ -429,7 +438,15 @@ class User(AbstractBaseUser, PermissionsMixin):
         org = workspace.organization
 
         if not self.can_access_organization(org):
-            return False
+            # A key whose user has left the organization reaches only the
+            # workspace taken from the key.
+            acting = key_acting_for(self.pk, org.pk)
+            return (
+                acting is not None
+                and workspace.pk == acting.workspace_id
+                and workspace.is_active
+                and not workspace.deleted
+            )
 
         if self.has_global_workspace_access(org):
             return True
@@ -443,6 +460,21 @@ class User(AbstractBaseUser, PermissionsMixin):
     def get_workspace_role(self, workspace):
         """Get user's role for a specific workspace."""
         org = workspace.organization
+        acting = key_acting_for(self.pk, org.pk)
+        if acting is not None and self.get_membership(org) is None:
+            # A key whose user has left the organization holds, in the
+            # workspace taken from the key only, the role of its capped level.
+            if (
+                workspace.pk != acting.workspace_id
+                or not workspace.is_active
+                or workspace.deleted
+            ):
+                return None
+            from tfc.constants.levels import Level
+
+            if acting.level >= Level.MEMBER:
+                return OrganizationRoles.WORKSPACE_MEMBER
+            return OrganizationRoles.WORKSPACE_VIEWER
         org_role = self.get_organization_role(org)
 
         if org_role and self.has_global_workspace_access(org):

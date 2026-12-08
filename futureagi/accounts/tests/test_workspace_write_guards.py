@@ -24,8 +24,10 @@ from accounts.tests.test_rbac_regressions import (
     _make_workspace_user,
     _viewer_client,
 )
+from simulate.models import AgentDefinition
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
+from tfc.middleware.workspace_context import clear_workspace_context
 
 pytestmark = pytest.mark.django_db
 
@@ -162,7 +164,7 @@ def test_a_scoped_admin_still_writes(organization):
     APIKeyAuthentication()._set_workspace_context(_scoped_write(organization), user)
 
 
-def test_a_removed_members_own_key_reads_nothing(organization, workspace):
+def test_a_removed_members_own_key_reads_only_its_workspace(organization, workspace):
     member = _make_workspace_user(
         organization,
         workspace,
@@ -181,13 +183,44 @@ def test_a_removed_members_own_key_reads_nothing(organization, workspace):
     WorkspaceMembership.no_workspace_objects.filter(user=member).update(
         is_active=False, deleted=True
     )
+    other = Workspace.objects.create(
+        name="Other team",
+        organization=organization,
+        is_default=False,
+        is_active=True,
+        created_by=workspace.created_by,
+    )
+    AgentDefinition.no_workspace_objects.create(
+        agent_name="Key workspace agent",
+        organization=organization,
+        workspace=workspace,
+        inbound=False,
+        description="Listed for the key",
+    )
+    AgentDefinition.no_workspace_objects.create(
+        agent_name="Other team agent",
+        organization=organization,
+        workspace=other,
+        inbound=False,
+        description="Not listed for the key",
+    )
     client = APIClient()
     client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+    # The request starts with no workspace context; the key supplies it.
+    clear_workspace_context()
 
     response = client.get("/simulate/agent-definitions/")
 
-    assert response.status_code == 403, response.content
-    assert "not a member of this organization" in str(response.data)
+    assert response.status_code == 200, response.content
+    names = {row["agent_name"] for row in response.data["results"]}
+    assert "Key workspace agent" in names
+    assert "Other team agent" not in names
+    assert not OrganizationMembership.no_workspace_objects.filter(
+        user=member, is_active=True
+    ).exists()
+    assert not WorkspaceMembership.no_workspace_objects.filter(
+        user=member, is_active=True
+    ).exists()
 
 
 def _lower_self_granted_admins():

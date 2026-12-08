@@ -4,6 +4,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from accounts.permissions import ClosedToActingKeys
 from agentcc.models import AgentccAPIKey, AgentccProject
 from agentcc.serializers.api_key import (
     AgentccAPIKeyCreateSerializer,
@@ -20,7 +21,7 @@ logger = structlog.get_logger(__name__)
 
 
 class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [ClosedToActingKeys, IsAuthenticated]
     serializer_class = AgentccAPIKeySerializer
     queryset = AgentccAPIKey.no_workspace_objects.all()
     _gm = GeneralMethods()

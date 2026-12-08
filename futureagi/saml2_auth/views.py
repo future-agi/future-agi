@@ -29,6 +29,7 @@ from accounts.models.auth_token import (
     AuthTokenType,
 )
 from accounts.models.user import User
+from accounts.permissions import ClosedToActingKeys
 from accounts.utils import WorkEmailRequired, first_signup, get_request_organization
 from analytics.utils import (
     MixpanelEvents,
@@ -440,7 +441,7 @@ class IDPUploadViews(viewsets.ModelViewSet):
     _gm = GeneralMethods()
     parser_classes = (FormParser, MultiPartParser)
     # authentication_classes = (ProgrammaticAuthentication,)
-    permission_classes = (IsAuthenticated, SAMLConfigPermission)
+    permission_classes = (ClosedToActingKeys, IsAuthenticated, SAMLConfigPermission)
     # rbac = 'idp'
     queryset = SAMLMetadataModel.objects.filter(deleted=False)
     lookup_field = "id"

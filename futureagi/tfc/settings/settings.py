@@ -315,6 +315,7 @@ STARTUP_SCHEMA_GUARD_ENABLED = os.getenv(
 ).strip().lower() in ("true", "1", "yes")
 
 MIDDLEWARE = [
+    "tfc.middleware.key_acting.KeyActingMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "corsheaders.middleware.CorsMiddleware",  #

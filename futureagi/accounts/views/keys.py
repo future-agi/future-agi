@@ -14,7 +14,7 @@ from rest_framework.viewsets import ViewSet
 
 from accounts.key_cache import publish_key_revocation as _publish_key_revocation
 from accounts.models import OrgApiKey, User
-from accounts.permissions import RequiresIndependentAuth
+from accounts.permissions import ClosedToActingKeys, RequiresIndependentAuth
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     AccountsStringResultResponseSerializer,
@@ -104,7 +104,12 @@ class CanReadOrganizationKey(BasePermission):
 
 
 class GetKeysView(APIView):
-    permission_classes = [IsAuthenticated, IsNotViewer, CanReadOrganizationKey]
+    permission_classes = [
+        ClosedToActingKeys,
+        IsAuthenticated,
+        IsNotViewer,
+        CanReadOrganizationKey,
+    ]
     viewer_denied_action = "see API keys"
     _gm = GeneralMethods()
 
@@ -142,7 +147,7 @@ class GetKeysView(APIView):
 
 class SecretKeyAPIViewSet(ViewSet):
     _gm = GeneralMethods()
-    permission_classes = [IsAuthenticated, IsNotViewer]
+    permission_classes = [ClosedToActingKeys, IsAuthenticated, IsNotViewer]
     viewer_denied_action = "see API keys"
 
     def get_permissions(self):

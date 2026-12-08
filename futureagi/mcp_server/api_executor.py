@@ -17,6 +17,7 @@ from rest_framework.response import Response
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.authentication import APIKeyAuthentication, workspace_write_denied
+from accounts.services.key_acting import KeyScope, key_acting_for
 from mcp_server.generated_registry import GeneratedTool
 from mcp_server.request_headers import validate_header_mapping
 from mcp_server.response_limits import ResponseTooLargeError, bounded_response
@@ -207,9 +208,14 @@ class DjangoAPIExecutor:
         if context.api_key is not None:
             cast(Any, request).org_api_key = context.api_key
         try:
-            self._require_tenant_access(context)
+            key_scope = self._require_tenant_access(context)
             authentication = APIKeyAuthentication()
-            authentication._set_workspace_context(request, context.user)
+            if key_scope is None:
+                authentication._set_workspace_context(request, context.user)
+            else:
+                authentication._bind_key_scope(
+                    request, context.user, context.organization, key_scope, body
+                )
             self._require_authenticated_tenant(request, context)
             # Some legacy GET APIs create a workbench draft. Their catalog
             # write classification must not bypass Django's write-role check.
@@ -272,25 +278,40 @@ class DjangoAPIExecutor:
             raise APIExecutionError(str(exc), status_code=413) from exc
 
     @staticmethod
-    def _require_tenant_access(context: MCPRequestContext) -> None:
+    def _require_tenant_access(context: MCPRequestContext) -> KeyScope | None:
         """Re-check the credential's tenant against current memberships.
 
         Authentication happened moments ago, but the membership or workspace it
         relied on may since have been revoked or deactivated. Checking here,
         before Django's resolution runs, also avoids its side effects (such as
         auto-joining the user to the default workspace) for a denied caller.
+
+        A key whose user has left the organization passes only with the acting
+        value its authentication set, and only in the workspace taken from the
+        key; its scope is returned so the request is bound there.
         """
         if not context.user.can_access_organization(context.organization):
-            raise PermissionDenied("Access denied to this organization")
+            acting = key_acting_for(context.user.pk, context.organization.pk)
+            workspace = context.workspace
+            if (
+                acting is None
+                or context.api_key is None
+                or workspace is None
+                or workspace.pk != acting.workspace_id
+                or not context.user.can_access_workspace(workspace)
+            ):
+                raise PermissionDenied("Access denied to this organization")
+            return KeyScope(acting, workspace)
         workspace = context.workspace
         if workspace is None:
-            return
+            return None
         if (
             not workspace.is_active
             or workspace.organization_id != context.organization.id
             or not context.user.can_access_workspace(workspace)
         ):
             raise PermissionDenied("Access denied to this workspace")
+        return None
 
     @staticmethod
     def _require_authenticated_tenant(request, context: MCPRequestContext) -> None:

@@ -8,6 +8,7 @@ from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.permissions import ClosedToActingKeys
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     AdditionalOrganizationCreateResponseSerializer,
@@ -36,7 +37,7 @@ class OrganizationCreateAPIView(APIView):
     Only accessible to authenticated users with no current organization.
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [ClosedToActingKeys, IsAuthenticated]
 
     @validated_request(
         request_serializer=OrganizationNameRequestSerializer,
@@ -154,7 +155,7 @@ class OrganizationUpdateAPIView(APIView):
     Only accessible to Owner or Admin of the organization.
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [ClosedToActingKeys, IsAuthenticated]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -213,7 +214,7 @@ class CreateAdditionalOrganizationView(APIView):
     Does NOT change user.organization FK (primary org stays the same).
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [ClosedToActingKeys, IsAuthenticated]
 
     @validated_request(
         request_serializer=OrganizationCreateRequestSerializer,

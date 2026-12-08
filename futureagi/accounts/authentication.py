@@ -11,7 +11,7 @@ from cryptography.fernet import Fernet
 from django.conf import settings
 from django.core.cache import cache
 from django.db import DatabaseError, IntegrityError, InterfaceError, OperationalError
-from django.http import JsonResponse
+from django.http import JsonResponse, QueryDict, RawPostDataException
 from django.utils import timezone
 from django_redis.exceptions import ConnectionInterrupted
 from redis.exceptions import ConnectionError as RedisConnectionError
@@ -45,6 +45,7 @@ from accounts.services.api_key_user import (
 )
 from accounts.services.client_usage import record_client_seen
 from accounts.services.default_workspace import get_or_create_default_workspace
+from accounts.services.key_acting import KeyScope, resolve_key_scope, set_key_acting
 from accounts.services.workspace_membership import create_workspace_membership
 from tfc.constants.levels import Level
 from tfc.ee_gating import is_oss
@@ -184,6 +185,40 @@ def _is_workspace_write(request) -> bool:
         or request.path.startswith(WORKSPACE_WRITE_EXEMPT_PATHS)
         or _is_annotation_queue_role_scoped_write_path(request.path)
     )
+
+
+_FORM_MEDIA_TYPE = "application/x-www-form-urlencoded"
+
+
+def _raw_body_data(request: Any) -> object:
+    """A JSON or urlencoded request body as data, or ``None``.
+
+    Read from the raw bytes, which Django keeps for every later reader, so the
+    view still parses the body as usual. A multipart, compressed or other body
+    is not read here.
+    """
+    meta = getattr(request, "META", None) or {}
+    media_type = str(meta.get("CONTENT_TYPE", "")).split(";")[0].strip().lower()
+    is_json = media_type == "application/json" or media_type.endswith("+json")
+    if not is_json and media_type != _FORM_MEDIA_TYPE:
+        return None
+    content_encoding = str(meta.get("HTTP_CONTENT_ENCODING", "")).strip().lower()
+    if content_encoding not in ("", "identity"):
+        return None
+    django_request = getattr(request, "_request", request)
+    try:
+        raw = django_request.body
+    except RawPostDataException:
+        return None
+    if not raw:
+        return None
+    encoding = getattr(django_request, "encoding", None) or settings.DEFAULT_CHARSET
+    if not is_json:
+        return QueryDict(raw, encoding=encoding)
+    try:
+        return json.loads(raw.decode(encoding))
+    except (LookupError, ValueError):
+        return None
 
 
 def _with_viewer_refusal(schema):
@@ -477,6 +512,10 @@ class APIKeyAuthentication(BaseAuthentication):
             # Bind user context for structured logging
             self._bind_user_context(user)
 
+            # A removed member's user or MCP key acts only where the key says.
+            if self._bind_key_acting(request, user, org_api_key):
+                return user, None
+
             # Set workspace context after API key authentication
             self._set_workspace_context(request, user)
             record_client_seen(
@@ -487,6 +526,55 @@ class APIKeyAuthentication(BaseAuthentication):
             return user, None
         except OrgApiKey.DoesNotExist as e:
             raise AuthenticationFailed("Invalid API key or secret key") from e
+
+    def _bind_key_acting(
+        self, request: Any, user: User, org_api_key: OrgApiKey
+    ) -> bool:
+        """Bind a key whose user has left its organization; ``False`` otherwise.
+
+        For a user or MCP key whose user holds only a preserved membership of
+        the key's organization, bind the workspace taken from the key and then
+        set the acting value. For any other key nothing is bound, and the usual
+        workspace resolution applies.
+        """
+        key_scope = resolve_key_scope(org_api_key, user)
+        if key_scope is None:
+            return False
+        self._bind_key_scope(request, user, org_api_key.organization, key_scope)
+        # Set only once every check has passed.
+        set_key_acting(key_scope.acting)
+        return True
+
+    def _bind_key_scope(
+        self,
+        request: Any,
+        user: User,
+        organization: Organization,
+        key_scope: KeyScope,
+        body: object = None,
+    ) -> None:
+        """Bind the workspace taken from a key whose user has left its organization.
+
+        Any workspace or organization the request names (header, query, URL or
+        body) must be that one, and a write needs the Member level. ``body`` is
+        the request's data when the caller already holds it; otherwise a JSON or
+        urlencoded body is read from the raw request. Writes no row and no cache.
+        """
+        from tfc.middleware.workspace_context import set_workspace_context
+
+        key_scope.check_selectors(request.headers)
+        key_scope.check_selectors(request.GET)
+        match = getattr(request, "resolver_match", None)
+        key_scope.check_selectors(getattr(match, "kwargs", None))
+        key_scope.check_selectors(_raw_body_data(request) if body is None else body)
+        if _is_workspace_write(request) and key_scope.acting.level < Level.MEMBER:
+            raise workspace_write_denied(request)
+
+        request.workspace = key_scope.workspace
+        request.organization = organization
+        set_workspace_context(
+            workspace=key_scope.workspace, organization=organization, user=user
+        )
 
     def _set_workspace_context(self, request, user):
         """Set workspace context after successful authentication.
@@ -732,8 +820,8 @@ class APIKeyAuthentication(BaseAuthentication):
         # other bound key is refused.
         org_api_key = getattr(request, "org_api_key", None)
         if org_api_key is not None and org_api_key.workspace_id is not None:
-            workspace = bound_key_workspace(org_api_key, user)
-            if workspace is not None:
+            workspace = bound_key_workspace(org_api_key)
+            if workspace is not None and user.can_access_workspace(workspace):
                 return workspace
             if org_api_key.type != "system":
                 raise PermissionDenied(BOUND_KEY_WORKSPACE_UNAVAILABLE)
@@ -959,7 +1047,8 @@ class LangfuseBasicAuthentication(APIKeyAuthentication):
 
         request.org_api_key = org_api_key
         self._bind_user_context(user)
-        self._set_workspace_context(request, user)
+        if not self._bind_key_acting(request, user, org_api_key):
+            self._set_workspace_context(request, user)
         return user, None
 
 

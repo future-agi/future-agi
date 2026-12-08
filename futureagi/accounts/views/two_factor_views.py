@@ -11,7 +11,7 @@ from rest_framework.views import APIView
 from webauthn.helpers import base64url_to_bytes
 
 from accounts.models.user import User
-from accounts.permissions import RequiresIndependentAuth
+from accounts.permissions import ClosedToActingKeys, RequiresIndependentAuth
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     AccountsEmptyRequestSerializer,
@@ -463,7 +463,7 @@ class OrgTwoFactorPolicyView(APIView):
     class so that a single view can serve both roles without splitting.
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [ClosedToActingKeys, IsAuthenticated]
     _gm = GeneralMethods()
 
     @validated_request(

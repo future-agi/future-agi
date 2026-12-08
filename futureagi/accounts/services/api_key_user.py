@@ -62,12 +62,13 @@ def api_key_user(org_api_key: OrgApiKey, *, minter_acts: bool = False) -> User |
     return user
 
 
-def bound_key_workspace(org_api_key: OrgApiKey, user: User) -> Workspace | None:
+def bound_key_workspace(org_api_key: OrgApiKey) -> Workspace | None:
     """The workspace a workspace-bound key acts in, or ``None`` to refuse the key.
 
-    It is the key's own workspace while that workspace is active, not deleted,
-    in the key's organization and open to ``user``. A key bound to a workspace
-    acts only there, so callers refuse the request on ``None``.
+    It is the key's own workspace while that workspace is active, not deleted
+    and in the key's organization. A key bound to a workspace acts only there,
+    so callers refuse the request on ``None``. Whether the acting user may use
+    the workspace is the caller's check.
     """
     # The key's row was loaded with its workspace, deleted rows included, so each
     # condition is checked here rather than by a second lookup.
@@ -77,7 +78,6 @@ def bound_key_workspace(org_api_key: OrgApiKey, user: User) -> Workspace | None:
         or workspace.deleted
         or not workspace.is_active
         or workspace.organization_id != org_api_key.organization_id
-        or not user.can_access_workspace(workspace)
     ):
         return None
     return workspace
