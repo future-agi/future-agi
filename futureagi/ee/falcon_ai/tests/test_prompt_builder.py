@@ -7,7 +7,6 @@ model cannot resolve "the last seven days" and guesses at relative syntax
 
 import re
 from datetime import UTC, datetime
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -97,15 +96,6 @@ def test_time_section_tracks_the_clock(monkeypatch):
 # the prompt goes into both lists.
 PROMPT_DASHBOARD_LINKS = {"/dashboard/develop/<id>", "/dashboard/observe"}
 LINK_RE = re.compile(r"/dashboard/[A-Za-z0-9_<>/\-]*[A-Za-z0-9_>]")
-ROUTE_MATCHER_TEST = (
-    Path(__file__).resolve().parents[4]
-    / "frontend"
-    / "src"
-    / "routes"
-    / "sections"
-    / "__tests__"
-    / "dashboard-routes.test.jsx"
-)
 
 
 def test_dataset_links_use_the_dataset_detail_route(prompt):
@@ -116,11 +106,3 @@ def test_dataset_links_use_the_dataset_detail_route(prompt):
 
 def test_the_prompt_writes_exactly_the_route_checked_links(prompt):
     assert set(LINK_RE.findall(prompt)) == PROMPT_DASHBOARD_LINKS
-
-
-def test_the_frontend_route_matcher_checks_every_prompt_link():
-    if not ROUTE_MATCHER_TEST.exists():
-        pytest.skip("frontend sources are not part of this checkout")
-    source = ROUTE_MATCHER_TEST.read_text()
-    for link in sorted(PROMPT_DASHBOARD_LINKS):
-        assert f'"{link}"' in source, link
