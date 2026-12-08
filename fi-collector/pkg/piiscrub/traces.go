@@ -1,7 +1,6 @@
 package piiscrub
 
 import (
-	"sort"
 	"strings"
 
 	"go.opentelemetry.io/collector/pdata/pcommon"
@@ -19,6 +18,10 @@ type ResourceStats struct {
 	// DroppedMetadata counts flattened attributes omitted instead of rebuilding
 	// an oversized attribute map to rename them.
 	DroppedMetadata int
+	// DroppedIdentities counts attribute sets whose end-user ID attributes
+	// were removed: a structured ID could not be rebuilt within the native
+	// map limit, or repeated user.id.type values disagree.
+	DroppedIdentities int
 }
 
 // ScrubResourceSpans scrubs one ResourceSpans in place, for a project whose
@@ -86,16 +89,50 @@ func metadataSuffix(k string) (string, bool) {
 	return k[len(flatMetadataPrefix):], true
 }
 
-// Only user.id uses its sibling's declared type, not hashes or aliases.
-func userIDMode(m pcommon.Map) scanMode {
-	if typ, ok := m.Get("user.id.type"); ok && typ.Str() == "phone" {
-		return scanIDContentPhones
-	}
-	return scanID
+// metadataNameScanner scans the suffix of a flattened metadata name. An
+// email address there can end at a '.' segment boundary.
+type metadataNameScanner struct{ *Cache }
+
+func (s metadataNameScanner) ScanText(text string, strict bool) (string, error) {
+	return s.scanText(text, strict, scanMetadataName)
+}
+
+// Only user.id uses its sibling's declared type, not hashes or aliases. A
+// decoded map can repeat a key: agree is false when the user.id.type
+// occurrences differ, as the scan and the stored row could then use
+// different types.
+func userIDMode(m pcommon.Map) (mode scanMode, agree bool) {
+	mode, agree = scanID, true
+	var first pcommon.Value
+	seen := false
+	m.Range(func(k string, v pcommon.Value) bool {
+		switch {
+		case k != "user.id.type":
+		case !seen:
+			first, seen = v, true
+			if v.Type() == pcommon.ValueTypeStr && v.Str() == "phone" {
+				mode = scanIDContentPhones
+			}
+		case v.Type() != first.Type() || v.AsString() != first.AsString():
+			agree = false
+			return false
+		}
+		return true
+	})
+	return mode, agree
 }
 
 func (st *ResourceStats) scrubAttributes(m pcommon.Map, c *Cache, event bool) error {
-	idMode := userIDMode(m)
+	idMode, idTypeAgrees := userIDMode(m)
+	if !event && !idTypeAgrees {
+		// Store no end-user identity rather than one derived under a type
+		// that differs from the stored one. Count it without any value.
+		n := m.Len()
+		m.RemoveIf(func(k string, _ pcommon.Value) bool { return isEndUserID(k) })
+		if m.Len() != n {
+			st.DroppedIdentities++
+		}
+	}
 	oversized := m.Len() > valueMaxRenamedMapKeys
 	var changed map[string]string
 	var scanErr error
@@ -107,7 +144,7 @@ func (st *ResourceStats) scrubAttributes(m pcommon.Map, c *Cache, event bool) er
 			return false
 		}
 		budget, cap := c.byBudget, c.byCap
-		w := valueWalk{scanner: c}
+		w := valueWalk{scanner: metadataNameScanner{c}}
 		out, err := w.scan(suffix)
 		if err != nil {
 			scanErr = err
@@ -135,6 +172,8 @@ func (st *ResourceStats) scrubAttributes(m pcommon.Map, c *Cache, event bool) er
 			return scanErr
 		}
 	}
+	var dropIdentity bool
+	var idMasked, idBudget, idCap int
 	m.Range(func(k string, v pcommon.Value) bool {
 		switch {
 		case !event && isEndUserID(k):
@@ -142,7 +181,12 @@ func (st *ResourceStats) scrubAttributes(m pcommon.Map, c *Cache, event bool) er
 			if k == "user.id" {
 				mode = idMode
 			}
-			st.Unscannable += scrubEndUserID(v, c, mode)
+			budget, cap := c.byBudget, c.byCap
+			masked, drop := scrubEndUserID(v, c, mode)
+			idMasked += masked
+			idBudget += c.byBudget - budget
+			idCap += c.byCap - cap
+			dropIdentity = dropIdentity || drop
 		case event || IsContentKey(k):
 			st.Unscannable += valueScrubSelected(v, c, k)
 		}
@@ -151,6 +195,16 @@ func (st *ResourceStats) scrubAttributes(m pcommon.Map, c *Cache, event bool) er
 		}
 		return scanErr == nil
 	})
+	if dropIdentity {
+		// Neither the converter nor another ID attribute should derive a user
+		// from a shared refusal marker. Keep the rest of the span.
+		m.RemoveIf(func(k string, _ pcommon.Value) bool { return isEndUserID(k) })
+		st.DroppedIdentities++
+		c.byBudget -= idBudget
+		c.byCap -= idCap
+	} else {
+		st.Unscannable += idMasked
+	}
 	if scanErr == nil && len(changed) != 0 {
 		renameMetadataKeys(m, changed)
 	}
@@ -171,7 +225,6 @@ func renameMetadataKeys(m pcommon.Map, changed map[string]string) {
 		}
 		return true
 	})
-	sort.SliceStable(entries, func(i, j int) bool { return entries[i].key < entries[j].key })
 	keys, scanned := make([]string, len(entries)), make([]string, len(entries))
 	for i, e := range entries {
 		keys[i], scanned[i] = e.key, e.key
@@ -179,7 +232,7 @@ func renameMetadataKeys(m pcommon.Map, changed map[string]string) {
 			scanned[i] = out
 		}
 	}
-	for i, name := range valueRenameKeys(keys, scanned) {
+	for i, name := range valueRenameKeys(keys, scanned, true) {
 		if name != keys[i] {
 			entries[i].val.CopyTo(m.PutEmpty(name))
 		}

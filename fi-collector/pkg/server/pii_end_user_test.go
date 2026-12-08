@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"io"
+	"log/slog"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -90,6 +93,11 @@ func piiWriteIdentity(t *testing.T, keys piiTestIDKeys, set func(pcommon.Map)) (
 func TestPIIScalarIdentityRows(t *testing.T) {
 	const card = "4111111111111111"
 	const uuid = "(12345678-1234-4abc-8def-123456789012)"
+	// 62200000000000008 is exactly representable and Luhn-valid; above 2^53
+	// shortest formatting would print it as ...010. 1700000000000000000 is
+	// above 2^53 with 19 digits and fails Luhn. 4111111111111112 is below
+	// 2^53 and fails Luhn.
+	const card17, imprecise, belowExact = "62200000000000008", "1700000000000000000", "4111111111111112"
 	for _, mode := range []string{"plain", "keyed"} {
 		keys := piiTestIDKeys{}
 		if mode == "keyed" {
@@ -105,20 +113,30 @@ func TestPIIScalarIdentityRows(t *testing.T) {
 			name, typ string
 			sent      any
 			want      string
-			numeric   bool
+			number    float64 // the clean numeric value kept in attrs_number, or 0
 		}{
-			{"account-prefix", "", "acct12345678-415-555-0100", "acct12345678-" + token("PHONE_NUMBER", "415-555-0100"), false},
-			{"extension", "", "member-4155550100 ext. 42", "member-" + token("PHONE_NUMBER", "4155550100 ext. 42"), false},
-			{"uuid", "", uuid, uuid, false},
-			{"uuid-and-phone", "", uuid + " (415) 555-0100", uuid + " " + token("PHONE_NUMBER", "(415) 555-0100"), false},
-			{"declared-string", "phone", "14155550100", token("PHONE_NUMBER", "14155550100"), false},
-			{"declared-int", "phone", int64(14155550100), token("PHONE_NUMBER", "14155550100"), false},
-			{"card-string", "", card, token("CREDIT_CARD", card), false},
-			{"card-int", "", int64(4111111111111111), token("CREDIT_CARD", card), false},
-			{"card-double", "", float64(4111111111111111), token("CREDIT_CARD", card), false},
-			{"clean-string", "", "12345678", "12345678", false},
-			{"clean-int", "", int64(12345678), "12345678", true},
-			{"clean-double", "", float64(12345678), "12345678", true},
+			{"account-prefix", "", "acct12345678-415-555-0100", "acct12345678-" + token("PHONE_NUMBER", "415-555-0100"), 0},
+			{"extension", "", "member-4155550100 ext. 42", "member-" + token("PHONE_NUMBER", "4155550100 ext. 42"), 0},
+			{"dotted-label", "", "415.5550100-home", token("PHONE_NUMBER", "415.5550100") + "-home", 0},
+			{"parenthesized-label", "", "(415) 5550100-work", token("PHONE_NUMBER", "(415) 5550100") + "-work", 0},
+			{"parenthesized-tight-label", "", "(415)5550100-work", token("PHONE_NUMBER", "(415)5550100") + "-work", 0},
+			{"hyphen-slug", "", "user-4155550100", "user-" + token("PHONE_NUMBER", "4155550100"), 0},
+			{"glued-slug", "", "order_4155550100x", "order_4155550100x", 0},
+			{"uuid", "", uuid, uuid, 0},
+			{"uuid-and-phone", "", uuid + " (415) 555-0100", uuid + " " + token("PHONE_NUMBER", "(415) 555-0100"), 0},
+			{"declared-string", "phone", "14155550100", token("PHONE_NUMBER", "14155550100"), 0},
+			{"declared-int", "phone", int64(14155550100), token("PHONE_NUMBER", "14155550100"), 0},
+			{"card-string", "", card, token("CREDIT_CARD", card), 0},
+			{"card-int", "", int64(4111111111111111), token("CREDIT_CARD", card), 0},
+			{"card-double", "", float64(4111111111111111), token("CREDIT_CARD", card), 0},
+			{"card17-string", "", card17, token("CREDIT_CARD", card17), 0},
+			{"card17-int", "", int64(62200000000000008), token("CREDIT_CARD", card17), 0},
+			{"card17-double", "", float64(62200000000000008), token("CREDIT_CARD", card17), 0},
+			{"imprecise-double", "", float64(1700000000000000000), token("CREDIT_CARD", imprecise), 0},
+			{"below-exact-double", "", float64(4111111111111112), belowExact, 4111111111111112},
+			{"clean-string", "", "12345678", "12345678", 0},
+			{"clean-int", "", int64(12345678), "12345678", 12345678},
+			{"clean-double", "", float64(12345678), "12345678", 12345678},
 		} {
 			t.Run(mode+"/"+tc.name, func(t *testing.T) {
 				span, user := piiWriteIdentity(t, keys, func(a pcommon.Map) {
@@ -135,8 +153,8 @@ func TestPIIScalarIdentityRows(t *testing.T) {
 				}
 				strs, _ := span["attrs_string"].(map[string]any)
 				nums, _ := span["attrs_number"].(map[string]any)
-				if tc.numeric {
-					if nums["user.id"] != float64(12345678) || strs["user.id"] != nil {
+				if tc.number != 0 {
+					if nums["user.id"] != tc.number || strs["user.id"] != nil {
 						t.Fatal("clean numeric ID did not retain its numeric column")
 					}
 				} else if strs["user.id"] != tc.want || nums["user.id"] != nil {
@@ -208,29 +226,147 @@ func TestPIIStructuredIdentityRows(t *testing.T) {
 }
 
 func TestPIIMetadataKeyRows(t *testing.T) {
-	span, user := piiWriteIdentity(t, nil, func(a pcommon.Map) {
-		a.PutStr("user.id", "member")
-		m := a.PutEmptyMap("user.metadata")
-		m.PutStr("a@example.org", "first")
-		m.PutStr("b@example.org", "writer@example.org")
-		m.PutStr("<EMAIL_ADDRESS>", "literal")
-		// Reverse the two colliding names and reserve the literal last.
-		a.PutStr("user.metadata.b@example.org", "writer@example.org")
-		a.PutStr("user.metadata.a@example.org", "first")
-		a.PutStr("user.metadata.<EMAIL_ADDRESS>", "literal")
-	})
-	attrs := span["attrs_string"].(map[string]any)
-	var nested map[string]string
-	if err := json.Unmarshal([]byte(user["metadata"].(string)), &nested); err != nil {
-		t.Fatal(err)
-	}
-	for k, v := range map[string]string{"<EMAIL_ADDRESS>": "literal", "<EMAIL_ADDRESS>_2": "first", "<EMAIL_ADDRESS>_3": "<EMAIL_ADDRESS>"} {
-		if nested[k] != v || attrs["user.metadata."+k] != v {
-			t.Error("metadata representation lost a key or value")
+	// Both representations assign collision suffixes in lexical order of the
+	// original names, whatever order either one arrives in.
+	entries := [][2]string{{"a@example.org", "first"}, {"b@example.org", "writer@example.org"}}
+	for _, nestedOrder := range [][]int{{0, 1}, {1, 0}} {
+		span, user := piiWriteIdentity(t, nil, func(a pcommon.Map) {
+			a.PutStr("user.id", "member")
+			m := a.PutEmptyMap("user.metadata")
+			for _, i := range nestedOrder {
+				m.PutStr(entries[i][0], entries[i][1])
+			}
+			m.PutStr("<EMAIL_ADDRESS>", "literal")
+			// Send the flattened names in the other order and reserve the literal last.
+			for j := len(nestedOrder) - 1; j >= 0; j-- {
+				e := entries[nestedOrder[j]]
+				a.PutStr("user.metadata."+e[0], e[1])
+			}
+			a.PutStr("user.metadata.<EMAIL_ADDRESS>", "literal")
+		})
+		attrs := span["attrs_string"].(map[string]any)
+		var nested map[string]string
+		if err := json.Unmarshal([]byte(user["metadata"].(string)), &nested); err != nil {
+			t.Fatal(err)
+		}
+		for k, v := range map[string]string{"<EMAIL_ADDRESS>": "literal", "<EMAIL_ADDRESS>_2": "first", "<EMAIL_ADDRESS>_3": "<EMAIL_ADDRESS>"} {
+			if nested[k] != v || attrs["user.metadata."+k] != v {
+				t.Errorf("nested order %v: a redacted name maps to different values in the two rows", nestedOrder)
+			}
+		}
+		if strings.Contains(piiRowJSON(t, span)+piiRowJSON(t, user), "@example.org") {
+			t.Error("stored metadata still contains a raw key or value")
 		}
 	}
-	if strings.Contains(piiRowJSON(t, span)+piiRowJSON(t, user), "@example.org") {
-		t.Error("stored metadata still contains a raw key or value")
+}
+
+// A flattened name can carry an address followed by more name segments.
+// Metadata is content, so its names keep plain tokens under a signer too.
+func TestPIIFlattenedMetadataEmailNameRows(t *testing.T) {
+	keyed := piiTestIDKeys{piiOnProject: piiscrub.NewIDTokenSigner(sha256.Sum256([]byte("synthetic key")))}
+	for _, keys := range []piiTestIDKeys{nil, keyed} {
+		span, user := piiWriteIdentity(t, keys, func(a pcommon.Map) {
+			a.PutStr("user.id", "member")
+			a.PutStr("user.metadata.alice@example.com.is_primary", "yes")
+			a.PutStr("user.metadata.bob@example.co.uk.is_primary", "no")
+			a.PutStr("user.metadata.app.version", "2")
+		})
+		// Both names become the same base; the lexically first original keeps it.
+		attrs := span["attrs_string"].(map[string]any)
+		if attrs["user.metadata.<EMAIL_ADDRESS>.is_primary"] != "yes" || attrs["user.metadata.<EMAIL_ADDRESS>.is_primary_2"] != "no" ||
+			attrs["user.metadata.app.version"] != "2" {
+			t.Fatalf("keyed=%t: flattened names did not keep their trailing segments", keys != nil)
+		}
+		if strings.Contains(piiRowJSON(t, span)+piiRowJSON(t, user), "@example.co") {
+			t.Fatalf("keyed=%t: a flattened name kept its address", keys != nil)
+		}
+	}
+}
+
+// Two structured IDs over the native map limit that differ in one email key
+// must not merge into one stored identity: neither span keeps one.
+func TestPIIOversizedStructuredIDDropsIdentity(t *testing.T) {
+	for _, keys := range []piiscrub.IDTokenKeySource{nil, piiscrub.NewIDTokenKeySource("synthetic key")} {
+		td, _ := piiIdentityTrace()
+		ss := td.ResourceSpans().At(0).ScopeSpans().At(0).Spans()
+		ss.At(0).CopyTo(ss.AppendEmpty())
+		ss.At(1).SetSpanID([8]byte{0xbb, 2})
+		for i, email := range []string{"first@example.org", "second@example.org"} {
+			raw := make(map[string]any, 4097)
+			for k := 0; k < 4096; k++ {
+				raw["k"+strconv.Itoa(k)] = "v"
+			}
+			raw[email] = "member"
+			if err := ss.At(i).Attributes().PutEmptyMap("user.id").FromRaw(raw); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ch, writer := newCHBodies(t)
+		s, resp := piiAcceptedExport(t, "application/x-protobuf", td, func(s *Server) {
+			s.writer, s.curated = writer, curatedwriter.New(writer)
+			s.pii.cfg.IDKeys = keys
+		})
+		if resp.PartialSuccess().RejectedSpans() != 0 {
+			t.Fatal("an oversized ID must not reject its span")
+		}
+		s.drainNow(t.Context())
+		spans, users := piiWrittenRows(t, ch, "spans"), piiWrittenRows(t, ch, "end_users")
+		if len(spans) != 2 || len(users) != 0 {
+			t.Fatalf("wrote %d spans and %d end users, want 2 and 0", len(spans), len(users))
+		}
+		for _, row := range spans {
+			extra, _ := row["attributes_extra"].(map[string]any)
+			strs, _ := row["attrs_string"].(map[string]any)
+			if row["end_user_id"] != nil || extra["user.id"] != nil || strs["user.id"] != nil {
+				t.Fatal("a span kept an identity from a refused structured ID")
+			}
+			if strings.Contains(piiRowJSON(t, row), "@example.org") {
+				t.Fatal("a span kept a raw ID key")
+			}
+		}
+		if got := s.PIIScrubProjectStats(piiOnProject).DroppedIdentities; got != 2 {
+			t.Fatalf("dropped identities = %d, want 2", got)
+		}
+	}
+}
+
+// Build the server from the startup option alone; no key source is
+// installed afterwards. A configured secret must reach both writers.
+func TestPIIStartupOptionKeysWriters(t *testing.T) {
+	const email, secret = "reader@example.org", "synthetic startup secret"
+	for _, configured := range []string{secret, ""} {
+		opt, err := StartupPIIScrubOption(slog.New(slog.NewTextHandler(io.Discard, nil)), true, func(key string) string {
+			if key == "ID_TOKEN_SECRET" {
+				return configured
+			}
+			return ""
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ch, writer := newCHBodies(t)
+		// The startup option is the server's only scrub option.
+		s := New(Config{}, nil, piiTestAuth(t, &piiTestResolver{}), NoopUsageEmitter{}, NoopMetering{}, opt)
+		s.writer, s.curated = writer, curatedwriter.New(writer)
+		td, attrs := piiIdentityTrace()
+		attrs.PutStr("user.id", email)
+		const ct = "application/x-protobuf"
+		if resp := piiDecodeResponse(t, ct, piiPost(s, ct, piiBody(t, ct, td))); resp.PartialSuccess().RejectedSpans() != 0 {
+			t.Fatal("startup-configured export rejected spans")
+		}
+		s.drainNow(t.Context())
+		want := "<EMAIL_ADDRESS>"
+		if configured != "" {
+			want = "<EMAIL_ADDRESS:" + piiscrub.NewIDTokenKeySource(secret).SignerForProject(piiOnProject)(email) + ">"
+		}
+		spans, users := piiWrittenRows(t, ch, "spans"), piiWrittenRows(t, ch, "end_users")
+		if len(spans) != 1 || len(users) != 1 {
+			t.Fatalf("wrote %d spans and %d end users, want one each", len(spans), len(users))
+		}
+		strs, _ := spans[0]["attrs_string"].(map[string]any)
+		if strs["user.id"] != want || users[0]["user_id"] != want {
+			t.Fatalf("secret configured=%t: the writers did not use the startup key source", configured != "")
+		}
 	}
 }
 

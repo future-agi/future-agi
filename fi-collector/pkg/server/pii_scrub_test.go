@@ -1471,6 +1471,10 @@ func TestPIILargeAttributeMapDropsOnlyChangedMetadataNames(t *testing.T) {
 	if !strings.Contains(log, "event=pii_metadata_name_limit dropped_entries=2") || strings.Contains(log, "@example.org") || strings.Contains(log, "omitted-value") {
 		t.Error("expected a counted metadata drop log without attribute names or values")
 	}
+	// The count is also kept in the scrub stats, not only in a sampled log.
+	if got := s.PIIScrubProjectStats(piiOnProject).DroppedMetadata; got != 2 || s.PIIScrubStats().DroppedMetadata != 2 {
+		t.Errorf("dropped metadata stats = %d, want 2", got)
+	}
 }
 
 func TestPIIValueCapWarningAndSampledLog(t *testing.T) {

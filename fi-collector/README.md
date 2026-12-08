@@ -296,7 +296,9 @@ restart is permitted: at most 160,000 candidates are admitted across both
 attempts, and only the accepted attempt reports masks.
 
 If another candidate would exceed either limit, its value is replaced with
-`[REDACTED: could not be scanned]`, not stored partially scanned. Both HTTP and
+`[REDACTED: could not be scanned]`, not stored partially scanned. A refused
+scalar end-user ID is replaced with `<UNSCANNABLE>` instead, or with
+`<UNSCANNABLE:digest>` when the project has a signing key. Both HTTP and
 gRPC return an OTLP `partial_success.error_message`. The warning adds zero to
 `rejected_spans`: the masked spans were accepted and should not be retried.
 The collector logs at most one work-limit warning per minute, without content.
@@ -316,15 +318,33 @@ unavailable settings. Both rules also detect a positive first sample.
   Detected values get per-value tokens, or plain entity tokens when no project
   key is configured. The collector derives each project's signing key from
   `ID_TOKEN_SECRET` (the span-row ID redaction key) and warns once at startup
-  if it is empty. Before rolling out shared tokens in a region, provision the
-  same dedicated key for both the collector and backend in that region.
-  Integral numeric IDs are scanned as decimal text; a clean
-  scalar retains its type. `user.id.type=phone` includes unformatted numbers.
-  Findings in structured IDs use the project signer too.
+  if it is empty. Set `FI_REQUIRE_ID_TOKEN_SECRET=true` where signed tokens
+  are mandatory: the collector then exits at startup, with a fixed message,
+  instead of running with plain tokens. Unset or `false` keeps the warning.
+  The collector never reads the application's `SECRET_KEY`; the standalone
+  image starts it without that variable. Before rolling out shared tokens in
+  a region, provision the same dedicated key for both the collector and
+  backend in that region.
+  Integral numeric IDs are scanned as their exact decimal digits; a clean
+  scalar retains its type. A double above 2^53 with 16–19 integer digits is
+  stored as a card token without the checksum, because its low digits are no
+  longer exact. `user.id.type=phone` includes unformatted numbers. Findings
+  in structured IDs use the project signer too. A digit run counts as part of
+  a slug only when a letter or digit touches it directly: `user-4155550100`
+  becomes `user-<PHONE_NUMBER>`, while `order_4155550100x` is kept.
+  An attribute set keeps no end-user ID when a structured ID would need a map
+  of more than 4,096 keys rebuilt, or when repeated `user.id.type` values
+  disagree; the drop is counted in `dropped_identities_total`.
 - Content attributes on resources and spans, including `user.metadata`, as
   well as span status messages and event attribute values. For flattened
   `user.metadata.*` entries, both the key suffix and the value are scrubbed.
-  Colliding key names receive numbered suffixes so each entry is retained.
+  An email address followed by more name segments, as in
+  `user.metadata.<address>.is_primary`, is replaced up to its domain's listed
+  suffix and the trailing segments are kept. Colliding key names receive
+  numbered suffixes, assigned in lexical order of the original names in both
+  the nested `user.metadata` map and the flattened attributes. In an attribute
+  map with more than 4,096 entries, a flattened entry whose name would change
+  is dropped instead and counted in `dropped_metadata_total`.
 
 Redaction does not cover:
 
@@ -545,6 +565,9 @@ Prometheus text format, always with HTTP 200, even while `/healthz` answers
 Redaction counters use the `fi_collector_pii_` prefix. `scrubbed_spans_total`,
 `dropped_spans_total` and `unscannable_values_total` count spans scanned,
 spans rejected through partial success and values masked on scan failure.
+`dropped_metadata_total` counts flattened metadata entries omitted at the
+4,096-entry map limit, and `dropped_identities_total` counts attribute sets
+stored without their end-user ID attributes (see the scope list above).
 `fi_collector_pii_masked_values_total` breaks that last count down by `reason`:
 `budget` (project's request allowance), `value_cap` (per-text candidate cap),
 or `other` (all other unscannable values). No scanned text is used as a label.
@@ -554,8 +577,8 @@ not spans. `refusals_total` counts whole requests refused on either transport;
 both unread and deleted projects but no project to accept, it is retryable
 (HTTP 503 with `Retry-After: 5`, or gRPC `Unavailable`), not partial success.
 
-The `fi_collector_pii_project_` counters expose the same six span, value,
-decision and refusal counts by `project_id` (there is no project-level
+The `fi_collector_pii_project_` counters expose the same eight span, value,
+metadata, identity, decision and refusal counts by `project_id` (there is no project-level
 `never_read_refusals_total`). Project refusals count unresolved projects in
 refused requests, so their sum need not equal the request total. The label
 is the authenticated routing ID, not a project name or scanned attribute.

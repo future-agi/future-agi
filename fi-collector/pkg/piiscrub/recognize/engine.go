@@ -182,13 +182,28 @@ const (
 	contentScan scanPurpose = iota
 	idScan
 	idContentPhones
+	metadataName // content rules, except where an email address ends
 )
+
+// id reports an end-user ID scan, which protects emitted tokens and UUIDs.
+func (purpose scanPurpose) id() bool { return purpose == idScan || purpose == idContentPhones }
 
 // Redact analyzes valid, length-checked text. Refusal discards the entire
 // partial result, even in best-effort mode. The exact-limit case succeeds if
 // there is no further candidate.
 func (b *FindingBudget) Redact(text string) (string, Limit) {
-	found, reason := b.findings(text, contentScan)
+	return b.redactContent(text, contentScan)
+}
+
+// RedactMetadataName is Redact for the suffix of a flattened metadata
+// attribute name. An address followed by more name segments ends at a '.'
+// segment boundary (metadataEmailEnd) instead of being rejected whole.
+func (b *FindingBudget) RedactMetadataName(text string) (string, Limit) {
+	return b.redactContent(text, metadataName)
+}
+
+func (b *FindingBudget) redactContent(text string, purpose scanPurpose) (string, Limit) {
+	found, reason := b.findings(text, purpose)
 	if reason != WithinLimits {
 		return UnscannableValue, reason
 	}
@@ -300,7 +315,21 @@ func (purpose scanPurpose) collectCandidates(text string, admit func() bool) ([]
 			}
 		}
 	}
-	if strings.Contains(text, "@") && !pattern(emailRE, EntityEmail, func(s string) float64 {
+	if purpose == metadataName && strings.Contains(text, "@") {
+		// Resume after the address, so a following segment is scanned again.
+		if !eachMatch(w, emailRE, false, func(_ []int, start, end int) int {
+			if !admit() {
+				return 0
+			}
+			if !emailHasDomain(w[start:end]) {
+				end = metadataEmailEnd(w, start, end)
+			}
+			add(EntityEmail, start-1, end-1, 1)
+			return end
+		}) {
+			return nil, false
+		}
+	} else if strings.Contains(text, "@") && !pattern(emailRE, EntityEmail, func(s string) float64 {
 		if emailHasDomain(s) {
 			return 1
 		}
@@ -483,14 +512,14 @@ func (purpose scanPurpose) collectPhones(text string, other []Finding, admit fun
 		g := group{start: start}
 		firstDigit := start
 		finishRun := func(last bool) bool {
-			if purpose != contentScan && protected.contains(protectedRE, text, firstDigit, g.end) {
+			if purpose.id() && protected.contains(protectedRE, text, firstDigit, g.end) {
 				n, digits = 0, 0
 				return true
 			}
 			bare := baseEnd == end && firstDigit == g.start && (!last || g.end == end)
 			wholeID := firstDigit == 0 && g.end == len(text)
 			if purpose == idScan && bare && g.digits >= phoneMinDigits &&
-				(wholeID || idAttachedRun(text, firstDigit, g.end, start, end)) {
+				(wholeID || idAttachedRun(text, firstDigit, g.end)) {
 				if n == 0 || !strings.ContainsAny(text[window[0].start:window[0].end], "+＋") {
 					n, digits = 0, 0
 					return true

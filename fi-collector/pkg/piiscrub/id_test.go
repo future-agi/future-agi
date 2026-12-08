@@ -86,7 +86,7 @@ func TestEndUserIDTypesAndLength(t *testing.T) {
 			{email + " " + email, plain + " " + plain},
 		} {
 			v := pcommon.NewValueStr(tc.sent)
-			if scrubEndUserID(v, c, scanID) != 0 || v.Str() != tc.want {
+			if masked, drop := scrubEndUserID(v, c, scanID); masked != 0 || drop || v.Str() != tc.want {
 				t.Fatalf("incorrect ID text or length handling (keyed=%t)", keyed)
 			}
 		}
@@ -117,7 +117,15 @@ func TestEndUserIDPhoneBoundaries(t *testing.T) {
 		{"user.id", "(415) 555-0100", "<PHONE_NUMBER>"},
 		{"user.id", "01234567-1234-4321-8000-012345678901", "01234567-1234-4321-8000-012345678901"},
 		{"user.id.hash", hash, hash},
-		{"langfuse.user.id", "acct-12345678", "acct-12345678"},
+		{"langfuse.user.id", "acct-12345678", "acct-<PHONE_NUMBER>"},
+		{"user.id", "user-4155550100", "user-<PHONE_NUMBER>"},
+		{"user.id", "order_4155550100x", "order_4155550100x"},
+		{"user.id", "415.5550100-home", "<PHONE_NUMBER>-home"},
+		{"user.id", "(415) 5550100-work", "<PHONE_NUMBER>-work"},
+		{"user.id", "(415)5550100-home", "<PHONE_NUMBER>-home"},
+		{"user.id", "030/1234567-home", "<PHONE_NUMBER>-home"},
+		{"user.id", "éabcdefab-cdef-abcd-efab-123456789012", "éabcdefab-cdef-abcd-efab-<PHONE_NUMBER>"},
+		{"user.id", "。abcdefab-cdef-abcd-efab-123456789012", "。abcdefab-cdef-abcd-efab-123456789012"},
 		{"user.id", "12345678blue", "12345678blue"},
 		{"user.id", "member" + phone, "member<PHONE_NUMBER>"},
 		{"user.id", "+1 4155550100-member", "<PHONE_NUMBER>-member"},
@@ -152,8 +160,19 @@ func TestStructuredIDNumericLeaves(t *testing.T) {
 		list.AppendEmpty().SetInt(n)
 		list.AppendEmpty().SetDouble(float64(n))
 	}
+	list.AppendEmpty().SetDouble(62_200_000_000_000_008)
+	list.AppendEmpty().SetDouble(1_700_000_000_000_000_000) // precision rule precedes epoch guard
+	// Below 2^53 the exact digits are known: Luhn decides.
+	list.AppendEmpty().SetDouble(4_111_111_111_111_111)
+	list.AppendEmpty().SetDouble(4_111_111_111_111_112)
 	if _, err := ScrubResourceSpans(rs, NewCache()); err != nil {
 		t.Fatal(err)
+	}
+	if list.At(8).Str() != "<CREDIT_CARD>" || list.At(9).Str() != "<CREDIT_CARD>" {
+		t.Error("card-length doubles beyond the exact integer range must be redacted")
+	}
+	if list.At(10).Str() != "<CREDIT_CARD>" || list.At(11).Type() != pcommon.ValueTypeDouble || list.At(11).Double() != 4_111_111_111_111_112 {
+		t.Error("below the exact integer range a double must keep the checksum rule")
 	}
 	for i, n := range []int64{12345678, 1_700_000_000, 1_700_000_000_000} {
 		iv, dv := list.At(2*i), list.At(2*i+1)

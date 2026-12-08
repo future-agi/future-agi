@@ -70,13 +70,12 @@ func (c *idSpanCursor) contains(re *regexp.Regexp, text string, start, end int) 
 // An underscore delimits a UUID in an ID such as user_<uuid>_2.
 func uuidAttached(r rune) bool { return unicode.IsLetter(r) || ('0' <= r && r <= '9') }
 
-// A long digit run attached to a slug is not a bare phone. Test the
-// outside edges of the match only: internal dashes separate dial groups.
-func idAttachedRun(text string, start, end, partStart, partEnd int) bool {
-	attached := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' }
+// Only alphanumeric neighbours are glued to a run. Dial punctuation and
+// slug separators delimit digits whether they precede or follow a label.
+func idAttachedRun(text string, start, end int) bool {
 	left, _ := utf8.DecodeLastRuneInString(text[:start])
 	right, _ := utf8.DecodeRuneInString(text[end:])
-	return start == partStart && attached(left) || end == partEnd && attached(right)
+	return unicode.IsLetter(left) || unicode.IsDigit(left) || unicode.IsLetter(right) || unicode.IsDigit(right)
 }
 
 func phoneExcluded(text string, start, end int) bool {

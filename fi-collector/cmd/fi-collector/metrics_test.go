@@ -203,7 +203,8 @@ func TestMetricsWithUsageEventsDisabled(t *testing.T) {
 		"fi_collector_writer_rows_accepted_total", "fi_collector_writer_rows_inserted_total",
 		"fi_collector_writer_rows_dead_lettered_total", "fi_collector_writer_curated_rows_dead_lettered_total",
 		"fi_collector_writer_curated_rows_lost_total", "fi_collector_pii_scrubbed_spans_total",
-		"fi_collector_pii_dropped_spans_total", "fi_collector_pii_unscannable_values_total",
+		"fi_collector_pii_dropped_spans_total", "fi_collector_pii_dropped_metadata_total",
+		"fi_collector_pii_dropped_identities_total", "fi_collector_pii_unscannable_values_total",
 		`fi_collector_pii_masked_values_total{reason="budget"}`, `fi_collector_pii_masked_values_total{reason="value_cap"}`,
 		`fi_collector_pii_masked_values_total{reason="other"}`,
 		"fi_collector_pii_refusals_total", "fi_collector_pii_stale_redacts_total",
@@ -385,7 +386,7 @@ func (p piiMetricsStub) PIIScrubMetrics() (server.PIIScrubStats, map[string]serv
 
 func TestMetricsReportPIITotals(t *testing.T) {
 	stub := piiMetricsStub{stats: server.PIIScrubStats{
-		PIIScrubProjectStats: server.PIIScrubProjectStats{ScrubbedSpans: 1, DroppedSpans: 2,
+		PIIScrubProjectStats: server.PIIScrubProjectStats{ScrubbedSpans: 1, DroppedSpans: 2, DroppedMetadata: 8, DroppedIdentities: 9,
 			UnscannableValues: 13, BudgetMasks: 7, ValueCapMasks: 2, Refusals: 4, StaleRedacts: 5, GracePasses: 6},
 		NeverReadRefusals: 7,
 	}}
@@ -394,6 +395,7 @@ func TestMetricsReportPIITotals(t *testing.T) {
 	metrics, _ := parseExposition(t, rec.Body.String())
 	for sample, want := range map[string]float64{
 		"scrubbed_spans_total": 1, "dropped_spans_total": 2, "unscannable_values_total": 13,
+		"dropped_metadata_total": 8, "dropped_identities_total": 9,
 		"refusals_total": 4, "stale_redacts_total": 5, "grace_passes_total": 6, "never_read_refusals_total": 7,
 		`masked_values_total{reason="budget"}`: 7, `masked_values_total{reason="value_cap"}`: 2,
 		`masked_values_total{reason="other"}`: 4,
@@ -407,7 +409,7 @@ func TestMetricsReportPIITotals(t *testing.T) {
 func TestMetricsReportPIIProjects(t *testing.T) {
 	stub := piiMetricsStub{projects: map[string]server.PIIScrubProjectStats{
 		"other":   {ScrubbedSpans: 2, DroppedSpans: 3},
-		"project": {ScrubbedSpans: 11, StaleRedacts: 7, GracePasses: 5, UnscannableValues: 4, Refusals: 1},
+		"project": {ScrubbedSpans: 11, StaleRedacts: 7, GracePasses: 5, UnscannableValues: 4, Refusals: 1, DroppedMetadata: 6, DroppedIdentities: 8},
 	}}
 	rec := httptest.NewRecorder()
 	adminHandler(nil, nil, stub, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
@@ -415,7 +417,8 @@ func TestMetricsReportPIIProjects(t *testing.T) {
 		`scrubbed_spans_total{project_id="other"} 2`, `scrubbed_spans_total{project_id="project"} 11`,
 		`stale_redacts_total{project_id="project"} 7`, `grace_passes_total{project_id="project"} 5`,
 		`dropped_spans_total{project_id="other"} 3`, `unscannable_values_total{project_id="project"} 4`,
-		`refusals_total{project_id="project"} 1`,
+		`refusals_total{project_id="project"} 1`, `dropped_metadata_total{project_id="project"} 6`,
+		`dropped_identities_total{project_id="project"} 8`,
 	} {
 		if !strings.Contains(rec.Body.String(), "\nfi_collector_pii_project_"+sample+"\n") {
 			t.Errorf("missing project counter: %s", sample)

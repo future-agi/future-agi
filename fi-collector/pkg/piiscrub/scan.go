@@ -22,6 +22,7 @@ const (
 	scanContent scanMode = iota
 	scanID
 	scanIDContentPhones // declared phones and leaves of structured IDs
+	scanMetadataName    // suffixes of flattened user.metadata.* names
 	scanModeCount
 )
 
@@ -227,6 +228,8 @@ func scanTextOnce(text string, strict bool, mode scanMode, budget *recognize.Fin
 		out, limit = budget.RedactID(text, sign)
 	case scanIDContentPhones:
 		out, limit = budget.RedactIDWithContentPhones(text, sign)
+	case scanMetadataName:
+		out, limit = budget.RedactMetadataName(text)
 	default:
 		out, limit = budget.Redact(text)
 	}

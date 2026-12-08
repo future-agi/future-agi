@@ -1,9 +1,11 @@
 package piiscrub
 
 import (
+	"crypto/sha256"
 	"strings"
 	"testing"
 
+	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 )
 
@@ -209,6 +211,91 @@ func TestScrubResourceSpansLeavesEmptyStatusMessage(t *testing.T) {
 	}
 	if sp.Status().Message() != "" || sp.Status().Code() != ptrace.StatusCodeOk {
 		t.Fatalf("status = %q %v", sp.Status().Message(), sp.Status().Code())
+	}
+}
+
+// A flattened metadata name can carry an address followed by more name
+// segments. The address ends at a '.' segment boundary; with no listed
+// suffix there, it runs to the first rune a domain label cannot hold.
+func TestFlattenedMetadataNameEndsEmailAtSegment(t *testing.T) {
+	for _, tc := range []struct{ name, want string }{
+		{"user.metadata.alice@example.com.is_primary", "user.metadata.<EMAIL_ADDRESS>.is_primary"},
+		{"user.metadata.alice@example.co.uk.is_primary", "user.metadata.<EMAIL_ADDRESS>.is_primary"},
+		{"user.metadata.alice@mail.corp-zz.is_primary", "user.metadata.<EMAIL_ADDRESS>_primary"},
+		{"user.metadata.alice@mail.corp-zz", "user.metadata.<EMAIL_ADDRESS>"},
+		{"user.metadata.app.version", "user.metadata.app.version"},
+	} {
+		for _, keyed := range []bool{false, true} {
+			rs := ptrace.NewTraces().ResourceSpans().AppendEmpty()
+			attrs := rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty().Attributes()
+			attrs.PutBool(tc.name, true)
+			// The same text as a content value keeps the whole-address rule.
+			value := strings.TrimPrefix(tc.name, "user.metadata.")
+			attrs.PutStr("user.metadata.note", value)
+			c := NewCache()
+			if keyed {
+				// Metadata is content: its names keep plain tokens.
+				c.sign = NewIDTokenSigner(sha256.Sum256([]byte("synthetic project key")))
+			}
+			if _, err := ScrubResourceSpans(rs, c); err != nil {
+				t.Fatal(err)
+			}
+			got, ok := attrs.Get(tc.want)
+			_, kept := attrs.Get(tc.name)
+			if !ok || !got.Bool() || attrs.Len() != 2 || (kept && tc.want != tc.name) {
+				t.Errorf("%s (keyed=%t): want the name %s", tc.name, keyed, tc.want)
+			}
+			if note, _ := attrs.Get("user.metadata.note"); note.Str() != value {
+				t.Errorf("%s: the content value changed to %q", tc.name, note.Str())
+			}
+		}
+	}
+}
+
+// A decoded attribute map can repeat user.id.type. When the occurrences
+// disagree, the span keeps no end-user ID attributes and the drop is counted.
+func TestRepeatedUserIDTypeMustAgree(t *testing.T) {
+	kv := func(k, v string) string { return `{"key":"` + k + `","value":{"stringValue":"` + v + `"}}` }
+	for _, tc := range []struct {
+		name    string
+		types   []string
+		want    string // stored user.id, or "" when the identity is dropped
+		dropped int
+	}{
+		{"declared phone first", []string{"phone", "custom"}, "", 1},
+		{"declared phone last", []string{"custom", "phone"}, "", 1},
+		{"agreeing types", []string{"phone", "phone"}, "<PHONE_NUMBER>", 0},
+	} {
+		attrs := kv("user.id", "14155550100") + "," + kv("user.id.hash", "reader@example.org")
+		for _, typ := range tc.types {
+			attrs += "," + kv("user.id.type", typ)
+		}
+		doc := `{"resourceSpans":[{"scopeSpans":[{"spans":[{"attributes":[` + attrs + `]}]}]}]}`
+		td, err := (&ptrace.JSONUnmarshaler{}).UnmarshalTraces([]byte(doc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rs := td.ResourceSpans().At(0)
+		span := rs.ScopeSpans().At(0).Spans().At(0).Attributes()
+		repeats := 0
+		span.Range(func(k string, _ pcommon.Value) bool {
+			if k == "user.id.type" {
+				repeats++
+			}
+			return true
+		})
+		if repeats != len(tc.types) {
+			t.Fatal("the decoder did not keep the repeated key")
+		}
+		st, err := ScrubResourceSpansWithStats(rs, NewCache())
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, hasID := span.Get("user.id")
+		_, hasHash := span.Get("user.id.hash")
+		if st.DroppedIdentities != tc.dropped || hasID != (tc.want != "") || hasHash != (tc.want != "") || (hasID && id.Str() != tc.want) {
+			t.Errorf("%s: dropped %d identities, user.id present=%t", tc.name, st.DroppedIdentities, hasID)
+		}
 	}
 }
 

@@ -2,6 +2,7 @@ package piiscrub
 
 import (
 	"errors"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -84,14 +85,18 @@ func (d *ProjectDemand) attributes(m pcommon.Map, event bool) int {
 		mode scanMode
 	}
 	var stack []leaf
-	idMode := userIDMode(m)
+	idMode, idTypeAgrees := userIDMode(m)
 	m.Range(func(k string, v pcommon.Value) bool {
 		mode := scanContent
 		if suffix, ok := metadataSuffix(k); ok {
-			n += d.plain(suffix, mode)
+			n += d.plain(suffix, scanMetadataName)
 		}
 		if !event {
 			if isEndUserID(k) {
+				if !idTypeAgrees || impreciseCardID(v) {
+					// Removed unscanned, or a direct token without a candidate search.
+					return true
+				}
 				if text, ok := idText(v); ok {
 					mode = scanID
 					if k == "user.id" {
@@ -125,6 +130,9 @@ func (d *ProjectDemand) attributes(m pcommon.Map, event bool) int {
 				n += d.leaf(string(raw), mode)
 			}
 		case pcommon.ValueTypeInt, pcommon.ValueTypeDouble:
+			if mode != scanContent && impreciseCardID(v) {
+				continue
+			}
 			if text, ok := numericLeafText(v, mode != scanContent); ok {
 				n += d.plain(text, mode)
 			}
@@ -206,10 +214,17 @@ func valueScrubOne(v pcommon.Value, s valueScanner) int {
 // Work limits apply to scanned leaves, not to a container, type or key
 // shortcut. If the traversal itself fails, count the one surviving marker,
 // not the markers in the discarded subtree.
-func valueScrubSelected(v pcommon.Value, s valueScanner, key string) (masked int) {
+func valueScrubSelected(v pcommon.Value, s valueScanner, key string) int {
+	masked, _ := valueScrubResult(v, s, key)
+	return masked
+}
+
+// dropID is distinct from a stored mask: callers omit the end-user identity.
+func valueScrubResult(v pcommon.Value, s valueScanner, key string) (masked int, dropID bool) {
 	wasMasked := v.Type() == pcommon.ValueTypeStr && v.Str() == UnscannableValue
 	c, _ := s.(*Cache)
-	if id, ok := s.(idLeafScanner); ok {
+	id, isID := s.(idLeafScanner)
+	if isID {
 		c = id.Cache
 	}
 	var beforeBudget, beforeCap int
@@ -219,6 +234,12 @@ func valueScrubSelected(v pcommon.Value, s valueScanner, key string) (masked int
 	failed := false
 	defer func() {
 		if recover() == nil && !failed {
+			return
+		}
+		if dropID {
+			v.SetStr("") // never leave a shared truthy marker for identity derivation
+			c.byBudget, c.byCap = beforeBudget, beforeCap
+			masked = 0
 			return
 		}
 		v.SetStr(UnscannableValue)
@@ -239,16 +260,18 @@ func valueScrubSelected(v pcommon.Value, s valueScanner, key string) (masked int
 	}()
 	if v.Type() == pcommon.ValueTypeStr && v.Str() != "" && keyIsCallNumber(key) {
 		v.SetStr("<PHONE_NUMBER>")
-		return 0
+		return 0, false
 	}
-	w := valueWalk{scanner: s}
-	failed = w.scrub(v) != nil
-	return w.masked
+	w := valueWalk{scanner: s, metadata: strings.EqualFold(key, "user.metadata")}
+	err := w.scrub(v)
+	failed = err != nil
+	return w.masked, isID && err == errValueTooManyKeys
 }
 
 type valueWalk struct {
-	scanner valueScanner
-	masked  int
+	scanner  valueScanner
+	masked   int
+	metadata bool // assign metadata names in lexical order, independent of wire order
 }
 
 // scan is called on text leaves (including object keys and media headers),
@@ -297,8 +320,13 @@ func (w *valueWalk) scrub(root pcommon.Value) error {
 			if f.copying {
 				v.CopyTo(f.dst)
 			}
-			_, id := w.scanner.(idLeafScanner)
-			if digits, ok := numericLeafText(v, id); ok {
+			id, isID := w.scanner.(idLeafScanner)
+			if isID && impreciseCardID(v) {
+				digits, _ := idText(v)
+				f.dst.SetStr(cardIDToken(digits, id.Cache))
+				break
+			}
+			if digits, ok := numericLeafText(v, isID); ok {
 				out, err := w.scan(digits)
 				if err != nil {
 					return err
@@ -400,10 +428,10 @@ func (w *valueWalk) scanKeys(keys []string) ([]string, error) {
 	if scanned == nil {
 		return nil, nil
 	}
-	return valueRenameKeys(keys, scanned), nil
+	return valueRenameKeys(keys, scanned, w.metadata), nil
 }
 
-func valueRenameKeys(keys, scanned []string) []string {
+func valueRenameKeys(keys, scanned []string, lexical bool) []string {
 	changed := false
 	for i := range keys {
 		if scanned[i] != keys[i] {
@@ -418,10 +446,21 @@ func valueRenameKeys(keys, scanned []string) []string {
 	for _, key := range keys {
 		reserved[key] = true
 	}
+	var order []int
+	if lexical {
+		order = make([]int, len(keys))
+		for i := range order {
+			order[i] = i
+		}
+		sort.SliceStable(order, func(i, j int) bool { return keys[order[i]] < keys[order[j]] })
+	}
 	next := make(map[string]int)
 	names := make([]string, len(keys))
-	for i, key := range keys {
-		base := scanned[i]
+	for i := range keys {
+		if lexical {
+			i = order[i]
+		}
+		key, base := keys[i], scanned[i]
 		name := base
 		if base != key {
 			suffix := max(2, next[base])

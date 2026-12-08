@@ -77,7 +77,7 @@ func idText(v pcommon.Value) (string, bool) {
 		return strconv.FormatInt(v.Int(), 10), true
 	case pcommon.ValueTypeDouble:
 		if f := v.Double(); !math.IsInf(f, 0) && math.Trunc(f) == f {
-			return strconv.FormatFloat(f, 'f', -1, 64), true
+			return strconv.FormatFloat(f, 'f', 0, 64), true
 		}
 	case pcommon.ValueTypeBytes:
 		return string(v.Bytes().AsRaw()), true
@@ -91,23 +91,44 @@ func (s idLeafScanner) ScanText(text string, strict bool) (string, error) {
 	return s.scanText(text, strict, scanIDContentPhones)
 }
 
-func scrubEndUserID(v pcommon.Value, c *Cache, mode scanMode) int {
+// Beyond 2^53 the original low digits of a binary64 ID cannot be inferred.
+// A checksum miss in the 16–19 digit range is not evidence against a card.
+func impreciseCardID(v pcommon.Value) bool {
+	if v.Type() != pcommon.ValueTypeDouble {
+		return false
+	}
+	a := math.Abs(v.Double())
+	return a > 1<<53 && a < 1e19
+}
+
+func cardIDToken(text string, c *Cache) string {
+	if c.sign != nil {
+		return "<CREDIT_CARD:" + c.sign(text) + ">"
+	}
+	return "<CREDIT_CARD>"
+}
+
+func scrubEndUserID(v pcommon.Value, c *Cache, mode scanMode) (int, bool) {
 	text, scalar := idText(v)
 	if !scalar {
 		// Walk native containers as content, but sign the detected leaves.
-		masked := valueScrubSelected(v, idLeafScanner{c}, "")
+		masked, drop := valueScrubResult(v, idLeafScanner{c}, "")
 		if masked != 0 && c.sign == nil && v.Type() == pcommon.ValueTypeStr && v.Str() == UnscannableValue {
 			// The walk replaced the whole container, not just one of its leaves.
 			v.SetStr(plainUnscannableID)
 		}
-		return masked
+		return masked, drop
+	}
+	if impreciseCardID(v) {
+		v.SetStr(cardIDToken(text, c))
+		return 0, false
 	}
 	out, err := c.scanText(text, true, mode)
 	if err != nil {
 		out = UnscannableValue
 	}
 	if out == text {
-		return 0 // keep the original value and type
+		return 0, false // keep the original value and type
 	}
 	if out == UnscannableValue {
 		out = plainUnscannableID
@@ -115,7 +136,7 @@ func scrubEndUserID(v pcommon.Value, c *Cache, mode scanMode) int {
 			out = "<UNSCANNABLE:" + c.sign(text) + ">"
 		}
 		v.SetStr(out)
-		return 1
+		return 1, false
 	}
 	if len(out) > endUserIDMaxRunes && utf8.RuneCountInString(out) > endUserIDMaxRunes {
 		out = "<LONG_ID>"
@@ -124,5 +145,5 @@ func scrubEndUserID(v pcommon.Value, c *Cache, mode scanMode) int {
 		}
 	}
 	v.SetStr(out)
-	return 0
+	return 0, false
 }
