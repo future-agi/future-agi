@@ -1178,6 +1178,12 @@ class BackendWorkflowTest(unittest.TestCase):
         # it interpolates nothing from the environment.
         self.assertIn("config=$(sha256sum < docker-compose.test.yml)\n", key_text)
         self.assertNotIn("${", (ROOT / "futureagi/docker-compose.test.yml").read_text())
+        # The recipe hashes the database image's ID. A floating tag changes it
+        # when the registry rebuilds the tag, and every saved dump stops matching.
+        self.assertRegex(
+            (ROOT / "futureagi/docker-compose.test.yml").read_text(),
+            r"\n  test-db:\n(?:    #[^\n]*\n)*    image: [^\s@]+@sha256:[0-9a-f]{64}\n",
+        )
 
         # Exercise key.sh's exact recipe output against a stable, synthetic
         # service snapshot. Changing only the runner release must not change

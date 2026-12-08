@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import ast
+import fnmatch
 import json
+import os
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -312,6 +314,18 @@ class TestVersionSwitchSettingAndHelper:
         assert matches[0]["state"] == expected_state
 
 
+# The uv environment and its cache sit inside futureagi/ but hold no repo code.
+_NOT_SOURCE_DIRS = frozenset({".venv", ".uv-cache", ".git", "node_modules"})
+
+
+def _source_files(root: Path, pattern: str) -> list[Path]:
+    found = []
+    for directory, subdirectories, files in os.walk(root):
+        subdirectories[:] = [d for d in subdirectories if d not in _NOT_SOURCE_DIRS]
+        found.extend(Path(directory, name) for name in fnmatch.filter(files, pattern))
+    return found
+
+
 def _resolve_import_from_module(node: ast.ImportFrom, rel_path: Path) -> str | None:
     if node.level == 0:
         return node.module
@@ -387,7 +401,7 @@ def _collect_protected_switch_free_paths(futureagi_root: Path) -> list[Path]:
     protected = list(required_paths)
     seen = set(protected)
     for pattern in alignment_patterns:
-        for matched in sorted(futureagi_root.rglob(pattern)):
+        for matched in sorted(_source_files(futureagi_root, pattern)):
             if "tests" in matched.parts or matched.name.startswith("test_"):
                 continue
             if matched not in seen:
@@ -476,7 +490,7 @@ class TestVersionSwitchSourceGuard:
             futureagi_root / "evaluations" / "engine" / "version_switch.py",
         }
         stray_readers = []
-        for path in futureagi_root.rglob("*.py"):
+        for path in _source_files(futureagi_root, "*.py"):
             if "tests" in path.parts or path.name.startswith("test_"):
                 continue
             if path in allowed_direct_refs:
