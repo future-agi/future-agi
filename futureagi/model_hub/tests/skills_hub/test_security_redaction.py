@@ -72,13 +72,17 @@ def test_block_scalars_aliases_and_nested_values_do_not_bypass_diagnostics(heade
 
 def test_search_suppresses_encoded_header_and_repeated_path_and_values():
     source = files(f'metadata: {{api_key: "\\x41{TAIL}"}}')
-    source.append({"path": f"references/{VALUE}.md", "content": f"{VALUE} handoff {VALUE}"})
+    source.append(
+        {"path": f"references/{VALUE}.md", "content": f"{VALUE} handoff {VALUE}"}
+    )
     safe = list(checks.safe_search_text(source))
     assert ("[redacted path]", " handoff ", False) in safe
     assert TAIL not in repr(safe) and "api_key" not in repr(safe)
 
 
-@pytest.mark.parametrize("text", ['{"password": "unterminated', '{"api_key": {"part": "sample"}}'])
+@pytest.mark.parametrize(
+    "text", ['{"password": "unterminated', '{"api_key": {"part": "sample"}}']
+)
 def test_search_suppresses_bundle_with_ambiguous_json_credentials(text):
     source = files("") + [{"path": "references/example.json", "content": text}]
     assert not list(checks.safe_search_text(source))

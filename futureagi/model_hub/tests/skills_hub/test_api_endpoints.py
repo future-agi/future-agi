@@ -804,8 +804,12 @@ def test_library_frontmatter_filter_params(
     }
 
 
-def test_library_content_is_list_only(client, hub_skill, make_skill_files, publish_skill):
-    files = make_skill_files(extra=[{"path": "references/card.md", "content": "Handoff"}])
+def test_library_content_is_list_only(
+    client, hub_skill, make_skill_files, publish_skill
+):
+    files = make_skill_files(
+        extra=[{"path": "references/card.md", "content": "Handoff"}]
+    )
     publish_skill(hub_skill, files=files)
     plain = result(client.get(BASE))
     assert "content_matches" not in plain["results"][0]
@@ -819,7 +823,9 @@ def test_library_content_is_list_only(client, hub_skill, make_skill_files, publi
     assert found["results"][0]["content_matches"] == [
         {"path": "references/card.md", "version": 1, "snippet": "Match in file"}
     ]
-    assert result(client.get(BASE, {"used_by_agent_id": str(uuid.uuid4())}))["count"] == 0
+    assert (
+        result(client.get(BASE, {"used_by_agent_id": str(uuid.uuid4())}))["count"] == 0
+    )
 
 
 def test_content_row_stays_on_matched_version_after_page_selection(
@@ -843,16 +849,31 @@ def test_content_row_stays_on_matched_version_after_page_selection(
 
 
 def test_library_facets_intersect_before_paging_and_leave_stats_alone(
-    client, organization, workspace, hub_actor, hub_skill, publish_skill, make_skill_files
+    client,
+    organization,
+    workspace,
+    hub_actor,
+    hub_skill,
+    publish_skill,
+    make_skill_files,
 ):
-    other = create_skill(organization=organization, workspace=workspace, actor=hub_actor,
-                         name="a-guide", description=hub_skill.description, tags=["support"])
+    other = create_skill(
+        organization=organization,
+        workspace=workspace,
+        actor=hub_actor,
+        name="a-guide",
+        description=hub_skill.description,
+        tags=["support"],
+    )
     publish_skill(other)
     publish_skill(hub_skill, files=make_skill_files(body="Unique handoff"))
     query = {"page": 1, "page_size": 1, "sort": "name", "order": "asc"}
     plain = result(client.get(BASE, query))
     assert plain["results"][0]["id"] == str(other.pk) and plain["count"] == 2
-    with patch("model_hub.services.skills_hub.runtime_api.library_evidence_ids") as runtime:
+    with patch(
+        "model_hub.services.skills_hub.runtime_api.library_evidence_ids"
+    ) as runtime:
+
         def eligible(**kwargs):
             ids = list(kwargs["candidate_ids"])
             assert ids == [hub_skill.pk]
@@ -952,10 +973,15 @@ def test_library_search_counts_a_release_with_credential_like_text_as_withheld(
     assert found["content_search_incomplete"] is True
 
 
-@pytest.mark.parametrize(("field", "extension"), [
-    ("password", "json"), ("api_key", "json"),
-    ("accessToken", "txt"), ("clientSecret", "md"),
-])
+@pytest.mark.parametrize(
+    ("field", "extension"),
+    [
+        ("password", "json"),
+        ("api_key", "json"),
+        ("accessToken", "txt"),
+        ("clientSecret", "md"),
+    ],
+)
 def test_reference_json_masks_complete_value_before_matching(
     client, hub_skill, make_skill_files, publish_skill, field, extension
 ):
@@ -968,10 +994,15 @@ def test_reference_json_masks_complete_value_before_matching(
     content = content.replace(value, json.dumps(value)[1:-1], 1)
     if extension != "json":
         # No filename hint and no raw token/secret suffix to match.
-        content = content.replace(field, field[:-1] + r"\u00" + format(ord(field[-1]), "02x"))
-    publish_skill(hub_skill, files=make_skill_files(extra=[
-        {"path": f"references/{value}.{extension}", "content": content}
-    ]))
+        content = content.replace(
+            field, field[:-1] + r"\u00" + format(ord(field[-1]), "02x")
+        )
+    publish_skill(
+        hub_skill,
+        files=make_skill_files(
+            extra=[{"path": f"references/{value}.{extension}", "content": content}]
+        ),
+    )
     for phrase in ("long-tail", json.dumps("café")[1:-1]):
         assert library_search(client, {"content_search": phrase})["count"] == 0
     (row,) = library_search(client, {"content_search": "handoff"})["results"]
@@ -986,10 +1017,15 @@ def test_reference_assignment_masks_punctuated_scalar_and_copies(
 ):
     prefix = "AbCd" + "0123EfGh4567IjKl89Mn"
     value = prefix + ".private-tail!42"
-    files = make_skill_files(extra=[
-        {"path": "references/settings.yaml", "content": f"password: {quote}{value}{quote}\n"},
-        {"path": f"references/{value}.txt", "content": f"handoff {value}"},
-    ])
+    files = make_skill_files(
+        extra=[
+            {
+                "path": "references/settings.yaml",
+                "content": f"password: {quote}{value}{quote}\n",
+            },
+            {"path": f"references/{value}.txt", "content": f"handoff {value}"},
+        ]
+    )
     publish_skill(hub_skill, files=files)
     assert library_search(client, {"content_search": "private-tail"})["count"] == 0
     found = library_search(client, {"content_search": "handoff"})

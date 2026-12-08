@@ -430,7 +430,9 @@ def _current_version_ids_for_scope(
     return dict(versions.values_list("agent_definition_id", "id"))
 
 
-def skill_ids_for_current_agent(*, organization_id: UUID, workspace_id: UUID, agent_id: UUID):
+def skill_ids_for_current_agent(
+    *, organization_id: UUID, workspace_id: UUID, agent_id: UUID
+):
     versions = _current_versions_for_scope(
         organization_id=organization_id, workspace_id=workspace_id, agent_id=agent_id
     )

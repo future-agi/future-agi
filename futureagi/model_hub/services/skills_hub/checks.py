@@ -77,8 +77,12 @@ _SECRET_PATTERNS = (
 # header before it, which a plain finditer would skip.
 _PRIVATE_KEY_BEGIN = re.compile(r"(?=(-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----))")
 _PRIVATE_KEY_END = re.compile(r"(?=(-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----))")
-_ASSIGNMENT = re.compile(r"\b(?:api[_-]?key|secret|password|token)\s*[:=]\s*['\"]?", re.I)
-_GENERIC_SECRET = re.compile(_ASSIGNMENT.pattern + r"(?P<value>[A-Za-z0-9/+_\-]{16,})", re.I)
+_ASSIGNMENT = re.compile(
+    r"\b(?:api[_-]?key|secret|password|token)\s*[:=]\s*['\"]?", re.I
+)
+_GENERIC_SECRET = re.compile(
+    _ASSIGNMENT.pattern + r"(?P<value>[A-Za-z0-9/+_\-]{16,})", re.I
+)
 _MARKDOWN_LINK = re.compile(r"!?\[[^\[\]\n]*\]\(\s*(?:<([^>\n]+)>|([^\s)]+))")
 _REFERENCE_LINK = re.compile(r"^\s{0,3}\[[^\]\n]+\]:\s*(?:<([^>\n]+)>|(\S+))", re.M)
 _CODE_PATH = re.compile(r"(?<!`)`((?:scripts|references|assets)/[^`\n]+)`(?!`)")
@@ -140,7 +144,9 @@ def _assignment_end(text: str, match: re.Match) -> int:
     return scalar.end("scalar")
 
 
-def _secret_matches(text: str, *, for_search: bool = False) -> list[tuple[int, int, str]]:
+def _secret_matches(
+    text: str, *, for_search: bool = False
+) -> list[tuple[int, int, str]]:
     matches = [
         (match.start(), match.end(), kind)
         for kind, pattern in _SECRET_PATTERNS
@@ -162,7 +168,9 @@ def _secret_matches(text: str, *, for_search: bool = False) -> list[tuple[int, i
         detected = {start for start, _, _ in matches}
         for assignment in _ASSIGNMENT.finditer(text):
             if assignment.end() in detected:
-                matches.append((assignment.end(), _assignment_end(text, assignment), "credential"))
+                matches.append(
+                    (assignment.end(), _assignment_end(text, assignment), "credential")
+                )
         return matches
     # A provider key assigned to api_key is one finding, not two.
     merged: list[tuple[int, int, str]] = []
@@ -508,7 +516,9 @@ def _credential_key(key: str) -> bool:
     return bool(_JSON_CREDENTIAL_KEY.search(re.sub(r"[\W_]+", " ", words).strip()))
 
 
-_QUOTED_CREDENTIAL_KEY = re.compile(rf"['\"](?:[\w.-]+[_-])?{_CREDENTIAL_FIELD}['\"]\s*[:=]", re.I)
+_QUOTED_CREDENTIAL_KEY = re.compile(
+    rf"['\"](?:[\w.-]+[_-])?{_CREDENTIAL_FIELD}['\"]\s*[:=]", re.I
+)
 _JSON_STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
 
 

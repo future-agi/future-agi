@@ -111,7 +111,14 @@ def _frontmatter_q(key: str, op: str, value: str) -> Q:
     latest = HubSkillVersion.objects.filter(
         skill_id=OuterRef("pk"), number=OuterRef("latest_version_number")
     )
-    if op in {"equals", "not_equals", "contains", "not_contains", "starts_with", "ends_with"}:
+    if op in {
+        "equals",
+        "not_equals",
+        "contains",
+        "not_contains",
+        "starts_with",
+        "ends_with",
+    }:
         # ->> / #>> yield SQL NULL for a JSON null; a present key compares by
         # its JSON text "null" instead, while an absent key never matches.
         present = latest.alias(fm_json=KeyTransform(last, parent)).filter(
@@ -231,7 +238,9 @@ def list_skills(
             or workspace.organization_id != organization.pk
             or evidence.principal.scope != SkillScope(organization.pk, workspace.pk)
         ):
-            raise SkillsHubError("access_revoked", "A matching workspace is required.", status=403)
+            raise SkillsHubError(
+                "access_revoked", "A matching workspace is required.", status=403
+            )
         principal = evidence.principal
         if latest_test_failed:
             from model_hub.models.skills_hub_v11 import HubSkillJob
@@ -258,7 +267,9 @@ def list_skills(
                 )
             )
         if content_search:
-            from model_hub.selectors.skills_library_content import find_latest_content_hits
+            from model_hub.selectors.skills_library_content import (
+                find_latest_content_hits,
+            )
 
             try:
                 phrase = limits.clean_content_query(content_search)

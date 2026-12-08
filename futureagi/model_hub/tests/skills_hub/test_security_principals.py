@@ -170,11 +170,15 @@ def test_system_keys_keep_public_consumption_and_push_without_private_identity(
     url = BASE + str(skill.pk) + "/"
     library = result(client.get(BASE))
     denied = client.get(BASE, {"latest_test_failed": "true"})
-    assert denied.status_code == 403 and denied.data["code"] == "principal_not_supported"
+    assert (
+        denied.status_code == 403 and denied.data["code"] == "principal_not_supported"
+    )
     # The library search reads like the list: what the list denies, it denies too.
     search = BASE + "search/"
     denied = client.post(search, {"latest_test_failed": True}, format="json")
-    assert denied.status_code == 403 and denied.data["code"] == "principal_not_supported"
+    assert (
+        denied.status_code == 403 and denied.data["code"] == "principal_not_supported"
+    )
     assert result(client.post(search, {}, format="json")) == library
     found = result(
         client.post(search, {"content_search": PRIVATE_TEXT[:32]}, format="json")

@@ -252,16 +252,23 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
             verified = set(params["identities"])
             params["usage_catalogue"] = [
                 (*identity, str(start_us), str(end_us))
-                for identity, start_us, end_us in identity_windows if identity in verified
+                for identity, start_us, end_us in identity_windows
+                if identity in verified
             ]
             catalogue = "WITH CAST(%(usage_catalogue)s AS Array(Tuple(String, String, String, Int64, Int64))) AS usage_windows "
 
             def within(identity):
-                return (f"arrayExists(w -> (w.1, w.2, w.3) = {identity} "
-                        "AND start_time >= fromUnixTimestamp64Micro(w.4) "
-                        "AND start_time < fromUnixTimestamp64Micro(w.5), usage_windows)")
+                return (
+                    f"arrayExists(w -> (w.1, w.2, w.3) = {identity} "
+                    "AND start_time >= fromUnixTimestamp64Micro(w.4) "
+                    "AND start_time < fromUnixTimestamp64Micro(w.5), usage_windows)"
+                )
 
-            candidate = [within("(attrs_string['fi.skill.id'], attrs_string['fi.skill.version_id'], attrs_string['fi.skill.digest'])")]
+            candidate = [
+                within(
+                    "(attrs_string['fi.skill.id'], attrs_string['fi.skill.version_id'], attrs_string['fi.skill.digest'])"
+                )
+            ]
             winner = [within("(skill_id, skill_version_id, skill_digest)")]
         elif failed:
             params["usage_catalogue"] = list(params["skill_names"])
@@ -315,8 +322,11 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
             if not params["usage_catalogue"]:
                 return
 
-            batches = (_array_batches(params["usage_catalogue"]) if identity_windows is not None
-                       else (params["usage_catalogue"],))
+            batches = (
+                _array_batches(params["usage_catalogue"])
+                if identity_windows is not None
+                else (params["usage_catalogue"],)
+            )
             for batch in batches:
                 batch_params = {**params, "usage_catalogue": batch}
 
