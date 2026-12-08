@@ -2007,10 +2007,14 @@ def compare_credentials(
     """
     import hmac
 
-    version = AgentVersion.no_workspace_objects.filter(
-        id=environment.agent_version_id,
-        organization_id=environment.organization_id,
-    ).first()
+    version = (
+        AgentVersion.no_workspace_objects.filter(
+            id=environment.agent_version_id,
+            organization_id=environment.organization_id,
+        ).first()
+        if environment.agent_version_id
+        else None
+    )
     if version is not None:
         version = _outstanding_request(environment, version) or version
     runtime = (
