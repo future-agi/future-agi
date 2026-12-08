@@ -186,6 +186,11 @@ export function noteSentryReplayPath(pathname) {
   if (!visitedTokenPath && isTokenReplayPath(pathname)) visitedTokenPath = true;
 }
 
+// PostHog replay also stays off for the rest of a page load that showed one.
+export function hasVisitedTokenReplayPath() {
+  return visitedTokenPath;
+}
+
 function urlsIn(data) {
   if (!data || typeof data !== "object" || Array.isArray(data)) return data;
   const result = { ...data };
