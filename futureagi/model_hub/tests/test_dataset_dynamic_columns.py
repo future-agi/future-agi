@@ -51,6 +51,7 @@ from model_hub.utils.api_column_request import (
     api_config_error,
     api_url_error,
     check_client_address,
+    normalise_saved_client_url,
     redirect_message,
     resolve_secret_value,
     send_api_request,
@@ -2495,6 +2496,10 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
         "http://public.example//127.0.0.1:6333/",
         "http://public.example/.//127.0.0.1/",
     ]
+    # Those still refused when read back from a saved column. The third is
+    # read back with its doubled '/' made single, so its client is given
+    # public.example (test_saved_url_is_normalised_before_the_client).
+    split_urls_refused_when_read = [split_urls[0], split_urls[1], split_urls[3]]
     # The older copies in develop_dataset may also run in a worker.
     views = (AddVectorDBColumnView, develop_dataset_views.AddVectorDBColumnView)
 
@@ -3153,7 +3158,7 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
 
         for view_class in self.views:
             for sub_type in ("qdrant", "weaviate"):
-                for target in self.split_urls:
+                for target in self.split_urls_refused_when_read:
                     config = self._config(sub_type, target, secret.id)
                     with (
                         self.subTest(
@@ -3171,6 +3176,248 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
                         resolve.assert_not_called()
                         load_extra.return_value.QdrantClient.assert_not_called()
                         load_extra.return_value.connect_to_wcs.assert_not_called()
+
+    def _assert_saved_url_refused(self, targets, message):
+        """Each saved URL in ``targets`` is refused with ``message`` when read
+        back, at a rerun's check and before either client is made, with no
+        lookup."""
+        dataset, _, _ = self.create_test_dataset(num_rows=1)
+        secret = self._secret()
+
+        for sub_type in ("qdrant", "weaviate"):
+            for target in targets:
+                config = {"sub_type": sub_type, "url": target}
+                with self.subTest(sub_type=sub_type, target=target):
+                    assert vector_db_config_error(config, saved=True) == message
+
+        for view_class in self.views:
+            for sub_type in ("qdrant", "weaviate"):
+                for target in targets:
+                    config = self._config(sub_type, target, secret.id)
+                    with (
+                        self.subTest(
+                            view=view_class.__module__,
+                            sub_type=sub_type,
+                            target=target,
+                        ),
+                        patch("tfc.utils.ssrf_guard.socket.getaddrinfo") as resolve,
+                        patch("tfc.utils.lazy_extras.load_extra") as load_extra,
+                    ):
+                        with pytest.raises(ApiColumnError) as refused:
+                            self._query(view_class(), sub_type, config, dataset)
+
+                        assert str(refused.value) == message
+                        resolve.assert_not_called()
+                        load_extra.return_value.QdrantClient.assert_not_called()
+                        load_extra.return_value.connect_to_wcs.assert_not_called()
+
+    def test_saved_url_is_normalised_before_the_client(self):
+        """A URL saved before the stricter client-URL check, with an upper-case
+        scheme or a doubled '/' in its path, is given to the client with only
+        those made canonical; the host looked up is the saved one."""
+        dataset, _, _ = self.create_test_dataset(num_rows=1)
+        secret = self._secret()
+        cases = [
+            (
+                "HTTPS://vectors.example.com:6333",
+                "https://vectors.example.com:6333",
+                "vectors.example.com",
+            ),
+            (
+                "https://vectors.example.com:6333//qdrant",
+                "https://vectors.example.com:6333/qdrant",
+                "vectors.example.com",
+            ),
+            (
+                "HTTP://public.example//127.0.0.1:6333/",
+                "http://public.example/127.0.0.1:6333/",
+                "public.example",
+            ),
+        ]
+
+        for view_class in self.views:
+            for sub_type in ("qdrant", "weaviate"):
+                for saved, expected, host in cases:
+                    config = self._config(sub_type, saved, secret.id)
+                    with (
+                        self.subTest(
+                            view=view_class.__module__,
+                            sub_type=sub_type,
+                            saved=saved,
+                        ),
+                        patch(
+                            "tfc.utils.ssrf_guard._resolve_pinned_ip",
+                            return_value="203.0.113.10",
+                        ) as resolve,
+                        patch("tfc.utils.lazy_extras.load_extra") as load_extra,
+                    ):
+                        vendor = load_extra.return_value
+                        vendor.QdrantClient.return_value.search.return_value = []
+                        self._query(view_class(), sub_type, config, dataset)
+
+                        resolved = [entry.args for entry in resolve.call_args_list]
+                        if sub_type == "qdrant":
+                            assert resolved == [(host,)]
+                            vendor.QdrantClient.assert_called_once_with(
+                                url=expected, api_key="vector-value"
+                            )
+                        else:
+                            assert resolved == [(host,), (f"grpc-{host}",)]
+                            call = vendor.connect_to_wcs.call_args
+                            assert call.kwargs["cluster_url"] == expected
+
+    def test_saved_url_a_collapse_would_give_a_host_is_left_and_refused(self):
+        """Collapsing the '/' right after the scheme would turn the path into
+        a host, so such a URL is left as saved and is still refused."""
+        targets = [
+            "https:////other.example",
+            "http:///127.0.0.1",
+            "HTTPS:///vectors.example.com:6333",
+        ]
+
+        for target in targets:
+            assert normalise_saved_client_url(target) == target
+        self._assert_saved_url_refused(targets, INVALID_URL_MESSAGE)
+
+    def test_internal_address_is_still_refused_after_normalisation(self):
+        cases = [
+            ("HTTP://127.0.0.1:6333", "http://127.0.0.1:6333"),
+            (
+                "http://127.0.0.1:6333//collections",
+                "http://127.0.0.1:6333/collections",
+            ),
+            (
+                "HTTPS://169.254.169.254//latest",
+                "https://169.254.169.254/latest",
+            ),
+            (
+                "HTTPS://metadata.google.internal",
+                "https://metadata.google.internal",
+            ),
+            ("HTTP://localhost:6333//", "http://localhost:6333/"),
+        ]
+
+        for saved, expected in cases:
+            assert normalise_saved_client_url(saved) == expected
+        self._assert_saved_url_refused(
+            [saved for saved, _ in cases], ADDRESS_REFUSED_MESSAGE
+        )
+
+    def test_normalisation_changes_only_scheme_case_and_path_slashes(self):
+        changed = [
+            (
+                "HTTPS://Vectors.Example.com:6333//a//b?x=//y#//z",
+                "https://Vectors.Example.com:6333/a/b?x=//y#//z",
+            ),
+            (" HTTP://[2001:db8::1]:6333///v1 ", "http://[2001:db8::1]:6333/v1"),
+            (
+                "HTTPS://someone@vectors.example.com//a",
+                "https://someone@vectors.example.com/a",
+            ),
+        ]
+        # A '.' or '..' segment (also percent-encoded) keeps the path as is.
+        dot_segments = [
+            "http://public.example/.//127.0.0.1/",
+            "http://public.example/a/..//127.0.0.1:6333/",
+            "http://public.example/%2e//127.0.0.1/",
+        ]
+        unchanged = [
+            *dot_segments,
+            "https://vectors.example.com:6333/a/b",
+            "ftp://vectors.example.com//a",
+            "HTTPS://public.example\\127.0.0.1//",
+            "",
+            None,
+        ]
+
+        for saved, expected in changed:
+            assert normalise_saved_client_url(saved) == expected
+        for saved in unchanged:
+            assert normalise_saved_client_url(saved) == saved
+        self._assert_saved_url_refused(dot_segments, INVALID_URL_MESSAGE)
+        with patch("tfc.utils.ssrf_guard.socket.getaddrinfo") as resolve:
+            with pytest.raises(ApiColumnError) as refused:
+                check_client_address(normalise_saved_client_url(changed[2][0]))
+        assert str(refused.value) == URL_CREDENTIALS_MESSAGE
+        resolve.assert_not_called()
+
+    @patch("model_hub.views.dynamic_columns.add_vector_db_column_async.delay")
+    def test_rerun_checks_a_saved_url_as_its_client_gets_it(self, mock_task):
+        """A rerun of a column saved with an older URL form is not refused,
+        also when the form sends the saved URL back unchanged, and the saved
+        URL is not rewritten; a new URL sent with the rerun is checked as at
+        save."""
+        _, columns, _ = self.create_test_dataset()
+        column = columns[0]
+        saved = "HTTPS://vectors.example.com:6333//qdrant"
+        column.metadata = {
+            **self._config("qdrant", saved, uuid.uuid4()),
+            "column_id": str(columns[1].id),
+        }
+        column.save(update_fields=["metadata"])
+        url = reverse("rerun-operation", kwargs={"column_id": str(column.id)})
+
+        for index, config in enumerate([None, {"url": saved}], start=1):
+            data = {"operation_type": "vector_db"}
+            if config:
+                data["config"] = config
+            with self.subTest(config=config):
+                response = self.client.post(url, data=data, format="json")
+
+                assert response.status_code == status.HTTP_200_OK
+                assert mock_task.call_count == index
+                column.refresh_from_db()
+                assert column.metadata["url"] == saved
+
+        new_url = "HTTPS://other.example.com:6333//qdrant"
+        response = self.client.post(
+            url,
+            data={"operation_type": "vector_db", "config": {"url": new_url}},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert INVALID_URL_MESSAGE in json.dumps(response.json())
+        assert mock_task.call_count == 2
+        column.refresh_from_db()
+        assert column.metadata["url"] == saved
+
+    @patch("model_hub.views.dynamic_columns.conditional_column_async.delay")
+    def test_conditional_rerun_checks_a_saved_branch_url_as_its_client_gets_it(
+        self, mock_task
+    ):
+        _, columns, _ = self.create_test_dataset()
+        column = columns[0]
+        branches = self._retrieval_branches(
+            "HTTPS://cluster.example//v1", columns[1].id
+        )
+        column.metadata = {"config": branches, "concurrency": 1}
+        column.save(update_fields=["metadata"])
+        url = reverse("rerun-operation", kwargs={"column_id": str(column.id)})
+
+        for index, config in enumerate([None, {"config": branches}], start=1):
+            data = {"operation_type": "conditional"}
+            if config:
+                data["config"] = config
+            with self.subTest(config=config):
+                response = self.client.post(url, data=data, format="json")
+
+                assert response.status_code == status.HTTP_200_OK
+                assert mock_task.call_count == index
+                column.refresh_from_db()
+                assert column.metadata["config"] == branches
+
+        new_branches = self._retrieval_branches(
+            "HTTPS://other.example//v1", columns[1].id
+        )
+        data = {"operation_type": "conditional", "config": {"config": new_branches}}
+        response = self.client.post(url, data=data, format="json")
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert INVALID_URL_MESSAGE in json.dumps(response.json())
+        assert mock_task.call_count == 2
+        column.refresh_from_db()
+        assert column.metadata["config"] == branches
 
 
 def test_api_call_url_path_may_hold_a_space_or_backslash():
