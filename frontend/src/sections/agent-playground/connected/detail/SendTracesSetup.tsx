@@ -214,7 +214,7 @@ function ManualCodeSetup() {
           description="Add tracing for the libraries your agent uses."
         />
         <ObserveInstruments
-          data={(data as { instruments?: unknown }).instruments}
+          data={(data as { instruments?: Record<string, unknown> }).instruments}
           isLoading={false}
           isSuccess
           error={null}
@@ -251,7 +251,8 @@ function DraftPullRequestRow({
     setPrError(null);
   }, [agentId, projectName]);
 
-  const safePrUrl = isSafeHttpsUrl(result?.pr_url) ? result.pr_url : null;
+  const prUrl = result?.pr_url;
+  const safePrUrl = isSafeHttpsUrl(prUrl) ? prUrl : null;
 
   const handleOpen = () => {
     setPrError(null);

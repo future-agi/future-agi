@@ -1,4 +1,5 @@
 import PropTypes from "prop-types";
+import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
@@ -26,7 +27,8 @@ vi.mock("src/hooks/useSdkUrls", () => ({
 }));
 
 vi.mock("src/api/agents/agentDetail", async (importOriginal) => {
-  const actual = await importOriginal();
+  const actual =
+    await importOriginal<typeof import("src/api/agents/agentDetail")>();
   return {
     ...actual,
     isTracingPrAvailable: () => mockDraftPrAvailable.value,
@@ -48,7 +50,9 @@ vi.mock("notistack", async (importOriginal) => ({
 }));
 
 vi.mock("react-syntax-highlighter", () => {
-  const Prism = ({ children }) => <pre>{children}</pre>;
+  const Prism = ({ children }: { children?: ReactNode }) => (
+    <pre>{children}</pre>
+  );
   Prism.propTypes = { children: PropTypes.node };
   return { Prism };
 });
@@ -93,8 +97,8 @@ beforeEach(() => {
   mockSdkUrls.value = null;
   mockDraftPrMutate.mockReset();
   enqueueSnackbar.mockReset();
-  axios.get.mockReset();
-  axios.get.mockResolvedValue({ data: { result: SDK_PAYLOAD } });
+  vi.mocked(axios.get).mockReset();
+  vi.mocked(axios.get).mockResolvedValue({ data: { result: SDK_PAYLOAD } });
   Object.defineProperty(navigator, "clipboard", {
     value: { writeText: vi.fn().mockResolvedValue(undefined) },
     configurable: true,
