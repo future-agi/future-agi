@@ -110,8 +110,8 @@ vi.mock("src/api/agents/connectedAgents", () => ({
   }),
 }));
 
-vi.mock("src/api/harness/releases", () => ({
-  HARNESS_RELEASES_KEY: ["harness-releases"],
+vi.mock("src/api/harness/releases", async (importOriginal) => ({
+  ...(await importOriginal()),
   useHarnessReleases: () => ({
     data: releasesState.data,
     isLoading: releasesState.isLoading,
