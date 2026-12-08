@@ -514,7 +514,8 @@ jobs:
         # inputs exists, and the stack has a leg that boots from zero and a
         # leg that checks the dump (futureagi/.ci/e2e_db.py plan). One leg
         # per stack of a dev push saves the dumps and checks them
-        # (futureagi/.ci/e2e-db-control.sh). Each stack has its own dump.
+        # (futureagi/.ci/e2e-db-control.sh). Each stack has its own dump;
+        # Error Feed restores Distributed's (e2e_db.py CONSUMERS).
         #
         # Only a dump saved by a dev push of this workflow whose saving leg
         # (the stack's shard 3, which checks the dump before it saves it)
@@ -533,6 +534,9 @@ jobs:
           E2E_DB_REUSE: ${{ vars.E2E_DB_REUSE }}
           DEV_PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
           BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          BASE_REF: ${{ github.event.merge_group.base_ref }}
+          # "on" lets a stack with no exact dump restore an ancestor's.
+          E2E_DB_FORWARD: ${{ vars.E2E_DB_FORWARD }}
         run: |
           set -euo pipefail
           policy=${BASE_SHA:-$GITHUB_SHA}
@@ -561,13 +565,56 @@ jobs:
             db=$(jq -c --arg stack "$stack" --arg key "$key" '.[$stack] = {key: $key, found: false}' <<< "$db")
             echo "db=$db" >> "$GITHUB_OUTPUT"
           done
+          # No dump for this commit's key, on a pull request or queue entry: an
+          # ancestor's, when this commit only adds migrations to its inputs
+          # (e2e_db.py ancestor-keys). The legs restore it and their boot
+          # migrates forward; shard 3 compares that with a fresh migrate. The
+          # ancestors are the landed branch's: a queue entry's base is often
+          # an entry ahead of it, which no dev push saved. Only in the step's
+          # first minute: a cut-off before the plan restores no stack at all.
+          # First attempts only: when shard 3 finds the forward migrate wrong,
+          # "Re-run all jobs" migrates from zero instead of failing again.
+          # Only while the repository variable E2E_DB_FORWARD is "on": a queue
+          # entry is a first attempt each time, and clearing it turns this off
+          # without turning off exact reuse.
+          start=
+          if [[ $DEV_PUSH != true && $GITHUB_RUN_ATTEMPT == 1 && ${E2E_DB_FORWARD:-} == on ]] && python3 -I "$tools/e2e_db.py" ancestor-keys --help > /dev/null 2>&1; then
+            case $GITHUB_EVENT_NAME in
+              pull_request) start=$policy ;;
+              merge_group) start=$(git merge-base HEAD "refs/remotes/origin/${BASE_REF#refs/heads/}") || start= ;;
+            esac
+          fi
           for stack in $(jq -r '.[]' <<< "$STACKS"); do
             key=$(jq -r --arg stack "$stack" '.[$stack].key' <<< "$db")
-            if [[ $DEV_PUSH == true || $named == *" $stack "* ]] &&
-              python3 -I "$tools/fetch_migrated_db.py" "$records/$stack" --workflow .github/workflows/e2e-ci.yml --name "$key" &&
+            [[ $DEV_PUSH == true || $named == *" $stack "* ]] || continue
+            dump=
+            if python3 -I "$tools/fetch_migrated_db.py" "$records/$stack" --workflow .github/workflows/e2e-ci.yml --name "$key" &&
               python3 -I "$tools/e2e_db.py" verify "$records/$stack" "$key"; then
+              dump=$key
+            elif [[ -n $start ]]; then
+              rm -rf "${records:?}/$stack"
+              if ((SECONDS >= 60)); then
+                echo "dump-fallback: $stack: no time left to look for an ancestor's dump; migrating from zero"
+              elif ancestors=$(python3 -I "$tools/e2e_db.py" ancestor-keys "$stack" "$start" --root "$GITHUB_WORKSPACE"); then
+                tried=0
+                for ancestor in $ancestors; do
+                  ((SECONDS < 60)) || break
+                  tried=$((tried + 1))
+                  if python3 -I "$tools/fetch_migrated_db.py" "$records/$stack" --workflow .github/workflows/e2e-ci.yml --name "$ancestor" &&
+                    python3 -I "$tools/e2e_db.py" verify "$records/$stack" "$ancestor"; then
+                    dump=$ancestor
+                    break
+                  fi
+                  rm -rf "${records:?}/$stack"
+                done
+                [[ -n $dump ]] || echo "dump-fallback: $stack: no saved dump of an ancestor among $tried keys; migrating from zero"
+              else
+                echo "$ancestors"
+              fi
+            fi
+            if [[ -n $dump ]]; then
               echo "artifact=e2e-db-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
-              db=$(jq -c --arg stack "$stack" '.[$stack].found = true' <<< "$db")
+              db=$(jq -c --arg stack "$stack" --arg dump "$dump" '.[$stack].found = true | if $dump != .[$stack].key then .[$stack].dump = $dump else . end' <<< "$db")
               echo "db=$db" >> "$GITHUB_OUTPUT"
             else
               rm -rf "${records:?}/$stack"
@@ -583,6 +630,13 @@ jobs:
           git show "HEAD:futureagi/.ci/e2e-db-restore.sh" > "$restore" 2> /dev/null || : > "$restore"
           python3 -I "$tools/e2e_db.py" plan --restore-script "$restore" \
             -- "$E2E_DB_REUSE" "$TOTALS" "$db" "$RUNNER_TEMP/e2e-db-plan.json"
+          # Error Feed's restore is a forward migrate too: first attempts only,
+          # so a re-run after its db control fails boots from zero.
+          if [[ $GITHUB_RUN_ATTEMPT != 1 ]] && jq -e 'has("error-feed")' "$RUNNER_TEMP/e2e-db-plan.json" > /dev/null; then
+            echo "dump-fallback: error-feed: attempt $GITHUB_RUN_ATTEMPT migrates from zero"
+            jq -c 'del(.["error-feed"])' "$RUNNER_TEMP/e2e-db-plan.json" > "$RUNNER_TEMP/e2e-db-plan.next"
+            mv "$RUNNER_TEMP/e2e-db-plan.next" "$RUNNER_TEMP/e2e-db-plan.json"
+          fi
           echo "db=$(cat "$RUNNER_TEMP/e2e-db-plan.json")" >> "$GITHUB_OUTPUT"
       - name: Hand the saved database dumps to the legs that use them
         if: steps.db.outputs.artifact != ''
@@ -1203,6 +1257,8 @@ jobs:
         if: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].restore == true }}
         env:
           KEY: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].key }}
+          # The key the record was saved under, when it is an ancestor's.
+          DUMP_KEY: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].dump }}
           STACK: ${{ matrix.stack }}
           RESTORE: "true"
           ROLE: ${{ matrix.shard == 2 && 'zero' || 'restore' }}
@@ -1568,17 +1624,21 @@ jobs:
         timeout-minutes: 30
         env:
           KEY: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].key }}
+          # The key the record was saved under, when it is an ancestor's.
+          DUMP_KEY: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].dump }}
           FOUND: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true }}
           PRODUCE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
           RECORD: ${{ runner.temp }}/e2e-db-record/${{ matrix.stack }}
           OUT: ${{ runner.temp }}/e2e-db-out
         # Exit 3 (the saved dump differs from a fresh migrate) fails every
         # run. Any other failure means the control could not run: red on a
-        # dev push, a warning on a pull request or queue entry.
+        # dev push, a warning on a pull request or queue entry. Red on every
+        # run whose legs restored an ancestor's dump (DUMP_KEY): no dev push
+        # ever compared that one with a fresh migrate.
         run: |
           status=0
           timeout 1700 bash futureagi/.ci/e2e-db-control.sh || status=$?
-          if [[ $status == 0 || $status == 3 || $PRODUCE == true ]]; then exit "$status"; fi
+          if [[ $status == 0 || $status == 3 || $PRODUCE == true || -n $DUMP_KEY ]]; then exit "$status"; fi
           echo "::warning title=E2E database dump::The check of the saved dump could not run (exit $status). This run's legs restored a dump that was not compared."
       - name: Save the database dump for later dev runs
         if: ${{ !cancelled() && steps.db-control.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/dev' && matrix.shard == 3 }}
@@ -1660,7 +1720,8 @@ jobs:
   # (scripts/skills-coverage.py) and uploads a receipt the gate reconciles.
   skills:
     # queue-forks: the cache login's fork answer, as for the ordinary legs.
-    needs: [changes, lock-wheels, skill-packages, application-wheels, queue-forks]
+    needs:
+      [changes, lock-wheels, skill-packages, application-wheels, queue-forks]
     # An incompatible J6 wheel must not cancel F6 or campaign clients. J6
     # consumers still require the real artifact and its independent digest.
     if: ${{ !cancelled() && needs.changes.outputs.any == 'true' && needs.skill-packages.result == 'success' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
@@ -1994,6 +2055,8 @@ jobs:
         if: ${{ matrix.cohort != 'campaign-executor' && matrix.cohort != 'native' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].restore == true }}
         env:
           KEY: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].key }}
+          # The key the record was saved under, when it is an ancestor's.
+          DUMP_KEY: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].dump }}
           STACK: ${{ matrix.stack }}
           RESTORE: "true"
           ROLE: restore
@@ -2415,6 +2478,8 @@ jobs:
         if: ${{ matrix.cohort != 'campaign-executor' && matrix.cohort != 'native' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].restore == true }}
         env:
           KEY: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].key }}
+          # The key the record was saved under, when it is an ancestor's.
+          DUMP_KEY: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].dump }}
           STACK: ${{ matrix.stack }}
           RESTORE: "true"
           ROLE: restore
@@ -2740,11 +2805,50 @@ jobs:
           for service in "${services[@]}"; do
             bash .github/scripts/registry-retry.sh "Vendor prefetch for $service" bin/e2e compose pull --policy missing "$service"
           done
+      # The saved Distributed dump (futureagi/.ci/e2e_db.py CONSUMERS), when
+      # E2E_DB_REUSE names error-feed: restored into this stack's Postgres
+      # before the boot, whose migrate then applies what the licence adds
+      # (ee.falcon_ai). Every leg restores; the db control job compares that
+      # with a fresh entitled migrate and gates the run. A restore that fails
+      # takes the stack down and the boot migrates from zero.
+      - name: Download the saved database dump
+        if: ${{ fromJSON(needs.changes.outputs.db || '{}')['error-feed'].restore == true }}
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.changes.outputs.db_artifact }}
+          path: ${{ runner.temp }}/e2e-db-record
+      - name: Restore the saved database dump
+        if: ${{ fromJSON(needs.changes.outputs.db || '{}')['error-feed'].restore == true }}
+        env: &error-feed-db-env
+          KEY: ${{ fromJSON(needs.changes.outputs.db || '{}')['error-feed'].key }}
+          DUMP_KEY: ${{ fromJSON(needs.changes.outputs.db || '{}')['error-feed'].dump }}
+          STACK: error-feed
+          RESTORE: "true"
+          ROLE: restore
+          RECORD: ${{ runner.temp }}/e2e-db-record/distributed
+          RESULT: ${{ runner.temp }}/e2e-db-result
+        run: |
+          status=0
+          timeout 600 bash futureagi/.ci/e2e-db-restore.sh || status=$?
+          if [[ $status != 0 && $status != 5 ]]; then
+            status=0
+            bash futureagi/.ci/e2e-db-restore.sh undo "the restore step stopped" || status=$?
+          fi
+          exit "$status"
       - name: Boot the entitled stack and verify its images and one-shot services
+        env: *error-feed-db-env
         run: |
           command -v rg >/dev/null || sudo apt-get install -y --no-install-recommends ripgrep
           bin/e2e image-plan "$IMAGE_TAG" > "$ERROR_FEED_DIR/images"
-          bin/e2e up
+          if ! bin/e2e up; then
+            # On a restored dump the boot's migrate applies ee.falcon_ai's
+            # migrations. If that boot fails, take the stack down with its
+            # volumes and boot once more from zero, as a leg with no dump does.
+            [[ $(head -n 1 "$RESULT" 2> /dev/null) == restored ]] || exit 1
+            bash futureagi/.ci/e2e-db-restore.sh undo "the boot on the restored dump failed"
+            bin/e2e up
+          fi
           bin/e2e verify-images "$ERROR_FEED_DIR/images" "$IMAGE_TAG"
           for job in postgres-schema-bootstrap clickhouse-native-bootstrap peerdb-init clickhouse-cdc-bootstrap \
               sql-workbench-bootstrap metrics-schema-bootstrap error-feed-feature-bootstrap; do
@@ -2792,6 +2896,128 @@ jobs:
           path: ${{ runner.temp }}/error-feed-receipt.json
           if-no-files-found: error
           retention-days: 7
+
+  error-feed-db-control:
+    # In a run whose Error Feed legs restore the saved Distributed dump: the
+    # same dump, restored and migrated forward by the entitled stack's own
+    # migrate, against a fresh entitled migrate (futureagi/.ci/e2e-db-control.sh),
+    # schema and every row, the skills ee.falcon_ai seeds included. Any
+    # difference or failure fails this job, and E2E Tests Pass with it. A job
+    # of its own, with no suite: on one of the three legs its fresh migrate
+    # (about 12 minutes) would make that leg the slowest of the run. One more
+    # runner per such run, about 25 minutes, beside the legs.
+    name: Error Feed E2E (db control)
+    # queue-forks: the cache login's fork answer, as for the Error Feed legs.
+    needs: [changes, lock-wheels, queue-forks]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.lock-wheels.result == 'success' && needs.changes.outputs.error_feed_needed == 'true' && fromJSON(needs.changes.outputs.db || '{}')['error-feed'].restore == true && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: read
+    env:
+      E2E_STACK: error-feed
+      IMAGE_TAG: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Reclaim runner disk
+        env:
+          RECLAIM_DELETE: background
+        run: scripts/reclaim-runner-disk.sh
+      - name: Pull pinned BuildKit image (mirror, then Docker Hub)
+        uses: ./.github/actions/pull-pinned-buildkit
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        with:
+          driver-opts: |
+            image=localhost/fagi-buildkit:v0.35.1
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+      - name: ghcr login for read-only cache imports
+        # As in the Error Feed legs: fork PRs never log in, a merge group only
+        # on the queue-forks proof (forks == 'false'), and the read-only
+        # token goes to a private Docker config deleted right after the bake.
+        # A merge group whose login fails builds cold instead of failing.
+        if: >-
+          (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+          || (github.event_name == 'merge_group' && needs.queue-forks.outputs.forks == 'false')
+          || github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        continue-on-error: ${{ github.event_name == 'merge_group' }}
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+          # The config is deleted after the bake: nothing to log out of.
+          logout: false
+      - name: Place this run's verified lock wheels in the backend build context
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: e2e-lock-wheels
+          path: futureagi/docker/lock-wheels
+      - name: Build the backend image the Error Feed legs run
+        # The legs' build, backend only: the migrate needs no other image.
+        # The registry login (if any) is in the private Docker config;
+        # BUILDX_CONFIG keeps buildx on the builder setup-buildx made.
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
+        run: |
+          mkdir -p -m 0700 "$DOCKER_CONFIG"
+          export BUILDX_CONFIG="$HOME/.docker/buildx"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          docker buildx bake -f e2e/stack/docker-bake.hcl --set backend.args.IMAGE_VARIANT=standard backend
+          docker buildx prune -af
+          echo "FUTURE_AGI_VERSION=$IMAGE_TAG" >> "$GITHUB_ENV"
+      - name: Delete the private registry config
+        # Right after the bake, pass or fail: the later steps run this
+        # candidate's stack, and none of them can read the login.
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/ghcr-ro"
+      - name: Generate a one-day profile licence with the backend's locked dependencies
+        run: |
+          umask 077
+          private=$(mktemp -d /tmp/error-feed.XXXXXXXX)
+          echo "ERROR_FEED_DIR=$private" >> "$GITHUB_ENV"
+          echo "TH8613_LICENSE_ENV=$private/license.env" >> "$GITHUB_ENV"
+          docker run --rm --network none --user "$(id -u):$(id -g)" --entrypoint python \
+            -v "$GITHUB_WORKSPACE:/src:ro" -v "$private:$private" "futureagi/future-agi:$IMAGE_TAG" \
+            -I /src/e2e/scripts/create-error-feed-license.py --output "$private/license.env"
+      - name: Download the saved database dump
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.changes.outputs.db_artifact }}
+          path: ${{ runner.temp }}/e2e-db-record
+      - name: Start what the entitled migrate reaches
+        # Postgres, and what migrations reach outside it: Redis (usage 0023),
+        # ClickHouse (tracer 0078) and Temporal (tracer 0093).
+        run: |
+          command -v rg >/dev/null || sudo apt-get install -y --no-install-recommends ripgrep
+          for service in postgres redis clickhouse temporal; do
+            bash .github/scripts/registry-retry.sh "Vendor prefetch for $service" bin/e2e compose pull --policy missing "$service"
+          done
+          bin/e2e compose up -d --wait postgres redis clickhouse temporal
+      - name: Compare the restored and forward-migrated dump with a fresh entitled migrate
+        timeout-minutes: 35
+        env:
+          KEY: ${{ fromJSON(needs.changes.outputs.db || '{}')['error-feed'].key }}
+          DUMP_KEY: ${{ fromJSON(needs.changes.outputs.db || '{}')['error-feed'].dump }}
+          FOUND: "true"
+          PRODUCE: "false"
+          RECORD: ${{ runner.temp }}/e2e-db-record/distributed
+          OUT: ${{ runner.temp }}/e2e-db-out
+        run: timeout 2000 bash futureagi/.ci/e2e-db-control.sh
+      - name: Remove the stack, volumes and private files
+        if: always() && env.ERROR_FEED_DIR != ''
+        run: |
+          down=0
+          if [[ -s "$TH8613_LICENSE_ENV" ]]; then bin/e2e down --volumes --remove-orphans || down=$?; fi
+          rm -rf -- "${ERROR_FEED_DIR:?}"
+          exit "$down"
 
   report:
     # One report for all shards of a stack, and the proof that sharding dropped
@@ -2939,7 +3165,16 @@ jobs:
 
   e2e-tests:
     name: E2E Tests Pass
-    needs: [changes, e2e, report, skills-receipts, error-feed, queue-pool]
+    needs:
+      [
+        changes,
+        e2e,
+        report,
+        skills-receipts,
+        error-feed,
+        error-feed-db-control,
+        queue-pool,
+      ]
     # Never skipped, a draft's run included: a skipped required check counts
     # as passing for every pull request on this head commit. On a draft the
     # suites skipped, so the last step fails the gate.
@@ -2994,10 +3229,18 @@ jobs:
         env:
           NEEDED: ${{ needs.changes.outputs.error_feed_needed }}
           ERROR_FEED: ${{ needs.error-feed.result }}
+          RESTORED: ${{ needs.changes.outputs.error_feed_needed == 'true' && fromJSON(needs.changes.outputs.db || '{}')['error-feed'].restore == true }}
+          CONTROL: ${{ needs.error-feed-db-control.result }}
         run: |
           case "$NEEDED/$ERROR_FEED" in
             true/success|false/skipped) echo "Error Feed: $NEEDED/$ERROR_FEED" ;;
             *) echo "::error::Unexpected Error Feed result: ${NEEDED:-<none>}/$ERROR_FEED"; exit 1 ;;
+          esac
+          # Legs that restored the saved Distributed dump pass only with a
+          # control that found it equal to a fresh entitled migrate.
+          case "$RESTORED/$CONTROL" in
+            true/success|false/skipped) echo "Error Feed database control: $RESTORED/$CONTROL" ;;
+            *) echo "::error::Unexpected Error Feed database control result: $RESTORED/$CONTROL"; exit 1 ;;
           esac
 
       - name: Fail while the pull request is a draft

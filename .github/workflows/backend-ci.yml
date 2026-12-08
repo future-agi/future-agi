@@ -440,13 +440,15 @@ jobs:
     # Room for the bounded Temporal (180 s) and lock wheel (4 min step cap)
     # fetches on a cold cache when GitHub is failing (12 minutes before),
     # plus the two steps (30 minutes, capped) that migrate this run's own
-    # dump when no saved one matched.
-    timeout-minutes: 45
+    # dump when no saved one matched, and 3 for an ancestor's dump.
+    timeout-minutes: 50
     outputs:
       db_artifact: ${{ steps.saved-db.outputs.artifact || steps.seeded-db.outputs.artifact }}
       db_recipe: ${{ steps.saved-db.outputs.recipe || steps.seeded-db.outputs.recipe }}
       # 'true' only when the dump handed out is one an earlier run saved.
       db_reused: ${{ steps.saved-db.outputs.artifact != '' }}
+      # 'true' only when the plan migrated an ancestor's dump forward.
+      db_forward: ${{ steps.seeded-db.outputs.forward == 'true' }}
     env: &backend_database_env
       LITELLM_MODE: PRODUCTION
       CH25_DATABASE: test_tfc
@@ -568,6 +570,33 @@ jobs:
               echo '::warning title=Database dump::The saved dump is not a complete record; shards migrate from zero'
             fi
           fi
+      # No exact dump, but this checkout may only add migration files to an
+      # ancestor's migrate inputs (a migration landed on dev or in this
+      # change): then seed.sh restores that ancestor's saved dump and migrates
+      # it forward instead of migrating from zero. The control job compares
+      # the result with a fresh migrate and fails the run on a difference.
+      # First attempts only, so "Re-run all jobs" after such a failure
+      # migrates from zero. A queue entry is a new first attempt each time:
+      # the repository variable BACKEND_DB_FORWARD=off turns this step off.
+      # Any failure here logs `dump-fallback:` and leaves the from-zero
+      # migrate below as it was.
+      - name: Fetch an ancestor's saved dump to migrate forward
+        id: base-db
+        if: steps.saved-db.outputs.artifact == '' && github.run_attempt == '1' && vars.BACKEND_DB_FORWARD != 'off'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The checkout is one commit deep; its object still names its parents.
+          parent=$(git cat-file -p HEAD | sed -n 's/^parent //p' | head -n 1)
+          if [[ -z $parent ]] || ! git fetch --no-tags --quiet --depth=20 --filter=blob:none origin "$parent"; then
+            echo "dump-fallback: could not read this checkout's history; migrating from zero"
+            exit 0
+          fi
+          if python3 -I futureagi/.ci/fetch_migrated_db.py --ancestor-of "$parent" "$RUNNER_TEMP/base-db"; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
       # No saved dump matched (a new migration, or none saved yet): migrate
       # once here, without the private package, and hand that dump to every
       # leg instead of each leg migrating from zero. Either step failing or
@@ -580,6 +609,10 @@ jobs:
         uses: ./.github/actions/backend-test-packages/environment
         with:
           profile: ${{ inputs.backend_setup || 'baseline' }}
+          # Migrate needs no object store. MinIO is the one image from GHCR,
+          # whose rate limit failed this step four times in one queue burst
+          # (8 Dec), and every shard then migrated from zero.
+          services: test-db test-redis test-clickhouse
           # Off the hosted pool, the caches stay apart as the shards' do.
           uv-cache: ${{ needs.queue-pool.outputs.pool == 'blacksmith' && 'false' || 'true' }}
           apt-cache-prefix: ${{ needs.queue-pool.outputs.pool == 'blacksmith' && 'mq-bs-' || '' }}
@@ -589,6 +622,8 @@ jobs:
         continue-on-error: true
         timeout-minutes: 20
         working-directory: futureagi
+        env:
+          ANCESTOR: ${{ steps.base-db.outputs.found == 'true' && 'base-db' || '' }}
         run: bash ../.github/actions/backend-test-packages/database/seed.sh
       - name: Hand the saved dump to this run's jobs
         if: steps.saved-db.outputs.artifact != '' || steps.seeded-db.outputs.artifact != ''
@@ -1131,6 +1166,7 @@ jobs:
           profile: ${{ inputs.backend_setup || 'baseline' }}
           artifact: ${{ needs.plan.outputs.db_artifact }}
           recipe: ${{ needs.plan.outputs.db_recipe }}
+          forward: ${{ needs.plan.outputs.db_forward }}
           save: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && needs.changes.outputs.internal == 'true' && needs.plan.outputs.db_reused != 'true') }}
       - name: Upload the files the fresh migrate touched (observation only)
         if: ${{ !cancelled() }}
