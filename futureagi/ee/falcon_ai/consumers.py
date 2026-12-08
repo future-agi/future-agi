@@ -343,7 +343,7 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         # the finished stream as an error.
         try:
             await self.close(code=4003)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - best-effort close; the client may be gone
             logger.warning(
                 "falcon_ai_close_after_run_failed",
                 workspace_id=self.workspace_id,
