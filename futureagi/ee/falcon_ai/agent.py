@@ -701,8 +701,15 @@ class AgentLoop:
                 # One-time text (e.g. a new credential) replaces the result
                 # shown for this call on the live client only. It never joins
                 # the model messages, the replayable events or the saved log.
+                # Not sent once the workspace check refused a call in this
+                # batch: access had ended before the batch's results went out.
                 one_time_display = exec_info.get("one_time_display")
-                if one_time_display and not is_error and one_time_callback:
+                if (
+                    one_time_display
+                    and not is_error
+                    and one_time_callback
+                    and not self.workspace_ended
+                ):
                     await one_time_callback(
                         {
                             "type": "tool_call_result",
@@ -996,17 +1003,22 @@ class AgentLoop:
     async def _workspace_refusal(self) -> ToolResult | None:
         """The refusal for a tool call when the workspace can no longer be used.
 
-        Same message and code as generated tools give for this case.
+        A failed lookup refuses the tool without exposing the lookup error.
         """
-        if self.workspace_check is None or await self.workspace_check():
+        if self.workspace_check is None:
+            return None
+        workspace_id = (
+            str(self.tool_context.workspace.id) if self.tool_context.workspace else None
+        )
+        try:
+            allowed = await self.workspace_check()
+        except Exception:
+            logger.exception("falcon_workspace_check_failed", workspace_id=workspace_id)
+            allowed = False
+        if allowed:
             return None
         logger.info(
-            "falcon_tool_refused_workspace_unavailable",
-            workspace_id=(
-                str(self.tool_context.workspace.id)
-                if self.tool_context.workspace
-                else None
-            ),
+            "falcon_tool_refused_workspace_unavailable", workspace_id=workspace_id
         )
         return ToolResult.error(
             "Access denied to this workspace", error_code="PERMISSION_DENIED"

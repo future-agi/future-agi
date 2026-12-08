@@ -6,6 +6,7 @@ access check on that stale row. Each chat turn and each tool call reads the
 workspace again, so a deleted one is refused like a missing one.
 """
 
+import asyncio
 import json
 import uuid
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
@@ -94,6 +95,7 @@ def _conversation(user, organization, workspace):
 def _chat(consumer, conversation, message):
     """Send one chat frame. The agent run is a stub: no model, no task."""
     consumer.send_json = AsyncMock()
+    consumer._run_agent = MagicMock()
     consumer._start_agent_run = MagicMock()
     async_to_sync(consumer._handle_chat)(
         {
@@ -146,8 +148,8 @@ def test_chat_in_a_live_workspace_still_runs(user, organization, workspace):
     ]
 
 
-def _model_that_calls(tool_name, arguments):
-    """A model that calls ``tool_name`` once, then answers.
+def _model_that_calls(tool_name, arguments, times=1):
+    """A model that calls ``tool_name`` ``times`` times in one turn, then answers.
 
     ``stream.turns`` holds the messages of every model call.
     """
@@ -156,14 +158,20 @@ def _model_that_calls(tool_name, arguments):
     async def stream(messages, tools=None):
         turns.append(messages)
         if len(turns) == 1:
-            call = {
-                "index": 0,
-                "id": "call_1",
-                "function": {"name": tool_name, "arguments": json.dumps(arguments)},
-            }
+            calls = [
+                {
+                    "index": index,
+                    "id": f"call_{index + 1}",
+                    "function": {
+                        "name": tool_name,
+                        "arguments": json.dumps(arguments),
+                    },
+                }
+                for index in range(times)
+            ]
             yield {
                 "choices": [
-                    {"delta": {"tool_calls": [call]}, "finish_reason": "tool_calls"}
+                    {"delta": {"tool_calls": calls}, "finish_reason": "tool_calls"}
                 ],
                 "model": "test-model",
             }
@@ -203,14 +211,15 @@ def _socket_agent(admin, organization, side, monkeypatch):
     return agent, tool, spy
 
 
-def _run(agent, tool):
+def _run(agent, tool, send_callback=None, **kwargs):
     return async_to_sync(agent.run)(
         "Create a user API key",
         [],
-        AsyncMock(),
+        send_callback or AsyncMock(),
         tools_override=[tool],
         system_prompt_override="Use the key tool.",
         raise_on_stream_error=True,
+        **kwargs,
     )
 
 
@@ -264,6 +273,57 @@ def test_refused_tool_ends_the_reply_without_another_model_call(
     assert result["content"] == ""
     assert result["title"] is None
     spy.assert_not_called()
+
+
+def test_failing_workspace_check_is_a_refusal(
+    user, organization, workspace, monkeypatch
+):
+    """A check that raises refuses the tool and ends the reply, and its error
+    text reaches neither the client nor the saved log."""
+    side = _side_workspace(organization, user)
+    admin = _admin(organization)
+    agent, tool, spy = _socket_agent(admin, organization, side, monkeypatch)
+    detail = "synthetic check failure host=db.internal"
+    agent.workspace_check = AsyncMock(side_effect=RuntimeError(detail))
+    turns = agent.llm_client.stream_completion.turns
+    send_callback = AsyncMock()
+
+    result = _run(agent, tool, send_callback=send_callback)
+
+    [call] = result["tool_calls"]
+    assert (call["tool_name"], call["status"]) == ("create_api_key", "error")
+    assert "Access denied to this workspace" in call["result_full"]
+    assert agent.workspace_ended is True
+    assert len(turns) == 1, "the model was called after the failed check"
+    spy.assert_not_called()
+    assert detail not in repr(send_callback.await_args_list)
+    assert detail not in repr(result)
+
+
+def test_one_time_output_is_withheld_once_its_batch_is_refused(
+    user, organization, workspace, monkeypatch
+):
+    """Two key calls in one batch: one passes the check and runs, the other is
+    refused. Access had ended before the results went out, so the new key's
+    one-time text is not sent."""
+    side = _side_workspace(organization, user)
+    admin = _admin(organization)
+    agent, tool, spy = _socket_agent(admin, organization, side, monkeypatch)
+    monkeypatch.setattr(
+        agent.llm_client,
+        "stream_completion",
+        _model_that_calls("create_api_key", {"name": "synthetic key"}, times=2),
+    )
+    agent.workspace_check = AsyncMock(side_effect=[True, False])
+    one_time = AsyncMock()
+
+    result = _run(agent, tool, one_time_callback=one_time)
+
+    statuses = sorted(call["status"] for call in result["tool_calls"])
+    assert statuses == ["completed", "error"]
+    spy.assert_called_once()
+    assert agent.workspace_ended is True
+    one_time.assert_not_awaited()
 
 
 def test_reply_in_a_live_workspace_continues_after_the_tool(
@@ -322,42 +382,111 @@ def _socket_on(admin, organization, side):
     return consumer
 
 
-def test_socket_closes_after_a_refused_tool(user, organization, workspace):
-    """A tool call refused mid-reply closes the socket with 4003, as a chat
-    message in that workspace does, once the reply is saved and done."""
-    side = _side_workspace(organization, user)
-    admin = _admin(organization)
-    conversation = _conversation(admin, organization, side)
-    consumer = _socket_on(admin, organization, side)
+async def _refused_run(self, *args, **kwargs):
+    """``AgentLoop.run`` for a reply the workspace check ended."""
+    self.workspace_ended = True
+    return {
+        "id": str(uuid.uuid4()),
+        "content": "",
+        "tool_calls": [],
+        "completion_card": None,
+        "model_used": "test-model",
+        "mode": "general",
+        "input_tokens": 0,
+        "output_tokens": 0,
+    }
 
-    async def _refused_run(self, *args, **kwargs):
-        self.workspace_ended = True
-        return {
-            "id": str(uuid.uuid4()),
-            "content": "",
-            "tool_calls": [],
-            "completion_card": None,
-            "model_used": "test-model",
-            "mode": "general",
-            "input_tokens": 0,
-            "output_tokens": 0,
-        }
+
+def _with_refused_reply(start):
+    """Run the async ``start`` on one loop, with every chat reply ended by the
+    workspace check.
+
+    Returns ``(start's result, stream buffer, usage)``, where ``usage`` lists
+    the arguments of every usage emission.
+    """
+    usage = []
+
+    def _record_usage(self, *args):
+        usage.append(args)
 
     with (
         patch.object(AgentLoop, "run", _refused_run),
-        patch("ee.falcon_ai.consumers.StreamBuffer"),
+        patch.object(FalconAIConsumer, "_emit_chat_usage", _record_usage),
+        patch("ee.falcon_ai.consumers.StreamBuffer") as buffers,
         patch(
             "ee.falcon_ai.consumers.check_usage",
             return_value=Mock(allowed=True, reason=""),
         ),
     ):
-        async_to_sync(consumer._run_agent)(
-            str(conversation.id), "synthetic question", ""
+        outcome = async_to_sync(start)()
+    return outcome, buffers.return_value, usage
+
+
+def _assistant_messages(conversation):
+    return Message.no_workspace_objects.filter(
+        conversation=conversation, role="assistant"
+    ).count()
+
+
+def test_socket_closes_after_a_refused_tool(user, organization, workspace):
+    """A tool call refused mid-reply closes the socket with 4003, as a chat
+    message in that workspace does, once the reply is saved and done.
+
+    Both runs start through ``_start_agent_run`` on one loop: the waiting
+    sibling is stopped, the refusing run is not, and its save, usage and close
+    each happen once."""
+    side = _side_workspace(organization, user)
+    admin = _admin(organization)
+    conversation = _conversation(admin, organization, side)
+    consumer = _socket_on(admin, organization, side)
+
+    async def start():
+        sibling = consumer._start_agent_run(asyncio.Event().wait())
+        run = consumer._start_agent_run(
+            consumer._run_agent(str(conversation.id), "synthetic question", "")
         )
+        try:
+            await run
+            assert not run.cancelling(), "the refusing run was asked to stop"
+            assert sibling.cancelled(), "the sibling run was not stopped"
+        finally:
+            if not sibling.done():
+                sibling.cancel()
+            await asyncio.gather(sibling, return_exceptions=True)
+
+    _outcome, stream_buffer, usage = _with_refused_reply(start)
 
     consumer.close.assert_awaited_once_with(code=4003)
+    assert len(usage) == 1
+    stream_buffer.cleanup_after_done.assert_called_once_with()
+    statuses = [c.args[0] for c in stream_buffer.set_status.call_args_list]
+    assert statuses == ["running"], "the finished turn was given another status"
     sent = [c.args[0]["type"] for c in consumer.send_json.await_args_list]
     assert sent[-1] == "done"
-    assert Message.no_workspace_objects.filter(
-        conversation=conversation, role="assistant"
-    ).exists()
+    assert _assistant_messages(conversation) == 1
+
+
+def test_failed_close_after_a_refused_tool_keeps_the_turn_done(
+    user, organization, workspace
+):
+    """Runs outlive a client disconnect, so the 4003 close can fail. The turn
+    is already saved and done: a failed close must not mark it an error."""
+    side = _side_workspace(organization, user)
+    admin = _admin(organization)
+    conversation = _conversation(admin, organization, side)
+    consumer = _socket_on(admin, organization, side)
+    consumer.close = AsyncMock(side_effect=RuntimeError("synthetic closed socket"))
+
+    async def start():
+        await consumer._run_agent(str(conversation.id), "synthetic question", "")
+
+    _outcome, stream_buffer, usage = _with_refused_reply(start)
+
+    consumer.close.assert_awaited_once_with(code=4003)
+    stream_buffer.cleanup_after_done.assert_called_once_with()
+    statuses = [c.args[0] for c in stream_buffer.set_status.call_args_list]
+    assert statuses == ["running"], "the finished turn was marked an error"
+    assert len(usage) == 1
+    sent = [c.args[0]["type"] for c in consumer.send_json.await_args_list]
+    assert "error" not in sent
+    assert _assistant_messages(conversation) == 1

@@ -338,7 +338,17 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         for task in list(self._agent_runs):
             if task is not current:
                 self._request_agent_cancel(task)
-        await self.close(code=4003)
+        # The client may already be gone, since runs outlive a disconnect. A
+        # failed close must not reach the run's error path, which would mark
+        # the finished stream as an error.
+        try:
+            await self.close(code=4003)
+        except Exception as exc:
+            logger.warning(
+                "falcon_ai_close_after_run_failed",
+                workspace_id=self.workspace_id,
+                error_type=type(exc).__name__,
+            )
 
     def _start_agent_run(self, coroutine):
         task = asyncio.create_task(coroutine)

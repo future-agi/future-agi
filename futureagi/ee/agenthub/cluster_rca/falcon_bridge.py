@@ -25,6 +25,7 @@ import structlog
 from asgiref.sync import sync_to_async
 from django.db import close_old_connections
 
+from ee.agenthub.cluster_rca.tools import TERMINAL_TOOL_NAME
 from ee.agenthub.cluster_rca.types import (
     RcaErrorEvent,
     RcaReasoningEvent,
@@ -44,6 +45,7 @@ _DONE = object()
 # Same text Falcon's own loop gives a tool call once the workspace can no
 # longer be used.
 _WORKSPACE_REFUSAL = "Access denied to this workspace"
+_WORKSPACE_CHECK_FAILED = "Could not verify workspace access. Please try again."
 # How long the worker thread waits for the socket's workspace check.
 _WORKSPACE_CHECK_TIMEOUT_S = 30.0
 
@@ -220,9 +222,10 @@ async def run_cluster_rca(
     which case the caller should fall through to the normal Falcon loop.
 
     ``workspace_check`` is the chat socket's workspace check. The agent runs
-    it before every tool call, and the run runs it again just before it
-    persists. When it fails, the run stops, nothing is persisted or posted to
-    a linked issue, and the reply is the workspace refusal.
+    it before every tool call and before a forced or fallback synthesis. The
+    worker checks again before sending the synthesis, persisting it, or posting
+    to a linked issue. A refusal closes the socket; an inconclusive check ends
+    the turn without declaring the workspace unavailable.
     """
     ctx = context_info or {}
     label = ctx.get("entity_id") or ctx.get("cluster_id")
@@ -304,6 +307,7 @@ async def run_cluster_rca(
     # the run — without thread-side persistence a mid-run reload would burn the
     # full LLM spend and then discard the result.
     trace: list[dict] = []
+    pending_events: list[tuple[str, dict]] = []
     call_counter = 0
     open_call_id: Optional[str] = None
 
@@ -348,34 +352,46 @@ async def run_cluster_rca(
                     "suggested_questions": payload.get("suggested_questions", []),
                 }
             )
-        loop.call_soon_threadsafe(events_q.put_nowait, (event_type, payload))
+        # The terminal tool's *arguments* contain the diagnosis too. Hold the
+        # stream from the first synthesis-bearing event to preserve its order
+        # and to keep refused arguments out of both frames and the chat log.
+        event = (event_type, payload)
+        if workspace_check is not None and (
+            pending_events
+            or event_type == "synthesis"
+            or (event_type == "tool_call" and payload.get("tool") == TERMINAL_TOOL_NAME)
+        ):
+            pending_events.append(event)
+        else:
+            loop.call_soon_threadsafe(events_q.put_nowait, event)
 
-    # Set by the worker thread when the workspace check ended the run.
-    workspace_refused = False
+    workspace_error: str | None = None
 
     def workspace_allows() -> bool:
-        """The socket's workspace check, run from the worker thread.
-
-        The check is async, so it runs on the event loop. A timeout or an
-        error counts as a refusal.
-        """
+        """Fail closed on lookup errors, but only a negative check revokes access."""
+        nonlocal workspace_error
         if workspace_check is None:
             return True
+        pending = None
         try:
-            allowed = asyncio.run_coroutine_threadsafe(workspace_check(), loop).result(
-                timeout=_WORKSPACE_CHECK_TIMEOUT_S
-            )
+            pending = asyncio.run_coroutine_threadsafe(workspace_check(), loop)
+            allowed = pending.result(timeout=_WORKSPACE_CHECK_TIMEOUT_S)
         except Exception:
+            if pending is not None:
+                pending.cancel()
             logger.exception(
                 "cluster_rca_bridge_workspace_check_failed", cluster_id=cluster_uuid
             )
+            workspace_error = _WORKSPACE_CHECK_FAILED
             return False
+        if not allowed:
+            workspace_error = _WORKSPACE_REFUSAL
         return bool(allowed)
 
     def run_agent() -> Any:
         from ee.agenthub.cluster_rca.agent import ClusterAnalysisAgent
 
-        nonlocal workspace_refused
+        nonlocal workspace_error
         try:
             agent = ClusterAnalysisAgent(
                 cluster_id=cluster_uuid,
@@ -390,15 +406,18 @@ async def run_cluster_rca(
             # on the workspace check, or one whose workspace is gone by now,
             # writes nothing to the cluster and posts nothing.
             if (
-                getattr(result, "terminated_reason", None) == "workspace_unavailable"
+                workspace_error is not None
+                or getattr(result, "terminated_reason", None) == "workspace_unavailable"
                 or not workspace_allows()
             ):
-                workspace_refused = True
+                workspace_error = workspace_error or _WORKSPACE_REFUSAL
                 logger.info(
-                    "cluster_rca_bridge_skipped_persist_workspace_unavailable",
+                    "cluster_rca_bridge_skipped_persist_workspace_check",
                     cluster_id=cluster_uuid,
                 )
             else:
+                for event in pending_events:
+                    loop.call_soon_threadsafe(events_q.put_nowait, event)
                 # Persist from the thread so the run survives the consumer
                 # coroutine being cancelled by a client disconnect mid-run.
                 #
@@ -525,12 +544,11 @@ async def run_cluster_rca(
 
     cost_usd = getattr(result, "cost_usd", 0.0) or 0.0
 
-    if workspace_refused:
-        # Nothing was persisted; the reply carries the refusal, not the
-        # synthesis. The spend so far is still returned for billing.
+    if workspace_error is not None:
+        # Return incurred spend even if the workspace could not be verified.
         await send_callback(
             RcaErrorEvent(
-                message_id=assistant_message_id, error=_WORKSPACE_REFUSAL
+                message_id=assistant_message_id, error=workspace_error
             ).to_frame()
         )
         return {
@@ -544,8 +562,8 @@ async def run_cluster_rca(
             "output_tokens": 0,
             "cost_usd": cost_usd,
             "title": None,
-            # Read by AgentLoop.run: the reply ended on the workspace check.
-            "workspace_unavailable": True,
+            # Only a confirmed refusal tells AgentLoop to close the socket.
+            "workspace_unavailable": workspace_error == _WORKSPACE_REFUSAL,
         }
 
     # Persistence already happened in the worker thread (run_agent) — the

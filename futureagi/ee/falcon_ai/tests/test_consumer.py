@@ -598,8 +598,10 @@ class TestFalconAIConsumer:
         consumer.workspace_id = str(workspace.id)
         # connect() sets the user; this test drives receive_json directly.
         consumer.user = consumer.scope["user"]
-        # Conversation scoping has its own tests (test_workspace_memories.py).
+        # Conversation scoping and the workspace gate have their own tests
+        # (test_workspace_memories.py); the workspace here is not a stored row.
         consumer._owns_conversation = AsyncMock(return_value=True)
+        consumer._workspace_still_allowed = AsyncMock(return_value=True)
 
         conversation_id = str(uuid.uuid4())
         await consumer.receive_json(

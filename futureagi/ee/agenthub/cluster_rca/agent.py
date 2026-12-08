@@ -412,6 +412,9 @@ class ClusterAnalysisAgent:
 
     # Optional workspace gate, read before every tool call. None runs ungated.
     _workspace_check: Callable[[], bool] | None = None
+    # Set when the gate refuses the forced synthesis; ``run()`` then reports
+    # ``workspace_unavailable``.
+    _workspace_refused: bool = False
 
     def __init__(
         self,
@@ -453,7 +456,8 @@ class ClusterAnalysisAgent:
                 in a worker thread that the event loop cannot interrupt, so this
                 Event is the only way to halt an in-flight run.
             workspace_check: Optional synchronous check, called before every
-                tool call. When it returns False the run ends at once with
+                tool call and before any forced or fallback synthesis. When it
+                returns False the run ends at once with
                 ``terminated_reason="workspace_unavailable"``: no further tool
                 call, no forced synthesis.
         """
@@ -1050,9 +1054,14 @@ class ClusterAnalysisAgent:
             "cost_ceiling",
         ):
             self._force_synthesis(messages, turn + 1)
-            # Keep terminated_reason="error" even when synthesis was salvaged, so
-            # consumers still see the run failed mid-investigation.
-            if self.synthesis is not None and terminated_reason != "error":
+            if self._workspace_refused:
+                # The workspace check refused the forced synthesis: the run
+                # ends as one the check stopped mid-loop does.
+                terminated_reason = "workspace_unavailable"
+            elif self.synthesis is not None and terminated_reason != "error":
+                # Keep terminated_reason="error" even when synthesis was
+                # salvaged, so consumers still see the run failed
+                # mid-investigation.
                 terminated_reason = "synthesis_forced"
 
         self.on_event(
@@ -1086,7 +1095,14 @@ class ClusterAnalysisAgent:
         model still won't call it (or the call errors), fall back to a
         deterministic low-confidence synthesis built from the findings so the
         run always yields an answer instead of dead-air.
+
+        The workspace check runs before the forced call and before either
+        synthesis is written. When it fails nothing is written, not even the
+        fallback, and ``_workspace_refused`` tells ``run()`` why.
         """
+        if not self._workspace_allows():
+            self._workspace_refused = True
+            return
         self.on_event(
             "reasoning",
             {
@@ -1133,6 +1149,7 @@ class ClusterAnalysisAgent:
                 if not self._workspace_allows():
                     # No synthesis, not even the fallback: the workspace can
                     # no longer be used, and the bridge reports that instead.
+                    self._workspace_refused = True
                     return
                 self.on_event(
                     "tool_call",
@@ -1150,6 +1167,11 @@ class ClusterAnalysisAgent:
             )
 
         if self.synthesis is None:
+            # Access can end during the forced call, and the fallback is a
+            # synthesis too: check again before writing it.
+            if not self._workspace_allows():
+                self._workspace_refused = True
+                return
             self._fallback_synthesis()
 
     def _fallback_synthesis(self) -> None:
