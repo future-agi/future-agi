@@ -5233,11 +5233,14 @@ class TraceListQueryBuilder(BaseQueryBuilder):
 
         Unmerged versions of one root share the replacement key the content
         replay addresses it by. Select the newest version per key before any
-        other predicate, so the deletion, window, project-version and filter
-        predicates of the enclosing statement judge that row: an older live
-        version never stands in for a tombstone or for a newer version that
-        no longer matches. The key buckets ``start_time`` by hour, so the
-        version scan pads the request window by one hour on each side.
+        other predicate, so the deletion, window and project-version
+        predicates and the filters on the root row itself judge that row: an
+        older live version never stands in for a tombstone or for a newer
+        version that no longer matches. A filter leaf that tests the trace's
+        other spans (a ``trace_id IN`` subquery over the spans table) still
+        reads every stored version of those spans. The key buckets
+        ``start_time`` by hour, so the version scan pads the request window
+        by one hour on each side.
         """
         return f"""
           AND (
