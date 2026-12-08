@@ -9526,7 +9526,6 @@ class StopUserEvalView(APIView):
                 # state alongside the per-cell error reason.
                 now = timezone.now()
                 eval_metric.status = StatusType.ERROR.value
-                eval_metric.updated_at = now
                 UserEvalMetric.objects.filter(id=eval_metric.id).update(
                     status=StatusType.ERROR.value,
                     updated_at=now,
@@ -13045,11 +13044,17 @@ def run_evaluation_task(evaluation_data):
                     # the template default (resolve_for_metric).
                     from functools import partial
 
+                    lookup_failed: list[bool] = []
                     version = resolve_version_for_tracking(
                         partial(EvalTemplateVersion.objects.resolve_for_metric, metric),
                         path="views.develop_dataset.run_evaluation_task",
+                        pinned=bool(getattr(metric, "pinned_version_id", None)),
+                        on_failure=partial(lookup_failed.append, True),
                         metric_id=str(metric_id),
                     )
+                    if lookup_failed:
+                        # Logged once here; every row retries the lookup.
+                        runner_args["log_version_lookup_failure"] = False
                     if version:
                         from model_hub.services.eval_template_as_of import (
                             validate_pinned_version_template,

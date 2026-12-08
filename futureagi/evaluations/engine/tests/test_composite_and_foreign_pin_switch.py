@@ -2082,7 +2082,7 @@ def test_dataset_batch_rerun_version_lookup_error_logged_when_off_and_raised_whe
             }
         )
 
-    if enabled:
+    if enabled or pinned:
         assert submitted_rows == []
         metric.refresh_from_db()
         assert metric.status == StatusType.FAILED.value
@@ -2195,12 +2195,15 @@ def test_dataset_batch_rerun_keeps_pinned_version_join_when_on(monkeypatch):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_dataset_batch_rerun_row_execution_survives_version_outage_when_off_pinned(
-    monkeypatch,
+@pytest.mark.parametrize("pinned", [False, True])
+def test_dataset_batch_rerun_row_execution_under_version_outage_when_off(
+    monkeypatch, pinned
 ):
-    """Real batch row execution survives a process-wide version-table outage when switch is off."""
+    """Switch off. Unpinned rows run through an outage and log it once for the
+    metric; rows of a pinned metric fail if the outage starts after setup."""
     from django.db import OperationalError
     from django.db.backends.utils import CursorWrapper
+    from structlog.testing import capture_logs
 
     from model_hub.models.choices import CellStatus, SourceChoices, StatusType
     from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
@@ -2238,7 +2241,7 @@ def test_dataset_batch_rerun_row_execution_survives_version_outage_when_off_pinn
         organization=org,
         workspace=workspace,
         template=tpl,
-        pinned_version=v1,
+        pinned_version=v1 if pinned else None,
         config={"mapping": {}},
         status=StatusType.RUNNING.value,
     )
@@ -2249,14 +2252,15 @@ def test_dataset_batch_rerun_row_execution_survives_version_outage_when_off_pinn
         source_id=str(metric.id),
         data_type="text",
     )
-    row = Row.objects.create(dataset=dataset, order=0)
-    cell = Cell.objects.create(
-        dataset=dataset,
-        row=row,
-        column=column,
-        value="",
-        status=CellStatus.RUNNING.value,
-    )
+    rows = [Row.objects.create(dataset=dataset, order=i) for i in range(3)]
+    for row in rows:
+        Cell.objects.create(
+            dataset=dataset,
+            row=row,
+            column=column,
+            value="",
+            status=CellStatus.RUNNING.value,
+        )
 
     monkeypatch.setattr(
         EvaluationRunner,
@@ -2274,24 +2278,42 @@ def test_dataset_batch_rerun_row_execution_survives_version_outage_when_off_pinn
     version_table = f'"{EvalTemplateVersion._meta.db_table}"'
     orig_execute = CursorWrapper.execute
 
+    outage = {"on": not pinned}
+
     def _failing_execute(self, sql, params=None):
-        if isinstance(sql, str) and version_table in sql:
+        if outage["on"] and isinstance(sql, str) and version_table in sql:
             raise OperationalError("synthetic version lookup outage")
         return orig_execute(self, sql, params)
 
+    run_row = dataset_views._run_dataset_evaluation_row
+
+    def _run_row_in_outage(*args):
+        outage["on"] = True
+        return run_row(*args)
+
     # Patch CursorWrapper globally so ThreadPoolExecutor row workers hit the outage too.
     monkeypatch.setattr(CursorWrapper, "execute", _failing_execute)
+    monkeypatch.setattr(
+        dataset_views, "_run_dataset_evaluation_row", _run_row_in_outage
+    )
 
-    with override_settings(**{SETTING_NAME: 0}):
+    with override_settings(**{SETTING_NAME: 0}), capture_logs() as records:
         dataset_views.run_evaluation_task._original_func(
             {
                 "metric_ids": [str(metric.id)],
-                "row_ids": [str(row.id)],
+                "row_ids": [str(row.id) for row in rows],
             }
         )
 
     metric.refresh_from_db()
-    cell.refresh_from_db()
-    assert metric.status == StatusType.COMPLETED.value
-    assert cell.status == CellStatus.PASS.value
-    assert cell.value == "Passed"
+    cells = list(Cell.objects.filter(column=column))
+    lookups_logged = [r for r in records if r.get("event") == "version_tracking_failed"]
+    if pinned:
+        assert metric.status == StatusType.FAILED.value
+        assert {c.status for c in cells} == {CellStatus.ERROR.value}
+    else:
+        assert metric.status == StatusType.COMPLETED.value
+        assert {(c.status, c.value) for c in cells} == {
+            (CellStatus.PASS.value, "Passed")
+        }
+        assert len(lookups_logged) == 1

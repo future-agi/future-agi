@@ -320,6 +320,7 @@ def process_single_evaluation(user_eval_metric):
     version = resolve_version_for_tracking(
         lambda: EvalTemplateVersion.objects.resolve_for_metric(user_eval_metric),
         path="tasks.user_evaluation.process_single_evaluation",
+        pinned=bool(getattr(user_eval_metric, "pinned_version_id", None)),
         eval_id=str(getattr(user_eval_metric, "id", "")),
     )
     if version:
@@ -395,7 +396,6 @@ def process_single_evaluation(user_eval_metric):
             )
             now = timezone.now()
             user_eval_metric.status = StatusType.NOT_STARTED.value
-            user_eval_metric.updated_at = now
             UserEvalMetric.objects.filter(id=user_eval_metric.id).update(
                 status=StatusType.NOT_STARTED.value,
                 updated_at=now,

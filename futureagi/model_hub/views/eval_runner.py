@@ -11,7 +11,7 @@ import structlog
 
 # from ee.agenthub.feedback_agent_updated.utils import RAG
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
-from django.db import close_old_connections, models, transaction
+from django.db import DatabaseError, close_old_connections, models, transaction
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.generics import CreateAPIView
 from rest_framework.permissions import IsAuthenticated
@@ -925,6 +925,7 @@ class EvaluationRunner:
         version_number=None,
         update_metric_status=True,
         use_working_copy=False,
+        log_version_lookup_failure=True,
     ):
         if use_working_copy and version_number is not None:
             raise ValueError(
@@ -963,6 +964,7 @@ class EvaluationRunner:
         self.workspace_id = workspace_id
         self.version_number = version_number
         self.use_working_copy = bool(use_working_copy)
+        self.log_version_lookup_failure = log_version_lookup_failure
         self._resolved_version = None
         # Memoized effective config (template_config + snapshot overlay).
         # Populated on first _get_effective_eval_config() call and reused
@@ -1105,6 +1107,8 @@ class EvaluationRunner:
                     self.user_eval_metric
                 ),
                 path="views.eval_runner.EvaluationRunner._initialize_eval_metric",
+                pinned=bool(self.user_eval_metric.pinned_version_id),
+                log_failure=self.log_version_lookup_failure,
                 metric_id=str(self.user_eval_metric_id),
             )
             if self._resolved_version:
@@ -1215,39 +1219,37 @@ class EvaluationRunner:
             return effective_config
 
         resolved_version = getattr(self, "_resolved_version", None)
-        if (
-            resolved_version is None
-            and getattr(self, "version_number", None) is not None
-            and getattr(self, "eval_template", None) is not None
-        ):
+        if resolved_version is None:
+            metric = getattr(self, "user_eval_metric", None)
             try:
-                resolved_version = EvalTemplateVersion.objects.filter(
-                    eval_template=self.eval_template,
-                    version_number=self.version_number,
-                    deleted=False,
-                ).first()
-                self._resolved_version = resolved_version
-            except Exception:
+                if (
+                    getattr(self, "version_number", None) is not None
+                    and getattr(self, "eval_template", None) is not None
+                ):
+                    resolved_version = EvalTemplateVersion.objects.filter(
+                        eval_template=self.eval_template,
+                        version_number=self.version_number,
+                        deleted=False,
+                    ).first()
+                    self._resolved_version = resolved_version
+                if resolved_version is None and metric:
+                    resolved_version = getattr(metric, "pinned_version", None)
+            except DatabaseError:
+                # A pinned metric must not run without its pin.
+                pinned = bool(getattr(metric, "pinned_version_id", None))
                 logger.warning(
-                    "effective_config_version_resolution_failed",
+                    (
+                        "effective_config_pin_load_failed"
+                        if pinned
+                        else "effective_config_version_resolution_failed"
+                    ),
                     path="eval_runner",
                     eval_template_id=str(getattr(self.eval_template, "id", "")),
-                    version_number=self.version_number,
+                    version_number=getattr(self, "version_number", None),
                     exc_info=True,
                 )
-        if resolved_version is None and getattr(self, "user_eval_metric", None):
-            try:
-                resolved_version = getattr(
-                    self.user_eval_metric, "pinned_version", None
-                )
-            except Exception:
-                logger.warning(
-                    "effective_config_version_resolution_failed",
-                    path="eval_runner",
-                    eval_template_id=str(getattr(self.eval_template, "id", "")),
-                    version_number=self.version_number,
-                    exc_info=True,
-                )
+                if pinned:
+                    raise
 
         snapshot = getattr(resolved_version, "config_snapshot", None)
         if isinstance(snapshot, dict):

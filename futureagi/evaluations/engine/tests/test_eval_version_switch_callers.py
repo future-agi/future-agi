@@ -501,13 +501,14 @@ def test_dataset_single_task_version_lookup_error_logged_when_off_and_raised_whe
     )
 
     payload = {"type": "single", "eval_id": str(metric.id)}
-    if enabled:
+    if enabled or pinned:
         with (
-            override_settings(**{SETTING_NAME: 1}),
+            override_settings(**{SETTING_NAME: enabled}),
             _fail_version_reads(),
             pytest.raises(OperationalError),
         ):
             user_eval_task_module.process_evaluation_single_task._original_func(payload)
+        assert captured_runners == []
     else:
         with (
             override_settings(**{SETTING_NAME: 0}),
@@ -649,9 +650,11 @@ def test_run_prompt_completion_survives_version_outage_when_off_pinned(monkeypat
         raising=False,
     )
 
-    with override_settings(**{SETTING_NAME: 0}), _fail_version_reads():
+    with override_settings(**{SETTING_NAME: 0}):
         runner = EvaluationRunner(user_eval_metric_id=metric.id)
-        runner.run_prompt()
+        # The outage starts once the run has loaded its version.
+        with _fail_version_reads():
+            runner.run_prompt()
 
     assert runner.user_eval_metric.status == StatusType.COMPLETED.value
     metric.refresh_from_db()
@@ -726,10 +729,12 @@ def test_run_prompt_error_path_marks_error_and_stops_cells_during_version_outage
         raising=False,
     )
 
-    with override_settings(**{SETTING_NAME: 0}), _fail_version_reads():
+    with override_settings(**{SETTING_NAME: 0}):
         runner = EvaluationRunner(user_eval_metric_id=metric.id)
-        with pytest.raises(RuntimeError, match="synthetic row failure"):
-            runner.run_prompt()
+        # The outage starts once the run has loaded its version.
+        with _fail_version_reads():
+            with pytest.raises(RuntimeError, match="synthetic row failure"):
+                runner.run_prompt()
 
     assert runner.user_eval_metric.status == StatusType.ERROR.value
     metric.refresh_from_db()
@@ -805,11 +810,13 @@ def test_check_and_update_eval_status_survives_version_outage_when_off_pinned(
         lambda event, props: tracked_events.append(event),
     )
 
-    with override_settings(**{SETTING_NAME: 0}), _fail_version_reads():
+    with override_settings(**{SETTING_NAME: 0}):
         runner = EvaluationRunner(
             user_eval_metric_id=metric.id, update_metric_status=False
         )
-        runner._check_and_update_eval_status(column.id)
+        # The outage starts once the run has loaded its version.
+        with _fail_version_reads():
+            runner._check_and_update_eval_status(column.id)
 
     assert runner.user_eval_metric.status == StatusType.COMPLETED.value
     metric.refresh_from_db()
@@ -886,10 +893,12 @@ def test_run_prompt_usage_denial_survives_version_outage_when_off_pinned(monkeyp
         raising=False,
     )
 
-    with override_settings(**{SETTING_NAME: 0}), _fail_version_reads():
+    with override_settings(**{SETTING_NAME: 0}):
         runner = EvaluationRunner(user_eval_metric_id=metric.id)
-        with pytest.raises(ValueError, match="limit"):
-            runner.run_prompt()
+        # The outage starts once the run has loaded its version.
+        with _fail_version_reads():
+            with pytest.raises(ValueError, match="limit"):
+                runner.run_prompt()
 
     metric.refresh_from_db()
     assert metric.status == StatusType.ERROR.value
@@ -1063,10 +1072,25 @@ def test_task_status_writes_survive_version_outage_when_off_pinned(monkeypatch, 
         )
         metric.refresh_from_db()
         previous_updated_at = metric.updated_at
-        with override_settings(**{SETTING_NAME: 0}), _fail_version_reads():
-            user_eval_task_module.process_evaluation_single_task._original_func(
-                {"type": "single", "eval_id": str(metric.id)}
-            )
+        # The outage starts after the runner is built, before the skip's write.
+        outage = _fail_version_reads()
+        columns_used = EvaluationRunner._get_all_column_ids_being_used
+
+        def _columns_then_outage(self):
+            columns = columns_used(self)
+            outage.__enter__()
+            return columns
+
+        monkeypatch.setattr(
+            EvaluationRunner, "_get_all_column_ids_being_used", _columns_then_outage
+        )
+        with override_settings(**{SETTING_NAME: 0}):
+            try:
+                user_eval_task_module.process_evaluation_single_task._original_func(
+                    {"type": "single", "eval_id": str(metric.id)}
+                )
+            finally:
+                outage.__exit__(None, None, None)
         metric.refresh_from_db()
         assert metric.status == StatusType.NOT_STARTED.value
         assert metric.updated_at > previous_updated_at

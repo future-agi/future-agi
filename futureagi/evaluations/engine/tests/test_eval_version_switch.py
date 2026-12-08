@@ -22,7 +22,7 @@ from accounts.models.workspace import Workspace
 from evaluations.engine import instance as instance_module
 from evaluations.engine.instance import create_eval_instance, resolve_version
 from evaluations.engine.runner import EvalRequest, run_eval
-from model_hub.models.choices import OwnerChoices, SourceChoices
+from model_hub.models.choices import OwnerChoices, SourceChoices, StatusType
 from model_hub.models.develop_dataset import Column, Dataset
 from model_hub.models.evals_metric import (
     EvalTemplate,
@@ -1401,9 +1401,10 @@ class TestRunnerAndRunEvalFuncSwitch:
             config={"mapping": {}},
         )
 
-        if enabled:
+        if enabled or pinned:
+            # A pinned metric never runs without its pin, switch on or off.
             with (
-                override_settings(**{SETTING_NAME: 1}),
+                override_settings(**{SETTING_NAME: enabled}),
                 _fail_version_reads(),
                 pytest.raises(OperationalError),
             ):
@@ -1428,15 +1429,10 @@ class TestRunnerAndRunEvalFuncSwitch:
                 for r in records
             )
 
-    def test_dataset_runner_load_and_effective_config_survive_outage_when_off_pinned(
-        self,
-    ):
-        from structlog.testing import capture_logs
-
-        from model_hub.models.develop_dataset import Dataset
-        from model_hub.models.evals_metric import UserEvalMetric
-        from model_hub.views.eval_runner import EvaluationRunner
-
+    @pytest.mark.parametrize("pinned", [False, True])
+    def test_dataset_runner_effective_config_outage_when_off(self, pinned):
+        """A row runner is handed its version number, so the first version read
+        is the config's. Unpinned runs on the live row; pinned fails."""
         org, workspace, _user, template, v1 = _make_diverged_llm_template()
         dataset = Dataset.objects.create(
             name="err-runner-load-ds", organization=org, workspace=workspace
@@ -1447,7 +1443,7 @@ class TestRunnerAndRunEvalFuncSwitch:
             organization=org,
             workspace=workspace,
             template=template,
-            pinned_version=v1,
+            pinned_version=v1 if pinned else None,
             config={"mapping": {}},
         )
 
@@ -1457,20 +1453,70 @@ class TestRunnerAndRunEvalFuncSwitch:
             capture_logs() as records,
         ):
             runner = EvaluationRunner(
-                user_eval_metric_id=metric.id, update_metric_status=False
+                user_eval_metric_id=metric.id,
+                update_metric_status=False,
+                version_number=v1.version_number,
             )
-            runner.load_user_eval_metric()
-            effective_config = runner._get_effective_eval_config()
+            if pinned:
+                with pytest.raises(OperationalError):
+                    runner.load_user_eval_metric()
+            else:
+                runner.load_user_eval_metric()
+                effective_config = runner._get_effective_eval_config()
 
-        assert runner._resolved_version is None
-        assert runner.version_number is None
-        assert effective_config["eval_type_id"] == template.config["eval_type_id"]
-        assert effective_config["rule_prompt"] == template.config["rule_prompt"]
-        assert any(
-            r.get("event") == "effective_config_version_resolution_failed"
-            and r.get("path") == "eval_runner"
-            for r in records
+        events = [r.get("event") for r in records]
+        if pinned:
+            assert "effective_config_pin_load_failed" in events
+        else:
+            assert effective_config["rule_prompt"] == template.config["rule_prompt"]
+            assert "effective_config_version_resolution_failed" in events
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.parametrize("pinned", [False, True])
+    def test_dataset_runner_real_lock_timeout_on_the_version_table_when_off(
+        self, pinned
+    ):
+        """The outage as Postgres raises it: another session holds the table."""
+        org, workspace, _user, template, v1 = _make_diverged_llm_template()
+        dataset = Dataset.objects.create(
+            name="lock-runner-ds", organization=org, workspace=workspace
         )
+        metric = UserEvalMetric.objects.create(
+            name="lock-runner-metric",
+            dataset=dataset,
+            organization=org,
+            workspace=workspace,
+            template=template,
+            pinned_version=v1 if pinned else None,
+            config={"mapping": {}},
+        )
+
+        holder = connection.copy()
+        try:
+            holder.set_autocommit(False)
+            with holder.cursor() as cursor:
+                cursor.execute(
+                    f'LOCK TABLE "{EvalTemplateVersion._meta.db_table}" '
+                    "IN ACCESS EXCLUSIVE MODE"
+                )
+            with connection.cursor() as cursor:
+                cursor.execute("SET lock_timeout = '200ms'")
+            with override_settings(**{SETTING_NAME: 0}):
+                if pinned:
+                    with pytest.raises(OperationalError, match="lock timeout"):
+                        EvaluationRunner(user_eval_metric_id=metric.id)
+                else:
+                    runner = EvaluationRunner(user_eval_metric_id=metric.id)
+                    assert runner.version_number is None
+        finally:
+            holder.rollback()
+            holder.close()
+            with connection.cursor() as cursor:
+                cursor.execute("RESET lock_timeout")
+
+        metric.refresh_from_db()
+        # The unpinned run's status write lands after the failed read.
+        assert (metric.status == StatusType.RUNNING.value) is (not pinned)
 
     def test_dataset_runner_keeps_pinned_version_join_when_on(self):
         from django.test.utils import CaptureQueriesContext

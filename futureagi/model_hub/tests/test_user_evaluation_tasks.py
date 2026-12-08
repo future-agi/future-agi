@@ -218,7 +218,6 @@ class TestProcessSingleEvaluation:
         update_kwargs = update_mock.call_args.kwargs
         assert update_kwargs["status"] == StatusType.NOT_STARTED.value
         assert isinstance(update_kwargs["updated_at"], datetime)
-        assert mock_eval_metric.updated_at == update_kwargs["updated_at"]
 
 
 class TestProcessExperimentEvaluation:
