@@ -25,6 +25,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../../hooks/useFalconAPI", () => mocks);
 
 const AUTH_URL = "https://auth.example.test/authorize?x=1";
+// Every attempt opens a window of its own name.
+const POPUP_NAME = expect.stringMatching(/^falcon_oauth_[a-z0-9]+_\d+$/);
 const POPUP_FEATURES = "width=600,height=700,popup=yes";
 // The callback page is served by the API host.
 const API_ORIGIN = new URL(HOST_API, window.location.href).origin;
@@ -124,7 +126,7 @@ describe("Customize panel — connector sign-in popup", () => {
     expect(openSpy).toHaveBeenCalledTimes(2);
     expect(openSpy).toHaveBeenLastCalledWith(
       AUTH_URL,
-      "falcon_oauth",
+      POPUP_NAME,
       POPUP_FEATURES,
     );
     // Another authenticate call would rotate the OAuth state.
@@ -156,41 +158,183 @@ describe("Customize panel — connector sign-in popup", () => {
 
     expect(openSpy).toHaveBeenLastCalledWith(
       AUTH_URL,
-      "falcon_oauth",
+      POPUP_NAME,
       POPUP_FEATURES,
     );
     expect(mocks.authenticateConnector).toHaveBeenCalledTimes(1);
   });
 
-  it("offers recovery without saying blocked when the popup is closed early", async () => {
+  it("says a refused sign-in address on the saved connector after saving", async () => {
+    mocks.createConnector.mockResolvedValue({ result: NEW_DETAIL });
+    // Only an https authorization page is opened.
+    mocks.authenticateConnector.mockResolvedValue({
+      authorization_url: "http://auth.example.test/authorize?x=1",
+    });
+
+    renderPanel();
+    fireEvent.click(await screen.findByText("Connectors"));
+    fireEvent.click(await screen.findByTitle("Add connector"));
+    fireEvent.change(await screen.findByPlaceholderText("Name"), {
+      target: { value: "Acme" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("Remote MCP server URL"), {
+      target: { value: "https://mcp.acme.test/mcp" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+
+    // The editor has closed, so the message is on the saved connector.
+    expect(
+      await screen.findByText(
+        "The connector's sign-in address is not allowed.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Add custom connector")).not.toBeInTheDocument();
+    expect(openSpy).not.toHaveBeenCalled();
+  });
+
+  it("shows the record authentication returns after saving a connector without OAuth", async () => {
+    // Without OAuth, authenticate tests the connection and returns the
+    // updated record, not an authorization url.
+    const pending = { ...NEW_DETAIL, auth_type: "none" };
+    const verified = {
+      ...pending,
+      is_verified: true,
+      discovered_tools: [{ name: "search_docs", description: "Search." }],
+      enabled_tool_names: ["search_docs"],
+    };
+    mocks.createConnector.mockResolvedValue({ result: pending });
+    mocks.getConnector.mockResolvedValue(pending);
+    let finishAuth;
+    mocks.authenticateConnector.mockReturnValue(
+      new Promise((resolve) => {
+        finishAuth = resolve;
+      }),
+    );
+
+    renderPanel();
+    fireEvent.click(await screen.findByText("Connectors"));
+    fireEvent.click(await screen.findByTitle("Add connector"));
+    fireEvent.change(await screen.findByPlaceholderText("Name"), {
+      target: { value: "Acme" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("Remote MCP server URL"), {
+      target: { value: "https://mcp.acme.test/mcp" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+
+    // The detail read the save started lands first, from before
+    // authentication: pending, no tools.
+    await waitFor(() =>
+      expect(mocks.getConnector).toHaveBeenCalledWith("conn-new"),
+    );
+    expect(
+      await screen.findByText(/No tools discovered yet/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Pending")).toBeInTheDocument();
+    await waitFor(() => expect(mocks.authenticateConnector).toHaveBeenCalled());
+
+    await act(async () => {
+      finishAuth({
+        status: true,
+        result: verified,
+        message: "Connected successfully",
+      });
+    });
+
+    expect(await screen.findByText("search_docs")).toBeInTheDocument();
+    expect(screen.getByText("Connected")).toBeInTheDocument();
+    expect(
+      screen.queryByText(/No tools discovered yet/i),
+    ).not.toBeInTheDocument();
+    expect(openSpy).not.toHaveBeenCalled();
+  });
+
+  it("offers a fresh sign-in when the popup closes without reporting back", async () => {
     const popup = { closed: false };
     openSpy.mockReturnValue(popup);
 
     fireEvent.click(await openOAuthConnector());
     await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(1));
     expect(
-      screen.queryByRole("button", { name: /continue sign-in/i }),
+      screen.queryByRole("button", { name: /sign in again/i }),
     ).not.toBeInTheDocument();
 
+    // The connector is read again first; a failed exchange is stored on it.
+    mocks.getConnector.mockResolvedValue({
+      ...OAUTH_DETAIL,
+      last_error: "invalid_grant",
+    });
     popup.closed = true;
 
     expect(
       await screen.findByText(
-        /closed before sign-in finished/i,
+        /sign-in did not report back/i,
         {},
         { timeout: 3000 },
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/blocked/i)).not.toBeInTheDocument();
+    expect(await screen.findByText("invalid_grant")).toBeInTheDocument();
+
+    // The first url may have been used, so a new one is asked for.
+    const freshUrl = "https://auth.example.test/authorize?x=2";
+    mocks.authenticateConnector.mockResolvedValue({
+      authorization_url: freshUrl,
+    });
+    openSpy.mockReturnValue({ closed: false });
+    fireEvent.click(screen.getByRole("button", { name: /sign in again/i }));
+
+    await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(2));
+    expect(openSpy).toHaveBeenLastCalledWith(
+      freshUrl,
+      POPUP_NAME,
+      POPUP_FEATURES,
+    );
+    expect(mocks.authenticateConnector).toHaveBeenCalledTimes(2);
+    await waitFor(() =>
+      expect(
+        screen.queryByText(/sign-in did not report back/i),
+      ).not.toBeInTheDocument(),
+    );
+  });
+
+  it("treats a popup that signed in but never reported back as signed in", async () => {
+    mocks.discoverConnectorTools.mockResolvedValue({});
+    const popup = { closed: false };
+    openSpy.mockReturnValue(popup);
+
+    fireEvent.click(await openOAuthConnector());
+    await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(1));
+
+    // The callback page signed the connector in, but its post never arrived:
+    // a Cross-Origin-Opener-Policy cut window.opener, so the popup reads as
+    // closed here and no message comes.
+    mocks.getConnector.mockResolvedValue({
+      ...OAUTH_DETAIL,
+      is_verified: true,
+      last_error: "",
+    });
+    popup.closed = true;
+
+    await waitFor(
+      () =>
+        expect(mocks.discoverConnectorTools).toHaveBeenCalledWith(
+          "conn-oauth",
+        ),
+      { timeout: 3000 },
+    );
     expect(
-      screen.getByRole("button", { name: /continue sign-in/i }),
-    ).toBeInTheDocument();
+      screen.queryByText(/sign-in did not report back/i),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /sign in again/i }),
+    ).not.toBeInTheDocument();
   });
 
   it("drops the notice once the callback arrives", async () => {
     mocks.discoverConnectorTools.mockResolvedValue({});
-    // Opened, then closed early: the notice shows while the popup's own
-    // callback is still in flight.
+    // Read as closed with no callback: the notice shows while the popup's
+    // own callback is still in flight.
     const popup = { closed: false };
     openSpy.mockReturnValue(popup);
 
@@ -198,7 +342,7 @@ describe("Customize panel — connector sign-in popup", () => {
     await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(1));
     popup.closed = true;
     await screen.findByText(
-      /closed before sign-in finished/i,
+      /sign-in did not report back/i,
       {},
       { timeout: 3000 },
     );
@@ -207,8 +351,11 @@ describe("Customize panel — connector sign-in popup", () => {
 
     await waitFor(() =>
       expect(
-        screen.queryByText(/closed before sign-in finished/i),
+        screen.queryByText(/sign-in did not report back/i),
       ).not.toBeInTheDocument(),
+    );
+    await waitFor(() =>
+      expect(mocks.discoverConnectorTools).toHaveBeenCalledWith("conn-oauth"),
     );
   });
 });
@@ -368,17 +515,70 @@ describe("Customize panel — connector OAuth errors", () => {
     fireEvent.click(await openOAuthConnector());
     await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(1));
 
-    const reason = "Token exchange failed: invalid_grant";
+    // As the backend sends them: it stores the bare reason as last_error and
+    // the callback page posts it with a prefix.
+    const stored = "invalid_grant";
+    const posted = `Token exchange failed: ${stored}`;
     mocks.getConnector.mockResolvedValue({
       ...OAUTH_DETAIL,
-      last_error: reason,
+      last_error: stored,
     });
 
-    await postCallback(popup, { status: "error", message: reason });
+    await postCallback(popup, { status: "error", message: posted });
 
-    // getByText throws on two matches: the stored error and the callback
-    // message are the same text and must not be listed twice.
-    await waitFor(() => expect(screen.getByText(reason)).toBeInTheDocument());
+    // The reload lands with the stored reason...
+    expect(await screen.findByText(stored)).toBeInTheDocument();
+    // ...and the callback's copy of it is not listed as a second error.
+    expect(screen.queryByText(posted)).not.toBeInTheDocument();
+    expect(screen.getAllByText(/invalid_grant/)).toHaveLength(1);
+  });
+
+  it("keeps the stored reason once when the callback cut it short", async () => {
+    fireEvent.click(await openOAuthConnector());
+    await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(1));
+
+    // The callback page keeps 300 characters, the stored error 500.
+    const stored = `invalid_grant: ${"x".repeat(400)}`;
+    const posted = `Token exchange failed: ${stored}`.slice(0, 300);
+    mocks.getConnector.mockResolvedValue({
+      ...OAUTH_DETAIL,
+      last_error: stored,
+    });
+
+    await postCallback(popup, { status: "error", message: posted });
+
+    expect(await screen.findByText(stored)).toBeInTheDocument();
+    expect(screen.queryByText(posted)).not.toBeInTheDocument();
+  });
+
+  it("keeps what the user typed when an error callback arrives under the editor", async () => {
+    fireEvent.click(await openOAuthConnector());
+    await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(await screen.findByPlaceholderText("Name"), {
+      target: { value: "GitHub (work)" },
+    });
+    // A reload returns a new record object, as a real fetch does; replacing
+    // the record under the editor is what would reset the form.
+    mocks.getConnector.mockImplementation(() =>
+      Promise.resolve({ ...OAUTH_DETAIL }),
+    );
+    const detailLoads = mocks.getConnector.mock.calls.length;
+
+    await postCallback(popup, {
+      status: "error",
+      message: "Consent was denied.",
+    });
+    await waitFor(() =>
+      expect(mocks.getConnector.mock.calls.length).toBeGreaterThan(detailLoads),
+    );
+    // Let the reload's response land.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(screen.getByPlaceholderText("Name")).toHaveValue("GitHub (work)");
   });
 
   it("keeps the error on the connector that opened the popup after the selection moves", async () => {

@@ -35,7 +35,7 @@ import useFalconStore from "../store/useFalconStore";
 import ToolsSkeleton from "./ToolsSkeleton";
 import ConnectorDetailError from "./ConnectorDetailError";
 import { useConnectorToolPermissions } from "../hooks/useConnectorToolPermissions";
-import { useOAuthPopup } from "../hooks/useOAuthPopup";
+import { repeatsStoredError, useOAuthPopup } from "../hooks/useOAuthPopup";
 import OAuthSignInNotice from "./OAuthSignInNotice";
 import {
   LAST_ENABLED_TOOL_HINT,
@@ -1274,6 +1274,7 @@ function ConnectorDetailPanel({
   onContinueSignIn,
   signInError,
   onSignInError,
+  onAuthenticated,
 }) {
   const theme = useTheme();
 
@@ -1364,7 +1365,16 @@ function ConnectorDetailPanel({
             // the saved connector's detail view.
             onSignIn?.(connectorData.id, safeAuthUrl.href);
           } else if (authUrl) {
-            setError("The connector's sign-in address is not allowed.");
+            // The editor has closed; say it on the saved connector instead.
+            onSignInError?.(
+              connectorData.id,
+              "The connector's sign-in address is not allowed.",
+            );
+          } else {
+            // Without OAuth, authenticate tests the connection and returns the
+            // connector's updated record: verification, tools or the failure.
+            const updated = authResult?.result || authResult;
+            if (updated?.id === connectorData.id) onAuthenticated?.(updated);
           }
         } catch (authErr) {
           // The connector is saved; only its sign-in setup failed. Say so on
@@ -1735,7 +1745,7 @@ function ConnectorDetailPanel({
       )}
 
       {/* Plain text: the message may come from a callback page or server. */}
-      {signInError && signInError !== lastError && (
+      {signInError && !repeatsStoredError(signInError, lastError) && (
         <Alert severity="error" sx={{ mb: 2 }}>
           {signInError}
         </Alert>
@@ -1745,6 +1755,7 @@ function ConnectorDetailPanel({
         <OAuthSignInNotice
           notice={signInNotice}
           onContinue={onContinueSignIn}
+          onSignInAgain={() => onReauth?.(connector.id)}
         />
       )}
 
@@ -2010,6 +2021,7 @@ ConnectorDetailPanel.propTypes = {
   onContinueSignIn: PropTypes.func,
   signInError: PropTypes.string,
   onSignInError: PropTypes.func,
+  onAuthenticated: PropTypes.func,
 };
 
 // Tool row component for clean per-item rendering
@@ -2270,6 +2282,20 @@ export default function CustomizePanel() {
     selectedIdRef.current = selectedItem?.id ?? null;
   }, [selectedItem?.id]);
 
+  // Likewise for the editor: while it is open, a late reload must not replace
+  // the record under it, since the form resets whenever that record changes.
+  const isEditingConnectorRef = useRef(false);
+  useEffect(() => {
+    isEditingConnectorRef.current = isEditingConnector;
+  }, [isEditingConnector]);
+
+  // Shows a freshly read connector record when it is the one on screen and no
+  // editor is open on it.
+  const showConnectorRecord = useCallback((detail) => {
+    if (!detail?.id || isEditingConnectorRef.current) return;
+    setSelectedItem((prev) => (prev?.id === detail.id ? detail : prev));
+  }, []);
+
   // The popup's callback page reports back for the connector the popup was
   // opened for, which need not be the one selected now. The hook only passes
   // messages that came from the popup it opened.
@@ -2290,7 +2316,12 @@ export default function CustomizePanel() {
           // Tool discovery may have already been done by the backend callback;
           // if this fails, the connector data from loadConnectors is still valid.
         }
-        if (selectedIdRef.current !== connectorId) return;
+        // Re-selecting closes the editor, so leave a moved selection and an
+        // open editor alone, before the list read and again after it.
+        const stillShown = () =>
+          selectedIdRef.current === connectorId &&
+          !isEditingConnectorRef.current;
+        if (!stillShown()) return;
 
         // Re-select through handleSelectItem rather than assigning the row:
         // the list serializer carries neither discovered_tools nor
@@ -2299,6 +2330,7 @@ export default function CustomizePanel() {
         // takes a ticket, so a slow response can't land on a newer selection.
         try {
           const data = await fetchConnectors();
+          if (!stillShown()) return;
           const results = data.results || data || [];
           const updated = results.find((c) => c.id === connectorId);
           if (updated) await handleSelectItem(updated);
@@ -2319,21 +2351,39 @@ export default function CustomizePanel() {
       loadConnectors();
       try {
         const { getConnector } = await import("../hooks/useFalconAPI");
-        const detail = await getConnector(connectorId);
-        if (!detail?.id) return;
-        setSelectedItem((prev) => (prev?.id === connectorId ? detail : prev));
+        showConnectorRecord(await getConnector(connectorId));
       } catch {
         // The message above stays; the list reload already ran.
       }
     },
-    [loadConnectors, handleSelectItem, setSignInError],
+    [loadConnectors, handleSelectItem, setSignInError, showConnectorRecord],
+  );
+
+  // Asked by the popup hook when the popup reads as closed with no callback:
+  // the callback page may have signed the connector in without reaching us.
+  // When it did not, the record read here is shown, as it may carry the
+  // reason (a failed token exchange is stored as last_error); a success
+  // reloads through the callback path instead.
+  const isConnectorSignedIn = useCallback(
+    async (connectorId) => {
+      const { getConnector } = await import("../hooks/useFalconAPI");
+      const detail = await getConnector(connectorId);
+      if (detail?.is_verified && !detail?.last_error) return true;
+      loadConnectors();
+      showConnectorRecord(detail);
+      return false;
+    },
+    [loadConnectors, showConnectorRecord],
   );
 
   const {
     notice: signInNotice,
     startSignIn,
     continueSignIn,
-  } = useOAuthPopup({ onCallback: handleOAuthCallback });
+  } = useOAuthPopup({
+    onCallback: handleOAuthCallback,
+    isSignedIn: isConnectorSignedIn,
+  });
 
   const handleCreateSkill = useCallback(() => {
     abandonDetailRequest();
@@ -2388,6 +2438,9 @@ export default function CustomizePanel() {
     [abandonDetailRequest],
   );
 
+  // The detail read the latest save started, and for which connector.
+  const savedDetailRequestRef = useRef(null);
+
   const handleConnectorSaved = useCallback(
     (saved) => {
       loadConnectors();
@@ -2395,6 +2448,10 @@ export default function CustomizePanel() {
         // Land on the saved connector, not an empty pane: sign-in starts right
         // after this and its blocked-popup notice is shown on that connector.
         handleSelectItem(saved);
+        savedDetailRequestRef.current = {
+          id: saved.id,
+          ticket: detailRequestRef.current,
+        };
         return;
       }
       abandonDetailRequest();
@@ -2402,6 +2459,24 @@ export default function CustomizePanel() {
       setIsEditingConnector(false);
     },
     [loadConnectors, abandonDetailRequest, handleSelectItem],
+  );
+
+  // Authentication right after a save returns a non-OAuth connector's updated
+  // record. The detail read the save started may carry the record from before
+  // authentication and land after this, so this record replaces it and that
+  // read is dropped. Only while that read is still the latest request: a newer
+  // selection, the editor or a tab change has moved the ticket and keeps its
+  // own record.
+  const handleConnectorAuthenticated = useCallback(
+    (updated) => {
+      loadConnectors();
+      const saved = savedDetailRequestRef.current;
+      if (!saved || saved.id !== updated?.id) return;
+      if (saved.ticket !== detailRequestRef.current) return;
+      abandonDetailRequest();
+      setSelectedItem((prev) => (prev?.id === updated.id ? updated : prev));
+    },
+    [loadConnectors, abandonDetailRequest],
   );
 
   const handleReauth = useCallback(
@@ -2431,8 +2506,9 @@ export default function CustomizePanel() {
             }
             return;
           }
-          // A blocked or early-closed popup becomes a notice with a Continue
-          // button that reuses this url rather than authenticating again.
+          // A blocked popup becomes a notice whose Continue button reuses
+          // this url; one that closes without reporting back offers a new
+          // sign-in.
           startSignIn(connectorId, safeAuthUrl.href);
           return; // postMessage handler will refresh when popup completes
         }
@@ -2534,9 +2610,12 @@ export default function CustomizePanel() {
             signInNotice={signInNotice}
             onContinueSignIn={continueSignIn}
             signInError={
-              selectedItem?.id != null ? signInErrors[selectedItem.id] : undefined
+              selectedItem?.id != null
+                ? signInErrors[selectedItem.id]
+                : undefined
             }
             onSignInError={setSignInError}
+            onAuthenticated={handleConnectorAuthenticated}
             onCancelEdit={() => setIsEditingConnector(false)}
           />
         )}

@@ -90,16 +90,21 @@ def test_time_section_tracks_the_clock(monkeypatch):
     assert "2026-10-01" not in built
 
 
-# Dashboard links the prompt asks the model to write. Falcon's dataset
-# completion card already deep-links to /dashboard/develop/{id}.
+# Every dashboard link the prompt asks the model to write, <id> standing for an
+# id. Falcon's dataset completion card already deep-links to
+# /dashboard/develop/{id}. The frontend test "Falcon-recommended dashboard
+# links" runs each of these through the real route matcher, so a link added to
+# the prompt goes into both lists.
+PROMPT_DASHBOARD_LINKS = {"/dashboard/develop/<id>", "/dashboard/observe"}
 LINK_RE = re.compile(r"/dashboard/[A-Za-z0-9_<>/\-]*[A-Za-z0-9_>]")
-DASHBOARD_ROUTES = (
+ROUTE_MATCHER_TEST = (
     Path(__file__).resolve().parents[4]
     / "frontend"
     / "src"
     / "routes"
     / "sections"
-    / "dashboard.jsx"
+    / "__tests__"
+    / "dashboard-routes.test.jsx"
 )
 
 
@@ -109,17 +114,13 @@ def test_dataset_links_use_the_dataset_detail_route(prompt):
     assert "/dashboard/data" not in prompt
 
 
-def test_every_dashboard_link_in_the_prompt_is_a_frontend_route(prompt):
-    if not DASHBOARD_ROUTES.exists():
+def test_the_prompt_writes_exactly_the_route_checked_links(prompt):
+    assert set(LINK_RE.findall(prompt)) == PROMPT_DASHBOARD_LINKS
+
+
+def test_the_frontend_route_matcher_checks_every_prompt_link():
+    if not ROUTE_MATCHER_TEST.exists():
         pytest.skip("frontend sources are not part of this checkout")
-    source = DASHBOARD_ROUTES.read_text()
-    links = LINK_RE.findall(prompt)
-    assert "/dashboard/develop/<id>" in links
-    assert "/dashboard/observe" in links
-    for link in links:
-        for segment in link.split("/")[2:]:
-            if segment.startswith("<"):
-                # An id placeholder needs a parameter route somewhere.
-                assert 'path: ":' in source, link
-            else:
-                assert f'path: "{segment}"' in source, link
+    source = ROUTE_MATCHER_TEST.read_text()
+    for link in sorted(PROMPT_DASHBOARD_LINKS):
+        assert f'"{link}"' in source, link

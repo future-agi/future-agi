@@ -26,7 +26,9 @@ vi.mock("src/utils/axios", () => ({
 
 // The callback page is served by the API host.
 const API_ORIGIN = new URL(HOST_API, window.location.href).origin;
-const AUTH_URL ="https://auth.example.test/authorize?x=1";
+const AUTH_URL = "https://auth.example.test/authorize?x=1";
+// Every attempt opens a window of its own name.
+const POPUP_NAME = expect.stringMatching(/^falcon_oauth_[a-z0-9]+_\d+$/);
 const AUTHENTICATE_URL = "/falcon-ai/mcp-connectors/conn-oauth/authenticate/";
 
 const LIST_ROW = {
@@ -55,7 +57,7 @@ const postCallback = async (source, data, origin = API_ORIGIN) => {
   });
 };
 
-const authenticateCalls =() =>
+const authenticateCalls = () =>
   mocks.post.mock.calls.filter(([url]) => url === AUTHENTICATE_URL);
 
 const renderPage = () =>
@@ -112,14 +114,14 @@ describe("Connector settings — sign-in popup", () => {
     expect(openSpy).toHaveBeenCalledTimes(2);
     expect(openSpy).toHaveBeenLastCalledWith(
       AUTH_URL,
-      "falcon_oauth",
+      POPUP_NAME,
       "width=600,height=700,popup=yes",
     );
     // Another authenticate call would rotate the OAuth state.
     expect(authenticateCalls()).toHaveLength(1);
   });
 
-  it("offers recovery without saying blocked when the popup is closed early", async () => {
+  it("offers a fresh sign-in when the popup closes without reporting back", async () => {
     const popup = { closed: false };
     openSpy.mockReturnValue(popup);
 
@@ -130,29 +132,136 @@ describe("Connector settings — sign-in popup", () => {
     );
     await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(1));
     expect(
-      screen.queryByRole("button", { name: /continue sign-in/i }),
+      screen.queryByRole("button", { name: /sign in again/i }),
     ).not.toBeInTheDocument();
 
+    // The connector is read again first; a failed exchange is stored on it.
+    mocks.get.mockImplementation((url) => {
+      if (url === "/falcon-ai/mcp-connectors/") {
+        return Promise.resolve({ data: { results: [LIST_ROW] } });
+      }
+      if (url === "/falcon-ai/mcp-connectors/conn-oauth/") {
+        return Promise.resolve({
+          data: { result: { ...DETAIL, last_error: "invalid_grant" } },
+        });
+      }
+      return Promise.resolve({ data: {} });
+    });
     popup.closed = true;
 
     expect(
       await screen.findByText(
-        /closed before sign-in finished/i,
+        /sign-in did not report back/i,
         {},
         { timeout: 3000 },
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/blocked/i)).not.toBeInTheDocument();
+    expect(await screen.findByText("invalid_grant")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /continue sign-in/i }));
+    // The first url may have been used, so a new one is asked for.
+    const freshUrl = "https://auth.example.test/authorize?x=2";
+    mocks.post.mockImplementation((url) =>
+      Promise.resolve({
+        data: url === AUTHENTICATE_URL ? { authorization_url: freshUrl } : {},
+      }),
+    );
+    openSpy.mockReturnValue({ closed: false });
+    fireEvent.click(screen.getByRole("button", { name: /sign in again/i }));
 
-    expect(openSpy).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(2));
     expect(openSpy).toHaveBeenLastCalledWith(
-      AUTH_URL,
-      "falcon_oauth",
+      freshUrl,
+      POPUP_NAME,
       "width=600,height=700,popup=yes",
     );
-    expect(authenticateCalls()).toHaveLength(1);
+    expect(authenticateCalls()).toHaveLength(2);
+    await waitFor(() =>
+      expect(
+        screen.queryByText(/sign-in did not report back/i),
+      ).not.toBeInTheDocument(),
+    );
+  });
+
+  it("treats a popup that signed in but never reported back as signed in", async () => {
+    const popup = { closed: false };
+    openSpy.mockReturnValue(popup);
+
+    renderPage();
+    fireEvent.click(await screen.findByText("GitHub"));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /re-authenticate/i }),
+    );
+    await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(1));
+
+    // The callback page signed the connector in, but a
+    // Cross-Origin-Opener-Policy cut window.opener: no message arrives and
+    // the popup reads as closed here.
+    mocks.get.mockImplementation((url) => {
+      if (url === "/falcon-ai/mcp-connectors/") {
+        return Promise.resolve({
+          data: { results: [{ ...LIST_ROW, is_verified: true }] },
+        });
+      }
+      if (url === "/falcon-ai/mcp-connectors/conn-oauth/") {
+        return Promise.resolve({
+          data: { result: { ...DETAIL, is_verified: true, last_error: "" } },
+        });
+      }
+      return Promise.resolve({ data: {} });
+    });
+    popup.closed = true;
+
+    // The success path runs: tool discovery for that connector.
+    await waitFor(
+      () =>
+        expect(
+          mocks.post.mock.calls.filter(([url]) => url.includes("discover")),
+        ).toHaveLength(1),
+      { timeout: 3000 },
+    );
+    expect(
+      screen.queryByText(/sign-in did not report back/i),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /sign in again/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows a failed token exchange once, from the reloaded last_error", async () => {
+    const popup = { closed: false };
+    openSpy.mockReturnValue(popup);
+
+    renderPage();
+    fireEvent.click(await screen.findByText("GitHub"));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /re-authenticate/i }),
+    );
+    await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(1));
+
+    // As the backend sends them: it stores the bare reason as last_error and
+    // the callback page posts it with a prefix.
+    const stored = "invalid_grant";
+    const posted = `Token exchange failed: ${stored}`;
+    mocks.get.mockImplementation((url) => {
+      if (url === "/falcon-ai/mcp-connectors/") {
+        return Promise.resolve({ data: { results: [LIST_ROW] } });
+      }
+      if (url === "/falcon-ai/mcp-connectors/conn-oauth/") {
+        return Promise.resolve({
+          data: { result: { ...DETAIL, last_error: stored } },
+        });
+      }
+      return Promise.resolve({ data: {} });
+    });
+
+    await postCallback(popup, { status: "error", message: posted });
+
+    // The reload lands with the stored reason...
+    expect(await screen.findByText(stored)).toBeInTheDocument();
+    // ...and the callback's copy of it is not listed as a second error.
+    expect(screen.queryByText(posted)).not.toBeInTheDocument();
+    expect(screen.getAllByText(/invalid_grant/)).toHaveLength(1);
   });
 
   it("shows an error callback on the connector that opened the popup and reloads it", async () => {

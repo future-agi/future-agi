@@ -31,20 +31,55 @@ const OAUTH_POPUP_NAME = "falcon_oauth";
 const OAUTH_POPUP_FEATURES = "width=600,height=700,popup=yes";
 const POPUP_POLL_MS = 500;
 
+// Every attempt gets a window of its own, so the window a callback comes from
+// tells which attempt it belongs to: a reused window would carry an earlier
+// attempt's late callback into a newer one. The names are numbered module-wide,
+// so two pages using this hook never share one, and carry a per-load token, so
+// a popup left open across a reload is not reused either.
+const POPUP_LOAD_TOKEN = Date.now().toString(36);
+let popupCount = 0;
+
+// The callback page reports a failed token exchange as this prefix plus the
+// reason, and the backend stores the bare reason as the connector's last_error.
+const TOKEN_EXCHANGE_FAILED = "Token exchange failed: ";
+
+// Whether a sign-in error from the callback page only repeats the connector's
+// stored last_error, so a page that shows last_error should not list it again.
+// The page cuts its message shorter than the stored error, so a long reason
+// arrives as the start of last_error rather than all of it.
+export function repeatsStoredError(message, lastError) {
+  if (!message || !lastError) return false;
+  const reason = message.startsWith(TOKEN_EXCHANGE_FAILED)
+    ? message.slice(TOKEN_EXCHANGE_FAILED.length)
+    : message;
+  return lastError.startsWith(reason);
+}
+
 // Opens a connector's OAuth authorization page in a popup and keeps the way
 // back when that fails. The authorization URL arrives after slow awaits, so
-// the browser may refuse the popup (window.open returns null); the user may
-// also close an opened popup before the callback arrives. Either leaves a
-// `notice` the caller renders, and `continueSignIn` re-opens the SAME url from
-// the user's own click. It never asks the backend for a new URL, because every
-// authenticate call rotates the OAuth state.
+// the browser may refuse the popup (window.open returns null). That leaves a
+// "blocked" notice, and `continueSignIn` opens the SAME url from the user's own
+// click: that url never opened, so its OAuth state is unused, while asking the
+// backend again would rotate the state and lose the click.
 //
-// notice: null | { connectorId, authUrl, reason: "blocked" | "closed" }
+// A popup that reads as closed without a callback did not necessarily stop
+// early. The callback page posts only through window.opener, and a
+// Cross-Origin-Opener-Policy (on the callback page or the authorization
+// server's page) cuts that link and makes the popup read as closed here, even
+// while sign-in goes on in it. So `isSignedIn(connectorId)` is asked first:
+// when it resolves true, onCallback gets a success for that connector.
+// Otherwise, or when it fails, a "closed" notice says sign-in did not report
+// back. Its url may have been used by then, so that notice carries none: the
+// caller offers a fresh sign-in (a new authenticate call) instead.
+//
+// notice: null
+//   | { connectorId, authUrl, reason: "blocked" }
+//   | { connectorId, reason: "closed" }
 //
 // onCallback({ connectorId, status, message }) runs for every
 // falcon_oauth_callback message. connectorId is the connector the most recent
 // popup was opened for (null when none is pending), not whatever is selected.
-export function useOAuthPopup({ onCallback } = {}) {
+export function useOAuthPopup({ onCallback, isSignedIn } = {}) {
   const [notice, setNotice] = useState(null);
   const popupRef = useRef(null);
   const timerRef = useRef(null);
@@ -53,11 +88,16 @@ export function useOAuthPopup({ onCallback } = {}) {
   // message whose event.source is this window is a real callback; null when the
   // popup was blocked, so nothing can be valid then.
   const openedWindowRef = useRef(null);
+  // Moves on every new attempt, every settled one and unmount, so an
+  // isSignedIn answer that arrives after any of those is dropped.
+  const attemptRef = useRef(0);
   const onCallbackRef = useRef(onCallback);
+  const isSignedInRef = useRef(isSignedIn);
 
   useEffect(() => {
     onCallbackRef.current = onCallback;
-  }, [onCallback]);
+    isSignedInRef.current = isSignedIn;
+  }, [onCallback, isSignedIn]);
 
   const stopWatching = useCallback(() => {
     if (timerRef.current !== null) {
@@ -67,13 +107,53 @@ export function useOAuthPopup({ onCallback } = {}) {
     popupRef.current = null;
   }, []);
 
+  // Ends the pending attempt and reports it. Nothing from its popup is
+  // believed after this, so one attempt is reported at most once.
+  const settle = useCallback(
+    (connectorId, status, message) => {
+      pendingConnectorRef.current = null;
+      openedWindowRef.current = null;
+      attemptRef.current += 1;
+      stopWatching();
+      setNotice(null);
+      onCallbackRef.current?.({ connectorId, status, message });
+    },
+    [stopWatching],
+  );
+
+  const handleClosed = useCallback(
+    async (connectorId) => {
+      stopWatching();
+      const attempt = attemptRef.current;
+      let signedIn = false;
+      try {
+        signedIn = Boolean(await isSignedInRef.current?.(connectorId));
+      } catch {
+        signedIn = false;
+      }
+      // A newer attempt, the popup's own callback or unmount came first.
+      if (attempt !== attemptRef.current) return;
+      if (signedIn) {
+        settle(connectorId, "success");
+        return;
+      }
+      setNotice({ connectorId, reason: "closed" });
+    },
+    [stopWatching, settle],
+  );
+
   const openPopup = useCallback(
     (connectorId, authUrl) => {
       stopWatching();
+      attemptRef.current += 1;
+      // One sign-in window at a time, as when every attempt reused one window.
+      const previous = openedWindowRef.current;
+      if (previous && !previous.closed) previous.close?.();
       pendingConnectorRef.current = connectorId;
+      popupCount += 1;
       const popup = window.open(
         authUrl,
-        OAUTH_POPUP_NAME,
+        `${OAUTH_POPUP_NAME}_${POPUP_LOAD_TOKEN}_${popupCount}`,
         OAUTH_POPUP_FEATURES,
       );
       openedWindowRef.current = popup || null;
@@ -84,14 +164,11 @@ export function useOAuthPopup({ onCallback } = {}) {
       setNotice(null);
       popupRef.current = popup;
       timerRef.current = window.setInterval(() => {
-        if (popupRef.current?.closed) {
-          stopWatching();
-          setNotice({ connectorId, authUrl, reason: "closed" });
-        }
+        if (popupRef.current?.closed) handleClosed(connectorId);
       }, POPUP_POLL_MS);
       return true;
     },
-    [stopWatching],
+    [stopWatching, handleClosed],
   );
 
   // Opens the popup for a freshly returned authorization url. Anything that is
@@ -106,8 +183,9 @@ export function useOAuthPopup({ onCallback } = {}) {
   );
 
   // Call straight from a click handler so the open has a fresh user gesture.
+  // Only a blocked attempt is continued: its url never opened.
   const continueSignIn = useCallback(() => {
-    if (!notice) return;
+    if (notice?.reason !== "blocked" || !notice.authUrl) return;
     openPopup(notice.connectorId, notice.authUrl);
   }, [notice, openPopup]);
 
@@ -125,23 +203,19 @@ export function useOAuthPopup({ onCallback } = {}) {
       // very window, so it passes the source check. The callback page is
       // served by the backend, so require the API's origin (see above).
       if (!isApiCallbackOrigin(event.origin)) return;
-      const connectorId = pendingConnectorRef.current;
-      pendingConnectorRef.current = null;
-      openedWindowRef.current = null;
-      stopWatching();
-      setNotice(null);
-      onCallbackRef.current?.({
-        connectorId,
-        status: event.data.status,
-        message: event.data.message,
-      });
+      settle(
+        pendingConnectorRef.current,
+        event.data.status,
+        event.data.message,
+      );
     };
     window.addEventListener("message", handler);
     return () => {
       window.removeEventListener("message", handler);
       stopWatching();
+      attemptRef.current += 1;
     };
-  }, [stopWatching]);
+  }, [stopWatching, settle]);
 
   return { notice, startSignIn, continueSignIn };
 }

@@ -28,12 +28,16 @@ import {
   toolActionErrorMessage,
 } from "src/sections/falcon-ai/components/connectorTools";
 import { useConnectorToolPermissions } from "src/sections/falcon-ai/hooks/useConnectorToolPermissions";
-import { useOAuthPopup } from "src/sections/falcon-ai/hooks/useOAuthPopup";
+import {
+  repeatsStoredError,
+  useOAuthPopup,
+} from "src/sections/falcon-ai/hooks/useOAuthPopup";
 import OAuthSignInNotice from "src/sections/falcon-ai/components/OAuthSignInNotice";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   falconAIQueryKeys,
   fetchConnectors,
+  getConnector,
   useConnector,
   createConnector,
   updateConnector,
@@ -146,6 +150,17 @@ export default function ConnectorSettingsPage() {
     });
   }, []);
 
+  // Reloads one connector's list row and detail record.
+  const reloadConnector = useCallback(
+    (connectorId) => {
+      queryClient.invalidateQueries({
+        queryKey: falconAIQueryKeys.connector(connectorId),
+      });
+      return loadConnectors({ showSpinner: false });
+    },
+    [queryClient, loadConnectors],
+  );
+
   const handleOAuthCallback = useCallback(
     async ({ connectorId, status, message }) => {
       // Every callback arrives here through the hook, which has already
@@ -163,10 +178,7 @@ export default function ConnectorSettingsPage() {
         if (connectorId === selectedId) {
           await refreshSelected(connectorId);
         } else {
-          queryClient.invalidateQueries({
-            queryKey: falconAIQueryKeys.connector(connectorId),
-          });
-          await loadConnectors({ showSpinner: false });
+          await reloadConnector(connectorId);
         }
         return;
       }
@@ -177,27 +189,35 @@ export default function ConnectorSettingsPage() {
           ? message
           : "Sign-in did not complete.",
       );
-      // Reload that connector's list row and detail record; no tool discovery,
-      // nothing was authorised.
-      queryClient.invalidateQueries({
-        queryKey: falconAIQueryKeys.connector(connectorId),
-      });
-      loadConnectors({ showSpinner: false });
+      // No tool discovery: nothing was authorised.
+      reloadConnector(connectorId);
     },
-    [
-      loadConnectors,
-      refreshSelected,
-      selectedId,
-      queryClient,
-      setSignInError,
-    ],
+    [reloadConnector, refreshSelected, selectedId, setSignInError],
+  );
+
+  // Asked by the popup hook when the popup reads as closed with no callback:
+  // the callback page may have signed the connector in without reaching us.
+  // When it did not, the connector is reloaded, as its record may carry the
+  // reason (a failed token exchange is stored as last_error); a success
+  // reloads through the callback path instead.
+  const isConnectorSignedIn = useCallback(
+    async (connectorId) => {
+      const detail = await getConnector(connectorId);
+      if (detail?.is_verified && !detail?.last_error) return true;
+      reloadConnector(connectorId);
+      return false;
+    },
+    [reloadConnector],
   );
 
   const {
     notice: signInNotice,
     startSignIn,
     continueSignIn,
-  } = useOAuthPopup({ onCallback: handleOAuthCallback });
+  } = useOAuthPopup({
+    onCallback: handleOAuthCallback,
+    isSignedIn: isConnectorSignedIn,
+  });
 
   useEffect(() => {
     loadConnectors();
@@ -601,8 +621,8 @@ function ConnectorDetail({
       // Only an https authorization page is opened.
       const safeAuthUrl = safeOAuthAuthorizationUrl(authUrl);
       if (safeAuthUrl) {
-        // A blocked or early-closed popup becomes a notice with a Continue
-        // button that reuses this url rather than authenticating again.
+        // A blocked popup becomes a notice whose Continue button reuses this
+        // url; one that closes without reporting back offers a new sign-in.
         onStartSignIn(connector.id, safeAuthUrl.href);
       } else if (authUrl) {
         setFeedback({
@@ -762,15 +782,17 @@ function ConnectorDetail({
         <OAuthSignInNotice
           notice={signInNotice}
           onContinue={onContinueSignIn}
+          onSignInAgain={reauthing ? undefined : handleReauth}
         />
       )}
 
       {/* Plain text: the message may come from a callback page or server. */}
-      {signInError && signInError !== connector.last_error && (
-        <Alert severity="error" sx={{ mb: 2 }}>
-          {signInError}
-        </Alert>
-      )}
+      {signInError &&
+        !repeatsStoredError(signInError, connector.last_error) && (
+          <Alert severity="error" sx={{ mb: 2 }}>
+            {signInError}
+          </Alert>
+        )}
 
       {toolError && (
         <Alert severity="warning" sx={{ mb: 2 }}>

@@ -309,11 +309,21 @@ describe("existing Evals and Tasks routes", () => {
   });
 });
 
-// Falcon's system prompt (futureagi/ee/falcon_ai/prompt_builder.py) asks the
-// model to link datasets and traces at these paths, and its dataset completion
-// card links to /dashboard/develop/{id}. Each must be served by the router.
+// Every dashboard link Falcon's system prompt
+// (futureagi/ee/falcon_ai/prompt_builder.py) asks the model to write, <id>
+// standing for a dataset id; its dataset completion card links to
+// /dashboard/develop/{id} too. test_prompt_builder.py checks that the prompt
+// writes exactly these links and that each one is listed here.
+const FALCON_PROMPT_LINKS = ["/dashboard/develop/<id>", "/dashboard/observe"];
+
 describe("Falcon-recommended dashboard links", () => {
   const DATASET_ID = "55555555-5555-4555-8555-555555555555";
+
+  it.each(FALCON_PROMPT_LINKS)("serves %s", (link) => {
+    const route = leafRoute(WITHOUT_FLAG, link.replace("<id>", DATASET_ID));
+    expect(route).toBeTruthy();
+    expect(route).not.toBe(CATCH_ALL);
+  });
 
   it("opens a dataset at /dashboard/develop/<id>", () => {
     const routes = [

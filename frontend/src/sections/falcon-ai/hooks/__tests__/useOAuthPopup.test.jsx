@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 
-import { useOAuthPopup } from "../useOAuthPopup";
+import { repeatsStoredError, useOAuthPopup } from "../useOAuthPopup";
 
 // The callback page is served by the API host.
 vi.mock("src/config-global", () => ({ HOST_API: "https://api.example.test" }));
@@ -89,5 +89,167 @@ describe("useOAuthPopup callback checks", () => {
     await post(popup, "https://auth.attacker.test");
     await post(popup, "https://api.example.test");
     expect(onCallback).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives each attempt its own window, so an earlier one cannot settle a later one", async () => {
+    popup.close = vi.fn();
+    const second = { closed: false };
+    openSpy.mockReturnValue(second);
+    act(() => {
+      view.result.current.startSignIn("c2", AUTH_URL);
+    });
+
+    const [[, firstName], [, secondName]] = openSpy.mock.calls;
+    expect(secondName).not.toBe(firstName);
+    // One sign-in window at a time: the superseded one is closed.
+    expect(popup.close).toHaveBeenCalledTimes(1);
+
+    // A late callback from the first attempt's window belongs to neither.
+    await post(popup, "https://api.example.test", {
+      ...SUCCESS,
+      status: "error",
+      message: "Late.",
+    });
+    expect(onCallback).not.toHaveBeenCalled();
+
+    await post(second, "https://api.example.test");
+    expect(onCallback).toHaveBeenCalledTimes(1);
+    expect(onCallback).toHaveBeenCalledWith({
+      connectorId: "c2",
+      status: "success",
+      message: undefined,
+    });
+  });
+});
+
+describe("useOAuthPopup when the popup closes without a callback", () => {
+  let openSpy;
+  let popup;
+  let onCallback;
+  let view;
+
+  const start = (isSignedIn) => {
+    view = renderHook(() => useOAuthPopup({ onCallback, isSignedIn }));
+    act(() => {
+      view.result.current.startSignIn("c1", AUTH_URL);
+    });
+  };
+
+  beforeEach(() => {
+    popup = { closed: false };
+    onCallback = vi.fn();
+    openSpy = vi.spyOn(window, "open").mockReturnValue(popup);
+  });
+
+  afterEach(() => {
+    view?.unmount();
+    view = undefined;
+    openSpy.mockRestore();
+  });
+
+  it("reports a sign-in that finished without reaching this window", async () => {
+    // A Cross-Origin-Opener-Policy cuts window.opener: the callback page signs
+    // the connector in, cannot post, and closes itself.
+    const isSignedIn = vi.fn().mockResolvedValue(true);
+    start(isSignedIn);
+
+    popup.closed = true;
+
+    await waitFor(() => expect(onCallback).toHaveBeenCalledTimes(1), {
+      timeout: 3000,
+    });
+    expect(isSignedIn).toHaveBeenCalledWith("c1");
+    expect(onCallback).toHaveBeenCalledWith({
+      connectorId: "c1",
+      status: "success",
+      message: undefined,
+    });
+    expect(view.result.current.notice).toBeNull();
+  });
+
+  it("says sign-in did not report back when the connector did not sign in", async () => {
+    const isSignedIn = vi.fn().mockResolvedValue(false);
+    start(isSignedIn);
+
+    popup.closed = true;
+
+    // No url to reopen: the popup may have used its OAuth state by now.
+    await waitFor(
+      () =>
+        expect(view.result.current.notice).toEqual({
+          connectorId: "c1",
+          reason: "closed",
+        }),
+      { timeout: 3000 },
+    );
+    expect(isSignedIn).toHaveBeenCalledWith("c1");
+    expect(onCallback).not.toHaveBeenCalled();
+
+    act(() => {
+      view.result.current.continueSignIn();
+    });
+    expect(openSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("says sign-in did not report back when the sign-in check fails", async () => {
+    start(vi.fn().mockRejectedValue(new Error("offline")));
+
+    popup.closed = true;
+
+    await waitFor(
+      () => expect(view.result.current.notice?.reason).toBe("closed"),
+      { timeout: 3000 },
+    );
+    expect(onCallback).not.toHaveBeenCalled();
+  });
+
+  it("continues a blocked attempt with the url already issued", () => {
+    openSpy.mockReturnValue(null);
+    start(vi.fn());
+
+    expect(view.result.current.notice).toEqual({
+      connectorId: "c1",
+      authUrl: AUTH_URL,
+      reason: "blocked",
+    });
+
+    openSpy.mockReturnValue(popup);
+    act(() => {
+      view.result.current.continueSignIn();
+    });
+    expect(openSpy).toHaveBeenCalledTimes(2);
+    expect(openSpy.mock.calls[1][0]).toBe(AUTH_URL);
+    expect(view.result.current.notice).toBeNull();
+  });
+});
+
+describe("repeatsStoredError", () => {
+  it("matches a failed token exchange against the reason stored for it", () => {
+    expect(
+      repeatsStoredError(
+        "Token exchange failed: invalid_grant",
+        "invalid_grant",
+      ),
+    ).toBe(true);
+  });
+
+  it("matches the callback's shortened copy of a long stored reason", () => {
+    const stored = `invalid_grant: ${"x".repeat(400)}`;
+    const posted = `Token exchange failed: ${stored}`.slice(0, 300);
+    expect(repeatsStoredError(posted, stored)).toBe(true);
+  });
+
+  it("matches the same text", () => {
+    expect(
+      repeatsStoredError("Consent was denied.", "Consent was denied."),
+    ).toBe(true);
+  });
+
+  it("keeps a different error, or one with nothing stored", () => {
+    expect(
+      repeatsStoredError("Consent was denied.", "Connection refused"),
+    ).toBe(false);
+    expect(repeatsStoredError("Consent was denied.", "")).toBe(false);
+    expect(repeatsStoredError("Consent was denied.", undefined)).toBe(false);
   });
 });
