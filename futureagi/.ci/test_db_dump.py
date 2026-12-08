@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -556,7 +557,8 @@ class SetupTest(Workspace):
         script = ROOT / ".github/actions/backend-test-packages/environment/setup.sh"
         for name, contents in {
             "uv": 'exit "$SYNC_STATUS"',
-            "docker": 'echo "$*" >> "$RUNNER_TEMP/services"; exit "$HEALTH_STATUS"',
+            # A pull succeeds: the service-health status belongs to `up` alone.
+            "docker": 'echo "$*" >> "$RUNNER_TEMP/services"; case " $* " in *" pull "*) exit 0 ;; esac; exit "$HEALTH_STATUS"',
         }.items():
             tool = self.dir / name
             tool.write_text("#!/bin/sh\n" + contents + "\n")
@@ -580,8 +582,67 @@ class SetupTest(Workspace):
                 self.assertIn(
                     f"dependency sync={sync} service health={health}", result.stderr
                 )
-                self.assertEqual(len(calls.read_text().splitlines()), 1)
-                self.assertIn("up -d --wait --wait-timeout 180", calls.read_text())
+                ups = [c for c in calls.read_text().splitlines() if " up " in c]
+                self.assertEqual(len(ups), 1)
+                # `up` never pulls, so the retried pull is the only one.
+                self.assertIn("up -d --pull never --wait --wait-timeout 180", ups[0])
+
+    def run_setup(self, profile, status=None, delay=0):
+        """Run setup.sh with a started prefetch whose status file is `status`."""
+        script = ROOT / ".github/actions/backend-test-packages/environment/setup.sh"
+        for name, contents in {
+            "uv": "exit 0",
+            # Each call records whether the prefetch had finished when it ran.
+            "docker": 'echo "$* $(test -s "$RUNNER_TEMP/service-pull.status" && echo finished)" >> "$RUNNER_TEMP/services"',
+        }.items():
+            tool = self.dir / name
+            tool.write_text("#!/bin/sh\n" + contents + "\n")
+            tool.chmod(0o755)
+        (self.dir / "services").unlink(missing_ok=True)
+        (self.dir / "service-pull.status").unlink(missing_ok=True)
+        (self.dir / "service-pull.log").write_text("Service image prefetch: log\n")
+        if status is not None:
+            threading.Timer(
+                delay, (self.dir / "service-pull.status").write_text, [f"{status}\n"]
+            ).start()
+        env = dict(
+            os.environ,
+            RUNNER_TEMP=str(self.dir),
+            PROFILE=profile,
+            PATH=f"{self.dir}:{os.environ['PATH']}",
+        )
+        result = subprocess.run(
+            ["bash", str(script)], env=env, capture_output=True, text=True
+        )
+        calls = self.dir / "services"
+        return result, calls.read_text().splitlines() if calls.exists() else []
+
+    def test_a_failed_prefetch_stops_before_up_with_a_clear_error(self):
+        for profile in ("baseline", "overlap", "tuned"):
+            with self.subTest(profile=profile):
+                result, calls = self.run_setup(profile, status=18)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(
+                    "The service image prefetch failed (exit 18); the test services are not started.",
+                    result.stdout,
+                )
+                self.assertIn("Service image prefetch: log", result.stdout)
+                self.assertEqual([c for c in calls if " up " in c], [])
+
+    def test_up_waits_for_the_prefetch_and_never_pulls(self):
+        for profile in ("baseline", "overlap"):
+            with self.subTest(profile=profile):
+                # The prefetch ends 1 s after setup.sh starts; `up` must come after.
+                result, calls = self.run_setup(profile, status=0, delay=1)
+                # setup.sh goes on to the Python import check, which this
+                # fixture has no venv for; the health gate's own line is the proof.
+                self.assertRegex(
+                    result.stdout, r"Service startup and health: \d+s \(exit 0\)"
+                )
+                self.assertEqual(len(calls), 1, calls)
+                self.assertIn("up -d --pull never --wait --wait-timeout 180", calls[0])
+                self.assertTrue(calls[0].endswith("finished"), calls[0])
+                self.assertIn("Service image prefetch: log", result.stdout)
 
 
 class ProducerTest(Workspace):
