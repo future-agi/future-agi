@@ -763,9 +763,10 @@ def _record_inputs(document):
     return reduced
 
 
-def _golden_evals(_organization, _workspace, modality):
+def _golden_evals(_organization, _workspace, modality, *, artifact_level=None):
     """The catalogue with nothing of the organization or workspace in it, so the
-    documents are the same on every run."""
+    documents are the same on every run. ``artifact_level`` is accepted as the
+    real catalogue takes it; the golden catalogue does not depend on it."""
     kinds = {"task_completion": ("voice", "text"), "tone": ("voice",)}
     return [
         {
