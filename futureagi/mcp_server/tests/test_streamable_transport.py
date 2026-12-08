@@ -448,9 +448,12 @@ async def test_streamable_http_accepts_an_api_key_before_its_expiry(
 async def test_bearer_transport_fails_closed_when_org_access_is_revoked(
     oauth_protocol_client, user, workspace
 ):
-    """The Bearer path carries no OrgApiKey, so the executor's tenant guards
-    are the only thing preventing a fallback into another tenant."""
+    """The Bearer path carries no OrgApiKey and resolves the tenant from the
+    token claim, so once the user's membership of that organization is
+    revoked the same token must be refused at authentication with a 401,
+    before any tool runs or any fallback tenant is resolved."""
     from accounts.models.organization_membership import OrganizationMembership
+    from mcp_server.oauth_utils import generate_oauth_token
     from model_hub.models.develop_dataset import Dataset
 
     membership = await sync_to_async(
@@ -460,24 +463,56 @@ async def test_bearer_transport_fails_closed_when_org_access_is_revoked(
     )()
     assert membership is not None, "expected an organization membership to revoke"
 
-    async with oauth_protocol_client() as client:
+    token, _ = await sync_to_async(generate_oauth_token)(
+        user.id,
+        user.organization_id,
+        workspace.id,
+        "test-client",
+        "context datasets",
+        expires_in=3600,
+    )
+
+    async with oauth_protocol_client(token=token) as client:
         before = await client.call_tool(
             "create_dataset", {"new_dataset_name": "oauth before revoke"}
         )
         assert before.isError is False, before
 
-        membership.is_active = False
-        await sync_to_async(membership.save)(update_fields=["is_active"])
+    membership.is_active = False
+    await sync_to_async(membership.save)(update_fields=["is_active"])
 
-        after = await client.call_tool(
-            "create_dataset", {"new_dataset_name": "oauth after revoke"}
-        )
-        listed = await client.call_tool("list_datasets", {})
+    # The refusal happens in the auth middleware, before the MCP app or any
+    # session is reached, so raw requests observe the 401 and its challenge.
+    after = await _post_raw_body(
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "create_dataset",
+                    "arguments": {"new_dataset_name": "oauth after revoke"},
+                },
+            }
+        ).encode(),
+        f"Bearer {token}",
+    )
+    listed = await _post_raw_body(
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {"name": "list_datasets", "arguments": {}},
+            }
+        ).encode(),
+        f"Bearer {token}",
+    )
 
-    assert after.isError is True
-    assert after.structuredContent["error"]["code"] == "HTTP_403"
-    assert listed.isError is True
-    assert listed.structuredContent["error"]["code"] == "HTTP_403"
+    for refused in (after, listed):
+        assert refused.status_code == 401
+        assert refused.json()["error"] == "invalid_token"
+        assert "oauth-protected-resource" in refused.headers["WWW-Authenticate"]
     assert not await sync_to_async(
         Dataset.no_workspace_objects.filter(name="oauth after revoke").exists
     )()
