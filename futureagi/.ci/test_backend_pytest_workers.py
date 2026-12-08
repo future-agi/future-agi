@@ -164,5 +164,23 @@ class ExclusiveMarkerTest(unittest.TestCase):
         self.assertIn("\n    exclusive: ", ini)
 
 
+class WorkerScopedQueryLogTest(unittest.TestCase):
+    """system.query_log is shared by every xdist worker's database.
+
+    These reads failed under four workers on other workers' statements.
+    """
+
+    def test_the_forward_history_reads_are_this_database_s_only(self):
+        path = (
+            "futureagi/tracer/tests/test_derived_metric_forward_history_clickhouse.py"
+        )
+        source = (ROOT / path).read_text(encoding="utf-8")
+        reads = source.split("system.query_log ")[1:]
+        self.assertEqual(len(reads), 4)
+        for read in reads:
+            statement = read.split(",\n", 1)[0]
+            self.assertIn("current_database = currentDatabase()", statement)
+
+
 if __name__ == "__main__":
     unittest.main()
