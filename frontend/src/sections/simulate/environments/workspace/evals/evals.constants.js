@@ -27,7 +27,7 @@ export const EVALS_COPY = {
   costTip: (item, { voice = true } = {}) => {
     const credits = item.credits_per_run;
     const judge = item.charges_judge_tokens;
-    const unit = voice ? "call" : "run";
+    const unit = voice ? "call" : "scenario";
     if (credits > 0)
       return `Metered at ${credits} credit${credits === 1 ? "" : "s"} per ${unit} graded${judge ? ", plus the judge's tokens" : ""}.`;
     return judge
@@ -108,6 +108,8 @@ export const ENV_SHAPE = PropTypes.shape({
   id: PropTypes.string,
   name: PropTypes.string,
   surface: PropTypes.string,
+  agentType: PropTypes.string,
+  agentMode: PropTypes.string,
   evalPreset: PropTypes.arrayOf(PropTypes.string),
 });
 

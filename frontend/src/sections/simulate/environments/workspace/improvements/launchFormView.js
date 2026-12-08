@@ -211,26 +211,24 @@ export function costLimitOf(text) {
 
 export function erroredRunStats(options) {
   const scenarios = options?.scenarios || [];
-  const explicitErrored =
-    options?.outcome_errored ??
-    options?.source_run?.outcome_errored ??
-    options?.errored_count ??
-    null;
-  const scenarioErrored = scenarios.filter(
-    (s) => s.errored === true || s.status === "error" || s.outcome === "error",
-  ).length;
-  const erroredCount =
-    typeof explicitErrored === "number" ? explicitErrored : scenarioErrored;
-  const unmeasuredCount = scenarios.filter((s) => s.passed == null).length;
+  const unmeasuredCount = scenarios.filter((s) => s && s.passed == null).length;
   const failedCount = scenarios.filter(
-    (s) => s.passed === false || (s.failing_sub_goals || []).length > 0,
+    (s) => s?.passed === false || (s?.failing_sub_goals || []).length > 0,
   ).length;
   const totalScenarios = scenarios.length;
   const allUnmeasured =
     totalScenarios > 0 &&
     failedCount === 0 &&
     unmeasuredCount === totalScenarios;
-  return { erroredCount, unmeasuredCount, totalScenarios, allUnmeasured };
+  const hasUnmeasuredWithoutFailures =
+    totalScenarios > 0 && failedCount === 0 && unmeasuredCount > 0;
+  return {
+    failedCount,
+    unmeasuredCount,
+    totalScenarios,
+    allUnmeasured,
+    hasUnmeasuredWithoutFailures,
+  };
 }
 
 export function launchError({
@@ -244,15 +242,16 @@ export function launchError({
   approvedModels = null,
   costLimit = "",
   testKeys = [],
-  erroredCount = 0,
+  failedCount = 0,
+  unmeasuredCount = 0,
   allUnmeasured = false,
 }) {
   if (!targets.length) {
-    if (erroredCount > 0) {
-      return `${erroredCount} ${erroredCount === 1 ? "scenario" : "scenarios"} errored in this run, so there are no measured failing cases to fix. Inspect the run's errors and run again.`;
-    }
-    if (allUnmeasured) {
+    if (failedCount === 0 && allUnmeasured) {
       return "None of this run's scenarios produced a pass/fail verdict (they errored or could not be scored). Inspect the run and run it again.";
+    }
+    if (failedCount === 0 && unmeasuredCount > 0) {
+      return `${unmeasuredCount} ${unmeasuredCount === 1 ? "scenario" : "scenarios"} could not be scored (errored or unmeasured), and no scenario failed a check. Inspect the run and run it again.`;
     }
     return "Pick at least one failing case to fix.";
   }

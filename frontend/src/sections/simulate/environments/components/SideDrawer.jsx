@@ -67,12 +67,27 @@ export default function SideDrawer({
       if (beside) {
         if (document.activeElement !== document.body) return;
       } else {
+        // Only catch Escape when focus has actually fallen onto body/root;
+        // events originating inside the drawer (or inside a nested modal that
+        // unmounted synchronously on Escape) are handled by their own Modal.
+        if (
+          event.target !== document.body &&
+          event.target !== document.documentElement
+        ) {
+          return;
+        }
         const root = drawerRootRef.current;
-        if (root && root.contains(event.target)) return;
         const modals = Array.from(
           document.querySelectorAll(".MuiModal-root:not(.MuiModal-hidden)"),
         );
         if (root && modals.length > 0 && modals[modals.length - 1] !== root) {
+          return;
+        }
+        if (
+          document.querySelector(
+            '.MuiAutocomplete-popper, .MuiPopper-root [role="listbox"], .MuiPopper-root [role="menu"]',
+          )
+        ) {
           return;
         }
       }

@@ -266,6 +266,22 @@ describe("launch checks", () => {
   it.each([
     [ok, null],
     [{ ...ok, targets: [] }, "Pick at least one failing case to fix."],
+    // Mixed run (failing + unmeasured): unchecking all targets still asks the user to pick a failing case.
+    [
+      { ...ok, targets: [], failedCount: 1, unmeasuredCount: 1 },
+      "Pick at least one failing case to fix.",
+    ],
+    // All-unmeasured run (no failing cases): explains scenarios errored / could not be scored.
+    [
+      {
+        ...ok,
+        targets: [],
+        failedCount: 0,
+        unmeasuredCount: 2,
+        allUnmeasured: true,
+      },
+      "None of this run's scenarios produced a pass/fail verdict (they errored or could not be scored). Inspect the run and run it again.",
+    ],
     [
       { ...ok, limits: FLOOR },
       "Needs at least 3 failing cases to start (6+ for full validation): with 3 variations of each, they can reach the 12 an epoch runs on.",

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   sanitizeToolPayload,
   sanitizeTranscriptContent,
+  sanitizeTranscriptDetailed,
 } from "../transcriptSanitize";
 import {
   callTranscript,
@@ -71,17 +72,64 @@ describe("transcriptSanitize", () => {
     expect(sanitizeTranscriptContent(text)).toEqual([{ text }]);
   });
 
-  it("strips signature fields from tool payloads", () => {
+  it("strips cryptographic signatures while preserving short legitimate signature strings", () => {
     const out = sanitizeToolPayload({
       status: "ok",
       signature: FAKE_SIGNATURE,
       nested: { signature: FAKE_SIGNATURE, amount: 42 },
+      signer: { signature: "John Doe" },
     });
     expect(out).not.toContain(FAKE_SIGNATURE.slice(0, 40));
     expect(out).toContain('"amount":42');
+    expect(out).toContain('"signature":"John Doe"');
   });
 
-  it("sanitizes raw repr inside both callTranscript (voice) and mapCallDetail (chat)", () => {
+  it("handles ReDoS-shaped backslash runs, deep recursion, redacted_thinking-only turns, and tool JSON without double-sanitization loss", () => {
+    // 1. Disjoint regex handles long backslash runs in linear time (no ReDoS).
+    const backslashes = "\\".repeat(60);
+    const t0 = performance.now();
+    sanitizeTranscriptContent(
+      `AIMessage(content=[{'signature': '${FAKE_SIGNATURE}', 'text': '${backslashes}`,
+    );
+    expect(performance.now() - t0).toBeLessThan(200);
+
+    // 2. Deeply nested Python repr hits depth cap cleanly without RangeError.
+    const deep = "[".repeat(120) + "'x'" + "]".repeat(120);
+    expect(() => sanitizeTranscriptContent(deep)).not.toThrow();
+
+    // 3. redacted_thinking-only message never falls back to leaking raw ciphertext.
+    const redactedRaw = `[AIMessage(content=[{'type': 'redacted_thinking', 'data': '${FAKE_SIGNATURE}'}])]`;
+    const detailed = sanitizeTranscriptDetailed(redactedRaw);
+    expect(detailed).toEqual({ handled: true, messages: [] });
+    expect(
+      callTranscript({
+        transcript: [
+          { id: "r1", speaker_role: "assistant", content: redactedRaw },
+        ],
+      }),
+    ).toEqual([]);
+    expect(
+      mapCallDetail({
+        id: "call-redacted",
+        simulation_call_type: "text",
+        transcript: [
+          { id: "r1", speaker_role: "assistant", content: redactedRaw },
+        ],
+      })?.turns,
+    ).toEqual([]);
+
+    // 4. ToolMessage JSON containing `"type":"text"` without a `text` field survives mapCallDetail intact.
+    const toolJsonRaw = `ToolMessage(content='{"type": "text", "label": "Email"}', name='get_field')`;
+    const mapped = mapCallDetail({
+      id: "call-tool-json",
+      simulation_call_type: "text",
+      transcript: [{ id: "t-j", speaker_role: "tool", content: toolJsonRaw }],
+    });
+    expect(mapped?.turns[0].text).toContain('"label":"Email"');
+    expect(mapped?.turns[0].text).toContain('"type":"text"');
+  });
+
+  it("sanitizes raw repr inside both callTranscript (voice) and mapCallDetail (chat) without blank voice rows", () => {
     const rawPayload = {
       id: "call-repr-1",
       simulation_call_type: "text",
@@ -92,16 +140,32 @@ describe("transcriptSanitize", () => {
           content: `AIMessage(content=[{'signature': '${FAKE_SIGNATURE}', 'thinking': 'Verify policy', 'type': 'thinking'}, {'type': 'text', 'text': 'Policy verified.'}])`,
           start_time_seconds: 1,
         },
+        {
+          id: "t-2",
+          speaker_role: "assistant",
+          content: `AIMessage(content=[{'signature': '${FAKE_SIGNATURE}', 'thinking': 'Thinking only', 'type': 'thinking'}])`,
+          start_time_seconds: 2,
+        },
+        {
+          id: "t-3",
+          speaker_role: "assistant",
+          content: `AIMessage(content=[{'id': 'tu_1', 'name': 'lookup_order', 'input': {'id': '9'}, 'type': 'tool_use'}])`,
+          start_time_seconds: 3,
+        },
       ],
     };
 
     const voiceRows = callTranscript(rawPayload);
+    // Thinking-only row is omitted in voice (no blank bubble), tool-only row has readable content.
+    expect(voiceRows).toHaveLength(2);
     expect(voiceRows[0].content).toBe("Policy verified.");
     expect(voiceRows[0].content).not.toContain("AIMessage(");
     expect(voiceRows[0].content).not.toContain(FAKE_SIGNATURE.slice(0, 40));
+    expect(voiceRows[1].content).toContain("Function call · lookup_order");
 
     const detail = mapCallDetail(rawPayload);
     expect(detail?.turns[0].text).toBe("Policy verified.");
     expect(detail?.turns[0].thinking).toBe("Verify policy");
+    expect(detail?.turns[1].thinking).toBe("Thinking only");
   });
 });

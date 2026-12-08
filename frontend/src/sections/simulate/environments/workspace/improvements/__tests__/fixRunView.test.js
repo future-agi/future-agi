@@ -78,31 +78,9 @@ describe("labels and identity", () => {
       kind: null,
       label: "From a deleted issue",
     });
-    // Failing-case / Observe / transcript evidence imports never read as "From a deleted issue".
-    expect(
-      originOf({
-        ...run,
-        from_issue: true,
-        issue: null,
-        source_kind: "failing_case",
-      }),
-    ).toEqual({
-      kind: "run",
-      label: "From failing cases · Run 1",
-    });
-    expect(
-      originOf({
-        ...run,
-        from_issue: true,
-        issue: null,
-        source_run_id: null,
-        source_kind: "observe",
-      }),
-    ).toEqual({
-      kind: null,
-      label: "From Observe",
-    });
-    expect(originOf({ ...run, from_issue: false })).toEqual({
+    // Non-issue EvidenceImport epochs return from_issue: false from the backend
+    // and link to their source run rather than rendering "From a deleted issue".
+    expect(originOf({ ...run, from_issue: false, issue: null })).toEqual({
       kind: "run",
       label: "From run: Run 1",
     });

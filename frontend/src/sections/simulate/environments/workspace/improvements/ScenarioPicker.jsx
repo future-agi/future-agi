@@ -240,7 +240,7 @@ export default function ScenarioPicker({
     (s) => s.passed === true && s.split !== "test" && !targets.includes(s.key),
   );
   const onLockedVersion = options.held_back_from === "locked_version";
-  const { erroredCount, unmeasuredCount, allUnmeasured } =
+  const { unmeasuredCount, allUnmeasured, hasUnmeasuredWithoutFailures } =
     erroredRunStats(options);
   const sourceBlockedMessage =
     options.blocked?.code &&
@@ -250,10 +250,10 @@ export default function ScenarioPicker({
       : null;
   const fixableEmptyText =
     sourceBlockedMessage ||
-    (erroredCount > 0
-      ? `${erroredCount} ${erroredCount === 1 ? "scenario" : "scenarios"} errored in this run instead of failing a check. Inspect the run's errors and run it again before starting an epoch.`
-      : allUnmeasured
-        ? `All ${unmeasuredCount} ${unmeasuredCount === 1 ? "scenario" : "scenarios"} in this run errored or could not be scored, so there are no failing cases to fix. Inspect the run and run it again.`
+    (allUnmeasured
+      ? `All ${unmeasuredCount} ${unmeasuredCount === 1 ? "scenario" : "scenarios"} in this run errored or could not be scored, so there are no failing cases to fix. Inspect the run and run it again.`
+      : hasUnmeasuredWithoutFailures
+        ? `${unmeasuredCount} ${unmeasuredCount === 1 ? "scenario" : "scenarios"} errored or could not be scored, and no scenario failed a check. Inspect the run and run it again before starting an epoch.`
         : "Nothing is failing, so there's nothing to fix.");
   return (
     <Stack spacing={2} sx={{ mt: 1.25 }}>

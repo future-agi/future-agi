@@ -25,17 +25,63 @@ function useHasDomOverlay() {
 
   useEffect(() => {
     if (typeof document === "undefined" || !document.body) return undefined;
-    const sync = () => setOpen(hasVisibleDomOverlay());
-    sync();
+    let rafId = null;
+    const modalAttrObservers = new Map();
+    const scheduleSync = () => {
+      if (rafId != null) return;
+      if (typeof requestAnimationFrame === "function") {
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          setOpen(hasVisibleDomOverlay());
+        });
+      } else {
+        setOpen(hasVisibleDomOverlay());
+      }
+    };
+    const watchModalChildren = () => {
+      const currentModals = new Set(
+        Array.from(document.body.children).filter(
+          (el) =>
+            el.classList?.contains("MuiModal-root") ||
+            el.classList?.contains("MuiDialog-root") ||
+            el.classList?.contains("MuiDrawer-modal"),
+        ),
+      );
+      modalAttrObservers.forEach((obs, node) => {
+        if (!currentModals.has(node)) {
+          obs.disconnect();
+          modalAttrObservers.delete(node);
+        }
+      });
+      currentModals.forEach((node) => {
+        if (modalAttrObservers.has(node)) return;
+        const attrObs = new MutationObserver(scheduleSync);
+        attrObs.observe(node, {
+          attributes: true,
+          attributeFilter: ["class", "aria-hidden"],
+        });
+        modalAttrObservers.set(node, attrObs);
+      });
+    };
+
+    setOpen(hasVisibleDomOverlay());
     if (typeof MutationObserver === "undefined") return undefined;
-    const observer = new MutationObserver(sync);
-    observer.observe(document.body, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["class", "aria-hidden"],
+    watchModalChildren();
+    // MUI Dialog/Drawer portals mount as direct children of document.body; avoid
+    // subtree observation so app-wide ripples/playheads/tokens never fire this.
+    const bodyObserver = new MutationObserver(() => {
+      watchModalChildren();
+      scheduleSync();
     });
-    return () => observer.disconnect();
+    bodyObserver.observe(document.body, { childList: true });
+    return () => {
+      bodyObserver.disconnect();
+      modalAttrObservers.forEach((obs) => obs.disconnect());
+      modalAttrObservers.clear();
+      if (rafId != null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(rafId);
+      }
+    };
   }, []);
 
   return open;

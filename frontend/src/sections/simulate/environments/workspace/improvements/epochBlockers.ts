@@ -41,14 +41,6 @@ const ACTIONS: Record<string, ActionOf> = {
   environment_build_failed: openEnvironment,
   environment_update_failed: openEnvironment,
   environment_updating: openEnvironment,
-  fix_run_all_errored: (envId) => ({
-    label: "Open its runs",
-    href: environments.workspaceTab(envId, "runs"),
-  }),
-  fix_run_errored: (envId) => ({
-    label: "Open its runs",
-    href: environments.workspaceTab(envId, "runs"),
-  }),
   fix_source_errored: (envId) => ({
     label: "Open its runs",
     href: environments.workspaceTab(envId, "runs"),

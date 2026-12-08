@@ -28,5 +28,8 @@ describe("humanizeKey", () => {
     expect(humanizeUiCopy("Edited prompts/SYSTEM_PROMPT.md")).toBe(
       "Edited prompts/SYSTEM_PROMPT.md",
     );
+    expect(humanizeUiCopy("Edited SYSTEM_PROMPT.md")).toBe(
+      "Edited SYSTEM_PROMPT.md",
+    );
   });
 });

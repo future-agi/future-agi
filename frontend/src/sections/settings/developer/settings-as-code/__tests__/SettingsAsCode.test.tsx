@@ -519,18 +519,14 @@ describe("SettingsAsCodeSection", () => {
     expect(screen.queryByText("−0")).not.toBeInTheDocument();
   });
 
-  it("expands ChangeDiffTable rows to show prompt details and revision hashes", async () => {
+  it("expands ChangeDiffTable rows to show before_spec details, undo note, and revision hashes", async () => {
     const detailedPlan = makePlan({
       changes: [
         {
-          ...makePlan().changes[0],
+          ...makePlan().changes[1],
           before_spec: {
             model: "gpt-4o-mini",
             messages: [{ role: "system", content: "Old refund rule." }],
-          },
-          target_spec: {
-            model: "gpt-4o",
-            messages: [{ role: "system", content: "New refund rule." }],
           },
         },
       ],
@@ -548,17 +544,56 @@ describe("SettingsAsCodeSection", () => {
     );
 
     const toggle = await screen.findByTestId(
-      "diff-row-toggle-prompts/refund-policy",
+      "diff-row-toggle-prompts/support-greeting",
     );
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(toggle);
 
     const details = await screen.findByTestId(
-      "diff-row-details-prompts/refund-policy",
+      "diff-row-details-prompts/support-greeting",
     );
-    expect(details).toHaveTextContent("gpt-4o");
-    expect(details).toHaveTextContent("New refund rule.");
-    expect(details).toHaveTextContent("absent → hash-a");
+    expect(details).toHaveTextContent("gpt-4o-mini");
+    expect(details).toHaveTextContent("Old refund rule.");
+    expect(details).toHaveTextContent("hash-old → hash-new");
+    expect(details).toHaveTextContent("Sets v1 back as the default");
+  });
+
+  it("reconciles post-promote receipt with server appliedPlans after rollback clears can_rollback", async () => {
+    const appliedPromote = makePlan({
+      ref: "plan-99aabbcc",
+      origin: "promote",
+      status: "applied",
+      can_rollback: true,
+      workspace: { id: "ws-staging", name: "staging" },
+      source_workspace: { id: "ws-prod", name: "production" },
+      source_plan_ref: "plan-11223344",
+      summary: { add: 1, change: 0, remove: 0, adopt: 0 },
+    });
+    let rolledBack = false;
+    apiMocks.fetchConfigPlans.mockImplementation(({ applied }) =>
+      Promise.resolve({
+        count: applied ? 1 : 0,
+        results: applied
+          ? [{ ...appliedPromote, can_rollback: !rolledBack }]
+          : [],
+      }),
+    );
+
+    const { unmount } = renderWithProviders(<SettingsAsCodeSection />, [
+      "/dashboard/settings/developer",
+    ]);
+
+    const receipt = await screen.findByTestId("last-promote-receipt");
+    expect(receipt).toHaveTextContent("Undo promote");
+    unmount();
+
+    rolledBack = true;
+    renderWithProviders(<SettingsAsCodeSection />, [
+      "/dashboard/settings/developer",
+    ]);
+    const updatedReceipt = await screen.findByTestId("last-promote-receipt");
+    expect(updatedReceipt).toHaveTextContent("Last promoted from production");
+    expect(updatedReceipt).not.toHaveTextContent("Undo promote");
   });
 
   it("uses clear example placeholders in CLI commands, shows persistent post-promote receipt, and explains disabled Promote when < 2 workspaces", async () => {

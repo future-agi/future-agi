@@ -109,7 +109,10 @@ export default function EvalsStep({
   const detailUnknown =
     backed && (detailQuery.isPending || detailQuery.isError);
   const rawAgentType =
-    detailQuery.data?.overview?.agent_type ?? env?.agentType ?? env?.surface;
+    detailQuery.data?.overview?.agent_type ??
+    env?.agentType ??
+    env?.agentMode ??
+    env?.surface;
   const isVoice = rawAgentType
     ? String(rawAgentType).toLowerCase() === "voice"
     : true;

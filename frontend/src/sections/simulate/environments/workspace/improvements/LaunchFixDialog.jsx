@@ -326,7 +326,8 @@ export function LaunchFixSetup({
   const agentModelMode = options.agent_constraints?.model?.mode ?? null;
   const approvedModels = approvedModelsOf(options);
   const agentLocksModel = lockable && agentModelMode === "locked";
-  const { erroredCount, allUnmeasured } = erroredRunStats(options);
+  const { failedCount, unmeasuredCount, allUnmeasured } =
+    erroredRunStats(options);
   const error = launchError({
     targets,
     protectedKeys,
@@ -338,7 +339,8 @@ export function LaunchFixSetup({
     approvedModels,
     costLimit,
     testKeys: testSplitKeys(options),
-    erroredCount,
+    failedCount,
+    unmeasuredCount,
     allUnmeasured,
   });
   // A wrong model lock or cost limit keeps More settings open, where it's fixed.

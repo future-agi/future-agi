@@ -21,6 +21,27 @@ export interface SanitizedTranscriptMessage {
   toolCalls?: SanitizedToolCall[];
 }
 
+export interface SanitizedTranscriptResult {
+  handled: boolean;
+  messages: SanitizedTranscriptMessage[];
+}
+
+/**
+ * Non-enumerable tag placed on already-sanitized transcript rows so downstream
+ * adapters (`mapCallDetail`, `ChatTranscriptPane`) never double-sanitize them.
+ */
+export const SANITIZED_TURN = Symbol("sanitizedTranscriptTurn");
+
+const MAX_PARSE_DEPTH = 64;
+
+function isCryptographicSignature(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  // Anthropic thinking signatures and similar opaque blobs are long base64/hex
+  // tokens without whitespace; preserve short human strings like "John Doe".
+  return trimmed.length >= 60 && !/\s/.test(trimmed);
+}
+
 interface PyCallNode {
   __pyCall: string;
   args: unknown[];
@@ -76,6 +97,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 class PyReprParser {
   private src: string;
   private i = 0;
+  private depth = 0;
 
   constructor(src: string) {
     this.src = src;
@@ -97,16 +119,22 @@ class PyReprParser {
   }
 
   private parseValue(): { ok: true; value: unknown } | { ok: false } {
-    this.skipWs();
-    if (this.i >= this.src.length) return { ok: false };
-    const ch = this.src[this.i];
-    if (ch === "'" || ch === '"') return this.parseString();
-    if (ch === "[") return this.parseSequence("]");
-    if (ch === "(") return this.parseSequence(")");
-    if (ch === "{") return this.parseDict();
-    if (ch === "-" || (ch >= "0" && ch <= "9")) return this.parseNumber();
-    if (/[A-Za-z_]/.test(ch)) return this.parseIdentOrCall();
-    return { ok: false };
+    if (this.depth >= MAX_PARSE_DEPTH) return { ok: false };
+    this.depth += 1;
+    try {
+      this.skipWs();
+      if (this.i >= this.src.length) return { ok: false };
+      const ch = this.src[this.i];
+      if (ch === "'" || ch === '"') return this.parseString();
+      if (ch === "[") return this.parseSequence("]");
+      if (ch === "(") return this.parseSequence(")");
+      if (ch === "{") return this.parseDict();
+      if (ch === "-" || (ch >= "0" && ch <= "9")) return this.parseNumber();
+      if (/[A-Za-z_]/.test(ch)) return this.parseIdentOrCall();
+      return { ok: false };
+    } finally {
+      this.depth -= 1;
+    }
   }
 
   private parseString(): { ok: true; value: string } | { ok: false } {
@@ -132,6 +160,16 @@ class PyReprParser {
         } else if (next === "\\" || next === "'" || next === '"') {
           out += next;
           this.i += 2;
+        } else if (next === "U" && this.i + 10 <= this.src.length) {
+          const hex = this.src.slice(this.i + 2, this.i + 10);
+          const cp = /^[0-9a-fA-F]{8}$/.test(hex) ? parseInt(hex, 16) : NaN;
+          if (Number.isFinite(cp) && cp <= 0x10ffff) {
+            out += String.fromCodePoint(cp);
+            this.i += 10;
+          } else {
+            out += "\\U";
+            this.i += 2;
+          }
         } else if (next === "u" && this.i + 6 <= this.src.length) {
           const hex = this.src.slice(this.i + 2, this.i + 6);
           if (/^[0-9a-fA-F]{4}$/.test(hex)) {
@@ -351,12 +389,17 @@ function tryParseStructured(
     }
   }
   if (first === "[" || first === "{" || MESSAGE_REPR_RE.test(trimmed)) {
-    return new PyReprParser(trimmed).parse();
+    try {
+      return new PyReprParser(trimmed).parse();
+    } catch {
+      return { ok: false };
+    }
   }
   return { ok: false };
 }
 
-function stripSecretsDeep(value: unknown): unknown {
+function stripSecretsDeep(value: unknown, depth = 0): unknown {
+  if (depth > MAX_PARSE_DEPTH) return value;
   if (value == null || typeof value !== "object") return value;
   if (Array.isArray(value)) {
     return value
@@ -364,24 +407,31 @@ function stripSecretsDeep(value: unknown): unknown {
         if (!isPlainRecord(item)) return true;
         return item.type !== "redacted_thinking";
       })
-      .map(stripSecretsDeep);
+      .map((item) => stripSecretsDeep(item, depth + 1));
   }
   if (isPyCall(value)) {
     const cleanKwargs: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value.kwargs)) {
-      if (k === "signature") continue;
-      cleanKwargs[k] = stripSecretsDeep(v);
+      if (k === "signature" && isCryptographicSignature(v)) continue;
+      cleanKwargs[k] = stripSecretsDeep(v, depth + 1);
     }
     return {
       __pyCall: value.__pyCall,
-      args: value.args.map(stripSecretsDeep),
+      args: value.args.map((arg) => stripSecretsDeep(arg, depth + 1)),
       kwargs: cleanKwargs,
     };
   }
+  const record = value as Record<string, unknown>;
+  const isThinkingBlock =
+    record.type === "thinking" ||
+    record.type === "redacted_thinking" ||
+    typeof record.thinking === "string";
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    if (k === "signature") continue;
-    out[k] = stripSecretsDeep(v);
+  for (const [k, v] of Object.entries(record)) {
+    if (k === "signature" && (isThinkingBlock || isCryptographicSignature(v))) {
+      continue;
+    }
+    out[k] = stripSecretsDeep(v, depth + 1);
   }
   return out;
 }
@@ -412,15 +462,15 @@ function extractBlocks(content: unknown): {
   const thinkingParts: string[] = [];
   const toolCalls: SanitizedToolCall[] = [];
 
-  const visit = (item: unknown): void => {
-    if (item == null) return;
+  const visit = (item: unknown, depth = 0): void => {
+    if (depth > MAX_PARSE_DEPTH || item == null) return;
     if (typeof item === "string") {
       const cleaned = stripLeakedSignatures(item).trim();
       if (cleaned) textParts.push(cleaned);
       return;
     }
     if (Array.isArray(item)) {
-      item.forEach(visit);
+      item.forEach((child) => visit(child, depth + 1));
       return;
     }
     if (isPlainRecord(item)) {
@@ -446,12 +496,15 @@ function extractBlocks(content: unknown): {
         }
         return;
       }
-      if (blockType === "text" || typeof item.text === "string") {
-        visit(item.text);
+      if (
+        typeof item.text === "string" &&
+        (blockType === "text" || !blockType)
+      ) {
+        visit(item.text, depth + 1);
         return;
       }
       if ("content" in item) {
-        visit(item.content);
+        visit(item.content, depth + 1);
         return;
       }
       const cleaned = stripSecretsDeep(item);
@@ -530,20 +583,23 @@ export function stripLeakedSignatures(text: string): string {
   if (!text || !BLOCK_OR_SIG_RE.test(text)) return text;
 
   let out = text;
-  // Remove quoted key-value `'signature': '...'` or `"signature": "..."`
-  // (also matches truncated values reaching end-of-string).
+  // Disjoint escape/char class avoids quadratic backtracking on runs of `\`.
+  // Remove quoted `'signature': '...'` / `"signature": "..."` cryptographic blobs
+  // (including unterminated truncated blobs reaching EOF).
   out = out.replace(
-    /,?\s*(['"])signature\1\s*:\s*(['"])(?:\\.|(?!\2)[\s\S])*(?:\2|$)\s*,?/g,
-    (match) => {
+    /,?\s*(['"])signature\1\s*:\s*(['"])((?:\\[\s\S]|(?!\2)[^\\])*)(?:\2|$)\s*,?/g,
+    (match, _kQuote, _vQuote, val: string) => {
+      if (!isCryptographicSignature(val)) return match;
       const hasLeading = match.trimStart().startsWith(",");
       const hasTrailing = match.trimEnd().endsWith(",");
       return hasLeading && hasTrailing ? ", " : "";
     },
   );
-  // Remove Python kwarg `signature='...'` or `signature="..."`.
+  // Remove Python kwarg `signature='...'` / `signature="..."` cryptographic blobs.
   out = out.replace(
-    /,?\s*\bsignature\s*=\s*(['"])(?:\\.|(?!\1)[\s\S])*(?:\1|$)\s*,?/g,
-    (match) => {
+    /,?\s*\bsignature\s*=\s*(['"])((?:\\[\s\S]|(?!\1)[^\\])*)(?:\1|$)\s*,?/g,
+    (match, _quote, val: string) => {
+      if (!isCryptographicSignature(val)) return match;
       const hasLeading = match.trimStart().startsWith(",");
       const hasTrailing = match.trimEnd().endsWith(",");
       return hasLeading && hasTrailing ? ", " : "";
@@ -557,35 +613,25 @@ export function stripLeakedSignatures(text: string): string {
   return out;
 }
 
-/**
- * Fallback extractor for truncated LangChain `AIMessage(...)` / `ToolMessage(...)`
- * strings where the closing `)` was cut off by server truncation.
- */
-function sanitizeTruncatedMessageRepr(
-  raw: string,
+function extractOneTruncatedMessageRepr(
+  segment: string,
+  className: string,
 ): SanitizedTranscriptMessage | null {
-  const match =
-    /^\s*\[?\s*((?:AI|Human|Tool|System|Function|Assistant|User)Message(?:Chunk)?)\s*\(/.exec(
-      raw,
-    );
-  if (!match) return null;
-  const role = LANGCHAIN_ROLES[match[1]];
+  const role = LANGCHAIN_ROLES[className];
   if (!role) return null;
 
-  const scrubbed = stripLeakedSignatures(raw);
-  const nameMatch = /\bname\s*=\s*(['"])((?:\\.|(?!\1)[^\\])*)\1/.exec(
+  const scrubbed = stripLeakedSignatures(segment);
+  const nameMatch = /\bname\s*=\s*(['"])((?:\\[\s\S]|(?!\1)[^\\])*)\1/.exec(
     scrubbed,
   );
   const toolName = nameMatch?.[2];
 
-  // Try to read `content=...` via the Python literal parser starting right after `content=`.
   const contentMatch = /\bcontent\s*=\s*/.exec(scrubbed);
   if (contentMatch) {
     const startIdx = contentMatch.index + contentMatch[0].length;
     const sub = scrubbed.slice(startIdx);
     const quote = sub[0];
     if (quote === "'" || quote === '"') {
-      // Parse string prefix even if followed by more kwargs.
       let i = 1;
       let val = "";
       while (i < sub.length) {
@@ -605,17 +651,19 @@ function sanitizeTruncatedMessageRepr(
         ...(toolName ? { toolName } : {}),
       };
     }
-    // Extract `'text': '...'` and `'thinking': '...'` from a truncated block list.
+    // Extract `'text': '...'` and `'thinking': '...'` from a truncated block list
+    // using disjoint character classes (linear-time, ReDoS-safe).
     const texts: string[] = [];
     const thoughts: string[] = [];
-    const textRe = /(['"])text\1\s*:\s*(['"])((?:\\.|(?!\2)[\s\S])*)\2/g;
+    const textRe = /(['"])text\1\s*:\s*(['"])((?:\\[\s\S]|(?!\2)[^\\])*)\2/g;
     let m: RegExpExecArray | null;
     while ((m = textRe.exec(sub)) !== null) {
       texts.push(
         m[3].replace(/\\n/g, "\n").replace(/\\'/g, "'").replace(/\\"/g, '"'),
       );
     }
-    const thinkRe = /(['"])thinking\1\s*:\s*(['"])((?:\\.|(?!\2)[\s\S])*)\2/g;
+    const thinkRe =
+      /(['"])thinking\1\s*:\s*(['"])((?:\\[\s\S]|(?!\2)[^\\])*)\2/g;
     while ((m = thinkRe.exec(sub)) !== null) {
       thoughts.push(
         m[3].replace(/\\n/g, "\n").replace(/\\'/g, "'").replace(/\\"/g, '"'),
@@ -629,12 +677,163 @@ function sanitizeTruncatedMessageRepr(
         ...(toolName ? { toolName } : {}),
       };
     }
+    if (/\bredacted_thinking\b/.test(sub)) {
+      return { role, text: "", ...(toolName ? { toolName } : {}) };
+    }
   }
 
   return {
     role,
     text: scrubbed,
     ...(toolName ? { toolName } : {}),
+  };
+}
+
+/**
+ * Fallback extractor for truncated LangChain `AIMessage(...)` / `ToolMessage(...)`
+ * lists or messages where the closing `)` was cut off by server truncation.
+ */
+function sanitizeTruncatedMessageReprs(
+  raw: string,
+): SanitizedTranscriptMessage[] | null {
+  const msgRe =
+    /\b((?:AI|Human|Tool|System|Function|Assistant|User)Message(?:Chunk)?)\s*\(/g;
+  const starts: { index: number; className: string }[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = msgRe.exec(raw)) !== null) {
+    starts.push({ index: match.index, className: match[1] });
+  }
+  if (starts.length === 0) return null;
+
+  const out: SanitizedTranscriptMessage[] = [];
+  for (let idx = 0; idx < starts.length; idx += 1) {
+    const start = starts[idx];
+    const end = idx + 1 < starts.length ? starts[idx + 1].index : raw.length;
+    const msg = extractOneTruncatedMessageRepr(
+      raw.slice(start.index, end),
+      start.className,
+    );
+    if (msg && (msg.text || msg.thinking || msg.toolCalls?.length)) {
+      out.push(msg);
+    }
+  }
+  return out;
+}
+
+/**
+ * Sanitizes raw transcript `content` and reports whether structured Python repr
+ * or Anthropic content blocks were recognized (`handled: true`), so callers
+ * never fall back to leaking raw ciphertext when all blocks were redacted.
+ */
+export function sanitizeTranscriptDetailed(
+  content: unknown,
+): SanitizedTranscriptResult {
+  if (content == null) return { handled: false, messages: [] };
+
+  // 1. Already structured JS array/object (e.g. OpenAI / Anthropic content blocks)
+  if (typeof content !== "string") {
+    if (Array.isArray(content) && content.length === 0) {
+      return { handled: false, messages: [] };
+    }
+    const { textParts, thinkingParts, toolCalls } = extractBlocks(content);
+    const text = textParts.join("\n").trim();
+    const thinking = thinkingParts.join("\n\n").trim() || undefined;
+    if (!text && !thinking && !toolCalls.length) {
+      return { handled: true, messages: [] };
+    }
+    return {
+      handled: true,
+      messages: [
+        {
+          text,
+          ...(thinking ? { thinking } : {}),
+          ...(toolCalls.length ? { toolCalls } : {}),
+        },
+      ],
+    };
+  }
+
+  // Fast path for normal human-readable strings without repr or signature noise.
+  if (!MESSAGE_REPR_RE.test(content) && !BLOCK_OR_SIG_RE.test(content)) {
+    return { handled: false, messages: [{ text: content }] };
+  }
+
+  const parsed = tryParseStructured(content);
+  if (parsed.ok) {
+    const val = parsed.value;
+    // Single LangChain message repr: `AIMessage(...)` / `ToolMessage(...)`
+    if (isPyCall(val)) {
+      const msg = messageFromPyCall(val);
+      if (msg) {
+        const hasVisible =
+          Boolean(msg.text) ||
+          Boolean(msg.thinking) ||
+          Boolean(msg.toolCalls && msg.toolCalls.length > 0);
+        return { handled: true, messages: hasVisible ? [msg] : [] };
+      }
+    }
+    // List of LangChain messages or Anthropic content blocks
+    if (Array.isArray(val)) {
+      const pyMessages = val
+        .filter(isPyCall)
+        .map(messageFromPyCall)
+        .filter((m): m is SanitizedTranscriptMessage => m !== null);
+      if (pyMessages.length > 0) {
+        return {
+          handled: true,
+          messages: pyMessages.filter(
+            (m) =>
+              m.text || m.thinking || (m.toolCalls && m.toolCalls.length > 0),
+          ),
+        };
+      }
+      const { textParts, thinkingParts, toolCalls } = extractBlocks(val);
+      const text = textParts.join("\n").trim();
+      const thinking = thinkingParts.join("\n\n").trim() || undefined;
+      if (!text && !thinking && !toolCalls.length) {
+        return { handled: true, messages: [] };
+      }
+      return {
+        handled: true,
+        messages: [
+          {
+            text,
+            ...(thinking ? { thinking } : {}),
+            ...(toolCalls.length ? { toolCalls } : {}),
+          },
+        ],
+      };
+    }
+    if (isPlainRecord(val)) {
+      const { textParts, thinkingParts, toolCalls } = extractBlocks(val);
+      const text = textParts.join("\n").trim();
+      const thinking = thinkingParts.join("\n\n").trim() || undefined;
+      if (!text && !thinking && !toolCalls.length) {
+        return { handled: true, messages: [] };
+      }
+      return {
+        handled: true,
+        messages: [
+          {
+            text,
+            ...(thinking ? { thinking } : {}),
+            ...(toolCalls.length ? { toolCalls } : {}),
+          },
+        ],
+      };
+    }
+  }
+
+  // Fallback for truncated Python message reprs.
+  const truncated = sanitizeTruncatedMessageReprs(content);
+  if (truncated !== null) {
+    return { handled: true, messages: truncated };
+  }
+
+  const scrubbed = stripLeakedSignatures(content);
+  return {
+    handled: scrubbed !== content,
+    messages: scrubbed ? [{ text: scrubbed }] : [],
   };
 }
 
@@ -646,78 +845,7 @@ function sanitizeTruncatedMessageRepr(
 export function sanitizeTranscriptContent(
   content: unknown,
 ): SanitizedTranscriptMessage[] {
-  if (content == null) return [];
-
-  // 1. Already structured JS array/object (e.g. OpenAI / Anthropic content blocks)
-  if (typeof content !== "string") {
-    const { textParts, thinkingParts, toolCalls } = extractBlocks(content);
-    const text = textParts.join("\n").trim();
-    const thinking = thinkingParts.join("\n\n").trim() || undefined;
-    if (!text && !thinking && !toolCalls.length) return [];
-    return [
-      {
-        text,
-        ...(thinking ? { thinking } : {}),
-        ...(toolCalls.length ? { toolCalls } : {}),
-      },
-    ];
-  }
-
-  // Fast path for normal human-readable strings without repr or signature noise.
-  if (!MESSAGE_REPR_RE.test(content) && !BLOCK_OR_SIG_RE.test(content)) {
-    return [{ text: content }];
-  }
-
-  const parsed = tryParseStructured(content);
-  if (parsed.ok) {
-    const val = parsed.value;
-    // Single LangChain message repr: `AIMessage(...)` / `ToolMessage(...)`
-    if (isPyCall(val)) {
-      const msg = messageFromPyCall(val);
-      if (msg) return [msg];
-    }
-    // List of LangChain messages or Anthropic content blocks
-    if (Array.isArray(val)) {
-      const pyMessages = val
-        .filter(isPyCall)
-        .map(messageFromPyCall)
-        .filter((m): m is SanitizedTranscriptMessage => m !== null);
-      if (pyMessages.length > 0) {
-        return pyMessages.filter(
-          (m) =>
-            m.text || m.thinking || (m.toolCalls && m.toolCalls.length > 0),
-        );
-      }
-      const { textParts, thinkingParts, toolCalls } = extractBlocks(val);
-      const text = textParts.join("\n").trim();
-      const thinking = thinkingParts.join("\n\n").trim() || undefined;
-      return [
-        {
-          text,
-          ...(thinking ? { thinking } : {}),
-          ...(toolCalls.length ? { toolCalls } : {}),
-        },
-      ];
-    }
-    if (isPlainRecord(val)) {
-      const { textParts, thinkingParts, toolCalls } = extractBlocks(val);
-      const text = textParts.join("\n").trim();
-      const thinking = thinkingParts.join("\n\n").trim() || undefined;
-      return [
-        {
-          text,
-          ...(thinking ? { thinking } : {}),
-          ...(toolCalls.length ? { toolCalls } : {}),
-        },
-      ];
-    }
-  }
-
-  // Fallback for truncated Python message reprs.
-  const truncated = sanitizeTruncatedMessageRepr(content);
-  if (truncated) return [truncated];
-
-  return [{ text: stripLeakedSignatures(content) }];
+  return sanitizeTranscriptDetailed(content).messages;
 }
 
 /**

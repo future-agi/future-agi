@@ -272,20 +272,7 @@ export function identityLine(fix) {
   return version == null ? agent : `${agent} × environment v${version}`;
 }
 
-const EVIDENCE_ORIGIN_LABEL = {
-  failing_case: "From failing cases",
-  failing_cases: "From failing cases",
-  observe: "From Observe",
-  session: "From Observe sessions",
-  call: "From Observe calls",
-  trace: "From Observe traces",
-  transcript: "From transcripts",
-  dataset: "From a dataset",
-  upload: "From imported evidence",
-};
-
-// Where an epoch came from, in words: its Error Feed issue by title, an
-// EvidenceImport source (failing cases / Observe / transcript / dataset), or
+// Where an epoch came from, in words: its Error Feed issue by title, or
 // the run it started from. `kind` says what to link; a deleted one has nothing to link.
 export function originOf(fix) {
   if (isRecheck(fix)) {
@@ -306,27 +293,6 @@ export function originOf(fix) {
           ? "Compared with baseline run"
           : `Compared with Run ${baselineNum}`,
     };
-  }
-  const rawSourceKind =
-    fix.source_kind ??
-    fix.origin_kind ??
-    fix.evidence_source_kind ??
-    fix.evidence_import?.source_kind ??
-    null;
-  const sourceKind =
-    typeof rawSourceKind === "string" ? rawSourceKind.toLowerCase() : null;
-  if (sourceKind && EVIDENCE_ORIGIN_LABEL[sourceKind] && !fix.issue) {
-    const baseLabel = EVIDENCE_ORIGIN_LABEL[sourceKind];
-    if (fix.source_run_id) {
-      return {
-        kind: "run",
-        label:
-          fix.source_run_number == null
-            ? baseLabel
-            : `${baseLabel} · Run ${fix.source_run_number}`,
-      };
-    }
-    return { kind: null, label: baseLabel };
   }
   if (fix.from_issue) {
     if (!fix.issue) return { kind: null, label: "From a deleted issue" };

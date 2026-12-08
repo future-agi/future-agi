@@ -20,8 +20,9 @@ import { isOtherRole } from "src/components/VoiceDetailDrawerV2/transcriptUtils"
 import { seriesColor } from "src/theme/data-colors";
 import { OutcomeReason } from "./chatDrawerCells";
 import {
+  SANITIZED_TURN,
   sanitizeToolPayload,
-  sanitizeTranscriptContent,
+  sanitizeTranscriptDetailed,
 } from "./transcriptSanitize";
 
 // `task`: a scenario's start message no person or actor sent.
@@ -150,21 +151,15 @@ export default function ChatTranscriptPane({
   const [roleFilter, setRoleFilter] = useState("all");
   const [query, setQuery] = useState("");
   const rowRefs = useRef({});
-  // Sanitize turns defensively so direct callers passing raw Python repr() or
-  // Anthropic signature blocks also render cleanly.
+  // Sanitize turns defensively only when a direct caller passed unsanitized
+  // text (turns from `mapCallDetail` carry `SANITIZED_TURN` so we never run
+  // a second pass over tool JSON outputs).
   const normalizedTurns = turns.flatMap((turn) => {
-    if (!turn?.text) return [turn];
-    const parsed = sanitizeTranscriptContent(turn.text);
-    if (
-      parsed.length === 1 &&
-      parsed[0].text === turn.text &&
-      !parsed[0].role &&
-      !parsed[0].thinking &&
-      !parsed[0].toolCalls?.length
-    ) {
-      return [turn];
-    }
-    return parsed.map((entry, idx) => {
+    if (!turn?.text || turn[SANITIZED_TURN]) return [turn];
+    const { handled, messages } = sanitizeTranscriptDetailed(turn.text);
+    if (!handled) return [turn];
+    if (messages.length === 0) return [];
+    return messages.map((entry, idx) => {
       const mergedToolCalls = [
         ...(idx === 0 && Array.isArray(turn.toolCalls) ? turn.toolCalls : []),
         ...(entry.toolCalls || []),

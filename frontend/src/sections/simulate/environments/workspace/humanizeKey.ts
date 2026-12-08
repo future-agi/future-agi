@@ -65,9 +65,12 @@ export function humanizeUiCopy(value: unknown): string {
 
   let out = value.replace(INLINE_EVIDENCE_KEY_RE, "imported scenario");
   out = out.replace(INLINE_ALL_CAPS_SNAKE_RE, (match, _g1, offset: number) => {
-    // Preserve code/file tokens immediately preceded by `/` or `.` or `` ` ``.
+    // Preserve code/file tokens adjacent to `/`, `.`, or `` ` `` (e.g. SYSTEM_PROMPT.md).
     const prev = offset > 0 ? out[offset - 1] : "";
-    if (prev === "/" || prev === "." || prev === "`") return match;
+    const next = out[offset + match.length] || "";
+    if (prev === "/" || prev === "." || prev === "`" || next === ".") {
+      return match;
+    }
     const words = match.replace(/_+/g, " ").toLowerCase();
     return offset === 0
       ? words.charAt(0).toUpperCase() + words.slice(1)

@@ -14,14 +14,11 @@ export function link(theme: Theme) {
 
   return {
     MuiLink: {
-      defaultProps: {
-        underline: "hover" as const,
-      },
       styleOverrides: {
         root: ({ ownerState }: { ownerState?: { color?: string } }) => ({
           ...((!ownerState?.color || ownerState.color === "primary") && {
             color: linkColor,
-            textDecorationColor: linkColor,
+            textDecorationColor: "currentColor",
           }),
         }),
       },

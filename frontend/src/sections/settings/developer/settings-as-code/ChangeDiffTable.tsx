@@ -18,11 +18,6 @@ import StatusBadge from "src/components/status-badge";
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 import type { ChangeResult, PlanChange, PlanSummaryCounts } from "./api";
 
-type ExtendedPlanChange = PlanChange & {
-  after_spec?: Record<string, unknown> | null;
-  target_spec?: Record<string, unknown> | null;
-};
-
 function shortHash(hash?: string | null): string {
   if (!hash || hash === "absent") return "absent";
   return hash.length > 12 ? hash.slice(0, 12) : hash;
@@ -270,8 +265,7 @@ export default function ChangeDiffTable({
             </TableRow>
           </TableHead>
           <TableBody>
-            {changes.map((rawChange) => {
-              const c = rawChange as ExtendedPlanChange;
+            {changes.map((c) => {
               const settingPath = `${c.kind}/${c.key}`;
               const itemResult = resultByPath.get(settingPath);
               const isIrreversible = !c.reversible;
@@ -280,12 +274,6 @@ export default function ChangeDiffTable({
                 c.before_spec && typeof c.before_spec === "object"
                   ? (c.before_spec as Record<string, unknown>)
                   : null;
-              const afterSpec =
-                (c.after_spec && typeof c.after_spec === "object"
-                  ? c.after_spec
-                  : c.target_spec && typeof c.target_spec === "object"
-                    ? c.target_spec
-                    : null) ?? null;
 
               return (
                 <Fragment key={settingPath}>
@@ -453,12 +441,6 @@ export default function ChangeDiffTable({
                             <SpecPreview
                               title="Current target specification"
                               spec={beforeSpec}
-                            />
-                          )}
-                          {afterSpec && (
-                            <SpecPreview
-                              title="Incoming specification"
-                              spec={afterSpec}
                             />
                           )}
                         </Stack>

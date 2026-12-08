@@ -35,21 +35,4 @@ export function dismissOpenTooltips(root: Document = document): void {
       }
     });
   });
-
-  const active = root.activeElement;
-  if (
-    active instanceof HTMLElement &&
-    active !== root.body &&
-    !isEditable(active) &&
-    (active.hasAttribute("aria-labelledby") ||
-      active.hasAttribute("aria-describedby") ||
-      active.tagName === "A" ||
-      active.tagName === "BUTTON")
-  ) {
-    // Only blur when a tooltip was actually open or on explicit cleanup; avoid
-    // stealing focus when no tooltip is open and caller didn't ask for blur.
-    if (tooltips.length > 0) {
-      active.blur();
-    }
-  }
 }

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   Box,
@@ -250,20 +250,52 @@ export default function SettingsAsCodeSection() {
   const otherWorkspacesCount = workspaces.filter(
     (w) => w.id !== currentWorkspaceId,
   ).length;
+  const serverLatestPromote = useMemo(
+    () =>
+      appliedPlans.find(
+        (plan) => plan.origin === "promote" && plan.status === "applied",
+      ) ?? null,
+    [appliedPlans],
+  );
+  // Clear optimistic promote state once the server's applied plans list has
+  // reconciled (either containing that ref or a newer promote / rollback).
+  useEffect(() => {
+    if (!recentPromotedPlan) return;
+    const reconciled =
+      recentPromotedPlan.workspace.id !== currentWorkspaceId ||
+      appliedPlans.some((plan) => plan.ref === recentPromotedPlan.ref) ||
+      (serverLatestPromote != null &&
+        serverLatestPromote.ref !== recentPromotedPlan.ref &&
+        Boolean(
+          serverLatestPromote.applied_at &&
+            recentPromotedPlan.applied_at &&
+            serverLatestPromote.applied_at >= recentPromotedPlan.applied_at,
+        ));
+    if (reconciled) {
+      setRecentPromotedPlan(null);
+    }
+  }, [
+    recentPromotedPlan,
+    currentWorkspaceId,
+    appliedPlans,
+    serverLatestPromote,
+  ]);
   const lastPromotePlan = useMemo(() => {
     if (
       recentPromotedPlan &&
       recentPromotedPlan.workspace.id === currentWorkspaceId &&
-      recentPromotedPlan.status === "applied"
+      recentPromotedPlan.status === "applied" &&
+      !appliedPlans.some((plan) => plan.ref === recentPromotedPlan.ref)
     ) {
       return recentPromotedPlan;
     }
-    return (
-      appliedPlans.find(
-        (plan) => plan.origin === "promote" && plan.status === "applied",
-      ) ?? null
-    );
-  }, [recentPromotedPlan, currentWorkspaceId, appliedPlans]);
+    return serverLatestPromote;
+  }, [
+    recentPromotedPlan,
+    currentWorkspaceId,
+    appliedPlans,
+    serverLatestPromote,
+  ]);
 
   const handleConfirmRollback = async () => {
     if (!rollbackTarget) return;
