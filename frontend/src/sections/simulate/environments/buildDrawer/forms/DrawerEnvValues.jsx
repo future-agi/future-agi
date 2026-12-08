@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import {
   Box,
   Button,
@@ -13,6 +13,8 @@ import { useUploadSecretFile } from "src/api/simulate-environments/environments"
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { INPUT_SX, ROW_BOX_SX, T12 } from "../drawerStyles";
 import { Field, HintLine, MONO } from "./formBits";
+
+const MAX_FILE = 5 * 1024 * 1024;
 
 // `secret_ref` is an object and cannot key a list; alias and name cover older drafts.
 const secretFileKey = (f) =>
@@ -59,9 +61,19 @@ export default function DrawerEnvValues({
       },
     );
   };
+  const [envError, setEnvError] = useState("");
   const onEnvFile = async (file) => {
     if (!file) return;
+    if (file.size > MAX_FILE) {
+      setEnvError("A .env file up to 5 MiB.");
+      return;
+    }
     const text = await file.text();
+    if (text.includes("\u0000")) {
+      setEnvError("Choose a plain text .env file.");
+      return;
+    }
+    setEnvError("");
     onEnvText(envText ? `${envText.trimEnd()}\n${text}` : text);
   };
 
@@ -85,13 +97,21 @@ export default function DrawerEnvValues({
               ref={envFileRef}
               type="file"
               hidden
-              accept=".env,text/plain"
+              aria-label="Upload .env"
               onChange={(e) => {
                 onEnvFile(e.target.files?.[0]);
                 e.target.value = "";
               }}
             />
           </Stack>
+          {envError && (
+            <Typography
+              role="alert"
+              sx={{ ...T12, color: "status.danger.fg", mb: 0.75 }}
+            >
+              {envError}
+            </Typography>
+          )}
           <Typography
             component="div"
             sx={{ ...T12, color: "text.secondary", mb: 1 }}

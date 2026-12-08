@@ -152,4 +152,39 @@ describe("CodeEnvValues", () => {
       "The provider rejected this value. Paste a new one.",
     );
   });
+
+  it("accepts .env.dev uploads without restricting file extension and rejects binary files", async () => {
+    const onValues = vi.fn();
+    const onExtra = vi.fn();
+    renderEnv({ onValues, onExtra });
+
+    const input = screen.getByTestId("env-file-input");
+    expect(input).not.toHaveAttribute("accept");
+
+    const envDev = new File(
+      ["ANTHROPIC_API_KEY=sk-ant-dev\nanthropic_key=sk-lower\n"],
+      ".env.dev",
+      { type: "" },
+    );
+    envDev.text = async () =>
+      "ANTHROPIC_API_KEY=sk-ant-dev\nanthropic_key=sk-lower\n";
+    fireEvent.change(input, { target: { files: [envDev] } });
+
+    expect(await screen.findByText("Filled 2 values.")).toBeInTheDocument();
+    expect(onValues).toHaveBeenCalledWith({
+      ANTHROPIC_API_KEY: "sk-ant-dev",
+      anthropic_key: "sk-lower",
+    });
+    expect(onExtra).toHaveBeenCalledWith(["anthropic_key"]);
+
+    const binFile = new File(["\u0000binary"], "image.png", {
+      type: "image/png",
+    });
+    binFile.text = async () => "\u0000binary";
+    fireEvent.change(input, { target: { files: [binFile] } });
+
+    expect(
+      await screen.findByText("Choose a plain text .env file."),
+    ).toBeInTheDocument();
+  });
 });

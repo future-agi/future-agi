@@ -608,7 +608,6 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
               ref={envFileRef}
               type="file"
               hidden
-              accept=".env,text/plain"
               aria-label="Upload .env"
               onChange={(e) => {
                 onEnvFile(e.target.files?.[0]);

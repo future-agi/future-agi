@@ -100,6 +100,10 @@ export default function EnvValueRows({
   };
 
   const takeEnv = (raw) => {
+    if (String(raw || "").includes("\u0000")) {
+      setNote({ text: "Choose a plain text .env file.", error: true });
+      return;
+    }
     const { values: parsed, invalid } = parseEnv(raw);
     if (parsed.length) {
       const taken = new Set(parsed.map((v) => v.name));
@@ -206,7 +210,7 @@ export default function EnvValueRows({
           ref={envFileRef}
           type="file"
           hidden
-          accept=".env,text/plain"
+          aria-label="Upload .env"
           onChange={(e) => {
             onEnvFile(e.target.files?.[0]);
             e.target.value = "";

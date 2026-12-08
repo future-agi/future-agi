@@ -184,7 +184,8 @@ export default function CodeEnvValues({
           ref={envFileRef}
           type="file"
           hidden
-          accept=".env,text/plain"
+          aria-label="Upload .env"
+          data-testid="env-file-input"
           onChange={(e) => {
             onEnvFile(e.target.files?.[0]);
             e.target.value = "";

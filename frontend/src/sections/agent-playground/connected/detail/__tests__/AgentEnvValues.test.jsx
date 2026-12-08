@@ -161,4 +161,22 @@ describe("AgentEnvValues", () => {
       within(screen.getByTestId(`agent-env-row-${KEY}`)).queryByRole("alert"),
     ).toBeNull();
   });
+
+  it("allows uploading .env.dev files without restricting file extensions", async () => {
+    show();
+    const input = screen.getByLabelText("Upload .env", { selector: "input" });
+    expect(input).not.toHaveAttribute("accept");
+
+    const envDev = new File(
+      ["ANTHROPIC_API_KEY=sk-ant-dev\nanthropic_key=sk-lower\n"],
+      ".env.dev",
+      { type: "" },
+    );
+    envDev.text = async () =>
+      "ANTHROPIC_API_KEY=sk-ant-dev\nanthropic_key=sk-lower\n";
+    fireEvent.change(input, { target: { files: [envDev] } });
+
+    expect(await screen.findByText("Filled 2 values.")).toBeInTheDocument();
+    expect(screen.getByTestId("agent-env-row-anthropic_key")).toBeInTheDocument();
+  });
 });
