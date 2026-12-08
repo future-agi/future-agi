@@ -445,6 +445,9 @@ function SkillValueOptionsProbe({
   const failed = query.isError;
   const pending = query.isPending && query.fetchStatus !== "idle";
   const clipped = Boolean(bounds?.clipped);
+  // Reported so the picker can say why it lists nothing. Undefined bounds (a
+  // panel with no range) is not this case.
+  const notStarted = bounds === null;
   const options = useMemo(
     () => (query.data ? skillValueOptions(query.data, field) : []),
     [query.data, field],
@@ -457,8 +460,15 @@ function SkillValueOptionsProbe({
   });
   const retry = useCallback(() => refetchRef.current?.(), []);
   useEffect(() => {
-    onChange({ options, loading: pending, error: failed, clipped, retry });
-  }, [options, pending, failed, clipped, retry, onChange]);
+    onChange({
+      options,
+      loading: pending,
+      error: failed,
+      clipped,
+      notStarted,
+      retry,
+    });
+  }, [options, pending, failed, clipped, notStarted, retry, onChange]);
   useEffect(() => () => onChange(null), [onChange]);
   return null;
 }
@@ -3302,6 +3312,29 @@ const SESSION_FREE_TEXT_FIELDS = new Set(["first_message", "last_message"]);
 const FREE_TEXT_NO_OPTIONS_TEXT =
   "No retained values found — type to search, or add an exact value";
 
+// A search that matches none of the listed values, on a field with no
+// "+ Specify" row.
+const NO_MATCH_TEXT = "No values match this search.";
+
+// Skills pickers with allowCustomValue: false list only recorded values, so
+// none of their copy offers an exact value. Keyed by the runtime values field.
+const SKILL_PICKER_COPY = Object.freeze({
+  empty: Object.freeze({
+    "skill.name": "No skills were loaded in this time range.",
+    "skill.version_id": "No versions were loaded in this time range.",
+    "skill.file": "This skill read no files in this time range.",
+  }),
+  emptyFallback: "Nothing to list in this time range.",
+  noMatch: Object.freeze({
+    "skill.name": "No skills match this search.",
+    "skill.version_id": "No versions match this search.",
+    "skill.file": "No files match this search.",
+  }),
+  notStarted: "Nothing in this time range has happened yet.",
+  unavailable: "This list couldn't be loaded. Please retry.",
+  triggerUnavailable: "Couldn't load values",
+});
+
 // Retain one extra code unit so the picker can report a clear limit error
 // instead of silently truncating oversized pasted values. The stored state and
 // every outbound search remain bounded even for an arbitrarily large paste.
@@ -3540,7 +3573,13 @@ function ValuePicker({
           : dashError
             ? "error"
             : dashboardReadState;
-  const readMessage = getFilterValueReadMessage(readState);
+  // A closed Skills list (File read, Skill, Version, Ran after loading) takes
+  // no exact value, so its copy never offers one.
+  const closedSkillList = isSkillField && property?.allowCustomValue === false;
+  const readMessage =
+    closedSkillList && (readState === "error" || readState === "degraded")
+      ? SKILL_PICKER_COPY.unavailable
+      : getFilterValueReadMessage(readState);
   // Skills fields read the runtime values, not the dashboard catalog.
   const refetchOptions = isSkillField
     ? skillValues?.retry
@@ -3643,6 +3682,52 @@ function ValuePicker({
       !searchMatchesExistingOption,
   );
 
+  // The closed trigger's text when nothing is selected. A closed Skills
+  // picker holds no options at rest (they are read while it is open).
+  const triggerPlaceholder = (() => {
+    if (isLoading) return "Loading...";
+    if (
+      closedSkillList &&
+      (readState === "error" || readState === "degraded")
+    ) {
+      return SKILL_PICKER_COPY.triggerUnavailable;
+    }
+    if (options.length === 0 && !closedSkillList) {
+      return readState === "error" || readState === "degraded"
+        ? "Enter an exact value or retry"
+        : "Search or enter an exact value";
+    }
+    return singleSelect ? "Select a value..." : "Select values...";
+  })();
+
+  // Why the list below the divider is empty. Choosing a skill and a range
+  // that has not started come first, whatever was typed.
+  const emptyListText = (() => {
+    if (runtimeValuesField === "skill.file" && !skillId) {
+      return OBSERVE_SKILL_COPY.chooseSkillForFiles;
+    }
+    if (isSkillField && skillValues?.notStarted) {
+      return SKILL_PICKER_COPY.notStarted;
+    }
+    if (search) {
+      if (closedSkillList) {
+        return SKILL_PICKER_COPY.noMatch[runtimeValuesField] || NO_MATCH_TEXT;
+      }
+      return hasMoreDashboardValues
+        ? "No matching values found yet. Continue searching."
+        : NO_MATCH_TEXT;
+    }
+    if (closedSkillList) {
+      return (
+        SKILL_PICKER_COPY.empty[runtimeValuesField] ||
+        SKILL_PICKER_COPY.emptyFallback
+      );
+    }
+    return hasMoreDashboardValues
+      ? "No values found yet. Continue searching or enter an exact value."
+      : FREE_TEXT_NO_OPTIONS_TEXT;
+  })();
+
   return (
     <>
       {runtimeValuesField && anchorEl && (
@@ -3682,15 +3767,7 @@ function ValuePicker({
       >
         {selectedValues.length === 0 ? (
           <Typography sx={{ fontSize: 12, color: "text.disabled", flex: 1 }}>
-            {isLoading
-              ? "Loading..."
-              : options.length === 0
-                ? readState === "error" || readState === "degraded"
-                  ? "Enter an exact value or retry"
-                  : "Search or enter an exact value"
-                : singleSelect
-                  ? "Select a value..."
-                  : "Select values..."}
+            {triggerPlaceholder}
           </Typography>
         ) : singleSelect ? (
           // Plain text instead of a chip — chips read as "removable token
@@ -3925,7 +4002,8 @@ function ValuePicker({
           {!isLoading &&
             !isFetchingNextDashboardPage &&
             !readMessage &&
-            !search &&
+            !customSearchValueTooLong &&
+            !showCustomValueRow &&
             filtered.length === 0 && (
               <Typography
                 sx={{
@@ -3935,11 +4013,7 @@ function ValuePicker({
                   color: "text.disabled",
                 }}
               >
-                {runtimeValuesField === "skill.file" && !skillId
-                  ? OBSERVE_SKILL_COPY.chooseSkillForFiles
-                  : hasMoreDashboardValues
-                    ? "No values found yet. Continue searching or enter an exact value."
-                    : FREE_TEXT_NO_OPTIONS_TEXT}
+                {emptyListText}
               </Typography>
             )}
           {/* Custom-value row is rendered below in the showCustomValueRow

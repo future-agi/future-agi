@@ -606,6 +606,98 @@ describe("Skills pickers read the range of the list being filtered", () => {
     });
   });
 
+  // File read lists recorded files only (allowCustomValue: false), so no
+  // state of its picker may offer an exact value.
+  const optionsList = () =>
+    document.querySelector("[data-filter-value-options-list]");
+  const fileTrigger = () =>
+    document.querySelector('[data-filter-value-trigger="skill.file"]');
+
+  it("says when no file matches the search", () => {
+    withOpenPicker("skill.file", { skillPickerWindow: HISTORY }, () => {
+      fireEvent.change(screen.getByPlaceholderText("Search values..."), {
+        target: { value: "no-such-file.md" },
+      });
+      expect(
+        within(optionsList()).getByText("No files match this search."),
+      ).toBeInTheDocument();
+      expect(optionsList()).not.toHaveTextContent(/exact value/i);
+      expect(
+        document.querySelector('[data-filter-value-option="no-such-file.md"]'),
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  it("says when the chosen skill read no files, without offering an exact value", () => {
+    withOpenPicker("skill.file", { skillPickerWindow: HISTORY }, () => {
+      expect(
+        within(optionsList()).getByText(
+          "This skill read no files in this time range.",
+        ),
+      ).toBeInTheDocument();
+      expect(optionsList()).not.toHaveTextContent(/exact value/i);
+    });
+  });
+
+  it("says a range that has not started has nothing to list yet", () => {
+    const now = Date.now();
+    const range = {
+      from: new Date(now + DAY_MS).toISOString(),
+      to: new Date(now + 2 * DAY_MS).toISOString(),
+    };
+    withOpenPicker("skill.file", { skillPickerWindow: range }, () => {
+      const notStarted = "Nothing in this time range has happened yet.";
+      expect(within(optionsList()).getByText(notStarted)).toBeInTheDocument();
+      fireEvent.change(screen.getByPlaceholderText("Search values..."), {
+        target: { value: "api.md" },
+      });
+      expect(within(optionsList()).getByText(notStarted)).toBeInTheDocument();
+      expect(optionsList()).not.toHaveTextContent(/exact value/i);
+    });
+  });
+
+  it("names a failed read without offering an exact value", () => {
+    runtimeFilterValuesMock.mockReturnValue({
+      data: undefined,
+      isPending: false,
+      isError: true,
+      fetchStatus: "idle",
+      refetch: vi.fn(),
+    });
+    withOpenPicker("skill.file", { skillPickerWindow: HISTORY }, () => {
+      const list = within(optionsList());
+      expect(
+        list.getByText("This list couldn't be loaded. Please retry."),
+      ).toBeInTheDocument();
+      expect(list.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+      expect(optionsList()).not.toHaveTextContent(/exact value/i);
+      expect(fileTrigger()).toHaveTextContent("Couldn't load values");
+      expect(fileTrigger()).not.toHaveTextContent(/exact value/i);
+    });
+  });
+
+  it("never offers an exact value on the File read trigger", () => {
+    const { anchorEl } = renderPanel({
+      tab: "trace",
+      projectId: "project-one",
+      properties: mergeTraceFilterProperties({
+        tab: "trace",
+        skillTraces: true,
+      }),
+      currentFilters: ROWS,
+      skillPickerWindow: HISTORY,
+    });
+    try {
+      expect(fileTrigger()).toHaveTextContent("Select values...");
+      expect(fileTrigger()).not.toHaveTextContent(/exact value/i);
+      fireEvent.click(fileTrigger());
+      expect(fileTrigger()).toHaveTextContent("Select values...");
+      expect(fileTrigger()).not.toHaveTextContent(/exact value/i);
+    } finally {
+      document.body.removeChild(anchorEl);
+    }
+  });
+
   it("keeps the read's default window when the panel has no range", () => {
     withOpenPicker("skill.file", {}, (read) => {
       expect(read).not.toHaveProperty("from");
