@@ -122,8 +122,8 @@ class MetricReadStore(ClickHousePublicationStore):
                 # still consumed 100 ms in a bounded read with scalar JIT off.
                 "compile_aggregate_expressions": 0,
                 "compile_sort_description": 0,
-                # The scalar compiler uses legacy-compatible SQL. Avoid repeated
-                # analyzer expansion of its nested support/interval expressions.
+                # The scalar compiler uses legacy-compatible SQL. The new analyzer
+                # still plans its layered subqueries several times slower.
                 "enable_analyzer": 0,
                 # All source pruning is explicit on immutable keys; recursively
                 # pushing predicates through the statistical expression tree adds
