@@ -16,6 +16,7 @@ from simulate.services.harness_actor_rules import (
     FileRole,
     cast_records,
     file_roles,
+    knowledge_roles_rule,
 )
 from simulate.services.harness_seed_joins import seed_records_problem
 from simulate.services.hosted_harness import HostedHarnessError
@@ -27,8 +28,10 @@ if TYPE_CHECKING:
 def with_role(
     environment_files: dict[str, bytes], path: str, role: FileRole
 ) -> dict[str, bytes]:
-    """The environment's files with ``path`` given ``role`` in `knowledge/roles.json`."""
-    roles = {**file_roles(environment_files), path: role}
+    """The environment's files with ``path`` given ``role`` in `knowledge/roles.json`, the other keys read by the
+    sealed rule, as the harness reads them."""
+    sealed = knowledge_roles_rule(environment_files)
+    roles = {**file_roles(environment_files, sealed), path: role}
     body = json.dumps(dict(sorted(roles.items())), indent=2) + "\n"
     return {**environment_files, KNOWLEDGE_ROLES: body.encode("utf-8")}
 
