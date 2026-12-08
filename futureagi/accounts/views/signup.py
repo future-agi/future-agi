@@ -43,6 +43,7 @@ from accounts.models.auth_token import (
     AuthTokenType,
 )
 from accounts.models.organization import Organization
+from accounts.permissions import RefuseOrgApiKeyChanges
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     AcceptInvitationPreviewResponseSerializer,
@@ -85,6 +86,7 @@ from analytics.utils import (
     track_mixpanel_event,
 )
 from saml2_auth.models import SAMLMetadataModel
+from tfc.constants.email import SHARED_MAIL_PROVIDER_DOMAINS
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.ee_gating import is_oss
@@ -342,6 +344,11 @@ def _reserve_signup_slots(request, email):
     client_ip, routable = get_client_ip(request)
     domain = _signup_email_domain(email)
     ip_limit = getattr(settings, "SIGNUP_MAX_PER_IP_PER_DAY", 3)
+    domain_limit = (
+        settings.SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY
+        if domain in SHARED_MAIL_PROVIDER_DOMAINS
+        else getattr(settings, "SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY", 5)
+    )
     # A private address (10/8, 172.16/12, 192.168/16) is what resolution falls
     # back to when it ends on a proxy inside the deployment, such as the
     # ingress pod. Counting it would put every sign-up in one bucket.
@@ -366,7 +373,7 @@ def _reserve_signup_slots(request, email):
         (
             "domain",
             f"signup_created_domain_{domain}",
-            getattr(settings, "SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY", 5),
+            domain_limit,
             "SIGNUP_DOMAIN_RATE_LIMITED",
         ),
     )
@@ -493,7 +500,8 @@ def user_signup(request):
                 reason="local environment" if is_local else "oss deployment",
             )
         elif not verify_recaptcha(recaptcha_token, action="signup"):
-            logger.error("recaptcha verification failed")
+            # Client outcome; outages are logged by verify_recaptcha.
+            logger.warning("signup_recaptcha_failed")
             return _gm.bad_request("reCAPTCHA verification failed")
         else:
             logger.info("recaptcha verification passed")
@@ -1303,7 +1311,7 @@ def accept_invitation_mail(request, uidb64, token):
     },
 )
 @api_view(["POST"])
-@permission_classes([IsAuthenticated, IsOrganizationAdmin])
+@permission_classes([IsAuthenticated, RefuseOrgApiKeyChanges, IsOrganizationAdmin])
 @validated_api_request(
     request_serializer=UserIdsRequestSerializer,
     responses={
@@ -1335,7 +1343,7 @@ def resend_invitation_emails(request):
                     {"user_id": user_id, "message": "Invitation email has been resent."}
                 )
             elif user:
-                logger.info(f"Resending invitation email to {user.email}")
+                logger.info("invite_email_resending", user_id=user_id)
 
                 # Refresh the matching OrganizationInvite's expiry too, so
                 # this bulk path behaves the same as the other resend
@@ -1362,16 +1370,20 @@ def resend_invitation_emails(request):
                 )
 
                 if settings.DEBUG:
-                    logger.info(f"Invitation email resent to {user.email}")
+                    logger.info("invite_email_resent", user_id=user_id)
 
                 responses.append(
                     {"user_id": user_id, "message": "Invitation email has been resent."}
                 )
         except User.DoesNotExist:
             responses.append({"user_id": user_id, "error": "User does not exist."})
-        except Exception:
-            logger.exception(
-                "Failed to resend invitation email for user_id=%s", user_id
+        except Exception as e:  # noqa: BLE001 - per-user resend boundary
+            # Mail errors can repeat the address or the link, so log the
+            # failure class only, without the exception text or traceback.
+            logger.error(
+                "invite_email_resend_failed",
+                user_id=user_id,
+                error_type=type(e).__name__,
             )
             responses.append(
                 {"user_id": user_id, "error": "Failed to send invitation."}
@@ -1389,7 +1401,7 @@ def resend_invitation_emails(request):
     },
 )
 @api_view(["DELETE"])
-@permission_classes([IsAuthenticated, IsOrganizationAdmin])
+@permission_classes([IsAuthenticated, RefuseOrgApiKeyChanges, IsOrganizationAdmin])
 @validated_api_request(
     request_serializer=UserIdsRequestSerializer,
     responses={
@@ -1465,7 +1477,7 @@ def delete_users(request):
     },
 )
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, RefuseOrgApiKeyChanges])
 @validated_api_request(
     request_serializer=UpdateUserSerializer,
     responses={

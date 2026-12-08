@@ -13,8 +13,38 @@ from functools import cache
 from pathlib import Path
 
 VERSION = 1
-# Repository metadata, not application or CI inputs. Do not exempt docs/**.
+# Repository metadata, not application or CI inputs. Do not exempt docs/**:
+# only a pull request into dev leaves BACKEND_FREE paths to the merge queue.
 METADATA = {b".git-blame-ignore-revs", b"BRANCH_NAMING_CONVENTION.md"}
+# Trees the backend suite does not test. A pull request into dev that changes
+# only these (and nothing in BACKEND_READS) leaves the backend suite to the
+# merge queue, which runs it in full on every group.
+BACKEND_FREE = ("frontend/**", "docs/**", "e2e/**", "*.md")
+# What the backend suite reads from those trees. test_ci_scope.py fails when
+# a backend source names an existing path there (a quoted "frontend/..."
+# literal, or a ROOT / "frontend" / ... chain) that this list does not cover.
+# A path built another way is not seen; the merge queue still tests it.
+# README.md and docs/readme/ link into the configuration reference, whose
+# anchors tests/test_env_reference.py checks in every tracked file.
+BACKEND_READS = (
+    "INSTALLATION.md",
+    "README.md",
+    "docs/readme/**",
+    "e2e/lib/managed-mock-background.py",
+    # typesafe-live-provisioning.mjs imports these two.
+    "e2e/lib/typesafe-*.ts",
+    "e2e/scripts/typesafe-live-provisioning.mjs",
+    "e2e/stack/**",
+    "frontend/Dockerfile*",
+    "frontend/docker-entrypoint.sh",
+    "frontend/src/api/contracts/**",
+    "frontend/src/api/skills/**",
+    "frontend/src/generated/**",
+    "frontend/src/sections/dashboards/__tests__/fixtures/**",
+    "frontend/src/sections/derived-metrics/__tests__/fixtures/**",
+    "frontend/src/sections/evals/components/SimulationTestMode.jsx",
+    "frontend/src/sections/evals/constant.js",
+)
 PIN_INPUTS = {
     b"futureagi/code-executor/Dockerfile.base",
     b"futureagi/code-executor/requirements.sandbox.txt",
@@ -251,6 +281,21 @@ def packaged_chart_file(path):
     )
 
 
+def backend_untouched(paths):
+    """Whether no path is one the backend suite tests or reads."""
+
+    def matches(patterns, path):
+        text = path.decode("utf-8", "surrogateescape")
+        return any(glob_match(pattern, text) for pattern in patterns)
+
+    return all(
+        path in METADATA
+        or matches(BACKEND_FREE, path)
+        and not matches(BACKEND_READS, path)
+        for path in paths
+    )
+
+
 def git(*args):
     return subprocess.check_output(["git", *args])
 
@@ -357,7 +402,15 @@ def rehearsal_inputs(paths):
 
 
 def plan(
-    event, tested, base, head, mode, standalone=False, landed=None, group_scope=False
+    event,
+    tested,
+    base,
+    head,
+    mode,
+    standalone=False,
+    landed=None,
+    group_scope=False,
+    backend_to_queue=False,
 ):
     sha(tested)
     if git("rev-parse", "HEAD").decode().strip() != tested:
@@ -404,9 +457,21 @@ def plan(
                 pass
     proposed = paths is None or bool(paths - METADATA)
     active = mode == "qualified" and candidate
-    # No narrowing until a trusted repository variable explicitly opts in.
+    # No metadata-only narrowing until a trusted repository variable opts in.
     selected = proposed or not active
     flags = dict.fromkeys(SUITES, selected)
+    # Separate and on by default: backend_to_queue is a pull request into dev,
+    # without the ci:full label or the BACKEND_FULL_ON_PULL_REQUESTS=on switch.
+    # Its merge group runs the full backend suite, so the pull request skips
+    # it when nothing it changed is backend input. Unknown impact runs it.
+    backend_left = (
+        backend_to_queue
+        and event == "pull_request"
+        and paths is not None
+        and backend_untouched(paths)
+    )
+    if backend_left:
+        flags["backend"] = flags["metrics"] = False
     tooling, built = (True, True) if paths is None else rehearsal_inputs(paths)
     # Group member labels are not available here. A group may carry a forced
     # Standalone proof even for metadata-only changes.
@@ -458,6 +523,7 @@ def plan(
         "mode": "qualified" if active else "full",
         "proposed": proposed,
         "forced_standalone": standalone or event == "merge_group",
+        "backend_left_to_queue": backend_left,
         "flags": flags,
         "reason": (
             "full control"
@@ -471,6 +537,26 @@ def plan(
     }
 
 
+def merge_queue_only_e2e(flags, event, base_ref, opt_in, standalone):
+    """Leave E2E to the merge queue on a pull request into dev.
+
+    Every merge group runs E2E (flags["any"] is forced on for merge_group), and
+    a pull request into dev can only land through the queue, so the pull
+    request's own run would repeat it. The repository variable
+    E2E_ON_PULL_REQUESTS=on, or the e2e-standalone label, keeps it on the pull
+    request. Other bases (main, release and stacked branches) are unchanged.
+    """
+    if (
+        event == "pull_request"
+        and base_ref == "dev"
+        and opt_in != "on"
+        and not standalone
+    ):
+        flags["any"] = False
+        return True
+    return False
+
+
 def main():
     p = plan(
         os.environ["GITHUB_EVENT_NAME"],
@@ -480,7 +566,20 @@ def main():
         os.environ.get("CI_SCOPE_MODE", ""),
         os.environ.get("STANDALONE_LABEL") == "true",
         os.environ.get("LANDED_BASE_SHA", ""),
-        os.environ.get("MERGE_GROUP_SCOPE") == "on",
+        group_scope=os.environ.get("MERGE_GROUP_SCOPE") == "on",
+        # Only Backend CI (alone or called by Retarget proof) reads the
+        # ci:full label and says "false"; any other caller, or a failed label
+        # read, keeps the backend suite.
+        backend_to_queue=os.environ.get("GITHUB_BASE_REF") == "dev"
+        and os.environ.get("CI_FULL_LABEL") == "false"
+        and os.environ.get("BACKEND_FULL_ON_PULL_REQUESTS") != "on",
+    )
+    p["e2e_in_merge_queue_only"] = merge_queue_only_e2e(
+        p["flags"],
+        os.environ["GITHUB_EVENT_NAME"],
+        os.environ.get("GITHUB_BASE_REF", ""),
+        os.environ.get("E2E_ON_PULL_REQUESTS", ""),
+        os.environ.get("STANDALONE_LABEL") == "true",
     )
     print(json.dumps(p, sort_keys=True))
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:

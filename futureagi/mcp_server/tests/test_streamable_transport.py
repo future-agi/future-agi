@@ -34,14 +34,14 @@ pytestmark = [pytest.mark.e2e, pytest.mark.django_db(transaction=True)]
 @pytest.fixture
 def protocol_client(user, workspace, monkeypatch):
     @asynccontextmanager
-    async def connect(key_workspace=None, expires_at=None):
+    async def connect(key_workspace=None, expires_at=None, key_user=None):
         credentials = await sync_to_async(OrgApiKey.objects.create)(
             name="MCP transport test",
             api_key=f"mcp-transport-{uuid4().hex}",
             secret_key=uuid4().hex,
             organization=user.organization,
             workspace=key_workspace or workspace,
-            user=user,
+            user=key_user or user,
             type="mcp",
             expires_at=expires_at,
         )
@@ -508,6 +508,39 @@ async def test_streamable_http_lists_and_executes_generated_tools(
         assert result.isError is False
         assert result.structuredContent["id"] == str(user.id)
         assert result.structuredContent["default_workspace_id"] == str(workspace.id)
+
+
+async def test_streamable_http_replaces_an_idle_session(
+    protocol_client, auth_client, user
+):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from mcp_server.models.session import MCPSession
+
+    now = timezone.now()
+    async with protocol_client() as client:
+        for instant in (now - timedelta(minutes=31), now):
+            with patch.object(timezone, "now", return_value=instant):
+                result = await client.call_tool("whoami", {})
+            assert not result.isError, result
+
+    older, newer = [
+        session
+        async for session in MCPSession.objects.filter(user=user).order_by("started_at")
+    ]
+    assert older.status == "disconnected"
+    assert older.ended_at is not None
+
+    get = sync_to_async(auth_client.get)
+    summary = await get("/mcp/analytics/summary/", {"days": 7})
+    assert summary.status_code == 200
+    assert summary.data["result"]["total_sessions"] == 2
+    assert summary.data["result"]["active_sessions"] == 1
+    listed = await get("/mcp/sessions/", {"status": "active"})
+    assert listed.status_code == 200
+    assert [row["id"] for row in listed.data["result"]] == [str(newer.id)]
 
 
 async def test_protocol_rejects_oversized_pages_before_api_dispatch(protocol_client):
