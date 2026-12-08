@@ -168,6 +168,9 @@ func TestToolChoice_RefusedShapes(t *testing.T) {
 		{"required without tools", ``, `"required"`},
 		{"native any without tools", ``, `{"type":"any"}`},
 		{"named function without tools", ``, `{"type":"function","function":{"name":"` + m + `"}}`},
+		// A single-call flag that is not a boolean is invalid, not absent.
+		{"native any with a string single-call flag", toolChoiceDeclared, `{"type":"any","disable_parallel_tool_use":"` + m + `"}`},
+		{"native tool with a numeric single-call flag", toolChoiceDeclared, `{"type":"tool","name":"get_time","disable_parallel_tool_use":1}`},
 	}
 	for _, tc := range cases {
 		for _, stream := range []bool{false, true} {
@@ -201,6 +204,159 @@ func TestToolChoice_RefusedShapes(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A native choice's disable_parallel_tool_use is the single-call limit that
+// parallel_tool_calls=false spells at the top level. Cohere cannot carry it, so
+// both spellings get the same refusal before any upstream call. none permits no
+// call at all, so its flag is satisfied and the request goes through.
+func TestToolChoice_NativeSingleCallFlagIsRefused(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		choice  string
+		refused bool
+	}{
+		{"native auto", `{"type":"auto","disable_parallel_tool_use":true}`, true},
+		{"native any", `{"type":"any","disable_parallel_tool_use":true}`, true},
+		{"native named tool", `{"type":"tool","name":"get_time","disable_parallel_tool_use":true}`, true},
+		{"native none", `{"type":"none","disable_parallel_tool_use":true}`, false},
+		{"native any without the flag", `{"type":"any","disable_parallel_tool_use":false}`, false},
+	} {
+		for _, stream := range []bool{false, true} {
+			name := tc.name
+			if stream {
+				name += "/stream"
+			}
+			t.Run(name, func(t *testing.T) {
+				srv, calls, _ := toolChoiceServer(t)
+				p := newTestProvider(t, srv.URL)
+				req := toolChoiceRequest(t, toolChoiceDeclared, tc.choice, ``)
+				err := sendToolChoice(p, req, stream)
+				if !tc.refused {
+					if err != nil || calls.Load() != 1 {
+						t.Fatalf("err=%v calls=%d, want the request sent once", err, calls.Load())
+					}
+					return
+				}
+				var apiErr *models.APIError
+				if !errors.As(err, &apiErr) {
+					t.Fatalf("error = %v, want *models.APIError", err)
+				}
+				if apiErr.Status != http.StatusBadRequest || apiErr.Code != "unsupported_tool_policy" || !apiErr.IsToolRefusal() || !routing.IsGatewayToolRefusal(err) {
+					t.Errorf("got status %d code %q refusal=%v, want a marked 400 unsupported_tool_policy", apiErr.Status, apiErr.Code, apiErr.IsToolRefusal())
+				}
+				if calls.Load() != 0 {
+					t.Errorf("refused request reached the upstream %d time(s)", calls.Load())
+				}
+			})
+		}
+	}
+}
+
+// A named declaration without "type" is a function to the canonical model
+// (models.Tool.IsFunction). A named, a required and an allowed_tools choice
+// that select it all send it, with REQUIRED.
+func TestToolChoice_TypelessFunctionDeclaration(t *testing.T) {
+	const typeless = `[{"function":{"name":"get_time","parameters":{"type":"object"}}}]`
+	for _, tc := range []struct{ name, choice string }{
+		{"named", `{"type":"function","function":{"name":"get_time"}}`},
+		{"required", `"required"`},
+		{"allowed tools", `{"type":"allowed_tools","allowed_tools":{"mode":"required","tools":[{"type":"function","function":{"name":"get_time"}}]}}`},
+	} {
+		for _, stream := range []bool{false, true} {
+			name := tc.name
+			if stream {
+				name += "/stream"
+			}
+			t.Run(name, func(t *testing.T) {
+				srv, calls, body := toolChoiceServer(t)
+				p := newTestProvider(t, srv.URL)
+				req := toolChoiceRequest(t, typeless, tc.choice, ``)
+				if err := sendToolChoice(p, req, stream); err != nil {
+					t.Fatalf("request failed: %v", err)
+				}
+				if calls.Load() != 1 {
+					t.Fatalf("upstream calls = %d, want 1", calls.Load())
+				}
+				var wire struct {
+					ToolChoice string `json:"tool_choice"`
+					Tools      []struct {
+						Type     string `json:"type"`
+						Function struct {
+							Name string `json:"name"`
+						} `json:"function"`
+					} `json:"tools"`
+				}
+				if err := json.Unmarshal([]byte(body.Load().(string)), &wire); err != nil {
+					t.Fatalf("decoding upstream body: %v", err)
+				}
+				if wire.ToolChoice != "REQUIRED" || len(wire.Tools) != 1 || wire.Tools[0].Type != "function" || wire.Tools[0].Function.Name != "get_time" {
+					t.Errorf("upstream body = %s, want get_time declared as a function with tool_choice REQUIRED", body.Load())
+				}
+			})
+		}
+	}
+}
+
+// A named choice declares only the named function upstream, so a caller
+// restriction Cohere cannot enforce refuses the request only when it is on that
+// function; on a function left undeclared no caller can reach it.
+func TestToolChoice_NamedChoiceChecksOnlyTheSelectedFunctionsCallers(t *testing.T) {
+	const restricted = `[{"type":"function","function":{"name":"get_weather","parameters":{"type":"object"}},"allowed_callers":["code_execution_20260120"]},{"type":"function","function":{"name":"get_time","parameters":{"type":"object"}}}]`
+	for _, tc := range []struct {
+		name    string
+		choice  string
+		refused bool
+	}{
+		{"restriction on the unselected function", `{"type":"function","function":{"name":"get_time"}}`, false},
+		{"restriction on the selected function", `{"type":"function","function":{"name":"get_weather"}}`, true},
+	} {
+		for _, stream := range []bool{false, true} {
+			name := tc.name
+			if stream {
+				name += "/stream"
+			}
+			t.Run(name, func(t *testing.T) {
+				srv, calls, body := toolChoiceServer(t)
+				p := newTestProvider(t, srv.URL)
+				req := toolChoiceRequest(t, restricted, tc.choice, ``)
+				err := sendToolChoice(p, req, stream)
+				if tc.refused {
+					var apiErr *models.APIError
+					if !errors.As(err, &apiErr) || apiErr.Code != "unsupported_tool_policy" || !apiErr.IsToolRefusal() {
+						t.Fatalf("error = %v, want a marked unsupported_tool_policy refusal", err)
+					}
+					if calls.Load() != 0 {
+						t.Errorf("refused request reached the upstream %d time(s)", calls.Load())
+					}
+					return
+				}
+				if err != nil || calls.Load() != 1 {
+					t.Fatalf("err=%v calls=%d, want the request sent once", err, calls.Load())
+				}
+				sent := body.Load().(string)
+				if strings.Contains(sent, "get_weather") || !strings.Contains(sent, "get_time") || !strings.Contains(sent, `"tool_choice":"REQUIRED"`) {
+					t.Errorf("upstream body = %s, want only get_time with tool_choice REQUIRED", sent)
+				}
+			})
+		}
+	}
+}
+
+// Cohere v2 sends message-end's finish reason and usage inside delta, which is
+// how a forced call's stream ends: tool_calls, with its token counts.
+func TestParseStreamData_V2MessageEndDelta(t *testing.T) {
+	state := newStreamState(toolChoiceSupportedModel)
+	chunk, done, err := state.parseStreamData(`{"type":"message-end","delta":{"finish_reason":"TOOL_CALL","usage":{"tokens":{"input_tokens":3,"output_tokens":2}}}}`)
+	if err != nil || !done || chunk == nil || len(chunk.Choices) != 1 || chunk.Choices[0].FinishReason == nil {
+		t.Fatalf("chunk=%+v done=%v err=%v, want a final chunk", chunk, done, err)
+	}
+	if got := *chunk.Choices[0].FinishReason; got != "tool_calls" {
+		t.Errorf("finish_reason = %q, want tool_calls", got)
+	}
+	if u := chunk.Usage; u == nil || u.PromptTokens != 3 || u.CompletionTokens != 2 || u.TotalTokens != 5 {
+		t.Errorf("usage = %+v, want 3 prompt, 2 completion and 5 total tokens", chunk.Usage)
 	}
 }
 

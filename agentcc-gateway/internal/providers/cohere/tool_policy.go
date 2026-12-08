@@ -40,15 +40,28 @@ var toolPolicySupport = common.ToolPolicySupport{
 // cannot be honoured is refused with a 400 before any upstream work.
 func prepareToolPolicy(req *models.ChatCompletionRequest) (*models.ChatCompletionRequest, error) {
 	work := *req
-	if mode, _, ok := parseToolChoice(req.ToolChoice); ok && mode == "none" {
+	mode, name, singleCall, ok := parseToolChoice(req.ToolChoice)
+	switch {
+	case ok && mode == "none":
 		// No tool may be called, so a single-call limit is already satisfied.
 		work.ParallelToolCalls = nil
+	case ok && singleCall:
+		// A native choice's disable_parallel_tool_use is the same single-call
+		// limit as parallel_tool_calls=false, which Cohere cannot carry: it
+		// gets the same refusal from the shared check.
+		parallel := false
+		work.ParallelToolCalls = &parallel
+	}
+	if ok && mode == "named" {
+		// Only the named function is declared upstream, so only its caller
+		// restriction must be enforceable: no caller can reach the others.
+		work.Tools = namedFunctions(req.Tools, name)
 	}
 	prepared, err := common.PrepareDirectToolPolicy(&work, toolPolicySupport)
 	if err != nil {
 		return nil, err
 	}
-	mode, name, ok := parseToolChoice(prepared.ToolChoice)
+	mode, _, _, ok = parseToolChoice(prepared.ToolChoice)
 	if !ok {
 		return nil, models.ErrToolRefusal("invalid_tool_choice", msgToolChoiceUnsupported)
 	}
@@ -74,16 +87,9 @@ func prepareToolPolicy(req *models.ChatCompletionRequest) (*models.ChatCompletio
 		if !modelSupportsToolChoice(prepared.Model) {
 			return nil, models.ErrToolRefusal("unsupported_tool_policy", msgToolChoiceModel)
 		}
-		var only []models.Tool
-		for _, t := range prepared.Tools {
-			if t.Type == "function" && t.Function.Name == name {
-				only = append(only, t)
-			}
-		}
-		if len(only) == 0 {
+		if len(prepared.Tools) == 0 {
 			return nil, models.ErrToolRefusal("invalid_tool_choice", msgToolChoiceUndeclared)
 		}
-		prepared.Tools = only
 		prepared.ToolChoice = json.RawMessage(`"required"`)
 	default:
 		prepared.ToolChoice = nil
@@ -105,9 +111,23 @@ func modelSupportsToolChoice(model string) bool {
 	return toolChoiceModelPattern.MatchString(strings.ToLower(resolveModelName(model)))
 }
 
+// namedFunctions returns the declared functions called name, with or without
+// an explicit "type" (models.Tool.IsFunction).
+func namedFunctions(tools []models.Tool, name string) []models.Tool {
+	var only []models.Tool
+	for _, t := range tools {
+		if t.IsFunction() && t.Function.Name == name {
+			only = append(only, t)
+		}
+	}
+	return only
+}
+
+// hasFunctionTool reports a declared function, with or without an explicit
+// "type" (models.Tool.IsFunction), as translateRequest sends it.
 func hasFunctionTool(tools []models.Tool) bool {
 	for _, t := range tools {
-		if t.Type == "function" {
+		if t.IsFunction() {
 			return true
 		}
 	}
@@ -119,53 +139,57 @@ func hasFunctionTool(tools []models.Tool) bool {
 // every other shape. Accepted forms: the strings auto, none and required;
 // the nested {"type":"function","function":{"name":X}}, the flat
 // {"type":"function","name":X}, and the native {"type":"tool","name":X},
-// {"type":"any"}, {"type":"auto"} and {"type":"none"}.
-func parseToolChoice(raw json.RawMessage) (mode, name string, ok bool) {
+// {"type":"any"}, {"type":"auto"} and {"type":"none"}. singleCall reports a
+// native auto, any or tool object carrying disable_parallel_tool_use=true; the
+// flag is decoded with the object, so a value that is not a boolean makes the
+// whole choice invalid rather than absent.
+func parseToolChoice(raw json.RawMessage) (mode, name string, singleCall, ok bool) {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || string(raw) == "null" {
-		return "", "", true
+		return "", "", false, true
 	}
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
 		switch s {
 		case "auto":
-			return "", "", true
+			return "", "", false, true
 		case "none":
-			return "none", "", true
+			return "none", "", false, true
 		case "required":
-			return "required", "", true
+			return "required", "", false, true
 		}
-		return "", "", false
+		return "", "", false, false
 	}
 	var obj struct {
-		Type     string `json:"type"`
-		Name     string `json:"name"`
-		Function *struct {
+		Type                   string                `json:"type"`
+		Name                   string                `json:"name"`
+		DisableParallelToolUse models.ToolChoiceBool `json:"disable_parallel_tool_use"`
+		Function               *struct {
 			Name string `json:"name"`
 		} `json:"function"`
 	}
 	if json.Unmarshal(raw, &obj) != nil {
-		return "", "", false
+		return "", "", false, false
 	}
 	switch obj.Type {
 	case "auto":
-		return "", "", true
+		return "", "", bool(obj.DisableParallelToolUse), true
 	case "none":
-		return "none", "", true
+		return "none", "", false, true
 	case "any":
-		return "required", "", true
+		return "required", "", bool(obj.DisableParallelToolUse), true
 	case "function", "tool":
 		fn := obj.Name
 		if obj.Function != nil && obj.Function.Name != "" {
 			if fn != "" && fn != obj.Function.Name {
-				return "", "", false
+				return "", "", false, false
 			}
 			fn = obj.Function.Name
 		}
 		if fn == "" {
-			return "", "", false
+			return "", "", false, false
 		}
-		return "named", fn, true
+		return "named", fn, obj.Type == "tool" && bool(obj.DisableParallelToolUse), true
 	}
-	return "", "", false
+	return "", "", false, false
 }

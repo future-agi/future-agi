@@ -2,6 +2,7 @@ package openai
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -64,5 +65,45 @@ func TestResponsesToolRefusalsAreMarkedAtOrigin(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A tool refusal never names the type, key or mode the caller wrote: the
+// gateway logs the error (its Error text) although no upstream call was made.
+// The code and the remedy stay.
+func TestResponsesToolRefusalsDoNotEchoCallerText(t *testing.T) {
+	const marker = "zq9-private-integration-7f3"
+	typed, keyed := models.Tool{}, models.Tool{}
+	if err := json.Unmarshal([]byte(`{"type":"`+marker+`","`+marker+`":{"name":"run_sql"}}`), &typed); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(`{"`+marker+`":{}}`), &keyed); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name string
+		edit func(*models.ChatCompletionRequest)
+	}{
+		{"tool type", func(r *models.ChatCompletionRequest) { r.Tools = append(r.Tools, typed) }},
+		{"tool key without a type", func(r *models.ChatCompletionRequest) { r.Tools = append(r.Tools, keyed) }},
+		{"tool call type", func(r *models.ChatCompletionRequest) { r.Messages[2].ToolCalls[0].Type = marker }},
+		{"tool_choice mode", func(r *models.ChatCompletionRequest) { r.ToolChoice = json.RawMessage(`"` + marker + `"`) }},
+		{"tool_choice type", func(r *models.ChatCompletionRequest) { r.ToolChoice = json.RawMessage(`{"type":"` + marker + `"}`) }},
+		{"allowed_tools entry type", func(r *models.ChatCompletionRequest) {
+			r.ToolChoice = json.RawMessage(`{"type":"allowed_tools","allowed_tools":{"mode":"auto","tools":[{"type":"` + marker + `","name":"run_sql"}]}}`)
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := toolTurnRequest("gpt-5.6-terra")
+			tc.edit(req)
+			_, apiErr := toResponsesRequest(req, false)
+			if apiErr == nil || !apiErr.IsToolRefusal() || apiErr.Code != "unsupported_over_responses" {
+				t.Fatalf("got %v, want a marked unsupported_over_responses refusal", apiErr)
+			}
+			if strings.Contains(apiErr.Message, marker) || strings.Contains(apiErr.Error(), marker) {
+				t.Errorf("refusal echoes the caller's text: %q", apiErr.Message)
+			}
+		})
 	}
 }

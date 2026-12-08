@@ -34,14 +34,20 @@ func TestExecuteJobDoesNotRequeueAToolRefusal(t *testing.T) {
 		{"ordinary failure", errors.New("upstream down"), StatusPending, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := NewScheduler(NewMemoryStore(10), func(json.RawMessage) (json.RawMessage, error) { return nil, tc.err }, 0, time.Hour, 1, false)
-			t.Cleanup(s.Stop)
-			job := &ScheduledJob{ID: "sched-synthetic", Status: StatusRunning, MaxAttempts: 3, Request: json.RawMessage(`{}`)}
-
-			s.executeJob(job)
-
-			if job.Status != tc.wantStatus || job.Attempts != tc.wantAttempt {
-				t.Errorf("status = %q attempts = %d, want %q %d", job.Status, job.Attempts, tc.wantStatus, tc.wantAttempt)
+			store := NewMemoryStore(10)
+			s := &Scheduler{store: store, executeFunc: func(json.RawMessage) (json.RawMessage, error) { return nil, tc.err }}
+			job := ScheduledJob{ID: "sched-synthetic", Status: StatusRunning, MaxAttempts: 3, Request: json.RawMessage(`{}`)}
+			if err := store.Create(&job); err != nil {
+				t.Fatal(err)
+			}
+			attempt := job // A mutation without a store.Update must not pass.
+			s.executeJob(&attempt)
+			stored, err := store.Get(job.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stored.Status != tc.wantStatus || stored.Attempts != tc.wantAttempt {
+				t.Errorf("status = %q attempts = %d, want %q %d", stored.Status, stored.Attempts, tc.wantStatus, tc.wantAttempt)
 			}
 		})
 	}

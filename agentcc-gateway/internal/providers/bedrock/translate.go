@@ -540,14 +540,21 @@ func classifyToolChoice(raw json.RawMessage) (mode, name string, err error) {
 		return "", "", fmt.Errorf("unsupported tool_choice mode")
 	}
 
+	// disable_parallel_tool_use is decoded with the object, so a value that is
+	// not a boolean refuses the choice instead of reading as an absent flag.
 	var obj struct {
-		Type     string `json:"type"`
-		Name     string `json:"name"`
-		Function struct {
+		Type                   string                `json:"type"`
+		Name                   string                `json:"name"`
+		DisableParallelToolUse models.ToolChoiceBool `json:"disable_parallel_tool_use"`
+		Function               struct {
 			Name string `json:"name"`
 		} `json:"function"`
 	}
 	if err := json.Unmarshal(raw, &obj); err != nil {
+		return "", "", fmt.Errorf("unsupported tool_choice")
+	}
+	// A flat and a nested name that disagree select no function.
+	if obj.Name != "" && obj.Function.Name != "" && obj.Name != obj.Function.Name {
 		return "", "", fmt.Errorf("unsupported tool_choice")
 	}
 	switch obj.Type {

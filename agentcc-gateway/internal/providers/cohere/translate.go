@@ -142,7 +142,9 @@ func translateRequest(req *models.ChatCompletionRequest) *cohereRequest {
 	// Translate tools.
 	if len(req.Tools) > 0 {
 		for _, t := range req.Tools {
-			if t.Type != "function" {
+			// A named declaration without "type" is a function too
+			// (models.Tool.IsFunction), as tool_choice validation counts it.
+			if !t.IsFunction() {
 				continue
 			}
 			cr.Tools = append(cr.Tools, cohereTool{

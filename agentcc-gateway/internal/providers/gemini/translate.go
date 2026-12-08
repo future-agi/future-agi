@@ -193,32 +193,19 @@ func serverTool(tool models.Tool) (key string, config json.RawMessage, ok bool) 
 	return key, config, true
 }
 
-// UnsupportedToolError names a tool entry this provider cannot serve.
+// UnsupportedToolError refuses a tool entry this provider cannot serve.
 //
 // The alternative is to drop it, which is what used to happen: the request
 // went upstream without the tool, the model answered as best it could, and the
 // caller was billed for a reply that could not use the capability it asked
 // for. A tool is a capability, not a hint.
-func UnsupportedToolError(tool models.Tool) *models.APIError {
-	return models.ErrToolRefusal("unsupported_tool", fmt.Sprintf(
-		"gemini does not support %s. Supported: a function tool, google_search, "+
-			"google_search_retrieval, url_context, code_execution.", toolName(tool)))
-}
-
-// toolName is what to call a tools entry in a message to its caller.
-func toolName(tool models.Tool) string {
-	if tool.Type != "" {
-		return tool.Type
-	}
-	if len(tool.Raw) > 0 {
-		var fields map[string]json.RawMessage
-		if json.Unmarshal(tool.Raw, &fields) == nil {
-			for k := range fields {
-				return k
-			}
-		}
-	}
-	return "the tool entry"
+//
+// The message is fixed: it never names the entry's type or key, which the
+// caller chose and the gateway logs although no upstream call was made.
+func UnsupportedToolError() *models.APIError {
+	return models.ErrToolRefusal("unsupported_tool",
+		"gemini does not support an entry in tools. Supported: a function tool, google_search, "+
+			"google_search_retrieval, url_context, code_execution.")
 }
 
 // RejectUnsupportedTools refuses a request that would reach Gemini with no
@@ -244,7 +231,6 @@ func RejectUnsupportedTools(tools []models.Tool) *models.APIError {
 }
 
 func rejectUnsupportedTools(tools []models.Tool, warnMixed bool) *models.APIError {
-	var unsupported []models.Tool
 	served := 0
 	for _, tool := range tools {
 		if tool.IsFunction() {
@@ -253,19 +239,17 @@ func rejectUnsupportedTools(tools []models.Tool, warnMixed bool) *models.APIErro
 		}
 		if _, _, ok := serverTool(tool); ok {
 			served++
-			continue
 		}
-		unsupported = append(unsupported, tool)
 	}
 
 	switch {
-	case len(unsupported) == 0:
+	case served == len(tools):
 		return nil
 	case served == 0:
-		return UnsupportedToolError(unsupported[0])
+		return UnsupportedToolError()
 	case warnMixed:
 		slog.Warn("gemini: tool entries this provider cannot serve were left out of the request",
-			"dropped", len(unsupported), "kept", served, "first", unsupported[0].Capability())
+			"dropped", len(tools)-served, "kept", served)
 	}
 	return nil
 }
@@ -1153,14 +1137,21 @@ func parseToolChoice(raw json.RawMessage) (*geminiFunctionCallingConfig, error) 
 		return nil, errUnsupportedToolChoice
 	}
 
+	// disable_parallel_tool_use is decoded with the object, so a value that is
+	// not a boolean refuses the choice instead of reading as an absent flag.
 	var obj struct {
-		Type     string `json:"type"`
-		Name     string `json:"name"`
-		Function struct {
+		Type                   string                `json:"type"`
+		Name                   string                `json:"name"`
+		DisableParallelToolUse models.ToolChoiceBool `json:"disable_parallel_tool_use"`
+		Function               struct {
 			Name string `json:"name"`
 		} `json:"function"`
 	}
 	if err := json.Unmarshal(raw, &obj); err != nil {
+		return nil, errUnsupportedToolChoice
+	}
+	// A flat and a nested name that disagree select no function.
+	if obj.Name != "" && obj.Function.Name != "" && obj.Name != obj.Function.Name {
 		return nil, errUnsupportedToolChoice
 	}
 	// ANY mode with allowedFunctionNames restricts to the named function.

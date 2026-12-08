@@ -40,6 +40,7 @@ func TestTranslateRequest_ToolChoiceShapes(t *testing.T) {
 		{"native auto", `{"type":"auto"}`, "AUTO", nil},
 		{"native none", `{"type":"none"}`, "NONE", nil},
 		{"native any with disable_parallel_tool_use", `{"type":"any","disable_parallel_tool_use":true}`, "ANY", nil},
+		{"flat and nested names that agree", `{"type":"function","name":"lookup_order","function":{"name":"lookup_order"}}`, "ANY", []string{"lookup_order"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -84,6 +85,12 @@ func TestToolChoice_UnknownShapeIsRefused(t *testing.T) {
 		`"` + marker + `"`,
 		`{"type":"` + marker + `"}`,
 		`{"` + marker + `":1}`,
+		// Flat and nested names that disagree select no function.
+		`{"type":"function","name":"lookup_order","function":{"name":"` + marker + `"}}`,
+		// A single-call flag that is not a boolean is invalid, not absent.
+		`{"type":"any","disable_parallel_tool_use":"true"}`,
+		`{"type":"any","disable_parallel_tool_use":null}`,
+		`{"type":"auto","disable_parallel_tool_use":"` + marker + `"}`,
 	} {
 		t.Run(choice, func(t *testing.T) {
 			err := validateToolPolicy(toolChoiceRequest(choice))

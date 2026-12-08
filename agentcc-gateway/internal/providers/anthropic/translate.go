@@ -494,6 +494,10 @@ func translateToolChoice(raw json.RawMessage) (*anthropicToolChoice, error) {
 	if err := json.Unmarshal(raw, &obj); err != nil {
 		return nil, fmt.Errorf("unsupported tool_choice")
 	}
+	// A flat and a nested name that disagree select no function.
+	if obj.Name != "" && obj.Function.Name != "" && obj.Name != obj.Function.Name {
+		return nil, fmt.Errorf("unsupported tool_choice")
+	}
 	// A native object may carry disable_parallel_tool_use; keep it (a "none" choice calls no tool).
 	switch obj.Type {
 	case "function":

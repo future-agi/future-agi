@@ -77,6 +77,8 @@ func isGatewayToolRequestError(err error) bool {
 
 // callModelFallbacks skips only locally refused candidates. The caller explicitly
 // supplies the entry point's ordinary-error policy, independently of admission.
+// A fallback model's own tool refusal ends the chain: the next model would not
+// make the request valid, and one that ignored the setting would answer 200.
 func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, originalModel string, firstErr error, ordinaryEligible bool, call func(providers.Provider) error) error {
 	if rejected := routing.DispatchRejection(firstErr); rejected != nil {
 		return rejected
@@ -103,6 +105,9 @@ func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestCon
 			}
 			if rejected := routing.DispatchRejection(err); rejected != nil {
 				return rejected
+			}
+			if isGatewayToolRequestError(err) {
+				return err
 			}
 			if !routing.IsCircuitOpen(err) {
 				break

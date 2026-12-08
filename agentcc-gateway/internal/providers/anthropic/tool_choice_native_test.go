@@ -35,6 +35,7 @@ func TestTranslateRequest_NativeToolChoiceShapes(t *testing.T) {
 		{"responses-style flat function", `{"type":"function","name":"lookup_order"}`, "tool", "lookup_order"},
 		{"openai required unchanged", `"required"`, "any", ""},
 		{"openai function unchanged", `{"type":"function","function":{"name":"lookup_order"}}`, "tool", "lookup_order"},
+		{"flat and nested names that agree", `{"type":"function","name":"lookup_order","function":{"name":"lookup_order"}}`, "tool", "lookup_order"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -138,6 +139,9 @@ func TestTranslateRequest_UnknownToolChoiceIsRejected(t *testing.T) {
 		`"always"`,
 		`42`,
 		`[]`,
+		// Flat and nested names that disagree select no function.
+		`{"type":"function","name":"lookup_order","function":{"name":"cancel_order"}}`,
+		`{"type":"tool","name":"lookup_order","function":{"name":"cancel_order"}}`,
 	} {
 		t.Run(choice, func(t *testing.T) {
 			ar, err := translateRequest(toolChoiceRequest(choice))

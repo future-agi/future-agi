@@ -148,6 +148,12 @@ func safeInspectionError(err *models.APIError) *models.APIError {
 		// Known gateway validation codes are protocol metadata; retain them,
 		// but never the parser message that may quote caller content.
 		safe.Code, safe.Type, safe.Message = err.Code, models.ErrTypeInvalidRequest, "Invalid request"
+	case "unsupported_over_responses":
+		// The same code can also describe an unmarked content error. Only
+		// disclose it when the adapter specifically refused tool settings.
+		if err.Status == http.StatusBadRequest && err.IsToolRefusal() {
+			safe.Code, safe.Type, safe.Message = err.Code, models.ErrTypeInvalidRequest, "Invalid request"
+		}
 	}
 	return safe
 }

@@ -68,6 +68,7 @@ func TestNormalizeToolChoice_RewritesNativeShapesToOpenAIForm(t *testing.T) {
 		{`"required"`, `"required"`},
 		{`{"type":"function","name":"lookup_order"}`, `{"function":{"name":"lookup_order"},"type":"function"}`},
 		{`{"type":"function","function":{"name":"lookup_order"}}`, `{"function":{"name":"lookup_order"},"type":"function"}`},
+		{`{"type":"function","name":"lookup_order","function":{"name":"lookup_order"}}`, `{"function":{"name":"lookup_order"},"type":"function"}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.choice, func(t *testing.T) {
@@ -103,6 +104,12 @@ func TestNormalizeToolChoice_UnknownShapeIsRejected(t *testing.T) {
 		`"always"`,
 		`42`,
 		`[]`,
+		// Flat and nested names that disagree select no function.
+		`{"type":"function","name":"lookup_order","function":{"name":"cancel_order"}}`,
+		// A single-call flag that is not a boolean is invalid, not absent.
+		`{"type":"any","disable_parallel_tool_use":"true"}`,
+		`{"type":"any","disable_parallel_tool_use":null}`,
+		`{"type":"tool","name":"lookup_order","disable_parallel_tool_use":1}`,
 	} {
 		t.Run(choice, func(t *testing.T) {
 			_, err := normalizeToolChoice(toolChoiceRequest(choice))
@@ -175,6 +182,54 @@ func TestChatAndStream_NativeAnyToolChoiceReachesUpstreamAsAny(t *testing.T) {
 
 	newReq := func() *models.ChatCompletionRequest {
 		req := toolChoiceRequest(`{"type":"any"}`)
+		req.Model = "us.test-profile" // Converse requires the normalized required string.
+		req.Tools = []models.Tool{{Type: "function", Function: models.ToolFunction{Name: "lookup_order", Parameters: json.RawMessage(`{"type":"object"}`)}}}
+		return req
+	}
+	_, _ = p.ChatCompletion(context.Background(), newReq())
+	chunks, errs := p.StreamChatCompletion(context.Background(), newReq())
+	for range chunks {
+	}
+	for range errs {
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(bodies) != 2 {
+		t.Fatalf("upstream saw %d requests, want 2 (chat and stream)", len(bodies))
+	}
+	for i, body := range bodies {
+		var cr converseRequest
+		if err := json.Unmarshal(body, &cr); err != nil {
+			t.Fatalf("request %d: %v", i, err)
+		}
+		if cr.ToolConfig == nil || cr.ToolConfig.ToolChoice["any"] == nil {
+			t.Errorf("request %d: toolConfig = %+v, want toolChoice.any", i, cr.ToolConfig)
+		}
+	}
+}
+
+// Native none must leave no callable declaration upstream through either entry
+// point. Without normalisation the object keeps the declared function and sends
+// no choice, so the model may still call it; an absent tool_choice alone does
+// not tell the two apart.
+func TestChatAndStream_NativeNoneSendsNoCallableTools(t *testing.T) {
+	var mu sync.Mutex
+	var bodies [][]byte
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		bodies = append(bodies, b)
+		mu.Unlock()
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"message":"stop here"}`))
+	}))
+	defer server.Close()
+	p := newTestProvider(t, server.URL)
+	defer p.Close()
+
+	newReq := func() *models.ChatCompletionRequest {
+		req := toolChoiceRequest(`{"type":"none"}`)
 		req.Tools = []models.Tool{{Type: "function", Function: models.ToolFunction{Name: "lookup_order"}}}
 		return req
 	}
@@ -195,8 +250,36 @@ func TestChatAndStream_NativeAnyToolChoiceReachesUpstreamAsAny(t *testing.T) {
 		if err := json.Unmarshal(body, &br); err != nil {
 			t.Fatalf("request %d: %v", i, err)
 		}
-		if br.ToolChoice == nil || br.ToolChoice.Type != "any" {
-			t.Errorf("request %d: tool_choice = %+v, want type any", i, br.ToolChoice)
+		if len(br.Tools) != 0 || br.ToolChoice != nil {
+			t.Errorf("request %d: tools = %+v, tool_choice = %+v, want no callable declaration", i, br.Tools, br.ToolChoice)
+		}
+	}
+}
+
+func TestConverseRefusesUnsatisfiableChoiceBeforeDispatch(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("unsatisfiable choice reached the upstream")
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer server.Close()
+	p := newTestProvider(t, server.URL)
+	defer p.Close()
+	for _, choice := range []string{`{"type":"any"}`, `{"type":"tool","name":"missing"}`} {
+		req := toolChoiceRequest(choice)
+		req.Model = "us.test-profile"
+		if choice != `{"type":"any"}` {
+			req.Tools = []models.Tool{{Type: "function", Function: models.ToolFunction{Name: "other"}}}
+		}
+		_, err := p.ChatCompletion(context.Background(), req)
+		if !routing.IsGatewayToolRefusal(err) {
+			t.Errorf("chat %s: got %v, want a local refusal", choice, err)
+		}
+		chunks, errs := p.StreamChatCompletion(context.Background(), req)
+		for range chunks {
+			t.Error("refused stream returned a chunk")
+		}
+		if err := <-errs; !routing.IsGatewayToolRefusal(err) {
+			t.Errorf("stream %s: got %v, want a local refusal", choice, err)
 		}
 	}
 }

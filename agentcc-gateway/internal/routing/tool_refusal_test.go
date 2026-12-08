@@ -1,6 +1,7 @@
 package routing
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -60,5 +61,35 @@ func TestToolRefusalIsNeverFailedOverOrRetried(t *testing.T) {
 	}
 	if retryer.ShouldRetry(refusal) || retryer.ShouldRetry(fmt.Errorf("wrap: %w", refusal)) {
 		t.Error("ShouldRetry(tool refusal) = true, want false")
+	}
+}
+
+// A tool refusal made no upstream call, so completing its lease records nothing,
+// even with 400 counted as a breaker failure; an upstream 400 still counts.
+func TestToolRefusalDoesNotCountAgainstTheBreaker(t *testing.T) {
+	cfg := probeLeaseConfig(1)
+	cfg.SuccessThreshold = 1
+	cfg.OnStatusCodes = []int{http.StatusBadRequest}
+	cb := NewCircuitBreaker("p", cfg, nil)
+	refusal := models.ErrToolRefusal("invalid_tool_choice", "x")
+	for range 3 {
+		mustAcquireProbe(t, cb).Complete(context.Background(), refusal)
+	}
+	if cb.State() != StateClosed {
+		t.Fatalf("state = %s after tool refusals, want closed", cb.State())
+	}
+	mustAcquireProbe(t, cb).Complete(context.Background(), models.ErrBadRequest("invalid_tool_choice", "upstream says no"))
+	if cb.State() != StateOpen {
+		t.Fatalf("state = %s after an upstream 400, want open", cb.State())
+	}
+	expireProbeCooldown(cb)
+	mustAcquireProbe(t, cb).Complete(context.Background(), refusal)
+	if cb.State() != StateHalfOpen {
+		t.Fatalf("state = %s after a refused probe, want half-open", cb.State())
+	}
+	// The single probe slot must be available for a real recovery attempt.
+	mustAcquireProbe(t, cb).Complete(context.Background(), nil)
+	if cb.State() != StateClosed {
+		t.Fatalf("state = %s after recovery, want closed", cb.State())
 	}
 }

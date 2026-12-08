@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -143,16 +145,74 @@ func TestNonStreamToolChoiceRefusalIsNotSentToFallbackModel(t *testing.T) {
 }
 
 // With inspection required the client must still see why the gateway refused the
-// request, not a generic request_failed.
+// request, not a generic request_failed. That holds for every marked refusal,
+// including the Responses route's unsupported_over_responses; an unmarked error
+// with that code (an upstream's, say) stays request_failed.
 func TestSafeInspectionErrorKeepsToolChoiceRefusalCodes(t *testing.T) {
-	for _, code := range []string{"invalid_tool_choice", "unsupported_tool_policy", "invalid_tool_policy", "unsupported_tool"} {
-		secret := "caller-supplied-text"
-		safe := safeInspectionError(models.ErrBadRequest(code, secret))
+	secret := "caller-supplied-text"
+	for _, code := range []string{"invalid_tool_choice", "unsupported_tool_policy", "invalid_tool_policy", "unsupported_tool", "unsupported_over_responses"} {
+		safe := safeInspectionError(models.ErrToolRefusal(code, secret))
 		if safe.Code != code || safe.Status != http.StatusBadRequest || safe.Type != models.ErrTypeInvalidRequest {
 			t.Errorf("%s: got %d %q %q", code, safe.Status, safe.Type, safe.Code)
 		}
 		if strings.Contains(safe.Message, secret) {
 			t.Errorf("%s: message reflects request content: %q", code, safe.Message)
 		}
+	}
+	if safe := safeInspectionError(models.ErrBadRequest("unsupported_over_responses", secret)); safe.Code != "request_failed" || strings.Contains(safe.Message, secret) {
+		t.Errorf("unmarked unsupported_over_responses: got %q %q, want request_failed", safe.Code, safe.Message)
+	}
+}
+
+func TestInspectionRetainsRealResponsesToolRefusal(t *testing.T) {
+	srv, upstream := newResponsesBridgeServer(t)
+	p, ok := srv.handlers.registry.GetProvider("openai")
+	if !ok {
+		t.Fatal("missing bridge provider")
+	}
+	req := &models.ChatCompletionRequest{
+		Model:      "gpt-5.6-terra",
+		Tools:      []models.Tool{{Type: "function", Function: models.ToolFunction{Name: "lookup"}}},
+		ToolChoice: json.RawMessage(`{"type":"private-choice-label"}`),
+	}
+	_, err := p.ChatCompletion(context.Background(), req)
+	if !routing.IsGatewayToolRefusal(err) {
+		t.Fatalf("got %v, want a Responses tool refusal", err)
+	}
+	state := models.NewInspectionState(textInspection("chat.completions"))
+	state.BindPrincipal("org", "key")
+	state.Require(models.InspectionInput)
+	dst := httptest.NewRecorder()
+	guard, w := newInspectionWriter(dst, state)
+	models.WriteErrorFromError(w, err)
+	guard.finish()
+	var body models.ErrorResponse
+	if err := json.Unmarshal(dst.Body.Bytes(), &body); err != nil || dst.Code != http.StatusBadRequest || body.Error.Code != "unsupported_over_responses" || body.Error.Message != "Invalid request" {
+		t.Fatalf("unexpected inspected refusal: %d %s", dst.Code, dst.Body.String())
+	}
+	checkHits(t, upstream, 0, 0)
+}
+
+// After a real primary 502, neither chat nor stream startup may continue to
+// the last model after the first fallback locally refuses the tool settings.
+func TestModelFallbackStopsAtAFallbackToolRefusal(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(map[bool]string{false: "chat", true: "stream"}[stream], func(t *testing.T) {
+			runToolRefusalChain(t, refusalCase{"first fallback", stream, false, "cohere", "command-r", `"tool_choice":"required","tools":[{"type":"function","function":{"name":"f"}}]`, "unsupported_tool_policy"}, true)
+		})
+	}
+}
+
+// A tool refusal made no upstream call, so it is not a provider health sample;
+// an upstream 400 with the same code still is.
+func TestToolRefusalIsNotAProviderHealthSample(t *testing.T) {
+	h, p := reconciliationHandler(t)
+	h.recordProviderOutcome(context.Background(), p, time.Millisecond, models.ErrToolRefusal("invalid_tool_choice", "x"))
+	if health := h.healthMonitor.GetHealth("p"); health.RequestCount != 0 || health.ErrorCount != 0 {
+		t.Fatalf("after a tool refusal: requests=%d errors=%d, want none", health.RequestCount, health.ErrorCount)
+	}
+	h.recordProviderOutcome(context.Background(), p, time.Millisecond, models.ErrBadRequest("invalid_tool_choice", "upstream says no"))
+	if health := h.healthMonitor.GetHealth("p"); health.RequestCount != 1 || health.ErrorCount != 1 {
+		t.Fatalf("after an upstream 400: requests=%d errors=%d, want 1 and 1", health.RequestCount, health.ErrorCount)
 	}
 }

@@ -135,7 +135,21 @@ func TestToolPolicyAcceptance(t *testing.T) {
 						t.Fatalf("permitted request failed: %v", err)
 					}
 					if stream {
-						policystream.CheckSuccess(t, received, test == "allowed-required" || test == "native-required")
+						forced := test == "allowed-required" || test == "native-required"
+						policystream.CheckSuccess(t, received, forced)
+						if provider == "cohere" && forced {
+							// The forced fixture ends with a v2 message-end, whose
+							// finish reason and usage sit inside delta.
+							var usage *models.Usage
+							for _, chunk := range received {
+								if chunk.Usage != nil {
+									usage = chunk.Usage
+								}
+							}
+							if usage == nil || usage.PromptTokens != 1 || usage.CompletionTokens != 1 || usage.TotalTokens != 2 {
+								t.Errorf("terminal usage = %+v, want 1 prompt and 1 completion token", usage)
+							}
+						}
 					}
 					if calls.Load() != 1 {
 						t.Fatalf("provider calls=%d, want 1", calls.Load())

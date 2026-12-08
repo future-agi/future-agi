@@ -10,9 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/cache"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	cacheplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cache"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/providers/testhttp"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
@@ -35,7 +37,12 @@ type refusalCase struct {
 
 func runToolRefusal(t *testing.T, tc refusalCase) {
 	t.Helper()
-	var primaryCalls, fallbackCalls atomic.Int32
+	runToolRefusalChain(t, tc, false)
+}
+
+func runToolRefusalChain(t *testing.T, tc refusalCase, primaryDown bool) {
+	t.Helper()
+	var primaryCalls, fallbackCalls, downCalls atomic.Int32
 	primaryHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		primaryCalls.Add(1)
 		w.Header().Set("Content-Type", "application/json")
@@ -74,7 +81,18 @@ func runToolRefusal(t *testing.T, tc refusalCase) {
 	}
 	cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: 2, OnStatusCodes: []int{http.StatusBadRequest, http.StatusBadGateway}}
 	cfg.Routing.Retry = config.RetryConfig{Enabled: true, MaxRetries: 2, InitialDelay: time.Millisecond, OnStatusCodes: []int{http.StatusBadRequest}}
-	cfg.Routing.ModelFallbacks = map[string][]string{tc.model: {"fallback-model"}}
+	model := tc.model
+	cfg.Routing.ModelFallbacks = map[string][]string{model: {"fallback-model"}}
+	if primaryDown {
+		model = "unavailable-model"
+		down := testhttp.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			downCalls.Add(1)
+			http.Error(w, "unavailable", http.StatusBadGateway)
+		}))
+		t.Cleanup(down.Close)
+		cfg.Providers["down"] = config.ProviderConfig{APIFormat: "openai", BaseURL: "http://down.internal", APIKey: "fake", Models: []string{model}, DialContext: down.DialContext}
+		cfg.Routing.ModelFallbacks = map[string][]string{model: {tc.model, "fallback-model"}}
+	}
 	registry, err := providers.NewRegistry(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -87,11 +105,11 @@ func runToolRefusal(t *testing.T, tc refusalCase) {
 	}
 	srv.handlers.modelFallbacks.Store(routing.NewModelFallbacks(cfg.Routing.ModelFallbacks))
 	srv.ready.Store(true)
-	if routed := registry.Router().HasTargets(tc.model); routed != tc.routed {
-		t.Fatalf("HasTargets(%q) = %v, want %v", tc.model, routed, tc.routed)
+	if routed := registry.Router().HasTargets(model); routed != tc.routed {
+		t.Fatalf("HasTargets(%q) = %v, want %v", model, routed, tc.routed)
 	}
 
-	body := `{"model":"` + tc.model + `","messages":[{"role":"user","content":"hi"}],"stream":` + map[bool]string{true: "true", false: "false"}[tc.stream] + `,` + tc.extra + `}`
+	body := `{"model":"` + model + `","messages":[{"role":"user","content":"hi"}],"stream":` + map[bool]string{true: "true", false: "false"}[tc.stream] + `,` + tc.extra + `}`
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer sk-agentcc-tc")
 	req.Header.Set("Content-Type", "application/json")
@@ -104,6 +122,9 @@ func runToolRefusal(t *testing.T, tc refusalCase) {
 	var resp models.ErrorResponse
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || resp.Error.Code != tc.wantCode {
 		t.Fatalf("body = %s, want error code %s", w.Body.String(), tc.wantCode)
+	}
+	if primaryDown && downCalls.Load() != 1 {
+		t.Errorf("unavailable primary called %d times, want 1", downCalls.Load())
 	}
 	if n := primaryCalls.Load(); n != 0 {
 		t.Errorf("a gateway refusal reached a primary upstream %d times", n)
@@ -204,9 +225,11 @@ func TestResponsesToolRefusalIsNotFailedOverOrRetried(t *testing.T) {
 				cfg.Routing.Retry = config.RetryConfig{Enabled: true, MaxRetries: 2, InitialDelay: time.Millisecond, OnStatusCodes: []int{http.StatusBadRequest}}
 				cfg.Routing.ModelFallbacks = map[string][]string{"gpt-5.6-terra": {"gpt-5.5"}}
 			}})
+			logged := captureErrorLogs(t, "provider call failed")
+			const label = "private-integration-label"
 			body := `{"model":"gpt-5.6-terra","stream":` + map[bool]string{true: "true", false: "false"}[stream] + `,
-				"tools":[{"type":"function","function":{"name":"get_weather","parameters":{"type":"object"}}},{"type":"custom","custom":{"name":"run_sql"}}],
-				"messages":[{"role":"user","content":"Hi"}]}`
+				"tools":[{"type":"function","function":{"name":"get_weather","parameters":{"type":"object"}}},{"type":"` + label + `"}],
+				"messages":[{"role":"user","content":[{"type":"input_audio","input_audio":{"data":"UklGRg==","format":"wav"}}]}]}`
 			w := postBridgeChat(t, srv, body, nil)
 			if w.Code != http.StatusBadRequest {
 				t.Fatalf("status %d, want 400: %s", w.Code, w.Body.String())
@@ -215,7 +238,90 @@ func TestResponsesToolRefusalIsNotFailedOverOrRetried(t *testing.T) {
 			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || resp.Error.Code != "unsupported_over_responses" {
 				t.Fatalf("body = %s, want error code unsupported_over_responses", w.Body.String())
 			}
+			if strings.Contains(w.Body.String(), label) {
+				t.Error("refusal body contains the caller's tool label")
+			}
+			assertRefusalLogOmits(t, logged("provider call failed"), label)
 			checkHits(t, upstream, 0, 0)
+		})
+	}
+}
+
+func assertRefusalLogOmits(t *testing.T, entries []string, label string) {
+	t.Helper()
+	if len(entries) == 0 {
+		t.Fatal("expected a pipeline failure log")
+	}
+	for _, entry := range entries {
+		if strings.Contains(entry, label) {
+			t.Fatal("pipeline logged a caller-supplied tool label")
+		}
+	}
+}
+
+func TestGeminiToolRefusalLogOmitsCallerLabel(t *testing.T) {
+	const label = "private-integration-label"
+	logged := captureErrorLogs(t, "provider call failed")
+	runToolRefusal(t, refusalCase{"unsupported declaration", false, false, "google", "primary-model", `"tools":[{"type":"` + label + `"}]`, "unsupported_tool"})
+	assertRefusalLogOmits(t, logged("provider call failed"), label)
+}
+
+func TestCachedCohereResponseDoesNotBypassSingleCallRefusal(t *testing.T) {
+	var calls atomic.Int32
+	up := testhttp.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"ok","finish_reason":"TOOL_CALL","message":{"role":"assistant","tool_calls":[{"id":"call1","type":"function","function":{"name":"get_weather","arguments":"{}"}}]}}`)
+	}))
+	t.Cleanup(up.Close)
+	const model = "command-a-03-2025"
+	srv, _ := newResponsesBridgeServerWith(t, bridgeServerOptions{
+		plugins: []pipeline.Plugin{cacheplugin.NewFromStore(cache.NewStore(8), time.Minute)},
+		configure: func(cfg *config.Config) {
+			cfg.Providers["cohere"] = config.ProviderConfig{APIFormat: "cohere", BaseURL: "http://cohere.internal", APIKey: "fake", Models: []string{model}, DialContext: up.DialContext}
+		},
+	})
+	const required = `"tool_choice":"required",`
+	for range 2 { // Fill the cache, then prove that the permissive request hits it.
+		w := postBridgeChat(t, srv, chatToolBody(model, false, required), nil)
+		if w.Code != http.StatusOK || calls.Load() != 1 {
+			t.Fatalf("unrestricted request: status=%d upstream calls=%d", w.Code, calls.Load())
+		}
+	}
+	limited := chatToolBody(model, false, required+`"parallel_tool_calls":false,`)
+	w := postBridgeChat(t, srv, limited, nil)
+	var resp models.ErrorResponse
+	if w.Code != http.StatusBadRequest || json.Unmarshal(w.Body.Bytes(), &resp) != nil || resp.Error.Code != "unsupported_tool_policy" || calls.Load() != 1 {
+		t.Fatalf("restricted request: status=%d upstream calls=%d body=%s", w.Code, calls.Load(), w.Body.String())
+	}
+}
+
+func TestTranslatedToolRefusalsReturnHTTP400BeforeDispatch(t *testing.T) {
+	var calls atomic.Int32
+	up := testhttp.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	t.Cleanup(up.Close)
+	srv, _ := newResponsesBridgeServerWith(t, bridgeServerOptions{configure: func(cfg *config.Config) {
+		cfg.Providers["cohere"] = config.ProviderConfig{APIFormat: "cohere", BaseURL: "http://cohere.internal", APIKey: "fake", Models: []string{"command-r"}, DialContext: up.DialContext}
+	}})
+	for _, tc := range []struct{ path, body, reason string }{
+		{"/v1beta/models/command-r:streamGenerateContent", `{"contents":[{"role":"user","parts":[{"text":"Hi"}]}],"tools":[{"functionDeclarations":[{"name":"lookup","parameters":{"type":"object"}}]}],"toolConfig":{"functionCallingConfig":{"mode":"ANY"}}}`, "tool_choice"},
+		{"/v1/messages", `{"model":"command-r","max_tokens":32,"messages":[{"role":"user","content":"Hi"}],"tool_choice":{"type":"private-choice-label"}}`, "unsupported tool_choice"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("anthropic-version", "2023-06-01")
+			w := httptest.NewRecorder()
+			srv.httpServer.Handler.ServeHTTP(w, req)
+			if w.Code != http.StatusBadRequest || !json.Valid(w.Body.Bytes()) || !strings.Contains(w.Body.String(), tc.reason) || strings.Contains(w.Body.String(), "private-choice-label") {
+				t.Fatalf("unexpected refusal: %d %s", w.Code, w.Body.String())
+			}
+			if n := calls.Load(); n != 0 {
+				t.Fatalf("refused request reached upstream %d times", n)
+			}
 		})
 	}
 }
