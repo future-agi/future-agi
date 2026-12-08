@@ -11080,7 +11080,7 @@
         "/agentcc/gateways/{id}/test-mcp-tool/": {
             "post": {
                 "operationId": "agentcc_gateways_test_mcp_tool",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
+                "description": "Org-saved servers have no runtime connection for tool testing yet.",
                 "parameters": [
                     {
                         "name": "data",
@@ -11389,7 +11389,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/GatewayMutationResponse"
+                            "$ref": "#/definitions/GatewayMCPServerUpdateResponse"
                         }
                     },
                     "400": {
@@ -13123,7 +13123,7 @@
         "/agentcc/request-logs/metadata-values/": {
             "get": {
                 "operationId": "agentcc_request-logs_metadata_values",
-                "description": "Application, service and custom tag values seen in recent requests.",
+                "description": "Provider, model, application, service and custom tags seen in recent requests.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -15028,7 +15028,7 @@
         "/api/deployment-info/": {
             "get": {
                 "operationId": "api_deployment-info_list",
-                "description": "Public deployment mode and host update status capability for the frontend.",
+                "description": "Public deployment mode, host update status capability and, off Future AGI\nCloud, the URLs SDKs send API calls and spans to (``sdk_urls``): the first\nrun screen shows them before anyone has signed in.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -16862,6 +16862,45 @@
                         }
                     },
                     "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "health"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/health/auth/": {
+            "get": {
+                "operationId": "health_auth_list",
+                "summary": "``GET /health/auth/``: whether sign-in and sign-up can work, for uptime\nchecks.",
+                "description": "The request passes through the same middleware and the same default\nauthentication classes as the sign-up POST. It checks that the cache\nreturns this request's freshly written marker, that the database answers\nand is neither a standby in recovery nor read-only, and that token\nencryption works. No credentials, no reCAPTCHA, no user lookup and no\ndatabase writes.\n\nReturns 200 with the ``auth-stack-ok`` marker when every probe passes,\nand 503 with a fixed body when any fails. Which probe failed is logged,\nnever returned. The path does not end in ``login/``, ``token/`` or\n``signup/``, so the sign-in IP limits never count or block it.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HealthCheckResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "503": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ApiTextErrorResponse"
@@ -69418,7 +69457,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "One entry per input, in order. A batch item refused as too large to grade is its own entry with status not_graded (a graded entry has no status) and error_code input_too_large_not_sent: output and eval_id null, runtime 0, and reason saying why. It was not sent to the model or charged, and the batch went on. Read each entry's status.",
+                        "description": "One entry per input, in order. A batch item refused as too large to grade is its own entry with status not_graded (a graded entry has no status) and error_code input_too_large_not_sent: output and eval_id null, runtime 0, and reason saying why. It was not sent to the model or charged, and the batch went on. When a step after grading and charging fails, the graded answer is still returned with skipped_step set to not_stored (eval_id null), error_localization_not_started, or not_attached_to_span. Read each entry's status and skipped_step.",
                         "schema": {
                             "$ref": "#/definitions/SDKStandaloneEvalResponse"
                         }
@@ -69448,9 +69487,9 @@
                         }
                     },
                     "500": {
-                        "description": "",
+                        "description": "Unexpected server error. In a batch stopped before grading or charging an item, completed_results holds the earlier items' entries (graded ones were charged) and failed_index the item that failed; a first-item failure carries an empty list. Later items were not run.",
                         "schema": {
-                            "$ref": "#/definitions/SDKErrorResponse"
+                            "$ref": "#/definitions/SDKEvaluationServerErrorResponse"
                         }
                     },
                     "503": {
@@ -124345,6 +124384,7 @@
             "properties": {
                 "enabled": {
                     "title": "Enabled",
+                    "description": "The organization MCP configuration flag, not connection health.",
                     "type": "boolean"
                 },
                 "sessions": {
@@ -124364,7 +124404,7 @@
                     "type": "integer"
                 },
                 "servers": {
-                    "description": "Gateway MCP server statuses are adapter-specific objects; the Django fallback normalizes configured servers to objects with id and status.",
+                    "description": "Organization server configurations, each with an id and status. A configured server has not been connected by saving it.",
                     "type": "array",
                     "items": {
                         "type": "object"
@@ -125092,6 +125132,84 @@
                 }
             }
         },
+        "GatewayMCPServerUpdateResult": {
+            "required": [
+                "gateway_synced",
+                "config_saved",
+                "connection_state"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "integer"
+                },
+                "gateway_synced": {
+                    "title": "Gateway synced",
+                    "description": "Configuration sync only; this does not confirm an MCP connection.",
+                    "type": "boolean"
+                },
+                "gateway_warning": {
+                    "title": "Gateway warning",
+                    "type": "string"
+                },
+                "action": {
+                    "title": "Action",
+                    "type": "string"
+                },
+                "provider": {
+                    "title": "Provider",
+                    "type": "string"
+                },
+                "guardrail": {
+                    "title": "Guardrail",
+                    "type": "string"
+                },
+                "budget": {
+                    "title": "Budget",
+                    "type": "string"
+                },
+                "server": {
+                    "title": "Server",
+                    "type": "string"
+                },
+                "enabled": {
+                    "title": "Enabled",
+                    "type": "boolean"
+                },
+                "config_saved": {
+                    "title": "Config saved",
+                    "type": "boolean"
+                },
+                "connection_state": {
+                    "title": "Connection state",
+                    "type": "string",
+                    "enum": [
+                        "not_attempted"
+                    ]
+                }
+            }
+        },
+        "GatewayMCPServerUpdateResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/GatewayMCPServerUpdateResult"
+                }
+            }
+        },
         "GatewayProviderUpdateRequest": {
             "required": [
                 "name",
@@ -125743,12 +125861,28 @@
         },
         "AgentccRequestLogMetadataValues": {
             "required": [
+                "provider",
+                "model",
                 "application",
                 "service",
                 "tags"
             ],
             "type": "object",
             "properties": {
+                "provider": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "model": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
                 "application": {
                     "type": "array",
                     "items": {
@@ -127041,10 +127175,31 @@
                 }
             }
         },
+        "SdkUrls": {
+            "required": [
+                "api_url",
+                "traces_url"
+            ],
+            "type": "object",
+            "properties": {
+                "api_url": {
+                    "title": "Api url",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "traces_url": {
+                    "title": "Traces url",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
         "DeploymentInfoResult": {
             "required": [
                 "mode",
-                "host_update_status"
+                "host_update_status",
+                "sdk_urls"
             ],
             "type": "object",
             "properties": {
@@ -127060,6 +127215,9 @@
                 "host_update_status": {
                     "title": "Host update status",
                     "type": "boolean"
+                },
+                "sdk_urls": {
+                    "$ref": "#/definitions/SdkUrls"
                 }
             }
         },
@@ -185878,6 +186036,54 @@
             }
         },
         "SDKEvaluationFailedResponse": {
+            "required": [
+                "status"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "errors": {
+                    "title": "Errors",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    }
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string"
+                },
+                "completed_results": {
+                    "type": "array",
+                    "items": {
+                        "type": "object"
+                    }
+                },
+                "failed_index": {
+                    "title": "Failed index",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
+        "SDKEvaluationServerErrorResponse": {
             "required": [
                 "status"
             ],

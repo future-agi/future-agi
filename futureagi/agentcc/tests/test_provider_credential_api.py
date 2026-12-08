@@ -919,6 +919,33 @@ class TestFetchModelsKeepsTheSavedKeyOnItsBaseURL:
         assert response.status_code == 200, response.json()
         assert mock_fetch.call_args[0][2:4] == ("sk-typed", "google")
 
+    @pytest.mark.parametrize("body", [{}, {"base_url": ""}, {"base_url": "/"}])
+    def test_a_callers_own_key_is_not_listed_without_a_base_url(
+        self, secondary_org_client, body
+    ):
+        # With no base URL the listing would fall back to OpenAI's host,
+        # whatever provider the typed key is for.
+        session = MagicMock()
+
+        with (
+            patch(
+                "agentcc.views.provider_credential.build_ssrf_safe_session",
+                return_value=session,
+            ) as build_session,
+            patch("agentcc.views.provider_credential.http_requests") as plain_http,
+        ):
+            response = secondary_org_client.post(
+                "/agentcc/provider-credentials/fetch_models/",
+                {"api_key": "sk-typed", "api_format": "openai", **body},
+                format="json",
+            )
+
+        assert response.status_code == 400, response.json()
+        assert "base_url is required" in response.json()["message"]
+        build_session.assert_not_called()
+        session.get.assert_not_called()
+        plain_http.get.assert_not_called()
+
 
 @pytest.mark.integration
 @pytest.mark.api
@@ -1978,6 +2005,63 @@ class TestUpdateProviderNeedsAKeyToChangeTheDestination:
         cred.refresh_from_db()
         assert cred.models_list == ["model-b"]
         assert bytes(cred.encrypted_credentials) == saved
+
+    def test_an_edit_that_sends_no_display_name_keeps_the_saved_one(
+        self, secondary_org_context, secondary_org_client, push
+    ):
+        # The gateway dialog sends no display name, so a timeout edit must not
+        # replace the saved one with the provider ID.
+        org_b, _ = secondary_org_context
+        cred = self._credential(org_b)
+
+        response = self._update(secondary_org_client, default_timeout=30)
+
+        assert response.status_code == 200, response.json()
+        push.assert_called_once()
+        cred.refresh_from_db()
+        assert cred.default_timeout_seconds == 30
+        assert cred.display_name == "Synthetic"
+
+    @pytest.mark.parametrize("is_active", [True, False])
+    def test_an_add_never_replaces_a_saved_provider(
+        self, secondary_org_context, secondary_org_client, push, is_active
+    ):
+        # The dialog's add says create_only. A provider saved under the same
+        # ID, a turned-off one that no provider list shows included, keeps its
+        # settings and key.
+        org_b, _ = secondary_org_context
+        cred = self._credential(org_b, is_active=is_active)
+        saved = bytes(cred.encrypted_credentials)
+
+        response = self._update(
+            secondary_org_client,
+            base_url=self.NEW_URL,
+            api_key=self.NEW_KEY,
+            create_only=True,
+        )
+
+        assert response.status_code == 400, response.json()
+        assert "already exists" in response.json()["message"]
+        assert self.NEW_KEY not in response.content.decode()
+        push.assert_not_called()
+        self._assert_unchanged(cred, saved)
+
+    def test_an_add_under_a_new_id_creates_the_provider(
+        self, secondary_org_context, secondary_org_client, push
+    ):
+        org_b, _ = secondary_org_context
+
+        response = self._update(
+            secondary_org_client, api_key=self.NEW_KEY, create_only=True
+        )
+
+        assert response.status_code == 200, response.json()
+        push.assert_called_once()
+        cred = AgentccProviderCredential.no_workspace_objects.get(
+            organization=org_b, provider_name="custom", deleted=False
+        )
+        assert cred.base_url == self.SAVED_URL
+        assert "create_only" not in cred.extra_config
 
     def test_the_typesafe_alias_is_not_a_new_format(
         self, secondary_org_context, secondary_org_client, push
