@@ -230,6 +230,24 @@ func storeThenLookupReq(t *testing.T, first, second *models.ChatCompletionReques
 	return res.Action == pipeline.ShortCircuit, rc2.Metadata["cache_status"] + " sim=" + rc2.Metadata["cache_similarity"]
 }
 
+func TestCachedReplyCannotBypassSingleCallPolicy(t *testing.T) {
+	permitted := &models.ChatCompletionRequest{
+		Model:      "command-a",
+		Messages:   []models.Message{textMsg("user", "What time is it?")},
+		Tools:      []models.Tool{{Type: "function", Function: models.ToolFunction{Name: "get_time"}}},
+		ToolChoice: json.RawMessage(`"required"`),
+	}
+	limited := *permitted
+	parallel := false
+	limited.ParallelToolCalls = &parallel
+	if hit, st := storeThenLookupReq(t, permitted, permitted, nil); !hit {
+		t.Fatalf("unrestricted repeat missed the cache (%s)", st)
+	}
+	if hit, st := storeThenLookupReq(t, permitted, &limited, nil); hit {
+		t.Fatalf("restricted request short-circuited before provider validation (%s)", st)
+	}
+}
+
 func textPart(text string) map[string]any { return map[string]any{"type": "text", "text": text} }
 
 func imagePart(url string) map[string]any {
