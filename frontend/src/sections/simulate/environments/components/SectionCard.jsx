@@ -1,5 +1,4 @@
 import PropTypes from "prop-types";
-import { Children } from "react";
 import { Box, Stack, Typography } from "@mui/material";
 
 export default function SectionCard({
@@ -13,8 +12,6 @@ export default function SectionCard({
   roomy,
   id,
 }) {
-  // A header with nothing under it would draw its line on the card's own border.
-  const hasBody = Children.toArray(children).length > 0;
   return (
     <Box
       id={id}
@@ -38,10 +35,11 @@ export default function SectionCard({
             px: roomy ? 2.5 : 1.5,
             py: roomy ? 1.75 : dense ? 0.5 : 0.75,
             minHeight: roomy ? 0 : 36,
-            ...(hasBody && {
+            // With nothing rendered under it, the line would sit on the card's own border.
+            "&:not(:last-child)": {
               borderBottom: "1px solid",
               borderColor: "divider",
-            }),
+            },
           }}
         >
           <Box minWidth={wrap ? "auto" : 0}>
