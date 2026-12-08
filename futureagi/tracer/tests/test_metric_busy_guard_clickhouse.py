@@ -22,7 +22,10 @@ from tracer.tests.test_derived_metric_publication_clickhouse import (  # noqa: F
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("owners", [3200, 1601])
+# [3200] takes ~18.5 min against the real deadline: backend-nightly.yml runs it.
+@pytest.mark.parametrize(
+    "owners", [pytest.param(3200, marks=pytest.mark.nightly), 1601]
+)
 def test_dense_mixed_work_is_bounded_without_false_pause(
     owners, publication_store, workspace, observe_project, user
 ):

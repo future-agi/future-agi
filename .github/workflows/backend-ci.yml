@@ -75,25 +75,22 @@ concurrency:
 env:
   # Shard counts. "pytest shard N" runs everything but the Metrics suite on
   # every selected backend change; "metrics shard N" runs its complementary
-  # suite on the same candidates and full controls. The Metrics suite was
-  # measured at about 368 test-minutes; its two longest cases run about 19
-  # minutes each against the real pass deadline, which bounds every shard.
-  # Every leg also pays about 11 minutes before its first test (dependency
-  # install, the database migrate) and about 2.5 more while pytest collects
-  # the whole suite before it deselects. Three queue runs (27 Nov 2026) put
-  # the main suite at about 310 shard-minutes and Metrics at about 345: at
-  # 24 and 16 legs, Metrics legs ran up to 41 minutes and main legs up to 29.
-  # Metrics has one test with a 20.5-minute floor (test_duration_floors.json),
-  # so more than 20 Metrics legs cannot shorten its slowest leg. 20 and 20
-  # keep the job count and bring the slowest leg near that floor.
-  SPLITS: "20"
-  METRICS_SPLITS: "20"
+  # suite on the same candidates and full controls. Saved dev-push timings
+  # (8 Dec 2026) put the main suite at 414 test-minutes and Metrics at 309,
+  # once its 18.5-minute load case moved to the nightly marker
+  # (backend-nightly.yml). The longest single test is now 10.5 minutes, so the
+  # count, not a floor, sets each leg. Every leg also pays about 3 minutes of
+  # setup and 2.5 of collection, so legs are moved, not added: 23 and 17 keep
+  # 40 jobs and plan both suites near 18 test-minutes a leg (20 and 20 planned
+  # main legs at 20.7). Another leg would save under a minute of wall time.
+  SPLITS: "23"
+  METRICS_SPLITS: "17"
   # Agentic eval runs as its own suite; two measured legs keep collection and
   # execution below the 30-minute cap.
   AGENTIC_EVAL_SPLITS: "2"
   # pytest.ini's addopts -m, which a command-line -m replaces. Each shard
   # adds its suite's term (futureagi/.ci/test_backend_ci_output.py pins this).
-  PYTEST_MARKERS: "not live_llm and not e2e and not vapi and not phone and not benchmark and not stress and not multiworker"
+  PYTEST_MARKERS: "not live_llm and not e2e and not vapi and not phone and not benchmark and not stress and not multiworker and not nightly"
 
 jobs:
   queue-pool:

@@ -106,8 +106,9 @@ class FloorsFileTest(unittest.TestCase):
         self.files = Files(self)
 
     def test_the_committed_floors_load(self):
+        # Empty is valid: no test currently needs a floor.
         floors = floors_module.load_floors(FLOORS)
-        self.assertTrue(floors)
+        self.assertIsInstance(floors, dict)
         self.assertTrue(all("::" in test for test in floors))
 
     def test_malformed_floors_are_refused(self):
