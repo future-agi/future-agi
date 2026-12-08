@@ -72,19 +72,36 @@ def test_sqlite_supports_the_pragmas_world_files_need():
     )
 
 
-def test_template_columns_list_only_ordinary_tables_beside_a_full_text_index(tmp_path):
+def test_template_columns_list_only_ordinary_tables_beside_fts(tmp_path, monkeypatch):
     path = tmp_path / "world.sqlite"
     with closing(sqlite3.connect(path)) as connection:
         connection.execute("CREATE TABLE orders (id INTEGER PRIMARY KEY, note TEXT)")
         connection.execute("CREATE VIRTUAL TABLE notes USING fts5(body)")
         connection.commit()
 
-    with closing(world_sqlite.open_world(path)) as connection:
+    with world_sqlite.open_world(str(path)) as connection:
         assert world_sqlite.table_names(connection, virtual=False) == ["orders"]
         assert "notes_data" in world_sqlite.table_names(connection)
+    release = _template_release(path.read_bytes(), monkeypatch)
+    assert harness_releases.template_source_columns(release) == {
+        "orders": [("id", "INTEGER", 1), ("note", "TEXT", 0)]
+    }
 
 
-def test_open_world_runs_no_function_a_view_or_trigger_calls(tmp_path):
+def test_world_preview_reads_generated_columns_using_innocuous_functions(tmp_path):
+    path = tmp_path / "world.sqlite"
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        connection.execute(
+            "CREATE TABLE items (label TEXT, folded TEXT AS (lower(label)) VIRTUAL)"
+        )
+        connection.execute("INSERT INTO items (label) VALUES ('Mixed')")
+
+    (table,) = _world_tables(path.read_bytes())
+    assert table["columns"] == ["label", "folded"]
+    assert table["sample"] == [["Mixed", "mixed"]]
+
+
+def test_open_world_rejects_non_innocuous_view_functions_and_writes(tmp_path):
     calls = []
 
     def side_effect():
@@ -388,11 +405,13 @@ def test_template_source_columns_reads_tables_named_like_built_ins(
     # starting with "sqlite"; a table named exactly "sqlite" is kept.
     connection.execute("CREATE TABLE SqliteX (v TEXT)")
     connection.execute("CREATE TABLE sqlite (v TEXT)")
+    connection.execute("INSERT INTO sqlite VALUES ('before')")
     # Names that only read back when quoted.
     connection.execute('CREATE TABLE "a""b" (id INTEGER NOT NULL)')
     connection.execute('CREATE TABLE "my table" (v TEXT)')
     connection.close()
-    release = _template_release(path.read_bytes(), monkeypatch)
+    before = path.read_bytes()
+    release = _template_release(before, monkeypatch)
 
     tables = harness_releases.template_source_columns(release)
 
@@ -403,6 +422,14 @@ def test_template_source_columns_reads_tables_named_like_built_ins(
         'a"b': [("id", "INTEGER", 1)],
         "my table": [("v", "TEXT", 0)],
     }
+    assert {table["name"] for table in _world_tables(before)} == set(tables)
+
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        connection.execute("UPDATE sqlite SET v = 'after'")
+        connection.execute("INSERT INTO SqliteX VALUES ('after')")
+    assert review_items.world_rows("world/world.sqlite", before, path.read_bytes()) == [
+        {"table": "sqlite", "added": 0, "removed": 0, "changed": 1}
+    ]
 
 
 def _row_digest(record):

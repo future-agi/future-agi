@@ -1,5 +1,7 @@
-"""Read a world's SQLite file as untrusted data: read-only, with no side files and no
-schema-run functions, whatever its tables are named."""
+"""Read SQLite world files without writes or side files, with trusted schema off.
+
+Schema expressions may use functions SQLite marks innocuous.
+"""
 
 from __future__ import annotations
 
@@ -11,8 +13,7 @@ from contextlib import contextmanager
 
 @contextmanager
 def open_world(path: str) -> Iterator[sqlite3.Connection]:
-    """The SQLite file at ``path``, opened as written: no journal files beside it, no
-    writes, and no function or virtual table called from its views or triggers."""
+    """Open an immutable, read-only world file with trusted schema disabled."""
     connection = sqlite3.connect(
         "file:" + urllib.parse.quote(path) + "?mode=ro&immutable=1", uri=True
     )
@@ -23,9 +24,7 @@ def open_world(path: str) -> Iterator[sqlite3.Connection]:
 
 
 def harden(connection: sqlite3.Connection) -> sqlite3.Connection:
-    """``connection`` set to make no writes and call no function or virtual table from
-    the file's views or triggers; for a world already open, such as one loaded into
-    memory."""
+    """Reject writes and block schema use of functions not marked innocuous."""
     connection.execute("PRAGMA trusted_schema=OFF")
     connection.execute("PRAGMA query_only=ON")
     return connection
@@ -38,28 +37,25 @@ def quoted(name: object) -> str:
 
 
 def table_names(connection: sqlite3.Connection, *, virtual: bool = True) -> list[str]:
-    """The file's own tables, leaving out SQLite's internal ``sqlite_%`` tables.
+    """List world tables in name order, optionally omitting virtual and shadow tables.
 
-    With ``virtual`` (the default) they come from SQLite's schema table, which a
-    table or view in the file cannot take the name of. Without it, only ordinary
-    tables are listed, from the ``PRAGMA table_list`` statement (a statement, so no
-    file object can shadow it): virtual tables and the shadow tables a full-text or
-    R-Tree index keeps behind them are left out.
+    Both modes preserve the release reader's SQL LIKE rule: ``sqlite`` alone is
+    visible, but ``sqlite`` followed by any character (such as ``SqliteX``) is not.
     """
-    if not virtual:
-        rows = connection.execute("PRAGMA table_list").fetchall()
-        return sorted(
-            name
-            for schema, name, kind, *_ in rows
-            if schema == "main"
-            and kind == "table"
-            and not str(name).startswith("sqlite_")
-        )
     query = (
         "SELECT name FROM sqlite_schema "
         "WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
     )
-    return [name for (name,) in connection.execute(query)]
+    names = [name for (name,) in connection.execute(query)]
+    if virtual:
+        return names
+    # A PRAGMA statement cannot be shadowed by a table or view in the world.
+    ordinary = {
+        name
+        for schema, name, kind, *_ in connection.execute("PRAGMA table_list")
+        if schema == "main" and kind == "table"
+    }
+    return [name for name in names if name in ordinary]
 
 
 def table_columns(connection: sqlite3.Connection, name: str) -> list[tuple]:
