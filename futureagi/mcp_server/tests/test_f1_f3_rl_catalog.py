@@ -149,6 +149,7 @@ def test_rl_tools_execute_through_real_mcp_executor_with_api_key(
             keyed_context,
         )
     assert create_exc.value.status_code == 404
+    assert create_exc.value.data["error"] == "environment_not_found"
 
     # list_rl_run_episodes reaches RunEpisodesView -> rl_runs.run_of (404 run_not_found)
     with pytest.raises(APIExecutionError) as episodes_exc:
@@ -158,6 +159,72 @@ def test_rl_tools_execute_through_real_mcp_executor_with_api_key(
             keyed_context,
         )
     assert episodes_exc.value.status_code == 404
+    assert episodes_exc.value.data["error"] == "run_not_found"
+
+
+@pytest.mark.django_db
+def test_create_rl_run_records_rl_api_key_id_for_revocation(
+    registry, user, organization, workspace, settings, monkeypatch
+):
+    from accounts.models import OrgApiKey
+    from mcp_server.api_executor import DjangoAPIExecutor, MCPRequestContext
+    from simulate.models import HostedHarnessJob
+    from simulate.models.harness_versioning import HashKind
+    from simulate.tests.test_harness_versioning_backfill import _RealisticStorage
+    from simulate.tests.test_rl_front_door import published_lock
+    from tfc.utils import storage_client
+
+    settings.HARNESS_VERSIONING_ENABLED = True
+    fake_storage = _RealisticStorage()
+    monkeypatch.setattr(storage_client, "_client", fake_storage)
+    monkeypatch.setattr(
+        "simulate.temporal.client.start_hosted_harness_gateway_workflow",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        "simulate.services.rl_sessions.require_rl_usage",
+        lambda *args, **kwargs: None,
+    )
+
+    lock = published_lock(user, workspace, fake_storage, monkeypatch)
+    env = lock.environment
+    env.name = "retail-mcp-test"
+    payload = dict(env.payload)
+    payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
+    env.payload = payload
+    env.stage_outputs = [
+        *(env.stage_outputs or []),
+        {"kind": "contract", "data": {"modality": "text"}},
+    ]
+    env.save(update_fields=["name", "payload", "stage_outputs", "updated_at"])
+    for version in (lock.environment_version, lock.suite_version):
+        version.hash_kind = HashKind.TREE_V1
+        version.save(update_fields=["hash_kind"])
+
+    key = OrgApiKey.objects.create(
+        name="RL revocation test key",
+        type="mcp",
+        user=user,
+        api_key=f"test-{uuid4()}",
+        secret_key=f"test-{uuid4()}",
+        organization=organization,
+        workspace=workspace,
+    )
+    context = MCPRequestContext(
+        user=user, organization=organization, workspace=workspace, api_key=key
+    )
+    result = DjangoAPIExecutor().execute_sync(
+        registry.get("create_rl_run"),
+        {
+            "env_name": env.name,
+            "policy": {"base_url": "https://trainer.example.com/v1", "api_key": "sk-test"},
+            "trials": 1,
+            "idempotency_key": str(uuid4()),
+        },
+        context,
+    )
+    run = HostedHarnessJob.no_workspace_objects.get(id=result["run_id"])
+    assert run.payload["metadata"]["rl_api_key_id"] == str(key.id)
 
 
 def test_rl_tools_require_api_key_in_catalog(registry):
