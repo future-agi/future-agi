@@ -45,6 +45,7 @@ LIVEKIT_MAX_RESPONSE_BYTES = 1024 * 1024
 LIVEKIT_READ_CHUNK_BYTES = 64 * 1024
 LIVEKIT_TOKEN_TTL = timedelta(seconds=60)
 TRANSIENT_HTTP_STATUSES = frozenset({408, 425, 429})
+SCOPE_BODY_BYTES = 4096
 # The variables an SDK reads to reach the provider through a compatible gateway, first wins.
 OPENAI_BASE_ALIASES = ("OPENAI_BASE_URL", "OPENAI_API_BASE")
 ANTHROPIC_BASE_ALIASES = ("ANTHROPIC_BASE_URL",)
@@ -91,6 +92,9 @@ class ProviderProbe:
     # probe (e.g. a restricted key can get 403 on GET /models while chat completions still works,
     # whereas 403 on the fallback chat call itself refuses the key).
     fallback_rejected_statuses: frozenset[int] | None = None
+    # Lower-case text in a refusal's body that means the key is valid but lacks a
+    # permission or scope this check's endpoint needs, not that the key is wrong.
+    scope_limited_markers: tuple[str, ...] = ()
 
     def applies(self, values: Mapping[str, str]) -> bool:
         return all(str(values.get(alias) or "").strip() for alias in self.aliases)
@@ -136,6 +140,15 @@ class ProbeResult:
 
 def _is_transient_status(status: int) -> bool:
     return status >= 500 or status in TRANSIENT_HTTP_STATUSES
+
+
+def _scope_limited(response: Any, markers: tuple[str, ...]) -> bool:
+    """Whether a refusal's body says the key lacks a permission the check needs."""
+    content = getattr(response, "content", b"")
+    if not markers or not isinstance(content, bytes):
+        return False
+    text = content[:SCOPE_BODY_BYTES].decode("utf-8", "replace").lower()
+    return any(marker in text for marker in markers)
 
 
 def configured_base(
@@ -383,6 +396,8 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
             },
         ),
         fallback_rejected_statuses=frozenset({401, 403}),
+        # A restricted key without "List models" read access.
+        scope_limited_markers=("missing scopes",),
     ),
     "anthropic": ProviderProbe(
         "Anthropic",
@@ -422,6 +437,8 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
         ),
         # Scoped Deepgram keys (e.g. usage:write) get 403 on /v1/projects; invalid keys answer 401.
         rejected_statuses=frozenset({401}),
+        # A key whose role cannot read projects.
+        scope_limited_markers=("insufficient permissions",),
     ),
     "cartesia": ProviderProbe(
         "Cartesia",
@@ -441,6 +458,8 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
         ),
         # Scoped ElevenLabs keys without user_read get 403 on /v1/user; invalid keys answer 401.
         rejected_statuses=frozenset({401}),
+        # A key limited to some endpoints, without user_read.
+        scope_limited_markers=("missing_permissions",),
     ),
     "agentcc": ProviderProbe(
         "Agent Command Center",
@@ -681,6 +700,22 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
                 error=type(exc).__name__,
             )
             fallback_failed = type(exc).__name__
+    elif response.status_code in {401, 403} and _scope_limited(
+        response, spec.scope_limited_markers
+    ):
+        logger.info(
+            "credential_probe_scope_limited",
+            provider=provider,
+            status=response.status_code,
+        )
+        return ProbeResult(
+            provider,
+            spec.label,
+            spec.aliases,
+            True,
+            f"{spec.label}{at} recognised {named}, but the key lacks permission "
+            f"for this check (HTTP {response.status_code}); treated as valid",
+        )
     if 300 <= response.status_code < 400:
         return ProbeResult(
             provider,

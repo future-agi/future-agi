@@ -3144,6 +3144,53 @@ def test_preflight_base_url_journey(
     _no_values(json.dumps([wrong.report, down.report]))
 
 
+def test_preflight_passes_a_working_key_without_the_checked_permission(
+    user, workspace, storage, scheduled
+):
+    """A working key that cannot read the checked endpoint passes."""
+    [environment] = _shared(user, workspace, storage, "av-scoped", count=1)
+    a1 = _a1(environment)
+    a2 = _create(a1, environment, secret_values={"ELEVENLABS_API_KEY": "val-tts-only"})
+    called = []
+
+    def answer(method, url, **_kwargs):
+        called.append(url)
+        if url.startswith("https://api.elevenlabs.io/"):
+            body = {"detail": {"status": "missing_permissions", "message": "user_read"}}
+            return Mock(status_code=401, content=json.dumps(body).encode())
+        return Mock(status_code=200)
+
+    with (
+        patch("simulate.services.harness_credential_probes.assert_url_host_public"),
+        patch(
+            "simulate.services.harness_credential_probes._request",
+            side_effect=answer,
+        ),
+    ):
+        result = _preflight(
+            a2,
+            [
+                patch(
+                    "simulate.services.harness_provider._preflight_source_connectors",
+                    return_value=([], [], 3),
+                ),
+                patch(
+                    "simulate.services.hosted_harness_gateway.platform_dialer_status",
+                    return_value={"available": True, "missing": []},
+                ),
+            ],
+        )
+
+    assert "https://api.elevenlabs.io/v1/user" in called
+    assert result.status == "passed", result.report
+    assert result.report["invalid"] == []
+    accepted = next(
+        c for c in result.report["checks"] if c["id"] == "credentials_valid"
+    )
+    # The report keeps names and statuses only; the probe's note is not stored.
+    assert (accepted["status"], accepted["missing"]) == ("passed", [])
+
+
 class TestDocumentReading:
     Kind = HarnessAgentVersionRuntime.SourceKind
 
