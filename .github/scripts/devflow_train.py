@@ -821,6 +821,60 @@ def required_runs(contexts: list, required: list) -> list | None:
     return runs
 
 
+def solo_sends(node: dict, train_login: str | None) -> int:
+    """How many times the train sent this head to the queue alone."""
+    head, count = node.get("headRefOid"), 0
+    for comment in (node.get("comments") or {}).get("nodes", []):
+        if by_train(comment, train_login):
+            count += sum(
+                1 for found in SOLO_MARKER.finditer(comment.get("body") or "")
+                if int(found.group(1)) == node["number"] and found.group(2) == head
+            )
+    return count
+
+
+def last_queue_event(node: dict) -> tuple | None:
+    events = [e for e in (node.get("timelineItems") or {}).get("nodes", [])
+              if e.get("__typename") in ("AddedToMergeQueueEvent", "RemovedFromMergeQueueEvent")]
+    if not events:
+        return None
+    e = events[-1]
+    return (e["__typename"], e.get("reason"), e.get("createdAt"), (e.get("actor") or {}).get("__typename"))
+
+
+# A head the train sent alone that left the queue without landing is sent
+# again (solo_retry) at most SOLO_TRIES times in all, SOLO_RESEND_MINUTES
+# after its removal. A queue red of its own checks gets train:red instead.
+SOLO_TRIES = 3
+SOLO_RESEND_MINUTES = 10
+SOLO_SENT = "sent to the queue alone on this head; a person takes it from here"
+SOLO_RED_PENDING = "sent alone, removed red from the queue: its queue logs decide"
+
+
+def solo_retry(m: dict, now: float | None = None) -> tuple | None:
+    """("resend" | "wait" | "classify", why) for a head the train sent alone
+    that is out of the queue, not merged and has auto-merge off; None when
+    it stays with a person. A wipe (an entry with no removal, 8 Dec 2026),
+    a removal by anyone, a conflict or a timeout: sent again. A failed-checks
+    removal: classify its merge-group logs first (tick, solo_red)."""
+    if m["solo_sha"] != m["head_sha"] or m["in_queue"] or m["auto_merge"]:
+        return None
+    if m["solo_sends"] >= SOLO_TRIES:
+        return None
+    last = m.get("queue_last")
+    if last is None:
+        return None
+    kind, reason, at, _ = last
+    if kind == "AddedToMergeQueueEvent":
+        return ("resend", "it left the queue with no removal event (the queue was wiped)")
+    since = iso_seconds(at)
+    if since is not None and (now or time.time()) - since < SOLO_RESEND_MINUTES * 60:
+        return ("wait", f"removed from the queue ({reason}): sent again {SOLO_RESEND_MINUTES} min after")
+    if removal_kind(reason) == "red":
+        return ("classify", reason)
+    return ("resend", f"removed from the queue ({reason})")
+
+
 def member_view(node: dict, required: list, train_login: str | None = None) -> dict:
     """The fields the train judges, from one GraphQL pull request node."""
     head = node["headRefOid"]
@@ -875,6 +929,10 @@ def member_view(node: dict, required: list, train_login: str | None = None) -> d
         "clash_sha": clash[0] if clash else None,
         # The head the train last took out of the merge queue (adoptable).
         "adopted_sha": adopted[0] if adopted else None,
+        # The train's solo markers on this head (solo_retry bounds re-sends),
+        # and the newest queue event: (type, reason, createdAt, actor type).
+        "solo_sends": solo_sends(node, train_login),
+        "queue_last": last_queue_event(node),
     }
 
 
@@ -938,7 +996,14 @@ def exclusion(
     if bad:
         return CHECKS_NOT_GREEN + ", ".join(f"{k}={v}" for k, v in sorted(bad.items()))
     if m["solo_sha"] == m["head_sha"]:
-        return "sent to the queue alone on this head; a person takes it from here"
+        retry = solo_retry(m)
+        if retry is None:
+            return SOLO_SENT
+        if retry[0] == "wait":
+            return retry[1]
+        if retry[0] == "classify":
+            return SOLO_RED_PENDING
+        # "resend": the rules below send it alone again (or let it ride).
     owned_by_release = next((f for f in m["files"] if f in RELEASE_PLEASE_FILES), None)
     if owned_by_release:
         return (
@@ -1021,7 +1086,7 @@ def needs_checks(node: dict, required: list, cfg: Config, adopt: bool = False) -
     if adopt and m["adopted_sha"] == m["head_sha"]:
         return False
     reason = exclusion(m, cfg, {}, adopt=adopt)
-    return reason is None or (not adopt and isinstance(reason, Alone))
+    return reason is None or (not adopt and (isinstance(reason, Alone) or reason == SOLO_RED_PENDING))
 
 
 def adopt_conflicted(data: dict, number: int, head: str | None, dev_sha: str | None) -> bool:
@@ -2414,6 +2479,7 @@ def plan(
         rollup["stalled"] = (data.get("stalled") or {}).get(rollup["number"])
 
     actions, reserved, evicted, held, solo = [], {}, {}, {}, []
+    solo_reds: list = []
     on_dev = dev_claims(data)
     # Rollups whose split halves are open: execute opens the halves, then
     # closes the parent, so a failure in between (or a second loop) left
@@ -2489,6 +2555,20 @@ def plan(
             behind = exclusion({**m, "checks": dict.fromkeys(m["checks"], "success")}, cfg, reserved, dev_sha)
             if behind is not None and not isinstance(behind, Alone):
                 reason = behind
+        if reason == SOLO_RED_PENDING:
+            seen = (data.get("solo_red") or {}).get(m["number"])
+            if seen is None:
+                reason = SOLO_RED_PENDING + " (not read yet)"
+            elif paused:
+                reason = "sent alone, removed red while the base is red: waits for dev"
+            elif seen["class"] != "test":
+                # Infra or an unexplained red (the base, an entry ahead):
+                # sent again within SOLO_TRIES; only a test that failed its
+                # in-job retry too is the head's own red.
+                reason = exclusion({**m, "solo_sha": None}, cfg, reserved, dev_sha)
+            else:
+                solo_reds.append({"pr": m["number"], "sha": m["head_sha"], "runs": seen["runs"]})
+                reason = "red alone in the queue on this head"
         if m["number"] in held:
             reason = f"held: base red (rollup #{held[m['number']]})"
         clash = migration_clash(m, claims)
@@ -2594,6 +2674,8 @@ def plan(
         "adopt": adopt,
         # Each goes to the queue on its own: auto-merge by the train App.
         "solo": [] if stopped else solo,
+        # Heads sent alone that the queue removed for their own red: train:red.
+        "solo_red": solo_reds,
         "migration_clashes": clashes,
         "stuck": stuck_entries(repo, now, data.get("ci_started")),
         "_members": live,
@@ -4563,6 +4645,18 @@ class Live:
             },
         )
 
+    def solo_red(self, pr: int, sha: str, runs: list):
+        """train:red on a head the train sent alone that the merge queue
+        removed for a red of its own: never sent again on this head."""
+        self.label(pr, RED_LABEL)
+        links = ", ".join(r["html_url"] for r in runs if r.get("html_url"))
+        self.comment(
+            pr,
+            f"The batch train sent this pull request to the merge queue alone, and the queue removed it"
+            f" for a red of its own (head `{sha[:12]}`). It is not sent again until a new head is pushed."
+            f" Failing run: {links or 'see the merge queue'}.\n\n<!-- devflow-train:red pr={pr} sha={sha} -->",
+        )
+
     def evict(self, pr: int, sha: str, rollup: int, runs: list):
         self.label(pr, RED_LABEL)
         links = ", ".join(r["html_url"] for r in runs if r.get("html_url"))
@@ -4827,6 +4921,11 @@ def execute(result: dict, live: Live, red_runs: dict):
             live.migration_clash(entry)
         except RuntimeError as err:
             print(f"::warning title=train migration clash #{entry['pr']}::{err}", flush=True)
+    for entry in result.get("solo_red") or ():
+        try:
+            live.solo_red(entry["pr"], entry["sha"], entry["runs"])
+        except WRITE_ERRORS as err:
+            print(f"::warning title=train solo red #{entry['pr']}::{err}", flush=True)
     for entry in result["solo"]:
         try:
             entry["done"] = live.solo(entry)
@@ -5127,6 +5226,26 @@ def tick(
             dev_red_then[number] = shared_then(named, min(starts))
             if dev_red_then[number] and number not in dev_red:
                 dev_red[number] = shared(named)
+    # A head sent alone that the queue removed red: its own merge-group
+    # logs say infra (send it again) or a red of its own (train:red).
+    data["solo_red"] = {}
+    for node in data["repository"]["admitted"]["nodes"]:
+        if "devflow-train:solo" not in str((node.get("comments") or {}).get("nodes")):
+            continue
+        m = member_view(node, required, cfg.train_login)
+        if (solo_retry(m) or ("",))[0] != "classify":
+            continue
+        try:
+            runs = reader.failed_runs({"number": m["number"], "head_sha": m["head_sha"]}, "queue")
+            jobs = reader.failed_jobs(runs, required)
+            runs = [r for r in runs if r.get("conclusion") == "failure" or r["id"] in reader.required_run_ids]
+            cls = classify_failure(reader.job_logs(jobs), cfg.signatures)
+        except WRITE_ERRORS as err:
+            print(f"::warning title=train solo #{m['number']}::queue logs not read: {err}", flush=True)
+            continue
+        if cls != "test" and (not jobs or any(r.get("conclusion") in ("cancelled", "timed_out") for r in runs)):
+            cls = "infra"  # nothing of its own failed: a lost runner, a timeout
+        data["solo_red"][m["number"]] = {"class": cls, "runs": runs}
     if live and cfg.conflict_check != "off":
         entries = ((data["repository"].get("mergeQueue") or {}).get("entries") or {}).get("nodes", [])
         live.unmergeable = track_unmergeable(live.unmergeable, entries, read_at)

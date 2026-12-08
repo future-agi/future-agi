@@ -467,5 +467,55 @@ class B11MoreCandidatesThanSearchReturns(unittest.TestCase):
         self.assertIn("sort:created-asc", queries[0])
 
 
+class B12SoloThatLeftTheQueueIsSentAgain(unittest.TestCase):
+    """8 Dec 2026: #7457, #7395, #7135 and #6897 were sent alone once per
+    head, left the queue without landing (a wipe, a person's dequeue) and
+    were never sent again: approved, mergeable and green, they sat out."""
+
+    def solo(self, events, sends=1, number=21):
+        node = fx.pr_node(number, files=(".github/workflows/x.yml",))  # a floor path: goes alone
+        node["comments"] = {"nodes": [
+            fx.comment_by_train(f"sent alone\n\n<!-- devflow-train:solo pr={number} sha={fx.sha(number)} -->", i)
+            for i in range(sends)]}
+        node["timelineItems"] = {"nodes": events}
+        return node
+
+    ADDED = {"__typename": "AddedToMergeQueueEvent"}
+
+    def removed(self, reason, actor="User"):
+        return {"__typename": "RemovedFromMergeQueueEvent", "reason": reason, "createdAt": "2026-12-08T10:55:05Z",
+                "actor": {"__typename": actor, "login": "someone"}}
+
+    def test_a_solo_wiped_from_the_queue_is_sent_again(self):
+        result = plan_one([], [self.solo([self.ADDED])])
+        self.assertEqual([e["pr"] for e in result["solo"]], [21])
+
+    def test_a_solo_a_person_dequeued_is_sent_again(self):
+        result = plan_one([], [self.solo([self.ADDED, self.removed("manual")])])
+        self.assertEqual([e["pr"] for e in result["solo"]], [21])
+
+    def test_an_infra_or_unexplained_queue_red_is_sent_again(self):
+        for cls in ("infra", "red"):
+            node = self.solo([self.ADDED, self.removed("failed_checks", "Bot")])
+            result = plan_one([], [node], solo_red={21: {"class": cls, "runs": []}})
+            self.assertEqual([e["pr"] for e in result["solo"]], [21], cls)
+            self.assertEqual(result["solo_red"], [], cls)
+
+    def test_its_own_queue_red_gets_train_red_once(self):
+        node = self.solo([self.ADDED, self.removed("failed_checks", "Bot")])
+        result = plan_one([], [node], solo_red={21: {"class": "test", "runs": []}})
+        self.assertEqual(result["solo"], [])
+        self.assertEqual([e["pr"] for e in result["solo_red"]], [21])
+        app = fx.FakeGitHub({})
+        train.execute(result, train.Live("o/r", app, fx.FakeGitHub({}), fx.cfg()), {})
+        self.assertIn(("POST", "repos/o/r/issues/21/labels", {"labels": [train.RED_LABEL]}), app.calls)
+
+    def test_resends_are_bounded(self):
+        node = self.solo([self.ADDED], sends=train.SOLO_TRIES)
+        result = plan_one([], [node])
+        self.assertEqual(result["solo"], [])
+        self.assertEqual(result["excluded"][21], train.SOLO_SENT)
+
+
 if __name__ == "__main__":
     unittest.main()

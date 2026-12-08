@@ -593,6 +593,12 @@ class World:
             aname = ("backend / " + agg) if run.event == "merge_group" and run.wf == "backend" else agg
             concl = "success" if conclusion == "success" else ("cancelled" if conclusion == "cancelled" else "failure")
             self.add_check(run.head, run, aname, "completed", concl, self.now, self.now)
+            # The aggregate is a job of the run too (GitHub lists it once the
+            # jobs it needs finish): failed_jobs keeps only such runs.
+            self.job_n += 1
+            run.jobs = run.jobs + [dict(id=self.job_n, name=aname, status="completed", conclusion=concl, steps=[])]
+            run.attempt_jobs[run.attempt] = run.jobs
+            self.logs[self.job_n] = "aggregate\n"
         self.on_run_done(run)
 
     def close_check(self, run, name, conclusion):
@@ -615,6 +621,9 @@ class World:
         agg = WORKFLOWS[run.wf]["agg"]
         if agg:
             self.add_check(run.head, run, agg, "completed", "cancelled", self.now, self.now)
+            self.job_n += 1
+            run.jobs = run.jobs + [dict(id=self.job_n, name=agg, status="completed", conclusion="cancelled", steps=[])]
+            run.attempt_jobs[run.attempt] = run.jobs
         self.on_run_done(run)
         return 202
 
@@ -2125,7 +2134,10 @@ def stuck_at_end(w: World) -> list:
         # Held by a rule a person settles, by design: counted, not flagged.
         if any(f in T.RELEASE_PLEASE_FILES for f, _ in pr.files):
             continue
-        if any(f"devflow-train:solo pr={pr.number} sha={pr.head}" in c["body"] for c in pr.comments):
+        sends = sum(c["body"].count(f"devflow-train:solo pr={pr.number} sha={pr.head}") for c in pr.comments)
+        if sends >= T.SOLO_TRIES:
+            # Sent alone SOLO_TRIES times on this head: a person decides. Fewer,
+            # and a solo out of the queue is stuck (I3): the train re-sends it.
             w.stats["solo_parked"] = w.stats.get("solo_parked", 0) + 1
             continue
         # Landable on this head for `bound` with no progress (no new rollup
