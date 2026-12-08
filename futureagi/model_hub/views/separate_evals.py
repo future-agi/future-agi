@@ -5948,6 +5948,18 @@ def eval_usage_snapshot_is_servable(snapshot) -> bool:
     )
 
 
+def _public_eval_usage_payload(payload):
+    """A Usage payload as the API returns it: without ``range_end``.
+
+    The marker stays on stored snapshots, where the cache checks it before
+    serving one; it is not part of the response contract.
+    """
+
+    if isinstance(payload, dict) and "range_end" in payload:
+        return {key: value for key, value in payload.items() if key != "range_end"}
+    return payload
+
+
 def _eval_usage_source_project_ids(request, workspace, template_id) -> list[str]:
     """Projects whose trace-attached eval logs the Usage page may list.
 
@@ -6162,27 +6174,28 @@ class EvalUsageStatsView(APIView):
                 if not eval_usage_snapshot_is_servable(previous_exact):
                     previous_exact = None
                 if not getattr(request, "_exact_aggregation_worker", False):
+                    served_payload = read_or_schedule_exact_snapshot(
+                        "eval-usage",
+                        cache_identity,
+                        # Serve the snapshot, refreshing it in the
+                        # background once newer runs exist.
+                        refresh=bool(query["refresh"])
+                        or eval_usage_snapshot_is_stale(
+                            usage_log_model=APICallLog,
+                            organization=organization,
+                            template_id=template_id,
+                            cache_identity=cache_identity,
+                            snapshot=previous_exact,
+                        ),
+                        pending_payload=_pending_eval_usage_payload(
+                            template_id,
+                            page,
+                            page_size,
+                        ),
+                        accept_snapshot=eval_usage_snapshot_is_servable,
+                    )
                     return self._gm.success_response(
-                        read_or_schedule_exact_snapshot(
-                            "eval-usage",
-                            cache_identity,
-                            # Serve the snapshot, refreshing it in the
-                            # background once newer runs exist.
-                            refresh=bool(query["refresh"])
-                            or eval_usage_snapshot_is_stale(
-                                usage_log_model=APICallLog,
-                                organization=organization,
-                                template_id=template_id,
-                                cache_identity=cache_identity,
-                                snapshot=previous_exact,
-                            ),
-                            pending_payload=_pending_eval_usage_payload(
-                                template_id,
-                                page,
-                                page_size,
-                            ),
-                            accept_snapshot=eval_usage_snapshot_is_servable,
-                        )
+                        _public_eval_usage_payload(served_payload)
                     )
 
             if period in ("30m", "6h", "1d"):
@@ -6649,7 +6662,7 @@ class EvalUsageStatsView(APIView):
                     request, "_exact_aggregation_worker", False
                 ):
                     return self._gm.success_response(
-                        mark_refresh_failed(previous_exact)
+                        _public_eval_usage_payload(mark_refresh_failed(previous_exact))
                     )
                 return self._gm.custom_error_response(
                     503,
@@ -6662,14 +6675,14 @@ class EvalUsageStatsView(APIView):
             serialized = EvalUsageStatsResponseResultSerializer(instance=response).data
             serialized["trace_logs_by"] = EVAL_USAGE_TRACE_LOGS_BY
             serialized["range_end"] = EVAL_USAGE_RANGE_END
-            if (
-                getattr(request, "_exact_aggregation_worker", False)
-                or not clickhouse_usage_enabled
-            ):
+            if getattr(request, "_exact_aggregation_worker", False):
+                # The worker returns the payload it publishes, marker included.
                 return self._gm.success_response(serialized)
-            return self._gm.success_response(
-                publish_exact_snapshot("eval-usage", cache_identity, serialized)
-            )
+            if clickhouse_usage_enabled:
+                serialized = publish_exact_snapshot(
+                    "eval-usage", cache_identity, serialized
+                )
+            return self._gm.success_response(_public_eval_usage_payload(serialized))
 
         except EvalUsageReadError as exc:
             logger.warning(
@@ -6680,7 +6693,9 @@ class EvalUsageStatsView(APIView):
             if getattr(request, "_exact_aggregation_worker", False):
                 raise
             if previous_exact is not None:
-                return self._gm.success_response(mark_refresh_failed(previous_exact))
+                return self._gm.success_response(
+                    _public_eval_usage_payload(mark_refresh_failed(previous_exact))
+                )
             return self._gm.custom_error_response(
                 503,
                 "Evaluation usage could not be loaded. Please try again later.",

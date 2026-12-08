@@ -104,6 +104,8 @@ def test_one_day_custom_range_counts_exactly_that_day(
     ]
     assert timestamps == [DAY + timedelta(hours=6 * index) for index in range(4)]
     assert sum(point["calls"] for point in result["chart"]) == 2
+    # The range marker is for cached snapshots; the response contract has none.
+    assert "range_end" not in result
 
 
 @pytest.mark.django_db
@@ -175,14 +177,15 @@ def test_clickhouse_one_day_custom_range_has_no_next_midnight_bucket(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("worker", ["older", "current"])
+@pytest.mark.parametrize("worker", ["older", "inclusive", "current"])
 def test_a_chart_cached_with_an_inclusive_end_is_not_served(
     auth_client, organization, workspace, settings, monkeypatch, worker
 ):
     """During a rolling deploy an older worker can take this request's refresh
     job and cache its chart under the current identity. It read end_date as
     inclusive, so its one-day chart has a fifth bucket at the next midnight.
-    Only a payload that names the exclusive end is served."""
+    Only a payload that names the exclusive end is served: one with no marker,
+    or with a marker naming another rule, is not."""
 
     settings.EVAL_USAGE_CLICKHOUSE_ENABLED = True
     monkeypatch.setattr(separate_evals, "is_clickhouse_enabled", lambda: True)
@@ -209,7 +212,7 @@ def test_a_chart_cached_with_an_inclusive_end_is_not_served(
     assert usage()["query_status"] == "pending"
     identity = asked[-1]
     assert identity["range_end"] == "exclusive"
-    buckets = 5 if worker == "older" else 4
+    buckets = 4 if worker == "current" else 5
     payload = {
         "template_id": str(template.id),
         "stats": {"runs_period": buckets, "success_count": buckets, "error_count": 0},
@@ -220,21 +223,25 @@ def test_a_chart_cached_with_an_inclusive_end_is_not_served(
         "query_complete": True,
         "query_status": "complete",
         "query_sampled": False,
-        # Both workers list logs by the current rule.
+        # Every worker here lists logs by the current rule.
         "trace_logs_by": separate_evals.EVAL_USAGE_TRACE_LOGS_BY,
     }
     if worker == "current":
         payload["range_end"] = "exclusive"
+    elif worker == "inclusive":
+        payload["range_end"] = "inclusive"
     publish_exact_snapshot("eval-usage", identity, payload)
 
     result = usage()
 
-    if worker == "older":
-        assert result["query_status"] == "pending"
-        assert result["chart"] == []
-    else:
+    if worker == "current":
         assert result["query_status"] == "complete"
         assert len(result["chart"]) == 4
+        # The marker decides what is served; it is not returned.
+        assert "range_end" not in result
+    else:
+        assert result["query_status"] == "pending"
+        assert result["chart"] == []
 
 
 @pytest.mark.django_db

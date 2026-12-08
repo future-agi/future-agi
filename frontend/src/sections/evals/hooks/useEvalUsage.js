@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { startOfDay, startOfMinute, subDays } from "date-fns";
+import { startOfDay, startOfMinute } from "date-fns";
+import { presetToRange } from "src/sections/projects/timeWindowPresets";
 import axios, { endpoints } from "src/utils/axios";
 import {
   AGGREGATION_REQUEST_TIMEOUT_MS,
@@ -154,12 +155,12 @@ function getDateParams(dateOption, dateFilter) {
     };
   }
   if (dateOption === "Yesterday") {
-    const today = startOfDay(new Date());
+    // The date picker's own Yesterday window, so reapplying it as Custom
+    // sends the same bounds.
+    const [start, end] = presetToRange("Yesterday");
     return {
-      // Yesterday's own start: when today's midnight was skipped, today
-      // starts at 01:00, and one day before that is not a midnight.
-      start_date: startOfDay(subDays(today, 1)).toISOString(),
-      end_date: today.toISOString(),
+      start_date: start.toISOString(),
+      end_date: end.toISOString(),
     };
   }
   // The date picker already sends a half-open [start, end) range.
