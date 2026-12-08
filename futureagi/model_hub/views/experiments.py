@@ -3,7 +3,7 @@ import hashlib
 import io
 import json
 import uuid
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import UTC, datetime
 from typing import Any
 
@@ -4358,10 +4358,8 @@ class ExperimentsTableV2View(APIView):
         )
 
         try:
-            experiment = ExperimentsTable.objects.get(
+            experiment = _scoped_experiment_queryset(request, organization).get(
                 id=experiment_id,
-                dataset__organization=organization,
-                deleted=False,
             )
         except ExperimentsTable.DoesNotExist:
             return self._gm.not_found("Experiment not found")
@@ -4747,8 +4745,8 @@ def _check_config_entries_before_write(
     """Check prompt and agent refs before any V2 experiment update write.
 
     Runs the lookups of _diff_and_update_configs ahead of the column, config
-    and eval writes, with the same messages. As there, an entry that keeps its
-    stored refs reuses them and only new or changed refs are looked up.
+    and eval writes, with the same messages. An entry can reuse its stored
+    agent refs only if its id occurs once: the diff applies entries in order.
     Agent refs resolve in the workspace that holds the experiment's dataset;
     ``workspace`` is the request's workspace and, when given, must be that one.
     Raises ValueError on the first refusal.
@@ -4765,16 +4763,20 @@ def _check_config_entries_before_write(
         experiment_dataset__experiment=experiment,
         experiment_dataset__deleted=False,
     )
-    stored_eacs: dict[str, Any] = {str(eac.id): eac for eac in stored_eac_rows}
+    stored_agent_refs = {
+        str(eac.id): (str(eac.graph_id), str(eac.graph_version_id))
+        for eac in stored_eac_rows
+    }
+    id_counts = Counter(str(e["id"]) for e in config_entries if e.get("id"))
 
     for entry in config_entries:
         entry_id = str(entry["id"]) if entry.get("id") else None
         if entry.get("agent_id") and entry.get("agent_version"):
-            stored_eac = stored_eacs.get(entry_id) if entry_id else None
             incoming_agent_refs = (str(entry["agent_id"]), str(entry["agent_version"]))
-            if stored_eac is not None and incoming_agent_refs == (
-                str(stored_eac.graph_id),
-                str(stored_eac.graph_version_id),
+            if (
+                entry_id
+                and id_counts[entry_id] == 1
+                and incoming_agent_refs == stored_agent_refs.get(entry_id)
             ):
                 continue
             resolve_agent_version(

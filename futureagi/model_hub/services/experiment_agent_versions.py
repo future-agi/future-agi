@@ -2,13 +2,15 @@
 
 An experiment runs agents from the workspace that holds its source dataset. A
 version is usable when that workspace is active and the version's graph is a
-live, non-template graph of the same organization and workspace. Every other
-pair answers exactly like a missing one.
+live, non-template graph of the same organization and workspace. Graphs with
+no workspace belong to the organization's default workspace. Every other pair
+answers exactly like a missing one.
 """
 
 from typing import Any
 
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
+from django.db.models import Q
 
 from accounts.models.workspace import Workspace
 from agent_playground.models.choices import GraphVersionStatus
@@ -67,12 +69,16 @@ def resolve_agent_version(
     if current is None:
         raise AgentVersionUnavailable(version_id)
 
+    graph_scope = Q(graph__workspace_id=current.id)
+    if current.is_default:
+        graph_scope |= Q(graph__workspace__isnull=True)
+
     try:
         version = GraphVersion.no_workspace_objects.select_related("graph").get(
+            graph_scope,
             id=version_id,
             graph_id=graph_id,
             graph__organization_id=dataset.organization_id,
-            graph__workspace_id=current.id,
             graph__is_template=False,
             graph__deleted=False,
         )
