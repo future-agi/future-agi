@@ -21,6 +21,7 @@ import {
 import EmptyState from "src/components/empty-state";
 import { paths } from "src/routes/paths";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
+import { RECENT_QUESTIONS_KEY } from "src/sections/insights-hub/recentQuestions.js";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import { UNITS } from "src/sections/projects/observePopulation";
 import {
@@ -435,6 +436,7 @@ export default function AskPage() {
       }));
       setPending(null);
       refreshHistory();
+      queryClient.invalidateQueries({ queryKey: RECENT_QUESTIONS_KEY });
       // New questions were saved as evaluators.
       queryClient.invalidateQueries({
         queryKey: [SAVED_QUESTIONS_KEY, observeId],

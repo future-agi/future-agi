@@ -22,8 +22,12 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.api_serializers import ApiErrorResponseSerializer
+from tfc.utils.api_serializers import (
+    ApiErrorObjectSerializer,
+    ApiErrorResponseSerializer,
+)
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.serializer_fields import JsonValueField
 from tracer.models.eval_task import EvalTask, RunType
 from tracer.models.instant_eval import InstantEvalRun
 from tracer.models.project import Project
@@ -469,6 +473,12 @@ class InstantEvalRecentResponseSerializer(serializers.Serializer):
     result = InstantEvalRecentResultSerializer()
 
 
+class InstantEvalRecentDenialSerializer(ApiErrorResponseSerializer):
+    error = ApiErrorObjectSerializer()  # type: ignore[assignment]
+    upgrade_required = serializers.BooleanField()
+    upgrade_cta = serializers.DictField(child=JsonValueField(), required=False)
+
+
 def insights_hub_gated(handler):
     """Answers 404 while the Insights hub is off for the caller's organization.
 
@@ -583,7 +593,11 @@ class InstantEvalRecentView(InstantEvalLicenseRequired, APIView):
     @insights_hub_gated
     @validated_request(
         query_serializer=InstantEvalRecentQuerySerializer,
-        responses={200: InstantEvalRecentResponseSerializer, **ERROR_RESPONSES},
+        responses={
+            **ERROR_RESPONSES,
+            200: InstantEvalRecentResponseSerializer,
+            402: InstantEvalRecentDenialSerializer,
+        },
     )
     def get(self, request):
         """The latest Instant eval questions of each Observe project the caller

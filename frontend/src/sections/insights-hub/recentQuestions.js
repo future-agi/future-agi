@@ -1,4 +1,5 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { CAPABILITIES_QUERY_KEY } from "src/hooks/useCapabilities";
 import axios, { endpoints } from "src/utils/axios";
 import {
   historyRun,
@@ -73,12 +74,12 @@ export const recentQuestionText = (run) =>
  * "1,204 so far" while the run is still being answered.
  */
 export function recentAnswer(run) {
-  if (isLiveRun(run)) return `${run.answered.toLocaleString()} so far`;
   const item = run.items[0];
   if (!item) return "";
   const split = answeredSplit(item, run.counts[item.configId]);
-  if (!split.answered) return "No answers";
   const count = split.answered.toLocaleString();
+  if (isLiveRun(run)) return `${count} so far`;
+  if (!split.answered) return "No answers";
   if (item.answerType === ANSWER_TYPES.CATEGORY) {
     // With no saved labels, the labels it answered with.
     const labels = item.labels.length || split.labels.length;
@@ -96,7 +97,7 @@ export function recentRunLink(run) {
   return `${hubPath(run.projectId, HUB_TABS.ASK)}?${params.toString()}`;
 }
 
-async function readRecent({ signal }) {
+async function readRecent({ signal }, queryClient) {
   try {
     const response = await axios.get(endpoints.project.instantEvalRecent(), {
       params: { per_project: RECENT_PER_PROJECT },
@@ -104,9 +105,10 @@ async function readRecent({ signal }) {
     });
     return { off: false, runs: response?.data?.result?.runs || [] };
   } catch (error) {
-    // The server has the list off for this organization: an answer, not a
-    // failure, so it is not retried and the card stays away while it is
-    // read again.
+    if ((error?.statusCode ?? error?.response?.status) === 402) {
+      void queryClient.invalidateQueries({ queryKey: CAPABILITIES_QUERY_KEY });
+      return { off: true, runs: [] };
+    }
     if (isNotFound(error)) return { off: true, runs: [] };
     throw error;
   }
@@ -116,14 +118,14 @@ async function readRecent({ signal }) {
  * `{ runs, isLoading, isError, hidden, refetch }`. `isLoading` holds until
  * the first answer, including while the read is disabled; `isError` is a
  * failed first read (a failed re-read keeps the rows). `hidden` is the
- * server saying the list is off for this organization (404): the card goes
- * away rather than offering a retry.
+ * server saying the feature or list is unavailable (402 or 404).
  */
 export function useRecentQuestions({ enabled = true } = {}) {
+  const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: RECENT_QUESTIONS_KEY,
     enabled,
-    queryFn: readRecent,
+    queryFn: (context) => readRecent(context, queryClient),
     select: (data) => ({ off: data.off, runs: data.runs.map(recentRun) }),
     staleTime: 30_000,
     // A run still being answered is read again, so its count moves.

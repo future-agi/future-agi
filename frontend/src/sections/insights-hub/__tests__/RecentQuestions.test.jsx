@@ -7,20 +7,17 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  focusManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
+import { AxiosError } from "axios";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
-
-// Only the HTTP call is faked: the endpoints, and so apiPath and the
-// generated contract, are the real ones.
-vi.mock("src/utils/axios", async (importOriginal) => ({
-  ...(await importOriginal()),
-  default: { get: vi.fn() },
-}));
-
-import axios from "src/utils/axios";
+import axios, { endpoints } from "src/utils/axios";
 import { CAPABILITIES_QUERY_KEY } from "src/hooks/useCapabilities";
 import RecentQuestions from "../RecentQuestions.jsx";
 import {
@@ -28,6 +25,11 @@ import {
   recentAnswer,
   recentRun,
 } from "../recentQuestions.js";
+
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
+}));
 
 const theme = createTheme({ palette: palette("light") });
 const RECENT_URL = "/tracer/instant-eval/recent/";
@@ -43,6 +45,7 @@ const row = (overrides = {}) => ({
   status: "completed",
   run_type: "historical",
   unit: "sessions",
+  reads: "transcript",
   rows: 1204,
   config_ids: ["c1"],
   questions: ["Was the issue resolved?"],
@@ -83,7 +86,7 @@ const later = (answer) =>
 let client;
 
 function serve({ instantEval = true, recent = () => ok([]) } = {}) {
-  vi.mocked(axios.get).mockImplementation((url) => {
+  vi.spyOn(axios, "get").mockImplementation((url) => {
     if (url === CAPABILITIES_URL) {
       return Promise.resolve({
         data: { features: { instant_eval: { allowed: instantEval } } },
@@ -99,16 +102,13 @@ function LocationProbe() {
   return <output data-testid="location">{`${pathname}${search}`}</output>;
 }
 
-const renderCard = () =>
+const renderCard = (element = <RecentQuestions />) =>
   render(
     <QueryClientProvider client={client}>
       <ThemeProvider theme={theme}>
         <MemoryRouter initialEntries={["/dashboard/insights/ask"]}>
           <Routes>
-            <Route
-              path="/dashboard/insights/ask"
-              element={<RecentQuestions />}
-            />
+            <Route path="/dashboard/insights/ask" element={element} />
             <Route
               path="/dashboard/insights/:observeId/ask"
               element={<div>run page</div>}
@@ -127,17 +127,24 @@ const settled = (key) =>
     expect(["success", "error"]).toContain(client.getQueryState(key)?.status),
   );
 const words = (text) => text.trim().split(/\s+/).filter(Boolean).length;
+const cellWords = (cells) =>
+  words(Array.from(cells, (cell) => cell.textContent).join(" "));
+const originalAdapter = axios.defaults.adapter;
 
 beforeEach(() => {
+  focusManager.setFocused(true);
   client = new QueryClient({
     defaultOptions: { queries: { retryDelay: 0, gcTime: Infinity } },
   });
-  vi.mocked(axios.get).mockReset();
 });
 
 afterEach(() => {
-  vi.useRealTimers();
   client.clear();
+  focusManager.setFocused(undefined);
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  axios.defaults.adapter = originalAdapter;
 });
 
 describe("recentAnswer", () => {
@@ -161,11 +168,18 @@ describe("recentAnswer", () => {
     expect(recentAnswer(run)).toBe("2 labels · 12");
   });
 
-  it("says how far a run that is still being answered has got", () => {
+  it("counts answers to the first question while another is pending", () => {
     const run = recentRun(
-      row({ status: "running", answered: 1204, pending: 300 }),
+      row({
+        status: "running",
+        config_ids: ["c1", "c2"],
+        questions: ["Was the issue resolved?", "Was it urgent?"],
+        counts: { c1: { Yes: 7, No: 3, __error__: 1 }, c2: {} },
+        answered: 0,
+        pending: 1204,
+      }),
     );
-    expect(recentAnswer(run)).toBe("1,204 so far");
+    expect(recentAnswer(run)).toBe("10 so far");
   });
 
   it("says so when a run ended with nothing answered", () => {
@@ -178,12 +192,37 @@ describe("recentAnswer", () => {
 
 describe("RecentQuestions", () => {
   it("reads two questions per project through the generated contract", async () => {
-    serve({ recent: () => ok([row()]) });
+    vi.stubEnv("VITE_API_CONTRACT_STRICT_RESPONSES", "true");
+    client.setQueryData(CAPABILITIES_QUERY_KEY, {
+      data: { features: { instant_eval: { allowed: true } } },
+    });
+    const run = row();
+    const adapter = vi.fn(async (config) => ({
+      config,
+      status: 200,
+      data: { status: true, result: { runs: [{ ...run }] } },
+    }));
+    axios.defaults.adapter = adapter;
     renderCard();
     await screen.findByRole("list", { name: "Recent questions" });
-    expect(recentReads()).toHaveLength(1);
-    expect(recentReads()[0][1]).toMatchObject({
+    expect(adapter).toHaveBeenCalledTimes(1);
+    expect(adapter.mock.calls[0][0]).toMatchObject({
+      method: "get",
+      url: RECENT_URL,
       params: { per_project: 2 },
+    });
+
+    delete run.reads;
+    await expect(
+      axios.get(endpoints.project.instantEvalRecent()),
+    ).rejects.toMatchObject({
+      name: "ApiContractValidationError",
+      details: {
+        kind: "response",
+        issues: expect.arrayContaining([
+          expect.objectContaining({ path: ["result", "runs", 0, "reads"] }),
+        ]),
+      },
     });
   });
 
@@ -204,15 +243,143 @@ describe("RecentQuestions", () => {
     expect(within(second).getByText("2 days ago")).toBeInTheDocument();
   });
 
-  it("marks a run that is still being answered", async () => {
-    serve({
-      recent: () => ok([row({ status: "running", pending: 300 })]),
+  it("gives the question its own line on a 320px card", async () => {
+    const project = "Support for international customer accounts";
+    serve({ recent: () => ok([row({ project_name: project })]) });
+    renderCard(
+      <div style={{ width: 320 }}>
+        <RecentQuestions />
+      </div>,
+    );
+    const link = await screen.findByRole("link");
+    const question = within(link).getByText("Was the issue resolved?");
+    expect(within(link).getByText(project)).toBeVisible();
+    expect(getComputedStyle(link).gridTemplateColumns).toMatch(
+      /^minmax\(0,\s*1fr\) auto auto$/,
+    );
+    expect(getComputedStyle(question).gridColumn).toMatch(/^1\s*\/\s*-1$/);
+    // jsdom does not lay out container queries. Check the wide-card override
+    // against the rendered question's class.
+    const css = Array.from(
+      document.querySelectorAll("style[data-emotion]"),
+      (style) => style.textContent,
+    ).join("\n");
+    const ownClass = Array.from(question.classList).find((name) =>
+      name.startsWith("css-"),
+    );
+    expect(css).toMatch(
+      new RegExp(
+        `@container \\(min-width: ?640px\\)\\{\\.${ownClass}\\{[^}]*grid-column:auto`,
+      ),
+    );
+  });
+
+  it("refreshes a live count and stops polling once the run is complete", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const live = row({
+      status: "running",
+      counts: { c1: { Yes: 4, __error__: 1 } },
+      answered: 5,
+      pending: 1199,
     });
+    const recent = vi
+      .fn()
+      .mockImplementationOnce(() => ok([live]))
+      .mockImplementation(() => ok([row()]));
+    serve({ recent });
     renderCard();
-    const list = await screen.findByRole("list", { name: "Recent questions" });
-    const [link] = within(list).getAllByRole("link");
-    expect(within(link).getByText("1,204 so far")).toBeInTheDocument();
-    expect(within(link).getByText("Running")).toBeInTheDocument();
+    expect(await screen.findByText("4 so far")).toBeVisible();
+    expect(screen.getByText("Running")).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(4999));
+    expect(recent).toHaveBeenCalledTimes(1);
+
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(await screen.findByText("62% Yes · 1,204")).toBeVisible();
+    expect(screen.queryByText("Running")).toBeNull();
+    expect(screen.queryByText("4 so far")).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(recent).toHaveBeenCalledTimes(2);
+  });
+
+  it("drops live rows and refreshes capabilities when access ends", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    vi.stubEnv("VITE_API_CONTRACT_STRICT_RESPONSES", "true");
+    const reads = [];
+    let allowed = true;
+    axios.defaults.adapter = async (config) => {
+      reads.push(config.url);
+      if (config.url === CAPABILITIES_URL) {
+        return {
+          config,
+          status: 200,
+          data: {
+            deployment_flavor: "cloud_image",
+            display_mode: "cloud",
+            license_state: "not_applicable",
+            features: {
+              instant_eval: {
+                display_name: "Instant eval",
+                allowed: true,
+                reason_code: null,
+                requires_network: false,
+                oss_baseline: false,
+              },
+            },
+          },
+        };
+      }
+      if (config.url !== RECENT_URL) {
+        throw new Error(`Unexpected read: ${config.url}`);
+      }
+      if (allowed) {
+        return {
+          config,
+          status: 200,
+          data: { status: true, result: { runs: [row({ status: "running" })] } },
+        };
+      }
+      const message = "'instant_eval' is not available. Upgrade your plan.";
+      const code = "ENTITLEMENT_DENIED";
+      const data = {
+        status: false,
+        type: "entitlement_error",
+        code,
+        detail: message,
+        message,
+        result: message,
+        attr: "feature",
+        details: { feature: ["instant_eval"] },
+        error: { code, message, detail: { feature: "instant_eval" } },
+        upgrade_required: true,
+        upgrade_cta: { text: "Upgrade", plan: "boost" },
+      };
+      throw new AxiosError(
+        "Request failed with status code 402",
+        AxiosError.ERR_BAD_REQUEST,
+        config,
+        null,
+        { config, status: 402, data },
+      );
+    };
+    renderCard();
+    expect(await screen.findByText("Running")).toBeVisible();
+
+    allowed = false;
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await waitFor(() =>
+      expect(screen.queryByText("Recent questions")).toBeNull(),
+    );
+    expect(client.getQueryData(RECENT_QUESTIONS_KEY)).toEqual({
+      off: true,
+      runs: [],
+    });
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(reads).toEqual([
+      CAPABILITIES_URL,
+      RECENT_URL,
+      RECENT_URL,
+      CAPABILITIES_URL,
+    ]);
   });
 
   it("opens the run on its project's hub Ask tab", async () => {
@@ -264,7 +431,7 @@ describe("RecentQuestions", () => {
     const card = screen.getByRole("region", { name: "Recent questions" });
     expect(card).toContainElement(line);
     expect(within(card).queryByRole("list")).toBeNull();
-    expect(words(card.textContent)).toBeLessThanOrEqual(8);
+    expect(cellWords(card.children)).toBeLessThanOrEqual(8);
   });
 
   it("is hidden while the server has the list off (404)", async () => {
@@ -286,19 +453,37 @@ describe("RecentQuestions", () => {
   });
 
   it("stays hidden, with no flash of the card, while the list is read again", async () => {
-    serve({ recent: () => refused(404) });
+    let rejectRead;
+    const pending = new Promise((_, reject) => {
+      rejectRead = reject;
+    });
+    const recent = vi
+      .fn()
+      .mockImplementationOnce(() => refused(404))
+      .mockReturnValue(pending);
+    serve({ recent });
     renderCard();
     await settled(RECENT_QUESTIONS_KEY);
-    serve({ recent: () => later(() => refused(404)) });
-    act(() => {
-      client.invalidateQueries({ queryKey: RECENT_QUESTIONS_KEY });
+    await waitFor(() =>
+      expect(screen.queryByText("Recent questions")).toBeNull(),
+    );
+
+    let revalidation;
+    await act(async () => {
+      revalidation = client.invalidateQueries({ queryKey: RECENT_QUESTIONS_KEY });
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    await waitFor(() => expect(recentReads()).toHaveLength(2));
+    expect(recentReads()).toHaveLength(2);
+    expect(client.getQueryState(RECENT_QUESTIONS_KEY).fetchStatus).toBe("fetching");
     expect(screen.queryByText("Recent questions")).toBeNull();
     expect(
       screen.queryByRole("progressbar", { name: "Loading recent questions" }),
     ).toBeNull();
-    await waitFor(() => expect(client.isFetching()).toBe(0));
+    await act(async () => {
+      rejectRead({ statusCode: 404 });
+      await revalidation;
+    });
+    expect(client.isFetching()).toBe(0);
     expect(screen.queryByText("Recent questions")).toBeNull();
   });
 
@@ -313,7 +498,11 @@ describe("RecentQuestions", () => {
   });
 
   it("keeps to the text budget: a short title, no caption, rows of names and numbers", async () => {
-    serve({ recent: () => ok([row(), CATEGORY]) });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    serve({
+      recent: () => ok([row({ project_name: "Customer support bot" }), CATEGORY]),
+    });
     renderCard();
     const list = await screen.findByRole("list", { name: "Recent questions" });
     const card = screen.getByRole("region", { name: "Recent questions" });
@@ -326,12 +515,8 @@ describe("RecentQuestions", () => {
     expect(card.textContent).toBe(
       title.textContent + links.map((link) => link.textContent).join(""),
     );
-    [
-      ["Was the issue resolved?", links[0]],
-      ["What did they ask about?", links[1]],
-    ].forEach(([question, link]) => {
-      const rest = link.textContent.replace(question, " ");
-      expect(words(rest)).toBeLessThanOrEqual(10);
-    });
+    const counts = links.map((link) => cellWords([...link.children].slice(1)));
+    expect(counts[0]).toBe(10);
+    expect(Math.max(...counts)).toBeLessThanOrEqual(10);
   });
 });
