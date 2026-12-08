@@ -42528,7 +42528,7 @@ export interface RlEvaluationRequestApi {
 
 export type RlEvaluationApiUngradedBy = { [key: string]: number };
 
-export interface _EnvironmentReleaseApi {
+export interface RlReleaseRefApi {
   /** @minLength 1 */
   name: string;
   /** @minLength 1 */
@@ -42536,8 +42536,8 @@ export interface _EnvironmentReleaseApi {
 }
 
 export interface RlEvaluationProvenanceApi {
-  environment: _EnvironmentReleaseApi;
-  suite: _EnvironmentReleaseApi;
+  environment: RlReleaseRefApi;
+  suite: RlReleaseRefApi;
 }
 
 export interface RlEvaluationApi {
@@ -42607,13 +42607,6 @@ export interface RlRunApi {
   policy: RlPolicyViewApi;
   /** @minLength 1 */
   state: string;
-}
-
-export interface RlReleaseRefApi {
-  /** @minLength 1 */
-  name: string;
-  /** @minLength 1 */
-  digest: string;
 }
 
 export interface RlProvenanceApi {

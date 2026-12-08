@@ -156344,10 +156344,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
       type: "object",
       properties: {
         environment: {
-          $ref: "#/definitions/_EnvironmentRelease",
+          $ref: "#/definitions/RlReleaseRef",
         },
         suite: {
-          $ref: "#/definitions/_EnvironmentRelease",
+          $ref: "#/definitions/RlReleaseRef",
         },
       },
     },
@@ -187440,7 +187440,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    _EnvironmentRelease: {
+    RlReleaseRef: {
       required: ["name", "digest"],
       type: "object",
       properties: {
@@ -203518,22 +203518,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Explanation",
           type: "string",
           maxLength: 600,
-        },
-      },
-    },
-    RlReleaseRef: {
-      required: ["name", "digest"],
-      type: "object",
-      properties: {
-        name: {
-          title: "Name",
-          type: "string",
-          minLength: 1,
-        },
-        digest: {
-          title: "Digest",
-          type: "string",
-          minLength: 1,
         },
       },
     },

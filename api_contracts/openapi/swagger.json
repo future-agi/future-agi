@@ -228406,7 +228406,7 @@
                 }
             }
         },
-        "_EnvironmentRelease": {
+        "RlReleaseRef": {
             "required": [
                 "name",
                 "digest"
@@ -228433,10 +228433,10 @@
             "type": "object",
             "properties": {
                 "environment": {
-                    "$ref": "#/definitions/_EnvironmentRelease"
+                    "$ref": "#/definitions/RlReleaseRef"
                 },
                 "suite": {
-                    "$ref": "#/definitions/_EnvironmentRelease"
+                    "$ref": "#/definitions/RlReleaseRef"
                 }
             }
         },
@@ -228706,25 +228706,6 @@
                 },
                 "state": {
                     "title": "State",
-                    "type": "string",
-                    "minLength": 1
-                }
-            }
-        },
-        "RlReleaseRef": {
-            "required": [
-                "name",
-                "digest"
-            ],
-            "type": "object",
-            "properties": {
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "digest": {
-                    "title": "Digest",
                     "type": "string",
                     "minLength": 1
                 }
