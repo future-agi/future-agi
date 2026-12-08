@@ -2328,12 +2328,19 @@ def vm(a):
     """The whole campaign on one machine; compact CHAOS lines on stdout."""
     import multiprocessing
     data = a.data
-    hunt = [(f"hunt fix={fix}", seed, float(sc), float(fl), 1.0, 1.0, fix, data)
-            for fix in (0, 1) for sc in (1, 5, 20) for fl in (155, 400) for seed in range(a.hunt_seeds)]
-    curve = [(f"curve fix={fix}", seed, float(sc), float(fl), 2.0, 1.0, fix, data)
-             for fix in (1,) for fl in (2000, 1000, 400, 155) for sc in (0, 1, 5, 20) for seed in range(a.curve_seeds)]
-    curve += [("curve fix=0", seed, float(sc), float(fl), 2.0, 1.0, 0, data)
-              for fl in (2000, 1000, 400, 155) for sc in (1,) for seed in range(a.curve_seeds)]
+    if a.post:
+        # The train with the chaos fixes: one variant, tagged "post".
+        hunt = [("hunt post", seed, float(sc), float(fl), 1.0, 1.0, 0, data)
+                for sc in (1, 5, 20) for fl in (155, 400) for seed in range(a.hunt_seeds)]
+        curve = [("curve post", seed, float(sc), float(fl), 2.0, 1.0, 0, data)
+                 for fl in (2000, 1000, 400, 155) for sc in (0, 1, 5, 20) for seed in range(a.curve_seeds)]
+    else:
+        hunt = [(f"hunt fix={fix}", seed, float(sc), float(fl), 1.0, 1.0, fix, data)
+                for fix in (0, 1) for sc in (1, 5, 20) for fl in (155, 400) for seed in range(a.hunt_seeds)]
+        curve = [(f"curve fix={fix}", seed, float(sc), float(fl), 2.0, 1.0, fix, data)
+                 for fix in (1,) for fl in (2000, 1000, 400, 155) for sc in (0, 1, 5, 20) for seed in range(a.curve_seeds)]
+        curve += [("curve fix=0", seed, float(sc), float(fl), 2.0, 1.0, 0, data)
+                  for fl in (2000, 1000, 400, 155) for sc in (1,) for seed in range(a.curve_seeds)]
     if a.skip_curve:
         curve = []
     results = []
@@ -2396,6 +2403,7 @@ def main(argv=None):
     v.add_argument("--curve-seeds", type=int, default=3)
     v.add_argument("--budget", type=int, default=30)
     v.add_argument("--skip-curve", action="store_true")
+    v.add_argument("--post", action="store_true")
     wi = sub.add_parser("whatif")
     wi.add_argument("--data")
     wi.add_argument("--jobs", type=int, default=os.cpu_count())

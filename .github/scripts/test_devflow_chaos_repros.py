@@ -1,9 +1,8 @@
-"""Minimal repros of the chaos campaign's findings, built from the train's
-own test fixtures (test_devflow_train.py), outside the simulator. Each test
-asserts the CURRENT (buggy) behaviour, so it fails once the bug is fixed:
-then flip it into a regression test.
+"""Regression tests for the batch train chaos findings (devflow_chaos.py,
+TH-13800), one class per finding, built from the train's own fixtures in
+test_devflow_train.py. Each test failed on the train before its fix.
 
-    python3 .github/scripts/test_devflow_chaos_repros.py
+    python3 -I .github/scripts/test_devflow_chaos_repros.py
 """
 
 from __future__ import annotations
@@ -11,6 +10,7 @@ from __future__ import annotations
 import os
 import sys
 import unittest
+import urllib.request
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -20,228 +20,76 @@ import test_devflow_train as fx  # noqa: E402
 train = fx.train
 
 
-def plan_one(rollup, members=(), now=None, failures=None):
-    data = fx.data(admitted=list(members), rollups=[rollup], now=now)
-    return train.plan(data, fx.REQUIRED, fx.cfg(approver="", auto_approve=False), failures or {})
+def setUpModule():
+    fx.setUpModule()
+    # No test here may reach GitHub, fixed or not.
+    patcher = mock.patch.object(urllib.request, "build_opener", side_effect=AssertionError("network"))
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
 
 
-def approved_rollup(number, members, checks):
-    node = fx.rollup_node(number, members, checks=checks)
-    return node
+def tearDownModule():
+    fx.tearDownModule()
 
 
-class StartupFailureWaitsForever(unittest.TestCase):
-    """B1: a required workflow that ends startup_failure creates no check
-    run, so its required check stays `missing`. red_signal returns None
-    while any check is missing (devflow_train.py red_signal: `states &
-    {"pending", "missing"}`), and rollup_action waits "the rollup's
-    required checks are running". Nothing times it out: the rollup holds a
-    building slot forever, and a real red next to it is never acted on."""
-
-    def test_a_red_next_to_a_missing_check_is_never_acted_on(self):
-        checks = [fx.run("Backend Tests Pass", "FAILURE"), fx.run("E2E Tests Pass")]  # lint: startup_failure
-        rollup = approved_rollup(9001, [(1, fx.sha(1))], checks)
-        member = fx.pr_node(1)
-        for hours in (1, 6, 48):
-            result = plan_one(rollup, [member], now=train.iso_seconds("2026-11-26T10:00:00Z") + hours * 3600)
-            act = result["rollup_actions"][0]
-            self.assertEqual(act["action"], "wait", hours)
-            self.assertEqual(result["rollups_building"], 1)
-
-    def test_all_checks_missing_waits_forever(self):
-        rollup = approved_rollup(9002, [(1, fx.sha(1))], [])
-        result = plan_one(rollup, [fx.pr_node(1)], now=train.iso_seconds("2026-11-29T10:00:00Z"))
-        self.assertEqual(result["rollup_actions"][0]["action"], "wait")
+def plan_one(rollups, members=(), now=None, failures=None, **data_over):
+    data = fx.data(admitted=list(members), rollups=list(rollups), now=now)
+    data.update(data_over)
+    return train.plan(data, fx.REQUIRED, fx.cfg(), failures or {})
 
 
-class CancelledRedIsNeverRerun(unittest.TestCase):
-    """B2: GitHub.failed_runs keeps only conclusion == "failure", so a
-    required check red from a cancelled or timed_out run (a lost runner, a
-    timeout) is re-run by nothing: Live.retry posts no rerun, writes
-    retried_at, and red_signal then ignores the red for RETRY_WAIT_SECONDS
-    (3 h) before the rollup splits."""
+def action(result, number):
+    return next(a for a in result["rollup_actions"] if a["rollup"] == number)
 
-    def test_failed_runs_drops_cancelled_and_timed_out(self):
+
+class Clock:
+    """time.monotonic and time.sleep for run_cmd: sleeping moves the clock."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+class B0TransientErrorsNeverEndTheLoop(unittest.TestCase):
+    """8 Dec 2026, run 48072608338: three ticks in a row each hit one read
+    timeout (13:50, 13:59, 14:03Z) in attach_chains, and the loop ended;
+    only a later push to dev started it again. #7559's isolation covers
+    rollup writes in execute, not reads."""
+
+    def reader(self, answers):
         class Reader(train.GitHub):
-            def request(self, method, path, body=None, raw=False):
+            def send(self, method, path, body=None, raw=False):
                 self.calls += 1
-                return 200, {"workflow_runs": [
-                    {"id": 1, "conclusion": "cancelled", "head_sha": "a", "created_at": "2026-12-08T10:00:00Z"},
-                    {"id": 2, "conclusion": "timed_out", "head_sha": "a", "created_at": "2026-12-08T10:00:00Z"},
-                ]}
+                answer = answers.pop(0)
+                if isinstance(answer, BaseException):
+                    raise answer
+                return answer
 
-        runs = Reader("t", "o/r").failed_runs({"head_sha": "a", "number": 5}, "checks")
-        self.assertEqual(runs, [])
+        return Reader("t", "o/r")
 
-    def test_the_retry_then_waits_three_hours(self):
-        checks = [fx.run("Backend Tests Pass", "CANCELLED", started="2026-12-08T10:00:00Z")] + fx.green()[1:]
-        for c in checks:
-            c["completedAt"] = "2026-12-08T10:30:00Z"
-        rollup = fx.rollup_node(9003, [(1, fx.sha(1)), (2, fx.sha(2))], checks=checks, retries=1,
-                                retried_at="2026-12-08T10:31:00Z")
-        now = train.iso_seconds("2026-12-08T12:00:00Z")
-        act = plan_one(rollup, [fx.pr_node(1), fx.pr_node(2)], now=now)["rollup_actions"][0]
-        self.assertEqual(act["action"], "wait")  # 1.5 h later: still waiting, nothing re-ran
-        act = plan_one(rollup, [fx.pr_node(1), fx.pr_node(2)], now=now + 2 * 3600)["rollup_actions"][0]
-        self.assertEqual(act["action"], "split")  # after 3 h: split, though the red was infra
+    def test_a_read_that_times_out_is_sent_again(self):
+        reader = self.reader([TimeoutError("timed out"), (502, "bad gateway"), (200, {"ok": 1})])
+        with mock.patch.object(train.time, "sleep"):
+            self.assertEqual(reader.call("GET", "repos/o/r/commits/abc"), {"ok": 1})
+        self.assertEqual(reader.calls, 3)
 
+    def test_a_write_that_is_not_idempotent_is_sent_once(self):
+        reader = self.reader([TimeoutError("timed out"), (201, {})])
+        with mock.patch.object(train.time, "sleep"), self.assertRaises(TimeoutError):
+            reader.call("POST", "repos/o/r/issues/1/comments", {"body": "x"})
+        self.assertEqual(reader.calls, 1)
 
-class InfraRedEvictsAGreenMember(unittest.TestCase):
-    """B7 (critical): a single-member rollup gets one retry of its own
-    checks and one requeue in the queue, whatever the failure class. A
-    second infra red, or a cancelled run that the retry never re-ran (B2)
-    and that counts again after RETRY_WAIT_SECONDS, evicts the member with
-    train:red although its code is green (on_red: `failure` only names the
-    retry; the class never stops an eviction)."""
-
-    def test_a_cancelled_run_evicts_a_single_member_after_the_wait(self):
-        checks = [fx.run("Backend Tests Pass", "CANCELLED")] + fx.green()[1:]
-        for c in checks:
-            c["completedAt"] = "2026-12-08T10:30:00Z"
-        rollup = fx.rollup_node(9006, [(1, fx.sha(1))], checks=checks, retries=1,
-                                retried_at="2026-12-08T10:31:00Z")
-        now = train.iso_seconds("2026-12-08T13:40:00Z")
-        act = plan_one(rollup, [fx.pr_node(1)], now=now, failures={9006: "infra"})["rollup_actions"][0]
-        self.assertEqual(act["action"], "evict")
-
-    def test_two_infra_queue_reds_evict_a_single_member(self):
-        rollup = fx.rollup_node(9007, [(1, fx.sha(1))], removals=2, removals_seen=1, requeues=1,
-                                reason="failed_checks", actor={"__typename": "Bot", "login": "github-merge-queue"})
-        act = plan_one(rollup, [fx.pr_node(1)], failures={9007: "infra"})["rollup_actions"][0]
-        self.assertEqual(act["action"], "evict")
-
-
-class SplitAfterAHalfOpenedDuplicates(unittest.TestCase):
-    """B8: execute opens a split's halves, then closes the parent. A write
-    error on the second half (a 5xx, a timeout) leaves the first half open
-    and the parent open and red. The next tick splits the parent again and
-    opens the first half a second time: its members sit in two open
-    rollups, each running the full suite."""
-
-    def test_the_next_tick_splits_again_over_an_open_half(self):
-        red = [fx.run("Backend Tests Pass", "FAILURE")] + fx.green()[1:]
-        parent = fx.rollup_node(9008, [(n, fx.sha(n)) for n in (1, 2, 3, 4)], checks=red, retries=1,
-                                retried_at="2026-11-26T09:00:00Z")
-        half = fx.rollup_node(9009, [(1, fx.sha(1)), (2, fx.sha(2))])
-        members = [fx.pr_node(n) for n in (1, 2, 3, 4)]
-        data = fx.data(admitted=members, rollups=[parent, half])
-        result = train.plan(data, fx.REQUIRED, fx.cfg(), {9008: "test"})
-        acts = {a["rollup"]: a for a in result["rollup_actions"]}
-        self.assertEqual(acts[9008]["action"], "split")
-        self.assertIn([1, 2], acts[9008]["halves"])  # #1 and #2 are already in open #9009
-
-
-class UnlabelledRollupIsOrphaned(unittest.TestCase):
-    """B10: open_rollup creates the pull request, then labels it. If the
-    label write fails (5xx, timeout), the exception leaves an open rollup
-    with no devflow:rollup label. rollups_query lists rollups by that label,
-    so no tick sees it again: it is never closed, its CI runs, and its
-    members re-batch into a second rollup (I4)."""
-
-    def test_a_failed_label_write_leaves_the_rollup_open(self):
-        class App(fx.FakeGitHub):
-            def request(self, method, path, body=None, raw=False):
-                self.calls.append((method, path, body))
-                if path.endswith("/merges"):
-                    return 201, {"sha": fx.sha(77), "commit": {"verification": {"verified": True}},
-                                 "committer": {"login": "web-flow"},
-                                 "author": {"login": fx.APP + "[bot]", "type": "Bot"}}
-                if path.endswith("/pulls") and method == "POST":
-                    return 201, {"number": 900, "node_id": "PR_900", "head": {"sha": fx.sha(77)}}
-                if path.endswith("/labels") and method == "POST":
-                    return 502, "bad gateway"
-                if path.endswith("/branches/dev"):
-                    return 200, {"commit": {"sha": fx.DEV}}
-                return (204, None) if method == "DELETE" else (201, {})
-
-        app = App({})
-        live = train.Live("o/r", app, fx.FakeGitHub({}), fx.cfg(train_login=fx.APP))
-        members = [train.member_view(fx.pr_node(n), fx.REQUIRED, fx.APP) for n in (1, 2, 3)]
-        with self.assertRaises(RuntimeError):
-            live.open_rollup(members)
-        writes = [(m, p) for m, p, _ in app.calls]
-        self.assertIn(("POST", "repos/o/r/pulls"), writes)
-        self.assertNotIn(("PATCH", "repos/o/r/pulls/900"), writes)  # never closed
-        # The next tick's rollup query (by label) cannot find #900.
-        self.assertIn('labels: ["devflow:rollup"]', train.rollups_query())
-
-
-class DequeueOfALeftEntryFailsTheTick(unittest.TestCase):
-    """B3: Live.close dequeues when the tick read the rollup in the queue.
-    If GitHub removed or landed it since, dequeuePullRequest errors and the
-    whole close (comment, close, branch delete, run cancel) is skipped; the
-    tick fails at the end of execute and counts toward MAX_FAILED_TICKS."""
-
-    def test_close_raises_and_does_nothing_else(self):
-        class App(fx.FakeGitHub):
-            def graphql(self, query, **variables):
-                raise RuntimeError("GraphQL errors: [{'message': 'Pull request is not in the merge queue'}]")
-
-        app = App({})
-        live = train.Live("o/r", app, fx.FakeGitHub({}), fx.cfg())
-        with self.assertRaises(RuntimeError):
-            live.close({"number": 7, "id": "PR_7", "in_queue": True, "branch": "b", "head_sha": None}, "why")
-        self.assertEqual(app.calls, [])  # no comment, no close, no branch delete
-
-
-class RemovalsPastTwentyEventsAreInvisible(unittest.TestCase):
-    """B5: rollup_view counts removals in timelineItems(last: 20) (PR_FIELDS)
-    and compares the count with the manifest's removals_seen. A rollup with
-    20 queue events (wipes add AddedToMergeQueue events with no removal)
-    keeps the same count when a new removal pushes an old one out, so a
-    queue red is never seen: the rollup, still green and approved, is
-    enqueued again and again with no requeue counter and never splits."""
-
-    def test_a_new_red_removal_at_the_window_edge_reads_as_nothing(self):
-        added = {"__typename": "AddedToMergeQueueEvent"}
-        removed = {"__typename": "RemovedFromMergeQueueEvent", "reason": "failed_checks",
-                   "actor": {"__typename": "Bot", "login": "github-merge-queue"}}
-        # Before: 10 cycles (added, removed) = 20 events; the train saw 10 removals.
-        before = [e for _ in range(10) for e in (added, removed)]
-        node = fx.rollup_node(9005, [(1, fx.sha(1))], removals_seen=10, requeues=1)
-        node["timelineItems"] = {"nodes": before[-20:]}
-        self.assertEqual(train.rollup_view(node, fx.cfg(), fx.REQUIRED)["removals"], 10)
-        # After one more enqueue and red removal: GitHub returns the last 20 only.
-        after = before + [added, removed]
-        node["timelineItems"] = {"nodes": after[-20:]}
-        view = train.rollup_view(node, fx.cfg(), fx.REQUIRED)
-        self.assertEqual(view["removals"], 10)  # the new removal is invisible
-        act = plan_one(node, [fx.pr_node(1)])["rollup_actions"][0]
-        self.assertEqual(act["action"], "enqueue")  # instead of evict/split
-
-
-class SoloMarkerOutOfTheLastFiftyComments(unittest.TestCase):
-    """B6: member_view reads markers from comments(last: 50). A pull request
-    with 50 newer comments (bots, review threads) loses its solo marker, so
-    the train sends the same head alone again (a new comment, auto-merge
-    again) after GitHub dropped it from the queue."""
-
-    def test_the_head_goes_alone_again(self):
-        files = (".github/workflows/x.yml",)  # a floor path: goes alone
-        node = fx.pr_node(11, files=files)
-        marker = fx.comment_by_train(
-            f"sent alone\n\n<!-- devflow-train:solo pr=11 sha={fx.sha(11)} -->", database_id=1)
-        node["comments"] = {"nodes": [marker]}
-        self.assertEqual(train.member_view(node, fx.REQUIRED, fx.APP)["solo_sha"], fx.sha(11))
-        others = [{"databaseId": 100 + i, "body": "ci bot", "author": {"__typename": "Bot", "login": "x"}} for i in range(50)]
-        node["comments"] = {"nodes": ([marker] + others)[-50:]}
-        m = train.member_view(node, fx.REQUIRED, fx.APP)
-        self.assertIsNone(m["solo_sha"])
-        self.assertIsInstance(train.exclusion(m, fx.cfg(), {}, fx.DEV), train.Alone)
-
-
-class OneTimeoutPerTickEndsTheLoop(unittest.TestCase):
-    """B0 (live, 8 Dec 2026 run 48072608338): GitHub.request has no retry, so
-    one timeout fails the tick; run_cmd raises after MAX_FAILED_TICKS failed
-    ticks in a row, and the workflow dispatches the next run only after a
-    clean end. #7559's isolation (execute) covers rollup writes only."""
-
-    def test_three_ticks_with_one_timeout_each_end_the_loop(self):
-        calls = []
+    def run_loop(self, error):
+        ticks, clock = [], Clock()
 
         def tick(*a, **k):
-            calls.append(1)
-            raise TimeoutError("timed out")
+            ticks.append(clock.now)
+            raise error
 
         class Reader:
             def __init__(self, *a):
@@ -257,12 +105,255 @@ class OneTimeoutPerTickEndsTheLoop(unittest.TestCase):
             mock.patch.dict("os.environ", {"REPO": "o/r", "GH_TOKEN": "t"}, clear=True),
             mock.patch.object(train, "GitHub", Reader),
             mock.patch.object(train, "tick", tick),
-            mock.patch.object(train.time, "sleep", lambda s: None),
+            mock.patch.object(train.time, "sleep", clock.sleep),
+            mock.patch.object(train.time, "monotonic", clock.monotonic),
             mock.patch("sys.stdout"),
         ):
-            with self.assertRaises(TimeoutError):
-                train.run_cmd(train.parse_args(["tick", "--loop-minutes", "330"]))
-        self.assertEqual(len(calls), train.MAX_FAILED_TICKS)
+            out = train.run_cmd(train.parse_args(["tick", "--loop-minutes", "60"]))
+        return out, ticks
+
+    def test_timeouts_every_tick_never_end_the_loop(self):
+        out, ticks = self.run_loop(TimeoutError("timed out"))
+        self.assertEqual(out, 0)
+        self.assertGreater(len(ticks), train.MAX_FAILED_TICKS)
+
+    def test_a_5xx_every_tick_never_ends_the_loop(self):
+        out, ticks = self.run_loop(RuntimeError("GET repos/o/r/commits/x: 502 <html>bad gateway</html>"))
+        self.assertEqual(out, 0)
+        self.assertGreater(len(ticks), train.MAX_FAILED_TICKS)
+
+    def test_a_refusal_still_stops_the_loop(self):
+        with self.assertRaises(RuntimeError):
+            self.run_loop(RuntimeError("GET repos/o/r/branches/dev: 401 Bad credentials"))
+
+
+class B7InfraNeverEvictsAGreenMember(unittest.TestCase):
+    """A single-member rollup got one retry and one requeue whatever the
+    class; a second infra red evicted it with train:red."""
+
+    def test_an_infra_red_after_the_retry_is_retried_not_evicted(self):
+        red = [fx.run("Backend Tests Pass", "FAILURE")] + fx.green()[1:]
+        rollup = fx.rollup_node(9006, [(1, fx.sha(1))], checks=red, retries=1, retried_at="2026-11-26T09:00:00Z")
+        act = action(plan_one([rollup], [fx.pr_node(1)], failures={9006: "infra"}), 9006)
+        self.assertEqual(act["action"], "retry")
+
+    def test_a_second_infra_queue_red_is_requeued_not_evicted(self):
+        rollup = fx.rollup_node(9007, [(1, fx.sha(1))], removals=2, removals_seen=1, requeues=1,
+                                actor={"__typename": "Bot", "login": "github-merge-queue"})
+        act = action(plan_one([rollup], [fx.pr_node(1)], failures={9007: "infra"}), 9007)
+        self.assertEqual(act["action"], "requeue")
+
+    def test_infra_past_its_tries_rebuilds_with_nothing_blamed(self):
+        red = [fx.run("Backend Tests Pass", "FAILURE")] + fx.green()[1:]
+        rollup = fx.rollup_node(9008, [(1, fx.sha(1))], checks=red, retries=train.INFRA_TRIES,
+                                retried_at="2026-11-26T09:00:00Z")
+        act = action(plan_one([rollup], [fx.pr_node(1)], failures={9008: "infra"}), 9008)
+        self.assertEqual((act["action"], act["drop"]), ("rebuild", []))
+
+
+class B1StartupFailureNeverWaitsForever(unittest.TestCase):
+    """A startup_failure run makes no check run: its required check stayed
+    missing, red_signal returned None for ever and the rollup held a slot."""
+
+    RUNS = [
+        {"name": "Python lint", "status": "completed", "conclusion": "startup_failure", "updated_at": "2026-12-08T10:00:00Z"},
+        {"name": "Backend CI", "status": "completed", "conclusion": "success", "updated_at": "2026-12-08T10:40:00Z"},
+    ]
+
+    def test_finished_runs_with_a_missing_check_are_stalled(self):
+        now = train.iso_seconds("2026-12-08T11:20:00Z")
+        self.assertIn("Python lint", train.stalled(self.RUNS, now))
+        self.assertIsNone(train.stalled(self.RUNS, train.iso_seconds("2026-12-08T10:50:00Z")), "too soon")
+        running = self.RUNS + [{"name": "E2E CI", "status": "in_progress", "updated_at": "2026-12-08T10:00:00Z"}]
+        self.assertIsNone(train.stalled(running, now), "a run can still report")
+        self.assertIsNone(train.stalled([], now), "no run yet")
+
+    def test_a_stalled_rollup_is_rebuilt(self):
+        checks = [fx.run("Backend Tests Pass", "FAILURE"), fx.run("E2E Tests Pass")]  # lint missing
+        rollup = fx.rollup_node(9001, [(1, fx.sha(1))], checks=checks)
+        self.assertTrue(train.stalled_candidate(train.rollup_view(rollup, fx.cfg(), fx.REQUIRED)))
+        act = action(plan_one([rollup], [fx.pr_node(1)], stalled={9001: "lint never started"}), 9001)
+        self.assertEqual((act["action"], act["drop"]), ("rebuild", []))
+
+
+class B2CancelledRunsAreReRun(unittest.TestCase):
+    """failed_runs kept conclusion == "failure" only: a cancelled or timed
+    out run was never re-run, and its red counted after the 3 h wait."""
+
+    def test_failed_runs_keeps_cancelled_and_timed_out(self):
+        class Reader(train.GitHub):
+            def send(self, method, path, body=None, raw=False):
+                return 200, {"workflow_runs": [
+                    {"id": 1, "conclusion": "cancelled", "head_sha": "a"},
+                    {"id": 2, "conclusion": "timed_out", "head_sha": "a"},
+                    {"id": 3, "conclusion": "startup_failure", "head_sha": "a"},
+                ]}
+
+        runs = Reader("t", "o/r").failed_runs({"head_sha": "a", "number": 5}, "checks")
+        self.assertEqual([r["id"] for r in runs], [1, 2])
+
+
+class B5RemovalsPastTwentyEvents(unittest.TestCase):
+    """timelineItems(last: 20) capped the count of removals: with 20 queue
+    events a new red removal pushed an old one out and read as nothing; the
+    red rollup was enqueued again for ever."""
+
+    def test_a_new_removal_at_the_window_edge_is_seen(self):
+        def removed(minute):
+            return {"__typename": "RemovedFromMergeQueueEvent", "reason": "failed_checks",
+                    "createdAt": f"2026-12-08T10:{minute:02d}:00Z",
+                    "actor": {"__typename": "Bot", "login": "github-merge-queue"}}
+
+        added = {"__typename": "AddedToMergeQueueEvent"}
+        events = [e for i in range(11) for e in (added, removed(i))]
+        members = [(1, fx.sha(1)), (2, fx.sha(2))]
+        node = fx.rollup_node(9005, members, removals_seen=10, requeues=1)
+        manifest = train.parse_manifest(node["body"])
+        manifest["removal_seen_at"] = "2026-12-08T10:09:00Z"  # the 10th removal
+        node["body"] = train.render_manifest(manifest)
+        node["timelineItems"] = {"nodes": events[-20:]}  # 10 removals in view, the newest unseen
+        self.assertEqual(train.rollup_view(node, fx.cfg(), fx.REQUIRED)["removals"], 10)
+        act = action(plan_one([node], [fx.pr_node(1), fx.pr_node(2)], failures={9005: "red"}), 9005)
+        self.assertEqual(act["action"], "split")
+
+
+class B8NoSecondSplit(unittest.TestCase):
+    """execute opens a split's halves, then closes the parent; a failure in
+    between (or a second loop) left the parent open, and the next tick split
+    it again: each member in two open rollups."""
+
+    def test_a_parent_with_open_halves_is_closed_not_split(self):
+        red = [fx.run("Backend Tests Pass", "FAILURE")] + fx.green()[1:]
+        parent = fx.rollup_node(9008, [(n, fx.sha(n)) for n in (1, 2, 3, 4)], checks=red, retries=1,
+                                retried_at="2026-11-26T09:00:00Z")
+        half = fx.rollup_node(9009, [(1, fx.sha(1)), (2, fx.sha(2))])
+        manifest = train.parse_manifest(half["body"])
+        manifest["parent"] = "r9008"
+        half["body"] = train.render_manifest(manifest)
+        members = [fx.pr_node(n) for n in (1, 2, 3, 4)]
+        result = plan_one([parent, half], members, failures={9008: "test"})
+        act = action(result, 9008)
+        self.assertEqual((act["action"], act["drop"]), ("rebuild", []))
+        self.assertEqual(result["batches"], [[3, 4]], "only the members no half holds re-batch")
+
+
+class B3AlreadyDoneIsDone(unittest.TestCase):
+    """A dequeue of a rollup GitHub already landed or removed raised, and
+    skipped the whole close; so did an enqueue that a timed-out call had
+    already made."""
+
+    class App(fx.FakeGitHub):
+        def __init__(self, message):
+            super().__init__({})
+            self.message = message
+
+        def graphql(self, query, **variables):
+            super().graphql(query, **variables)
+            raise RuntimeError(f"GraphQL errors: [{{'message': '{self.message}'}}]")
+
+    def test_close_goes_on_when_the_rollup_left_the_queue(self):
+        app = self.App("Pull request is not in the merge queue")
+        live = train.Live("o/r", app, fx.FakeGitHub({}), fx.cfg())
+        live.close({"number": 7, "id": "PR_7", "in_queue": True, "branch": "b", "head_sha": None}, "why")
+        self.assertIn(("PATCH", "repos/o/r/pulls/7", {"state": "closed"}), app.calls)
+
+    def test_an_enqueue_already_made_is_done(self):
+        app = self.App("Pull request is already in the merge queue")
+        live = train.Live("o/r", app, fx.FakeGitHub({}), fx.cfg())
+        live.enqueue({"id": "PR_7", "head_sha": fx.sha(7)})
+
+    def test_another_graphql_error_still_raises(self):
+        app = self.App("Something else")
+        live = train.Live("o/r", app, fx.FakeGitHub({}), fx.cfg())
+        with self.assertRaises(RuntimeError):
+            live.enqueue({"id": "PR_7", "head_sha": fx.sha(7)})
+
+
+class B10UnlabelledRollupIsClosed(unittest.TestCase):
+    """open_rollup created the pull request, then its label write failed:
+    rollups_query lists rollups by label, so no tick saw it again."""
+
+    def test_a_failed_label_write_closes_the_rollup(self):
+        class App(fx.FakeGitHub):
+            def request(self, method, path, body=None, raw=False):
+                self.calls.append((method, path, body))
+                if path.endswith("/merges"):
+                    return 201, {"sha": fx.sha(77), "commit": {"verification": {"verified": True}},
+                                 "committer": {"login": "web-flow"},
+                                 "author": {"login": fx.APP + "[bot]", "type": "Bot"}}
+                if path.endswith("/pulls") and method == "POST":
+                    return 201, {"number": 900, "node_id": "PR_900", "head": {"sha": fx.sha(77)}}
+                if path.endswith("/900/labels") and method == "POST":
+                    return 502, "bad gateway"
+                if path.endswith("/branches/dev"):
+                    return 200, {"commit": {"sha": fx.DEV}}
+                return (204, None) if method == "DELETE" else (201, {})
+
+        app = App({})
+        live = train.Live("o/r", app, fx.FakeGitHub({}), fx.cfg(train_login=fx.APP))
+        members = [train.member_view(fx.pr_node(n), fx.REQUIRED, fx.APP) for n in (1, 2, 3)]
+        with self.assertRaises(RuntimeError):
+            live.open_rollup(members)
+        self.assertIn(("PATCH", "repos/o/r/pulls/900", {"state": "closed"}), app.calls)
+
+
+class B6MarkersPastFiftyComments(unittest.TestCase):
+    """comments(last: 50): 50 newer comments hid the solo marker, and the
+    train sent the same head alone again."""
+
+    def test_an_old_solo_marker_is_read_over_rest(self):
+        node = fx.pr_node(11, files=(".github/workflows/x.yml",))
+        others = [{"databaseId": 100 + i, "body": "bot", "author": {"__typename": "Bot", "login": "x"}} for i in range(50)]
+        node["comments"] = {"totalCount": 51, "nodes": others}
+        marker = {"id": 1, "body": f"sent alone\n\n<!-- devflow-train:solo pr=11 sha={fx.sha(11)} -->",
+                  "user": {"login": fx.APP + "[bot]", "type": "Bot"}}
+
+        class Reader(train.GitHub):
+            def send(self, method, path, body=None, raw=False):
+                return 200, [marker] + [{"id": c["databaseId"], "body": "bot", "user": {"login": "x[bot]", "type": "Bot"}} for c in others]
+
+        data = fx.data(admitted=[node])
+        Reader("t", "o/r").attach_old_comments(data)
+        m = train.member_view(node, fx.REQUIRED, fx.APP)
+        self.assertEqual(m["solo_sha"], fx.sha(11))
+        self.assertNotIsInstance(train.exclusion(m, fx.cfg(), {}, fx.DEV), train.Alone)
+
+
+class B4TheRealReasonIsNamed(unittest.TestCase):
+    """needs_checks skips the check read for a pull request a later rule
+    holds; the status then said "checks not green: ...=missing"."""
+
+    def test_a_changelog_edit_is_named(self):
+        node = fx.pr_node(12, files=("CHANGELOG.md",))
+        del node["_check_runs"]  # not read: needs_checks says a later rule holds it
+        why = plan_one([], [node])["excluded"][12]
+        self.assertIn("CHANGELOG.md", why)
+
+
+class B9HeldSinceTheReadIsLeftOut(unittest.TestCase):
+    """A person added train:hold between the tick's read and the build: the
+    train merged the held pull request into the rollup."""
+
+    def test_a_member_held_since_the_read_is_not_merged(self):
+        class Reader(fx.FakeGitHub):
+            def graphql(self, query, **variables):
+                super().graphql(query, **variables)
+                return {"repository": {
+                    "pr1": {"headRefOid": fx.sha(1), "labels": {"nodes": []}},
+                    "pr2": {"headRefOid": fx.sha(2), "labels": {"nodes": [{"name": "train:hold"}]}},
+                }}
+
+        app = fx.FakeGitHub({
+            ("GET", "repos/o/r/branches/dev"): (200, {"commit": {"sha": fx.DEV}}),
+            ("POST", "repos/o/r/merges"): (201, {"sha": fx.sha(77)}),
+            ("POST", "repos/o/r/pulls"): (201, {"number": 900, "node_id": "PR_900", "head": {"sha": fx.sha(77)}}),
+        })
+        live = train.Live("o/r", app, Reader({}), fx.cfg(train_login=fx.APP, min_batch=1))
+        members = [train.member_view(fx.pr_node(n), fx.REQUIRED, fx.APP) for n in (1, 2)]
+        with mock.patch.object(train.merge_chain, "signed_by", lambda *a: True):
+            live.open_rollup(members)
+        merged = [b["head"] for m, p, b in app.calls if p.endswith("/merges")]
+        self.assertEqual(merged, [fx.sha(1)])
 
 
 if __name__ == "__main__":
