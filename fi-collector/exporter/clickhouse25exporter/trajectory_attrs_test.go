@@ -20,7 +20,8 @@ const (
 )
 
 // attrsTrace is one LLM span carrying attrs exactly as given (strings), with
-// optional map-valued attributes.
+// optional map-valued attributes. The span has a parent, as an LLM call in an
+// agent trace does, so its input/output is not also the curated traces copy.
 func attrsTrace(t *testing.T, attrs map[string]string, maps map[string]map[string]any) ptrace.Traces {
 	t.Helper()
 	td := ptrace.NewTraces()
@@ -32,6 +33,7 @@ func attrsTrace(t *testing.T, attrs map[string]string, maps map[string]map[strin
 	sp := rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty()
 	sp.SetTraceID(pcommon.TraceID([16]byte{0x7a, 15: 0x01}))
 	sp.SetSpanID(pcommon.SpanID([8]byte{0x7b, 7: 0x02}))
+	sp.SetParentSpanID(pcommon.SpanID([8]byte{0x7c, 7: 0x01}))
 	sp.SetName("llm.chat")
 	now := time.Now().UTC()
 	sp.SetStartTimestamp(pcommon.NewTimestampFromTime(now))
