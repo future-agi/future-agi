@@ -41,6 +41,7 @@ _UNSERVED_SECONDS = 7 * 24 * 60 * 60
 _TOOLS_CACHE = "rl_built_tools:v1:"
 _TOOLS_SECONDS = 7 * 24 * 60 * 60
 _MANIFEST_MAX_BYTES = 8 * 1024 * 1024
+_MAX_UNSERVED_BYTES = 1024 * 1024
 _COMPOSE = "compose"
 # What reading a stored bundle raises when it is not a bundle: a manifest without its fields,
 # or an archive that is not a readable tarball. A missing object and a storage outage are
@@ -262,18 +263,41 @@ def _filter_unserved_to_lock(
     return {str(k): str(v) for k, v in raw.items() if k in splits}
 
 
-def remember_unserved(lock: HarnessLockedVersion, unserved: Mapping[str, str]) -> None:
+def remember_unserved(lock: HarnessLockedVersion, unserved: Mapping[str, Any]) -> None:
     """Keep which of the lock's scenarios a sandbox said it cannot serve, each with why.
 
-    Writes both Redis and ``lock.rl_unserved`` for the active bundle so a live sandbox
-    report overrides any earlier certify-time data.
+    Validates ``dict[str, str]`` shape, enforces a 1 MiB cap, filters to the lock's
+    scenarios, and never raises so a malformed report never crashes boot.
     """
-    bundle = _bundle_key(lock)
-    payload = dict(unserved)
-    cache.set(_unserved_key(lock, bundle), payload, _UNSERVED_SECONDS)
-    HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).update(
-        rl_unserved={"bundle": bundle, "unserved": payload}
-    )
+    try:
+        if not isinstance(unserved, Mapping) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in unserved.items()
+        ):
+            logger.warning(
+                "rl_built_remember_unserved_rejected",
+                lock_id=str(lock.id),
+                reason="invalid_shape",
+            )
+            return
+        if len(json.dumps(dict(unserved)).encode("utf-8")) > _MAX_UNSERVED_BYTES:
+            logger.warning(
+                "rl_built_remember_unserved_rejected",
+                lock_id=str(lock.id),
+                reason="too_large",
+            )
+            return
+        filtered = _filter_unserved_to_lock(lock, unserved)
+        bundle = _bundle_key(lock)
+        cache.set(_unserved_key(lock, bundle), filtered, _UNSERVED_SECONDS)
+        HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).update(
+            rl_unserved={"bundle": bundle, "unserved": filtered}
+        )
+    except Exception:
+        logger.warning(
+            "rl_built_remember_unserved_failed",
+            lock_id=str(lock.id),
+            exc_info=True,
+        )
 
 
 def persist_certify_data(lock: HarnessLockedVersion) -> None:

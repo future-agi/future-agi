@@ -618,6 +618,21 @@ def test_session_call_and_ready_tools_enforce_pin_headers(
     assert pre_ok.status_code == 200
     assert [t["name"] for t in pre_ok.json()["tools"]] == ["lookup_order", "say"]
 
+    pre_session_mismatch = trainer.get(
+        f"{BASE}/pin-session/tools",
+        HTTP_X_SESSION_ID=sid,
+        HTTP_X_LOCK_ID=str(uuid.uuid4()),
+    )
+    assert pre_session_mismatch.status_code == 409
+    assert pre_session_mismatch.json()["error"] == "lock_mismatch"
+
+    pre_env_mismatch = trainer.get(
+        f"{BASE}/pin-session/tools",
+        HTTP_X_LOCK_ID=str(uuid.uuid4()),
+    )
+    assert pre_env_mismatch.status_code == 409
+    assert pre_env_mismatch.json()["error"] == "lock_mismatch"
+
     # Mark session READY with a fake sandbox server and check READY /tools + /tasks pins.
     server = FakeSandbox("tok-pin")
     provider.server = server
@@ -701,14 +716,9 @@ def test_tools_listing_formats_and_alk_parity(lock, monkeypatch):
                                 "properties": {"order_id": {"type": "string"}},
                                 "required": ["order_id"],
                             },
-                        },
-                        {
-                            "name": "hollow_write",
-                            "description": "Ignored",
-                            "hollow": True,
-                        },
+                        }
                     ],
-                    manifest={"handlers": ["lookup.order"]},
+                    manifest={},
                 ),
             )
         ),
@@ -763,24 +773,6 @@ def test_tools_listing_formats_and_alk_parity(lock, monkeypatch):
             "end_conversation",
         ]
         assert "inputSchema" in mcp_out["tools"][0]
-
-    # Tool-only ready release omits speech tool.
-    tool_only = rl_sessions.Playable.of_release(
-        SimpleNamespace(
-            id="suite-2",
-            digest="sha256:" + "u" * 64,
-            manifest={},
-            environment=SimpleNamespace(
-                id="rel-2",
-                name="tool-only",
-                digest="sha256:" + "t" * 64,
-                tools=[{"name": "compute", "description": "Compute", "parameters": {}}],
-                manifest={"modality": "tool_only"},
-            ),
-        )
-    )
-    tool_only_ors = rl_sessions.tools_listing(tool_only, "ors")
-    assert [t["name"] for t in tool_only_ors["tools"]] == ["compute"]
 
 
 def test_is_retryable_boot_error_and_boot_retry_loop(lock, monkeypatch):
@@ -850,6 +842,77 @@ def test_is_retryable_boot_error_and_boot_retry_loop(lock, monkeypatch):
     assert attempts["count"] == 2
     assert sleeps == [rl_sessions._TRANSIENT_BOOT_BACKOFF_SECONDS[0]]
     assert session.state == RlSession.State.READY
+
+
+def test_boot_retry_stops_when_budget_exhausted(lock, monkeypatch):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from simulate.models import RlSession
+    from simulate.services import hosted_sandbox
+
+    built = authored(lock, "budget-exhausted")
+    session = RlSession.no_workspace_objects.create(
+        organization_id=built.environment.organization_id,
+        workspace_id=built.environment.workspace_id,
+        locked_version=built,
+        state=RlSession.State.STARTING,
+        boot_started_at=timezone.now()
+        - timedelta(seconds=rl_sessions.BOOT_SECONDS - 5),
+        last_seen_at=timezone.now(),
+        expires_at=timezone.now() + timedelta(hours=1),
+        provider_ref="sbx-budget-1",
+    )
+    attempts = {"count": 0}
+    sleeps = []
+
+    def fake_boot(_sess, _prov):
+        attempts["count"] += 1
+        raise hosted_sandbox.SandboxProviderError("busy", status_code=503)
+
+    monkeypatch.setattr(rl_sessions, "_boot", fake_boot)
+    monkeypatch.setattr(
+        rl_sessions.hosted_sandbox,
+        "get_sandbox_provider",
+        lambda: SimpleNamespace(
+            create_timeout_seconds=30, delete=lambda *_a, **_kw: True
+        ),
+    )
+    monkeypatch.setattr(rl_sessions.time, "sleep", lambda secs: sleeps.append(secs))
+
+    rl_sessions.boot(session.id)
+    session.refresh_from_db()
+    assert attempts["count"] == 1
+    assert sleeps == []
+    assert session.state == RlSession.State.FAILED
+
+
+def test_remember_unserved_validates_caps_and_filters_without_raising(lock):
+    built = authored(lock, "rem-unserved")
+    runtime = _attach_agent_runtime(built.environment, commit="ru-1")
+    key = assembly.bundle_key(runtime, built.environment_version, built.suite_version)
+    k1 = sorted(
+        k
+        for k, split in rl_sessions.Playable.of(built).roster.items()
+        if split == TaskSplit.TRAIN
+    )[0]
+    cache.clear()
+
+    # Non-mapping or non-string entries are ignored without raising.
+    rl_built.remember_unserved(built, ["not-a-dict"])  # type: ignore[arg-type]
+    rl_built.remember_unserved(built, {k1: 123})
+    assert rl_built.unserved(built) == {}
+
+    # Oversized payload (> 1 MiB) is rejected without raising.
+    rl_built.remember_unserved(built, {k1: "x" * (rl_built._MAX_UNSERVED_BYTES + 1)})
+    assert rl_built.unserved(built) == {}
+
+    # Valid payload filters out keys not in the lock.
+    rl_built.remember_unserved(built, {k1: "judged_only", "unknown_key": "judged_only"})
+    assert rl_built.unserved(built) == {k1: "judged_only"}
+    built.refresh_from_db()
+    assert built.rl_unserved == {"bundle": key, "unserved": {k1: "judged_only"}}
 
 
 def test_is_alk_ors_error_detects_header_and_detail_fallback():

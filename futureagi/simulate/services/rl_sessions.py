@@ -1173,62 +1173,20 @@ def tools_listing(playable: Playable, fmt: str | None = None) -> dict[str, Any]:
                 "The environment this session trained on is no longer offered; open a new session.",
                 410,
             )
-        manifest = release.manifest if isinstance(release.manifest, Mapping) else {}
-        published = manifest.get("published_tools")
-        if isinstance(published, Mapping) and isinstance(published.get("tools"), list):
-            raw_tools = [
-                {
-                    "name": str(t["name"]),
-                    "description": str(t.get("description") or ""),
-                    "input_schema": _normalize_input_schema(t),
-                }
-                for t in published["tools"]
-                if isinstance(t, Mapping) and isinstance(t.get("name"), str)
-            ]
-            raw_speech = published.get("speech_tool")
-            speech_name = (
-                str(raw_speech) if isinstance(raw_speech, str) and raw_speech else None
-            )
-        else:
-            handlers = manifest.get("handlers")
-            handler_names = (
-                set(handlers) if isinstance(handlers, (list, dict)) else None
-            )
-            release_tools = [
-                t
-                for t in (release.tools or [])
-                if isinstance(t, Mapping)
-                and isinstance(t.get("name"), str)
-                and not t.get("hollow")
-                and t.get("executed", True) is not False
-                and (handler_names is None or t["name"] in handler_names)
-            ]
-            raw_tools = [
-                {
-                    "name": str(t["name"]),
-                    "description": str(t.get("description") or ""),
-                    "input_schema": _normalize_input_schema(t),
-                }
-                for t in release_tools
-            ]
-            has_speech = (
-                manifest.get("has_customer", True) is not False
-                and manifest.get("modality") != "tool_only"
-            )
-            if "speech_tool" in manifest:
-                raw_speech = manifest.get("speech_tool")
-                speech_name = (
-                    str(raw_speech)
-                    if isinstance(raw_speech, str) and raw_speech
-                    else None
-                )
-            elif has_speech:
-                taken = {t["name"] for t in release_tools}
-                if handler_names:
-                    taken |= {str(h) for h in handler_names}
-                speech_name = _speech_tool_name(taken)
-            else:
-                speech_name = None
+        release_tools = [
+            t
+            for t in (release.tools or [])
+            if isinstance(t, Mapping) and isinstance(t.get("name"), str)
+        ]
+        raw_tools = [
+            {
+                "name": str(t["name"]),
+                "description": str(t.get("description") or ""),
+                "input_schema": _normalize_input_schema(t),
+            }
+            for t in release_tools
+        ]
+        speech_name = _speech_tool_name(t["name"] for t in release_tools)
     if speech_name:
         raw_tools.append(
             {
