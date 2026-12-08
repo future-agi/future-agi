@@ -1321,21 +1321,11 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	if shouldApplyOrgProviderOverride(rc) {
 		provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
 	}
-	if rc.Metadata["key_type"] != "internal" {
-		// Enforce provider ACL after routing (auth plugin stores allowed providers).
-		if allowedCSV, ok := rc.Metadata["auth_allowed_providers"]; ok && rc.Provider != "" {
-			allowed := false
-			for _, p := range splitCSV(allowedCSV) {
-				if p == rc.Provider {
-					allowed = true
-					break
-				}
-			}
-			if !allowed {
-				models.WriteError(w, models.ErrForbidden("API key does not have access to provider: "+rc.Provider))
-				return
-			}
-		}
+	// Enforce the key's provider list after routing. The auth plugin has not
+	// run yet, so the list is read from the key store.
+	if rc.Provider != "" && !h.requestedKeyProviderAllowed(rc, rc.Provider) {
+		models.WriteError(w, models.ErrForbidden("API key does not have access to provider: "+rc.Provider))
+		return
 	}
 
 	// A model the provider serves only on another route is refused before an
@@ -1594,6 +1584,13 @@ func (h *Handlers) resolveProviderForOrg(ctx context.Context, rc *models.Request
 		return p, model, nil
 	}
 
+	// The error the requested model failed with, and the one the request
+	// fails with when no fallback model is used or admitted.
+	primaryErr := err
+	if router := h.registry.Router(); router != nil && router.TargetCount(model) > 0 {
+		primaryErr = models.ErrProvidersUnavailable(fmt.Sprintf("all providers for model %q are unavailable", model))
+	}
+
 	// Try model fallbacks: org-level first, then global.
 	var effectiveFallbacks *routing.ModelFallbacks
 	if len(rc.OrgModelFallbacks) > 0 {
@@ -1609,9 +1606,26 @@ func (h *Handlers) resolveProviderForOrg(ctx context.Context, rc *models.Request
 			rc.AddLogSecrets(orgCfg.ProviderSecrets()...)
 		}
 		for _, fbModel := range effectiveFallbacks.GetChain(model) {
-			p, id, upstream, ok := h.resolveFallbackProviderExcluding(ctx, rc.Metadata["org_id"], orgCfg, rc, fbModel, nil)
-			if ok {
+			// The key's own model and provider limits are checked here. The
+			// pre-plugins have not run yet, so Engine.Process applies their
+			// model checks to rc.FallbackModel as each of them runs, and
+			// fails a refused one with the requested model's own error.
+			if h.keyModelAllowed(rc, fbModel) != nil {
+				continue
+			}
+			excluded := make(map[string]bool)
+			for ctx.Err() == nil {
+				p, id, upstream, ok := h.resolveFallbackProviderExcluding(ctx, rc.Metadata["org_id"], orgCfg, rc, fbModel, excluded)
+				if !ok {
+					break
+				}
+				if !h.keyProviderAllowed(rc, id) {
+					excluded[id] = true
+					continue
+				}
 				rc.Provider = id
+				rc.FallbackModel = fbModel
+				rc.FallbackRefusal = primaryErr
 				rc.Flags.FallbackUsed = true
 				rc.Metadata["original_model"] = model
 				rc.Metadata["fallback_model"] = upstream
@@ -1622,11 +1636,7 @@ func (h *Handlers) resolveProviderForOrg(ctx context.Context, rc *models.Request
 			}
 		}
 	}
-	if router := h.registry.Router(); router != nil && router.TargetCount(model) > 0 {
-		return nil, "", models.ErrProvidersUnavailable(fmt.Sprintf("all providers for model %q are unavailable", model))
-	}
-
-	return nil, "", err
+	return nil, "", primaryErr
 }
 
 // dispatchChat records translation decisions for this physical attempt and pins
@@ -1647,6 +1657,9 @@ func (h *Handlers) dispatchChat(ctx context.Context, w http.ResponseWriter, rc *
 func (h *Handlers) handleNonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, provider providers.Provider, orgCfg *tenant.OrgConfig) {
 	// Determine effective failover: org routing config takes priority over global.
 	effectiveFailover := h.effectiveFailover(orgCfg)
+	// A fallback model resolved before the pipeline ran may be refused by
+	// it; the later fallbacks are then tried here instead of failing.
+	rc.FallbackCandidates = h.fallbackCandidates(rc)
 
 	if effectiveFailover != nil && effectiveFailover.IsEnabled() && h.registry.Router() != nil && h.registry.Router().HasTargets(rc.Model) {
 		h.handleNonStreamWithFailover(ctx, w, rc, effectiveFailover, orgCfg)
@@ -1655,6 +1668,7 @@ func (h *Handlers) handleNonStream(ctx context.Context, w http.ResponseWriter, r
 
 	registry := h.healthMonitor.CircuitBreakerRegistry()
 	originalModel := rc.Request.Model
+	boundFallback := rc.FallbackModel
 	servingProvider := provider
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
 		call := func(p providers.Provider, recheck bool) error {
@@ -1669,6 +1683,11 @@ func (h *Handlers) handleNonStream(ctx context.Context, w http.ResponseWriter, r
 				}
 				servingProvider = p
 				return nil
+			})
+		}
+		if resolvedFallbackRefused(rc, boundFallback) {
+			return h.callModelFallbacks(ctx, rc, orgCfg, rc.Model, refusedFallbackError(rc), true, func(p providers.Provider) error {
+				return call(p, true)
 			})
 		}
 		if err := call(provider, false); err != nil {
@@ -1689,6 +1708,12 @@ func (h *Handlers) handleNonStream(ctx context.Context, w http.ResponseWriter, r
 		return
 	}
 
+	// A response served without a provider call, such as a cache hit, after
+	// the pipeline refused the resolved fallback was not served by the
+	// provider resolved for it.
+	if resolvedFallbackRefused(rc, boundFallback) && rc.Flags.ShortCircuited {
+		servingProvider = nil
+	}
 	h.setAgentccHeadersForProvider(w, rc, servingProvider)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
@@ -1697,6 +1722,7 @@ func (h *Handlers) handleNonStream(ctx context.Context, w http.ResponseWriter, r
 
 func (h *Handlers) handleNonStreamWithFailover(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, fo *routing.Failover, orgCfg *tenant.OrgConfig) {
 	originalModel := rc.Request.Model
+	boundFallback := rc.FallbackModel
 	registry := fo.CircuitBreakers()
 	var servingProvider providers.Provider
 
@@ -1712,6 +1738,13 @@ func (h *Handlers) handleNonStreamWithFailover(ctx context.Context, w http.Respo
 			}
 			servingProvider = p
 			return nil
+		}
+		// The request carries the refused fallback's model name, which no
+		// provider may be sent; only the fallbacks still admitted are tried.
+		if resolvedFallbackRefused(rc, boundFallback) {
+			return h.callModelFallbacks(ctx, rc, orgCfg, rc.Model, refusedFallbackError(rc), true, func(p providers.Provider) error {
+				return h.callProvider(ctx, registry, rc, p, func() error { return call(ctx, p) })
+			})
 		}
 		foResult, err := h.executeProviderFailover(ctx, rc, fo, orgCfg, func(ctx context.Context, providerID string, p providers.Provider, modelOverride string) error {
 			// Reset for this attempt.
@@ -1800,6 +1833,10 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	if effectiveFailover != nil {
 		registry = effectiveFailover.CircuitBreakers()
 	}
+	// A fallback model resolved before the pipeline ran may be refused by
+	// it; the later fallbacks are then tried here instead of failing.
+	rc.FallbackCandidates = h.fallbackCandidates(rc)
+	boundFallback := rc.FallbackModel
 	finish := func(err error) {
 		lease.Complete(ctx, err)
 		h.recordProviderOutcome(ctx, servingProvider, routingLatency(), err)
@@ -1866,6 +1903,13 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		originalModel := rc.Request.Model
 		tryModelFallbacks := func(firstErr error) error {
 			return h.callModelFallbacks(ctx, rc, orgCfg, originalModel, firstErr, effectiveFailover != nil && effectiveFailover.ShouldFailover(firstErr), func(p providers.Provider) error {
+				return openAdmittedStream(ctx, p)
+			})
+		}
+		// The provider resolved for a refused fallback, and the model name it
+		// carries, are not used; only the fallbacks still admitted are tried.
+		if resolvedFallbackRefused(rc, boundFallback) {
+			return h.callModelFallbacks(ctx, rc, orgCfg, rc.Model, refusedFallbackError(rc), true, func(p providers.Provider) error {
 				return openAdmittedStream(ctx, p)
 			})
 		}

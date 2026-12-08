@@ -2718,6 +2718,29 @@ def _provider_egress_domains(secrets_map: Mapping[str, Any]) -> set[str]:
             # A configured-but-refused base (e.g. self-hosted private URL) must fail
             # closed rather than falling back to the cloud gateway.
             domains.add(AGENTCC_DEFAULT_HOST)
+    # A base URL the agent sets under a name of its own (LLM_BASE_URL) is a host it calls. Only a
+    # public https host named by a domain opens. The names above keep their own rules, and the
+    # collector's host (FI_BASE_URL) stays closed.
+    owned = {
+        *OPENAI_BASE_ALIASES,
+        *ANTHROPIC_BASE_ALIASES,
+        *AGENTCC_BASE_ALIASES,
+        "FI_BASE_URL",
+    }
+    for name, value in values.items():
+        if (
+            not name.endswith("_BASE_URL")
+            or name.removeprefix("SIMULATOR_") in owned
+            or not str(value or "").strip().lower().startswith("https://")
+        ):
+            continue
+        host = _base_url_host(values, (name,))
+        if not host:
+            continue
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            domains.add(host)
     return domains
 
 
@@ -3587,9 +3610,11 @@ class HostedHarnessGateway:
                 [*allowed_domains, *benchmark_job_egress_domains(job)]
             )
         if policy is not None:
-            # The agent's model is the trainer's: the provider hosts its own keys would open
-            # stay closed, so it cannot answer without the trainer. Hosts the run itself needs
-            # (the trainer's, the simulator's providers and gateway, Platform) stay open.
+            # The agent's model is the trainer's: the provider hosts its own keys and model base
+            # URLs would open stay closed, even when the customer lists one, so it cannot answer
+            # without the trainer. A tool's base URL (CRM_BASE_URL) and any other customer-listed
+            # host stay open, as do hosts the run itself needs (the trainer's, the simulator's
+            # providers and gateway, Platform).
             # shortcut: exact hosts only, so a provider host the simulator shares (Vertex),
             # a customer wildcard covering one, or unrestricted egress leaves it reachable;
             # policy_not_called still leaves such an episode unlabelled.
@@ -3599,7 +3624,14 @@ class HostedHarnessGateway:
                 platform_host,
                 _hostname_from_url(simulator_env.get("AGENTCC_BASE_URL")),
             }
-            allowed_domains -= _provider_egress_domains(secrets_map) - needed
+            model_secrets = {
+                name: value
+                for name, value in secrets_map.items()
+                if not str(name).upper().endswith("_BASE_URL")
+                or str(name).upper().removeprefix("SIMULATOR_") in AGENTCC_BASE_ALIASES
+                or _MODEL_BASE_URL_ALIAS.fullmatch(str(name).upper())
+            }
+            allowed_domains -= _provider_egress_domains(model_secrets) - needed
             if policy_host:
                 allowed_domains.add(policy_host)
         # Validate customer inputs independently so their existing API-level cap and

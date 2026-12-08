@@ -85,6 +85,12 @@ async function main() {
         );
         await selectDropdownOption(
           page,
+          'input[placeholder="United States"]',
+          "Canada",
+        );
+        await closeMultiSelectMenu(page, "Canada");
+        await selectDropdownOption(
+          page,
           'input[placeholder="Select language"]',
           "English",
         );
