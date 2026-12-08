@@ -71,16 +71,20 @@ One tick reads GitHub, plans, and (live mode only) acts:
    comment asking for a renumber). Forks, reverts, high-risk or code-owned
    paths and a high verdict go to the queue alone: the train App turns on
    auto-merge (merge commit) once per head.
-3. Batches. As many rollups as the free slots allow (DEVFLOW_TRAIN_MAX_ROLLUPS
-   minus the rollups still building or waiting for an approval; a rollup in
-   the queue holds no slot, and DEVFLOW_TRAIN_MAX_QUEUED_ROLLUPS caps all
-   open rollups; unset, that cap is MAX_ROLLUPS plus the queue's build width,
-   or plus 16 if the width is not read) while each keeps MIN_BATCH members;
-   every tick logs both limits, and with no free slot the one that binds; size B =
-   min(MAX_BATCH, ceil(eligible / rollups)). A remainder too small for a
-   free slot waits up to DEVFLOW_TRAIN_MAX_WAIT_MIN from the later of its
-   approval and its last check, then goes to the queue alone; with every
-   slot taken it waits for one. Two members
+3. Batches. Each rollup fills up to MAX_BATCH, in order, before the next
+   opens (a rollup costs one full run whatever its size), as many as the
+   free slots allow (DEVFLOW_TRAIN_MAX_ROLLUPS minus the rollups still
+   building or waiting for an approval; a rollup in the queue holds no slot,
+   and DEVFLOW_TRAIN_MAX_QUEUED_ROLLUPS caps all open rollups; unset, that
+   cap is MAX_ROLLUPS plus the queue's build width, or plus 16 if the width
+   is not read). Every tick logs both limits, and with no free slot the one
+   that binds. The last rollup opens if it keeps MIN_BATCH members. A
+   remainder below that waits for more. Once one of its members has waited
+   DEVFLOW_TRAIN_MAX_WAIT_MIN from the later of its approval and its last
+   check, the rollup before it gives it members if it can keep MIN_BATCH,
+   and the remainder opens as one more rollup; else, with a slot free, each
+   waited member goes to the queue alone. With every slot taken it waits
+   for one. Two members
    that each add a migration to the same app never share a tick's batches:
    together they would leave two migration leaves.
 4. Adoption (DEVFLOW_TRAIN_ADOPT_QUEUED=true). A pull request its author
@@ -142,7 +146,6 @@ import base64
 import calendar
 import http.client
 import json
-import math
 import os
 import re
 import subprocess
@@ -1059,16 +1062,19 @@ def slots_reason(cfg: Config, building: int, queued: int, cap: tuple) -> str:
     return f"no free slot, {binding} binds: {text}"
 
 
-def plan_batches(eligible: list, slots: int, max_batch: int, min_batch: int = 1) -> list:
-    """Fill batches of size B in order: as many as the free slots allow while
-    each keeps `min_batch` members, none above `max_batch`. A member whose
-    migration app is already in this tick's batches waits for a later tick,
-    and so does a remainder too small for a batch."""
+def plan_batches(
+    eligible: list, slots: int, max_batch: int, min_batch: int = 1, overdue: frozenset = frozenset()
+) -> list:
+    """Fill each rollup in order up to `max_batch` before opening the next,
+    as many as the free slots allow: a rollup costs one full run whatever its
+    size, so 24 ready pull requests make 3 rollups of 8, never 8 of 3. The
+    last one opens if it keeps `min_batch` members. A member whose migration
+    app is already in this tick's batches waits for a later tick. A
+    remainder below `min_batch` waits for more, unless a member of it is in
+    `overdue` (it waited max_wait_min) and the rollup before it can give it
+    members and keep `min_batch`: then it opens as one more rollup, and
+    nobody goes to the queue alone."""
     min_batch = max(1, min(min_batch, max_batch))
-    count = min(slots, len(eligible) // min_batch)
-    if count <= 0:
-        return []
-    size = min(max_batch, math.ceil(len(eligible) / count))
     batches: list = []
     taken: set = set()
     waiting = list(eligible)
@@ -1076,13 +1082,20 @@ def plan_batches(eligible: list, slots: int, max_batch: int, min_batch: int = 1)
         batch, rest = [], []
         for m in waiting:
             mine = m.get("migration_apps") or set()
-            if len(batch) < size and not (taken & mine):
+            if len(batch) < max_batch and not (taken & mine):
                 batch.append(m)
                 taken |= mine
             else:
                 rest.append(m)
         if len(batch) < min_batch:
-            break
+            need = min_batch - len(batch)
+            late = any(m["number"] in overdue for m in batch)
+            if not (batch and late and batches and len(batches[-1]) - need >= min_batch):
+                break
+            # Moving members between this tick's batches keeps the one
+            # migration leaf per app: `taken` spans them all.
+            donor = batches[-1]
+            batches[-1], batch = donor[: len(donor) - need], donor[len(donor) - need:] + batch
         batches.append(batch)
         waiting = rest
     return batches
@@ -1805,7 +1818,12 @@ def plan(
         if exclusion(m, cfg, reserved, dev_sha, adopt=True) is None and not migration_clash(m, claims):
             adopted.append(m)
             positions[number] = position
-    batches = [] if stopped else plan_batches(ordered + adopted, slots, cfg.max_batch, cfg.min_batch)
+    overdue = frozenset(
+        m["number"]
+        for m in ordered
+        if (iso_seconds(ready_since(m, cfg)) or now) <= now - cfg.max_wait_min * 60
+    )
+    batches = [] if stopped else plan_batches(ordered + adopted, slots, cfg.max_batch, cfg.min_batch, overdue)
     batched = {m["number"] for b in batches for m in b}
     adopt = [
         {**solo_entry(m, "adopted"), "position": positions[m["number"]], "queue": len(queue)}

@@ -1125,6 +1125,39 @@ class MinBatch(unittest.TestCase):
         self.assertEqual(out["batches"], [[1, 2, 3]])
         self.assertEqual(out["solo"], [], "#4 is fresh: it waits for more")
 
+    def test_24_ready_make_3_rollups_of_8_not_8_of_3(self):
+        # Merge-1000 design, rank 4: spreading over every free slot gave 8
+        # rollups of 3, each a full run. Filling to MAX_BATCH gives 3.
+        nodes = [self.node(n) for n in range(1, 25)]
+        out = train.plan(data(nodes, now=self.NOW), REQUIRED, cfg(min_batch=3, max_batch=8, max_rollups=8))
+        self.assertEqual(out["batches"], [list(range(1, 9)), list(range(9, 17)), list(range(17, 25))])
+        self.assertEqual(out["solo"], [])
+
+    def test_10_ready_make_one_of_8_and_a_fresh_remainder_waits(self):
+        nodes = [self.node(n) for n in range(1, 11)]
+        out = train.plan(data(nodes, now=self.NOW), REQUIRED, cfg(min_batch=3, max_batch=8, max_rollups=8))
+        self.assertEqual(out["batches"], [list(range(1, 9))])
+        self.assertEqual(out["solo"], [], "#9 and #10 are fresh: they wait for more")
+        self.assertEqual(out["eligible"][8:], [9, 10])
+        # Three left over make a rollup of their own: the minimum holds.
+        nodes = [self.node(n) for n in range(1, 12)]
+        out = train.plan(data(nodes, now=self.NOW), REQUIRED, cfg(min_batch=3, max_batch=8, max_rollups=8))
+        self.assertEqual(out["batches"], [list(range(1, 9)), [9, 10, 11]])
+
+    def test_a_waited_remainder_borrows_members_instead_of_going_alone(self):
+        nodes = [self.node(n, ready="2026-11-26T10:00:00Z") for n in range(1, 11)]
+        out = train.plan(data(nodes, now=self.NOW), REQUIRED, cfg(min_batch=3, max_batch=8, max_rollups=8))
+        self.assertEqual(out["batches"], [list(range(1, 8)), [8, 9, 10]])
+        self.assertEqual(out["solo"], [], "nobody goes alone while a rollup can lend")
+        # A rollup that cannot lend and keep the minimum: today's rule, alone.
+        nodes = [self.node(n, ready="2026-11-26T10:00:00Z") for n in range(1, 5)]
+        out = train.plan(data(nodes, now=self.NOW), REQUIRED, cfg(min_batch=3, max_batch=3, max_rollups=8))
+        self.assertEqual((out["batches"], [s["pr"] for s in out["solo"]]), ([[1, 2, 3]], [4]))
+        # With every other slot taken, the remainder waits for one.
+        nodes = [self.node(n, ready="2026-11-26T10:00:00Z") for n in range(1, 11)]
+        out = train.plan(data(nodes, now=self.NOW), REQUIRED, cfg(min_batch=3, max_batch=8, max_rollups=1))
+        self.assertEqual((out["batches"], out["solo"]), ([list(range(1, 9))], []))
+
     def test_ready_since_is_the_later_of_the_approval_and_the_checks(self):
         m = view(self.node(1, ready="2026-11-26T08:00:00Z"))
         self.assertEqual(train.ready_since(m, cfg()), "2026-11-26T09:00:00Z")
@@ -1785,16 +1818,16 @@ class Batching(unittest.TestCase):
     def numbers(self, batches):
         return [[m["number"] for m in b] for b in batches]
 
-    def test_dynamic_size(self):
+    def test_each_rollup_fills_before_the_next_opens(self):
         items = self.ms(*range(10))
         self.assertEqual(
             self.numbers(train.plan_batches(items, 4, 6)),
-            [[0, 1, 2], [3, 4, 5], [6, 7, 8], [9]],
+            [[0, 1, 2, 3, 4, 5], [6, 7, 8, 9]],
         )
         self.assertEqual(
             self.numbers(train.plan_batches(items, 1, 6)), [[0, 1, 2, 3, 4, 5]]
         )
-        self.assertEqual(self.numbers(train.plan_batches(items[:2], 4, 6)), [[0], [1]])
+        self.assertEqual(self.numbers(train.plan_batches(items[:2], 4, 6)), [[0, 1]])
         self.assertEqual(train.plan_batches(items, 0, 6), [])
         self.assertEqual(train.plan_batches([], 3, 6), [])
 
@@ -1817,8 +1850,8 @@ class Batching(unittest.TestCase):
         )
         self.assertEqual(
             self.numbers(train.plan_batches(items, 2, 6)),
-            [[1, 3], [4]],
-            "two rollups would land two tracer leaves: #2 waits for a later tick",
+            [[1, 3, 4]],
+            "a second rollup would land a second tracer leaf: #2 waits for a later tick",
         )
 
     def test_a_solo_never_shares_a_migration_app_with_this_ticks_batches_or_solos(self):
@@ -1866,7 +1899,7 @@ class Batching(unittest.TestCase):
         payload = data([pr_node(n) for n in (1, 2, 3)] + members, queued, queue=range(70, 82))
         payload["repository"]["mergeQueue"]["configuration"]["maximumEntriesToBuild"] = 16
         out = train.plan(payload, REQUIRED, cfg(max_rollups=12))
-        self.assertEqual((out["train_slots"], out["batches"]), (12, [[1], [2], [3]]))
+        self.assertEqual((out["train_slots"], out["batches"]), (12, [[1, 2, 3]]))
         self.assertIn("open-rollup cap 28 (default: max_rollups 12 + queue build width 16)", out["slots_why"])
 
     def test_no_free_slot_names_the_binding_limit(self):
@@ -1914,8 +1947,12 @@ class Batching(unittest.TestCase):
     def test_no_batch_below_the_minimum(self):
         items = self.ms(*range(7))
         self.assertEqual(
-            self.numbers(train.plan_batches(items, 4, 6, 3)), [[0, 1, 2, 3], [4, 5, 6]],
-            "as many rollups as slots allow while each keeps the minimum",
+            self.numbers(train.plan_batches(items, 4, 6, 3)), [[0, 1, 2, 3, 4, 5]],
+            "a fresh remainder below the minimum waits for more",
+        )
+        self.assertEqual(
+            self.numbers(train.plan_batches(items, 4, 6, 3, frozenset({6}))), [[0, 1, 2, 3], [4, 5, 6]],
+            "a waited remainder takes members from the rollup before it",
         )
         self.assertEqual(train.plan_batches(items[:2], 4, 6, 3), [])
         self.assertEqual(self.numbers(train.plan_batches(items[:3], 4, 6, 3)), [[0, 1, 2]])
@@ -2242,7 +2279,7 @@ class Plan(unittest.TestCase):
         prs[3]["labels"]["nodes"].append({"name": "needs-human"})
         out = train.plan(data(prs, queue=[50]), REQUIRED, cfg())
         self.assertEqual(out["eligible"], [1, 3, 2])
-        self.assertEqual((out["train_slots"], out["batches"]), (4, [[1], [3], [2]]))
+        self.assertEqual((out["train_slots"], out["batches"]), (4, [[1, 3, 2]]))
         self.assertIn("needs-human", out["excluded"][4])
 
     def test_a_member_whose_checks_run_again_waits_in_its_rollup(self):
@@ -2339,7 +2376,7 @@ class Plan(unittest.TestCase):
         foreign["_chain"] = None  # a commit that is not a member merge
         out = train.plan(data([pr_node(1), pr_node(2)], [foreign]), REQUIRED, cfg())
         self.assertEqual(out["rollup_actions"][0]["action"], "rebuild")
-        self.assertEqual(out["batches"], [[1], [2]])
+        self.assertEqual(out["batches"], [[1, 2]])
 
     def test_red_own_checks_retry_once_then_split_without_the_queue(self):
         red = green()[:2] + [run("Python Lint Pass", "FAILURE")]
@@ -2489,7 +2526,7 @@ class Plan(unittest.TestCase):
         )
         self.assertEqual(result["paused_by"], [900])
         resumed = train.plan(data(members, [], base_red=[]), REQUIRED, cfg())
-        self.assertEqual(resumed["batches"], [[1, 2], [3, 4], [5]])
+        self.assertEqual(resumed["batches"], [[1, 2, 3, 4, 5]])
 
     def test_execute_close_red_neither_splits_nor_evicts(self):
         app, actions = FakeGitHub({}), FakeGitHub({})
@@ -5418,15 +5455,16 @@ class ConflictCheck(unittest.TestCase):
         payload = data([pr_node(n) for n in (1, 2, 3)])
         payload["conflict_deferred"] = {2: (sha(2), DEV, "queued #9")}
         out = train.plan(payload, REQUIRED, cfg())
-        self.assertEqual(out["batches"], [[1], [3]])
+        self.assertEqual(out["batches"], [[1, 3]])
         self.assertIn("conflicts with queued #9", out["excluded"][2])
         for moved in ({2: (sha(2), sha(1), "queued #9")}, {2: (sha(22), DEV, "queued #9")}):
             payload["conflict_deferred"] = moved
-            self.assertEqual(train.plan(payload, REQUIRED, cfg())["batches"], [[1], [2], [3]])
+            self.assertEqual(train.plan(payload, REQUIRED, cfg())["batches"], [[1, 2, 3]])
 
     def checked(self, mode, merger):
         payload = data([pr_node(n) for n in (1, 2, 3, 4)])
-        result = train.plan(payload, REQUIRED, cfg(min_batch=2, max_rollups=2))
+        # Two rollups of two: the check works across this tick's batches.
+        result = train.plan(payload, REQUIRED, cfg(min_batch=2, max_batch=2, max_rollups=2))
         self.assertEqual(result["batches"], [[1, 2], [3, 4]])
         check = cfg(min_batch=2, conflict_check=mode, git_dir="")
         return result, train.check_conflicts(result, payload["repository"], check, merger)
