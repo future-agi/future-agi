@@ -96,8 +96,10 @@ class AgentccSessionSerializer(serializers.Serializer):
 
 
 class AgentccRequestLogMetadataValuesSerializer(serializers.Serializer):
-    """Options for the Application, Service and Custom Tags filters."""
+    """Filter options observed in recent gateway request logs."""
 
+    provider = serializers.ListField(child=serializers.CharField())
+    model = serializers.ListField(child=serializers.CharField())
     application = serializers.ListField(child=serializers.CharField())
     service = serializers.ListField(child=serializers.CharField())
     tags = serializers.ListField(

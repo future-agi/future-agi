@@ -17,6 +17,7 @@ from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.permissions import RefuseOrgApiKeyChanges
 from accounts.serializers.contracts import ACCOUNTS_ERROR_RESPONSES
 from accounts.serializers.rbac import (
     InviteCancelSerializer,
@@ -174,7 +175,11 @@ class InviteCreateAPIView(APIView):
     Also dual-writes to legacy User/membership records for backward compat.
     """
 
-    permission_classes = [IsAuthenticated, IsOrganizationAdminOrWorkspaceAdmin]
+    permission_classes = [
+        IsAuthenticated,
+        RefuseOrgApiKeyChanges,
+        IsOrganizationAdminOrWorkspaceAdmin,
+    ]
 
     @validated_request(
         request_serializer=InviteCreateSerializer,
@@ -275,6 +280,9 @@ class InviteCreateAPIView(APIView):
         already_members = []
 
         for email in emails:
+            # Ids for the failure log lines below, which never name the address.
+            existing_user = None
+            invite_id = None
             try:
                 # For already-active org members, add them to the requested
                 # workspaces without creating a new invite.
@@ -380,9 +388,20 @@ class InviteCreateAPIView(APIView):
                     created_invites.append(email)
 
             except IntegrityError:
-                logger.error("invite_integrity_error", email=email)
-            except Exception:
-                logger.exception("invite_unexpected_error", email=email)
+                logger.error(
+                    "invite_integrity_error",
+                    invite_id=str(invite_id) if invite_id else None,
+                    user_id=str(existing_user.id) if existing_user else None,
+                )
+            except Exception as e:  # noqa: BLE001 - per-invite boundary; class only
+                # Database errors can repeat the address, so log the failure
+                # class only, without the exception text or traceback.
+                logger.error(
+                    "invite_unexpected_error",
+                    invite_id=str(invite_id) if invite_id else None,
+                    user_id=str(existing_user.id) if existing_user else None,
+                    error_type=type(e).__name__,
+                )
 
         result = {"invited": created_invites}
         if already_members:
@@ -545,7 +564,11 @@ class InviteResendAPIView(APIView):
     Resets expiration and resends the invite email.
     """
 
-    permission_classes = [IsAuthenticated, IsOrganizationAdminOrWorkspaceAdmin]
+    permission_classes = [
+        IsAuthenticated,
+        RefuseOrgApiKeyChanges,
+        IsOrganizationAdminOrWorkspaceAdmin,
+    ]
 
     @validated_request(
         request_serializer=InviteResendSerializer,
@@ -621,7 +644,11 @@ class InviteCancelAPIView(APIView):
     Hard deletes the invite record.
     """
 
-    permission_classes = [IsAuthenticated, IsOrganizationAdminOrWorkspaceAdmin]
+    permission_classes = [
+        IsAuthenticated,
+        RefuseOrgApiKeyChanges,
+        IsOrganizationAdminOrWorkspaceAdmin,
+    ]
 
     @validated_request(
         request_serializer=InviteCancelSerializer,
@@ -1047,6 +1074,7 @@ class MemberRoleUpdateAPIView(APIView):
 
     permission_classes = [
         IsAuthenticated,
+        RefuseOrgApiKeyChanges,
         IsOrganizationAdminOrWorkspaceAdmin,
         CanManageTargetUser,
     ]
@@ -1111,6 +1139,7 @@ class MemberRemoveAPIView(APIView):
 
     permission_classes = [
         IsAuthenticated,
+        RefuseOrgApiKeyChanges,
         IsOrganizationAdminOrWorkspaceAdmin,
         CanManageTargetUser,
     ]
@@ -1333,6 +1362,7 @@ class MemberReactivateAPIView(APIView):
 
     permission_classes = [
         IsAuthenticated,
+        RefuseOrgApiKeyChanges,
         IsOrganizationAdminOrWorkspaceAdmin,
         CanManageTargetUser,
     ]
@@ -1627,7 +1657,7 @@ class WorkspaceMemberRoleUpdateAPIView(APIView):
     Update a member's workspace role.
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefuseOrgApiKeyChanges]
 
     @validated_request(
         request_serializer=WorkspaceMemberRoleUpdateSerializer,
@@ -1731,7 +1761,7 @@ class WorkspaceMemberRemoveAPIView(APIView):
     Remove a member from a workspace only (keeps org membership).
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefuseOrgApiKeyChanges]
 
     @validated_request(
         request_serializer=WorkspaceMemberRemoveSerializer,

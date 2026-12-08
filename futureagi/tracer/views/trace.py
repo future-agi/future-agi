@@ -11,7 +11,7 @@ from uuid import UUID
 import structlog
 from django.conf import settings
 from django.contrib.postgres.aggregates import ArrayAgg
-from django.db import DatabaseError, InterfaceError, models
+from django.db import DatabaseError, InterfaceError, models, transaction
 from django.db.models import (
     Avg,
     BooleanField,
@@ -44,6 +44,7 @@ from rest_framework.viewsets import ModelViewSet
 
 from model_hub.models.score import Score
 from model_hub.utils.eval_list import derive_output_type
+from tfc.routers import primary_required
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import ApiErrorCode
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
@@ -1189,39 +1190,61 @@ def _trace_session_queryset_for_request(request):
     )
 
 
+@primary_required
 def _soft_delete_trace_tree(traces):
-    now = timezone.now()
+    from tracer.services.analysis_retention import retire_analysis_sources
+
     traces = [trace for trace in traces if trace]
     trace_ids = [trace.id for trace in traces]
     if not trace_ids:
         return []
 
-    ObservationSpan.no_workspace_objects.filter(trace_id__in=trace_ids).update(
-        deleted=True, deleted_at=now
-    )
-    soft_delete_eval_results(
-        EvalLogger.no_workspace_objects.filter(trace_id__in=trace_ids)
-    )
-    try:
-        from tracer.models.trace_annotation import TraceAnnotation
+    with transaction.atomic(using="default"):
+        project_ids = sorted({trace.project_id for trace in traces})
+        # Match analysis materialization's project-first fence. NO KEY UPDATE
+        # still permits concurrent FK checks; lock all projects in one order.
+        list(
+            Project._base_manager.using("default")
+            .select_for_update(no_key=True)
+            .filter(pk__in=project_ids)
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
+        for project_id in project_ids:
+            selected = [trace for trace in traces if trace.project_id == project_id]
+            # Retirement tombstones Instant tasks under their write lock BEFORE
+            # the eval sweep: an applying reconcile finishes and is swept, or a
+            # buffered reconcile can no longer lock a live task. The project
+            # generation alone does not fence that final task-locked write.
+            retire_analysis_sources(
+                project_id=project_id,
+                trace_ids=[trace.id for trace in selected],
+                session_ids=[
+                    trace.session_id for trace in selected if trace.session_id
+                ],
+            )
 
-        TraceAnnotation.no_workspace_objects.filter(trace_id__in=trace_ids).update(
+        now = timezone.now()
+        ObservationSpan.no_workspace_objects.filter(trace_id__in=trace_ids).update(
             deleted=True, deleted_at=now
         )
-    except Exception:
-        logger.warning("trace_annotation_soft_delete_failed", trace_ids=trace_ids)
+        soft_delete_eval_results(
+            EvalLogger.no_workspace_objects.filter(trace_id__in=trace_ids)
+        )
+        try:
+            from tracer.models.trace_annotation import TraceAnnotation
 
-    Trace.no_workspace_objects.filter(id__in=trace_ids).update(
-        deleted=True, deleted_at=now
-    )
-    from tracer.services.analysis_retention import retire_analysis_sources
+            # Annotation cleanup is best effort, but a DB error must not poison
+            # the enclosing source-retirement transaction.
+            with transaction.atomic(using="default"):
+                TraceAnnotation.no_workspace_objects.filter(
+                    trace_id__in=trace_ids
+                ).update(deleted=True, deleted_at=now)
+        except Exception:
+            logger.warning("trace_annotation_soft_delete_failed", trace_ids=trace_ids)
 
-    for project_id in sorted({trace.project_id for trace in traces}):
-        selected = [trace for trace in traces if trace.project_id == project_id]
-        retire_analysis_sources(
-            project_id=project_id,
-            trace_ids=[trace.id for trace in selected],
-            session_ids=[trace.session_id for trace in selected if trace.session_id],
+        Trace.no_workspace_objects.filter(id__in=trace_ids).update(
+            deleted=True, deleted_at=now
         )
     return [str(trace_id) for trace_id in trace_ids]
 
@@ -7652,8 +7675,11 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
     def agent_graph(self, request, *args, **kwargs):
         """Return one cached exact Agent Graph.
 
-        ``path_edges`` remains an empty compatibility field until telemetry
-        records authoritative chronological execution transitions.
+        ``edges`` are parent-to-child topology transitions. ``path_edges`` link
+        adjacent children of one parent, ordered by start time, when the first
+        ended at or before the next started. They are marked ``observed_start_order``:
+        observed sibling order, not recorded causality, and they carry no usage
+        metrics.
         """
         project_id = None
         try:

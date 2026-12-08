@@ -32,6 +32,7 @@ from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import OrganizationRoles, Workspace, WorkspaceMembership
+from accounts.permissions import RefuseOrgApiKeyChanges
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     DeactivateUserResponseSerializer,
@@ -169,7 +170,7 @@ def clear_user_redis_cache(user_id):
         logger.info(f"Cleared Redis cache for user {user_id}")
         return True
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - best-effort cleanup
         logger.error(f"Error clearing Redis cache for user {user_id}: {str(e)}")
         return False
 
@@ -348,7 +349,7 @@ class WorkspaceListAPIView(APIView):
 class WorkspaceInviteAPIView(APIView):
     """API for inviting users to workspaces"""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefuseOrgApiKeyChanges]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -723,9 +724,13 @@ class WorkspaceInviteAPIView(APIView):
                             )
 
                         except Exception as e:
-                            # Log error but continue with other users
-                            logger.exception(
-                                f"Failed to create new user {email}: {str(e)}"
+                            # Log error but continue with other users. Mail
+                            # errors can repeat the address, password or link,
+                            # so log the failure class only.
+                            logger.error(
+                                "workspace_invite_new_member_failed",
+                                organization_id=str(organization.id),
+                                error_type=type(e).__name__,
                             )
                             continue
 
@@ -1080,7 +1085,7 @@ class UserListAPIView(APIView):
 class UserRoleUpdateAPIView(APIView):
     """API for updating user roles at both organization and workspace levels"""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefuseOrgApiKeyChanges]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -1603,7 +1608,7 @@ class UserRoleUpdateAPIView(APIView):
 class ResendInviteAPIView(APIView):
     """API for resending invites with workspace context"""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefuseOrgApiKeyChanges]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -1724,7 +1729,14 @@ class ResendInviteAPIView(APIView):
                     [target_user.email],
                 )
             except Exception as e:
-                return self._gm.bad_request(f"Failed to send email: {str(e)}")
+                # The email carries the new password and the invite link, and a
+                # mail error can quote either: log the class, answer fixed text.
+                logger.error(
+                    "invite_resend_email_failed",
+                    user_id=str(target_user.id),
+                    error_type=type(e).__name__,
+                )
+                return self._gm.bad_request("Failed to send email")
 
             return self._sent_response(target_user_id, current_workspace)
 
@@ -1748,7 +1760,7 @@ class ResendInviteAPIView(APIView):
 class DeleteUserAPIView(APIView):
     """API for deleting users or removing invites at both organization and workspace levels"""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefuseOrgApiKeyChanges]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -1866,7 +1878,7 @@ class DeleteUserAPIView(APIView):
 class DeactivateUserAPIView(APIView):
     """API for deactivating users (marking as inactive)"""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefuseOrgApiKeyChanges]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -2043,7 +2055,7 @@ class SwitchWorkspaceAPIView(APIView):
 
 
 class ManageTeamView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefuseOrgApiKeyChanges]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -2684,7 +2696,10 @@ class ManageTeamView(APIView):
                     )
         except Exception as e:
             logger.error(
-                f"Failed to add user {user.email} to workspace {workspace.name}: {str(e)}"
+                "workspace_member_add_failed",
+                user_id=str(user.id),
+                workspace_id=str(workspace.id),
+                error_type=type(e).__name__,
             )
             raise
 
