@@ -162,6 +162,7 @@ from .views.alk_simulate_ingestion import ALKSimulateIngestionViewSet
 from .views.harness_benchmark import HarnessBenchmarkViewSet
 from .views.harness_environment import HarnessEnvironmentViewSet
 from .views.harness_github_webhook import HarnessGitHubWebhookView
+from .views.harness_image_world import HarnessImageWorldViewSet
 from .views.harness_job import HarnessJobViewSet
 from .views.harness_release import (
     HarnessAdaptationViewSet,
@@ -268,6 +269,11 @@ router.register(
     r"harness-source-reviews",
     HarnessSourceReviewViewSet,
     basename="harness-source-review",
+)
+router.register(
+    r"harness-image-worlds",
+    HarnessImageWorldViewSet,
+    basename="harness-image-world",
 )
 router.register(
     r"harness/attempts",

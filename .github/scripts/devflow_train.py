@@ -182,6 +182,10 @@ POLICY_FILE = ".github/pr-autopilot.yml"
 # A path with a code owner needs that owner's review, which the bot's
 # approval never gives: the pull request goes alone.
 CODEOWNERS_FILE = ".github/CODEOWNERS"
+# Files only release-please writes: pr-title-lint.yml's guard fails any pull
+# request that edits one (test_devflow_train.py pins the two lists equal).
+# The guard is not required, so the train holds such a pull request itself.
+RELEASE_PLEASE_FILES = ("CHANGELOG.md",)
 # Failures a retry can fix, shared with registry-retry.sh. Every failed job
 # of a red rollup must match one, or the rollup splits. Without the file on
 # dev, nothing counts as infra.
@@ -253,6 +257,10 @@ RETRY_WAIT_SECONDS = 3 * 3600
 ASK_AGAIN_SECONDS = 30 * 60
 # After GitHub refuses a dequeue, the loop adopts nothing for this long.
 ADOPT_PAUSE_SECONDS = 30 * 60
+# GitHub refusing the train App's merge of one member into a rollup (403:
+# the App may lack a permission the member's files need, such as
+# workflows). That member goes to the queue alone; the rest ride on.
+REFUSED_MERGE = (403, 422)
 # What a GitHub call raises: an error answer, a network failure or timeout
 # (OSError), or a broken HTTP answer.
 WRITE_ERRORS = (RuntimeError, OSError, http.client.HTTPException)
@@ -630,11 +638,50 @@ def head_contexts(node: dict) -> list:
     return node.get("_check_runs") or []
 
 
+def head_rollup(node: dict) -> dict:
+    """The head's statusCheckRollup: its id and state."""
+    for commit in (node.get("commits") or {}).get("nodes", []):
+        return (commit.get("commit") or {}).get("statusCheckRollup") or {}
+    return {}
+
+
+def head_rollup_id(node: dict) -> str | None:
+    """The node id of the head's check rollup, only if it is the rollup of
+    headRefOid: the runs are judged and cached under that commit."""
+    for commit in (node.get("commits") or {}).get("nodes", []):
+        if (commit.get("commit") or {}).get("oid") == node.get("headRefOid"):
+            return head_rollup(node).get("id")
+    return None
+
+
 def rollup_state(node: dict) -> str | None:
     """statusCheckRollup.state of the head: every check, required or not."""
-    for commit in (node.get("commits") or {}).get("nodes", []):
-        return ((commit.get("commit") or {}).get("statusCheckRollup") or {}).get("state")
-    return None
+    return head_rollup(node).get("state")
+
+
+def required_runs(contexts: list, required: list) -> list | None:
+    """The runs of the required checks among a head's check rollup contexts,
+    in GitHub.check_runs' shape: a status never counts, as over REST.
+
+    None when only REST decides. The contexts hold each check suite's latest
+    attempt only; REST also lists the older ones, and newest_run lets an
+    older run decide in two cases: under a skipped latest run, and while a
+    re-run has not yet created a required check (an aggregate job appears
+    only once the jobs it needs finish). So a skipped or absent required
+    check is read over REST."""
+    wanted = {(r["context"], r["app_id"]) for r in required}
+    runs = [
+        c
+        for c in contexts
+        if c.get("__typename") == "CheckRun"
+        and (c.get("name"), ((c.get("checkSuite") or {}).get("app") or {}).get("databaseId"))
+        in wanted
+    ]
+    if any(r.get("conclusion") == "SKIPPED" for r in runs):
+        return None
+    if wanted - {(r["name"], r["checkSuite"]["app"]["databaseId"]) for r in runs}:
+        return None
+    return runs
 
 
 def member_view(node: dict, required: list, train_login: str | None = None) -> dict:
@@ -753,6 +800,12 @@ def exclusion(
         return CHECKS_NOT_GREEN + ", ".join(f"{k}={v}" for k, v in sorted(bad.items()))
     if m["solo_sha"] == m["head_sha"]:
         return "sent to the queue alone on this head; a person takes it from here"
+    owned_by_release = next((f for f in m["files"] if f in RELEASE_PLEASE_FILES), None)
+    if owned_by_release:
+        return (
+            f"edits {owned_by_release}, which release-please owns: drop the edit"
+            f" (git checkout origin/dev -- {owned_by_release})"
+        )
     if m["fork"]:
         return Alone("fork: goes alone")
     if m["title"].startswith('Revert "'):
@@ -820,7 +873,7 @@ def waits_on_checks(m: dict, reason: str | None) -> bool:
 def needs_checks(node: dict, required: list, cfg: Config, adopt: bool = False) -> bool:
     """Whether this candidate's checks decide anything: only if its head's
     check rollup is green (else exclusion holds it whatever they say) and
-    every other rule lets it ride or go alone. Saves the REST calls for the
+    every other rule lets it ride or go alone. Saves the check reads for the
     rest. `adopt`: judged as if out of the merge queue, for adoptable."""
     if rollup_state(node) != "SUCCESS":
         return False
@@ -1640,7 +1693,7 @@ PR_FIELDS = """
   labels(first: 50) { nodes { name } }
   files(first: 100) { nodes { path changeType } }
   reviews(last: 50) { nodes { state authorAssociation submittedAt body commit { oid } author { __typename login } editor { login } } }
-  commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+  commits(last: 1) { nodes { commit { oid statusCheckRollup { id state } } } }
   comments(last: 50) { nodes { databaseId body author { __typename login } } }
   timelineItems(last: 20, itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT]) {
     nodes { __typename ... on RemovedFromMergeQueueEvent { reason createdAt actor { __typename login } } }
@@ -1663,7 +1716,13 @@ PAGE = "{{ pageInfo {{ hasNextPage endCursor }} nodes {{ {} }} }}"
 # Check runs are not read in these queries: a CI run on one head has over
 # 100 check runs and the aggregates finish last, so a head's first 100
 # contexts miss them, and filtered lookups per pull request exceed GraphQL's
-# resource limits. GitHub.attach_checks reads them by name over REST.
+# resource limits. A search page with them times out (HTTP 502).
+# GitHub.heads_check_runs reads them by each head's statusCheckRollup id
+# (taken with the head it judges), CONTEXTS_BATCH heads a query, page by page.
+CONTEXTS_BATCH = 20
+CONTEXTS_PAGE = 100
+# A head with more contexts than this many pages is read over REST.
+MAX_CONTEXT_PAGES = 10
 
 
 def queue_query() -> str:
@@ -1701,6 +1760,19 @@ def candidates_query() -> str:
     )
 
 
+def contexts_query(count: int) -> str:
+    """One page of contexts of `count` check rollups: $idN and $afterN."""
+    args = ", ".join(f"$id{i}: ID!, $after{i}: String" for i in range(count))
+    run = "name status conclusion startedAt completedAt checkSuite { app { databaseId } }"
+    heads = " ".join(
+        f"h{i}: node(id: $id{i}) {{ ... on StatusCheckRollup {{ "
+        f"contexts(first: {CONTEXTS_PAGE}, after: $after{i}) {{ pageInfo {{ hasNextPage endCursor }} "
+        f"nodes {{ __typename ... on CheckRun {{ {run} }} }} }} }} }}"
+        for i in range(count)
+    )
+    return f"query({args}) {{ {heads} }}"
+
+
 def members_query(numbers: list) -> str:
     """These pull requests by number, each with its state."""
     return REPO_VARS.format(
@@ -1725,6 +1797,8 @@ class GitHub:
         # Rate limit per resource (core, graphql, ...) from the last response.
         self.limits: dict = {}
         self.check_cache: dict = {}  # head sha -> (monotonic time, runs)
+        # Heads whose required checks were read over REST (heads_check_runs).
+        self.rest_check_heads = 0
         self.chains: dict = {}  # rollup head sha -> [(pr, member head)] or None
         self.listings: dict = {}  # (dev sha, app) -> migration file names
         # Paths the last graphql() call could not read (its `optional`).
@@ -2060,12 +2134,64 @@ class GitHub:
                     break
             node["_previous_paths"] = previous
 
-    def member_check_runs(self, sha: str, required: list, now=time.monotonic) -> list:
-        """A member head's runs, from the cache while they are all green."""
+    def heads_check_runs(self, nodes: list, required: list) -> dict:
+        """Head sha -> every run of each required check on it, for each node,
+        from its check rollup's contexts (CONTEXTS_BATCH heads a query, page
+        by page). Read over REST (check_runs) instead: a head with no check
+        rollup id, more than MAX_CONTEXT_PAGES pages, a skipped or absent
+        required check (required_runs), or in a batch GitHub did not answer."""
+        ids: dict = {}
+        for node in nodes:
+            ids.setdefault(node["headRefOid"], head_rollup_id(node))
+        todo = {sha: None for sha, rid in ids.items() if rid}  # sha -> next cursor
+        contexts: dict = {sha: [] for sha in todo}
+        pages = dict.fromkeys(todo, 0)
+        rest = {sha for sha, rid in ids.items() if not rid}
+        while todo:
+            batch = list(todo)[:CONTEXTS_BATCH]
+            variables = {}
+            for i, sha in enumerate(batch):
+                variables[f"id{i}"], variables[f"after{i}"] = ids[sha], todo[sha]
+            try:
+                out = self.graphql(contexts_query(len(batch)), **variables)
+            except WRITE_ERRORS as err:
+                print(f"::warning title=train checks::{len(batch)} heads read over REST: {err}", flush=True)
+                out = {}
+            for i, sha in enumerate(batch):
+                del todo[sha]
+                page = (out.get(f"h{i}") or {}).get("contexts")
+                pages[sha] += 1
+                more = bool(page and page["pageInfo"]["hasNextPage"])
+                if page is None or (more and pages[sha] >= MAX_CONTEXT_PAGES):
+                    rest.add(sha)
+                    continue
+                contexts[sha] += page["nodes"]
+                if more:
+                    todo[sha] = page["pageInfo"]["endCursor"]
+        runs = {}
+        for sha in ids:
+            found = None if sha in rest else required_runs(contexts[sha], required)
+            if found is None:
+                self.rest_check_heads += 1
+                found = self.check_runs(sha, required)
+            runs[sha] = found
+        return runs
+
+    def cached_checks(self, sha: str, now=time.monotonic) -> list | None:
+        """A member head's cached runs, while fresh."""
         hit = self.check_cache.get(sha)
-        if hit and now() - hit[0] < CHECK_CACHE_SECONDS:
-            return hit[1]
-        runs = self.check_runs(sha, required)
+        return hit[1] if hit and now() - hit[0] < CHECK_CACHE_SECONDS else None
+
+    def member_check_runs(
+        self, sha: str, required: list, now=time.monotonic, runs: list | None = None
+    ) -> list:
+        """A member head's runs, from the cache while they are all green;
+        else `runs` (already read) or a REST read."""
+        hit = self.cached_checks(sha, now)
+        if hit is not None:
+            return hit
+        if runs is None:
+            runs = self.check_runs(sha, required)
         if all(v == "success" for v in check_states(runs, required).values()):
             self.check_cache[sha] = (now(), runs)
         else:
@@ -2078,13 +2204,13 @@ class GitHub:
         ride or go alone. In the queue, neither a rollup's own checks nor its
         members' decide anything (rollup_action, stale_members): none read."""
         repo = data["repository"]
-        riding, queued = set(), set()
+        riding, queued, fresh, cached = set(), set(), [], []
         for node in repo["rollups"]["nodes"]:
             members = {pr for pr, _ in node.get("_chain") or []}
             if node.get("isInMergeQueue"):
                 queued |= members
                 continue
-            node["_check_runs"] = self.check_runs(node["headRefOid"], required)
+            fresh.append(node)
             riding |= members
         heads = set()
         adopt = self.adoption_window(data, required, cfg)
@@ -2094,11 +2220,18 @@ class GitHub:
                 continue
             if node["number"] in riding:
                 # Inside a rollup a member's red must drop it now: no cache.
-                node["_check_runs"] = self.check_runs(node["headRefOid"], required)
+                fresh.append(node)
             elif node["number"] in adopt or needs_checks(node, required, cfg):
-                node["_check_runs"] = self.member_check_runs(
-                    node["headRefOid"], required
-                )
+                cached.append(node)
+        # One batched read for every head not served by the cache.
+        misses = [n for n in cached if self.cached_checks(n["headRefOid"]) is None]
+        runs = self.heads_check_runs(fresh + misses, required)
+        for node in fresh:
+            node["_check_runs"] = runs[node["headRefOid"]]
+        for node in cached:
+            node["_check_runs"] = self.member_check_runs(
+                node["headRefOid"], required, runs=runs.get(node["headRefOid"])
+            )
         for sha in set(self.check_cache) - heads:
             del self.check_cache[sha]
 
@@ -2348,6 +2481,8 @@ class Live:
                 e["done"] = "left in the queue: " + (
                     "it conflicts with dev or its batch"
                     if e["pr"] in out.get("conflicts", ())
+                    else "GitHub refused its merge into the rollup"
+                    if e["pr"] in out.get("refused", ())
                     else "the rollup did not open"
                 )
         if not inside:
@@ -2466,34 +2601,43 @@ class Live:
             f"repos/{self.repo}/git/refs",
             {"ref": f"refs/heads/{branch}", "sha": base_sha},
         )
-        head, included, conflicts = base_sha, [], []
-        for member in manifest["members"]:
-            status, out = self.app.request(
-                "POST",
-                f"repos/{self.repo}/merges",
-                {
-                    "base": branch,
-                    "head": member["head_sha"],
-                    "commit_message": merge_message(member, self.owner),
-                },
-            )
-            if status == 201:
-                if not merge_chain.signed_by(out, self.cfg.train_login):
-                    # merge_chain would read the rollup as pushed to and close
-                    # it every tick, each time after a full CI run.
-                    self.app.call("DELETE", f"repos/{self.repo}/git/refs/heads/{branch}")
-                    raise RuntimeError(
-                        f"merge {out.get('sha')} of #{member['pr']} is not signed by"
-                        f" {merge_chain.SIGNER} for {self.cfg.train_login}: no rollup opened"
-                    )
-                head = out["sha"]
-                included.append(member)
-            elif status == 409:
-                conflicts.append(member["pr"])
-            elif status != 204:  # 204: already in dev, so nothing to land
-                raise RuntimeError(
-                    f"merging #{member['pr']} into {branch}: {status} {str(out)[:300]}"
+        head, included, conflicts, refused = base_sha, [], [], {}
+        try:
+            for member in manifest["members"]:
+                status, out = self.app.request(
+                    "POST",
+                    f"repos/{self.repo}/merges",
+                    {
+                        "base": branch,
+                        "head": member["head_sha"],
+                        "commit_message": merge_message(member, self.owner),
+                    },
                 )
+                if status == 201:
+                    if not merge_chain.signed_by(out, self.cfg.train_login):
+                        # merge_chain would read the rollup as pushed to and close
+                        # it every tick, each time after a full CI run.
+                        raise RuntimeError(
+                            f"merge {out.get('sha')} of #{member['pr']} is not signed by"
+                            f" {merge_chain.SIGNER} for {self.cfg.train_login}: no rollup opened"
+                        )
+                    head = out["sha"]
+                    included.append(member)
+                elif status == 409:
+                    conflicts.append(member["pr"])
+                elif status in REFUSED_MERGE and "rate limit" not in str(out).lower():
+                    refused[member["pr"]] = f"GitHub refused the train's merge ({status}): goes alone"
+                    print(
+                        f"::warning title=train merge #{member['pr']}::{status} {str(out)[:300]}",
+                        flush=True,
+                    )
+                elif status != 204:  # 204: already in dev, so nothing to land
+                    raise RuntimeError(
+                        f"merging #{member['pr']} into {branch}: {status} {str(out)[:300]}"
+                    )
+        except Exception:
+            self.delete_branch(branch)
+            raise
         views = {m["number"]: m for m in members}
         for pr in conflicts:
             if views[pr]["in_queue"]:
@@ -2502,11 +2646,30 @@ class Live:
                 self.adopt_conflicts[pr] = (views[pr]["head_sha"], base_sha)
             else:
                 self.conflict(views[pr], base_sha)
+        for pr, why in refused.items():
+            if views[pr]["in_queue"]:
+                # Like a conflict: it stays queued, not tried again here.
+                self.adopt_conflicts[pr] = (views[pr]["head_sha"], base_sha)
+                continue
+            # Alone, like an Alone exclusion: auto-merge and the solo marker
+            # keep it off later batches on this head.
+            try:
+                self.solo(solo_entry(views[pr], why))
+            except WRITE_ERRORS as err:
+                print(f"::warning title=train solo #{pr}::{err}", flush=True)
+        if len(refused) == len(manifest["members"]):
+            # Maybe the App, not a pull request, is wrong: the tick fails and
+            # the loop stops after MAX_FAILED_TICKS. Each member went alone
+            # above, so a batch of real refusals does not come back.
+            self.delete_branch(branch)
+            raise RuntimeError(
+                f"GitHub refused the train's merge of every member {sorted(refused)}: no rollup opened"
+            )
         least = 1 if parent else max(1, min(self.cfg.min_batch, self.cfg.max_batch))
         if len(included) < least:
             # Too few to pay for a rollup's run: they re-batch next tick.
-            self.app.call("DELETE", f"repos/{self.repo}/git/refs/heads/{branch}")
-            return {"opened": None, "conflicts": conflicts}
+            self.delete_branch(branch)
+            return {"opened": None, "conflicts": conflicts, "refused": sorted(refused)}
         manifest["members"], manifest["head_sha"] = included, head
         pr = self.app.call(
             "POST",
@@ -2544,8 +2707,17 @@ class Live:
             "id": pr["node_id"],
             "branch": branch,
             "conflicts": conflicts,
+            "refused": sorted(refused),
             "included": [m["pr"] for m in included],
         }
+
+    def delete_branch(self, branch: str):
+        """A half-built rollup branch: a failed delete only warns, so the
+        error that stopped the build is the one raised."""
+        try:
+            self.app.call("DELETE", f"repos/{self.repo}/git/refs/heads/{branch}")
+        except WRITE_ERRORS as err:
+            print(f"::warning title=train branch {branch}::not deleted: {err}", flush=True)
 
     def enqueue(self, rollup: dict):
         """Into the merge queue at the head the person approved and the checks
@@ -3004,7 +3176,7 @@ def tick(
     file_trips: bool = False,
 ) -> dict:
     """breaker: a devflow_tick.Api for the base-health breaker, or None."""
-    before = reader.calls, live.app.calls if live else 0
+    before = reader.calls, live.app.calls if live else 0, reader.rest_check_heads
     data = reader.gather()
     data["adopt_paused"] = live.adoption_paused() if live else None
     data["adopt_conflicts"] = dict(live.adopt_conflicts) if live else {}
@@ -3064,6 +3236,8 @@ def tick(
         "calls": reader.calls - before[0],
         "app_calls": (live.app.calls - before[1]) if live else 0,
         "cached_heads": len(reader.check_cache),
+        # Heads whose required checks this tick read over REST, not GraphQL.
+        "rest_check_heads": reader.rest_check_heads - before[2],
         "limits": reader.limits,
         "app_limits": live.app.limits if live else {},
     }
