@@ -168,8 +168,12 @@ const WORKFLOWS = {
     derived: {
       "candidate-receipt": ["e2e-tests", "needs.e2e-tests.result == 'success'"],
     },
-    // queue-pool only picks the merge queue's runner pool.
-    elsewhere: { "queue-pool": "github.event_name == 'merge_group'" },
+    // queue-pool only picks the merge queue's runner pool; queue-forks only
+    // answers whether a merge group may log in for the layer cache.
+    elsewhere: {
+      "queue-pool": "github.event_name == 'merge_group'",
+      "queue-forks": "github.event_name == 'merge_group'",
+    },
   },
   "frontend-develop.yml": {
     types: TYPES,
