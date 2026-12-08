@@ -116,6 +116,218 @@ func TestTranslateRequest_MultipleSystemMessages(t *testing.T) {
 	}
 }
 
+func TestTranslateRequest_MidConversationSystemPreservesSystemPrefix(t *testing.T) {
+	turn1 := &models.ChatCompletionRequest{
+		Model: "gemini-2.5-flash",
+		Messages: []models.Message{
+			{Role: "system", Content: mustJSON("Static system prompt.")},
+			{Role: "user", Content: mustJSON("Inspect the repository.")},
+		},
+	}
+	turn2 := &models.ChatCompletionRequest{
+		Model: "gemini-2.5-flash",
+		Messages: []models.Message{
+			{Role: "system", Content: mustJSON("Static system prompt.")},
+			{Role: "user", Content: mustJSON("Inspect the repository.")},
+			{
+				Role: "assistant",
+				ToolCalls: []models.ToolCall{
+					{
+						ID:   "call_1",
+						Type: "function",
+						Function: models.FunctionCall{
+							Name:      "read_file",
+							Arguments: `{"path":"main.py"}`,
+						},
+					},
+				},
+			},
+			{Role: "tool", ToolCallID: "call_1", Content: mustJSON("print('ok')")},
+			{Role: "system", Content: mustJSON("<budget:token_budget>180000</budget:token_budget>")},
+		},
+	}
+
+	gr1, _ := translateRequest(turn1)
+	gr2, _ := translateRequest(turn2)
+
+	// SystemInstruction must stay byte-identical across turns so Gemini/Vertex
+	// implicit prefix caching is not invalidated by mid-conversation reminders.
+	sys1, err := json.Marshal(gr1.SystemInstruction)
+	if err != nil {
+		t.Fatalf("marshal turn1 SystemInstruction: %v", err)
+	}
+	sys2, err := json.Marshal(gr2.SystemInstruction)
+	if err != nil {
+		t.Fatalf("marshal turn2 SystemInstruction: %v", err)
+	}
+	if string(sys1) != string(sys2) {
+		t.Fatalf("SystemInstruction mutated across turns:\nturn1: %s\nturn2: %s", sys1, sys2)
+	}
+	if len(gr2.SystemInstruction.Parts) != 1 || gr2.SystemInstruction.Parts[0].Text != "Static system prompt." {
+		t.Fatalf("unexpected SystemInstruction parts: %+v", gr2.SystemInstruction.Parts)
+	}
+
+	// Tool result + mid-conversation system reminder merge into a single user
+	// turn so role alternation (user -> model -> user) stays valid.
+	if len(gr2.Contents) != 3 {
+		t.Fatalf("contents length = %d, want 3", len(gr2.Contents))
+	}
+	last := gr2.Contents[2]
+	if last.Role != "user" {
+		t.Fatalf("contents[2].Role = %q, want %q", last.Role, "user")
+	}
+	if len(last.Parts) != 2 {
+		t.Fatalf("contents[2].Parts length = %d, want 2 (functionResponse + reminder text)", len(last.Parts))
+	}
+	if last.Parts[0].FunctionResponse == nil || last.Parts[0].FunctionResponse.Name != "read_file" {
+		t.Errorf("contents[2].Parts[0] = %+v, want functionResponse for read_file", last.Parts[0])
+	}
+	if last.Parts[1].Text != "<budget:token_budget>180000</budget:token_budget>" {
+		t.Errorf("contents[2].Parts[1].Text = %q, want reminder text", last.Parts[1].Text)
+	}
+}
+
+func TestTranslateRequest_MidConversationSystemAfterAssistantAndBeforeUser(t *testing.T) {
+	req := &models.ChatCompletionRequest{
+		Model: "gemini-2.5-flash",
+		Messages: []models.Message{
+			{Role: "system", Content: mustJSON("")},
+			{Role: "system", Content: mustJSON("Leading instruction.")},
+			{Role: "user", Content: mustJSON("First user turn.")},
+			{Role: "assistant", Content: mustJSON("First reply.")},
+			{Role: "system", Content: mustJSON("Mid-conversation reminder 1.")},
+			{Role: "system", Content: mustJSON("")},
+			{Role: "system", Content: mustJSON("Mid-conversation reminder 2.")},
+			{Role: "user", Content: mustJSON("Second user turn.")},
+			{Role: "assistant", Content: mustJSON("Second reply.")},
+			{Role: "system", Content: mustJSON("Trailing reminder.")},
+		},
+	}
+
+	gr, _ := translateRequest(req)
+
+	if gr.SystemInstruction == nil || len(gr.SystemInstruction.Parts) != 1 {
+		t.Fatalf("SystemInstruction = %+v, want 1 leading part", gr.SystemInstruction)
+	}
+	if gr.SystemInstruction.Parts[0].Text != "Leading instruction." {
+		t.Errorf("SystemInstruction.Parts[0].Text = %q, want %q", gr.SystemInstruction.Parts[0].Text, "Leading instruction.")
+	}
+
+	// Expected alternating turns:
+	// 0: user ("First user turn.")
+	// 1: model ("First reply.")
+	// 2: user ("Mid-conversation reminder 1.", "Mid-conversation reminder 2.", "Second user turn.")
+	// 3: model ("Second reply.")
+	// 4: user ("Trailing reminder.")
+	if len(gr.Contents) != 5 {
+		t.Fatalf("contents length = %d, want 5", len(gr.Contents))
+	}
+	wantRoles := []string{"user", "model", "user", "model", "user"}
+	for i, wantRole := range wantRoles {
+		if gr.Contents[i].Role != wantRole {
+			t.Errorf("contents[%d].Role = %q, want %q", i, gr.Contents[i].Role, wantRole)
+		}
+	}
+	if len(gr.Contents[2].Parts) != 3 {
+		t.Fatalf("contents[2].Parts length = %d, want 3", len(gr.Contents[2].Parts))
+	}
+	wantTexts := []string{
+		"Mid-conversation reminder 1.",
+		"Mid-conversation reminder 2.",
+		"Second user turn.",
+	}
+	for i, wantText := range wantTexts {
+		if gr.Contents[2].Parts[i].Text != wantText {
+			t.Errorf("contents[2].Parts[%d].Text = %q, want %q", i, gr.Contents[2].Parts[i].Text, wantText)
+		}
+	}
+	if len(gr.Contents[4].Parts) != 1 || gr.Contents[4].Parts[0].Text != "Trailing reminder." {
+		t.Errorf("contents[4].Parts = %+v, want single trailing reminder text", gr.Contents[4].Parts)
+	}
+}
+
+func TestTranslateRequest_MidConversationSystemImmediatelyAfterUserCoalesces(t *testing.T) {
+	req := &models.ChatCompletionRequest{
+		Model: "gemini-2.5-flash",
+		Messages: []models.Message{
+			{Role: "user", Content: mustJSON("Hello")},
+			{Role: "system", Content: mustJSON("Inline constraint.")},
+			{Role: "assistant", Content: mustJSON("Understood.")},
+		},
+	}
+
+	gr, _ := translateRequest(req)
+
+	if gr.SystemInstruction != nil {
+		t.Fatalf("SystemInstruction = %+v, want nil when no leading system message", gr.SystemInstruction)
+	}
+	if len(gr.Contents) != 2 {
+		t.Fatalf("contents length = %d, want 2", len(gr.Contents))
+	}
+	if gr.Contents[0].Role != "user" || len(gr.Contents[0].Parts) != 2 {
+		t.Fatalf("contents[0] = %+v, want user with 2 coalesced parts", gr.Contents[0])
+	}
+	if gr.Contents[0].Parts[0].Text != "Hello" || gr.Contents[0].Parts[1].Text != "Inline constraint." {
+		t.Errorf("contents[0].Parts = %+v, want [Hello, Inline constraint.]", gr.Contents[0].Parts)
+	}
+	if gr.Contents[1].Role != "model" {
+		t.Errorf("contents[1].Role = %q, want %q", gr.Contents[1].Role, "model")
+	}
+}
+
+func TestTranslateRequest_ParallelToolResultsWithMidConversationSystemStayInSingleUserTurn(t *testing.T) {
+	req := &models.ChatCompletionRequest{
+		Model: "gemini-2.5-flash",
+		Messages: []models.Message{
+			{Role: "system", Content: mustJSON("Base system prompt.")},
+			{Role: "user", Content: mustJSON("Read two files.")},
+			{
+				Role: "assistant",
+				ToolCalls: []models.ToolCall{
+					{
+						ID:   "call_a",
+						Type: "function",
+						Function: models.FunctionCall{
+							Name:      "read_file",
+							Arguments: `{"path":"a.py"}`,
+						},
+					},
+					{
+						ID:   "call_b",
+						Type: "function",
+						Function: models.FunctionCall{
+							Name:      "read_file",
+							Arguments: `{"path":"b.py"}`,
+						},
+					},
+				},
+			},
+			{Role: "tool", ToolCallID: "call_a", Content: mustJSON("a")},
+			{Role: "tool", ToolCallID: "call_b", Content: mustJSON("b")},
+			{Role: "system", Content: mustJSON("<total_tokens>4200</total_tokens>")},
+		},
+	}
+
+	gr, _ := translateRequest(req)
+
+	if gr.SystemInstruction == nil || len(gr.SystemInstruction.Parts) != 1 || gr.SystemInstruction.Parts[0].Text != "Base system prompt." {
+		t.Fatalf("SystemInstruction = %+v, want only leading system prompt", gr.SystemInstruction)
+	}
+	if len(gr.Contents) != 3 {
+		t.Fatalf("contents length = %d, want 3", len(gr.Contents))
+	}
+	turn := gr.Contents[2]
+	if turn.Role != "user" || len(turn.Parts) != 3 {
+		t.Fatalf("contents[2] = %+v, want single user turn with 2 functionResponses + 1 reminder text", turn)
+	}
+	if turn.Parts[0].FunctionResponse == nil || turn.Parts[1].FunctionResponse == nil {
+		t.Fatalf("expected first two parts to be functionResponse, got %+v", turn.Parts)
+	}
+	if turn.Parts[2].Text != "<total_tokens>4200</total_tokens>" {
+		t.Errorf("contents[2].Parts[2].Text = %q, want token reminder", turn.Parts[2].Text)
+	}
+}
+
 func TestTranslateRequest_RoleMapping_AssistantToModel(t *testing.T) {
 	req := &models.ChatCompletionRequest{
 		Model: "gemini-1.5-pro",

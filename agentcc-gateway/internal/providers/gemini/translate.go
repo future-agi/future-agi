@@ -395,17 +395,49 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 		}
 	}
 
-	// Extract system messages.
+	// Hoist only leading system messages into systemInstruction so mid-conversation
+	// system messages stay inline and preserve Gemini/Vertex implicit prompt caching
+	// on the system prefix.
 	var systemParts []geminiPart
+	leadingSystem := true
+	lastWasInlineSystem := false
 	for _, msg := range req.Messages {
 		if msg.Role == "system" {
-			text := extractTextContent(msg.Content)
-			if text != "" {
-				systemParts = append(systemParts, geminiPart{Text: text})
+			if leadingSystem {
+				text := extractTextContent(msg.Content)
+				if text != "" {
+					systemParts = append(systemParts, geminiPart{Text: text})
+				}
+				continue
 			}
+
+			var inlineParts []geminiPart
+			if parts := translateVisionContent(msg.Content); parts != nil {
+				inlineParts = parts
+			} else if text := extractTextContent(msg.Content); text != "" {
+				inlineParts = []geminiPart{{Text: text}}
+			}
+			if len(inlineParts) == 0 {
+				continue
+			}
+
+			// Merge into an immediately preceding user turn (including a
+			// functionResponse user turn) to avoid consecutive user turns,
+			// which Gemini's generateContent API rejects.
+			if len(gr.Contents) > 0 && gr.Contents[len(gr.Contents)-1].Role == "user" {
+				last := &gr.Contents[len(gr.Contents)-1]
+				last.Parts = append(last.Parts, inlineParts...)
+			} else {
+				gr.Contents = append(gr.Contents, geminiContent{
+					Role:  "user",
+					Parts: inlineParts,
+				})
+			}
+			lastWasInlineSystem = true
 			continue
 		}
 
+		leadingSystem = false
 		gc := translateMessage(msg, toolCallNames)
 
 		// Coalesce consecutive tool-result messages into a single Gemini user
@@ -415,11 +447,25 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 		// content with N functionResponse parts, not N separate contents.
 		if msg.Role == "tool" && len(gr.Contents) > 0 {
 			last := &gr.Contents[len(gr.Contents)-1]
-			if isFunctionResponseContent(last) {
+			if hasFunctionResponsePart(last) {
 				last.Parts = append(last.Parts, gc.Parts...)
+				lastWasInlineSystem = false
 				continue
 			}
 		}
+
+		// If a mid-conversation system message just started or extended a user
+		// turn, merge the immediately following user turn into it so role
+		// alternation stays valid.
+		if lastWasInlineSystem && gc.Role == "user" && len(gr.Contents) > 0 {
+			last := &gr.Contents[len(gr.Contents)-1]
+			if last.Role == "user" {
+				last.Parts = append(last.Parts, gc.Parts...)
+				lastWasInlineSystem = false
+				continue
+			}
+		}
+		lastWasInlineSystem = false
 		gr.Contents = append(gr.Contents, gc)
 	}
 
@@ -580,20 +626,21 @@ func buildThinkingConfig(extra map[string]json.RawMessage) *geminiThinkingConfig
 	return tc
 }
 
-// isFunctionResponseContent reports whether c is a Gemini user turn whose
-// parts are all functionResponse parts (the translated form of one or more
-// OpenAI tool-result messages). Used to merge parallel tool results into one
-// turn so the functionResponse count matches the model's functionCall count.
-func isFunctionResponseContent(c *geminiContent) bool {
+// hasFunctionResponsePart reports whether c is a Gemini user turn carrying at
+// least one functionResponse part (the translated form of one or more OpenAI
+// tool-result messages, possibly with an inline system reminder appended). Used
+// to merge parallel tool results into one turn so the functionResponse count
+// matches the model's functionCall count.
+func hasFunctionResponsePart(c *geminiContent) bool {
 	if c.Role != "user" || len(c.Parts) == 0 {
 		return false
 	}
 	for _, p := range c.Parts {
-		if p.FunctionResponse == nil {
-			return false
+		if p.FunctionResponse != nil {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 func translateMessage(msg models.Message, toolCallNames map[string]string) geminiContent {
