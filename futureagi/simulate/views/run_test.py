@@ -169,9 +169,12 @@ from simulate.services.eval_config_edit import (
 )
 from simulate.services.harness_cancel import stop_summaries
 from simulate.services.harness_evals import (
+    EvalSelectionRefused,
     effective_simulation_mapping,
+    harness_artifact_level,
     is_harness_run_test,
     is_regrading_a_finished_harness_run,
+    require_recording_if_mapped,
     runnable_eval_config_ids,
     with_hosted_call_context,
 )
@@ -4713,13 +4716,41 @@ class TestExecutionBulkDeleteView(APIView):
                     f"Active IDs: {[str(id) for id in active_ids]}"
                 )
 
+            from simulate.models import HostedHarnessJob
+
+            finished = (
+                HostedHarnessJob.State.COMPLETED,
+                HostedHarnessJob.State.FAILED,
+                HostedHarnessJob.State.CANCELED,
+            )
+            # An environment's run can still be winding down after its calls ended.
+            # Deleted now, it would read as a run not begun yet once it finished.
+            unfinished = test_executions.filter(
+                hosted_harness_job__environment__isnull=False
+            ).exclude(hosted_harness_job__state__in=finished)
+            if unfinished.exists():
+                unfinished_ids = list(unfinished.values_list("id", flat=True))
+                return self._gm.bad_request(
+                    f"Cannot delete test executions whose run is still finishing. "
+                    f"Try again once it ends. "
+                    f"Unfinished IDs: {[str(id) for id in unfinished_ids]}"
+                )
+
             deleted_ids = [
                 str(id) for id in test_executions.values_list("id", flat=True)
             ]
             count = len(deleted_ids)
 
-            # Hard delete (cascades to call executions)
-            test_executions.delete()
+            with transaction.atomic():
+                # The delete leaves an environment's run without its execution, like
+                # a run not begun yet; hide each finished one with it.
+                HostedHarnessJob.no_workspace_objects.filter(
+                    test_execution_id__in=deleted_ids,
+                    environment__isnull=False,
+                    state__in=finished,
+                ).update(deleted=True, deleted_at=timezone.now())
+                # Hard delete (cascades to call executions)
+                test_executions.delete()
 
             logger.info(
                 f"Bulk deleted {count} test executions from run test {run_test_id}"
@@ -5648,6 +5679,17 @@ class UpdateEvalConfigView(APIView):
             )
 
             run = validated.get("run", False)
+            # On a harness run test that keeps no recordings, an eval reading
+            # one is neither saved nor graded, as the environments API refuses
+            # it. Asked before the save, so a refusal writes nothing.
+            artifact_level = harness_artifact_level(run_test.id)
+            eval_name = eval_config.name or "This evaluation"
+
+            def keeps_what_it_reads(edited):
+                if run or "mapping" in validated:
+                    require_recording_if_mapped(
+                        eval_name, edited.mapping, artifact_level
+                    )
 
             try:
                 update_eval_config(
@@ -5655,8 +5697,9 @@ class UpdateEvalConfigView(APIView):
                     validated,
                     organization=user_organization,
                     workspace=getattr(request, "workspace", None),
+                    before_save=keeps_what_it_reads,
                 )
-            except EvalConfigEditRefused as refused:
+            except (EvalConfigEditRefused, EvalSelectionRefused) as refused:
                 return self._gm.bad_request(str(refused))
 
             # If run is True, trigger rerun on the specified test execution
@@ -8592,10 +8635,17 @@ class RunNewEvalsOnTestExecutionView(APIView):
                     eval_config_ids,
                     harness_run=harness_run,
                     enable_tool_evaluation=enable_tool_evaluation,
+                    artifact_level=(
+                        harness_artifact_level(run_test.id) if harness_run else None
+                    ),
                 )
             except RegradeEvalNotFound:
                 return self._gm.bad_request(eval_config_not_found)
-            except (RegradeRefused, RegradeNoCompletedCall) as refused:
+            except (
+                RegradeRefused,
+                RegradeNoCompletedCall,
+                EvalSelectionRefused,
+            ) as refused:
                 return self._gm.bad_request(str(refused))
             except RegradeNoCalls:
                 return self._gm.bad_request(

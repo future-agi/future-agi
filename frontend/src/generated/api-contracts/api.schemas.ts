@@ -11458,6 +11458,7 @@ export interface EvalPlayGroundApi {
   session_id?: string;
   call_id?: string;
   run_test_id?: string;
+  use_working_copy?: boolean;
 }
 
 export type EvalExecutionResponseResultApiOutput = { [key: string]: unknown };
@@ -11485,6 +11486,7 @@ export interface EvalExecutionResponseResultApi {
   log_id?: string;
   error_localizer?: EvalExecutionResponseResultApiErrorLocalizer;
   error_details?: EvalExecutionResponseResultApiErrorDetails;
+  ran_working_copy?: boolean;
 }
 
 export interface EvalExecutionResponseApi {
@@ -12324,6 +12326,7 @@ export interface EvalTemplateDetailResponseResultApi {
   version_count: number;
   /** @minLength 1 */
   current_version: string;
+  has_unsaved_changes: boolean;
   tags: string[];
   check_internet: boolean;
   error_localizer_enabled: boolean;
@@ -12550,7 +12553,6 @@ export interface EvalTemplateUpdateV2RequestApi {
    */
   name?: string;
   eval_type?: EvalTemplateUpdateV2RequestApiEvalType;
-  /** @minLength 1 */
   instructions?: string;
   /** @minLength 1 */
   model?: string;
@@ -12576,6 +12578,7 @@ export interface EvalTemplateUpdateV2RequestApi {
   summary?: EvalTemplateUpdateV2RequestApiSummary;
   error_localizer_enabled?: boolean;
   publish?: boolean;
+  is_draft?: boolean;
   template_format?: EvalTemplateUpdateV2RequestApiTemplateFormat;
 }
 
@@ -12671,6 +12674,7 @@ export interface EvalUsageLogItemDetailApi {
   /** @minLength 1 */
   version_id?: string;
   version_number?: number;
+  working_copy?: boolean;
   children?: string[];
   aggregation_function?: string;
   total_children?: number;
@@ -30332,18 +30336,22 @@ export type HarnessAdaptationDesignApiState =
 
 export const HarnessAdaptationDesignApiState = {
   checking: "checking",
+  needs_input: "needs_input",
   awaiting_approval: "awaiting_approval",
   building: "building",
   ready: "ready",
   failed: "failed",
 } as const;
 
-export type HarnessAdaptationDesignApiFailure = { [key: string]: unknown };
+export type HarnessAdaptationDesignApiFailure = {
+  [key: string]: unknown;
+} | null;
 
-/**
- * What checking the mapping on every case found, once it has: the approval's data.
- */
-export type HarnessAdaptationDesignApiCheck = { [key: string]: unknown };
+export type HarnessAdaptationDesignApiRecovery = {
+  [key: string]: unknown;
+} | null;
+
+export type HarnessAdaptationDesignApiCheck = { [key: string]: unknown } | null;
 
 export interface HarnessReleaseFitAgentApi {
   /** @minLength 1 */
@@ -30393,6 +30401,16 @@ export interface HarnessAdaptationCaseApi {
   title: string;
 }
 
+export interface HarnessReleaseSplitCountApi {
+  runnable: number;
+  total: number;
+}
+
+export interface HarnessReleaseSplitCoverageApi {
+  train: HarnessReleaseSplitCountApi;
+  test: HarnessReleaseSplitCountApi;
+}
+
 export type HarnessReleaseFitRowApiKind =
   (typeof HarnessReleaseFitRowApiKind)[keyof typeof HarnessReleaseFitRowApiKind];
 
@@ -30418,6 +30436,7 @@ export interface HarnessReleaseFitCaseApi {
 }
 
 export interface HarnessReleaseFitResponseApi {
+  split_coverage: HarnessReleaseSplitCoverageApi;
   agent: HarnessReleaseFitAgentApi;
   agent_tools: HarnessReleaseFitToolApi[];
   rows: HarnessReleaseFitRowApi[];
@@ -30451,7 +30470,10 @@ export interface HarnessAdaptationDesignApi {
   /** checking: the mapping is still being checked on every case; awaiting_approval: Approve and build may be pressed; building: approved; ready: the environment exists. */
   state: HarnessAdaptationDesignApiState;
   failure: HarnessAdaptationDesignApiFailure;
-  composition_id: string;
+  composition_id: string | null;
+  recovery?: HarnessAdaptationDesignApiRecovery;
+  /** Ready release to use for a fresh adaptation with a revised agent or pairing. */
+  ready_environment_id?: string;
   agent: HarnessReleaseFitAgentApi;
   world: HarnessAdaptationWorldApi;
   /** @minLength 1 */
@@ -30459,7 +30481,6 @@ export interface HarnessAdaptationDesignApi {
   scenarios: HarnessAdaptationCaseApi[];
   fit: HarnessReleaseFitResponseApi;
   conflicts: HarnessReleaseConflictsResponseApi;
-  /** What checking the mapping on every case found, once it has: the approval's data. */
   check: HarnessAdaptationDesignApiCheck;
 }
 
@@ -31384,6 +31405,7 @@ export type HarnessEnvironmentConnectApiState =
 
 export const HarnessEnvironmentConnectApiState = {
   checking: "checking",
+  needs_input: "needs_input",
   awaiting_approval: "awaiting_approval",
   building: "building",
   ready: "ready",
@@ -32746,7 +32768,7 @@ export interface HarnessEnvironmentRenameApi {
 
 export interface HarnessLockRefusalApi {
   /**
-   * lock_not_ready, version_already_locked, lock_too_few_test, lock_too_few_train, version_locked, version_conflict or rebuild_running.
+   * lock_not_ready, version_already_locked, lock_too_few_test, lock_too_few_ready_test, lock_too_few_train, version_locked, version_conflict or rebuild_running.
    * @minLength 1
    */
   error: string;
@@ -36428,6 +36450,14 @@ export type HarnessDraftSaveResponseApiNotActiveItem = {
   [key: string]: string;
 };
 
+export interface HarnessReadyReleaseApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  train: number;
+  test: number;
+}
+
 export interface HarnessLockedVersionApi {
   id: string;
   /** @minLength 1 */
@@ -36442,6 +36472,8 @@ export interface HarnessLockedVersionApi {
   unlocked_by: HarnessVersionPersonApi | null;
   train: number;
   test: number;
+  ready_release: HarnessReadyReleaseApi | null;
+  comparable_with_ready: boolean | null;
 }
 
 export type HarnessVersionsApiBenchmarkRelease = { [key: string]: string };
@@ -39099,6 +39131,8 @@ export interface HarnessLockPreviewApi {
   train: number | null;
   test: number | null;
   test_target: number | null;
+  ready_release: HarnessReadyReleaseApi | null;
+  comparable_with_ready: boolean | null;
 }
 
 export type HarnessSplitBoardTaskApiSplit =
@@ -40497,6 +40531,20 @@ export interface HarnessSuiteOriginsApi {
   custom: number;
 }
 
+export interface HarnessReleaseLockApi {
+  id: string;
+  /** @minLength 1 */
+  digest: string;
+  locked_at: string;
+  /** @minimum 0 */
+  train: number;
+  /** @minimum 0 */
+  test: number;
+  /** @minLength 1 */
+  scorer_digest: string;
+  rl_access: boolean;
+}
+
 export type HarnessSuiteSummaryApiPolicyProfile = { [key: string]: unknown };
 
 export interface HarnessSuiteSummaryApi {
@@ -40508,6 +40556,7 @@ export interface HarnessSuiteSummaryApi {
   scenario_count: number;
   origins: HarnessSuiteOriginsApi;
   policy_profile: HarnessSuiteSummaryApiPolicyProfile;
+  lock: HarnessReleaseLockApi;
 }
 
 export type HarnessReleaseCatalogueApiChannel =
@@ -63567,6 +63616,11 @@ export type AgentccProviderCredentialsList200 = {
 
 export type AgentccRequestLogsListParams = {
   /**
+   * Comma-separated HTTP status codes from 100 to 599.
+   * @minLength 1
+   */
+  status_code?: string;
+  /**
    * @minimum 1
    */
   page?: number;
@@ -63592,11 +63646,6 @@ export type AgentccRequestLogsListParams = {
    * @minLength 1
    */
   provider?: string;
-  /**
-   * Comma-separated HTTP status codes.
-   * @minLength 1
-   */
-  status_code?: string;
   min_status_code?: number;
   max_status_code?: number;
   is_error?: boolean;

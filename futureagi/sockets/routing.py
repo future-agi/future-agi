@@ -6,6 +6,7 @@ from sockets.consumer import DataConsumer
 from sockets.consumers.live_run import LiveRunConsumer
 from sockets.prompt_stream_consumer import PromptStreamConsumer
 from sockets.simulation_consumer import SimulationUpdateConsumer
+from sockets.unmatched_route_consumer import UnmatchedRouteConsumer
 from tfc.ee_loader import ee_feature_enabled
 from tracer.socket import GraphDataConsumer
 
@@ -34,3 +35,9 @@ else:
     websocket_urlpatterns += [
         re_path(r"ws/falcon-ai/$", EEUpgradeConsumer.as_asgi()),
     ]
+
+# Must stay last: rejects any path the routes above do not match, instead of
+# letting the URL router raise into the ASGI server.
+websocket_urlpatterns += [
+    re_path(r"^", UnmatchedRouteConsumer.as_asgi()),
+]

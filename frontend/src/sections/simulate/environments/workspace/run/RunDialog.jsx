@@ -73,9 +73,13 @@ const PICKABLE = VERSION_PIECES;
 const ROW_ORDER = ["agent", "environment", "suite"];
 const LIVE_SX = { transition: "opacity 150ms", "&:empty": { display: "none" } };
 const DIMMED_SX = { ...LIVE_SX, opacity: 0.5 };
+// An older release-backed environment or scenario version, which no run plays, is marked
+// unpickable by the server and isn't offered.
 const offered = (piece, version) =>
   version.isDefault ||
-  (piece === "agent" ? version.pickable : version.status === "active");
+  (piece === "agent"
+    ? version.pickable
+    : version.status === "active" && version.pickable !== false);
 
 const STOP_SX = { typography: "s3", color: "error.main" };
 
@@ -132,11 +136,14 @@ export default function RunDialog({
   const versions = useEnvironmentVersions(env?.id, { enabled: open });
   const { data } = versions;
   const versioned = Boolean(env?.versioning?.enabled);
+  // Sealed release compositions have their own run plan; authored readiness
+  // requires draft/default pointers that these environments intentionally lack.
+  const authored = versioned && !env?.composition;
   const lookupFailed = versioned && versions.isError;
   const versionsReady =
     !versions.isLoading && (!versioned || (Boolean(data) && !lookupFailed));
   const { data: drafts } = useDrafts(env?.id, {
-    enabled: open && Boolean(env?.versioning?.enabled),
+    enabled: open && authored,
   });
   const maxRuns = useMaxRuns();
   const [overrides, setOverrides] = useState(() =>
@@ -332,7 +339,7 @@ export default function RunDialog({
     trials: effectiveTrials,
     enabled:
       open &&
-      versioned &&
+      authored &&
       versionsReady &&
       selectionSettled &&
       !scenarioPick.refused,
@@ -771,7 +778,7 @@ export default function RunDialog({
 
   // The held-back box names every reason, the blocked tools' among them.
   const showIntegratedReadiness =
-    versioned &&
+    authored &&
     !isVersioningDisabled(readiness.error) &&
     (Boolean(readyView) ||
       readiness.isLoading ||
@@ -892,7 +899,10 @@ export default function RunDialog({
     return (
       <>
         <Box>
-          {ROW_ORDER.map((piece) => (
+          {ROW_ORDER.filter(
+            (piece) =>
+              piece !== "agent" || !env?.composition || options.agent.length,
+          ).map((piece) => (
             <VersionPickerRow
               key={piece}
               piece={piece}
@@ -1207,12 +1217,12 @@ export default function RunDialog({
             onSendingChange={setSendingCheck}
             onAfterRecheck={() => {
               plan.refetch?.();
-              if (versioned) readiness.refetch?.();
+              if (authored) readiness.refetch?.();
             }}
             onAfterSave={async () => {
               await Promise.all([
                 plan.refetch?.(),
-                versioned ? readiness.refetch?.() : Promise.resolve(),
+                authored ? readiness.refetch?.() : Promise.resolve(),
               ]);
             }}
             onOpenAgentVersions={
@@ -1483,6 +1493,7 @@ RunDialog.propTypes = {
   env: PropTypes.shape({
     id: PropTypes.string,
     name: PropTypes.string,
+    composition: PropTypes.object,
     agentType: PropTypes.string,
     endConditions: PropTypes.shape({
       max_duration_seconds: PropTypes.number,

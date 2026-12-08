@@ -536,6 +536,106 @@ def test_a_private_gateway_the_deployment_allows_launches_as_without_a_base(
     _validate_resolved_egress_domains(domains)
 
 
+def _resolve_example_hosts(host, *_args, **_kwargs):
+    hosts = {
+        "llm.example.com": "93.184.215.14",
+        "gateway.example.com": "93.184.215.14",
+        "internal.example.com": "10.0.0.5",
+    }
+    if host not in hosts:
+        raise socket.gaierror(socket.EAI_NONAME, "unknown host")
+    return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (hosts[host], 0))]
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        (
+            {"LLM_API_KEY": "k", "LLM_BASE_URL": "https://llm.example.com/v1"},
+            {"llm.example.com"},
+        ),
+        # A tool's base URL opens too.
+        (
+            {
+                "LLM_BASE_URL": "https://llm.example.com/v1",
+                "CRM_BASE_URL": "https://gateway.example.com",
+            },
+            {"llm.example.com", "gateway.example.com"},
+        ),
+        # A known provider keeps its own host beside the agent's own base URL.
+        (
+            {"OPENAI_API_KEY": "k", "LLM_BASE_URL": "https://LLM.example.com/v1/"},
+            {"api.openai.com", "llm.example.com"},
+        ),
+    ],
+)
+def test_an_agent_s_own_base_url_opens_its_host(values, expected):
+    with patch(
+        "agentcc.services.url_safety.socket.getaddrinfo", _resolve_example_hosts
+    ):
+        domains = _provider_egress_domains(values)
+
+    assert domains == expected
+    _validate_resolved_egress_domains(domains)
+
+
+@pytest.mark.parametrize(
+    "base",
+    [
+        # Not https.
+        "http://llm.example.com/v1",
+        "llm.example.com",
+        # An address, never a domain.
+        "https://1.1.1.1/v1",
+        "https://[2606:4700:4700::1111]/v1",
+        "https://0x7f000001/v1",
+        # Loopback.
+        "https://127.0.0.1/v1",
+        "https://localhost:8080/v1",
+        "https://[::1]/v1",
+        # Private and link-local.
+        "https://10.0.0.5/v1",
+        "https://192.168.1.20/v1",
+        "https://169.254.10.10/v1",
+        "https://internal.example.com/v1",
+        # Cloud metadata.
+        "https://169.254.169.254/latest/meta-data",
+        "https://metadata.google.internal/computeMetadata/v1",
+    ],
+)
+def test_an_agent_s_own_base_url_never_opens_a_refused_host(base):
+    with patch(
+        "agentcc.services.url_safety.socket.getaddrinfo", _resolve_example_hosts
+    ):
+        domains = _provider_egress_domains({"LLM_API_KEY": "k", "LLM_BASE_URL": base})
+
+    assert domains == set()
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        # The collector's host stays closed.
+        {"FI_BASE_URL": "https://gateway.example.com"},
+        # A provider's base URL follows its own rule: not without its key, not when
+        # another provider is selected.
+        {"AGENTCC_BASE_URL": "https://gateway.example.com"},
+        {"OPENAI_BASE_URL": "https://gateway.example.com/v1"},
+        {
+            "OPENAI_API_KEY": "k",
+            "OPENAI_BASE_URL": "https://gateway.example.com/v1",
+            "SIMULATOR_LLM_PROVIDER": "gemini",
+        },
+        {"SIMULATOR_ANTHROPIC_BASE_URL": "https://gateway.example.com"},
+    ],
+)
+def test_a_provider_or_collector_base_url_is_not_opened_as_the_agent_s_own(values):
+    with patch(
+        "agentcc.services.url_safety.socket.getaddrinfo", _resolve_example_hosts
+    ):
+        assert _provider_egress_domains(values) == set()
+
+
 def test_provider_egress_includes_vapi_and_retell_call_hosts():
     assert _provider_egress_domains({"VAPI_API_KEY": "opaque"}) == {
         "*.vapi.ai",

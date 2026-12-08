@@ -140,6 +140,9 @@ func main() {
 	// lifecycle routes still need a store, while /v1 auth remains controlled
 	// by cfg.Auth.Enabled.
 	keyStore := auth.NewKeyStore(cfg.Auth)
+	if redisCreditStore != nil {
+		keyStore.SetLegacyConfigBalanceCheck(legacyConfigBalanceCheck(redisCreditStore))
+	}
 	var plugins []pipeline.Plugin
 
 	// Create IP ACL plugin (priority 10: runs before auth). It is always
@@ -180,6 +183,7 @@ func main() {
 
 	// Create budget plugin.
 	var budgetPlugin *budgetplugin.Plugin
+	var startupRestore *budgetplugin.StartupRestore
 	if cfg.Budgets.Enabled {
 		tracker := budgetpkg.NewTracker(cfg.Budgets)
 		pricing := budgetplugin.NewPricingLookup(cfg.CostTracking.CustomPricing)
@@ -200,6 +204,7 @@ func main() {
 
 		// Seed budget counters from historical spend in Postgres (with retry).
 		if cfg.ControlPlane.URL != "" {
+			startupRestore = budgetPlugin.NewStartupRestore()
 			go func() {
 				period := cfg.Budgets.DefaultPeriod
 				if period == "" {
@@ -221,34 +226,24 @@ func main() {
 						"attempt", attempt, "max", maxAttempts, "backoff", backoff, "error", err)
 					if attempt == maxAttempts {
 						slog.Error("spend seed exhausted retries (counters start at zero)")
+						startupRestore.Restore(nil)
 						return
 					}
 					time.Sleep(backoff)
 					backoff = time.Duration(float64(backoff) * 1.5)
 				}
 
+				startupRestore.Restore(summary)
 				if summary == nil {
 					return
 				}
 				for orgID, orgSpend := range summary.Orgs {
-					budgetPlugin.SeedOrgSpend(orgID, budgetplugin.OrgSpendSummary{
-						TotalSpend: orgSpend.TotalSpend,
-						PerKey:     orgSpend.PerKey,
-						PerUser:    orgSpend.PerUser,
-						PerModel:   orgSpend.PerModel,
-					})
-					// Seed global tracker org level.
-					tracker.SeedSpend("org", orgID, orgSpend.TotalSpend, orgSpend.PerModel)
-					// Also seed Redis if available.
-					if redisBudgetStore != nil {
-						redisBudgetStore.SeedSpend(orgID, "org", "", period, orgSpend.TotalSpend, orgSpend.PerModel)
-						for keyName, spend := range orgSpend.PerKey {
-							redisBudgetStore.SeedSpend(orgID, "key", keyName, period, spend, nil)
-						}
-						for userName, spend := range orgSpend.PerUser {
-							redisBudgetStore.SeedSpend(orgID, "user", userName, period, spend, nil)
-						}
+					now := time.Now().UTC()
+					if !summary.CurrentAt(now) {
+						return
 					}
+					// Tenant counters (including Redis) wait for config in startupRestore.
+					tracker.SeedSpendAt("org", orgID, summary.Period, now, orgSpend.TotalSpend, orgSpend.PerModel)
 				}
 			}()
 		}
@@ -311,14 +306,7 @@ func main() {
 		// Build per-key guardrail policy store.
 		policyStore = policy.NewStore()
 		if keyStore != nil {
-			for _, k := range keyStore.List() {
-				// Find the key config to get guardrail policy.
-				for _, keyCfg := range cfg.Auth.Keys {
-					if keyCfg.Name == k.Name && keyCfg.Guardrails != nil {
-						policyStore.Register(k.ID, keyCfg.Guardrails)
-					}
-				}
-			}
+			registerConfigKeyPolicies(policyStore, keyStore, cfg.Auth.Keys)
 		}
 
 		// Dynamic factory creates guardrails from org config for managed mode.
@@ -568,12 +556,25 @@ func main() {
 		if alertingPlugin != nil {
 			alertingPlugin.InvalidateOrg(orgID)
 		}
+		if startupRestore != nil {
+			startupRestore.ConfigChanged(orgID)
+		}
 	}
 
 	// Create Prometheus metrics registry and plugin.
 	var metricsRegistry *metrics.Registry
 	if cfg.Prometheus.Enabled {
 		metricsRegistry = metrics.NewRegistry()
+		reg := metricsRegistry
+		budgetpkg.SetUnknownPeriodObserver(func(level string) {
+			// Only known scope levels become label values, so the series stay bounded.
+			switch level {
+			case "org", "team", "user", "key", "tag", "global_org", "global_team", "global_user", "global_key", "global_tag":
+			default:
+				level = "other"
+			}
+			reg.CounterInc("agentcc_budget_unknown_period_total", "Budget counter accesses whose period name was not recognised and was treated as monthly", map[string]string{"level": level})
+		})
 		plugins = append(plugins, promplugin.New(metricsRegistry, true))
 		slog.Info("prometheus metrics enabled")
 	}
@@ -690,6 +691,29 @@ func main() {
 	// Start returns as soon as the shutdown begins. Wait for the rest of it
 	// (in-flight requests, the last request-log flush) before exiting.
 	<-shutdownDone
+}
+
+// legacyConfigBalanceCheck reports whether the credit store still holds a
+// balance under id. A lookup that fails counts as held, so the key it guards
+// stays refused rather than loading over a balance that may exist.
+func legacyConfigBalanceCheck(store *redisstate.CreditStore) func(id string) bool {
+	return func(id string) bool {
+		exists, ok := store.HasBalance(id)
+		return exists || !ok
+	}
+}
+
+// registerConfigKeyPolicies registers each config key's guardrail policy under
+// the id the keystore gave that key.
+func registerConfigKeyPolicies(store *policy.Store, keyStore *auth.KeyStore, keys []config.AuthKeyConfig) {
+	for _, k := range keyStore.List() {
+		// Find the key config to get guardrail policy.
+		for _, keyCfg := range keys {
+			if keyCfg.Name == k.Name && keyCfg.Guardrails != nil {
+				store.Register(k.ID, keyCfg.Guardrails)
+			}
+		}
+	}
 }
 
 // findRuleConfig extracts the Config map for a named guardrail rule.
