@@ -86,6 +86,12 @@ def update_member_role(
         active_by_id = _lock_accounts(organization, actor.pk, target_user_id)
         if not active_by_id.get(actor.pk):
             raise MemberRoleUpdateError("UNAUTHORIZED_ACCESS", status_code=403)
+        # The account can stay on for another organization: the actor must
+        # still be an active member of this one.
+        if not OrganizationMembership._base_manager.filter(
+            user_id=actor.pk, organization=organization, is_active=True, deleted=False
+        ).exists():
+            raise MemberRoleUpdateError("UNAUTHORIZED_ACCESS", status_code=403)
         checked_invite_levels = _lock_and_reread_target(
             organization=organization,
             target_user_id=target_user_id,

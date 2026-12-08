@@ -4034,6 +4034,46 @@ def test_role_edit_requires_an_active_actor_after_preflight(
 
 @pytest.mark.integration
 @pytest.mark.api
+@pytest.mark.django_db
+@pytest.mark.parametrize("scope", ["organization", "workspace"])
+def test_role_edit_requires_the_actor_to_stay_in_this_organization(
+    auth_client, user, organization, workspace, scope, monkeypatch
+):
+    target = _make_user(organization, "viewer@example.invalid", "Viewer", Level.VIEWER)
+    seat = _add_ws_membership(target, workspace, organization, Level.WORKSPACE_VIEWER)
+    payload: dict[str, str | int] = {"user_id": str(target.pk)}
+    if scope == "organization":
+        payload["org_level"] = Level.ADMIN
+    else:
+        payload.update(workspace_id=str(workspace.pk), ws_level=Level.WORKSPACE_MEMBER)
+
+    check = member_role_service._check_sub_admin_level_change
+
+    def check_then_leave_organization(**kwargs: Any) -> None:
+        check(**kwargs)
+        # Only this organization's membership goes off; the account stays on.
+        OrganizationMembership._base_manager.filter(
+            user=user, organization=organization
+        ).update(is_active=False)
+
+    monkeypatch.setattr(
+        member_role_service,
+        "_check_sub_admin_level_change",
+        check_then_leave_organization,
+    )
+    response = auth_client.post(ORG_ROLE_URL, payload, format="json")
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.json()
+    assert User.objects.filter(pk=user.pk, is_active=True).exists()
+    org_row = OrganizationMembership.objects.get(user=target, organization=organization)
+    assert org_row.level == Level.VIEWER
+    seat.refresh_from_db()
+    assert seat.is_active and not seat.deleted
+    assert seat.level == Level.WORKSPACE_VIEWER
+
+
+@pytest.mark.integration
+@pytest.mark.api
 class TestMemberRoleSubAdminRecheck:
     """Below org Admin, the org level the route writes back and the pending
     invites it rewrites are read again under row locks: a role change or an
