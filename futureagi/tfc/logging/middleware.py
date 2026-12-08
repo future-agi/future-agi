@@ -4,10 +4,20 @@ import structlog
 from django_structlog.middlewares import RequestMiddleware
 
 from tfc.utils.client_ip import get_client_ip, trusted_proxies_configured
+from tfc.utils.private_paths import INSIGHTS_PATH_PREFIXES, sensitive_path_pattern
 
-# Paths whose query carries a credential: SSO callbacks, and the signed
-# tokens in notification unsubscribe and snooze links.
-_QUERY_DROPPED_PREFIXES = ("/saml2_auth/", "/accounts/notifications/")
+# Paths whose query is never logged: SSO callbacks and the signed tokens in
+# notification unsubscribe and snooze links carry credentials, and Insights
+# queries carry the customer's own trace text (filter values, split labels,
+# topic names).
+_QUERY_DROPPED_PREFIXES = (
+    "/saml2_auth/",
+    "/accounts/notifications/",
+    *INSIGHTS_PATH_PREFIXES,
+)
+_QUERY_DROPPED_PATHS = tuple(
+    sensitive_path_pattern(prefix) for prefix in _QUERY_DROPPED_PREFIXES
+)
 
 
 class CallbackRequestMiddleware(RequestMiddleware):
@@ -23,7 +33,7 @@ class CallbackRequestMiddleware(RequestMiddleware):
     @staticmethod
     def format_request(request):
         path = request.get_full_path()
-        if request.path_info.startswith(_QUERY_DROPPED_PREFIXES):
+        if any(pattern.match(request.path_info) for pattern in _QUERY_DROPPED_PATHS):
             path = path.partition("?")[0]
         return f"{request.method} {path}"
 
