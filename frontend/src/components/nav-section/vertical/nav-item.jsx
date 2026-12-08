@@ -103,9 +103,21 @@ const NavItem = forwardRef(
                 display: "flex",
                 gap: 1,
                 alignItems: "center",
+                minWidth: 0,
               }}
             >
-              {title}
+              <Box
+                component="span"
+                title={typeof title === "string" ? title : undefined}
+                sx={{
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                  minWidth: 0,
+                }}
+              >
+                {title}
+              </Box>
               {titleIcon}
             </Box>
 
@@ -272,6 +284,7 @@ const StyledNavItem = styled(ListItemButton, {
     },
     info: {
       display: "inline-flex",
+      flexShrink: 0,
       marginLeft: theme.spacing(0.75),
     },
     arrow: {

@@ -329,7 +329,10 @@ implementation produce an unavailable result: Enforce Block returns
 `503 guardrail_unavailable` when fail-closed; fail-open logs the failure, and
 Monitor stays nonblocking. Arbitrary names can legitimately resolve to deployed
 static/custom implementations, so a successful policy save is not proof that an
-implementation exists on every gateway.
+implementation exists on every gateway. A Future AGI evaluation check with no
+evaluation ID fails the same way, with the same status, but its code is
+`503 guardrail_misconfigured`, so a configuration error is not mistaken for an
+outage.
 
 **Monitor stream observation is incomplete.** With request/trace body capture
 disabled, post-stage checks receive no reconstructed output text and may record
@@ -379,6 +382,24 @@ Malformed or missing expressions and validation patterns that cannot compile are
 also unsupported for blocking speech checks: admission returns HTTP 403
 `realtime_guardrail_unsupported`, with no vendor dial. Legacy HTTP checker behavior
 is unchanged by these realtime readiness checks.
+
+A session is bound to one revision of the organization's guardrail config. While
+that config is between revisions (a change has reached the gateway but its new
+checks are not yet built and serving, or their build is failing), a new session
+is refused before the vendor dial with HTTP 503, error type `guardrail_error`, code
+`guardrail_config_updating` and `Retry-After: 1`. Nothing has reached the vendor,
+so the refusal is retryable: reconnect after the `Retry-After` delay. The delay is
+fixed; while a build keeps failing, the refusal repeats until a build of the
+current config succeeds, so clients should back off between attempts. Once a newer
+revision is serving and changes what an open session binds (its organization
+checks, its key's Enforce Block checks, or the `fail_open` and `timeout_ms`
+settings those use), the session's next frame in either direction closes with
+WebSocket 1008 and reason `guardrail_unavailable`; reconnect to bind the new
+revision. Changes to anything else, such as another key's policies, leave open
+sessions running. One case ends a session without a config change: a session
+bound while one of its checks could not be built runs without that check (for a
+blocking check this happens only with `fail_open`), and it closes the same way
+once that check builds and is serving, so that a reconnect binds it.
 
 | Protocol | Inspectable direction and boundary |
 |---|---|

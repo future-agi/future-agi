@@ -1,0 +1,2719 @@
+{
+  "attributes": {
+    "attr-content-body-01": {
+      "scrubbed": {
+        "http.response.body": "{\"ip\": \"<IP_ADDRESS>\"}"
+      }
+    },
+    "attr-content-completion-01": {
+      "scrubbed": {
+        "gen_ai.completion": "contact <EMAIL_ADDRESS>",
+        "gen_ai.prompt.0.role": "user@example.com"
+      }
+    },
+    "attr-content-input-01": {
+      "scrubbed": {
+        "input.value": "reach me at <EMAIL_ADDRESS>"
+      }
+    },
+    "attr-content-int-01": {
+      "scrubbed": {
+        "http.request.body.size": "<CREDIT_CARD>",
+        "llm.token_count.prompt": 42
+      }
+    },
+    "attr-content-message-01": {
+      "scrubbed": {
+        "llm.input_messages.0.message.content": "card <CREDIT_CARD>"
+      }
+    },
+    "attr-content-multimodal-01": {
+      "scrubbed": {
+        "exception.message": "failed for <EMAIL_ADDRESS>",
+        "llm.input_messages.0.message.contents.0.message_content.text": "<EMAIL_ADDRESS>"
+      }
+    },
+    "attr-content-output-json-01": {
+      "scrubbed": {
+        "output.value": "{\"reply\": \"ring <PHONE_NUMBER>\"}"
+      }
+    },
+    "attr-content-prompt-01": {
+      "scrubbed": {
+        "gen_ai.prompt": "summarise the thread from <EMAIL_ADDRESS>"
+      }
+    },
+    "attr-content-query-01": {
+      "scrubbed": {
+        "user.query": "is <IP_ADDRESS> reachable"
+      }
+    },
+    "attr-content-text-01": {
+      "scrubbed": {
+        "embedding.embeddings.0.embedding.text": "<EMAIL_ADDRESS>",
+        "material.texture": "<EMAIL_ADDRESS>"
+      }
+    },
+    "attr-empty-values-01": {
+      "scrubbed": {
+        "input.value": "",
+        "output.value": null,
+        "user.query": true
+      }
+    },
+    "attr-event-choice-01": {
+      "scrubbed": {
+        "gen_ai.choice": "{\"message\": {\"content\": \"reply to user@example.com\"}}"
+      }
+    },
+    "attr-list-value-01": {
+      "scrubbed": {
+        "llm.input_messages": [
+          {
+            "message.content": "<EMAIL_ADDRESS>"
+          },
+          "<PHONE_NUMBER>"
+        ]
+      }
+    },
+    "attr-media-01": {
+      "scrubbed": {
+        "input.value": "data:image/png;base64,AAAA user@example.com"
+      }
+    },
+    "attr-messages-input-01": {
+      "scrubbed": {
+        "gen_ai.input.messages": "[{\"role\": \"user\", \"parts\": [{\"type\": \"text\", \"content\": \"ssn 123-45-6789\"}]}]"
+      }
+    },
+    "attr-mixed-case-01": {
+      "scrubbed": {
+        "Input.Value": "<EMAIL_ADDRESS>",
+        "LLM.Input_Messages.0.Message.Content": "<PHONE_NUMBER>",
+        "LLM.Input_Messages.0.Message.ROLE": "user@example.com"
+      }
+    },
+    "attr-nested-names-01": {
+      "scrubbed": {
+        "input.value": {
+          "<EMAIL_ADDRESS>": "x"
+        },
+        "user@example.com": "y"
+      }
+    },
+    "attr-noncontent-01": {
+      "scrubbed": {
+        "input.mime_type": "user@example.com",
+        "llm.model_name": "user@example.com",
+        "openinference.span.kind": "LLM",
+        "service.name": "user@example.com"
+      }
+    },
+    "attr-structural-arguments-01": {
+      "scrubbed": {
+        "llm.output_messages.0.message.tool_calls.0.tool_call.function.arguments": "{\"email\": \"<EMAIL_ADDRESS>\"}"
+      }
+    },
+    "attr-structural-name-01": {
+      "scrubbed": {
+        "llm.input_messages.0.message.name": "user@example.com",
+        "message.name": "user@example.com"
+      }
+    },
+    "attr-structural-role-01": {
+      "scrubbed": {
+        "llm.input_messages.0.message.role": "user@example.com"
+      }
+    },
+    "attr-structural-suffixes-01": {
+      "scrubbed": {
+        "llm.input_messages.0.message.contents.0.message_content.type": "user@example.com",
+        "llm.output_messages.0.message.finish_reason": "user@example.com",
+        "llm.prompt.model": "user@example.com",
+        "message.kind": "user@example.com",
+        "message.status": "user@example.com"
+      }
+    },
+    "attr-structural-toolcall-01": {
+      "scrubbed": {
+        "llm.output_messages.0.message.tool_call_id": "user@example.com",
+        "llm.output_messages.0.message.tool_calls.0.tool_call.id": "<EMAIL_ADDRESS>"
+      }
+    },
+    "attr-unicode-lower-01": {
+      "scrubbed": {
+        "\u0130NPUT.VALUE": "user@example.com"
+      }
+    }
+  },
+  "presidio_version": "2.2.362",
+  "spacy_model": "en_core_web_sm",
+  "strings": {
+    "apikey-boundary-01": {
+      "findings": [],
+      "scrubbed": "sk-live-EXAMPLEabcdefghijklm_x"
+    },
+    "apikey-boundary-02": {
+      "findings": [],
+      "scrubbed": "xsk-live-EXAMPLEabcdefghijklm"
+    },
+    "apikey-boundary-03": {
+      "findings": [
+        {
+          "byte_end": 28,
+          "byte_start": 0,
+          "end": 28,
+          "entity_type": "API_KEY",
+          "recognizer": "api_key_recognizer",
+          "score": 0.9,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<API_KEY>-x"
+    },
+    "apikey-case-01": {
+      "findings": [
+        {
+          "byte_end": 28,
+          "byte_start": 0,
+          "end": 28,
+          "entity_type": "API_KEY",
+          "recognizer": "api_key_recognizer",
+          "score": 0.9,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<API_KEY>"
+    },
+    "apikey-env-01": {
+      "findings": [],
+      "scrubbed": "sk-dev-EXAMPLEabcdefghijklm"
+    },
+    "apikey-fold-01": {
+      "findings": [
+        {
+          "byte_end": 29,
+          "byte_start": 0,
+          "end": 28,
+          "entity_type": "API_KEY",
+          "recognizer": "api_key_recognizer",
+          "score": 0.9,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<API_KEY>"
+    },
+    "apikey-pos-01": {
+      "findings": [
+        {
+          "byte_end": 28,
+          "byte_start": 0,
+          "end": 28,
+          "entity_type": "API_KEY",
+          "recognizer": "api_key_recognizer",
+          "score": 0.9,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<API_KEY>"
+    },
+    "apikey-pos-02": {
+      "findings": [
+        {
+          "byte_end": 35,
+          "byte_start": 0,
+          "end": 35,
+          "entity_type": "API_KEY",
+          "recognizer": "api_key_recognizer",
+          "score": 0.9,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<API_KEY>"
+    },
+    "apikey-pos-03": {
+      "findings": [
+        {
+          "byte_end": 60,
+          "byte_start": 12,
+          "end": 60,
+          "entity_type": "API_KEY",
+          "recognizer": "api_key_recognizer",
+          "score": 0.9,
+          "start": 12
+        }
+      ],
+      "scrubbed": "deploy with <API_KEY> now"
+    },
+    "apikey-pos-04": {
+      "findings": [
+        {
+          "byte_end": 28,
+          "byte_start": 0,
+          "end": 28,
+          "entity_type": "API_KEY",
+          "recognizer": "api_key_recognizer",
+          "score": 0.9,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<API_KEY>"
+    },
+    "apikey-prefix-01": {
+      "findings": [],
+      "scrubbed": "rk-live-EXAMPLEabcdefghijklm"
+    },
+    "apikey-short-01": {
+      "findings": [],
+      "scrubbed": "sk-live-EXAMPLEabcdefghijkl"
+    },
+    "apikey-unicode-01": {
+      "findings": [],
+      "scrubbed": "sk-live-EXAMPLEabcdefghijklm\u00e9"
+    },
+    "cc-amex-grouped-01": {
+      "findings": [
+        {
+          "byte_end": 17,
+          "byte_start": 0,
+          "end": 17,
+          "entity_type": "CREDIT_CARD",
+          "recognizer": "CreditCardRecognizer",
+          "score": 1.0,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<CREDIT_CARD>"
+    },
+    "cc-boundary-01": {
+      "findings": [],
+      "scrubbed": "4111111111111111x"
+    },
+    "cc-context-01": {
+      "findings": [
+        {
+          "byte_end": 24,
+          "byte_start": 8,
+          "end": 24,
+          "entity_type": "CREDIT_CARD",
+          "recognizer": "CreditCardRecognizer",
+          "score": 1.0,
+          "start": 8
+        }
+      ],
+      "scrubbed": "account <CREDIT_CARD>"
+    },
+    "cc-fullwidth-01": {
+      "findings": [
+        {
+          "byte_end": 49,
+          "byte_start": 0,
+          "end": 19,
+          "entity_type": "CREDIT_CARD",
+          "recognizer": "CreditCardRecognizer",
+          "score": 1.0,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<CREDIT_CARD>"
+    },
+    "cc-lookahead-01": {
+      "findings": [],
+      "scrubbed": "1000000000009"
+    },
+    "cc-lookahead-02": {
+      "findings": [
+        {
+          "byte_end": 16,
+          "byte_start": 0,
+          "end": 16,
+          "entity_type": "CREDIT_CARD",
+          "recognizer": "CreditCardRecognizer",
+          "score": 1.0,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<CREDIT_CARD>"
+    },
+    "cc-lookahead-03": {
+      "findings": [
+        {
+          "byte_end": 16,
+          "byte_start": 0,
+          "end": 16,
+          "entity_type": "CREDIT_CARD",
+          "recognizer": "CreditCardRecognizer",
+          "score": 1.0,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<CREDIT_CARD>"
+    },
+    "cc-luhn-bad-01": {
+      "findings": [],
+      "scrubbed": "4111111111111112"
+    },
+    "cc-merge-space-01": {
+      "findings": [
+        {
+          "byte_end": 16,
+          "byte_start": 0,
+          "end": 16,
+          "entity_type": "CREDIT_CARD",
+          "recognizer": "CreditCardRecognizer",
+          "score": 1.0,
+          "start": 0
+        },
+        {
+          "byte_end": 33,
+          "byte_start": 17,
+          "end": 33,
+          "entity_type": "CREDIT_CARD",
+          "recognizer": "CreditCardRecognizer",
+          "score": 1.0,
+          "start": 17
+        }
+      ],
+      "scrubbed": "<CREDIT_CARD>"
+    },
+    "cc-pos-01": {
+      "findings": [
+        {
+          "byte_end": 16,
+          "byte_start": 0,
+          "end": 16,
+          "entity_type": "CREDIT_CARD",
+          "recognizer": "CreditCardRecognizer",
+          "score": 1.0,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<CREDIT_CARD>"
+    },
+    "cc-pos-02": {
+      "findings": [
+        {
+          "byte_end": 19,
+          "byte_start": 0,
+          "end": 19,
+          "entity_type": "CREDIT_CARD",
+          "recognizer": "CreditCardRecognizer",
+          "score": 1.0,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<CREDIT_CARD>"
+    },
+    "cc-pos-03": {
+      "findings": [
+        {
+          "byte_end": 19,
+          "byte_start": 0,
+          "end": 19,
+          "entity_type": "CREDIT_CARD",
+          "recognizer": "CreditCardRecognizer",
+          "score": 1.0,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<CREDIT_CARD>"
+    },
+    "cc-pos-04": {
+      "findings": [
+        {
+          "byte_end": 19,
+          "byte_start": 0,
+          "end": 19,
+          "entity_type": "CREDIT_CARD",
+          "recognizer": "CreditCardRecognizer",
+          "score": 1.0,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<CREDIT_CARD>"
+    },
+    "cc-pos-05": {
+      "findings": [
+        {
+          "byte_end": 19,
+          "byte_start": 0,
+          "end": 19,
+          "entity_type": "CREDIT_CARD",
+          "recognizer": "CreditCardRecognizer",
+          "score": 1.0,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<CREDIT_CARD>"
+    },
+    "cc-pos-06": {
+      "findings": [
+        {
+          "byte_end": 15,
+          "byte_start": 0,
+          "end": 15,
+          "entity_type": "CREDIT_CARD",
+          "recognizer": "CreditCardRecognizer",
+          "score": 1.0,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<CREDIT_CARD>"
+    },
+    "cc-pos-07": {
+      "findings": [
+        {
+          "byte_end": 13,
+          "byte_start": 0,
+          "end": 13,
+          "entity_type": "CREDIT_CARD",
+          "recognizer": "CreditCardRecognizer",
+          "score": 1.0,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<CREDIT_CARD>"
+    },
+    "cc-pos-08": {
+      "findings": [
+        {
+          "byte_end": 16,
+          "byte_start": 0,
+          "end": 16,
+          "entity_type": "CREDIT_CARD",
+          "recognizer": "CreditCardRecognizer",
+          "score": 1.0,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<CREDIT_CARD>"
+    },
+    "cc-prefix-01": {
+      "findings": [],
+      "scrubbed": "2221000000000009"
+    },
+    "cc-prefix-02": {
+      "findings": [],
+      "scrubbed": "5610591081018250"
+    },
+    "cc-sep-01": {
+      "findings": [],
+      "scrubbed": "4111  1111 1111 1111"
+    },
+    "cc-trailing-01": {
+      "findings": [
+        {
+          "byte_end": 19,
+          "byte_start": 0,
+          "end": 19,
+          "entity_type": "CREDIT_CARD",
+          "recognizer": "CreditCardRecognizer",
+          "score": 1.0,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<CREDIT_CARD> 111"
+    },
+    "crypto-base58-chars-01": {
+      "findings": [],
+      "scrubbed": "10OIlabcdefghijkmnopqrstuvwxyz"
+    },
+    "crypto-checksum-01": {
+      "findings": [],
+      "scrubbed": "1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN3"
+    },
+    "crypto-checksum-02": {
+      "findings": [],
+      "scrubbed": "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t5"
+    },
+    "crypto-eth-01": {
+      "findings": [],
+      "scrubbed": "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"
+    },
+    "crypto-fold-01": {
+      "findings": [],
+      "scrubbed": "1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2\u212a"
+    },
+    "crypto-greedy-01": {
+      "findings": [],
+      "scrubbed": "1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2abc"
+    },
+    "crypto-greedy-02": {
+      "findings": [],
+      "scrubbed": "abc1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa"
+    },
+    "crypto-hex-01": {
+      "findings": [],
+      "scrubbed": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "crypto-leading-ones-01": {
+      "findings": [],
+      "scrubbed": "11BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2"
+    },
+    "crypto-length-01": {
+      "findings": [],
+      "scrubbed": "1A1zP1eP5QGefi2DMPTfTL5SLm"
+    },
+    "crypto-length-02": {
+      "findings": [],
+      "scrubbed": "bc1qpzry9x8gfqpzry9x8gfqpzry9x8gfqpzry9x8gfqpzry9x8gfqpzry9x8gf"
+    },
+    "crypto-mixedcase-01": {
+      "findings": [],
+      "scrubbed": "bc1qW508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"
+    },
+    "crypto-pos-01": {
+      "findings": [
+        {
+          "byte_end": 42,
+          "byte_start": 8,
+          "end": 42,
+          "entity_type": "CRYPTO",
+          "recognizer": "CryptoRecognizer",
+          "score": 1.0,
+          "start": 8
+        }
+      ],
+      "scrubbed": "send to <CRYPTO>"
+    },
+    "crypto-pos-02": {
+      "findings": [
+        {
+          "byte_end": 34,
+          "byte_start": 0,
+          "end": 34,
+          "entity_type": "CRYPTO",
+          "recognizer": "CryptoRecognizer",
+          "score": 1.0,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<CRYPTO>"
+    },
+    "crypto-pos-03": {
+      "findings": [
+        {
+          "byte_end": 42,
+          "byte_start": 0,
+          "end": 42,
+          "entity_type": "CRYPTO",
+          "recognizer": "CryptoRecognizer",
+          "score": 1.0,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<CRYPTO>"
+    },
+    "crypto-pos-04": {
+      "findings": [
+        {
+          "byte_end": 62,
+          "byte_start": 0,
+          "end": 62,
+          "entity_type": "CRYPTO",
+          "recognizer": "CryptoRecognizer",
+          "score": 1.0,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<CRYPTO>"
+    },
+    "crypto-prefix-01": {
+      "findings": [
+        {
+          "byte_end": 35,
+          "byte_start": 1,
+          "end": 35,
+          "entity_type": "CRYPTO",
+          "recognizer": "CryptoRecognizer",
+          "score": 1.0,
+          "start": 1
+        }
+      ],
+      "scrubbed": "x<CRYPTO>"
+    },
+    "crypto-prefix-02": {
+      "findings": [],
+      "scrubbed": "a31BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2"
+    },
+    "crypto-trailing-01": {
+      "findings": [
+        {
+          "byte_end": 38,
+          "byte_start": 4,
+          "end": 38,
+          "entity_type": "CRYPTO",
+          "recognizer": "CryptoRecognizer",
+          "score": 1.0,
+          "start": 4
+        }
+      ],
+      "scrubbed": "pay <CRYPTO>."
+    },
+    "crypto-upper-01": {
+      "findings": [],
+      "scrubbed": "BC1QW508D6QEJXTDG4Y5R3ZARVARY0C5XW7KV8F3T4"
+    },
+    "email-boundary-01": {
+      "findings": [
+        {
+          "byte_end": 17,
+          "byte_start": 1,
+          "end": 17,
+          "entity_type": "EMAIL_ADDRESS",
+          "recognizer": "EmailRecognizer",
+          "score": 1.0,
+          "start": 1
+        }
+      ],
+      "scrubbed": "+<EMAIL_ADDRESS>"
+    },
+    "email-boundary-02": {
+      "findings": [
+        {
+          "byte_end": 23,
+          "byte_start": 7,
+          "end": 23,
+          "entity_type": "EMAIL_ADDRESS",
+          "recognizer": "EmailRecognizer",
+          "score": 1.0,
+          "start": 7
+        }
+      ],
+      "scrubbed": "mailto:<EMAIL_ADDRESS>"
+    },
+    "email-boundary-03": {
+      "findings": [
+        {
+          "byte_end": 21,
+          "byte_start": 5,
+          "end": 21,
+          "entity_type": "EMAIL_ADDRESS",
+          "recognizer": "EmailRecognizer",
+          "score": 1.0,
+          "start": 5
+        }
+      ],
+      "scrubbed": "mail <EMAIL_ADDRESS>."
+    },
+    "email-iphost-01": {
+      "findings": [
+        {
+          "byte_end": 15,
+          "byte_start": 5,
+          "end": 15,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.6,
+          "start": 5
+        }
+      ],
+      "scrubbed": "user@<IP_ADDRESS>"
+    },
+    "email-iphost-02": {
+      "findings": [
+        {
+          "byte_end": 15,
+          "byte_start": 6,
+          "end": 15,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.6,
+          "start": 6
+        }
+      ],
+      "scrubbed": "user@[<IP_ADDRESS>]"
+    },
+    "email-merge-comma-01": {
+      "findings": [
+        {
+          "byte_end": 17,
+          "byte_start": 0,
+          "end": 17,
+          "entity_type": "EMAIL_ADDRESS",
+          "recognizer": "EmailRecognizer",
+          "score": 1.0,
+          "start": 0
+        },
+        {
+          "byte_end": 36,
+          "byte_start": 19,
+          "end": 36,
+          "entity_type": "EMAIL_ADDRESS",
+          "recognizer": "EmailRecognizer",
+          "score": 1.0,
+          "start": 19
+        }
+      ],
+      "scrubbed": "<EMAIL_ADDRESS>, <EMAIL_ADDRESS>"
+    },
+    "email-merge-nbsp-01": {
+      "findings": [
+        {
+          "byte_end": 17,
+          "byte_start": 0,
+          "end": 17,
+          "entity_type": "EMAIL_ADDRESS",
+          "recognizer": "EmailRecognizer",
+          "score": 1.0,
+          "start": 0
+        },
+        {
+          "byte_end": 36,
+          "byte_start": 19,
+          "end": 35,
+          "entity_type": "EMAIL_ADDRESS",
+          "recognizer": "EmailRecognizer",
+          "score": 1.0,
+          "start": 18
+        }
+      ],
+      "scrubbed": "<EMAIL_ADDRESS>\u00a0<EMAIL_ADDRESS>"
+    },
+    "email-merge-newline-01": {
+      "findings": [
+        {
+          "byte_end": 17,
+          "byte_start": 0,
+          "end": 17,
+          "entity_type": "EMAIL_ADDRESS",
+          "recognizer": "EmailRecognizer",
+          "score": 1.0,
+          "start": 0
+        },
+        {
+          "byte_end": 35,
+          "byte_start": 18,
+          "end": 35,
+          "entity_type": "EMAIL_ADDRESS",
+          "recognizer": "EmailRecognizer",
+          "score": 1.0,
+          "start": 18
+        }
+      ],
+      "scrubbed": "<EMAIL_ADDRESS>\n<EMAIL_ADDRESS>"
+    },
+    "email-merge-space-01": {
+      "findings": [
+        {
+          "byte_end": 17,
+          "byte_start": 0,
+          "end": 17,
+          "entity_type": "EMAIL_ADDRESS",
+          "recognizer": "EmailRecognizer",
+          "score": 1.0,
+          "start": 0
+        },
+        {
+          "byte_end": 35,
+          "byte_start": 18,
+          "end": 35,
+          "entity_type": "EMAIL_ADDRESS",
+          "recognizer": "EmailRecognizer",
+          "score": 1.0,
+          "start": 18
+        }
+      ],
+      "scrubbed": "<EMAIL_ADDRESS>"
+    },
+    "email-merge-space-02": {
+      "findings": [
+        {
+          "byte_end": 17,
+          "byte_start": 0,
+          "end": 17,
+          "entity_type": "EMAIL_ADDRESS",
+          "recognizer": "EmailRecognizer",
+          "score": 1.0,
+          "start": 0
+        },
+        {
+          "byte_end": 36,
+          "byte_start": 19,
+          "end": 36,
+          "entity_type": "EMAIL_ADDRESS",
+          "recognizer": "EmailRecognizer",
+          "score": 1.0,
+          "start": 19
+        }
+      ],
+      "scrubbed": "<EMAIL_ADDRESS>"
+    },
+    "email-merge-space-newline-01": {
+      "findings": [
+        {
+          "byte_end": 17,
+          "byte_start": 0,
+          "end": 17,
+          "entity_type": "EMAIL_ADDRESS",
+          "recognizer": "EmailRecognizer",
+          "score": 1.0,
+          "start": 0
+        },
+        {
+          "byte_end": 36,
+          "byte_start": 19,
+          "end": 36,
+          "entity_type": "EMAIL_ADDRESS",
+          "recognizer": "EmailRecognizer",
+          "score": 1.0,
+          "start": 19
+        }
+      ],
+      "scrubbed": "<EMAIL_ADDRESS>"
+    },
+    "email-merge-tab-01": {
+      "findings": [
+        {
+          "byte_end": 17,
+          "byte_start": 0,
+          "end": 17,
+          "entity_type": "EMAIL_ADDRESS",
+          "recognizer": "EmailRecognizer",
+          "score": 1.0,
+          "start": 0
+        },
+        {
+          "byte_end": 35,
+          "byte_start": 18,
+          "end": 35,
+          "entity_type": "EMAIL_ADDRESS",
+          "recognizer": "EmailRecognizer",
+          "score": 1.0,
+          "start": 18
+        }
+      ],
+      "scrubbed": "<EMAIL_ADDRESS>\t<EMAIL_ADDRESS>"
+    },
+    "email-nomatch-01": {
+      "findings": [],
+      "scrubbed": "write to user@localhost now"
+    },
+    "email-pos-01": {
+      "findings": [
+        {
+          "byte_end": 24,
+          "byte_start": 8,
+          "end": 24,
+          "entity_type": "EMAIL_ADDRESS",
+          "recognizer": "EmailRecognizer",
+          "score": 1.0,
+          "start": 8
+        }
+      ],
+      "scrubbed": "contact <EMAIL_ADDRESS> today"
+    },
+    "email-pos-02": {
+      "findings": [
+        {
+          "byte_end": 26,
+          "byte_start": 0,
+          "end": 26,
+          "entity_type": "EMAIL_ADDRESS",
+          "recognizer": "EmailRecognizer",
+          "score": 1.0,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<EMAIL_ADDRESS>"
+    },
+    "email-pos-03": {
+      "findings": [
+        {
+          "byte_end": 13,
+          "byte_start": 0,
+          "end": 13,
+          "entity_type": "EMAIL_ADDRESS",
+          "recognizer": "EmailRecognizer",
+          "score": 1.0,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<EMAIL_ADDRESS>"
+    },
+    "email-pos-04": {
+      "findings": [
+        {
+          "byte_end": 16,
+          "byte_start": 0,
+          "end": 16,
+          "entity_type": "EMAIL_ADDRESS",
+          "recognizer": "EmailRecognizer",
+          "score": 1.0,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<EMAIL_ADDRESS>"
+    },
+    "email-pos-05": {
+      "findings": [],
+      "scrubbed": "mail o'brien#x@example.com now"
+    },
+    "email-pos-06": {
+      "findings": [
+        {
+          "byte_end": 29,
+          "byte_start": 0,
+          "end": 29,
+          "entity_type": "EMAIL_ADDRESS",
+          "recognizer": "EmailRecognizer",
+          "score": 1.0,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<EMAIL_ADDRESS>"
+    },
+    "email-tld-01": {
+      "findings": [],
+      "scrubbed": "user@example.invalid"
+    },
+    "email-tld-02": {
+      "findings": [
+        {
+          "byte_end": 23,
+          "byte_start": 0,
+          "end": 23,
+          "entity_type": "EMAIL_ADDRESS",
+          "recognizer": "EmailRecognizer",
+          "score": 1.0,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<EMAIL_ADDRESS>"
+    },
+    "email-unicode-01": {
+      "findings": [
+        {
+          "byte_end": 17,
+          "byte_start": 0,
+          "end": 16,
+          "entity_type": "EMAIL_ADDRESS",
+          "recognizer": "EmailRecognizer",
+          "score": 1.0,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<EMAIL_ADDRESS>"
+    },
+    "email-unicode-02": {
+      "findings": [
+        {
+          "byte_end": 24,
+          "byte_start": 0,
+          "end": 23,
+          "entity_type": "EMAIL_ADDRESS",
+          "recognizer": "EmailRecognizer",
+          "score": 1.0,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<EMAIL_ADDRESS>"
+    },
+    "email-upper-01": {
+      "findings": [
+        {
+          "byte_end": 16,
+          "byte_start": 0,
+          "end": 16,
+          "entity_type": "EMAIL_ADDRESS",
+          "recognizer": "EmailRecognizer",
+          "score": 1.0,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<EMAIL_ADDRESS>"
+    },
+    "iban-absorb-01": {
+      "findings": [
+        {
+          "byte_end": 24,
+          "byte_start": 5,
+          "end": 24,
+          "entity_type": "CREDIT_CARD",
+          "recognizer": "CreditCardRecognizer",
+          "score": 1.0,
+          "start": 5
+        }
+      ],
+      "scrubbed": "AT61 <CREDIT_CARD> then"
+    },
+    "iban-bound-01": {
+      "findings": [],
+      "scrubbed": "XDE89370400440532013000"
+    },
+    "iban-bound-02": {
+      "findings": [],
+      "scrubbed": "xDE89370400440532013000"
+    },
+    "iban-bound-03": {
+      "findings": [],
+      "scrubbed": "DE89370400440532013000X"
+    },
+    "iban-checksum-01": {
+      "findings": [],
+      "scrubbed": "DE89370400440532013001"
+    },
+    "iban-checksum-02": {
+      "findings": [],
+      "scrubbed": "DE00370400440532013000"
+    },
+    "iban-context-01": {
+      "findings": [
+        {
+          "byte_end": 32,
+          "byte_start": 5,
+          "end": 32,
+          "entity_type": "IBAN_CODE",
+          "recognizer": "IbanRecognizer",
+          "score": 0.85,
+          "start": 5
+        }
+      ],
+      "scrubbed": "iban <IBAN_CODE>"
+    },
+    "iban-country-01": {
+      "findings": [],
+      "scrubbed": "UA213223130000026007233566001"
+    },
+    "iban-fallback-01": {
+      "findings": [
+        {
+          "byte_end": 24,
+          "byte_start": 0,
+          "end": 24,
+          "entity_type": "IBAN_CODE",
+          "recognizer": "IbanRecognizer",
+          "score": 1.0,
+          "start": 0
+        },
+        {
+          "byte_end": 24,
+          "byte_start": 5,
+          "end": 24,
+          "entity_type": "CREDIT_CARD",
+          "recognizer": "CreditCardRecognizer",
+          "score": 1.0,
+          "start": 5
+        }
+      ],
+      "scrubbed": "<IBAN_CODE> XYZ"
+    },
+    "iban-fallback-02": {
+      "findings": [
+        {
+          "byte_end": 26,
+          "byte_start": 4,
+          "end": 26,
+          "entity_type": "IBAN_CODE",
+          "recognizer": "IbanRecognizer",
+          "score": 1.0,
+          "start": 4
+        }
+      ],
+      "scrubbed": "pay <IBAN_CODE> 2 days"
+    },
+    "iban-fallback-group2-01": {
+      "findings": [
+        {
+          "byte_end": 34,
+          "byte_start": 0,
+          "end": 34,
+          "entity_type": "IBAN_CODE",
+          "recognizer": "IbanRecognizer",
+          "score": 1.0,
+          "start": 0
+        },
+        {
+          "byte_end": 24,
+          "byte_start": 5,
+          "end": 24,
+          "entity_type": "CREDIT_CARD",
+          "recognizer": "CreditCardRecognizer",
+          "score": 1.0,
+          "start": 5
+        }
+      ],
+      "scrubbed": "<IBAN_CODE> then"
+    },
+    "iban-fold-01": {
+      "findings": [],
+      "scrubbed": "DE89370400440532013\u212a00"
+    },
+    "iban-format-01": {
+      "findings": [],
+      "scrubbed": "DE5137040044053201300"
+    },
+    "iban-grouped-01": {
+      "findings": [
+        {
+          "byte_end": 27,
+          "byte_start": 0,
+          "end": 27,
+          "entity_type": "IBAN_CODE",
+          "recognizer": "IbanRecognizer",
+          "score": 1.0,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<IBAN_CODE>"
+    },
+    "iban-grouped-02": {
+      "findings": [
+        {
+          "byte_end": 27,
+          "byte_start": 0,
+          "end": 27,
+          "entity_type": "IBAN_CODE",
+          "recognizer": "IbanRecognizer",
+          "score": 1.0,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<IBAN_CODE>"
+    },
+    "iban-lower-01": {
+      "findings": [
+        {
+          "byte_end": 22,
+          "byte_start": 0,
+          "end": 22,
+          "entity_type": "IBAN_CODE",
+          "recognizer": "IbanRecognizer",
+          "score": 0.5,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<IBAN_CODE>"
+    },
+    "iban-lower-02": {
+      "findings": [
+        {
+          "byte_end": 22,
+          "byte_start": 0,
+          "end": 22,
+          "entity_type": "IBAN_CODE",
+          "recognizer": "IbanRecognizer",
+          "score": 0.5,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<IBAN_CODE>"
+    },
+    "iban-merge-space-01": {
+      "findings": [
+        {
+          "byte_end": 22,
+          "byte_start": 0,
+          "end": 22,
+          "entity_type": "IBAN_CODE",
+          "recognizer": "IbanRecognizer",
+          "score": 1.0,
+          "start": 0
+        },
+        {
+          "byte_end": 45,
+          "byte_start": 23,
+          "end": 45,
+          "entity_type": "IBAN_CODE",
+          "recognizer": "IbanRecognizer",
+          "score": 1.0,
+          "start": 23
+        }
+      ],
+      "scrubbed": "<IBAN_CODE>"
+    },
+    "iban-pos-01": {
+      "findings": [
+        {
+          "byte_end": 22,
+          "byte_start": 0,
+          "end": 22,
+          "entity_type": "IBAN_CODE",
+          "recognizer": "IbanRecognizer",
+          "score": 1.0,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<IBAN_CODE>"
+    },
+    "iban-pos-02": {
+      "findings": [
+        {
+          "byte_end": 22,
+          "byte_start": 0,
+          "end": 22,
+          "entity_type": "IBAN_CODE",
+          "recognizer": "IbanRecognizer",
+          "score": 1.0,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<IBAN_CODE>"
+    },
+    "iban-pos-03": {
+      "findings": [
+        {
+          "byte_end": 27,
+          "byte_start": 0,
+          "end": 27,
+          "entity_type": "IBAN_CODE",
+          "recognizer": "IbanRecognizer",
+          "score": 1.0,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<IBAN_CODE>"
+    },
+    "iban-pos-04": {
+      "findings": [
+        {
+          "byte_end": 31,
+          "byte_start": 0,
+          "end": 31,
+          "entity_type": "IBAN_CODE",
+          "recognizer": "IbanRecognizer",
+          "score": 1.0,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<IBAN_CODE>"
+    },
+    "iban-sep-01": {
+      "findings": [],
+      "scrubbed": "DE 89 3704 0044 0532 0130 00"
+    },
+    "ipv4-arabic-01": {
+      "findings": [],
+      "scrubbed": "\u0661\u0669\u0662.\u0660.\u0662.\u0661"
+    },
+    "ipv4-boundary-01": {
+      "findings": [],
+      "scrubbed": "v203.0.113.4"
+    },
+    "ipv4-context-01": {
+      "findings": [
+        {
+          "byte_end": 15,
+          "byte_start": 3,
+          "end": 15,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.95,
+          "start": 3
+        }
+      ],
+      "scrubbed": "IP <IP_ADDRESS>"
+    },
+    "ipv4-context-02": {
+      "findings": [
+        {
+          "byte_end": 20,
+          "byte_start": 8,
+          "end": 20,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.95,
+          "start": 8
+        }
+      ],
+      "scrubbed": "ship to <IP_ADDRESS>"
+    },
+    "ipv4-context-after-01": {
+      "findings": [
+        {
+          "byte_end": 12,
+          "byte_start": 0,
+          "end": 12,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.6,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<IP_ADDRESS> is my ip"
+    },
+    "ipv4-context-window-in-01": {
+      "findings": [
+        {
+          "byte_end": 41,
+          "byte_start": 29,
+          "end": 41,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.95,
+          "start": 29
+        }
+      ],
+      "scrubbed": "IP alpha bravo charlie delta <IP_ADDRESS>"
+    },
+    "ipv4-context-window-out-01": {
+      "findings": [
+        {
+          "byte_end": 54,
+          "byte_start": 42,
+          "end": 54,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.6,
+          "start": 42
+        }
+      ],
+      "scrubbed": "IP alpha bravo charlie delta echo foxtrot <IP_ADDRESS>"
+    },
+    "ipv4-extra-octet-01": {
+      "findings": [
+        {
+          "byte_end": 9,
+          "byte_start": 0,
+          "end": 9,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.6,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<IP_ADDRESS>.5"
+    },
+    "ipv4-leading-zero-01": {
+      "findings": [],
+      "scrubbed": "host 192.0.2.001"
+    },
+    "ipv4-merge-space-01": {
+      "findings": [
+        {
+          "byte_end": 9,
+          "byte_start": 0,
+          "end": 9,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.6,
+          "start": 0
+        },
+        {
+          "byte_end": 22,
+          "byte_start": 10,
+          "end": 22,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.6,
+          "start": 10
+        }
+      ],
+      "scrubbed": "<IP_ADDRESS>"
+    },
+    "ipv4-nomatch-01": {
+      "findings": [],
+      "scrubbed": "256.0.2.1"
+    },
+    "ipv4-nomatch-02": {
+      "findings": [],
+      "scrubbed": "build 192.0.2 only"
+    },
+    "ipv4-nomatch-03": {
+      "findings": [],
+      "scrubbed": "host 192.0.2.256"
+    },
+    "ipv4-port-01": {
+      "findings": [
+        {
+          "byte_end": 8,
+          "byte_start": 0,
+          "end": 8,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.6,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<IP_ADDRESS>:8080"
+    },
+    "ipv4-pos-01": {
+      "findings": [
+        {
+          "byte_end": 16,
+          "byte_start": 7,
+          "end": 16,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.6,
+          "start": 7
+        }
+      ],
+      "scrubbed": "server <IP_ADDRESS> down"
+    },
+    "ipv4-pos-02": {
+      "findings": [
+        {
+          "byte_end": 20,
+          "byte_start": 8,
+          "end": 20,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.6,
+          "start": 8
+        }
+      ],
+      "scrubbed": "gateway <IP_ADDRESS> is up"
+    },
+    "ipv4-pos-03": {
+      "findings": [
+        {
+          "byte_end": 20,
+          "byte_start": 5,
+          "end": 20,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.6,
+          "start": 5
+        }
+      ],
+      "scrubbed": "mask <IP_ADDRESS> set"
+    },
+    "ipv4-unicode-01": {
+      "findings": [],
+      "scrubbed": "\u00e9192.0.2.1"
+    },
+    "ipv6-compressed-01": {
+      "findings": [
+        {
+          "byte_end": 10,
+          "byte_start": 0,
+          "end": 10,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.6,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<IP_ADDRESS>1"
+    },
+    "ipv6-context-01": {
+      "findings": [
+        {
+          "byte_end": 23,
+          "byte_start": 13,
+          "end": 23,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.95,
+          "start": 13
+        }
+      ],
+      "scrubbed": "ipv6 address <IP_ADDRESS>beef"
+    },
+    "ipv6-dcolon-01": {
+      "findings": [
+        {
+          "byte_end": 9,
+          "byte_start": 7,
+          "end": 9,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.6,
+          "start": 7
+        }
+      ],
+      "scrubbed": "use std<IP_ADDRESS>vector here"
+    },
+    "ipv6-dcolon-02": {
+      "findings": [
+        {
+          "byte_end": 5,
+          "byte_start": 3,
+          "end": 5,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.6,
+          "start": 3
+        },
+        {
+          "byte_end": 10,
+          "byte_start": 8,
+          "end": 10,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.6,
+          "start": 8
+        }
+      ],
+      "scrubbed": "Foo<IP_ADDRESS>Bar<IP_ADDRESS>baz"
+    },
+    "ipv6-dcolon-03": {
+      "findings": [
+        {
+          "byte_end": 2,
+          "byte_start": 0,
+          "end": 2,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.1,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<IP_ADDRESS>:"
+    },
+    "ipv6-eight-01": {
+      "findings": [
+        {
+          "byte_end": 20,
+          "byte_start": 0,
+          "end": 20,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.6,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<IP_ADDRESS>"
+    },
+    "ipv6-full-01": {
+      "findings": [
+        {
+          "byte_end": 39,
+          "byte_start": 0,
+          "end": 39,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.6,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<IP_ADDRESS>"
+    },
+    "ipv6-loopback-01": {
+      "findings": [
+        {
+          "byte_end": 2,
+          "byte_start": 0,
+          "end": 2,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.1,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<IP_ADDRESS>1"
+    },
+    "ipv6-loopback-02": {
+      "findings": [
+        {
+          "byte_end": 7,
+          "byte_start": 5,
+          "end": 7,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.1,
+          "start": 5
+        }
+      ],
+      "scrubbed": "addr <IP_ADDRESS>1"
+    },
+    "ipv6-mapped-01": {
+      "findings": [
+        {
+          "byte_end": 7,
+          "byte_start": 5,
+          "end": 7,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.1,
+          "start": 5
+        },
+        {
+          "byte_end": 21,
+          "byte_start": 12,
+          "end": 21,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.6,
+          "start": 12
+        }
+      ],
+      "scrubbed": "addr <IP_ADDRESS>ffff:<IP_ADDRESS> end"
+    },
+    "ipv6-mapped-02": {
+      "findings": [
+        {
+          "byte_end": 11,
+          "byte_start": 1,
+          "end": 11,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.6,
+          "start": 1
+        },
+        {
+          "byte_end": 17,
+          "byte_start": 8,
+          "end": 17,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.6,
+          "start": 8
+        }
+      ],
+      "scrubbed": "x<IP_ADDRESS>"
+    },
+    "ipv6-nat64-01": {
+      "findings": [
+        {
+          "byte_end": 9,
+          "byte_start": 0,
+          "end": 9,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.6,
+          "start": 0
+        },
+        {
+          "byte_end": 19,
+          "byte_start": 9,
+          "end": 19,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.6,
+          "start": 9
+        }
+      ],
+      "scrubbed": "<IP_ADDRESS><IP_ADDRESS>"
+    },
+    "ipv6-nomatch-01": {
+      "findings": [],
+      "scrubbed": "aa:bb:cc:dd:ee:ff"
+    },
+    "ipv6-nomatch-02": {
+      "findings": [],
+      "scrubbed": "meeting at 12:30:45"
+    },
+    "ipv6-upper-01": {
+      "findings": [
+        {
+          "byte_end": 6,
+          "byte_start": 0,
+          "end": 6,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.6,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<IP_ADDRESS>1"
+    },
+    "ipv6-zone-01": {
+      "findings": [
+        {
+          "byte_end": 6,
+          "byte_start": 0,
+          "end": 6,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.6,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<IP_ADDRESS>1%eth0"
+    },
+    "ipv6-zone-02": {
+      "findings": [],
+      "scrubbed": "fe80:%eth0"
+    },
+    "mixed-contained-01": {
+      "findings": [
+        {
+          "byte_end": 17,
+          "byte_start": 5,
+          "end": 17,
+          "entity_type": "PHONE_NUMBER",
+          "recognizer": "PhoneRecognizer",
+          "score": 0.4,
+          "start": 5
+        },
+        {
+          "byte_end": 29,
+          "byte_start": 5,
+          "end": 29,
+          "entity_type": "EMAIL_ADDRESS",
+          "recognizer": "EmailRecognizer",
+          "score": 1.0,
+          "start": 5
+        }
+      ],
+      "scrubbed": "mail <EMAIL_ADDRESS> now"
+    },
+    "mixed-contained-02": {
+      "findings": [
+        {
+          "byte_end": 34,
+          "byte_start": 0,
+          "end": 34,
+          "entity_type": "CRYPTO",
+          "recognizer": "CryptoRecognizer",
+          "score": 1.0,
+          "start": 0
+        },
+        {
+          "byte_end": 46,
+          "byte_start": 0,
+          "end": 46,
+          "entity_type": "EMAIL_ADDRESS",
+          "recognizer": "EmailRecognizer",
+          "score": 1.0,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<EMAIL_ADDRESS>"
+    },
+    "mixed-contained-03": {
+      "findings": [
+        {
+          "byte_end": 49,
+          "byte_start": 0,
+          "end": 49,
+          "entity_type": "API_KEY",
+          "recognizer": "api_key_recognizer",
+          "score": 0.9,
+          "start": 0
+        },
+        {
+          "byte_end": 49,
+          "byte_start": 15,
+          "end": 49,
+          "entity_type": "CRYPTO",
+          "recognizer": "CryptoRecognizer",
+          "score": 1.0,
+          "start": 15
+        }
+      ],
+      "scrubbed": "<API_KEY>"
+    },
+    "mixed-merge-crosstype-01": {
+      "findings": [
+        {
+          "byte_end": 16,
+          "byte_start": 0,
+          "end": 16,
+          "entity_type": "EMAIL_ADDRESS",
+          "recognizer": "EmailRecognizer",
+          "score": 1.0,
+          "start": 0
+        },
+        {
+          "byte_end": 26,
+          "byte_start": 17,
+          "end": 26,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.6,
+          "start": 17
+        }
+      ],
+      "scrubbed": "<EMAIL_ADDRESS> <IP_ADDRESS>"
+    },
+    "mixed-multi-01": {
+      "findings": [
+        {
+          "byte_end": 21,
+          "byte_start": 5,
+          "end": 21,
+          "entity_type": "EMAIL_ADDRESS",
+          "recognizer": "EmailRecognizer",
+          "score": 1.0,
+          "start": 5
+        },
+        {
+          "byte_end": 36,
+          "byte_start": 26,
+          "end": 36,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.6,
+          "start": 26
+        },
+        {
+          "byte_end": 52,
+          "byte_start": 40,
+          "end": 52,
+          "entity_type": "PHONE_NUMBER",
+          "recognizer": "PhoneRecognizer",
+          "score": 0.4,
+          "start": 40
+        }
+      ],
+      "scrubbed": "From <EMAIL_ADDRESS> via <IP_ADDRESS> at <PHONE_NUMBER>"
+    },
+    "mixed-multiline-01": {
+      "findings": [
+        {
+          "byte_end": 36,
+          "byte_start": 20,
+          "end": 36,
+          "entity_type": "EMAIL_ADDRESS",
+          "recognizer": "EmailRecognizer",
+          "score": 1.0,
+          "start": 20
+        },
+        {
+          "byte_end": 55,
+          "byte_start": 43,
+          "end": 55,
+          "entity_type": "PHONE_NUMBER",
+          "recognizer": "PhoneRecognizer",
+          "score": 0.75,
+          "start": 43
+        },
+        {
+          "byte_end": 80,
+          "byte_start": 61,
+          "end": 80,
+          "entity_type": "CREDIT_CARD",
+          "recognizer": "CreditCardRecognizer",
+          "score": 1.0,
+          "start": 61
+        },
+        {
+          "byte_end": 96,
+          "byte_start": 85,
+          "end": 96,
+          "entity_type": "US_SSN",
+          "recognizer": "UsSsnRecognizer",
+          "score": 0.85,
+          "start": 85
+        }
+      ],
+      "scrubbed": "Contact sheet\nemail <EMAIL_ADDRESS>\nphone <PHONE_NUMBER>\ncard <CREDIT_CARD>\nssn <SSN>"
+    },
+    "mixed-partial-overlap-01": {
+      "findings": [
+        {
+          "byte_end": 17,
+          "byte_start": 0,
+          "end": 17,
+          "entity_type": "CREDIT_CARD",
+          "recognizer": "CreditCardRecognizer",
+          "score": 1.0,
+          "start": 0
+        },
+        {
+          "byte_end": 25,
+          "byte_start": 14,
+          "end": 25,
+          "entity_type": "US_SSN",
+          "recognizer": "UsSsnRecognizer",
+          "score": 0.5,
+          "start": 14
+        }
+      ],
+      "scrubbed": "<CREDIT_CARD><SSN>"
+    },
+    "nopii-empty-01": {
+      "findings": [],
+      "scrubbed": ""
+    },
+    "nopii-prose-01": {
+      "findings": [],
+      "scrubbed": "The quick brown fox jumps over the lazy dog."
+    },
+    "nopii-version-01": {
+      "findings": [],
+      "scrubbed": "version 1.2.3 released"
+    },
+    "nopii-whitespace-01": {
+      "findings": [],
+      "scrubbed": "   \n\t "
+    },
+    "offset-accent-01": {
+      "findings": [
+        {
+          "byte_end": 33,
+          "byte_start": 14,
+          "end": 31,
+          "entity_type": "CREDIT_CARD",
+          "recognizer": "CreditCardRecognizer",
+          "score": 1.0,
+          "start": 12
+        }
+      ],
+      "scrubbed": "Caf\u00e9 cr\u00e8me: <CREDIT_CARD>"
+    },
+    "offset-cjk-01": {
+      "findings": [
+        {
+          "byte_end": 41,
+          "byte_start": 25,
+          "end": 25,
+          "entity_type": "EMAIL_ADDRESS",
+          "recognizer": "EmailRecognizer",
+          "score": 1.0,
+          "start": 9
+        }
+      ],
+      "scrubbed": "\u65e5\u672c\u8a9e\u306e\u30c6\u30ad\u30b9\u30c8 <EMAIL_ADDRESS>"
+    },
+    "offset-combining-01": {
+      "findings": [
+        {
+          "byte_end": 20,
+          "byte_start": 4,
+          "end": 19,
+          "entity_type": "EMAIL_ADDRESS",
+          "recognizer": "EmailRecognizer",
+          "score": 1.0,
+          "start": 3
+        }
+      ],
+      "scrubbed": "e\u0301 <EMAIL_ADDRESS>"
+    },
+    "offset-cyrillic-01": {
+      "findings": [
+        {
+          "byte_end": 23,
+          "byte_start": 14,
+          "end": 17,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.6,
+          "start": 8
+        },
+        {
+          "byte_end": 38,
+          "byte_start": 27,
+          "end": 31,
+          "entity_type": "US_SSN",
+          "recognizer": "UsSsnRecognizer",
+          "score": 0.5,
+          "start": 20
+        }
+      ],
+      "scrubbed": "\u041f\u0440\u0438\u0432\u0435\u0442! <IP_ADDRESS> \u0438 <SSN>"
+    },
+    "offset-emoji-01": {
+      "findings": [
+        {
+          "byte_end": 25,
+          "byte_start": 9,
+          "end": 19,
+          "entity_type": "EMAIL_ADDRESS",
+          "recognizer": "EmailRecognizer",
+          "score": 1.0,
+          "start": 3
+        }
+      ],
+      "scrubbed": "\ud83d\ude00\ud83d\ude00 <EMAIL_ADDRESS> \ud83d\ude00"
+    },
+    "offset-emoji-02": {
+      "findings": [
+        {
+          "byte_end": 25,
+          "byte_start": 9,
+          "end": 22,
+          "entity_type": "PHONE_NUMBER",
+          "recognizer": "PhoneRecognizer",
+          "score": 0.4,
+          "start": 6
+        },
+        {
+          "byte_end": 58,
+          "byte_start": 36,
+          "end": 52,
+          "entity_type": "IBAN_CODE",
+          "recognizer": "IbanRecognizer",
+          "score": 1.0,
+          "start": 30
+        },
+        {
+          "byte_end": 92,
+          "byte_start": 64,
+          "end": 83,
+          "entity_type": "API_KEY",
+          "recognizer": "api_key_recognizer",
+          "score": 0.9,
+          "start": 55
+        },
+        {
+          "byte_end": 132,
+          "byte_start": 98,
+          "end": 120,
+          "entity_type": "CRYPTO",
+          "recognizer": "CryptoRecognizer",
+          "score": 1.0,
+          "start": 86
+        }
+      ],
+      "scrubbed": "\ud83d\ude00 tel <PHONE_NUMBER> \ud83d\ude00 iban <IBAN_CODE> \ud83d\ude00 <API_KEY> \ud83d\ude00 <CRYPTO>"
+    },
+    "phone-adj-01": {
+      "findings": [
+        {
+          "byte_end": 14,
+          "byte_start": 4,
+          "end": 14,
+          "entity_type": "PHONE_NUMBER",
+          "recognizer": "PhoneRecognizer",
+          "score": 0.4,
+          "start": 4
+        }
+      ],
+      "scrubbed": "tel:<PHONE_NUMBER>"
+    },
+    "phone-adj-02": {
+      "findings": [],
+      "scrubbed": "x2125550123"
+    },
+    "phone-adj-03": {
+      "findings": [],
+      "scrubbed": "\u00e92125550123"
+    },
+    "phone-ca-01": {
+      "findings": [
+        {
+          "byte_end": 12,
+          "byte_start": 0,
+          "end": 12,
+          "entity_type": "PHONE_NUMBER",
+          "recognizer": "PhoneRecognizer",
+          "score": 0.4,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<PHONE_NUMBER>"
+    },
+    "phone-context-01": {
+      "findings": [
+        {
+          "byte_end": 23,
+          "byte_start": 11,
+          "end": 23,
+          "entity_type": "PHONE_NUMBER",
+          "recognizer": "PhoneRecognizer",
+          "score": 0.4,
+          "start": 11
+        }
+      ],
+      "scrubbed": "Call me at <PHONE_NUMBER>"
+    },
+    "phone-context-02": {
+      "findings": [
+        {
+          "byte_end": 24,
+          "byte_start": 12,
+          "end": 24,
+          "entity_type": "PHONE_NUMBER",
+          "recognizer": "PhoneRecognizer",
+          "score": 0.4,
+          "start": 12
+        }
+      ],
+      "scrubbed": "Reach me at <PHONE_NUMBER>"
+    },
+    "phone-context-03": {
+      "findings": [
+        {
+          "byte_end": 18,
+          "byte_start": 6,
+          "end": 18,
+          "entity_type": "PHONE_NUMBER",
+          "recognizer": "PhoneRecognizer",
+          "score": 0.75,
+          "start": 6
+        }
+      ],
+      "scrubbed": "phone <PHONE_NUMBER>"
+    },
+    "phone-de-01": {
+      "findings": [
+        {
+          "byte_end": 14,
+          "byte_start": 0,
+          "end": 14,
+          "entity_type": "PHONE_NUMBER",
+          "recognizer": "PhoneRecognizer",
+          "score": 0.4,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<PHONE_NUMBER>"
+    },
+    "phone-de-02": {
+      "findings": [
+        {
+          "byte_end": 11,
+          "byte_start": 0,
+          "end": 11,
+          "entity_type": "PHONE_NUMBER",
+          "recognizer": "PhoneRecognizer",
+          "score": 0.4,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<PHONE_NUMBER>"
+    },
+    "phone-in-01": {
+      "findings": [
+        {
+          "byte_end": 15,
+          "byte_start": 0,
+          "end": 15,
+          "entity_type": "PHONE_NUMBER",
+          "recognizer": "PhoneRecognizer",
+          "score": 0.4,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<PHONE_NUMBER>"
+    },
+    "phone-merge-space-01": {
+      "findings": [
+        {
+          "byte_end": 12,
+          "byte_start": 0,
+          "end": 12,
+          "entity_type": "PHONE_NUMBER",
+          "recognizer": "PhoneRecognizer",
+          "score": 0.4,
+          "start": 0
+        },
+        {
+          "byte_end": 25,
+          "byte_start": 13,
+          "end": 25,
+          "entity_type": "PHONE_NUMBER",
+          "recognizer": "PhoneRecognizer",
+          "score": 0.4,
+          "start": 13
+        }
+      ],
+      "scrubbed": "<PHONE_NUMBER>"
+    },
+    "phone-negative-date-01": {
+      "findings": [],
+      "scrubbed": "released on 2026-12-05 at 07:00"
+    },
+    "phone-negative-dotted-01": {
+      "findings": [
+        {
+          "byte_end": 17,
+          "byte_start": 6,
+          "end": 17,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.6,
+          "start": 6
+        }
+      ],
+      "scrubbed": "build <IP_ADDRESS>.50 done"
+    },
+    "phone-negative-order-id-01": {
+      "findings": [],
+      "scrubbed": "order 2026120507001234 shipped"
+    },
+    "phone-negative-version-01": {
+      "findings": [],
+      "scrubbed": "upgrade to version 1.63.0.2026"
+    },
+    "phone-nomatch-01": {
+      "findings": [],
+      "scrubbed": "released on 2024-01-15"
+    },
+    "phone-reject-01": {
+      "findings": [
+        {
+          "byte_end": 12,
+          "byte_start": 0,
+          "end": 12,
+          "entity_type": "PHONE_NUMBER",
+          "recognizer": "PhoneRecognizer",
+          "score": 0.4,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<PHONE_NUMBER>"
+    },
+    "phone-reject-02": {
+      "findings": [],
+      "scrubbed": "555-0100"
+    },
+    "phone-ssn-overlap-01": {
+      "findings": [
+        {
+          "byte_end": 11,
+          "byte_start": 0,
+          "end": 11,
+          "entity_type": "US_SSN",
+          "recognizer": "UsSsnRecognizer",
+          "score": 0.5,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<SSN>"
+    },
+    "phone-uk-01": {
+      "findings": [
+        {
+          "byte_end": 16,
+          "byte_start": 0,
+          "end": 16,
+          "entity_type": "PHONE_NUMBER",
+          "recognizer": "PhoneRecognizer",
+          "score": 0.4,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<PHONE_NUMBER>"
+    },
+    "phone-uk-02": {
+      "findings": [
+        {
+          "byte_end": 13,
+          "byte_start": 0,
+          "end": 13,
+          "entity_type": "PHONE_NUMBER",
+          "recognizer": "PhoneRecognizer",
+          "score": 0.4,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<PHONE_NUMBER>"
+    },
+    "phone-us-01": {
+      "findings": [
+        {
+          "byte_end": 12,
+          "byte_start": 0,
+          "end": 12,
+          "entity_type": "PHONE_NUMBER",
+          "recognizer": "PhoneRecognizer",
+          "score": 0.4,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<PHONE_NUMBER>"
+    },
+    "phone-us-02": {
+      "findings": [
+        {
+          "byte_end": 14,
+          "byte_start": 0,
+          "end": 14,
+          "entity_type": "PHONE_NUMBER",
+          "recognizer": "PhoneRecognizer",
+          "score": 0.4,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<PHONE_NUMBER>"
+    },
+    "phone-us-03": {
+      "findings": [
+        {
+          "byte_end": 10,
+          "byte_start": 0,
+          "end": 10,
+          "entity_type": "PHONE_NUMBER",
+          "recognizer": "PhoneRecognizer",
+          "score": 0.4,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<PHONE_NUMBER>"
+    },
+    "phone-us-04": {
+      "findings": [
+        {
+          "byte_end": 15,
+          "byte_start": 0,
+          "end": 15,
+          "entity_type": "PHONE_NUMBER",
+          "recognizer": "PhoneRecognizer",
+          "score": 0.4,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<PHONE_NUMBER>"
+    },
+    "ssn-boundary-01": {
+      "findings": [],
+      "scrubbed": "x900-43-2378"
+    },
+    "ssn-boundary-02": {
+      "findings": [
+        {
+          "byte_end": 10,
+          "byte_start": 0,
+          "end": 10,
+          "entity_type": "PHONE_NUMBER",
+          "recognizer": "PhoneRecognizer",
+          "score": 0.4,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<PHONE_NUMBER>"
+    },
+    "ssn-context-01": {
+      "findings": [
+        {
+          "byte_end": 19,
+          "byte_start": 10,
+          "end": 19,
+          "entity_type": "US_SSN",
+          "recognizer": "UsSsnRecognizer",
+          "score": 0.4,
+          "start": 10
+        }
+      ],
+      "scrubbed": "my ssn is <SSN>"
+    },
+    "ssn-context-02": {
+      "findings": [
+        {
+          "byte_end": 21,
+          "byte_start": 10,
+          "end": 21,
+          "entity_type": "US_SSN",
+          "recognizer": "UsSsnRecognizer",
+          "score": 0.85,
+          "start": 10
+        }
+      ],
+      "scrubbed": "my ssn is <SSN>"
+    },
+    "ssn-invalid-01": {
+      "findings": [],
+      "scrubbed": "900-43.2378"
+    },
+    "ssn-invalid-02": {
+      "findings": [],
+      "scrubbed": "111-11-1111"
+    },
+    "ssn-invalid-03": {
+      "findings": [],
+      "scrubbed": "900-00-2378"
+    },
+    "ssn-invalid-04": {
+      "findings": [],
+      "scrubbed": "000-43-2378"
+    },
+    "ssn-invalid-05": {
+      "findings": [],
+      "scrubbed": "123-45-6789"
+    },
+    "ssn-invalid-06": {
+      "findings": [],
+      "scrubbed": "987-65-4320"
+    },
+    "ssn-invalid-07": {
+      "findings": [],
+      "scrubbed": "900-43-0000"
+    },
+    "ssn-invalid-08": {
+      "findings": [],
+      "scrubbed": "666-43-2378"
+    },
+    "ssn-invalid-09": {
+      "findings": [
+        {
+          "byte_end": 11,
+          "byte_start": 0,
+          "end": 11,
+          "entity_type": "PHONE_NUMBER",
+          "recognizer": "PhoneRecognizer",
+          "score": 0.4,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<PHONE_NUMBER>"
+    },
+    "ssn-merge-space-01": {
+      "findings": [
+        {
+          "byte_end": 11,
+          "byte_start": 0,
+          "end": 11,
+          "entity_type": "US_SSN",
+          "recognizer": "UsSsnRecognizer",
+          "score": 0.5,
+          "start": 0
+        },
+        {
+          "byte_end": 23,
+          "byte_start": 12,
+          "end": 23,
+          "entity_type": "US_SSN",
+          "recognizer": "UsSsnRecognizer",
+          "score": 0.5,
+          "start": 12
+        }
+      ],
+      "scrubbed": "<SSN>"
+    },
+    "ssn-pos-01": {
+      "findings": [
+        {
+          "byte_end": 21,
+          "byte_start": 10,
+          "end": 21,
+          "entity_type": "US_SSN",
+          "recognizer": "UsSsnRecognizer",
+          "score": 0.5,
+          "start": 10
+        }
+      ],
+      "scrubbed": "my number <SSN> ok"
+    },
+    "ssn-pos-02": {
+      "findings": [
+        {
+          "byte_end": 11,
+          "byte_start": 0,
+          "end": 11,
+          "entity_type": "US_SSN",
+          "recognizer": "UsSsnRecognizer",
+          "score": 0.5,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<SSN>"
+    },
+    "ssn-pos-dot-01": {
+      "findings": [
+        {
+          "byte_end": 15,
+          "byte_start": 4,
+          "end": 15,
+          "entity_type": "US_SSN",
+          "recognizer": "UsSsnRecognizer",
+          "score": 0.5,
+          "start": 4
+        }
+      ],
+      "scrubbed": "ref <SSN> ok"
+    },
+    "ssn-prefix-near-01": {
+      "findings": [
+        {
+          "byte_end": 11,
+          "byte_start": 0,
+          "end": 11,
+          "entity_type": "US_SSN",
+          "recognizer": "UsSsnRecognizer",
+          "score": 0.5,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<SSN>"
+    },
+    "ssn-unicode-01": {
+      "findings": [],
+      "scrubbed": "\u00e9900-43-2378"
+    },
+    "ssn-weak-01": {
+      "findings": [
+        {
+          "byte_end": 15,
+          "byte_start": 6,
+          "end": 15,
+          "entity_type": "US_SSN",
+          "recognizer": "UsSsnRecognizer",
+          "score": 0.05,
+          "start": 6
+        }
+      ],
+      "scrubbed": "order <SSN> shipped"
+    },
+    "ssn-weak-02": {
+      "findings": [
+        {
+          "byte_end": 10,
+          "byte_start": 0,
+          "end": 10,
+          "entity_type": "US_SSN",
+          "recognizer": "UsSsnRecognizer",
+          "score": 0.05,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<SSN>"
+    },
+    "ssn-weak-03": {
+      "findings": [
+        {
+          "byte_end": 10,
+          "byte_start": 0,
+          "end": 10,
+          "entity_type": "US_SSN",
+          "recognizer": "UsSsnRecognizer",
+          "score": 0.05,
+          "start": 0
+        }
+      ],
+      "scrubbed": "<SSN>"
+    },
+    "ssn-weak-04": {
+      "findings": [
+        {
+          "byte_end": 14,
+          "byte_start": 4,
+          "end": 14,
+          "entity_type": "US_SSN",
+          "recognizer": "UsSsnRecognizer",
+          "score": 0.05,
+          "start": 4
+        }
+      ],
+      "scrubbed": "zip <SSN>"
+    }
+  },
+  "values": {
+    "value-dict-names-collide-01": {
+      "scrubbed": {
+        "<EMAIL_ADDRESS>": 1,
+        "<EMAIL_ADDRESS>_2": 2
+      }
+    },
+    "value-dict-names-collide-02": {
+      "scrubbed": {
+        "<EMAIL_ADDRESS>": 2,
+        "<EMAIL_ADDRESS>_2": 1
+      }
+    },
+    "value-dict-names-collide-03": {
+      "scrubbed": {
+        "<EMAIL_ADDRESS>": 5,
+        "<EMAIL_ADDRESS>_2": 0,
+        "<EMAIL_ADDRESS>_3": 1
+      }
+    },
+    "value-dict-nested-01": {
+      "scrubbed": {
+        "count": 3,
+        "user": {
+          "contact": "write to <EMAIL_ADDRESS>",
+          "host": "<IP_ADDRESS>"
+        }
+      }
+    },
+    "value-empty-01": {
+      "scrubbed": ""
+    },
+    "value-event-exception-01": {
+      "scrubbed": "ValueError: could not charge <CREDIT_CARD> for <EMAIL_ADDRESS>"
+    },
+    "value-event-stacktrace-01": {
+      "scrubbed": "Traceback (most recent call last):\n  File \"app.py\", line 3, in <module>\n    send(\"<EMAIL_ADDRESS>\")"
+    },
+    "value-int-01": {
+      "scrubbed": "<CREDIT_CARD>"
+    },
+    "value-json-array-01": {
+      "scrubbed": "[\"<EMAIL_ADDRESS>\", 1, 2.5, null]"
+    },
+    "value-json-bom-01": {
+      "scrubbed": "\ufeff{\"e\":\"<EMAIL_ADDRESS>\"}"
+    },
+    "value-json-dupkeys-01": {
+      "scrubbed": "{\"a\": 3, \"b\": 2}"
+    },
+    "value-json-lone-surrogate-01": {
+      "scrubbed": "{\"x\": \"[REDACTED: could not be scanned]\"}"
+    },
+    "value-json-names-collide-01": {
+      "scrubbed": "{\"<EMAIL_ADDRESS>\": 1, \"<EMAIL_ADDRESS>_2\": 2}"
+    },
+    "value-json-nan-01": {
+      "scrubbed": "{\"x\": NaN, \"e\": \"<EMAIL_ADDRESS>\"}"
+    },
+    "value-json-nested-01": {
+      "scrubbed": "{\"note\": \"{\\\"inner\\\": \\\"<EMAIL_ADDRESS>\\\"}\"}"
+    },
+    "value-json-nonascii-01": {
+      "scrubbed": "{\"a\":\"caf\u00e9\"}"
+    },
+    "value-json-nonascii-02": {
+      "scrubbed": "{\"msg\": \"Gr\u00fc\u00dfe an <EMAIL_ADDRESS> \ud83d\ude00\"}"
+    },
+    "value-json-number-field-01": {
+      "scrubbed": "{\"phone\": 2125550123}"
+    },
+    "value-json-numbers-01": {
+      "scrubbed": "[1.10, 1E2, 12345678901234567890, -0, -0.0, 1e400, 1e16, 1e-7]"
+    },
+    "value-json-object-01": {
+      "scrubbed": "{\"msg\": \"reach <EMAIL_ADDRESS>\"}"
+    },
+    "value-json-pii-name-01": {
+      "scrubbed": "{\"<EMAIL_ADDRESS>\": \"x\"}"
+    },
+    "value-json-raw-newline-01": {
+      "scrubbed": "{\"e\":\"line one\n<EMAIL_ADDRESS>\"}"
+    },
+    "value-json-scalar-01": {
+      "scrubbed": "\"<EMAIL_ADDRESS>\""
+    },
+    "value-json-scalar-02": {
+      "scrubbed": "<PHONE_NUMBER>"
+    },
+    "value-json-trailing-comma-01": {
+      "scrubbed": "{\"phone\": <PHONE_NUMBER>,}"
+    },
+    "value-key-media-01": {
+      "scrubbed": {
+        "data:image/png;base64,x <EMAIL_ADDRESS>": 1,
+        "{\"e\":\"<EMAIL_ADDRESS>\"}": 2
+      }
+    },
+    "value-list-mixed-01": {
+      "scrubbed": [
+        "<EMAIL_ADDRESS>",
+        42,
+        null,
+        true,
+        3.5,
+        {
+          "addr": "<IP_ADDRESS>"
+        }
+      ]
+    },
+    "value-media-audio-01": {
+      "scrubbed": "data:audio/wav;base64,UklGR user@example.com 212-555-0123"
+    },
+    "value-media-image-01": {
+      "scrubbed": "data:image/png;base64,AAAA user@example.com"
+    },
+    "value-media-in-json-01": {
+      "scrubbed": "[\"data:image/png;base64,x user@example.com\", \"<EMAIL_ADDRESS>\"]"
+    },
+    "value-media-leading-space-01": {
+      "scrubbed": " data:image/png;base64,AAAA <EMAIL_ADDRESS>"
+    },
+    "value-media-octet-01": {
+      "scrubbed": "data:application/octet-streamXYZ user@example.com"
+    },
+    "value-media-text-01": {
+      "scrubbed": "data:text/plain,<EMAIL_ADDRESS>"
+    },
+    "value-media-upper-01": {
+      "scrubbed": "DATA:image/png;base64,AAAA <EMAIL_ADDRESS>"
+    },
+    "value-media-video-01": {
+      "scrubbed": "data:video/mp4;base64,AAAA 4111 1111 1111 1111"
+    },
+    "value-messages-blocks-01": {
+      "scrubbed": "[{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"call <PHONE_NUMBER> or ip <IP_ADDRESS>\"}]}]"
+    },
+    "value-messages-openai-01": {
+      "scrubbed": "[{\"role\": \"user\", \"content\": \"my card is <CREDIT_CARD> and mail <EMAIL_ADDRESS>\"}, {\"role\": \"assistant\", \"content\": \"noted\"}]"
+    },
+    "value-scalars-01": {
+      "scrubbed": [
+        2125550123,
+        true,
+        false,
+        null,
+        0,
+        -1.5
+      ]
+    },
+    "value-tool-args-01": {
+      "scrubbed": "{\"to\": \"<EMAIL_ADDRESS>\", \"ssn\": \"123-45-6789\", \"count\": 3}"
+    }
+  }
+}
