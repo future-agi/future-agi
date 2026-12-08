@@ -3,8 +3,8 @@
 
     service_receipt.py OUT.json
 
-Run in futureagi after the compose health gate and before any pytest. The
-services use floating tags (postgres:16-alpine, redis:7-alpine,
+Run in futureagi after the compose health gate and before any pytest. Some
+services use floating tags (redis:7-alpine,
 clickhouse/clickhouse-server:25.3-alpine), so the tag alone does not say what
 a run tested against. key.sh already hashes the running image IDs into the
 migrated-DB key, which is in receipt.json and must agree across shards, but a

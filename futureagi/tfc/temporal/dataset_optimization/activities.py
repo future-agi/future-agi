@@ -472,8 +472,6 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
             try:
                 from ee.agenthub.fix_your_agent.fix_your_agent import FixYourAgent
             except ImportError:
-                from temporalio.exceptions import ApplicationError
-
                 raise ApplicationError(
                     "Dataset optimization requires ee.agenthub (EE).",
                     type="FeatureUnavailable",
@@ -522,8 +520,6 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
                     normalize_prompt_text,
                 )
             except ImportError:
-                from temporalio.exceptions import ApplicationError
-
                 raise ApplicationError(
                     "Dataset optimization requires ee.agent_opt (EE).",
                     type="FeatureUnavailable",

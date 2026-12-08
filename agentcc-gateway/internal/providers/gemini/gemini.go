@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 	"github.com/futureagi/agentcc-gateway/internal/providers/gauth"
@@ -269,17 +270,23 @@ func validateToolPolicy(req *models.ChatCompletionRequest) error {
 	// only to function declarations that we translate ourselves.
 	for _, tool := range req.Tools {
 		if !tool.IsFunction() && tool.HasNonDirectCallerPolicy() {
-			return models.ErrBadRequest("unsupported_tool_policy", "gemini cannot enforce allowed_callers")
+			return models.ErrToolRefusal("unsupported_tool_policy", "gemini cannot enforce allowed_callers")
 		}
 	}
 	allowed, err := models.ParseAllowedToolsChoice(req.ToolChoice)
 	if err != nil {
-		return models.ErrBadRequest("invalid_tool_choice", err.Error())
+		return models.ErrToolRefusal("invalid_tool_choice", err.Error())
 	}
 	if allowed != nil {
 		if _, err := allowed.Filter(req.Tools); err != nil {
-			return models.ErrBadRequest("invalid_tool_choice", err.Error())
+			return models.ErrToolRefusal("invalid_tool_choice", err.Error())
 		}
+		return nil
+	}
+	// Any other tool_choice must map to a Gemini function-calling config or be
+	// refused. The message is constant so the 400 does not reflect the request.
+	if _, err := parseToolChoice(req.ToolChoice); err != nil {
+		return models.ErrToolRefusal("invalid_tool_choice", err.Error())
 	}
 	return nil
 }
@@ -445,7 +452,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					return
 				}
 				slog.Warn("gemini: error parsing stream data",
-					"error", err,
+					models.ErrorTypeAttr(err),
 					"provider", p.id,
 				)
 				continue
@@ -588,21 +595,19 @@ func (p *Provider) buildNativeURL(model string, action string) string {
 }
 
 // setNativeGenAIHeaders sets headers for native GenAI pass-through requests.
+//
+// Upstream authenticates with this provider's configured credential, on the
+// Gemini API and on Vertex AI alike. Caller headers are limited to the ones
+// genaifmt allows, and the credential is set after every other header, so no
+// caller header can replace it or travel next to it.
 func (p *Provider) setNativeGenAIHeaders(req *http.Request, headers map[string]string) {
 	req.Header.Set("Content-Type", "application/json")
 
-	// Set auth based on provider type.
-	if p.vertexAI {
-		if tok := p.bearerToken(); tok != "" {
-			req.Header.Set("Authorization", "Bearer "+tok)
-		}
-	} else if !p.vertexAI && p.apiKey != "" {
-		req.Header.Set("x-goog-api-key", p.apiKey)
-	}
-
-	// Forward caller-provided headers (e.g., x-goog-api-client).
+	// Forward allowed caller-provided headers (e.g., x-goog-api-client).
 	for k, v := range headers {
-		req.Header.Set(k, v)
+		if genaifmt.IsForwardedHeader(k) {
+			req.Header.Set(k, v)
+		}
 	}
 
 	// Apply provider config headers (lower priority — don't overwrite).
@@ -611,6 +616,8 @@ func (p *Provider) setNativeGenAIHeaders(req *http.Request, headers map[string]s
 			req.Header.Set(k, v)
 		}
 	}
+
+	p.setAPIKey(req)
 }
 
 // semaphoreReadCloser wraps an io.ReadCloser to release a semaphore on Close.
