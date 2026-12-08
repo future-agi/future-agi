@@ -94,7 +94,7 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
   });
 
   const onSubmit = (data) => {
-    if (!canEdit || !data.projectName.trim()) {
+    if (!data.projectName.trim()) {
       return;
     }
     const payload = {
@@ -337,12 +337,18 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
                     mt: -1.5,
                   }}
                 >
-                  <ButtonBase disabled={!canEdit} onClick={() => setValue("samplingRate", 0)}>
+                  <ButtonBase
+                    disabled={!canEdit}
+                    onClick={() => setValue("samplingRate", 0)}
+                  >
                     <Typography typography="s2" fontWeight="fontWeightMedium">
                       0%
                     </Typography>
                   </ButtonBase>
-                  <ButtonBase disabled={!canEdit} onClick={() => setValue("samplingRate", 100)}>
+                  <ButtonBase
+                    disabled={!canEdit}
+                    onClick={() => setValue("samplingRate", 100)}
+                  >
                     <Typography typography="s2" fontWeight="fontWeightMedium">
                       100%
                     </Typography>
@@ -357,6 +363,17 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
               padding: theme.spacing(1.5),
             }}
           >
+            {!canDelete && (
+              <Typography
+                variant="s3"
+                color="text.secondary"
+                sx={{ mr: "auto" }}
+              >
+                {canEdit
+                  ? "Only workspace or organization admins can delete projects."
+                  : "Ask a workspace admin for edit access."}
+              </Typography>
+            )}
             <Button
               aria-label="Cancel-configure-project"
               variant="outlined"

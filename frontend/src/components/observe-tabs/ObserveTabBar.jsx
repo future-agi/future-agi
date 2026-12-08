@@ -211,7 +211,6 @@ const ObserveTabBar = ({
 
   const handleSaveViewConfirm = useCallback(
     (name) => {
-      if (!showCreateView) return;
       setIsSavingView(true);
       const snapshot = getViewConfig?.() ?? null;
       const tabType = resolveTabType();
@@ -242,7 +241,7 @@ const ObserveTabBar = ({
         },
       );
     },
-    [showCreateView, projectId, createSavedView, onTabChange, getViewConfig, resolveTabType],
+    [projectId, createSavedView, onTabChange, getViewConfig, resolveTabType],
   );
 
   // DnD sensors — require 5px of movement before starting drag

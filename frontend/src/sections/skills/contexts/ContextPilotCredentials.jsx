@@ -302,6 +302,8 @@ function CredentialPanel({
             disabled={issue.isPending}
             onClick={() => {
               setCopyState("");
+              // Until the server confirms, a retry resends this exact request (same key, same expiry), so an
+              // already-issued key is replayed instead of a second one being created.
               pendingIssue.current ??= {
                 ...consumeCredentialInput({
                   kind, resourceId, days,
@@ -320,7 +322,7 @@ function CredentialPanel({
         {issue.isError && (
           <Alert severity="error">
             Creation was not confirmed. Retrying reuses the same request.
-            Starting a new request may create a second key.
+            Starting a new request may create a second key.{" "}
             <Button size="small" onClick={() => {
               pendingIssue.current = null;
               issue.reset();
@@ -464,6 +466,8 @@ function CredentialPanel({
   );
 }
 
+// A pending request belongs to one key target. Another version, label or resource starts from a clean panel, so
+// it can never resend a request made for a different target.
 export default function ContextPilotCredentials(props) {
   const { kind = "agent_context", resourceId = props.contextId, label, snapshot } = props;
   const target = JSON.stringify([kind, resourceId, label, label ? null : snapshot.versionId]);

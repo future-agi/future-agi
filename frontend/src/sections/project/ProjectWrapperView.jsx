@@ -51,9 +51,10 @@ const ProjectWrapperView = () => {
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const location = useLocation();
   const gridRef = useRef(null);
-  const currentTab = location.pathname.split("/").filter(Boolean).pop();
+  const currentTab = location.pathname.split("/").pop();
   const observePermissions = useObserveProjectPermissions();
-  const canDelete = currentTab !== "observe" || observePermissions.canDelete;
+  // Only prototype projects skip the Observe role check.
+  const canDelete = currentTab === "prototype" || observePermissions.canDelete;
   const { enqueueSnackbar } = useSnackbar();
   const queryClient = useQueryClient();
   const { data, isLoading, isError, error, refetch } = useQuery(
@@ -291,7 +292,10 @@ const ProjectWrapperView = () => {
                     label: "Delete",
                     icon: "solar:trash-bin-trash-linear",
                     onClick: handleDelete,
-                    hidden: !canDelete,
+                    disabled: !canDelete,
+                    tooltip: canDelete
+                      ? undefined
+                      : "Only workspace or organization admins can delete projects.",
                   },
                 ]}
               />
@@ -353,7 +357,6 @@ const ProjectWrapperView = () => {
                 color="error"
                 size="small"
                 onClick={confirmDelete}
-                disabled={!canDelete}
                 loading={isDeleting}
               >
                 <Typography variant="s2" fontWeight="fontWeightSemiBold">

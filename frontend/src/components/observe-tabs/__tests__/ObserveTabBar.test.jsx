@@ -12,16 +12,18 @@ import ObserveTabBar, { typingInto } from "../ObserveTabBar";
 import { ObserveHeaderContext } from "src/sections/project/context/ObserveHeaderContext";
 import { setInsightsHubOverride } from "src/sections/insights-hub/insightsHubFlag";
 
+// Creating a view needs edit rights on Observe projects in this workspace.
 const workspace = vi.hoisted(() => ({
   currentWorkspaceId: "ws",
   currentWorkspaceRole: "workspace_member",
   isReady: true,
 }));
-vi.mock("src/contexts/WorkspaceContext", () => ({ useWorkspace: () => workspace }));
+vi.mock("src/contexts/WorkspaceContext", () => ({
+  useWorkspace: () => workspace,
+}));
 vi.mock("src/contexts/OrganizationContext", () => ({
   useOrganization: () => ({ currentOrganizationId: "org", isReady: true }),
 }));
-vi.mock("src/auth/hooks", () => ({ useAuthContext: () => ({ user: { id: "reader" } }) }));
 
 const mockCreateSavedView = vi.fn();
 let mockSavedViewsList = [];
@@ -138,9 +140,14 @@ describe("ObserveTabBar — Query integration", () => {
   });
 });
 
-describe("ObserveTabBar — Save View snapshots current filters", () => {
+describe("ObserveTabBar — workspace roles", () => {
   beforeEach(() => {
-    mockCreateSavedView.mockReset();
+    mockSavedViewsList = [
+      { id: "saved", name: "Saved traces", tab_type: "traces" },
+    ];
+  });
+  afterEach(() => {
+    workspace.currentWorkspaceRole = "workspace_member";
     mockSavedViewsList = [];
   });
 
@@ -148,16 +155,27 @@ describe("ObserveTabBar — Save View snapshots current filters", () => {
     "keeps saved views readable without offering Create view for role %s",
     (role) => {
       workspace.currentWorkspaceRole = role;
-      try {
-        mockSavedViewsList = [{ id: "saved", name: "Saved traces", tab_type: "traces" }];
-        renderWithCtx();
-        expect(screen.getByText("Saved traces")).toBeVisible();
-        expect(document.querySelector("[data-create-view-btn]")).toBeNull();
-      } finally {
-        workspace.currentWorkspaceRole = "workspace_member";
-      }
+      renderWithCtx();
+      expect(screen.getByText("Saved traces")).toBeVisible();
+      expect(document.querySelector("[data-create-view-btn]")).toBeNull();
     },
   );
+
+  it.each(["workspace_member", "workspace_admin"])(
+    "offers Create view to role %s",
+    (role) => {
+      workspace.currentWorkspaceRole = role;
+      renderWithCtx();
+      expect(document.querySelector("[data-create-view-btn]")).not.toBeNull();
+    },
+  );
+});
+
+describe("ObserveTabBar — Save View snapshots current filters", () => {
+  beforeEach(() => {
+    mockCreateSavedView.mockReset();
+    mockSavedViewsList = [];
+  });
 
   it("passes ctx.getViewConfig() output as config in createSavedView", async () => {
     const snapshot = {
