@@ -296,21 +296,18 @@ test('OBS-E2E-009: catalog permissions follow explicit scope and membership remo
         const own = await read<CatalogPage>(scopes.viewer, METRICS, { ...f.metrics, page_size: 25 });
         expect(own.result.metrics.map(m => m.property_id).sort()).toEqual([...f.ids].sort());
         expect((await scopes.send(scopes.withWorkspace(scopes.viewer, a2.workspaceId), 'POST', METRICS, f.metrics)).status).toBe(403);
-        // Foreign workspace headers do not identify a workspace in the current
-        // org. authentication.py falls back to an own workspace (H1's separate
-        // non-disclosure contract), not necessarily 403. Do not claim its
-        // implicit selection is fixed: accept only an exact authorized ID set.
         const { project_ids, ...workspaceQuery } = f.metrics;
-        const fallback = await read<CatalogPage>(scopes.withWorkspace(scopes.member, scopes.ownerB.workspaceId),
-          METRICS, { ...workspaceQuery, page_size: 25 });
-        const allowedSets = [a1.workspaceId, a2.workspaceId].map(workspaceId => [...new Set(seeds
-          .filter(s => s.owner.workspaceId === workspaceId)
-          .flatMap(s => families(s).find(item => item.kind === f.kind)!.ids))].sort());
-        expect(allowedSets).toContainEqual(fallback.result.metrics.map(m => m.property_id).sort());
+        const denied = await scopes.send<{ code: string }>(scopes.withWorkspace(scopes.member, scopes.ownerB.workspaceId),
+          'POST', METRICS, { ...workspaceQuery, page_size: 25 });
+        expect(denied.status).toBe(403);
+        expect(denied.body.code).toBe('tenant_selection_unavailable');
+        expect(denied.body).not.toHaveProperty('result.metrics');
       }
-      const foreignHeaderWitness = await read<CatalogPage>(scopes.withWorkspace(scopes.member, scopes.ownerB.workspaceId), METRICS,
+      const foreignHeaderWitness = await scopes.send<{ code: string }>(scopes.withWorkspace(scopes.member, scopes.ownerB.workspaceId), 'POST', METRICS,
         { source: 'spans', category: 'custom_attribute', search: witness, cursor_mode: true, page_size: 25 });
-      expect(foreignHeaderWitness.result.metrics).toEqual([]);
+      expect(foreignHeaderWitness.status).toBe(403);
+      expect(foreignHeaderWitness.body.code).toBe('tenant_selection_unavailable');
+      expect(foreignHeaderWitness.body).not.toHaveProperty('result.metrics');
       for (const other of [seeds[2], seeds[3]]) {
         for (const ids of [other.projectId, `${seeds[0].projectId},${other.projectId}`]) {
           for (const path of [METRICS, VALUES]) {
@@ -440,7 +437,7 @@ test('OBS-E2E-009: catalog permissions follow explicit scope and membership remo
         page.waitForResponse(r => new URL(r.url()).pathname === SWITCH && r.request().method() === 'POST', { timeout: UI_READY }),
         page.getByRole('tooltip').getByText(toName, { exact: true }).click(),
       ]);
-      await headers(response, from);
+      await headers(response, to);
       expect(response.status()).toBe(200);
       expect(response.request().postDataJSON()).toEqual({ old_workspace_id: from.workspaceId, new_workspace_id: to.workspaceId });
       // WorkspaceContext immediately navigates, invalidating Chrome's response

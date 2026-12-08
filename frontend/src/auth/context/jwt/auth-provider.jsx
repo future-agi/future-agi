@@ -19,6 +19,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { setUser } from "@sentry/react";
 import logger from "src/utils/logger";
 import { resetAllUserStores } from "src/utils/auth/clearStores";
+import { bootstrapCurrentUser } from "src/auth/bootstrap-current-user";
 import {
   SS_KEY_ORG_DISPLAY_NAME,
   SS_KEY_ORG_ID,
@@ -110,15 +111,9 @@ export function AuthProvider({ children }) {
       const accessToken = localStorage.getItem(STORAGE_KEY);
 
       if (accessToken) {
-        // Without this the backend answers for whichever org was last switched
-        // to in any tab.
-        const storedOrgId = sessionStorage.getItem(SS_KEY_ORG_ID);
-        const response = await axios.get(endpoints.auth.me, {
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            ...(storedOrgId ? { "X-Organization-Id": storedOrgId } : {}),
-          },
-        });
+        const response = await bootstrapCurrentUser(accessToken, () =>
+          queryClient.clear(),
+        );
 
         const user = response.data;
 
@@ -183,7 +178,7 @@ export function AuthProvider({ children }) {
         },
       });
     }
-  }, []);
+  }, [queryClient]);
 
   useEffect(() => {
     initialize();

@@ -40,6 +40,11 @@ from accounts.saml_credential import SamlCredentialInvalid, validate_saml_creden
 from accounts.services.api_key_user import INVALID_API_KEY_MESSAGE, api_key_user
 from accounts.services.client_usage import record_client_seen
 from accounts.services.default_workspace import get_or_create_default_workspace
+from accounts.services.scope_selection import (
+    credential_organization_id,
+    explicit_scope_id,
+    selection_denied,
+)
 from accounts.services.workspace_membership import create_workspace_membership
 from tfc.constants.levels import Level
 from tfc.ee_gating import is_oss
@@ -497,6 +502,8 @@ class APIKeyAuthentication(BaseAuthentication):
         organization = self._resolve_organization(request, user)
 
         if not organization:
+            if explicit_scope_id(request, "workspace") is not None:
+                raise selection_denied(request, "workspace")
             if not request.path.startswith(NO_ORGANIZATION_READ_PREFIX) or (
                 _is_workspace_write(request)
                 and not request.path.startswith(NO_ORGANIZATION_WRITE_PATHS)
@@ -573,76 +580,30 @@ class APIKeyAuthentication(BaseAuthentication):
         """Resolve the current organization for this request.
 
         Priority:
-        1. API key's organization (for API key auth)
-        2. X-Organization-Id header
+        1. Credential's bound organization (explicit selectors must agree)
+        2. Explicit organization header or query parameter
         3. user.config["currentOrganizationId"] (last switched org)
-        4. user.organization (legacy FK fallback)
-        5. First active OrganizationMembership
+        4. First active OrganizationMembership
+        5. user.organization (legacy FK fallback)
         """
         from accounts.models.organization_membership import OrganizationMembership
 
         logger = structlog.get_logger("auth.resolve_org")
 
-        auth_scope = getattr(request, "auth_scope", None)
-        if auth_scope is not None:
-            requested_org_ids = [
-                value
-                for value in (
-                    request.headers.get("X-Organization-Id"),
-                    request.GET.get("organization_id"),
-                )
-                if value
-            ]
-            if any(
-                str(org_id) != str(auth_scope.org_id) for org_id in requested_org_ids
-            ):
-                raise PermissionDenied(
-                    "This session is bound to the organization that signed you in",
-                    code="saml_scope_conflict",
-                )
-            return Organization.objects.get(id=auth_scope.org_id)
+        bound_id = credential_organization_id(request)
+        org_id = explicit_scope_id(request, "organization", bound_id=bound_id)
+        if bound_id is not None:
+            key = getattr(request, "org_api_key", None)
+            if key is not None:
+                return key.organization
+            return Organization.objects.get(pk=bound_id)
 
-        # 1. API key auth — org comes from the key itself
-        if hasattr(request, "org_api_key") and request.org_api_key:
-            logger.debug(
-                "org_resolved",
-                source="api_key",
-                org_id=str(request.org_api_key.organization_id),
-            )
-            return request.org_api_key.organization
-
-        # 2. Explicit header
-        org_id = request.headers.get("X-Organization-Id")
-        if not org_id:
-            org_id = request.GET.get("organization_id")
-
-        if org_id:
-            try:
-                org = Organization.objects.get(id=org_id)
-                if user.can_access_organization(org):
-                    logger.debug("org_resolved", source="header", org_id=str(org.id))
-                    return org
-                else:
-                    # Log detailed info about why access was denied
-                    from accounts.models.organization_membership import (
-                        OrganizationMembership,
-                    )
-
-                    membership_count = (
-                        OrganizationMembership.no_workspace_objects.filter(
-                            user=user, organization=org
-                        ).count()
-                    )
-                    logger.warning(
-                        "org_header_access_denied",
-                        org_id=org_id,
-                        user_id=str(user.id),
-                        membership_count=membership_count,
-                        has_legacy_org_fk=bool(user.organization_id),
-                    )
-            except (Organization.DoesNotExist, ValueError):
-                logger.warning("org_header_invalid", org_id=org_id)
-            # Invalid org header — don't fail, fall through to defaults
+        if org_id is not None:
+            org = Organization.objects.filter(pk=org_id).first()
+            if org is None or not user.can_access_organization(org):
+                raise selection_denied(request, "organization")
+            logger.debug("org_resolved", source="explicit", org_id=str(org.id))
+            return org
 
         # 3. Last-switched org from user config
         # Read config fresh from DB since the cached user object (from token
@@ -702,61 +663,24 @@ class APIKeyAuthentication(BaseAuthentication):
     def _get_requested_workspace(self, request, user, organization):
         """Get the requested workspace from headers, query params, or API key."""
 
-        auth_scope = getattr(request, "auth_scope", None)
-        if auth_scope is not None:
-            workspace_id = request.headers.get("X-Workspace-Id") or request.GET.get(
-                "workspace_id"
-            )
-            if not workspace_id:
-                return None
-            workspace = Workspace.objects.filter(
-                id=workspace_id, organization_id=auth_scope.org_id, is_active=True
-            ).first()
-            if workspace is None or not self._user_has_workspace_access(
-                user, workspace
-            ):
-                raise PermissionDenied(
-                    "This session is bound to the organization that signed you in",
-                    code="saml_scope_conflict",
-                )
-            return workspace
+        key = getattr(request, "org_api_key", None)
+        bound_id = key.workspace_id if key is not None else None
+        selected = explicit_scope_id(request, "workspace", bound_id=bound_id)
+        workspace_id = selected if selected is not None else bound_id
+        if workspace_id is None:
+            return None
 
-        # First, check if this is an API key request and get workspace from API key
-        if hasattr(request, "org_api_key") and request.org_api_key:
-            org_api_key = request.org_api_key
-            if org_api_key.workspace and org_api_key.workspace.is_active:
-                if self._user_has_workspace_access(user, org_api_key.workspace):
-                    return org_api_key.workspace
-
-        # Check for workspace ID in header
-        workspace_id = request.headers.get("X-Workspace-Id")
-
-        # Fallback to query parameter
-        if not workspace_id:
-            workspace_id = request.GET.get("workspace_id")
-
-        if workspace_id:
-            try:
-                workspace = Workspace.objects.get(
-                    id=workspace_id, organization=organization, is_active=True
-                )
-                if self._user_has_workspace_access(user, workspace):
-                    return workspace
-                # User explicitly requested a workspace they can't access.
-                # Only reject if they already have workspace memberships in
-                # this org (meaning they were assigned to specific workspaces).
-                # Users with zero memberships need the fallback auto-assignment.
-                has_any_ws = WorkspaceMembership.no_workspace_objects.filter(
-                    user=user,
-                    workspace__organization=organization,
-                    is_active=True,
-                ).exists()
-                if has_any_ws:
-                    raise PermissionDenied("Access denied to this workspace")
-            except (Workspace.DoesNotExist, ValueError):
-                pass
-
-        return None
+        workspace = Workspace.no_workspace_objects.filter(
+            pk=workspace_id, organization=organization, is_active=True
+        ).first()
+        if workspace is None:
+            raise selection_denied(request, "workspace")
+        if not self._user_has_workspace_access(user, workspace):
+            if getattr(request, "auth_scope", None) is not None:
+                raise selection_denied(request, "workspace")
+            # A live workspace with no membership is not a stale tab selection.
+            raise PermissionDenied("Access denied to this workspace")
+        return workspace
 
     def _user_has_workspace_access(self, user, workspace):
         """Check if user has access to the workspace"""

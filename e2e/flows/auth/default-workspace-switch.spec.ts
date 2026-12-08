@@ -290,7 +290,7 @@ test('AUTH-E2E-002: workspace switching updates implicit scope without replacing
           && r.request().method() === 'POST', { timeout: UI_READY }),
         page.getByRole('tooltip').getByText(a2Label, { exact: true }).click(),
       ]);
-      await requestScope(response, a1);
+      await requestScope(response, a2);
       const body = response.request().postDataJSON();
       receipts.push({ switchRequest: body, status: response.status() });
       expect(body).toEqual({ old_workspace_id: a1, new_workspace_id: a2 });

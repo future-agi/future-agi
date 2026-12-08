@@ -169,6 +169,11 @@ describe("the tab's pinned org is the last-resort owner", () => {
       wrapper: WorkspaceProvider,
     });
     await act(() => result.current.switchWorkspace("ws-1", "ws-0"));
+    expect(axios.post).toHaveBeenCalledWith(
+      "/workspaces/switch/",
+      { old_workspace_id: "ws-0", new_workspace_id: "ws-1" },
+      { headers: { "X-Workspace-Id": "ws-1" } },
+    );
 
     expect(sessionStorage.getItem("workspaceOrgId")).toBe(ORG_A);
     expect(readSessionWorkspaceForOrg(ORG_A)?.id).toBe("ws-1");

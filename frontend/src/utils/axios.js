@@ -301,6 +301,7 @@ axiosInstance.interceptors.response.use(
 
     const isAuthError =
       status === RESPONSE_CODES.FORBIDDEN &&
+      error.response?.data?.code !== "tenant_selection_unavailable" &&
       authEndpoints.some((endpoint) => url?.includes(endpoint));
 
     // Log the error for debugging (but don't log out for non-auth errors)

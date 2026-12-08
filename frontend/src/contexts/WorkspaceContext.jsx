@@ -227,10 +227,14 @@ export function WorkspaceProvider({ children }) {
   const switchWorkspace = useCallback(
     async (newWorkspaceId, oldWorkspaceId) => {
       try {
-        const response = await axios.post(endpoints.workspaces.switch, {
-          old_workspace_id: oldWorkspaceId || workspace.id,
-          new_workspace_id: newWorkspaceId,
-        });
+        const response = await axios.post(
+          endpoints.workspaces.switch,
+          {
+            old_workspace_id: oldWorkspaceId || workspace.id,
+            new_workspace_id: newWorkspaceId,
+          },
+          { headers: { "X-Workspace-Id": newWorkspaceId } },
+        );
 
         const wsData = response?.data?.workspace || {};
         const newWs = {
