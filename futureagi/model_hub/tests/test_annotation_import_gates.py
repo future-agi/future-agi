@@ -140,8 +140,10 @@ def _create_queue_item(
 
 def _workspace_member(organization, workspace):
     """An org member with plain workspace membership and no queue role."""
+    from accounts.models.organization_membership import OrganizationMembership
     from accounts.models.user import User
     from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
     from tfc.constants.roles import OrganizationRoles
 
     member = User.objects.create_user(
@@ -151,10 +153,20 @@ def _workspace_member(organization, workspace):
         organization=organization,
         organization_role=OrganizationRoles.MEMBER,
     )
+    org_membership = OrganizationMembership.no_workspace_objects.create(
+        user=member,
+        organization=organization,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=True,
+    )
     WorkspaceMembership.objects.get_or_create(
         workspace=workspace,
         user=member,
-        defaults={"role": OrganizationRoles.WORKSPACE_MEMBER},
+        defaults={
+            "role": OrganizationRoles.WORKSPACE_MEMBER,
+            "organization_membership": org_membership,
+        },
     )
     return member
 
@@ -178,6 +190,20 @@ def _scores(item, label, annotator=None):
     if annotator is not None:
         qs = qs.filter(annotator=annotator)
     return qs
+
+
+def _original_score(item, label, annotator):
+    return Score.objects.create(
+        source_type=item.source_type,
+        dataset_row=item.dataset_row,
+        label=label,
+        annotator=annotator,
+        value="Negative",
+        score_source="human",
+        queue_item=item,
+        organization=item.organization,
+        workspace=item.workspace,
+    )
 
 
 def _request_changes_thread(item, organization, workspace, created_by, target):
@@ -217,11 +243,14 @@ def client_for(workspace):
 
 @pytest.mark.django_db
 class TestImportQueueRole:
-    def test_org_member_without_queue_role_is_forbidden(
-        self, user, organization, workspace, client_for
+    @pytest.mark.parametrize("role", [None, AnnotatorRole.REVIEWER.value])
+    def test_import_requires_annotator_or_manager(
+        self, user, organization, workspace, client_for, role
     ):
         queue, item, label = _create_queue_item(organization, workspace, user)
         member = _workspace_member(organization, workspace)
+        if role is not None:
+            _add_queue_role(queue, member, role)
 
         resp = client_for(member).post(
             _import_url(queue.id, item.id), _payload(label), format="json"
@@ -233,16 +262,25 @@ class TestImportQueueRole:
         )
         assert not _scores(item, label).exists()
 
-    def test_queue_annotator_can_import_and_score_is_imported(
+    def test_annotator_can_import_manual_item_after_assignment(
         self, user, organization, workspace, client_for
     ):
         queue, item, label = _create_queue_item(organization, workspace, user)
         member = _workspace_member(organization, workspace)
         _add_queue_role(queue, member, AnnotatorRole.ANNOTATOR.value)
+        client = client_for(member)
+        url = _import_url(queue.id, item.id)
 
-        resp = client_for(member).post(
-            _import_url(queue.id, item.id), _payload(label), format="json"
+        denied = client.post(url, _payload(label), format="json")
+        assert denied.status_code == status.HTTP_403_FORBIDDEN, denied.data
+        assert "This item must be assigned before it can be annotated." in str(
+            denied.data
         )
+        assert not _scores(item, label).exists()
+
+        item.assigned_to = member
+        item.save(update_fields=["assigned_to"])
+        resp = client.post(url, _payload(label), format="json")
 
         assert resp.status_code == status.HTTP_200_OK, resp.data
         score = _scores(item, label).get()
@@ -399,17 +437,7 @@ class TestImportReviewGate:
         _add_queue_role(queue, member, AnnotatorRole.ANNOTATOR.value)
         earlier_annotator = _workspace_member(organization, workspace)
         _add_queue_role(queue, earlier_annotator, AnnotatorRole.ANNOTATOR.value)
-        Score.objects.create(
-            source_type=item.source_type,
-            dataset_row=item.dataset_row,
-            label=label,
-            annotator=earlier_annotator,
-            value="Negative",
-            score_source="human",
-            queue_item=item,
-            organization=organization,
-            workspace=workspace,
-        )
+        _original_score(item, label, earlier_annotator)
 
         resp = client_for(member).post(
             _import_url(queue.id, item.id), _payload(label), format="json"
@@ -457,6 +485,7 @@ class TestImportReviewGate:
         _add_queue_role(queue, manager, AnnotatorRole.MANAGER.value)
         annotator = _workspace_member(organization, workspace)
         _add_queue_role(queue, annotator, AnnotatorRole.ANNOTATOR.value)
+        original = _original_score(item, label, annotator)
         _request_changes_thread(item, organization, workspace, user, target=annotator)
 
         resp = client_for(manager).post(
@@ -467,7 +496,9 @@ class TestImportReviewGate:
 
         assert resp.status_code == status.HTTP_200_OK, resp.data
         score = _scores(item, label).get()
+        assert score.pk == original.pk
         assert score.annotator_id == annotator.id
+        assert score.value == "Positive"
         assert score.score_source == "imported"
 
     def test_pending_review_delegated_import_ignores_importer_rework(
@@ -489,6 +520,7 @@ class TestImportReviewGate:
         _add_queue_role(queue, manager, AnnotatorRole.MANAGER.value)
         annotator = _workspace_member(organization, workspace)
         _add_queue_role(queue, annotator, AnnotatorRole.ANNOTATOR.value)
+        original = _original_score(item, label, annotator)
         _request_changes_thread(item, organization, workspace, user, target=manager)
 
         resp = client_for(manager).post(
@@ -499,7 +531,11 @@ class TestImportReviewGate:
 
         assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
         assert PENDING_REVIEW_MESSAGE in str(resp.data)
-        assert not _scores(item, label).exists()
+        score = _scores(item, label).get()
+        assert score.pk == original.pk
+        assert score.annotator_id == annotator.id
+        assert score.value == "Negative"
+        assert score.score_source == "human"
 
     def test_rework_targeted_at_another_annotator_is_forbidden(
         self, user, organization, workspace, client_for
@@ -602,17 +638,20 @@ class TestImportScoreSource:
 
 @pytest.mark.django_db
 class TestImportDelegation:
-    def test_delegation_to_workspace_member_without_queue_role_is_rejected(
-        self, user, organization, workspace, client_for
+    @pytest.mark.parametrize("role", [None, AnnotatorRole.REVIEWER.value])
+    def test_delegation_requires_annotator_or_manager_target(
+        self, user, organization, workspace, client_for, role
     ):
         queue, item, label = _create_queue_item(organization, workspace, user)
         manager = _workspace_member(organization, workspace)
         _add_queue_role(queue, manager, AnnotatorRole.MANAGER.value)
-        outsider = _workspace_member(organization, workspace)
+        target = _workspace_member(organization, workspace)
+        if role is not None:
+            _add_queue_role(queue, target, role)
 
         resp = client_for(manager).post(
             _import_url(queue.id, item.id),
-            {"annotator_id": str(outsider.id), **_payload(label)},
+            {"annotator_id": str(target.id), **_payload(label)},
             format="json",
         )
 
@@ -620,14 +659,20 @@ class TestImportDelegation:
         assert "Annotator is not a member of this queue." in str(resp.data)
         assert not _scores(item, label).exists()
 
+    @pytest.mark.parametrize(
+        "assigned_to_target", [False, True], ids=["unassigned", "assigned-to-target"]
+    )
     def test_manager_can_import_for_queue_annotator(
-        self, user, organization, workspace, client_for
+        self, user, organization, workspace, client_for, assigned_to_target
     ):
         queue, item, label = _create_queue_item(organization, workspace, user)
         manager = _workspace_member(organization, workspace)
         _add_queue_role(queue, manager, AnnotatorRole.MANAGER.value)
         annotator = _workspace_member(organization, workspace)
         _add_queue_role(queue, annotator, AnnotatorRole.ANNOTATOR.value)
+        if assigned_to_target:
+            item.assigned_to = annotator
+            item.save(update_fields=["assigned_to"])
 
         resp = client_for(manager).post(
             _import_url(queue.id, item.id),
@@ -639,3 +684,28 @@ class TestImportDelegation:
         score = _scores(item, label).get()
         assert score.annotator_id == annotator.id
         assert score.score_source == "imported"
+
+    @pytest.mark.parametrize("auto_assign", [False, True], ids=["manual", "auto"])
+    def test_manager_cannot_delegate_item_assigned_to_third_annotator(
+        self, user, organization, workspace, client_for, auto_assign
+    ):
+        queue, item, label = _create_queue_item(organization, workspace, user)
+        queue.auto_assign = auto_assign
+        queue.save(update_fields=["auto_assign"])
+        manager = _workspace_member(organization, workspace)
+        _add_queue_role(queue, manager, AnnotatorRole.MANAGER.value)
+        target = _workspace_member(organization, workspace)
+        _add_queue_role(queue, target, AnnotatorRole.ANNOTATOR.value)
+        assignee = _workspace_member(organization, workspace)
+        _add_queue_role(queue, assignee, AnnotatorRole.ANNOTATOR.value)
+        item.assignments.create(user=assignee)
+
+        resp = client_for(manager).post(
+            _import_url(queue.id, item.id),
+            {"annotator_id": str(target.id), **_payload(label)},
+            format="json",
+        )
+
+        assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.data
+        assert "This item is assigned to another annotator." in str(resp.data)
+        assert not _scores(item, label).exists()

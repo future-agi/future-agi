@@ -8042,6 +8042,13 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 "reviewer requests changes."
             )
 
+        reason = _manual_assignment_denial_reason(queue, item, annotator)
+        if reason and delegated and not _queue_item_has_assignments(item):
+            # The importing manager can claim an unassigned item for the annotator.
+            reason = _manual_assignment_denial_reason(queue, item, request.user)
+        if reason:
+            return self._gm.forbidden_response(reason)
+
         delegation_log_fields = {
             "importer_id": str(request.user.pk),
             "annotator_id": str(annotator.pk),
