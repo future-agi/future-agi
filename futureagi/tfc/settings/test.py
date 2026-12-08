@@ -168,7 +168,6 @@ LOGGING = {
 
 # Test-specific middleware (remove some for faster tests)
 MIDDLEWARE = [
-    "tfc.middleware.key_acting.KeyActingMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "corsheaders.middleware.CorsMiddleware",

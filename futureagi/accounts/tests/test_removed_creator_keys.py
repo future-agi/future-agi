@@ -48,6 +48,17 @@ LIST_DATASETS = "/model-hub/develops/get-datasets/"
 SECRET_KEYS = "/accounts/key/get_secret_keys/"
 USER_INFO = "/accounts/user-info/"
 NOT_A_MEMBER = "You're not a member of this organization."
+KEY_ACTING_MIDDLEWARE = "tfc.middleware.key_acting.KeyActingMiddleware"
+
+
+@pytest.fixture(autouse=True)
+def _key_acting_middleware(settings):
+    """Requests run through the middleware that clears the acting level, first,
+    as in the deployed middleware list."""
+    settings.MIDDLEWARE = [
+        KEY_ACTING_MIDDLEWARE,
+        *(name for name in settings.MIDDLEWARE if name != KEY_ACTING_MIDDLEWARE),
+    ]
 
 
 @pytest.fixture(autouse=True)
