@@ -1570,7 +1570,8 @@ class VerdictTest(Case):
     def accepts(self, shards, rerun, rerun_result):
         needs = {
             "changes": {"result": "success", "outputs": {
-                "backend": "true", "metrics": "true", "update_safety": "false", "executor_base": "false",
+                # SHARDS plans no Metrics leg, so the plan's Metrics flag is off.
+                "backend": "true", "metrics": "false", "update_safety": "false", "executor_base": "false",
                 "internal": "false", "shards": SHARDS}},
             "policy-self-test": {"result": "success"},
             "update-safety": {"result": "success"},

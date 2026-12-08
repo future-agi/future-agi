@@ -996,7 +996,7 @@ class CandidateScope(unittest.TestCase):
             self.assertIn("    needs: changes\n", head, job)
             self.assertIn(f"    if: ${{{{ {scope}{draft} }}}}\n", head, job)
 
-    def pull_request(self, *paths, backend_to_queue=True):
+    def pull_request(self, *paths, backend_to_queue=True, rollup=False):
         """plan() for a pull request off the base that writes these paths."""
         self.git("checkout", "-qB", "work", self.base)
         for path in paths:
@@ -1012,6 +1012,7 @@ class CandidateScope(unittest.TestCase):
             head,
             "",
             backend_to_queue=backend_to_queue,
+            rollup=rollup,
         )
 
     def test_a_pull_request_into_dev_leaves_untouched_backend_to_the_queue(self):
@@ -1054,7 +1055,160 @@ class CandidateScope(unittest.TestCase):
                 result = self.pull_request(*paths)
                 self.assertFalse(result["backend_left_to_queue"])
                 self.assertTrue(result["flags"]["backend"])
+                # Only a Metrics input keeps the Metrics legs (below).
+                metrics = any(
+                    scope["matches"](scope["METRICS_INPUTS"], path.encode())
+                    for path in paths
+                )
+                self.assertIs(result["flags"]["metrics"], metrics)
+                self.assertIs(result["metrics_left_to_queue"], not metrics)
+
+    def test_a_pull_request_into_dev_leaves_the_metrics_suite_to_rollup_and_queue(self):
+        for paths in (
+            ("futureagi/simulate/views.py",),
+            ("futureagi/model_hub/models/x.py", "frontend/src/pages/home.jsx"),
+            ("futureagi/accounts/tests/test_x.py",),
+            # Not the root conftest: another app's own.
+            ("futureagi/simulate/tests/conftest.py",),
+        ):
+            with self.subTest(paths=paths):
+                result = self.pull_request(*paths)
+                self.assertTrue(result["flags"]["backend"])
+                self.assertFalse(result["flags"]["metrics"])
+                self.assertTrue(result["metrics_left_to_queue"])
+                self.assertFalse(result["backend_left_to_queue"])
+                # Only the Metrics legs move: every other suite keeps its plan.
+                full = self.pull_request(*paths, backend_to_queue=False)
+                self.assertTrue(full["flags"]["metrics"])
+                self.assertFalse(full["metrics_left_to_queue"])
+                for key, value in full["flags"].items():
+                    if key != "metrics":
+                        self.assertEqual(result["flags"][key], value, key)
+                # A rollup keeps them: its members meet them before the queue.
+                rollup = self.pull_request(*paths, rollup=True)
+                self.assertTrue(rollup["flags"]["metrics"])
+                self.assertFalse(rollup["metrics_left_to_queue"])
+        for paths in (
+            # The suite's own app.
+            ("futureagi/tracer/views/feed/list.py",),
+            ("futureagi/tracer/tests/test_metric_new.py",),
+            ("futureagi/simulate/views.py", "futureagi/tracer/models/project.py"),
+            # Frontend fixtures the suite compares against.
+            ("frontend/src/sections/derived-metrics/__tests__/fixtures/builder-wire.json",),
+            ("frontend/src/sections/dashboards/__tests__/fixtures/savedMetricResponse.json",),
+            # Paths its requires_ee cases exercise: a person's solo gets no
+            # other internal run.
+            ("futureagi/ee/usage/services/x.py",),
+            ("futureagi/tfc/capabilities/retention.py",),
+            ("futureagi/tfc/licensing/types.py",),
+            # Global inputs.
+            ("futureagi/conftest.py",),
+            ("futureagi/pytest.ini",),
+            ("futureagi/tfc/settings/test.py",),
+            ("futureagi/uv.lock",),
+            ("futureagi/pyproject.toml",),
+            ("futureagi/requirements-test.txt",),
+            ("futureagi/docker-compose.test.yml",),
+            ("futureagi/.ci/collected_ids.py",),
+            ("deploy/clickhouse/users.d/x.xml",),
+            (".github/workflows/backend-ci.yml",),
+            (".github/scripts/ci_scope.py",),
+            (".github/actions/backend-test-packages/database/action.yml",),
+            (".github/actions/checkout-ee/action.yml",),
+        ):
+            with self.subTest(paths=paths):
+                result = self.pull_request(*paths)
+                self.assertTrue(result["flags"]["backend"])
                 self.assertTrue(result["flags"]["metrics"])
+                self.assertFalse(result["metrics_left_to_queue"])
+
+    def test_merge_groups_pushes_and_unknown_impact_keep_the_metrics_suite(self):
+        self.write("futureagi/simulate/views.py")
+        head = self.commit()
+        for event, base in (("merge_group", self.base), ("push", head)):
+            with self.subTest(event=event):
+                result = plan(event, head, base, head, "", backend_to_queue=True)
+                self.assertTrue(result["flags"]["metrics"])
+                self.assertFalse(result["metrics_left_to_queue"])
+
+        def unreadable(base, tip):
+            raise ValueError("unavailable")
+
+        with patch.dict(plan.__globals__, changes=unreadable):
+            result = self.pull_request("futureagi/simulate/views.py")
+        self.assertIsNone(result["path_count"])
+        self.assertTrue(result["flags"]["metrics"])
+        self.assertFalse(result["metrics_left_to_queue"])
+
+    def test_every_metrics_input_names_tracked_files_and_covers_the_suite(self):
+        tracked = subprocess.run(
+            [GIT, "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True
+        ).stdout.split(b"\0")[:-1]
+        for pattern in scope["METRICS_INPUTS"]:
+            with self.subTest(pattern=pattern):
+                self.assertTrue(
+                    any(scope["matches"]((pattern,), path) for path in tracked)
+                )
+        # The suite's modules, as futureagi/tracer/tests/conftest.py marks them.
+        conftest = (ROOT / "futureagi/tracer/tests/conftest.py").read_text()
+        modules = ast.literal_eval(
+            re.search(r"^METRICS_SUITE_MODULES = (\(.*\))$", conftest, re.M).group(1)
+        )
+        suite = [
+            path.relative_to(ROOT).as_posix()
+            for pattern in modules
+            for path in (ROOT / "futureagi/tracer/tests").glob(pattern)
+        ]
+        self.assertTrue(suite)
+        for path in suite + ["futureagi/tracer/tests/conftest.py"]:
+            self.assertTrue(scope["matches"](scope["METRICS_INPUTS"], path.encode()), path)
+        # Every frontend file a suite module names (a quoted "frontend/..."
+        # literal) keeps the Metrics legs when it changes.
+        read = set()
+        for path in suite:
+            for literal in re.findall(r"[\"'](frontend/[^\"']+)[\"']", (ROOT / path).read_text()):
+                if (ROOT / literal).exists():
+                    read.add(literal)
+        self.assertTrue(read)
+        for literal in sorted(read):
+            with self.subTest(reads=literal):
+                self.assertTrue(scope["matches"](scope["METRICS_INPUTS"], literal.encode()))
+
+    def test_a_rollup_is_its_head_branch_the_train_names(self):
+        approval = runpy.run_path(str(SCRIPTS / "devflow_approval.py"))
+        self.assertEqual(scope["ROLLUP_PREFIX"], approval["TRAIN_BRANCH_PREFIX"])
+        seen = []
+
+        def fake(*args, **kwargs):
+            seen.append(kwargs["rollup"])
+            return {"flags": {}}
+
+        env = {
+            "GITHUB_EVENT_NAME": "pull_request",
+            "GITHUB_SHA": "1" * 40,
+            "BASE_SHA": "2" * 40,
+            "HEAD_SHA": "3" * 40,
+            "GITHUB_BASE_REF": "dev",
+            "CI_FULL_LABEL": "false",
+        }
+        with tempfile.NamedTemporaryFile() as output:
+            for head, expected in (
+                ("chore/devflow-train-20261208-1", True),
+                ("feat/TH-1-chore/devflow-train-x", False),
+                ("chore/devflow-trainx", False),
+                (None, False),
+            ):
+                case = {**env, "GITHUB_OUTPUT": output.name}
+                if head is not None:
+                    case["GITHUB_HEAD_REF"] = head
+                with (
+                    self.subTest(head=head),
+                    patch.dict(os.environ, case, clear=True),
+                    patch.dict(scope["main"].__globals__, plan=fake),
+                    patch("builtins.print"),
+                ):
+                    scope["main"]()
+                    self.assertIs(seen[-1], expected)
 
     def test_merge_groups_pushes_and_unknown_impact_run_the_backend_suite(self):
         self.write("frontend/src/pages/home.jsx")
@@ -1160,6 +1314,11 @@ class CandidateScope(unittest.TestCase):
         for scope_json, backend, expected in (
             ('{"backend_left_to_queue": true}', "false", "no app ran"),
             ('{"backend_left_to_queue": false}', "true", "Every app ran"),
+            (
+                '{"backend_left_to_queue": false, "metrics_left_to_queue": true}',
+                "true",
+                "ran without the Metrics suite",
+            ),
             # A base policy older than this field.
             ('{"reason": "full control"}', "true", "Every app ran"),
             ('{"reason": "empty diff"}', "false", "not selected: empty diff."),
@@ -1370,7 +1529,8 @@ class CandidateScope(unittest.TestCase):
                 "result": "success",
                 "outputs": {
                     "backend": "true",
-                    "metrics": "true",
+                    # Only main legs are planned: the Metrics flag must agree.
+                    "metrics": "false",
                     "update_safety": "false",
                     "executor_base": "false",
                     "internal": "true",
@@ -1565,6 +1725,110 @@ class CandidateScope(unittest.TestCase):
             self.assertFalse(
                 accepts({**skipped, "changes": {**changes, "outputs": outputs}})
             )
+
+    def test_backend_aggregate_passes_a_run_that_left_the_metrics_legs_out(self):
+        workflow = (SCRIPTS.parent / "workflows/backend-ci.yml").read_text()
+        aggregate = workflow_job(workflow, "backend-tests")
+        verdict = aggregate.split("          jq -e '\n", 1)[1]
+        verdict = verdict.split('          \' <<<"$NEEDS"', 1)[0]
+        main = [{"suite": "main", "name": "pytest", "group": n} for n in (1, 2)]
+        needs = {
+            "changes": {
+                "result": "success",
+                "outputs": {
+                    "backend": "true",
+                    "metrics": "false",
+                    "update_safety": "true",
+                    "executor_base": "false",
+                    "internal": "true",
+                    "shards": json.dumps({"include": main}),
+                },
+            },
+            "policy-self-test": {"result": "success"},
+            "update-safety": {"result": "success"},
+            "code-executor-base-pin": {"result": "skipped"},
+            "gce": {"result": "skipped"},
+            "gce-result": {"result": "skipped"},
+            "gce-rerun": {"result": "skipped"},
+        }
+        for job in ("plan", "test", "collection", "terminal-parity", "saml-multiworker",
+                    "migrated-database", "agentic-eval", "slim-smoke"):
+            needs[job] = {"result": "success"}
+
+        def accepts(case):
+            return subprocess.run(
+                ["jq", "-e", verdict], input=json.dumps(case), text=True,
+                capture_output=True, check=False,
+            ).returncode == 0
+
+        self.assertTrue(accepts(needs))
+        # Any leg or job that ran and failed is still red.
+        for job in ("test", "collection", "terminal-parity", "agentic-eval"):
+            with self.subTest(failed=job):
+                self.assertFalse(accepts({**needs, job: {"result": "failure"}}))
+        # Metrics without the backend suite is no plan Backend CI makes.
+        outputs = {**needs["changes"]["outputs"], "backend": "false", "metrics": "true",
+                   "shards": json.dumps({"include": []})}
+        skipped = {**needs, "changes": {**needs["changes"], "outputs": outputs}}
+        for job in ("plan", "test", "collection", "terminal-parity", "saml-multiworker",
+                    "migrated-database", "agentic-eval", "slim-smoke"):
+            skipped[job] = {"result": "skipped"}
+        self.assertFalse(accepts(skipped))
+        # The Metrics flag and the planned matrix must agree, both ways.
+        full = main + [{"suite": "metrics", "name": "metrics", "group": 1}]
+        for metrics, legs, ok in (
+            ("true", full, True),
+            ("true", main, False),  # Metrics wanted, no Metrics leg planned
+            ("false", full, False),  # Metrics leg planned, flag off
+        ):
+            with self.subTest(metrics=metrics, legs=len(legs)):
+                outputs = {**needs["changes"]["outputs"], "metrics": metrics,
+                           "shards": json.dumps({"include": legs})}
+                self.assertIs(accepts({**needs, "changes": {**needs["changes"], "outputs": outputs}}), ok)
+
+    def test_the_shard_matrix_has_metrics_legs_only_when_metrics_is_due(self):
+        workflow = (SCRIPTS.parent / "workflows/backend-ci.yml").read_text()
+        step = workflow.split("      - id: shards\n", 1)[1].split("\n      # Draft", 1)[0]
+        script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+        env = {"PATH": os.environ["PATH"], "SPLITS": "3", "METRICS_SPLITS": "2",
+               "AGENTIC_EVAL_SPLITS": "1"}
+        for backend, metrics, suites in (
+            ("true", "true", {"main": 3, "metrics": 2, "agentic_eval": 1}),
+            ("true", "false", {"main": 3, "agentic_eval": 1}),
+            ("false", "false", {}),
+        ):
+            with self.subTest(backend=backend, metrics=metrics), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "out"
+                subprocess.run(
+                    ["bash", "-ec", script],
+                    env={**env, "BACKEND": backend, "METRICS": metrics,
+                         "AGENTIC_EVAL": backend, "GITHUB_OUTPUT": str(out)},
+                    check=True, capture_output=True,
+                )
+                legs = json.loads(out.read_text().split("=", 1)[1])["include"]
+                found = {}
+                for leg in legs:
+                    found[leg["suite"]] = found.get(leg["suite"], 0) + 1
+                self.assertEqual(found, suites)
+                # The suite term never changes: fewer legs, same -m expressions.
+                for leg in legs:
+                    self.assertEqual(leg["markers"], {
+                        "main": "not metrics and not agentic_eval",
+                        "metrics": "metrics", "agentic_eval": "agentic_eval"}[leg["suite"]])
+        # Metrics without the backend suite fails the step. Bash 3.2 (macOS)
+        # does not exit on a failed [[ ]] under set -e; the runners' bash does.
+        major = subprocess.run(
+            ["bash", "-c", "echo ${BASH_VERSINFO[0]}"], capture_output=True, text=True
+        ).stdout.strip()
+        if int(major) < 4:
+            return
+        result = subprocess.run(
+            ["bash", "-ec", script],
+            env={**env, "BACKEND": "false", "METRICS": "true", "AGENTIC_EVAL": "false",
+                 "GITHUB_OUTPUT": os.devnull},
+            capture_output=True, check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
 
     def test_overlay_requires_an_internal_event_in_the_upstream_repository(self):
         workflow = (SCRIPTS.parent / "workflows/backend-ci.yml").read_text()
@@ -1894,6 +2158,9 @@ else:
     if plan:
         status, conclusion = plan.split("/")
         jobs.append({"name": "plan", "status": status, "conclusion": conclusion or None})
+    # The shard jobs listed so far: one list of names per read.
+    for name in step("shards") if "shards" in state else []:
+        jobs.append({"name": name, "status": "in_progress", "conclusion": None})
     body = {"jobs": jobs}
 out = subprocess.run(["jq", "-r", expr], input=json.dumps(body), text=True,
                      capture_output=True, check=True)
@@ -1997,22 +2264,59 @@ class FullLabelRerun(unittest.TestCase):
         self.assertIn("Re-ran Backend CI run 2", summary)
 
     def test_a_run_that_selected_the_suite_is_left_alone(self):
-        for plan in (
-            "completed/success",
-            "in_progress/",
-            "queued/",
-            "completed/failure",
-        ):
+        # Full means its Metrics legs: a "metrics shard N" job exists.
+        for status in ("in_progress", "completed"):
+            with self.subTest(status=status):
+                calls, summary = self.label_script(
+                    {
+                        "head": self.HEAD,
+                        "runs": self.runs(status),
+                        "plan": ["completed/success"],
+                        "shards": [["pytest shard 1", "metrics shard 1"]],
+                    }
+                )
+                self.assertEqual(calls, [])
+                self.assertIn("already selected the full backend suite", summary)
+
+    def test_the_newest_start_on_the_head_is_the_run_it_judges(self):
+        # Run 3 was created first but re-run last: it holds the newest checks,
+        # as the batch train reads them (devflow_train.metrics_gap).
+        runs = [
+            {"id": 2, "head_sha": self.HEAD, "created_at": "2026-12-07T09:00:00Z",
+             "run_started_at": "2026-12-07T09:00:00Z", "status": "completed", "run_attempt": 1},
+            {"id": 3, "head_sha": self.HEAD, "created_at": "2026-12-07T08:00:00Z",
+             "run_started_at": "2026-12-07T10:00:00Z", "status": "completed", "run_attempt": 2},
+        ]
+        calls, _ = self.label_script(
+            {"head": self.HEAD, "runs": runs, "plan": ["completed/skipped"]}
+        )
+        self.assertEqual(calls, ["POST repos/o/r/actions/runs/3/rerun"])
+
+    def test_a_run_without_the_metrics_legs_is_re_run_once_it_ends(self):
+        # The plan ran, so the old "plan job" test called this run full.
+        for plan in ("completed/success", "completed/failure"):
             with self.subTest(plan=plan):
                 calls, summary = self.label_script(
                     {
                         "head": self.HEAD,
                         "runs": self.runs("in_progress"),
+                        "statuses": ["in_progress", "in_progress", "completed"],
                         "plan": [plan],
+                        "shards": [["pytest shard 1", "agentic eval shard 1"]],
                     }
                 )
-                self.assertEqual(calls, [])
-                self.assertIn("already selected the full backend suite", summary)
+                self.assertEqual(calls, ["POST repos/o/r/actions/runs/2/rerun"])
+                self.assertIn("Re-ran Backend CI run 2", summary)
+        # A name that only mentions Metrics is not its leg.
+        calls, _ = self.label_script(
+            {
+                "head": self.HEAD,
+                "runs": self.runs(),
+                "plan": ["completed/success"],
+                "shards": [["backend / metrics shard 1", "metrics shard"]],
+            }
+        )
+        self.assertEqual(calls, ["POST repos/o/r/actions/runs/2/rerun"])
 
     def test_a_running_narrowed_run_is_re_run_once_it_ends_never_cancelled(self):
         calls, _ = self.label_script(
@@ -2051,12 +2355,15 @@ class FullLabelRerun(unittest.TestCase):
                 self.assertIn("The head moved to cccccccccccc", summary)
 
     def test_a_run_still_planning_reads_the_label_itself(self):
-        # The batch train's own re-run, or a run that started with the label.
+        # A run that started with the label (or the workflow's own re-run):
+        # while it plans no shard job is listed, so it waits for them and
+        # never re-runs a run that is about to run the Metrics legs.
         calls, summary = self.label_script(
             {
                 "head": self.HEAD,
                 "runs": self.runs("in_progress"),
-                "plan": ["", "", "queued/"],
+                "plan": ["", "", "queued/", "in_progress/", "completed/success"],
+                "shards": [[], [], [], [], ["pytest shard 1", "metrics shard 1"]],
             }
         )
         self.assertEqual(calls, [])
@@ -2083,7 +2390,7 @@ class FullLabelRerun(unittest.TestCase):
             {"head": self.HEAD, "runs": self.runs("in_progress"), "plan": [""]}
         )
         self.assertEqual(calls, [])
-        self.assertIn("did not end in 40 minutes", summary)
+        self.assertIn("did not end in 60 minutes", summary)
         # A failed read is a warning, never a red check on the head.
         calls, summary = self.label_script(
             {"head": self.HEAD, "runs": [], "plan": [""], "reads_fail": True}

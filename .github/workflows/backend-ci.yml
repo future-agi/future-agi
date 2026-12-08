@@ -81,7 +81,9 @@ concurrency:
 env:
   # Shard counts. "pytest shard N" runs everything but the Metrics suite on
   # every selected backend change; "metrics shard N" runs its complementary
-  # suite on the same candidates and full controls. The Metrics suite was
+  # suite on the same candidates and full controls, except a pull request
+  # into dev that changes no Metrics input (ci_scope.py METRICS_INPUTS): its
+  # rollup and the merge queue run that suite. The Metrics suite was
   # measured at about 368 test-minutes; its two longest cases run about 19
   # minutes each against the real pass deadline, which bounds every shard.
   # Every leg also pays about 11 minutes before its first test (dependency
@@ -333,14 +335,17 @@ jobs:
                  splits: $n, group: range(1; $n + 1)}]'
           }
           [[ "$METRICS" == true || "$METRICS" == false ]]
-          [[ "$BACKEND" == "$METRICS" ]]
+          # Metrics implies the backend suite; the backend suite can run without it.
+          [[ $METRICS == false || $BACKEND == true ]]
           [[ "$AGENTIC_EVAL" == true || "$AGENTIC_EVAL" == false ]]
           [[ $SPLITS =~ ^[1-9][0-9]*$ && $METRICS_SPLITS =~ ^[1-9][0-9]*$ && $AGENTIC_EVAL_SPLITS =~ ^[1-9][0-9]*$ ]]
           main='[]' metrics='[]' agentic_eval='[]'
           if [[ $BACKEND == true ]]; then
             main=$(legs main pytest "not metrics and not agentic_eval" 45 "$SPLITS")
-            metrics=$(legs metrics metrics metrics 50 "$METRICS_SPLITS")
             agentic_eval=$(legs agentic_eval "agentic eval" agentic_eval 30 "$AGENTIC_EVAL_SPLITS")
+          fi
+          if [[ $METRICS == true ]]; then
+            metrics=$(legs metrics metrics metrics 50 "$METRICS_SPLITS")
           fi
           echo "matrix=$(jq -nc --argjson a "$main" --argjson b "$metrics" --argjson c "$agentic_eval" '{include: ($a + $b + $c)}')" >> "$GITHUB_OUTPUT"
       # Draft pull requests: the plan above is unchanged, but the heavy jobs
@@ -1869,7 +1874,8 @@ jobs:
           python3 -I futureagi/.ci/check_collected_ids.py "$(jq '.include | length' <<<"$SHARDS")" \
             "$RUNNER_TEMP"/collected/*/collected-ids.txt
       - name: Name weight floors whose test no shard collected (warns only)
-        if: ${{ !cancelled() }}
+        # The floors name Metrics tests: a run without its legs collects none.
+        if: ${{ !cancelled() && needs.changes.outputs.metrics == 'true' }}
         run: python3 -I futureagi/.ci/duration_floors.py check futureagi/.ci/test_duration_floors.json "$RUNNER_TEMP"/collected/*/collected-ids.txt
 
   terminal-parity:
@@ -2028,6 +2034,8 @@ jobs:
           {
             if jq -e '.backend_left_to_queue == true' <<<"$SCOPE" > /dev/null 2>&1; then
               echo "Backend suite skipped on this pull request: no app ran. Every changed path is frontend, docs, e2e or Markdown that no backend test reads. The merge queue runs the full suite. To run it here, add the ci:full label: the Backend CI full label workflow re-runs this run once it ends (on a fork pull request, re-run all jobs by hand)."
+            elif jq -e '.metrics_left_to_queue == true' <<<"$SCOPE" > /dev/null 2>&1; then
+              echo "Backend suite ran without the Metrics suite: no changed path is a Metrics input (futureagi/tracer/** or a global input, ci_scope.py METRICS_INPUTS). The rollup and the merge queue run it. To run it here, add the ci:full label: the Backend CI full label workflow re-runs this run once it ends (on a fork pull request, re-run all jobs by hand)."
             elif [[ $BACKEND == true ]]; then
               echo "Backend suite: full. Every app ran."
             else
@@ -2089,7 +2097,10 @@ jobs:
               end;
             .changes.outputs as $p | ($p.backend|flag) as $b | ($p.metrics|flag) as $m |
             ($p.update_safety|flag) as $u | ($p.executor_base|flag) as $x | ($p.internal|flag) as $i |
-            .changes.result == "success" and .["policy-self-test"].result == "success" and ($m == $b) and
+            .changes.result == "success" and .["policy-self-test"].result == "success" and (($m | not) or $b) and
+            # The Metrics flag and the planned matrix agree: a plan that wants
+            # Metrics but planned no Metrics leg (or the reverse) is red.
+            ($m == ($p.shards | fromjson | .include | any(.suite == "metrics"))) and
             .["update-safety"].result == (($b or $u)|status) and
             .["code-executor-base-pin"].result == ($x|status) and
             ([.plan, {result: shards($b)}, .collection, .["terminal-parity"], .["saml-multiworker"], .["migrated-database"],
