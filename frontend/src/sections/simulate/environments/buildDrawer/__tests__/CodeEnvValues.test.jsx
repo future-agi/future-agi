@@ -95,4 +95,61 @@ describe("CodeEnvValues", () => {
     fireEvent.change(input, { target: { value: "sk-test" } });
     expect(onValues).toHaveBeenCalledWith({ OPENAI_API_KEY: "sk-test" });
   });
+
+  it("lists missing required keys live and clears the summary once all required keys are set", () => {
+    const { rerender } = renderEnv({ values: {} });
+    expect(screen.getByTestId("env-missing-summary")).toHaveTextContent(
+      "Missing required: OPENAI_API_KEY, ANTHROPIC_API_KEY",
+    );
+
+    rerender(
+      <CodeEnvValues
+        names={["LOG_LEVEL", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"]}
+        requiredNames={["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]}
+        values={{ OPENAI_API_KEY: "sk-1" }}
+        onValues={vi.fn()}
+        extra={[]}
+        onExtra={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("env-missing-summary")).toHaveTextContent(
+      "Missing required: ANTHROPIC_API_KEY",
+    );
+
+    rerender(
+      <CodeEnvValues
+        names={["LOG_LEVEL", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"]}
+        requiredNames={["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]}
+        values={{ OPENAI_API_KEY: "sk-1", ANTHROPIC_API_KEY: "ak-1" }}
+        onValues={vi.fn()}
+        extra={[]}
+        onExtra={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTestId("env-missing-summary")).toBeNull();
+  });
+
+  it("shows inline missing and rejected errors on specific rows", () => {
+    renderEnv({
+      values: { OPENAI_API_KEY: "sk-bad" },
+      missingNames: ["ANTHROPIC_API_KEY"],
+      rejectedNames: ["OPENAI_API_KEY"],
+    });
+
+    expect(screen.getByTestId("env-value-ANTHROPIC_API_KEY")).toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
+    expect(screen.getByTestId("env-error-ANTHROPIC_API_KEY")).toHaveTextContent(
+      "Missing required value. Add it before continuing.",
+    );
+
+    expect(screen.getByTestId("env-value-OPENAI_API_KEY")).toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
+    expect(screen.getByTestId("env-error-OPENAI_API_KEY")).toHaveTextContent(
+      "The provider rejected this value. Paste a new one.",
+    );
+  });
 });

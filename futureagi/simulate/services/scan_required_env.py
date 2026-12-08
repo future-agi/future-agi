@@ -19,9 +19,10 @@ using the source archive the backend already acquired for the scan:
 from __future__ import annotations
 
 import ast
+import io
 import re
 import tarfile
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import Any
@@ -32,8 +33,13 @@ from simulate.serializers.harness_job import (
 )
 from simulate.services.harness_credential_probes import PROVIDER_PROBES
 from simulate.services.hosted_harness_gateway import (
+    _SOURCE_SCAN_MAX_FILE_BYTES,
+    _SOURCE_SCAN_MAX_FILES,
+    _SOURCE_SCAN_NAMES,
+    _SOURCE_SCAN_SKIP_DIRS,
+    _SOURCE_SCAN_SUFFIXES,
     _code_only,
-    _source_texts,
+    _in_agent_reach,
     detect_source_credentials,
 )
 
@@ -191,6 +197,58 @@ _LIVEKIT_PLUGIN_ENV: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
 }
 _LIVEKIT_PLUGIN_CONSTRUCTORS = frozenset({"LLM", "STT", "TTS", "RealtimeModel"})
 
+# Model-router SDK calls whose provider key comes from a "provider/model" or "provider:model" string.
+_MODEL_ROUTER_CALLS = frozenset(
+    {
+        "litellm.completion",
+        "litellm.acompletion",
+        "litellm.embedding",
+        "litellm.aembedding",
+        "langchain.chat_models.init_chat_model",
+        "init_chat_model",
+        "pydantic_ai.Agent",
+        "crewai.LLM",
+    }
+)
+_ROUTER_PROVIDER_ENV: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "openai": (("OPENAI_API_KEY",), ()),
+    "azure": (("AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT"), ()),
+    "anthropic": (("ANTHROPIC_API_KEY",), ("ANTHROPIC_AUTH_TOKEN",)),
+    "gemini": (("GEMINI_API_KEY",), ("GOOGLE_API_KEY",)),
+    "google-gla": (("GEMINI_API_KEY",), ("GOOGLE_API_KEY",)),
+    "google_genai": (("GOOGLE_API_KEY",), ("GEMINI_API_KEY",)),
+    "mistral": (("MISTRAL_API_KEY",), ()),
+    "groq": (("GROQ_API_KEY",), ()),
+    "cohere": (("CO_API_KEY",), ("COHERE_API_KEY",)),
+    "together_ai": (("TOGETHER_API_KEY",), ()),
+    "together": (("TOGETHER_API_KEY",), ()),
+    "fireworks_ai": (("FIREWORKS_API_KEY",), ()),
+    "fireworks": (("FIREWORKS_API_KEY",), ()),
+    "deepseek": (("DEEPSEEK_API_KEY",), ()),
+    "openrouter": (("OPENROUTER_API_KEY",), ()),
+    "perplexity": (("PERPLEXITY_API_KEY",), ()),
+    "xai": (("XAI_API_KEY",), ()),
+    "cerebras": (("CEREBRAS_API_KEY",), ()),
+}
+
+_TEST_PATH_SKIP_DIRS = (
+    "/tests/",
+    "/test/",
+    "/__tests__/",
+    "/__pycache__/",
+)
+_TEST_FILE_SUFFIXES = (
+    "_test.py",
+    ".test.js",
+    ".test.jsx",
+    ".test.ts",
+    ".test.tsx",
+    ".spec.js",
+    ".spec.jsx",
+    ".spec.ts",
+    ".spec.tsx",
+)
+
 # JS/TS SDK imports + instantiation signals -> (default env names, alternative names).
 _JS_SDK_SIGNALS: tuple[
     tuple[re.Pattern[str], re.Pattern[str], tuple[str, ...], tuple[str, ...]], ...
@@ -301,6 +359,235 @@ def _key_error_guarded_nodes(tree: ast.AST) -> set[ast.AST]:
     return guarded
 
 
+def _is_empty_default(expr: ast.AST | None) -> bool:
+    if expr is None:
+        return True
+    if isinstance(expr, ast.Constant):
+        return expr.value is None or expr.value == ""
+    return False
+
+
+def _nullable_env_call_name(
+    expr: ast.AST, getenv_names: AbstractSet[str]
+) -> str | None:
+    """Return NAME for ``os.getenv("NAME")`` / ``os.environ.get("NAME")`` with no non-empty default."""
+    if not (
+        isinstance(expr, ast.Call)
+        and _dotted_name(expr.func) in getenv_names
+        and expr.args
+        and isinstance(expr.args[0], ast.Constant)
+        and isinstance(expr.args[0].value, str)
+    ):
+        return None
+    if len(expr.args) >= 2 and not _is_empty_default(expr.args[1]):
+        return None
+    for kw in expr.keywords:
+        if kw.arg == "default" and not _is_empty_default(kw.value):
+            return None
+    return expr.args[0].value
+
+
+def _negated_env_var(
+    test: ast.AST, var_to_env: Mapping[str, str], getenv_names: AbstractSet[str]
+) -> str | None:
+    """Return the env name checked for absence in ``if not x:`` or ``if x is None:``."""
+    if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+        operand = test.operand
+        if isinstance(operand, ast.Name) and operand.id in var_to_env:
+            return var_to_env[operand.id]
+        return _nullable_env_call_name(operand, getenv_names)
+    if (
+        isinstance(test, ast.Compare)
+        and len(test.ops) == 1
+        and len(test.comparators) == 1
+        and isinstance(test.ops[0], (ast.Is, ast.Eq))
+        and isinstance(test.comparators[0], ast.Constant)
+        and test.comparators[0].value in (None, "")
+    ):
+        left = test.left
+        if isinstance(left, ast.Name) and left.id in var_to_env:
+            return var_to_env[left.id]
+        return _nullable_env_call_name(left, getenv_names)
+    return None
+
+
+def _block_always_raises(stmts: Sequence[ast.stmt]) -> bool:
+    return any(isinstance(stmt, ast.Raise) for stmt in stmts)
+
+
+def _walk_guarded_getenv_raises(
+    stmts: Sequence[ast.stmt],
+    getenv_names: AbstractSet[str],
+    inherited: Mapping[str, str],
+    found: set[str],
+) -> None:
+    env_vars = dict(inherited)
+    for stmt in stmts:
+        if isinstance(stmt, ast.Assign):
+            assigned = _nullable_env_call_name(stmt.value, getenv_names)
+            for target in stmt.targets:
+                if isinstance(target, ast.Name):
+                    if assigned:
+                        env_vars[target.id] = assigned
+                    else:
+                        env_vars.pop(target.id, None)
+        elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+            assigned = (
+                _nullable_env_call_name(stmt.value, getenv_names)
+                if stmt.value is not None
+                else None
+            )
+            if assigned:
+                env_vars[stmt.target.id] = assigned
+            else:
+                env_vars.pop(stmt.target.id, None)
+        elif isinstance(stmt, ast.Assert):
+            if isinstance(stmt.test, ast.Name) and stmt.test.id in env_vars:
+                found.add(env_vars[stmt.test.id])
+            else:
+                direct = _nullable_env_call_name(stmt.test, getenv_names)
+                if direct:
+                    found.add(direct)
+        elif isinstance(stmt, ast.If):
+            checked = _negated_env_var(stmt.test, env_vars, getenv_names)
+            if checked and _block_always_raises(stmt.body):
+                found.add(checked)
+            _walk_guarded_getenv_raises(stmt.body, getenv_names, env_vars, found)
+            _walk_guarded_getenv_raises(stmt.orelse, getenv_names, env_vars, found)
+        elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            _walk_guarded_getenv_raises(stmt.body, getenv_names, env_vars, found)
+        elif isinstance(stmt, ast.ClassDef):
+            _walk_guarded_getenv_raises(stmt.body, getenv_names, {}, found)
+        elif isinstance(stmt, (ast.With, ast.AsyncWith, ast.For, ast.AsyncFor, ast.While)):
+            _walk_guarded_getenv_raises(stmt.body, getenv_names, env_vars, found)
+            _walk_guarded_getenv_raises(stmt.orelse, getenv_names, env_vars, found)
+        elif isinstance(stmt, ast.Try):
+            _walk_guarded_getenv_raises(stmt.body, getenv_names, env_vars, found)
+            for handler in stmt.handlers:
+                _walk_guarded_getenv_raises(handler.body, getenv_names, env_vars, found)
+            _walk_guarded_getenv_raises(stmt.orelse, getenv_names, env_vars, found)
+            _walk_guarded_getenv_raises(stmt.finalbody, getenv_names, env_vars, found)
+
+
+def _is_optional_annotation(annotation: ast.AST) -> bool:
+    if isinstance(annotation, ast.BinOp) and isinstance(annotation.op, ast.BitOr):
+        return _is_none_expr(annotation.left) or _is_none_expr(annotation.right)
+    if isinstance(annotation, ast.Subscript):
+        base = _dotted_name(annotation.value).rsplit(".", 1)[-1]
+        if base == "Optional":
+            return True
+        if base == "Union" and isinstance(annotation.slice, ast.Tuple):
+            return any(_is_none_expr(elt) for elt in annotation.slice.elts)
+        if base == "ClassVar":
+            return True
+    if isinstance(annotation, ast.Name) and annotation.id == "ClassVar":
+        return True
+    return False
+
+
+def _is_none_expr(expr: ast.AST) -> bool:
+    return isinstance(expr, ast.Constant) and expr.value is None
+
+
+def _extract_settings_env_prefix(cls: ast.ClassDef) -> str:
+    for stmt in cls.body:
+        if (
+            isinstance(stmt, ast.Assign)
+            and any(
+                isinstance(target, ast.Name) and target.id == "model_config"
+                for target in stmt.targets
+            )
+        ):
+            if isinstance(stmt.value, ast.Call):
+                for kw in stmt.value.keywords:
+                    if (
+                        kw.arg == "env_prefix"
+                        and isinstance(kw.value, ast.Constant)
+                        and isinstance(kw.value.value, str)
+                    ):
+                        return kw.value.value
+            elif isinstance(stmt.value, ast.Dict):
+                for key, val in zip(stmt.value.keys, stmt.value.values):
+                    if (
+                        isinstance(key, ast.Constant)
+                        and key.value == "env_prefix"
+                        and isinstance(val, ast.Constant)
+                        and isinstance(val.value, str)
+                    ):
+                        return val.value
+        elif isinstance(stmt, ast.ClassDef) and stmt.name == "Config":
+            for inner in stmt.body:
+                if (
+                    isinstance(inner, ast.Assign)
+                    and any(
+                        isinstance(target, ast.Name) and target.id == "env_prefix"
+                        for target in inner.targets
+                    )
+                    and isinstance(inner.value, ast.Constant)
+                    and isinstance(inner.value.value, str)
+                ):
+                    return inner.value.value
+    return ""
+
+
+def _pydantic_field_required_and_alias(value: ast.AST | None) -> tuple[bool, str | None]:
+    if value is None:
+        return True, None
+    if not isinstance(value, ast.Call):
+        return False, None
+    func_tail = _dotted_name(value.func).rsplit(".", 1)[-1]
+    if func_tail != "Field":
+        return False, None
+    alias: str | None = None
+    has_default = False
+    if value.args:
+        first = value.args[0]
+        if not (isinstance(first, ast.Constant) and first.value is Ellipsis):
+            has_default = True
+    for kw in value.keywords:
+        if kw.arg in {"default", "default_factory"}:
+            if not (
+                kw.arg == "default"
+                and isinstance(kw.value, ast.Constant)
+                and kw.value.value is Ellipsis
+            ):
+                has_default = True
+        elif kw.arg in {"alias", "validation_alias"} and isinstance(
+            kw.value, ast.Constant
+        ) and isinstance(kw.value.value, str):
+            alias = kw.value.value
+    return (not has_default), alias
+
+
+def _python_base_settings_required(tree: ast.AST) -> set[str]:
+    """Extract required (no-default, non-Optional) fields from Pydantic BaseSettings subclasses."""
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ClassDef):
+            continue
+        base_tails = {_dotted_name(base).rsplit(".", 1)[-1] for base in node.bases}
+        if "BaseSettings" not in base_tails:
+            continue
+        prefix = _extract_settings_env_prefix(node)
+        for stmt in node.body:
+            if not isinstance(stmt, ast.AnnAssign) or not isinstance(
+                stmt.target, ast.Name
+            ):
+                continue
+            field_name = stmt.target.id
+            if field_name.startswith("_") or field_name == "model_config":
+                continue
+            if _is_optional_annotation(stmt.annotation):
+                continue
+            is_required, alias = _pydantic_field_required_and_alias(stmt.value)
+            if not is_required:
+                continue
+            env_name = (alias if alias else f"{prefix}{field_name}").upper()
+            if _is_user_env_name(env_name):
+                found.add(env_name)
+    return found
+
+
 def _python_strict_env_reads(text: str) -> set[str]:
     try:
         tree = ast.parse(text)
@@ -364,6 +651,12 @@ def _python_strict_env_reads(text: str) -> set[str]:
             name = node.slice.value
             if (node.lineno, name) not in nullable_reads and _is_user_env_name(name):
                 found.add(name)
+
+    guarded_raises: set[str] = set()
+    if isinstance(tree, ast.Module):
+        _walk_guarded_getenv_raises(tree.body, getenv_names, {}, guarded_raises)
+    found.update(name for name in guarded_raises if _is_user_env_name(name))
+    found.update(_python_base_settings_required(tree))
     return found
 
 
@@ -431,6 +724,35 @@ def _choose_provider_names(
     return set(primary)
 
 
+def _router_call_spec(
+    call: ast.Call,
+) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
+    provider: str | None = None
+    for kw in call.keywords:
+        if (
+            kw.arg == "model_provider"
+            and isinstance(kw.value, ast.Constant)
+            and isinstance(kw.value.value, str)
+        ):
+            provider = kw.value.value.strip().lower()
+            break
+    if provider is None:
+        model_expr: ast.AST | None = None
+        for kw in call.keywords:
+            if kw.arg == "model":
+                model_expr = kw.value
+                break
+        if model_expr is None and call.args:
+            model_expr = call.args[0]
+        if isinstance(model_expr, ast.Constant) and isinstance(model_expr.value, str):
+            raw = model_expr.value.strip().lower()
+            for sep in (":", "/"):
+                if sep in raw:
+                    provider = raw.split(sep, 1)[0].strip()
+                    break
+    return _ROUTER_PROVIDER_ENV.get(provider or "")
+
+
 def _python_sdk_signals(
     text: str,
 ) -> tuple[set[str], list[tuple[tuple[str, ...], tuple[str, ...]]]]:
@@ -484,6 +806,8 @@ def _python_sdk_signals(
                 and parts[-1] in _LIVEKIT_PLUGIN_CONSTRUCTORS
             ):
                 spec = _LIVEKIT_PLUGIN_ENV[parts[2]]
+        elif resolved in _MODEL_ROUTER_CALLS:
+            spec = _router_call_spec(node)
 
         if spec is None:
             continue
@@ -533,6 +857,46 @@ def _compose_strict_env_reads(name: str, text: str) -> set[str]:
     }
 
 
+def _is_test_member_path(member_name: str) -> bool:
+    path = "/" + member_name.lstrip("./").lower()
+    if any(skip in path for skip in _TEST_PATH_SKIP_DIRS):
+        return True
+    filename = path.rsplit("/", 1)[-1]
+    return filename.startswith("test_") and filename.endswith(".py") or filename.endswith(
+        _TEST_FILE_SUFFIXES
+    )
+
+
+def _iter_runtime_source_texts(
+    archive: bytes, subfolder: str | None
+) -> Iterator[tuple[str, str]]:
+    """Yield (basename, text) for non-test files inside the agent's reach."""
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
+        scanned = 0
+        for member in tar:
+            if not member.isfile() or member.size > _SOURCE_SCAN_MAX_FILE_BYTES:
+                continue
+            if not _in_agent_reach(member.name, subfolder):
+                continue
+            path = "/" + member.name.lower()
+            if any(skip in path for skip in _SOURCE_SCAN_SKIP_DIRS):
+                continue
+            if _is_test_member_path(member.name):
+                continue
+            name = path.rsplit("/", 1)[-1]
+            if name not in _SOURCE_SCAN_NAMES and not name.endswith(
+                _SOURCE_SCAN_SUFFIXES
+            ):
+                continue
+            handle = tar.extractfile(member)
+            if handle is None:
+                continue
+            scanned += 1
+            yield name, handle.read().decode("utf-8", "ignore")
+            if scanned >= _SOURCE_SCAN_MAX_FILES:
+                return
+
+
 def _scan_folder_signals(archive: bytes, subfolder: str | None) -> _FolderSignals:
     direct: set[str] = set()
     specs: list[tuple[tuple[str, ...], tuple[str, ...]]] = []
@@ -548,7 +912,7 @@ def _scan_folder_signals(archive: bytes, subfolder: str | None) -> _FolderSignal
                 direct.add(alias)
 
     try:
-        for name, text in _source_texts(archive, subfolder):
+        for name, text in _iter_runtime_source_texts(archive, subfolder):
             lower = name.lower()
             if lower.endswith(".py"):
                 direct.update(_python_strict_env_reads(text))
@@ -568,6 +932,45 @@ def _scan_folder_signals(archive: bytes, subfolder: str | None) -> _FolderSignal
         direct_names=frozenset(name for name in direct if _is_user_env_name(name)),
         sdk_specs=tuple(dict.fromkeys(specs)),
     )
+
+
+def detect_preflight_required_env_names(
+    archive: bytes,
+    *,
+    subfolder: str | None = None,
+    existing_names: Iterable[str] = (),
+) -> list[str]:
+    """Infer required environment variable names from non-test runtime files for
+    hosted preflight (strict AST reads, guarded-getenv raises, Pydantic
+    ``BaseSettings``, SDK constructors, and model routers)."""
+    if not archive:
+        return []
+    direct: set[str] = set()
+    specs: list[tuple[tuple[str, ...], tuple[str, ...]]] = []
+    try:
+        for name, text in _iter_runtime_source_texts(archive, subfolder):
+            lower = name.lower()
+            if lower.endswith(".py"):
+                direct.update(_python_strict_env_reads(text))
+                sdk_direct, sdk_specs = _python_sdk_signals(text)
+                direct.update(sdk_direct)
+                specs.extend(sdk_specs)
+            elif lower.endswith(_SCRIPT_SUFFIXES):
+                code = _code_only(name, text)
+                direct.update(_script_strict_env_reads(code))
+                specs.extend(_script_sdk_signals(code))
+            elif lower in _COMPOSE_FILENAMES:
+                direct.update(_compose_strict_env_reads(name, text))
+    except (tarfile.TarError, OSError, EOFError):
+        return []
+
+    existing = {str(n) for n in existing_names if n}
+    required: set[str] = {name for name in direct if _is_user_env_name(name)}
+    for primary, alternatives in dict.fromkeys(specs):
+        for name in _choose_provider_names(primary, alternatives, existing):
+            if _is_user_env_name(name):
+                required.add(name)
+    return sorted(required)[:_MAX_ENV_NAMES]
 
 
 def _resolve_required_names(

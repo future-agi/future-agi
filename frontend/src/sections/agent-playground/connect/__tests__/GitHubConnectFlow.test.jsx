@@ -616,11 +616,21 @@ describe("GitHubConnectFlow", () => {
     expect(
       screen.queryByTestId("env-row-GOOGLE_APPLICATION_CREDENTIALS_JSON"),
     ).toBeNull();
+    expect(screen.getByTestId("env-error-DEEPGRAM_API_KEY")).toHaveTextContent(
+      "Missing required value. Add it before continuing.",
+    );
+    expect(screen.getByTestId("env-missing-summary")).toHaveTextContent(
+      "Missing required: ANTHROPIC_API_KEY, OPENAI_API_KEY, DEEPGRAM_API_KEY",
+    );
 
     // Typing clears preflight in real usage; the remembered preflight-required row stays and submits.
     fireEvent.change(screen.getByTestId("env-value-DEEPGRAM_API_KEY"), {
       target: { value: "dg-123" },
     });
+    expect(screen.queryByTestId("env-error-DEEPGRAM_API_KEY")).toBeNull();
+    expect(screen.getByTestId("env-missing-summary")).toHaveTextContent(
+      "Missing required: ANTHROPIC_API_KEY, OPENAI_API_KEY",
+    );
     fireEvent.change(screen.getByTestId("env-value-ANTHROPIC_API_KEY"), {
       target: { value: "sk-ant-1" },
     });
@@ -629,5 +639,65 @@ describe("GitHubConnectFlow", () => {
       DEEPGRAM_API_KEY: "dg-123",
       ANTHROPIC_API_KEY: "sk-ant-1",
     });
+  });
+
+  it("highlights a provider-rejected env key and clears the error once edited", () => {
+    scanState.data = {
+      status: "found",
+      commitSha: null,
+      agents: [
+        {
+          name: "resilient",
+          subfolder: "",
+          entry: "agent.py",
+          envNames: ["OPENAI_API_KEY"],
+          requiredEnvNames: ["OPENAI_API_KEY"],
+        },
+      ],
+    };
+    checkState.result = {
+      ready_to_submit: false,
+      rejected: ["OPENAI_API_KEY"],
+      credentials: {
+        requirements: [
+          {
+            environment_name: "OPENAI_API_KEY",
+            required: true,
+            status: "configured",
+          },
+        ],
+        probe: [
+          {
+            provider: "openai",
+            label: "OpenAI",
+            aliases: ["OPENAI_API_KEY"],
+            ok: false,
+            rejected: true,
+            retryable: false,
+            message: "Invalid API key",
+          },
+        ],
+      },
+    };
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "details",
+      scanId: "scan-rej",
+      scanSource: SCANNED,
+      picked: scanState.data.agents[0],
+      name: "resilient",
+      named: JSON.stringify([SCANNED, "scan-rej", "", "agent.py", false]),
+    });
+
+    expect(screen.getByTestId("env-error-OPENAI_API_KEY")).toHaveTextContent(
+      "The provider rejected this value. Paste a new one.",
+    );
+
+    checkState.result = null;
+    fireEvent.change(screen.getByTestId("env-value-OPENAI_API_KEY"), {
+      target: { value: "sk-new-valid-key" },
+    });
+    expect(screen.queryByTestId("env-error-OPENAI_API_KEY")).toBeNull();
   });
 });

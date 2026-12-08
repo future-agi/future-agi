@@ -35,6 +35,8 @@ const monoInputSx = {
 export default function CodeEnvValues({
   names,
   requiredNames = [],
+  missingNames = [],
+  rejectedNames = [],
   values,
   onValues,
   extra,
@@ -50,10 +52,12 @@ export default function CodeEnvValues({
   const [note, setNote] = useState(null);
   const envFileRef = useRef(null);
 
-  const requiredSet = new Set(requiredNames);
+  const missingSet = new Set(missingNames);
+  const rejectedSet = new Set(rejectedNames);
+  const requiredSet = new Set([...requiredNames, ...missingNames]);
   const baseNames = [
     ...names,
-    ...requiredNames.filter((n) => !names.includes(n)),
+    ...[...requiredSet].filter((n) => !names.includes(n)),
   ];
   const scannedSet = new Set(baseNames);
   const rows = [
@@ -63,9 +67,13 @@ export default function CodeEnvValues({
   ];
   const filled = rows.filter((n) => String(values[n] ?? "").trim()).length;
   const requiredRows = rows.filter((n) => requiredSet.has(n));
-  const requiredFilled = requiredRows.filter((n) =>
-    String(values[n] ?? "").trim(),
-  ).length;
+  const missingRequired = requiredRows.filter(
+    (n) => !String(values[n] ?? "").trim(),
+  );
+  const requiredFilled = requiredRows.length - missingRequired.length;
+  const preflightMissingOpen = rows.filter(
+    (n) => missingSet.has(n) && !String(values[n] ?? "").trim(),
+  );
 
   const takeEnv = (raw) => {
     let parsed;
@@ -126,7 +134,12 @@ export default function CodeEnvValues({
               data-testid="env-required-count"
               sx={{
                 fontWeight: 400,
-                color: "text.secondary",
+                color:
+                  missingRequired.length === 0
+                    ? "status.success.fg"
+                    : preflightMissingOpen.length > 0
+                      ? "status.danger.fg"
+                      : "status.warning.fg",
                 ml: 0.75,
                 fontVariantNumeric: "tabular-nums",
               }}
@@ -265,13 +278,14 @@ export default function CodeEnvValues({
             const secret = SECRET_NAME.test(name);
             const scanned = scannedSet.has(name);
             const required = requiredSet.has(name);
+            const rowMissing =
+              missingSet.has(name) && !String(values[name] ?? "").trim();
+            const rowRejected = rejectedSet.has(name);
+            const rowError = rowMissing || rowRejected;
             return (
-              <Stack
+              <Box
                 key={name}
                 data-testid={`env-row-${name}`}
-                direction={{ xs: "column", sm: "row" }}
-                alignItems={{ sm: "center" }}
-                spacing={{ xs: 0.5, sm: 1.5 }}
                 sx={{
                   px: 1.5,
                   py: 0.75,
@@ -280,80 +294,152 @@ export default function CodeEnvValues({
                 }}
               >
                 <Stack
-                  direction="row"
-                  alignItems="center"
-                  spacing={0.5}
-                  sx={{ width: { sm: KEY_W }, flexShrink: 0, minWidth: 0 }}
+                  direction={{ xs: "column", sm: "row" }}
+                  alignItems={{ sm: "center" }}
+                  spacing={{ xs: 0.5, sm: 1.5 }}
                 >
-                  <Typography
-                    noWrap
-                    sx={{
-                      typography: "s2",
-                      fontWeight: 600,
-                      fontFamily: MONO,
-                      minWidth: 0,
-                    }}
+                  <Stack
+                    direction="row"
+                    alignItems="center"
+                    spacing={0.5}
+                    sx={{ width: { sm: KEY_W }, flexShrink: 0, minWidth: 0 }}
                   >
-                    {name}
-                  </Typography>
-                  {required && (
-                    <Box
-                      component="span"
-                      aria-label="Required"
+                    <Typography
+                      noWrap
                       sx={{
-                        color: "status.danger.fg",
                         typography: "s2",
-                        flexShrink: 0,
+                        fontWeight: 600,
+                        fontFamily: MONO,
+                        minWidth: 0,
                       }}
                     >
-                      *
-                    </Box>
-                  )}
-                </Stack>
-                <Box flex={1} minWidth={0}>
-                  <TextField
-                    fullWidth
-                    size="small"
-                    type={secret ? "password" : "text"}
-                    value={values[name] ?? ""}
-                    onChange={(e) =>
-                      onValues({ ...values, [name]: e.target.value })
-                    }
-                    placeholder={secret ? "Paste the key" : "Value"}
-                    autoComplete={secret ? "new-password" : "off"}
-                    inputProps={{
-                      spellCheck: false,
-                      "aria-label": name,
-                      "data-testid": `env-value-${name}`,
-                    }}
-                    sx={monoInputSx}
-                  />
-                </Box>
-                {scanned ? (
-                  <Box
+                      {name}
+                    </Typography>
+                    {required && (
+                      <Box
+                        component="span"
+                        aria-label="Required"
+                        sx={{
+                          color: "status.danger.fg",
+                          typography: "s2",
+                          flexShrink: 0,
+                        }}
+                      >
+                        *
+                      </Box>
+                    )}
+                  </Stack>
+                  <Box flex={1} minWidth={0}>
+                    <TextField
+                      fullWidth
+                      size="small"
+                      type={secret ? "password" : "text"}
+                      value={values[name] ?? ""}
+                      onChange={(e) =>
+                        onValues({ ...values, [name]: e.target.value })
+                      }
+                      error={rowError}
+                      placeholder={secret ? "Paste the key" : "Value"}
+                      autoComplete={secret ? "new-password" : "off"}
+                      inputProps={{
+                        spellCheck: false,
+                        "aria-label": name,
+                        "data-testid": `env-value-${name}`,
+                      }}
+                      sx={monoInputSx}
+                    />
+                  </Box>
+                  <Stack
+                    direction="row"
+                    alignItems="center"
+                    justifyContent="flex-end"
                     sx={{
                       width: 28,
                       flexShrink: 0,
-                      display: { xs: "none", sm: "block" },
+                      display:
+                        !scanned || rowError
+                          ? "flex"
+                          : { xs: "none", sm: "flex" },
                     }}
-                  />
-                ) : (
-                  <IconButton
-                    size="small"
-                    aria-label={`Remove ${name}`}
-                    onClick={() => removeRow(name)}
                   >
-                    <Iconify
-                      icon="solar:trash-bin-trash-linear"
-                      width={16}
-                      sx={{ color: "text.secondary" }}
-                    />
-                  </IconButton>
+                    {rowError && (
+                      <Iconify
+                        icon="solar:danger-circle-linear"
+                        width={16}
+                        aria-label={rowRejected ? "Rejected" : "Missing"}
+                        sx={{
+                          color: "status.danger.fg",
+                          mr: !scanned ? 0.25 : 0,
+                        }}
+                      />
+                    )}
+                    {!scanned && (
+                      <IconButton
+                        size="small"
+                        aria-label={`Remove ${name}`}
+                        onClick={() => removeRow(name)}
+                      >
+                        <Iconify
+                          icon="solar:trash-bin-trash-linear"
+                          width={16}
+                          sx={{ color: "text.secondary" }}
+                        />
+                      </IconButton>
+                    )}
+                  </Stack>
+                </Stack>
+                {rowRejected && (
+                  <Typography
+                    role="alert"
+                    data-testid={`env-error-${name}`}
+                    sx={{
+                      ...T12,
+                      color: "status.danger.fg",
+                      mt: 0.5,
+                      pl: { sm: `${KEY_W + 12}px` },
+                    }}
+                  >
+                    The provider rejected this value. Paste a new one.
+                  </Typography>
                 )}
-              </Stack>
+                {rowMissing && !rowRejected && (
+                  <Typography
+                    role="alert"
+                    data-testid={`env-error-${name}`}
+                    sx={{
+                      ...T12,
+                      color: "status.danger.fg",
+                      mt: 0.5,
+                      pl: { sm: `${KEY_W + 12}px` },
+                    }}
+                  >
+                    Missing required value. Add it before continuing.
+                  </Typography>
+                )}
+              </Box>
             );
           })}
         </Box>
+      )}
+
+      {missingRequired.length > 0 && (
+        <Typography
+          role={preflightMissingOpen.length > 0 ? "alert" : "status"}
+          data-testid="env-missing-summary"
+          sx={{
+            ...T12,
+            color:
+              preflightMissingOpen.length > 0
+                ? "status.danger.fg"
+                : "status.warning.fg",
+            mt: 0.75,
+          }}
+        >
+          Missing required:{" "}
+          <Box component="span" sx={{ fontFamily: MONO, fontWeight: 600 }}>
+            {missingRequired.join(", ")}
+          </Box>
+        </Typography>
       )}
 
       <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1 }}>
@@ -406,6 +492,8 @@ export default function CodeEnvValues({
 CodeEnvValues.propTypes = {
   names: PropTypes.arrayOf(PropTypes.string).isRequired,
   requiredNames: PropTypes.arrayOf(PropTypes.string),
+  missingNames: PropTypes.arrayOf(PropTypes.string),
+  rejectedNames: PropTypes.arrayOf(PropTypes.string),
   values: PropTypes.object.isRequired,
   onValues: PropTypes.func.isRequired,
   extra: PropTypes.arrayOf(PropTypes.string).isRequired,

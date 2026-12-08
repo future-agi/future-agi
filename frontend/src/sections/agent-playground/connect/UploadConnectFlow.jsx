@@ -22,6 +22,8 @@ import {
   clearConnectDraft,
   credentialsOf,
   draftHasProgress,
+  preflightMissingNames,
+  preflightRejectedNames,
   preflightRequiredNames,
   readConnectDraft,
   saveConnectDraft,
@@ -86,6 +88,11 @@ export default function UploadConnectFlow({
   const [preflightRequired, setPreflightRequired] = useState({
     key: "",
     names: [],
+  });
+  const [preflightFeedback, setPreflightFeedback] = useState({
+    key: "",
+    missing: [],
+    rejected: [],
   });
   const [scanFailed, setScanFailed] = useState(null);
   const scannedFor = useRef(draft.scanId ? draft.folder?.sourceId : null);
@@ -194,14 +201,21 @@ export default function UploadConnectFlow({
   const chosenEntry = manual ? "" : picked?.entry || "";
   const selection = selectionKey(source, scanId, chosenEntry, manual);
   useEffect(() => {
+    if (!check.result) return;
     const found = preflightRequiredNames(check.result);
-    if (!found.length) return;
-    setPreflightRequired((prev) => ({
+    if (found.length) {
+      setPreflightRequired((prev) => ({
+        key: selection,
+        names: [
+          ...new Set([...(prev.key === selection ? prev.names : []), ...found]),
+        ],
+      }));
+    }
+    setPreflightFeedback({
       key: selection,
-      names: [
-        ...new Set([...(prev.key === selection ? prev.names : []), ...found]),
-      ],
-    }));
+      missing: preflightMissingNames(check.result),
+      rejected: preflightRejectedNames(check.result),
+    });
   }, [check.result, selection]);
   const rememberedRequired =
     preflightRequired.key === selection ? preflightRequired.names : [];
@@ -210,6 +224,20 @@ export default function UploadConnectFlow({
       ...scanRequiredEnvNames,
       ...rememberedRequired,
       ...preflightRequiredNames(check.result),
+    ]),
+  ];
+  const missingEnvNames = [
+    ...new Set([
+      ...(preflightFeedback.key === selection ? preflightFeedback.missing : []),
+      ...preflightMissingNames(check.result),
+    ]),
+  ];
+  const rejectedEnvNames = [
+    ...new Set([
+      ...(preflightFeedback.key === selection
+        ? preflightFeedback.rejected
+        : []),
+      ...preflightRejectedNames(check.result),
     ]),
   ];
   const allEnvNames = [...new Set([...envNames, ...requiredEnvNames])];
@@ -419,16 +447,26 @@ export default function UploadConnectFlow({
           onName={setName}
           envNames={envNames}
           requiredEnvNames={requiredEnvNames}
+          missingEnvNames={missingEnvNames}
+          rejectedEnvNames={rejectedEnvNames}
           values={credentials.values}
-          onValue={(envName, value) =>
+          onValue={(envName, value) => {
+            setPreflightFeedback((prev) =>
+              prev.key === selection && prev.rejected.includes(envName)
+                ? {
+                    ...prev,
+                    rejected: prev.rejected.filter((n) => n !== envName),
+                  }
+                : prev,
+            );
             setHeld((prev) => {
               const current = credentialsOf(prev, selection);
               return {
                 ...current,
                 values: { ...current.values, [envName]: value },
               };
-            })
-          }
+            });
+          }}
           extra={credentials.extra}
           onExtra={(extra) =>
             setHeld((prev) => ({ ...credentialsOf(prev, selection), extra }))

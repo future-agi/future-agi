@@ -306,6 +306,166 @@ class TestDetectScanRequiredEnvNames:
         assert enriched[0]["required_env_names"] == ["OPENAI_API_KEY"]
         assert enriched[0]["env_names"] == ["OPENAI_API_KEY", "LOG_LEVEL"]
 
+    def test_detects_pydantic_base_settings_required_fields_with_prefix_and_alias(self):
+        archive = _archive(
+            {
+                "config.py": "\n".join(
+                    [
+                        "from typing import ClassVar, Optional",
+                        "from pydantic import Field",
+                        "from pydantic_settings import BaseSettings, SettingsConfigDict",
+                        "",
+                        "class Settings(BaseSettings):",
+                        '    model_config = SettingsConfigDict(env_prefix="APP_")',
+                        "    crm_api_key: str",
+                        '    webhook_secret: str = Field(..., alias="CUSTOM_WEBHOOK_SECRET")',
+                        '    timeout_s: int = 30',
+                        '    opt_key: Optional[str] = None',
+                        '    maybe_key: str | None',
+                        '    retry_limit: int = Field(default=3)',
+                        '    label: ClassVar[str] = "agent"',
+                    ]
+                )
+            }
+        )
+
+        assert detect_scan_required_env_names(archive) == [
+            "APP_CRM_API_KEY",
+            "CUSTOM_WEBHOOK_SECRET",
+        ]
+
+    def test_detects_guarded_getenv_raise_and_assert_while_ignoring_defaulted(self):
+        archive = _archive(
+            {
+                "agent.py": "\n".join(
+                    [
+                        "import os",
+                        "from os import getenv",
+                        "",
+                        "def load():",
+                        '    stripe_key = os.getenv("STRIPE_SECRET_KEY")',
+                        "    if not stripe_key:",
+                        '        raise ValueError("STRIPE_SECRET_KEY is required")',
+                        '    token = getenv("ERP_TOKEN")',
+                        "    assert token",
+                        '    if os.environ.get("SIGNING_KEY") is None:',
+                        '        raise RuntimeError("missing")',
+                        '    opt_with_default = os.getenv("OPTIONAL_MODE", "dev")',
+                        "    if not opt_with_default:",
+                        '        raise ValueError("never")',
+                        '    plain_opt = os.getenv("PLAIN_OPT")',
+                        "    return plain_opt",
+                    ]
+                )
+            }
+        )
+
+        assert detect_scan_required_env_names(archive) == [
+            "ERP_TOKEN",
+            "SIGNING_KEY",
+            "STRIPE_SECRET_KEY",
+        ]
+
+    def test_detects_model_router_sdks_and_ignores_livekit_cloud_inference(self):
+        archive = _archive(
+            {
+                "router.py": "\n".join(
+                    [
+                        "import litellm",
+                        "from langchain.chat_models import init_chat_model",
+                        "from pydantic_ai import Agent",
+                        "from crewai import LLM",
+                        "",
+                        'litellm.completion(model="anthropic/claude-3-7-sonnet", messages=[])',
+                        'init_chat_model("openai:gpt-4o")',
+                        'Agent("google-gla:gemini-2.5-flash")',
+                        'LLM(model="groq/llama-3.3-70b-versatile")',
+                    ]
+                )
+            }
+        )
+        assert detect_scan_required_env_names(archive) == [
+            "ANTHROPIC_API_KEY",
+            "GEMINI_API_KEY",
+            "GROQ_API_KEY",
+            "OPENAI_API_KEY",
+        ]
+
+        livekit_inference_archive = _archive(
+            {
+                "main.py": "\n".join(
+                    [
+                        "from livekit.agents import AgentSession, inference",
+                        'session = AgentSession(llm=inference.LLM("openai/gpt-5.4-mini"), stt=inference.STT("deepgram/nova-3"))',
+                    ]
+                )
+            }
+        )
+        assert detect_scan_required_env_names(livekit_inference_archive) == [
+            "LIVEKIT_API_KEY",
+            "LIVEKIT_API_SECRET",
+            "LIVEKIT_URL",
+        ]
+
+    def test_excludes_test_directories_and_test_files(self):
+        archive = _archive(
+            {
+                "agent.py": 'import os\nREAL = os.environ["REAL_API_KEY"]\n',
+                "tests/test_live.py": 'import os\nJUDGE = os.environ["LIVE_JUDGE_KEY"]\nfrom openai import OpenAI\nOpenAI()\n',
+                "test_unit.py": 'import os\nUNIT = os.environ["UNIT_ONLY_KEY"]\n',
+                "helper.test.ts": "const x = process.env.TS_TEST_ONLY_KEY;\n",
+            }
+        )
+
+        assert detect_scan_required_env_names(archive) == ["REAL_API_KEY"]
+
+    def test_preflight_source_connectors_flags_missing_sdk_credentials(self):
+        from simulate.services.harness_provider import (
+            _connector_credential_readiness,
+            _preflight_source_connectors,
+        )
+
+        archive = _archive(
+            {
+                "agent.py": "\n".join(
+                    [
+                        "from langchain_anthropic import ChatAnthropic",
+                        "from livekit.agents import AgentSession",
+                        "from livekit.plugins import deepgram",
+                        "llm = ChatAnthropic(model='claude-sonnet-4-5')",
+                        "stt = deepgram.STT()",
+                    ]
+                )
+            }
+        )
+        payload = {
+            "source": {"kind": "archive", "archive_artifact_id": "art-1"},
+            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        }
+        with patch(
+            "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
+            return_value=(archive, None),
+        ):
+            detected, required_files, scanned, api_keys, optional_api_keys = (
+                _preflight_source_connectors(None, payload)
+            )
+
+        assert detected == ["livekit"]
+        assert "ANTHROPIC_API_KEY" in api_keys
+        assert "DEEPGRAM_API_KEY" in api_keys
+
+        readiness = _connector_credential_readiness(
+            payload, detected, scanned, required_files, api_keys, optional_api_keys
+        )
+        missing = set(readiness["missing"])
+        assert {
+            "ANTHROPIC_API_KEY",
+            "DEEPGRAM_API_KEY",
+            "LIVEKIT_API_KEY",
+            "LIVEKIT_API_SECRET",
+            "LIVEKIT_URL",
+        }.issubset(missing)
+
     def test_scan_body_and_serializer_preserve_and_default_required_env_names(self):
         fake_scan = SimpleNamespace(
             id="11111111-1111-1111-1111-111111111111",

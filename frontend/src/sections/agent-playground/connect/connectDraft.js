@@ -66,6 +66,29 @@ export const preflightRequiredNames = (result) =>
     )
     .map((item) => item.environment_name);
 
+export const preflightMissingNames = (result) =>
+  (result?.credentials?.requirements || [])
+    .filter(
+      (item) =>
+        item?.required &&
+        item.status === "missing" &&
+        item.kind !== "file" &&
+        item.environment_name,
+    )
+    .map((item) => item.environment_name);
+
+export const preflightRejectedNames = (result) => {
+  const names = new Set((result?.rejected || []).map(String).filter(Boolean));
+  (result?.credentials?.probe || []).forEach((probe) => {
+    if (probe?.rejected || (probe && !probe.ok && !probe.retryable)) {
+      (probe.aliases || []).forEach((alias) => {
+        if (alias) names.add(String(alias));
+      });
+    }
+  });
+  return [...names];
+};
+
 export const draftHasProgress = (draft) =>
   draft.stage === "details" ||
   !!draft.scanId ||

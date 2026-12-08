@@ -45,6 +45,8 @@ import {
   clearConnectDraft,
   credentialsOf,
   draftHasProgress,
+  preflightMissingNames,
+  preflightRejectedNames,
   preflightRequiredNames,
   readConnectDraft,
   saveConnectDraft,
@@ -496,6 +498,11 @@ export default function GitHubConnectFlow({
     key: "",
     names: [],
   });
+  const [preflightFeedback, setPreflightFeedback] = useState({
+    key: "",
+    missing: [],
+    rejected: [],
+  });
   const [scanFailed, setScanFailed] = useState(null);
   const scannedKey = useRef(resumable ? JSON.stringify(draft.scanSource) : "");
   const [tracingProject, setTracingProject] = useState(() =>
@@ -641,14 +648,21 @@ export default function GitHubConnectFlow({
     manual,
   );
   useEffect(() => {
+    if (!check.result) return;
     const found = preflightRequiredNames(check.result);
-    if (!found.length) return;
-    setPreflightRequired((prev) => ({
+    if (found.length) {
+      setPreflightRequired((prev) => ({
+        key: selection,
+        names: [
+          ...new Set([...(prev.key === selection ? prev.names : []), ...found]),
+        ],
+      }));
+    }
+    setPreflightFeedback({
       key: selection,
-      names: [
-        ...new Set([...(prev.key === selection ? prev.names : []), ...found]),
-      ],
-    }));
+      missing: preflightMissingNames(check.result),
+      rejected: preflightRejectedNames(check.result),
+    });
   }, [check.result, selection]);
   const rememberedRequired =
     preflightRequired.key === selection ? preflightRequired.names : [];
@@ -657,6 +671,20 @@ export default function GitHubConnectFlow({
       ...scanRequiredEnvNames,
       ...rememberedRequired,
       ...preflightRequiredNames(check.result),
+    ]),
+  ];
+  const missingEnvNames = [
+    ...new Set([
+      ...(preflightFeedback.key === selection ? preflightFeedback.missing : []),
+      ...preflightMissingNames(check.result),
+    ]),
+  ];
+  const rejectedEnvNames = [
+    ...new Set([
+      ...(preflightFeedback.key === selection
+        ? preflightFeedback.rejected
+        : []),
+      ...preflightRejectedNames(check.result),
     ]),
   ];
   const allEnvNames = [...new Set([...envNames, ...requiredEnvNames])];
@@ -971,16 +999,26 @@ export default function GitHubConnectFlow({
           onName={setName}
           envNames={envNames}
           requiredEnvNames={requiredEnvNames}
+          missingEnvNames={missingEnvNames}
+          rejectedEnvNames={rejectedEnvNames}
           values={credentials.values}
-          onValue={(envName, value) =>
+          onValue={(envName, value) => {
+            setPreflightFeedback((prev) =>
+              prev.key === selection && prev.rejected.includes(envName)
+                ? {
+                    ...prev,
+                    rejected: prev.rejected.filter((n) => n !== envName),
+                  }
+                : prev,
+            );
             setHeld((prev) => {
               const current = credentialsOf(prev, selection);
               return {
                 ...current,
                 values: { ...current.values, [envName]: value },
               };
-            })
-          }
+            });
+          }}
           extra={credentials.extra}
           onExtra={(extra) =>
             setHeld((prev) => ({ ...credentialsOf(prev, selection), extra }))

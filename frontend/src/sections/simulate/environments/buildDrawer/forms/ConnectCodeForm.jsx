@@ -6,6 +6,8 @@ import { codeSelectionError } from "src/api/simulate-environments/preflightPaylo
 import GitHubConnectFlow from "src/sections/agent-playground/connect/GitHubConnectFlow";
 import UploadConnectFlow from "src/sections/agent-playground/connect/UploadConnectFlow";
 import {
+  preflightMissingNames,
+  preflightRejectedNames,
   preflightRequiredNames,
   shownEnvValues,
 } from "src/sections/agent-playground/connect/connectDraft";
@@ -88,14 +90,24 @@ export default function ConnectCodeForm({ kind, item, onBusyChange }) {
   const [picked, setPicked] = useState(saved?.picked || null);
   const [form, setForm] = useState(() => restoredForm(saved));
   const [preflightRequired, setPreflightRequired] = useState([]);
+  const [preflightFeedback, setPreflightFeedback] = useState({
+    missing: [],
+    rejected: [],
+  });
   const build = usePanelBuild();
   const { search } = useLocation();
   const outcome = new URLSearchParams(search).get("github") || undefined;
 
   useEffect(() => {
+    if (!build.result) return;
     const found = preflightRequiredNames(build.result);
-    if (!found.length) return;
-    setPreflightRequired((prev) => [...new Set([...prev, ...found])]);
+    if (found.length) {
+      setPreflightRequired((prev) => [...new Set([...prev, ...found])]);
+    }
+    setPreflightFeedback({
+      missing: preflightMissingNames(build.result),
+      rejected: preflightRejectedNames(build.result),
+    });
   }, [build.result]);
 
   useEffect(() => {
@@ -116,6 +128,7 @@ export default function ConnectCodeForm({ kind, item, onBusyChange }) {
         onComplete={(next) => {
           build.resetPreflight();
           setPreflightRequired([]);
+          setPreflightFeedback({ missing: [], rejected: [] });
           setPicked(next);
           setForm(formFor(next));
         }}
@@ -132,7 +145,32 @@ export default function ConnectCodeForm({ kind, item, onBusyChange }) {
       ...preflightRequiredNames(build.result),
     ]),
   ];
+  const missingNames = [
+    ...new Set([
+      ...preflightFeedback.missing,
+      ...preflightMissingNames(build.result),
+    ]),
+  ];
+  const rejectedNames = [
+    ...new Set([
+      ...preflightFeedback.rejected,
+      ...preflightRejectedNames(build.result),
+    ]),
+  ];
   const set = (field) => (value) => {
+    if (field === "values") {
+      setPreflightFeedback((prev) => {
+        if (!prev.rejected.length) return prev;
+        const nextValues =
+          typeof value === "function" ? value(form.values) : value;
+        const remaining = prev.rejected.filter(
+          (name) => (nextValues?.[name] ?? "") === (form.values?.[name] ?? ""),
+        );
+        return remaining.length === prev.rejected.length
+          ? prev
+          : { ...prev, rejected: remaining };
+      });
+    }
     setForm((f) => ({
       ...f,
       [field]: typeof value === "function" ? value(f[field]) : value,
@@ -168,6 +206,7 @@ export default function ConnectCodeForm({ kind, item, onBusyChange }) {
         <TextLink
           onClick={() => {
             setPreflightRequired([]);
+            setPreflightFeedback({ missing: [], rejected: [] });
             setPicked(null);
             setForm(null);
           }}
@@ -200,6 +239,8 @@ export default function ConnectCodeForm({ kind, item, onBusyChange }) {
         <CodeEnvValues
           names={picked.envNames || []}
           requiredNames={requiredNames}
+          missingNames={missingNames}
+          rejectedNames={rejectedNames}
           values={form.values}
           onValues={set("values")}
           extra={form.extra}
