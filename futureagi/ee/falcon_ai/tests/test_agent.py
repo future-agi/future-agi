@@ -212,6 +212,35 @@ class TestAgentRun:
         uuid.UUID(result["id"])
 
     @pytest.mark.asyncio
+    async def test_a_run_with_no_workspace_names_none_in_the_prompt(
+        self, user, conversation
+    ):
+        """The system prompt the model receives shows no workspace label."""
+        from ai_tools.base import ToolContext
+
+        context = ToolContext(user=user, organization=user.organization, workspace=None)
+        agent = AgentLoop(context, conversation)
+        prompts = []
+
+        async def record(messages, tools=None):
+            prompts.append(messages[0]["content"])
+            yield {
+                "choices": [{"delta": {"content": "Ok."}, "finish_reason": "stop"}],
+                "model": "test-model",
+            }
+
+        agent.llm_client.stream_completion = record
+
+        await agent.run("Hi", [], AsyncMock())
+
+        lines = prompts[0].splitlines()
+        at = [line.startswith("Current workspace") for line in lines].index(True)
+        assert lines[at : at + 2] == [
+            "Current workspace: none",
+            f"Current user: {user.email}",
+        ]
+
+    @pytest.mark.asyncio
     async def test_title_generation_tokens_are_accumulated(
         self, falcon_context, conversation
     ):

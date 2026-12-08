@@ -425,6 +425,7 @@ class TestReviewApi:
         [
             ("", "public_base_url_missing"),
             ("http://platform.example", "public_base_url_invalid"),
+            ("https:///callback", "public_base_url_invalid"),
         ],
     )
     def test_approving_is_refused_without_an_https_public_url(

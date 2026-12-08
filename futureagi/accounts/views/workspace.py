@@ -687,12 +687,11 @@ class WorkspaceMembershipView(APIView):
         except Workspace.DoesNotExist:
             return self._gm.not_found("Workspace not found")
 
-        # Check permissions: allow org-level OWNER/ADMIN or workspace-level ADMIN
-        org_role = resolve_org_role(user, organization)
-        has_org_permission = org_role and org_role in [
-            OrganizationRoles.OWNER,
-            OrganizationRoles.ADMIN,
-        ]
+        # Check permissions: allow org-level OWNER/ADMIN or workspace-level ADMIN.
+        # The caller's organization level is their membership's level, which
+        # decides over its role text, here and for the roles granted below.
+        actor_level = user.get_membership_level(organization) or 0
+        has_org_permission = actor_level >= Level.ADMIN
 
         has_workspace_permission = False
         if not has_org_permission:
@@ -735,12 +734,17 @@ class WorkspaceMembershipView(APIView):
                     "organization-level roles (owner, admin, member, "
                     "member_view_only)"
                 )
-            if not can_invite_at_level(
-                Level.from_string(org_role), Level.from_string(requested_role)
-            ):
+            if not can_invite_at_level(actor_level, Level.from_string(requested_role)):
                 return self._gm.forbidden_response(
                     get_error_message("INVITE_LEVEL_FORBIDDEN")
                 )
+
+        # Below org Admin, the rules of the workspace role-update and removal
+        # paths apply, checked for every entry before the first write.
+        if not has_org_permission:
+            refusal = self._sub_admin_grant_refusal(organization, workspace, users_data)
+            if refusal is not None:
+                return refusal
 
         # Define organization-level and workspace-level roles
         organization_level_roles = [
@@ -1117,4 +1121,65 @@ class WorkspaceMembershipView(APIView):
         ).count()
         if active_ws_count <= 1:
             return self._gm.bad_request(get_error_message("CANNOT_REMOVE_LAST_WS"))
+        return None
+
+    def _sub_admin_grant_refusal(self, organization, workspace, users_data):
+        """The answer refusing an add or role change by a Workspace Admin below
+        org Admin, or None when every entry may go ahead.
+
+        As on the workspace role-update paths: the role given is below
+        Workspace Admin, and an org Admin or Owner, or a member whose row in
+        this workspace is at Workspace Admin, is not changed here. The named
+        members' account rows, then their membership rows, are locked first
+        and held until the request's transaction ends, so the rows read here
+        are the ones the writes after it change."""
+        for user_data in users_data:
+            requested_role = user_data.get("role", OrganizationRoles.WORKSPACE_MEMBER)
+            _, requested_level = workspace_role_and_level(requested_role)
+            if requested_level >= Level.WORKSPACE_ADMIN:
+                return self._gm.forbidden_response(
+                    get_error_message("WS_ROLE_ASSIGN_FORBIDDEN")
+                )
+
+        # Only the accounts the add loop resolves: in this organization by
+        # account or by an active membership. No other account is locked.
+        emails = {str(user_data.get("email", "")).lower() for user_data in users_data}
+        accounts = User.objects.filter(email__in=emails, organization=organization)
+        members_here = OrganizationMembership.no_workspace_objects.filter(
+            user__email__in=emails, organization=organization, is_active=True
+        )
+        target_ids = set(accounts.values_list("pk", flat=True))
+        target_ids.update(members_here.values_list("user_id", flat=True))
+        if not target_ids:
+            return None
+
+        # The account rows, then the membership rows, each in id order: the
+        # order the other member-changing paths take them.
+        list(
+            User.objects.select_for_update(no_key=True)
+            .filter(pk__in=target_ids)
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
+        org_memberships = list(
+            OrganizationMembership.no_workspace_objects.select_for_update()
+            .filter(user_id__in=target_ids, organization=organization)
+            .order_by("pk")
+        )
+        list(
+            WorkspaceMembership._base_manager.select_for_update()
+            .filter(workspace=workspace, user_id__in=target_ids)
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
+
+        if any(m.level_or_legacy >= Level.ADMIN for m in org_memberships):
+            return self._gm.forbidden_response(
+                get_error_message("WS_ROLE_MODIFY_FORBIDDEN")
+            )
+        try:
+            for target_id in target_ids:
+                _refuse_peer_workspace_admin_rows(target_id, [workspace.id])
+        except MemberRoleUpdateError as exc:
+            return self._gm.forbidden_response(get_error_message(exc.code))
         return None

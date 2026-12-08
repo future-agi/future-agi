@@ -660,6 +660,57 @@ def _add_member(actor, tool_context, target, role):
     )
 
 
+# The workspace role a seat stores when an organization role or an older display
+# label is requested. Workspace roles are stored as given.
+STORED_ROLE = {
+    "Owner": "workspace_admin",
+    "Admin": "workspace_admin",
+    "Member": "workspace_member",
+    "Viewer": "workspace_viewer",
+    "Workspace Admin": "workspace_admin",
+    "Workspace Member": "workspace_member",
+    "Workspace Viewer": "workspace_viewer",
+}
+
+
+def _seat(tool_context, target):
+    from accounts.models.workspace import WorkspaceMembership
+
+    return WorkspaceMembership._base_manager.get(
+        user=target, workspace=tool_context.workspace
+    )
+
+
+def _member_without_a_seat(tool_context):
+    """An organization Member with no row at all in the chat's workspace."""
+    from accounts.models.workspace import WorkspaceMembership
+
+    target = _member_in_the_organization(tool_context)
+    WorkspaceMembership._base_manager.filter(
+        user=target, workspace=tool_context.workspace
+    ).delete()
+    return target
+
+
+def _member_with_an_admin_seat(tool_context, *, removed=False):
+    """An organization Member whose seat in the chat's workspace is at Workspace
+    Admin, soft-deleted when ``removed``."""
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+
+    target = _member_in_the_organization(tool_context)
+    seats = WorkspaceMembership._base_manager.filter(
+        user=target, workspace=tool_context.workspace
+    )
+    seats.update(
+        role="workspace_admin",
+        level=Level.WORKSPACE_ADMIN,
+        is_active=not removed,
+        deleted=removed,
+    )
+    return target
+
+
 @pytest.mark.parametrize("role", ["superuser", "Workspace Owner", ""])
 def test_adding_a_member_with_an_unknown_role_changes_nothing(tool_context, role):
     from accounts.models.workspace import WorkspaceMembership
@@ -698,13 +749,7 @@ def test_adding_a_member_accepts_each_known_role(tool_context, role):
     seat = WorkspaceMembership.no_workspace_objects.get(
         user=target, workspace=tool_context.workspace
     )
-    stored_for_organization_role = {
-        "Owner": "workspace_admin",
-        "Admin": "workspace_admin",
-        "Member": "workspace_member",
-        "Viewer": "workspace_viewer",
-    }
-    expected = stored_for_organization_role.get(role, role)
+    expected = STORED_ROLE.get(role, role)
     assert (seat.role, seat.level) == (expected, Level.STRING_TO_LEVEL[expected])
     assert seat.level <= Level.WORKSPACE_ADMIN
     assert result.data["role"] == expected
@@ -748,6 +793,47 @@ def test_an_admin_adding_a_member_as_admin_stores_the_workspace_role(tool_contex
     assert (seat.role, seat.level) == ("workspace_admin", Level.WORKSPACE_ADMIN)
 
 
+@pytest.mark.parametrize("role", ["Viewer", "Workspace Member", "workspace_admin"])
+def test_adding_a_member_with_no_seat_creates_it_with_its_level(tool_context, role):
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.OWNER, level=Level.OWNER
+    )
+    target = _member_without_a_seat(tool_context)
+
+    result = _add_member(actor, tool_context, target, role)
+
+    assert not result.is_error, result.content
+    assert result.data["action"] == "added"
+    seat = _seat(tool_context, target)
+    expected = STORED_ROLE.get(role, role)
+    assert (seat.role, seat.level) == (expected, Level.STRING_TO_LEVEL[expected])
+    assert (seat.is_active, seat.deleted) == (True, False)
+
+
+@pytest.mark.parametrize("role", ["Viewer", "Workspace Member", "workspace_viewer"])
+def test_adding_back_a_removed_member_sets_the_new_role_and_level(tool_context, role):
+    """A removed seat comes back at the role asked for, not at its old level."""
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.OWNER, level=Level.OWNER
+    )
+    target = _member_with_an_admin_seat(tool_context, removed=True)
+
+    result = _add_member(actor, tool_context, target, role)
+
+    assert not result.is_error, result.content
+    assert result.data["action"] == "re-added"
+    seat = _seat(tool_context, target)
+    expected = STORED_ROLE.get(role, role)
+    assert (seat.role, seat.level) == (expected, Level.STRING_TO_LEVEL[expected])
+    assert (seat.is_active, seat.deleted) == (True, False)
+
+
 @pytest.mark.parametrize("role", ["superuser", "Workspace Owner", ""])
 def test_an_invite_with_an_unknown_role_creates_nothing(tool_context, role):
     from accounts.models.user import User
@@ -769,7 +855,7 @@ def test_an_invite_with_an_unknown_role_creates_nothing(tool_context, role):
 def test_an_invite_accepts_each_known_role(tool_context, role):
     from accounts.models.workspace import WorkspaceMembership
     from tfc.constants.levels import Level
-    from tfc.constants.roles import OrganizationRoles, RoleMapping
+    from tfc.constants.roles import OrganizationRoles
 
     actor = _acting_context(
         tool_context, legacy_role=OrganizationRoles.OWNER, level=Level.OWNER
@@ -782,11 +868,35 @@ def test_an_invite_accepts_each_known_role(tool_context, role):
     seat = WorkspaceMembership.no_workspace_objects.get(
         user__email=email, workspace=tool_context.workspace
     )
-    organization_roles = {"Owner", "Admin", "Member", "Viewer"}
-    expected = (
-        RoleMapping.get_workspace_role(role) if role in organization_roles else role
+    expected = STORED_ROLE.get(role, role)
+    assert (seat.role, seat.level) == (expected, Level.STRING_TO_LEVEL[expected])
+
+
+@pytest.mark.parametrize("removed", [False, True])
+def test_an_invite_as_viewer_takes_away_an_existing_admin_seat(tool_context, removed):
+    """The seat's level moves with its role, for a current or a removed seat."""
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+    from tfc.permissions.utils import get_effective_workspace_level
+
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.OWNER, level=Level.OWNER
     )
-    assert seat.role == expected
+    target = _member_with_an_admin_seat(tool_context, removed=removed)
+
+    result = run_tool(
+        "invite_users", {"emails": [target.email], "role": "workspace_viewer"}, actor
+    )
+
+    assert not result.is_error, result.content
+    assert result.data["errors"] == []
+    seat = _seat(tool_context, target)
+    assert (seat.role, seat.level) == ("workspace_viewer", Level.WORKSPACE_VIEWER)
+    assert (seat.is_active, seat.deleted) == (True, False)
+    effective = get_effective_workspace_level(
+        target, tool_context.workspace.id, organization=tool_context.organization
+    )
+    assert effective < Level.WORKSPACE_ADMIN
 
 
 # ===================================================================

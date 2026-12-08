@@ -54,11 +54,10 @@ class InviteUsersTool(BaseTool):
         )
         from accounts.services.workspace_membership import (
             UnknownWorkspaceRole,
-            require_workspace_role,
+            workspace_role_and_level,
         )
         from accounts.utils import generate_password
         from tfc.constants.levels import Level
-        from tfc.constants.roles import RoleMapping
         from tfc.permissions.utils import can_invite_at_level
 
         org = context.organization
@@ -113,8 +112,10 @@ class InviteUsersTool(BaseTool):
         ]
 
         role = params.role
+        # The seat holds the workspace role and its level together, so the
+        # level read by access checks always matches the role shown.
         try:
-            require_workspace_role(role)
+            workspace_role, workspace_level = workspace_role_and_level(role)
         except UnknownWorkspaceRole as error:
             return ToolResult.error(str(error), error_code="VALIDATION_ERROR")
         if role in [r.value for r in organization_level_roles]:
@@ -126,9 +127,6 @@ class InviteUsersTool(BaseTool):
                     "You can't invite someone with a role above your own.",
                     error_code="PERMISSION_DENIED",
                 )
-            workspace_role = RoleMapping.get_workspace_role(role)
-        else:
-            workspace_role = role
 
         results = []
         errors = []
@@ -187,6 +185,7 @@ class InviteUsersTool(BaseTool):
                             existing_deleted.deleted = False
                             existing_deleted.is_active = True
                             existing_deleted.role = workspace_role
+                            existing_deleted.level = workspace_level
                             existing_deleted.invited_by = inviter
                             existing_deleted.save()
                         else:
@@ -196,6 +195,7 @@ class InviteUsersTool(BaseTool):
                                     user=target_user,
                                     defaults={
                                         "role": workspace_role,
+                                        "level": workspace_level,
                                         "invited_by": inviter,
                                         "is_active": True,
                                     },
@@ -203,6 +203,7 @@ class InviteUsersTool(BaseTool):
                             )
                             if not created:
                                 membership.role = workspace_role
+                                membership.level = workspace_level
                                 membership.save()
 
                         ws_added.append(workspace.name)

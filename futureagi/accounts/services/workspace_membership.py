@@ -20,8 +20,8 @@ from tfc.constants.roles import OrganizationRoles, RoleMapping
 logger = structlog.get_logger(__name__)
 
 # Every value the platform reads as a membership role (``Level.STRING_TO_LEVEL``):
-# the workspace roles, their older display labels, and the organization roles
-# that the create-workspace and invite paths store on a membership today.
+# the workspace roles, their older display labels, and the organization roles a
+# caller may name. The last two are stored as the matching workspace role.
 WORKSPACE_ROLE_VALUES = frozenset(Level.STRING_TO_LEVEL)
 
 # Organization roles a caller may name when adding a workspace member. They are
@@ -65,14 +65,17 @@ def workspace_role_and_level(role: object) -> tuple[str, int]:
     An organization role is stored as its workspace role (Owner and Admin as
     ``workspace_admin``, Member as ``workspace_member``, Viewer as
     ``workspace_viewer``), so a membership never holds an organization level.
+    An older display label (``Workspace Admin``) is stored as the workspace
+    role it names (``workspace_admin``), the value role checks compare with.
     The level is always explicit, so ``level_or_legacy`` never falls back to
     reading the role text. Raises ``UnknownWorkspaceRole`` like
     ``require_workspace_role``.
     """
-    stored = require_workspace_role(role)
+    stored = str(require_workspace_role(role))
     if stored in ORGANIZATION_ROLE_VALUES:
         mapped = RoleMapping.get_workspace_role(OrganizationRoles(stored))
         stored = str(mapped.value)
+    stored = Level.normalize_ws_role(stored)
     return stored, Level.STRING_TO_LEVEL[stored]
 
 
@@ -149,8 +152,16 @@ def create_workspace_membership(
     workspace's organization. ``manager`` defaults to ``no_workspace_objects`` to
     match the existing create sites. An unknown ``role`` raises
     ``UnknownWorkspaceRole`` before anything is written.
+
+    The row holds a workspace role: an organization role or an older display
+    label is stored as the workspace role it maps to (``Owner`` as
+    ``workspace_admin``), at that role's level. A workspace role given with no
+    ``level`` is stored as given, with no level. Whenever a level is stored it
+    is the stored role's level, so it is never above ``WORKSPACE_ADMIN``.
     """
-    require_workspace_role(role)
+    stored_role, stored_level = workspace_role_and_level(role)
+    if level is not None or stored_role != role:
+        level = stored_level
     manager = manager or WorkspaceMembership.no_workspace_objects
     # Resolve lazily: only query when the caller didn't already pass the FK.
     # ``setdefault`` would evaluate ``resolve_org_membership`` unconditionally
@@ -174,7 +185,7 @@ def create_workspace_membership(
             workspace_id=str(getattr(workspace, "id", "")),
             user_id=str(getattr(user, "id", "")),
         )
-    fields = {"workspace": workspace, "user": user, "role": role, **extra}
+    fields = {"workspace": workspace, "user": user, "role": stored_role, **extra}
     if level is not None:
         fields["level"] = level
     if invited_by is not None:
