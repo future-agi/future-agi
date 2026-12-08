@@ -17,8 +17,7 @@ import { seedHarnessEnvironment } from '../../lib/simulate-seed';
 // lost-scope notice (RunTraceTable.rerun.test.jsx, EvaluateTab.test.jsx and AskTrialsComposer.test.jsx pin those);
 // what the answers say (SIM-E2E-058); re-running from the selection bar.
 //
-// Fallibility, one side each (the assertion named is the first to go red; Wren's managed run records the quoted
-// failures):
+// Fallibility, one side each (the assertion named is the first to go red; the quoted failures are in the PR):
 // - check 1: AskTrialsComposer.jsx:169 sends scopeIds.failed ({a,b}) for the selected scope; Which trials still reads
 //   "Selected trials · 2", so the check body's call_ids toEqual goes red (needs a frontend build);
 // - check 2: runAsks.js:127 sends requested + 1; the launch body's toEqual goes red on accepted.requested
@@ -29,8 +28,8 @@ import { seedHarnessEnvironment } from '../../lib/simulate-seed';
 //   question is graded on the Jev path, which rejects the refusal (JEV_RESPONSE_INVALID); ask_engine stores a
 //   grading_error for a and the ask still finishes (no pending row left), so the detail's states toEqual goes red
 //   on a (no build).
-// Run evidence: none on a stack yet. Until the managed run and these four perturbations are recorded in the PR,
-// this flow is a draft.
+// Run evidence, on a managed stack built from 12f1bf6f95 (the commit before this note): the flow passed (1 passed),
+// and each of the four perturbations above turned it red at the assertion named for it. None was committed.
 
 // Every browser expect's budget: one action's first paint beside other workers.
 const UI_READY = 60_000;
