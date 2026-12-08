@@ -1766,7 +1766,20 @@ class TestApi:
     ):
         epoch = _fix_run(source_run)
         made = _import(environment, issue, ["t1"])
-        _job(environment, made, fix_run=epoch)
+        _job(
+            environment,
+            made,
+            fix_run=epoch,
+            sample=[
+                {
+                    "member_id": "t1",
+                    "unit": "trace",
+                    "source_id": "t1",
+                    "reason": "latest",
+                    "started_at": T0.isoformat(),
+                }
+            ],
+        )
         # Deleting the issue leaves its import, with no issue (SET_NULL).
         EvidenceImport.objects.filter(id=made.id).update(source_issue=None)
 
