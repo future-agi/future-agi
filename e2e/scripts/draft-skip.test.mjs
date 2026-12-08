@@ -283,7 +283,8 @@ const WORKFLOWS = {
       "labeled",
       "ready_for_review",
     ],
-    concurrency: SUPERSEDE_BY_REF,
+    // No merge_group trigger: Update CI is not a required check.
+    concurrency: BY_REF,
     notice: true,
     gate: null,
     heavy: ["unit", "e2e", "backup"],
