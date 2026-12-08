@@ -14,6 +14,7 @@ differ.
 
 import faulthandler
 import hashlib
+import inspect
 import json
 import os
 import sys
@@ -60,6 +61,22 @@ def pytest_addoption(parser):
     # JSON object of test id -> seconds for the few tests known to run longer.
     parser.addoption("--ci-test-timeout-overrides", metavar="PATH")
     parser.addoption("--ci-hang-dump", metavar="PATH")
+    # Dev pushes only: per test file, the repository files its tests ran, read
+    # or listed (ImpactRecorder). Backend CI merges the shards' files into the
+    # test-impact-map artifact (merge_impact_map.py).
+    parser.addoption("--ci-impact-map", metavar="PATH")
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_load_initial_conftests(early_config, parser, args):
+    # Before the root conftest and Django start: what runs then runs outside
+    # every test, and the map lists it as a session input.
+    path = getattr(early_config.known_args_namespace, "ci_impact_map", None)
+    if path:
+        recorder = ImpactRecorder(path, early_config.rootpath.parent)
+        if recorder.start():
+            early_config.pluginmanager.register(recorder, "ci-impact-recorder")
+    return (yield)
 
 
 def pytest_configure(config):
@@ -392,3 +409,267 @@ class FailedIds:
             return
         with open(self.path, "w", encoding="utf-8", errors="surrogateescape") as out:
             out.writelines(f"{nodeid}\n" for nodeid in self.failed)
+
+
+class ImpactRecorder:
+    """Records, per test file, the repository files its tests ran, read or listed.
+
+    ran: every repository .py file in which a function started (sys.monitoring
+    PY_START). Module and class bodies are left out (no CO_NEWLOCALS), so
+    imports do not add every module they load. read: every repository file
+    that is not Python, from the "open" audit event. listed: every repository
+    directory that repository code listed (os.listdir, os.scandir, glob.glob,
+    pathlib); a listing by the import system, pytest's collection or another
+    installed package is left out. opaque: the tests started a Python
+    process or forked; code in a child is not seen.
+
+    The key is the test file of the item being run, and stays so until the
+    next item starts: module fixtures finalize in the last item of their
+    file. Before the first test (collection, the root conftest, Django
+    setup) and inside session-scoped fixtures, the key is the session ("").
+    Every test may depend on what runs there.
+
+    Cost: the callback returns DISABLE, so each function reports once per
+    key, and restart_events() re-arms them when the key changes. That is one
+    callback per function per test file, not one per call.
+
+    A callback or audit hook that raised would raise inside the test's own
+    code, so neither ever raises. Paths are relative to the repository root
+    (the parent of pytest's rootdir), with "/" separators.
+    """
+
+    TOOL_IDS = (3, 4)
+    IGNORED_PARTS = {
+        ".venv",
+        "site-packages",
+        "__pycache__",
+        ".git",
+        ".pytest_cache",
+        "node_modules",
+    }
+    AUDITED = frozenset(
+        {
+            "open",
+            "os.listdir",
+            "os.scandir",
+            "glob.glob",
+            "subprocess.Popen",
+            "os.fork",
+            "os.posix_spawn",
+            "os.exec",
+            "os.system",
+        }
+    )
+
+    def __init__(self, path, root):
+        self.path = path
+        self.root = os.path.abspath(root) + os.sep
+        self.stdlib = os.path.dirname(os.__file__) + os.sep
+        self.names = {}
+        self.records = {}
+        self.key = ""
+        self.tool = None
+        self.active = False
+        self.faults = 0
+        self.first_fault = None
+        self._use(self.key)
+
+    def _failed(self, exc):
+        """Counts a swallowed error; sessionfinish reports it once.
+
+        Writing from a callback or audit hook could itself raise, or
+        recurse through the audit hook, so this only keeps two values.
+        """
+        self.faults += 1
+        if self.first_fault is None:
+            self.first_fault = repr(exc)
+
+    def _use(self, key):
+        record = self.records.get(key)
+        if record is None:
+            record = self.records[key] = {
+                "ran": set(),
+                "read": set(),
+                "listed": set(),
+                "opaque": False,
+            }
+        self.current = record
+        self.ran = record["ran"]
+
+    def start(self):
+        monitoring = getattr(sys, "monitoring", None)
+        if monitoring is None:
+            sys.stderr.write("ci-impact: no sys.monitoring; no impact data\n")
+            return False
+        for tool in self.TOOL_IDS:
+            if monitoring.get_tool(tool) is None:
+                break
+        else:
+            sys.stderr.write("ci-impact: no free monitoring tool id; no impact data\n")
+            return False
+        self.disable = monitoring.DISABLE
+        self.tool = tool
+        monitoring.use_tool_id(tool, "ci-impact")
+        monitoring.register_callback(tool, monitoring.events.PY_START, self._started)
+        monitoring.set_events(tool, monitoring.events.PY_START)
+        self.active = True
+        sys.addaudithook(self._audit)
+        return True
+
+    def switch(self, key):
+        if key == self.key or not self.active:
+            return
+        try:
+            self.key = key
+            self._use(key)
+            # Re-arms the events every tool disabled, not only this one's.
+            sys.monitoring.restart_events()
+        except Exception as exc:  # noqa: BLE001 - never raise into the test
+            self._failed(exc)
+
+    def relative(self, name):
+        try:
+            found = self.names.get(name)
+            if found is None:
+                text = os.fsdecode(name)
+                full = os.path.abspath(text)
+                found = ""
+                # "<frozen os>", "<string>": code with no file of its own.
+                if not text.startswith("<") and full.startswith(self.root):
+                    parts = full[len(self.root) :].split(os.sep)
+                    if not self.IGNORED_PARTS.intersection(parts):
+                        found = "/".join(parts)
+                # A relative name resolves against the current directory,
+                # which a test can change: remember absolute names only.
+                if os.path.isabs(text):
+                    self.names[name] = found
+            return found
+        except Exception as exc:  # noqa: BLE001 - never raise into the test
+            self._failed(exc)
+            return ""
+
+    def _started(self, code, offset):
+        try:
+            if code.co_flags & inspect.CO_NEWLOCALS:
+                if path := self.relative(code.co_filename):
+                    self.ran.add(path)
+        except Exception as exc:  # noqa: BLE001 - never raise into the test
+            self._failed(exc)
+        return self.disable
+
+    def _audit(self, event, args):
+        if event not in self.AUDITED or not self.active:
+            return
+        try:
+            record = self.current
+            if event == "open":
+                if isinstance(args[0], (str, bytes, os.PathLike)):
+                    path = self.relative(args[0])
+                    if path and not path.endswith((".py", ".pyc")):
+                        record["read"].add(path)
+            elif event in ("os.listdir", "os.scandir"):
+                target = "." if args[0] is None else args[0]
+                if isinstance(target, (str, bytes, os.PathLike)):
+                    if (path := self.relative(target)) and self._listed_by_repo():
+                        record["listed"].add(path)
+            elif event == "glob.glob":
+                if not self._listed_by_repo():
+                    return
+                pattern = os.fsdecode(args[0])
+                magic = [at for at in map(pattern.find, "*?[") if at >= 0]
+                static = os.path.dirname(pattern[: min(magic, default=len(pattern))])
+                if path := self.relative(static or "."):
+                    record["listed"].add(path)
+            elif event == "subprocess.Popen":
+                executable, command = args[0], args[1]
+                words = [command] if isinstance(command, (str, bytes)) else command
+                text = " ".join(
+                    os.fsdecode(word) for word in [executable or "", *words]
+                )
+                first = os.path.basename(os.fsdecode(executable or words[0]))
+                if "python" in text or "pytest" in text or first == "uv":
+                    record["opaque"] = True
+            else:
+                record["opaque"] = True
+        except Exception as exc:  # noqa: BLE001 - never raise into the test
+            self._failed(exc)
+
+    def _listed_by_repo(self):
+        """Whether the nearest caller outside the standard library is repository code.
+
+        Frame 0 is this method and 1 is _audit; the listing call is above.
+        The import system's own listings (FileFinder) never count.
+        """
+        frame = sys._getframe(2)
+        while frame is not None:
+            name = frame.f_code.co_filename
+            if name.startswith("<frozen importlib"):
+                return False
+            if not (name.startswith("<") or name.startswith(self.stdlib)):
+                return bool(self.relative(name))
+            frame = frame.f_back
+        return False
+
+    @pytest.hookimpl(wrapper=True, tryfirst=True)
+    def pytest_runtest_protocol(self, item, nextitem):
+        self.switch(self.relative(str(item.path)))
+        return (yield)
+
+    @pytest.hookimpl(wrapper=True, tryfirst=True)
+    def pytest_fixture_setup(self, fixturedef, request):
+        if fixturedef.scope != "session":
+            return (yield)
+        key = self.key
+        self.switch("")
+        try:
+            return (yield)
+        finally:
+            self.switch(key)
+
+    @pytest.hookimpl(trylast=True)
+    def pytest_sessionfinish(self, session, exitstatus):
+        if not self.active:
+            return
+        self.active = False
+        try:
+            monitoring = sys.monitoring
+            monitoring.set_events(self.tool, 0)
+            monitoring.register_callback(self.tool, monitoring.events.PY_START, None)
+            monitoring.free_tool_id(self.tool)
+            if self.faults:
+                sys.stderr.write(
+                    f"ci-impact: {self.faults} recorder errors, first: {self.first_fault}\n"
+                )
+            self.write()
+        except Exception as exc:  # noqa: BLE001 - impact data never fails a shard
+            sys.stderr.write(f"ci-impact: no impact data: {exc!r}\n")
+
+    def write(self):
+        """One JSON file: every path once in "paths", records by index."""
+        index = {}
+
+        def numbers(paths):
+            return sorted(index.setdefault(path, len(index)) for path in paths)
+
+        def entry(record):
+            return {
+                "ran": numbers(record["ran"]),
+                "read": numbers(record["read"]),
+                "listed": numbers(record["listed"]),
+                "opaque": record["opaque"],
+            }
+
+        document = {
+            "version": 1,
+            "tests": {
+                key: entry(record)
+                for key, record in sorted(self.records.items())
+                if key
+            },
+            "session": entry(self.records[""]),
+        }
+        document["paths"] = list(index)
+        staged = f"{self.path}.tmp"
+        with open(staged, "w", encoding="utf-8", errors="surrogateescape") as out:
+            json.dump(document, out, separators=(",", ":"))
+        os.replace(staged, self.path)
