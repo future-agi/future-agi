@@ -35,6 +35,10 @@ from rest_framework.response import Response
 from rest_framework.utils.urls import replace_query_param
 from rest_framework.viewsets import ModelViewSet
 
+from accounts.models.organization_membership import (
+    OrganizationMembership,
+    org_admin_q,
+)
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.utils.eval_input_validation import (
     PARTIAL_INPUT_MESSAGE,
@@ -1466,13 +1470,67 @@ def _eval_task_list_orm_queryset(
     return candidate
 
 
-def _locked_matching_live_task(validated_data):
-    """The live task that already answers this create request, if any.
+# Saved filter keys a continuous task's selection reads, and the ones it
+# ignores: it answers arrivals, so the editor's saved ``date_range`` and the
+# display-only ``date_preset`` don't narrow it. Any other key is unknown here.
+_CONTINUOUS_SCOPE_KEYS = frozenset(
+    {
+        "filters",
+        "span_attributes_filters",
+        "session_id",
+        "trace_id",
+        "span_id",
+        "observation_type",
+        "created_at",
+    }
+)
+_CONTINUOUS_SCOPE_IGNORED_KEYS = frozenset({"project_id", "date_range", "date_preset"})
+_LIVE_TASK_REUSE_BATCH = 100
+
+
+def _continuous_scope_key(filters, row_type):
+    """What a continuous task with these saved filters answers, as one value.
+
+    Built from the predicates its selection applies, in any order, with JSON
+    types kept: a filter on ``true`` and one on ``1`` select different rows.
+    None when the filters hold a key it doesn't know or can't be read.
+    """
+
+    from tracer.selectors.eval_tasks.row_resolver import _task_ui_filters
+
+    filters = {} if filters is None else filters
+    if not isinstance(filters, dict) or (
+        set(filters) - _CONTINUOUS_SCOPE_KEYS - _CONTINUOUS_SCOPE_IGNORED_KEYS
+    ):
+        return None
+    try:
+        items = _task_ui_filters(
+            filters,
+            row_type=row_type,
+            bounded_trace_root=True,
+            include_legacy_date_range=False,
+        )
+    except Exception:
+        # Unreadable saved filters match nothing; a new task is saved instead.
+        return None
+    return tuple(
+        sorted(json.dumps(item, sort_keys=True, default=str) for item in items)
+    )
+
+
+def _locked_matching_live_task(validated_data, *, can_see_project):
+    """The live task that already answers this create request, as
+    ``(id, status)``, or None.
 
     Called inside the create transaction. The project row is locked first, so
     two identical requests at once take turns: the second sees the first's
     committed task and gets it back instead of saving (and billing) another.
-    A match has the same row type, evaluators, filters and sampling.
+    Under that lock ``can_see_project`` checks again that the caller may use
+    the project, which can have moved since the request was validated.
+
+    A match has the same row type, evaluators and sampling, and its saved
+    filters select the same rows. A paused match is still returned, with its
+    status, so the caller can say so instead of saving a second task.
     """
 
     if validated_data.get("run_type") != RunType.CONTINUOUS:
@@ -1481,38 +1539,53 @@ def _locked_matching_live_task(validated_data):
         return None
     project_id = validated_data["project"].id
     # The base manager adds no workspace filter, so no outer join: Postgres
-    # refuses to lock the nullable side of one. create has already scoped the
-    # project to the caller.
+    # refuses to lock the nullable side of one.
     locked = list(
         Project._base_manager.using("default")
         .select_for_update(no_key=True)
         .filter(id=project_id, deleted=False)
         .values_list("id", flat=True)
     )
-    if not locked:
+    if not locked or not can_see_project(project_id):
         raise ValidationError("Project not found")
-    eval_ids = {str(config.id) for config in validated_data["evals"]}
-    filters = validated_data.get("filters") or {}
+    row_type = validated_data.get("row_type", RowType.SPANS)
+    wanted = _continuous_scope_key(validated_data.get("filters"), row_type)
+    if wanted is None:
+        return None
+    eval_ids = {config.id for config in validated_data["evals"]}
+    # Only the requested sampling and exactly the requested evaluators reach
+    # Python; their saved filters are compared in bounded batches.
     candidates = (
         EvalTask.objects.using("default")
         .filter(
             project_id=project_id,
             run_type=RunType.CONTINUOUS,
-            row_type=validated_data.get("row_type", RowType.SPANS),
+            row_type=row_type,
+            sampling_rate=validated_data.get("sampling_rate"),
         )
+        .filter(Q(sampling_policy__isnull=True) | Q(sampling_policy={}))
         .exclude(status__in=[EvalTaskStatus.DELETED, EvalTaskStatus.FAILED])
-        .prefetch_related("evals")
+        .annotate(
+            eval_total=Count("evals", filter=Q(evals__deleted=False), distinct=True),
+            eval_wanted=Count(
+                "evals",
+                filter=Q(evals__deleted=False, evals__in=eval_ids),
+                distinct=True,
+            ),
+        )
+        .filter(eval_total=len(eval_ids), eval_wanted=len(eval_ids))
         .order_by("created_at", "id")
+        .values_list("id", "status", "filters")
     )
-    for task in candidates:
-        if (
-            not task.sampling_policy
-            and task.sampling_rate == validated_data.get("sampling_rate")
-            and (task.filters or {}) == filters
-            and {str(config.id) for config in task.evals.all()} == eval_ids
-        ):
-            return task
-    return None
+    offset = 0
+    while True:
+        batch = list(candidates[offset : offset + _LIVE_TASK_REUSE_BATCH])
+        for task_id, task_status, task_filters in batch:
+            if _continuous_scope_key(task_filters, row_type) == wanted:
+                return task_id, task_status
+        if len(batch) < _LIVE_TASK_REUSE_BATCH:
+            return None
+        offset += _LIVE_TASK_REUSE_BATCH
 
 
 def _serialize_eval_task_list_page(tasks, *, include_project_name):
@@ -2042,18 +2115,50 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                         "Eval configs not found for project: "
                         + ", ".join(invalid_eval_ids)
                     )
+
+                def can_see_project(locked_id):
+                    # Read again on the primary, under the project lock. A
+                    # request with no workspace is handed no existing task
+                    # unless its caller administers the organization.
+                    organization = self._get_request_organization()
+                    if organization is None:
+                        return False
+                    if not getattr(request, "workspace", None) and not (
+                        OrganizationMembership.no_workspace_objects.using("default")
+                        .filter(
+                            organization_id=organization.id,
+                            user_id=request.user.id,
+                            is_active=True,
+                        )
+                        .filter(org_admin_q())
+                        .exists()
+                    ):
+                        return False
+                    return (
+                        self._scope_project_queryset(Project.objects.using("default"))
+                        .filter(id=locked_id)
+                        .exists()
+                    )
+
                 # DRF saves the row before assigning its M2M relations. Both must
                 # roll back together if any part of persistence fails.
                 with transaction.atomic(using="default"):
-                    # Opt-in: a matching live task is handed back, not saved
-                    # again, and its workflow is not started a second time.
+                    # Opt-in: a matching live task is handed back with its
+                    # status, not saved again, and its workflow is not started
+                    # a second time.
                     existing = (
-                        _locked_matching_live_task(serializer.validated_data)
+                        _locked_matching_live_task(
+                            serializer.validated_data,
+                            can_see_project=can_see_project,
+                        )
                         if reuse_existing
                         else None
                     )
                     if existing is not None:
-                        return self._gm.success_response({"id": existing.id})
+                        existing_id, existing_status = existing
+                        return self._gm.success_response(
+                            {"id": existing_id, "matched_status": existing_status}
+                        )
                     eval_task = serializer.save()
 
         except ValidationError as exc:

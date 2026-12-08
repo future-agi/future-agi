@@ -80,6 +80,7 @@ test('INSIGHTSHUB-E2E-011: keep answering a session question in the Insights hub
       'open the same run in the Insights hub\'s Ask tab',
       'click Keep answering new sessions, read the confirm, and click Start',
       'reload the run, click Keep answering new sessions and Start again',
+      'wait for the live task to run and finish its first pass',
       'send 1 trace in a third session to the project',
     ],
     backendChecks: [
@@ -87,7 +88,8 @@ test('INSIGHTSHUB-E2E-011: keep answering a session question in the Insights hub
       'POST /tracer/instant-eval/start/ is sent with unit sessions and reaches status completed with every session answered',
       'POST /tracer/eval-task/ is sent once, with run_type continuous, row_type sessions and the run\'s evaluator, and answers 200',
       'GET /tracer/eval-task/list_eval_tasks/ lists exactly one live sessions task for the project, before and after the second click',
-      'PG tracer_eval_logger holds one completed answer from the live task for the third session, by the run\'s evaluator',
+      'PG tracer_eval_task shows the live task running with its continuous cursor set before the third session is sent',
+      'PG tracer_eval_logger holds one completed, error-free answer with a value from the live task for the third session, by the run\'s evaluator',
     ],
     browserChecks: [
       'the Observe Ask page shows the run done, with Run again and no Keep answering button',
@@ -96,8 +98,8 @@ test('INSIGHTSHUB-E2E-011: keep answering a session question in the Insights hub
     ],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
-  // 3 SPAN_VISIBLE 45 + 2 EVAL_RESULT 180 + eight UI_READY browser waits 480 + headroom 30.
-  test.setTimeout(735_000);
+  // 3 SPAN_VISIBLE 45 + 3 EVAL_RESULT 270 + eight UI_READY browser waits 480 + headroom 30.
+  test.setTimeout(825_000);
   page.setDefaultTimeout(UI_READY);
   const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
   const projectName = `e2e-hub11-${suffix}`;
@@ -228,6 +230,20 @@ test('INSIGHTSHUB-E2E-011: keep answering a session question in the Insights hub
     await testInfo.attach('hub', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
   });
 
+  await test.step('API: the live task runs and finishes its first pass', async () => {
+    // The third session is sent only after this, so the first pass can't
+    // answer it: only a later pass of the running task can.
+    type TaskRow = { status: string; cursored: boolean };
+    let row: TaskRow | undefined;
+    await expect.poll(async () => {
+      [row] = await probe.pg<TaskRow>(
+        `SELECT status, continuous_cursor IS NOT NULL AS cursored FROM tracer_eval_task
+          WHERE id = $1 AND deleted = false`, [liveTaskId]);
+      return row;
+    }, POLL.EVAL_RESULT).toEqual({ status: 'running', cursored: true });
+    await testInfo.attach('live-task', { contentType: 'application/json', body: JSON.stringify(row) });
+  });
+
   await test.step('seed + API: the live task answers a session that starts after it was saved', async () => {
     const req = await request.newContext();
     try {
@@ -249,18 +265,24 @@ test('INSIGHTSHUB-E2E-011: keep answering a session question in the Insights hub
       sessionId = rows[0]?.trace_session_id ?? '';
       return rows.length;
     }, POLL.SPAN_VISIBLE).toBe(1);
-    type Answer = { trace_session_id: string; custom_eval_config_id: string; status: string };
+    type Answer = { trace_session_id: string; custom_eval_config_id: string; status: string;
+      error: boolean; answered: boolean };
     let answers: Answer[] = [];
     await expect.poll(async () => {
+      // `answered`: the row holds a value in one of the answer columns.
       answers = (await probe.pg<Answer>(
         `SELECT trace_session_id::text AS trace_session_id, custom_eval_config_id::text AS custom_eval_config_id,
-          status FROM tracer_eval_logger WHERE eval_task_id = $1 AND deleted = false
+          status, error,
+          (output_bool IS NOT NULL OR output_float IS NOT NULL OR NULLIF(output_str, '') IS NOT NULL
+            OR COALESCE(output_str_list, '[]'::jsonb) <> '[]'::jsonb) AS answered
+          FROM tracer_eval_logger WHERE eval_task_id = $1 AND deleted = false
           ORDER BY trace_session_id::text`, [liveTaskId]))
         .filter(row => row.trace_session_id === sessionId);
       return answers.map(row => row.status);
     }, POLL.EVAL_RESULT).toEqual(['completed']);
     await testInfo.attach('live-answer', { contentType: 'application/json',
       body: JSON.stringify({ liveTaskId, sessionId, answers }) });
-    expect(answers).toEqual([{ trace_session_id: sessionId, custom_eval_config_id: configId, status: 'completed' }]);
+    expect(answers).toEqual([{ trace_session_id: sessionId, custom_eval_config_id: configId, status: 'completed',
+      error: false, answered: true }]);
   });
 });

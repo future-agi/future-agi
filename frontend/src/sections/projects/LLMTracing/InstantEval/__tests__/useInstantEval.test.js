@@ -7,6 +7,7 @@ import {
   QueryClientProvider,
 } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { TracerEvalTaskCreateBody } from "src/generated/api-contracts/api.zod";
 
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), read: vi.fn() }));
 
@@ -817,6 +818,27 @@ describe("Keep answering", () => {
     ).toBe("whole-view");
   });
 
+  it("still finds the live task once the task editor has saved it", async () => {
+    // The editor saves its window with every edit; a live task doesn't read it.
+    const edited = (id, extra = {}) =>
+      taskRow(id, {
+        row_type: "sessions",
+        filters_applied: {
+          project_id: "p1",
+          date_range: RANGE,
+          date_preset: "7d",
+          filters: [STATUS_ITEM],
+          ...extra,
+        },
+      });
+    serveTasks([[edited("edited")]]);
+    expect((await find({ unit: "sessions" })).id).toBe("edited");
+
+    // A real restriction saved beside the window still keeps it apart.
+    serveTasks([[edited("one-session", { session_id: ["s1"] })]]);
+    expect(await find({ unit: "sessions" })).toBeUndefined();
+  });
+
   describe("a run read back with My annotations", () => {
     // As the server keeps a run's filters: bound to the user who ran it.
     const bound = (userId) => ({
@@ -847,7 +869,7 @@ describe("Keep answering", () => {
           unit: "sessions",
           userId: "u1",
         }),
-      ).toBe("live-6");
+      ).toEqual({ id: "live-6" });
       expect(postBody("/task").filters).toEqual({ filters: [UNBOUND] });
     });
 
@@ -898,7 +920,7 @@ describe("Keep answering", () => {
         scopeFilters: [STATUS_ITEM, DATE_ITEM],
         unit: "spans",
       }),
-    ).toBe("live-3");
+    ).toEqual({ id: "live-3" });
     expect(http.post).toHaveBeenCalledWith("/task", {
       name: "Instant eval (live) · Did the user get help?",
       project: "p1",
@@ -919,7 +941,7 @@ describe("Keep answering", () => {
         scopeFilters: [STATUS_ITEM, DATE_ITEM],
         unit: "sessions",
       }),
-    ).toBe("live-4");
+    ).toEqual({ id: "live-4" });
     expect(http.post).toHaveBeenCalledWith("/task", {
       name: "Instant eval (live) · Did the user get help?",
       project: "p1",
@@ -930,6 +952,38 @@ describe("Keep answering", () => {
       sampling_rate: 100,
       // Two starts at once are settled on the server: it hands back the
       // matching live task rather than saving a second.
+      reuse_existing: true,
+    });
+  });
+
+  it("passes on the status of a live task the server hands back", async () => {
+    http.post.mockResolvedValue(ok({ id: "live-7", matched_status: "paused" }));
+    expect(
+      await createContinuousTask({
+        projectId: "p1",
+        items: QUESTIONS,
+        scopeFilters: [STATUS_ITEM],
+        unit: "sessions",
+      }),
+    ).toEqual({ id: "live-7", matchedStatus: "paused" });
+  });
+
+  it("sends a session start the generated create contract keeps whole", async () => {
+    const project = "0b6a5c1e-9a4e-4a3f-8f2a-1c2d3e4f5a6b";
+    const config = "1c7b6d2f-0b5f-4b40-9a3b-2d3e4f5a6b7c";
+    http.post.mockResolvedValue(ok({ id: "live-8" }));
+    await createContinuousTask({
+      projectId: project,
+      items: [{ ...QUESTIONS[0], configId: config }],
+      scopeFilters: [],
+      unit: "sessions",
+    });
+    const parsed = TracerEvalTaskCreateBody.parse(postBody("/task"));
+    expect(parsed).toMatchObject({
+      project,
+      evals: [config],
+      run_type: "continuous",
+      row_type: "sessions",
       reuse_existing: true,
     });
   });

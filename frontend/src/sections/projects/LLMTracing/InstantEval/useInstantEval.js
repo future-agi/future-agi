@@ -450,7 +450,8 @@ function liveViewFilters(scopeFilters, userId) {
 // Same evaluators, same view filters, no date window: answers every new trace
 // (or span, or session) that matches this view as it arrives. A session task
 // asks the server to hand back a matching live task instead of saving a
-// second one, so two starts at once still save one.
+// second one, so two starts at once still save one; `matchedStatus` is that
+// task's status when one was handed back.
 export async function createContinuousTask({
   projectId,
   items,
@@ -471,7 +472,9 @@ export async function createContinuousTask({
     ...(rowType === "sessions" ? { reuse_existing: true } : {}),
   });
   // A task id is an acknowledgement of saving, not of workflow startup.
-  return response?.data?.status === true ? result(response)?.id : undefined;
+  if (response?.data?.status !== true) return undefined;
+  const saved = result(response);
+  return { id: saved?.id, matchedStatus: saved?.matched_status };
 }
 
 /**
@@ -570,17 +573,25 @@ function filtersKey(filters = [], userId) {
   );
 }
 
+// Saved keys a live task's selection doesn't read: it answers new rows as they
+// arrive, so the window the task editor saves with it narrows nothing.
+const LIVE_SCOPE_IGNORED_KEYS = [
+  "project_id",
+  "filters",
+  "date_range",
+  "date_preset",
+];
+
 // Whether a saved task is scoped by its project and view filters alone. A
-// task restricted any other way (to some sessions or traces, a date range,
-// span attribute filters) answers less than the view, so it isn't this view's
-// live task; a restriction this page doesn't know is treated the same way.
+// task restricted any other way (to some sessions or traces, span attribute
+// filters) answers less than the view, so it isn't this view's live task; a
+// restriction this page doesn't know is treated the same way.
 function scopedByFiltersOnly(applied) {
   if (applied == null) return true;
   if (!isPlainObject(applied)) return false;
   return Object.entries(applied).every(
     ([key, value]) =>
-      key === "project_id" ||
-      key === "filters" ||
+      LIVE_SCOPE_IGNORED_KEYS.includes(key) ||
       value == null ||
       (Array.isArray(value) && value.length === 0),
   );

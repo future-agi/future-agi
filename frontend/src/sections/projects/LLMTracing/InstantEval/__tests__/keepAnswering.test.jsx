@@ -5,19 +5,21 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
-vi.mock("src/utils/axios", () => ({
-  default: { get: http.get, post: http.post },
-  endpoints: {
-    project: {
-      getEvalTaskConfig: () => "/configs",
-      createEvalTask: () => "/task",
-      getEvalTaskList: () => "/tasks",
-    },
-    develop: { eval: {} },
-  },
-}));
+// The real endpoint map: every request below goes to the path the generated
+// contract serves, and a path missing from it fails before any request.
+vi.mock("src/utils/axios", async () => {
+  const actual = await vi.importActual("src/utils/axios");
+  return { ...actual, default: { get: http.get, post: http.post } };
+});
 
+import { AuthContext } from "src/auth/context/jwt/auth-context";
 import KeepAnswering from "../results/KeepAnswering";
+
+const CONFIGS_URL = "/tracer/custom-eval-config/list_custom_eval_configs/";
+const TASKS_URL = "/tracer/eval-task/list_eval_tasks/";
+const CREATE_URL = "/tracer/eval-task/";
+const resumeUrl = (id) =>
+  `/tracer/eval-task/unpause_eval_task/?eval_task_id=${id}`;
 
 const ok = (result) => ({ data: { status: true, result } });
 const QUESTION = "Did the user get help?";
@@ -62,29 +64,45 @@ const LIVE_ROW = {
   last_run: null,
 };
 
-const serve = ({ tasks = [], configs = [CONFIG] } = {}) => {
+const serve = ({
+  tasks = [],
+  configs = [CONFIG],
+  created = { id: NEW_ID },
+} = {}) => {
   http.get.mockImplementation((url) => {
-    if (url === "/configs") return Promise.resolve(ok(configs));
-    if (url === "/tasks")
+    if (url === CONFIGS_URL) return Promise.resolve(ok(configs));
+    if (url === TASKS_URL)
       return Promise.resolve(
         ok({ metadata: { total_rows: tasks.length }, table: tasks }),
       );
     return Promise.reject(new Error(`unexpected GET ${url}`));
   });
-  http.post.mockResolvedValue(ok({ id: NEW_ID }));
+  http.post.mockResolvedValue(ok(created));
 };
 
-const start = async ({ billed = true, scopeFilters = [], navigate = vi.fn() } = {}) => {
+const postsTo = (url) => http.post.mock.calls.filter(([to]) => to === url);
+
+const start = async ({
+  billed = true,
+  scopeFilters = [],
+  navigate = vi.fn(),
+  unit = "traces",
+  user = null,
+} = {}) => {
+  // The signed-in user, through the provider the app mounts.
   render(
-    <KeepAnswering
-      projectId="p1"
-      run={{ items: ITEMS, scopeFilters }}
-      navigate={navigate}
-      billed={billed}
-    />,
+    <AuthContext.Provider value={{ authenticated: Boolean(user), user }}>
+      <KeepAnswering
+        projectId="p1"
+        run={{ items: ITEMS, scopeFilters }}
+        navigate={navigate}
+        billed={billed}
+        unit={unit}
+      />
+    </AuthContext.Provider>,
   );
   fireEvent.click(
-    screen.getByRole("button", { name: "Keep answering new traces" }),
+    screen.getByRole("button", { name: `Keep answering new ${unit}` }),
   );
   // What the confirm said, before it gives way to the outcome.
   const confirm = screen.getByText(/Jev will answer this question/).textContent;
@@ -114,6 +132,33 @@ describe("Keep answering", () => {
       expect(http.post).not.toHaveBeenCalled();
     },
   );
+
+  it("shows a matching paused session task as paused, and resumes it only when asked", async () => {
+    const navigate = vi.fn();
+    serve({
+      tasks: [{ ...LIVE_ROW, row_type: "sessions", status: "paused" }],
+    });
+    await start({ navigate, unit: "sessions" });
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(
+      "A matching task is saved but paused. Resume it to keep answering.",
+    );
+    expect(alert).not.toHaveTextContent(/Task saved|already saved/);
+    // Neither saved again nor resumed by Start.
+    expect(http.post).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "View task" }));
+    expect(navigate).toHaveBeenCalledWith(`/dashboard/tasks/${EXISTING_ID}`);
+
+    http.post.mockResolvedValue(ok({ message: "resumed" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    });
+    expect(http.post).toHaveBeenCalledTimes(1);
+    expect(http.post).toHaveBeenCalledWith(resumeUrl(EXISTING_ID), {});
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Task resumed. Check its status on the task page.",
+    );
+  });
 
   it("acknowledges a newly saved task without claiming live execution", async () => {
     serve({
@@ -145,7 +190,7 @@ describe("Keep answering", () => {
     serve({ tasks: [LIVE_ROW] });
     await start({ scopeFilters: [STATUS] });
     expect(http.post).toHaveBeenCalledWith(
-      "/task",
+      CREATE_URL,
       expect.objectContaining({
         evals: ["c1"],
         filters: { filters: [STATUS] },
@@ -270,7 +315,7 @@ describe("Keep answering", () => {
     expect(http.post).toHaveBeenCalledTimes(1);
     // The server, not this page's lookup, settles two starts at once.
     expect(http.post).toHaveBeenCalledWith(
-      "/task",
+      CREATE_URL,
       expect.objectContaining({
         row_type: "sessions",
         run_type: "continuous",
@@ -302,6 +347,71 @@ describe("Keep answering", () => {
       "A matching task is already saved. Check its status on the task page.",
     );
     expect(http.post).not.toHaveBeenCalled();
+  });
+
+  it("shows a paused task the server hands back as paused, not as started", async () => {
+    // A paused task over the same view that this page's lookup doesn't list
+    // (another name): the server finds it and hands it back with its status.
+    serve({ created: { id: EXISTING_ID, matched_status: "paused" } });
+    await start({ unit: "sessions" });
+    expect(postsTo(CREATE_URL)).toHaveLength(1);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "A matching task is saved but paused. Resume it to keep answering.",
+    );
+    expect(screen.getByRole("alert")).not.toHaveTextContent(/Task saved/);
+    expect(postsTo(resumeUrl(EXISTING_ID))).toHaveLength(0);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    });
+    expect(postsTo(resumeUrl(EXISTING_ID))).toEqual([
+      [resumeUrl(EXISTING_ID), {}],
+    ]);
+  });
+
+  it("says a running task the server hands back was already saved", async () => {
+    serve({ created: { id: EXISTING_ID, matched_status: "running" } });
+    await start({ unit: "sessions" });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "A matching task is already saved. Check its status on the task page.",
+    );
+  });
+
+  it("starts over a reopened My annotations run for the signed-in user", async () => {
+    // As the server keeps the run's filters: bound to the user who ran it.
+    const bound = {
+      column_id: "my_annotations",
+      filter_config: {
+        filter_type: "boolean",
+        filter_op: "equals",
+        filter_value: true,
+        user_id: "u1",
+      },
+    };
+    serve();
+    await start({
+      unit: "sessions",
+      scopeFilters: [bound],
+      user: { id: "u1" },
+    });
+    expect(postsTo(CREATE_URL)).toHaveLength(1);
+    const [, body] = postsTo(CREATE_URL)[0];
+    // The filter is kept; the stored user is left for the server to bind.
+    expect(body.filters).toEqual({
+      filters: [
+        {
+          column_id: "my_annotations",
+          filter_config: {
+            filter_type: "boolean",
+            filter_op: "equals",
+            filter_value: true,
+          },
+        },
+      ],
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Task saved. Check its status on the task page.",
+    );
   });
 
   it("says nothing of billing where answers aren't billed", async () => {

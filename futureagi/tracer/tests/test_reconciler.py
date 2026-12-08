@@ -151,6 +151,129 @@ def _mark(task, status, **f):
     return _live(task, **f).update(status=status)
 
 
+def _target_type(usage_event):
+    return (getattr(usage_event, "properties", None) or {}).get("target_type")
+
+
+_END_USER_COLUMNS = [
+    "project_id",
+    "end_user_id",
+    "organization_id",
+    "user_id",
+    "user_id_type",
+    "first_seen",
+    "version",
+    "is_deleted",
+]
+
+
+def _seed_ch_end_users(project, users, *, version):
+    """The curated user rows a User ID filter is resolved against, written as
+    ingestion writes them: ``users`` maps each label to its ``EndUser``."""
+    from tracer.tests._ch_seed import _get_ch_client
+
+    client = _get_ch_client()
+    try:
+        client.insert(
+            "end_users",
+            [
+                (
+                    project.id,
+                    user.id,
+                    project.organization_id,
+                    label,
+                    "email",
+                    version - timedelta(days=1),
+                    version,
+                    0,
+                )
+                for label, user in users.items()
+            ],
+            column_names=_END_USER_COLUMNS,
+        )
+    finally:
+        client.close()
+
+
+def _user_filter(op, value=None):
+    config = {"col_type": "SYSTEM_METRIC", "filter_type": "text", "filter_op": op}
+    if value is not None:
+        config["filter_value"] = value
+    return {"column_id": "user_id", "filter_config": config}
+
+
+def _users(project, *labels):
+    return {
+        label: EndUser.objects.create(
+            organization=project.organization,
+            workspace=project.workspace,
+            project=project,
+            user_id=label,
+            user_id_type="email",
+        )
+        for label in labels
+    }
+
+
+def _user_session_task(project, config, filters, *, cursor):
+    task = _task(
+        project,
+        evals=[config],
+        run_type=RunType.CONTINUOUS,
+        row_type=RowType.SESSIONS,
+        filters={"filters": filters},
+    )
+    EvalTask.objects.filter(id=task.id).update(
+        start_time=cursor - timedelta(minutes=50), continuous_cursor=cursor
+    )
+    task.refresh_from_db()
+    return task
+
+
+def _user_session(project, user, name, now):
+    """A session of ``user`` whose one turn arrived eight minutes before ``now``."""
+    session = TraceSession.objects.create(project=project, name=name)
+    _make_span_with_gap(
+        project,
+        start_time=now - timedelta(minutes=9),
+        created_at=now - timedelta(minutes=8),
+        session=session,
+        end_user=user,
+        prefix=f"user-{name}",
+    )
+    return session
+
+
+def _live_sessions(task, **f):
+    ids = _live(task, **f).values_list("trace_session_id", flat=True)
+    return {str(value) for value in ids}
+
+
+def _watch_user_lookups(monkeypatch):
+    """Every curated user read a pass makes, and every one-label lookup."""
+    from tracer.services.clickhouse.v2 import end_user_dict_reader
+    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+
+    reads, per_label = [], []
+    execute = V2AnalyticsQueryService.execute_ch_query
+    one_label = end_user_dict_reader.resolve_end_user_ids_by_user_id
+
+    def watched_execute(self, query, *args, **kwargs):
+        if "FROM end_users FINAL" in query:
+            reads.append(query)
+        return execute(self, query, *args, **kwargs)
+
+    def watched_one_label(*args, **kwargs):
+        per_label.append(args)
+        return one_label(*args, **kwargs)
+
+    monkeypatch.setattr(V2AnalyticsQueryService, "execute_ch_query", watched_execute)
+    monkeypatch.setattr(
+        end_user_dict_reader, "resolve_end_user_ids_by_user_id", watched_one_label
+    )
+    return reads, per_label
+
+
 @pytest.mark.unit
 def test_reconcile_reuses_frozen_ceiling_for_requeue(monkeypatch):
     frozen = timezone.now()
@@ -975,6 +1098,7 @@ class TestLifecycleFlows:
         assert str(hit_session.id) in materialized
         assert str(miss_session.id) not in materialized
 
+    @pytest.mark.requires_ee
     def test_continuous_session_is_answered_and_billed_once_as_it_grows(
         self,
         monkeypatch,
@@ -1034,18 +1158,19 @@ class TestLifecycleFlows:
         monkeypatch.setattr(
             "tracer.utils.eval.log_and_deduct_cost_for_api_request", charge
         )
-        usage = []
+        # The usage events the billing dual-write emits, captured where they
+        # leave for the meter; everything before that runs for real.
+        emitted = []
+        monkeypatch.setattr("ee.usage.services.emitter.emit", emitted.append)
 
-        def record_usage(**kwargs):
-            usage.append((kwargs["target_type"], str(kwargs["custom_eval_config"].id)))
+        def session_usage():
+            return [event for event in emitted if _target_type(event) == "session"]
 
-        monkeypatch.setattr("tracer.utils.eval._emit_eval_billing", record_usage)
         monkeypatch.setattr(
             run_entry_module, "_reseed_eval_clustering", lambda *_args: None
         )
         configs = (custom_eval_config, second)
         pairs = sorted((str(session.id), str(config.id)) for config in configs)
-        usage_pairs = sorted([("session", config_id) for _, config_id in pairs])
 
         # First turn: one entry, one answer and one charge per eval.
         assert reconcile(task).created == 2
@@ -1057,7 +1182,13 @@ class TestLifecycleFlows:
             assert run_entry_module.run_entry(claimed) == EvalEntryStatus.COMPLETED
         assert len(stub_run_eval.requests) == 2
         assert sorted(charges) == pairs
-        assert sorted(usage) == usage_pairs
+        # One emitted usage event per answer, each for its own charge.
+        first_usage = session_usage()
+        assert len(first_usage) == 2
+        assert {event.org_id for event in first_usage} == {
+            str(project.organization_id)
+        }
+        assert len({event.properties["log_id"] for event in first_usage}) == 2
         answers = _live(task, status=EvalEntryStatus.COMPLETED, error=False)
         assert answers.count() == 2
         explanations = set(answers.values_list("eval_explanation", flat=True))
@@ -1100,84 +1231,232 @@ class TestLifecycleFlows:
         assert claim_pending_batch(task, 10) == []
         assert len(stub_run_eval.requests) == 2
         assert sorted(charges) == pairs
-        assert sorted(usage) == usage_pairs
+        assert session_usage() == first_usage
         assert _live(task).count() == 2
         assert answers.count() == 2
         assert set(answers.values_list("updated_at", flat=True)) == {answered_at}
 
     def test_continuous_session_user_filter_answers_that_users_sessions(
-        self, monkeypatch, project, custom_eval_config
+        self,
+        monkeypatch,
+        project,
+        custom_eval_config,
+        stub_run_eval,
+        stub_cost_log,
     ):
         # A live sessions task saved from the Sessions view's User ID filter
-        # keeps the user's label. Each pass resolves it to that project's user
-        # ids, as Ask does, so a new session of that user is answered and one
-        # of another user is not.
-        from tracer.services.clickhouse.v2 import end_user_dict_reader
-
+        # keeps the users' labels. A pass resolves them against the curated
+        # user rows in one read, so the selected user's session is answered
+        # and another user's is not. Only the evaluator and its inputs are
+        # stubbed; the curated session is loaded for real.
         t = timezone.now()
-        users = {
-            label: EndUser.objects.create(
-                organization=project.organization,
-                workspace=project.workspace,
-                project=project,
-                user_id=label,
-                user_id_type="email",
-            )
-            for label in ("alice@example.com", "bob@example.com")
-        }
-        lookups = []
-
-        def resolve_label(label, *, project_id, **_kwargs):
-            lookups.append((label, project_id))
-            user = users.get(label)
-            return [str(user.id)] if user else []
-
-        monkeypatch.setattr(
-            end_user_dict_reader, "resolve_end_user_ids_by_user_id", resolve_label
-        )
-        task = _task(
+        users = _users(project, "alice@example.com", "bob@example.com", "c@x.io")
+        _seed_ch_end_users(project, users, version=t - timedelta(hours=2))
+        reads, per_label = _watch_user_lookups(monkeypatch)
+        task = _user_session_task(
             project,
-            evals=[custom_eval_config],
-            run_type=RunType.CONTINUOUS,
-            row_type=RowType.SESSIONS,
-            filters={
-                "filters": [
-                    {
-                        "column_id": "user_id",
-                        "filter_config": {
-                            "col_type": "SYSTEM_METRIC",
-                            "filter_type": "text",
-                            "filter_op": "equals",
-                            "filter_value": "alice@example.com",
-                        },
-                    }
-                ]
-            },
+            custom_eval_config,
+            [_user_filter("in", ["alice@example.com", "c@x.io"])],
+            cursor=t - timedelta(minutes=10),
         )
-        EvalTask.objects.filter(id=task.id).update(
-            start_time=t - timedelta(minutes=60),
-            continuous_cursor=t - timedelta(minutes=10),
-        )
-        task.refresh_from_db()
-        hers = TraceSession.objects.create(project=project, name="sess-alice")
-        his = TraceSession.objects.create(project=project, name="sess-bob")
-        for session, label in ((hers, "alice@example.com"), (his, "bob@example.com")):
-            _make_span_with_gap(
-                project,
-                start_time=t - timedelta(minutes=9),
-                created_at=t - timedelta(minutes=8),
-                session=session,
-                end_user=users[label],
-                prefix=f"user-{session.name}",
-            )
+        hers = _user_session(project, users["alice@example.com"], "sess-alice", t)
+        his = _user_session(project, users["bob@example.com"], "sess-bob", t)
 
         reconcile(task)
 
-        materialized = {
-            str(x) for x in _live(task).values_list("trace_session_id", flat=True)
-        }
-        assert materialized == {str(hers.id)}
-        assert lookups == [("alice@example.com", str(project.id))]
+        assert _live_sessions(task) == {str(hers.id)}
+        # Every label in one read; none looked up on its own.
+        assert len(reads) == 1
+        assert per_label == []
+
+        seed_ch_trace_sessions([hers, his])
+        monkeypatch.setattr(
+            "tracer.utils.eval.resolve_session_mapping_lean_first",
+            lambda *_args, **_kwargs: {"input": "hello", "output": "world"},
+        )
+        monkeypatch.setattr(
+            run_entry_module, "_reseed_eval_clustering", lambda *_args: None
+        )
+        for claimed in claim_pending_batch(task, 10):
+            assert run_entry_module.run_entry(claimed) == EvalEntryStatus.COMPLETED
+        answered = _live_sessions(task, status=EvalEntryStatus.COMPLETED, error=False)
+        assert answered == {str(hers.id)}
+        answers = _live(task, status=EvalEntryStatus.COMPLETED, error=False)
+        explanations = set(answers.values_list("eval_explanation", flat=True))
+        assert explanations == {"stubbed pass"}
+        assert len(stub_run_eval.requests) == 1
+
+    def test_continuous_session_user_lookup_waits_for_a_changed_session(
+        self, monkeypatch, project, custom_eval_config
+    ):
+        # A pass with no changed session reads no users: labels are resolved
+        # only once a session has to be classified.
+        t = timezone.now()
+        reads, per_label = _watch_user_lookups(monkeypatch)
+        task = _user_session_task(
+            project,
+            custom_eval_config,
+            [_user_filter("equals", "alice@example.com")],
+            cursor=t - timedelta(minutes=10),
+        )
+
+        result = reconcile(task)
+
+        assert (result.created, result.requeued, result.dropped) == (0, 0, 0)
+        assert reads == []
+        assert per_label == []
+
+    def test_continuous_session_user_presence_keeps_the_exact_user(
+        self, project, custom_eval_config
+    ):
+        # "User ID is set" beside "User ID equals alice" still means alice: a
+        # session of another user is not answered.
+        t = timezone.now()
+        users = _users(project, "alice@example.com", "bob@example.com")
+        _seed_ch_end_users(project, users, version=t - timedelta(hours=2))
+        task = _user_session_task(
+            project,
+            custom_eval_config,
+            [
+                _user_filter("is_not_null"),
+                _user_filter("equals", "alice@example.com"),
+            ],
+            cursor=t - timedelta(minutes=10),
+        )
+        hers = _user_session(project, users["alice@example.com"], "sess-alice", t)
+        _user_session(project, users["bob@example.com"], "sess-bob", t)
+
+        reconcile(task)
+
+        assert _live_sessions(task) == {str(hers.id)}
+
+    def test_continuous_session_user_filter_naming_no_user_is_refused(
+        self, project, custom_eval_config
+    ):
+        # A saved User ID filter that must match a user but names none would
+        # match every session once read. The pass refuses it and answers none.
+        from tracer.selectors.eval_tasks.row_resolver import (
+            EvalTaskSelectionRejected,
+        )
+
+        t = timezone.now()
+        users = _users(project, "alice@example.com")
+        task = _user_session_task(
+            project,
+            custom_eval_config,
+            [_user_filter("in", [""])],
+            cursor=t - timedelta(minutes=10),
+        )
+        _user_session(project, users["alice@example.com"], "sess-any", t)
+
+        with pytest.raises(EvalTaskSelectionRejected):
+            reconcile(task)
+
+        assert not _live(task).exists()
+
+    def test_continuous_session_of_a_relabelled_excluded_user_is_answered(
+        self, project, custom_eval_config
+    ):
+        # "User ID is not bob": once bob's user is relabelled, their session
+        # qualifies on the next pass though it gained no turn. The pass finds
+        # it from the user change, which it reads because the saved filter
+        # names a user.
+        t = timezone.now()
+        users = _users(project, "bob@example.com")
+        bob = users["bob@example.com"]
+        _seed_ch_end_users(project, users, version=t - timedelta(hours=2))
+        task = _user_session_task(
+            project,
+            custom_eval_config,
+            [_user_filter("not_in", ["bob@example.com"])],
+            cursor=t - timedelta(minutes=10),
+        )
+        his = _user_session(project, bob, "sess-bob", t)
+
+        reconcile(task)
+
+        assert not _live(task).exists()
+        task.refresh_from_db()
+        # The next pass no longer reads the session's own turn.
+        assert task.continuous_cursor > t - timedelta(minutes=8)
+
+        _seed_ch_end_users(
+            project,
+            {"robert@example.com": bob},
+            version=timezone.now() - timedelta(seconds=30),
+        )
+        reconcile(task)
+
+        assert _live_sessions(task) == {str(his.id)}
+
+    def test_continuous_session_user_labels_stay_out_of_driver_logs(
+        self, monkeypatch, caplog, capsys, project, custom_eval_config
+    ):
+        # User labels are external identifiers. The lookup runs with the
+        # driver's statement logging and the query span suppressed, and a
+        # failed lookup keeps only its error class.
+        import logging
+
+        from tfc.telemetry import instrumentation
+        from tracer.selectors.eval_tasks.row_resolver import _read_session_user_ids
+        from tracer.services.clickhouse import client as ch_client_module
+        from tracer.services.clickhouse.v2.query_service import (
+            V2AnalyticsQueryService,
+        )
+
+        label = f"synthetic-{uuid.uuid4().hex}@example.invalid"
+        quiet = []
+        execute = V2AnalyticsQueryService.execute_ch_query
+
+        def watched(self, query, *args, **kwargs):
+            if "FROM end_users FINAL" in query:
+                quiet.append(
+                    (
+                        ch_client_module._quiet_retained_read.get(),
+                        instrumentation._suppress_clickhouse_query_span.get(),
+                    )
+                )
+            return execute(self, query, *args, **kwargs)
+
+        monkeypatch.setattr(V2AnalyticsQueryService, "execute_ch_query", watched)
+        t = timezone.now()
+        users = _users(project, label)
+        _seed_ch_end_users(project, users, version=t - timedelta(hours=2))
+        task = _user_session_task(
+            project,
+            custom_eval_config,
+            [_user_filter("equals", label)],
+            cursor=t - timedelta(minutes=10),
+        )
+        mine = _user_session(project, users[label], "sess-synthetic", t)
+        caplog.set_level(logging.DEBUG, logger="clickhouse_driver")
+
+        def driver_lines():
+            return [
+                record.getMessage()
+                for record in caplog.records
+                if record.name.startswith("clickhouse_driver")
+            ]
+
+        reconcile(task)
+
+        assert _live_sessions(task) == {str(mine.id)}
+        assert quiet == [(True, True)]
+        assert not any(label in line for line in driver_lines())
+
+        # A lookup that fails in ClickHouse: the project id can't be read.
+        caplog.clear()
+        capsys.readouterr()
+        with pytest.raises(RuntimeError) as raised:
+            _read_session_user_ids(
+                V2AnalyticsQueryService(), "not-a-project-id", (label,), cap_ms=5_000
+            )
+
+        assert label not in str(raised.value)
+        assert not any(label in line for line in driver_lines())
+        assert not any(label in record.getMessage() for record in caplog.records)
+        printed = capsys.readouterr()
+        assert label not in printed.out + printed.err
 
     def test_continuous_session_user_lookup_outage_is_retried_not_failed(
         self, monkeypatch, project, custom_eval_config
@@ -1191,40 +1470,31 @@ class TestLifecycleFlows:
             EvalTaskReadBudgetExceeded,
             EvalTaskSelectionRejected,
         )
-        from tracer.services.clickhouse.v2 import end_user_dict_reader
+        from tracer.services.clickhouse.v2.query_service import (
+            V2AnalyticsQueryService,
+        )
 
-        def unreachable(label, *, project_id, **_kwargs):
-            raise NetworkError("Connection refused")
+        execute = V2AnalyticsQueryService.execute_ch_query
+
+        def users_unreachable(self, query, *args, **kwargs):
+            # Only the user lookup fails; discovery reads as usual.
+            if "FROM end_users FINAL" in query:
+                raise NetworkError("Connection refused")
+            return execute(self, query, *args, **kwargs)
 
         monkeypatch.setattr(
-            end_user_dict_reader, "resolve_end_user_ids_by_user_id", unreachable
+            V2AnalyticsQueryService, "execute_ch_query", users_unreachable
         )
         t = timezone.now()
-        task = _task(
-            project,
-            evals=[custom_eval_config],
-            run_type=RunType.CONTINUOUS,
-            row_type=RowType.SESSIONS,
-            filters={
-                "filters": [
-                    {
-                        "column_id": "user_id",
-                        "filter_config": {
-                            "col_type": "SYSTEM_METRIC",
-                            "filter_type": "text",
-                            "filter_op": "equals",
-                            "filter_value": "alice@example.com",
-                        },
-                    }
-                ]
-            },
-        )
+        users = _users(project, "alice@example.com")
         cursor = t - timedelta(minutes=10)
-        EvalTask.objects.filter(id=task.id).update(
-            start_time=t - timedelta(minutes=60),
-            continuous_cursor=cursor,
+        task = _user_session_task(
+            project,
+            custom_eval_config,
+            [_user_filter("equals", "alice@example.com")],
+            cursor=cursor,
         )
-        task.refresh_from_db()
+        _user_session(project, users["alice@example.com"], "sess-alice", t)
 
         with pytest.raises(EvalTaskReadBudgetExceeded) as raised:
             reconcile(task)
