@@ -245,33 +245,43 @@ def _squash(coords: np.ndarray) -> np.ndarray:
     return np.asarray(np.where(size > knee, np.sign(coords) * tail, coords))
 
 
-def _size(coords: np.ndarray) -> float:
-    """Root-mean-square distance from the origin."""
-    return float(np.sqrt((coords**2).sum(axis=1).mean())) if len(coords) else 0.0
+def _spread(coords: np.ndarray) -> float:
+    """Root-mean-square distance from the map's own centre."""
+    if not len(coords):
+        return 0.0
+    centred = coords - coords.mean(axis=0)
+    return float(np.sqrt((centred**2).sum(axis=1).mean()))
 
 
 def _fit(coords: np.ndarray, floor: float) -> np.ndarray:
     """Keep an aligned layout as it is when its widest reach lies between
     ``floor`` and the edge of the unit box, so sessions that stay keep their
-    place. Past the edge, the outlying coordinates are drawn in (``_squash``)
-    and the map is scaled by the one factor that keeps its overall size, so
-    the map neither shrinks run after run nor pulls every topic towards the
-    centre. Below ``floor``, the map is scaled up about the origin by one
-    factor."""
+    place. Past the edge, the map is scaled about its own centre by the one
+    factor that keeps its spread once the outlying coordinates are drawn in
+    (``_squash``), so it neither shrinks run after run nor slides towards an
+    edge. If no factor can keep the spread, it is scaled down to fit as a
+    whole. Below ``floor``, the map is scaled up about the origin."""
     half = float(np.abs(coords).max()) if coords.size else 0.0
     if half > 1:
-        target = _size(coords)
+        target = _spread(coords)
+        centre = coords.mean(axis=0)
+
+        def fitted(factor: float) -> np.ndarray:
+            return _squash(centre + (coords - centre) * factor)
+
         low, high = 1.0, 1.0
-        # The squashed size grows with the factor and stays below the box.
-        while _size(_squash(coords * high)) < target and high < 64.0:
+        # Drawn-in spread grows with the factor and stays below the box's.
+        while _spread(fitted(high)) < target and high < 64.0:
             low, high = high, high * 2.0
+        if _spread(fitted(high)) < target:
+            return coords / half
         for _ in range(60):
             middle = (low + high) / 2.0
-            if _size(_squash(coords * middle)) < target:
+            if _spread(fitted(middle)) < target:
                 low = middle
             else:
                 high = middle
-        return _squash(coords * high)
+        return fitted(high)
     if 0 < half < floor:
         return coords * (floor / half)
     return coords

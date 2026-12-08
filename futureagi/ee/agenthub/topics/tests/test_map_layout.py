@@ -265,14 +265,17 @@ class TestLayout:
         coords = np.vstack([inside, [[1.6, -0.2, 0.3]]])
         fitted = map_layout._fit(coords, floor=MIN_REACH)
 
-        def size(points):
-            return float(np.sqrt((points**2).sum(axis=1).mean()))
+        def spread(points):
+            centred = points - points.mean(axis=0)
+            return float(np.sqrt((centred**2).sum(axis=1).mean()))
 
-        # The map keeps its overall size and fits the box.
-        assert np.isclose(size(fitted), size(coords), rtol=1e-6)
+        # The map keeps its spread about its own centre and fits the box.
+        assert np.isclose(spread(fitted), spread(coords), rtol=1e-6)
         assert float(np.abs(fitted).max()) < 1.0
-        # Everything inside moves out by one common factor, a little at most.
-        factor = fitted[:50] / inside
+        # Everything inside moves out from the centre by one common factor,
+        # a little at most.
+        centre = coords.mean(axis=0)
+        factor = (fitted[:50] - centre) / (inside - centre)
         assert np.allclose(factor, factor[0, 0])
         assert 1.0 <= factor[0, 0] < 1.2
         # The outlier is drawn in and stays on its side.
