@@ -430,6 +430,10 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	if rc.Metadata["video_settlement"] == "direct" {
 		return pipeline.ResultContinue()
 	}
+	// Cached usage belongs to the provider call that filled the cache.
+	if rc.Flags.CacheHit {
+		return pipeline.ResultContinue()
+	}
 	cost := p.calculateCost(rc)
 
 	// Global budget tracking.

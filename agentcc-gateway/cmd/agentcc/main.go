@@ -202,10 +202,8 @@ func main() {
 			slog.Info("budgets enabled", "default_period", cfg.Budgets.DefaultPeriod, "redis", redisBudgetStore != nil, "shared_global_levels", sharedGlobal)
 		}
 
-		// Seed budget counters from historical spend in Postgres (with retry).
-		// Only with the global budgets enabled, as before: a gateway without
-		// them makes no spend-summary call at startup.
-		if cfg.Budgets.Enabled && cfg.ControlPlane.URL != "" {
+		// Org budgets need historical spend even when global budgets are off.
+		if cfg.ControlPlane.URL != "" {
 			go func() {
 				period := cfg.Budgets.DefaultPeriod
 				if period == "" {
@@ -243,8 +241,9 @@ func main() {
 						PerUser:    orgSpend.PerUser,
 						PerModel:   orgSpend.PerModel,
 					})
-					// Seed global tracker org level.
-					tracker.SeedSpend("org", orgID, orgSpend.TotalSpend, orgSpend.PerModel)
+					if cfg.Budgets.Enabled {
+						tracker.SeedSpend("org", orgID, orgSpend.TotalSpend, orgSpend.PerModel)
+					}
 					// Also seed Redis if available.
 					if redisBudgetStore != nil {
 						redisBudgetStore.SeedSpend(orgID, "org", "", period, orgSpend.TotalSpend, orgSpend.PerModel)
