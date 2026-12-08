@@ -114,18 +114,19 @@ export default function PagedScenarioViews({
   const shownGroups = pageGroups.filter((g) => !hiddenGroupIds.includes(g.id));
   const allHidden = shownGroups.length === 0 && pageGroups.length > 0;
   const isEmpty = shownGroups.length === 0;
-  const seenBatchesEnvRef = useRef({ envId: env?.id, seen: false });
+  const [latchedBatchScope, setLatchedBatchScope] = useState(null);
+  const batchScopeKey = `${env?.id ?? ""}:${batch?.version?.id ?? ""}`;
   const pageHasBatches = rows.some((row) => Boolean(row.batch));
-  if (seenBatchesEnvRef.current.envId !== env?.id) {
-    seenBatchesEnvRef.current = { envId: env?.id, seen: pageHasBatches };
-  } else if (pageHasBatches) {
-    seenBatchesEnvRef.current.seen = true;
-  }
-  const hasImportedOrUnbatchedProvenance = rows.some(
+  useEffect(() => {
+    if (pageHasBatches && latchedBatchScope !== batchScopeKey) {
+      setLatchedBatchScope(batchScopeKey);
+    }
+  }, [pageHasBatches, latchedBatchScope, batchScopeKey]);
+  const envHasLatchedBatches = latchedBatchScope === batchScopeKey;
+  const hasImportedProvenance = rows.some(
     (row) =>
       !row.batch &&
       (Boolean(row.provenanceSource) ||
-        row.draftChange === "added" ||
         (Array.isArray(row.keywords) &&
           row.keywords.some(
             (keyword) =>
@@ -133,18 +134,22 @@ export default function PagedScenarioViews({
           ))),
   );
   const hasActiveFilters = Boolean(
-    query?.trim() || (filters && Object.keys(filters).length > 0),
+    query?.trim() ||
+      (filters &&
+        Object.values(filters).some((value) =>
+          Array.isArray(value)
+            ? value.some(
+                (item) => item !== undefined && item !== null && item !== "",
+              )
+            : value !== undefined && value !== null && value !== "",
+        )),
   );
-  const serverSupportsBatches =
-    Array.isArray(pageData.groupings) &&
-    pageData.groupings.some((grouping) => grouping?.value === "batch");
   const hasPerScenarioBatches =
     pageHasBatches ||
-    seenBatchesEnvRef.current.seen ||
+    (hasActiveFilters && envHasLatchedBatches) ||
     Boolean(suiteHasBatches) ||
     groupBy === "batch" ||
-    hasImportedOrUnbatchedProvenance ||
-    (hasActiveFilters && serverSupportsBatches);
+    hasImportedProvenance;
   const batchedGroups = hasPerScenarioBatches
     ? groupScenariosByBatch(
         shownGroups.flatMap((section) => section.rows || []),

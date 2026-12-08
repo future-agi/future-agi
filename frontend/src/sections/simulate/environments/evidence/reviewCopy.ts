@@ -43,11 +43,11 @@ export const HANDOFF_COPY = {
   noReadyEnvBody: (agent: string) =>
     `${agent} is linked to this project, but it doesn't have a Ready environment yet. Build an environment to turn production traffic into scenarios.`,
   existingNotReadyBody: (agent: string, envName: string, status?: string) =>
-    status === "failed"
+    status === "failed" || status === "stopped" || status === "cancelled"
       ? `${agent} is linked to this project, but ${envName} stopped before finishing. Open it to rebuild, or build a new environment.`
       : `${agent} is linked to this project, and ${envName} is still building. Wait for it to finish, or build a new environment.`,
   unlinkedNotReadyBody: (envName: string, status?: string) =>
-    status === "failed"
+    status === "failed" || status === "stopped" || status === "cancelled"
       ? `This project's environment ${envName} stopped before finishing. Open it to rebuild, or build a new environment.`
       : `This project's environment ${envName} is still building. Wait for it to finish, or build a new environment.`,
   buildEnvironment: "Build environment",

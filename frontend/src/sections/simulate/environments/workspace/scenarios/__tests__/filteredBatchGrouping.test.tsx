@@ -13,7 +13,7 @@ vi.mock("src/api/simulate-environments/versions", async (importOriginal) => ({
         {
           id: "v-1",
           label: "v1",
-          default: true,
+          isDefault: true,
           origin: "authoring",
           summary: "Initial suite",
           createdBy: null,
@@ -132,7 +132,7 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
-describe("PagedScenarioViews filtered batch grouping (TH-14014)", () => {
+describe("PagedScenarioViews filtered batch grouping", () => {
   it("keeps filtered imported rows under Earlier scenarios · Imported instead of falling back to System built the environment", () => {
     renderViews();
 
@@ -192,5 +192,28 @@ describe("PagedScenarioViews filtered batch grouping (TH-14014)", () => {
     expect(
       screen.queryByText(/Written from the agent/),
     ).not.toBeInTheDocument();
+  });
+
+  it("keeps legacy unbatched suites on the version-level header when filtered or holding manually added drafts", () => {
+    const legacyRow = {
+      ...IMPORTED_ROW,
+      id: "s-legacy",
+      name: "Manual legacy scenario",
+      keywords: [],
+      provenanceSource: null,
+      draftChange: "added",
+      batch: null,
+    };
+    renderViews({
+      pageData: makePageData([legacyRow]),
+      filters: { use_case: ["Refund"] },
+      suiteHasBatches: false,
+    });
+
+    expect(
+      screen.getByText("System built the environment"),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Written from the agent/)).toBeInTheDocument();
+    expect(screen.queryByText("Earlier scenarios")).not.toBeInTheDocument();
   });
 });

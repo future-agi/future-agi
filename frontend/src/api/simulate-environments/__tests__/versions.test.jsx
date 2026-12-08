@@ -1763,7 +1763,7 @@ describe("drafts", () => {
     ]);
   });
 
-  it("awaits active scenarios refetch before settling save so unsaved badges clear atomically (TH-14014)", async () => {
+  it("awaits active scenarios refetch before settling save so unsaved badges clear atomically", async () => {
     const unsavedResponse = {
       data: {
         count: 2,

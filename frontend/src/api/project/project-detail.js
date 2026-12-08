@@ -9,8 +9,8 @@ export const projectDetailQueryKey = (projectId) => [
   projectId,
 ];
 
-export const fetchProjectDetail = (projectId) =>
-  axios.get(endpoints.project.projectExperimentDetail(projectId));
+export const fetchProjectDetail = (projectId, config) =>
+  axios.get(endpoints.project.projectExperimentDetail(projectId), config);
 
 export const useGetProjectDetails = (
   projectId,

@@ -51,18 +51,21 @@ export default function ObserveHandoff({
 }: ObserveHandoffProps) {
   const navigate = useNavigate();
   const environments = useLinkedEnvironments(projectId);
-  // Subscribe to ObservePage's already-cached project detail without issuing
-  // a new fetch, so a project linked to an agent with 0 environments never
-  // falls back to the "not linked to an agent yet" modal.
-  const projectDetail = useGetProjectDetails(projectId, false);
+  const list = environments.data ?? [];
+  const readyList = list.filter(isEnvironmentReady);
+  const nonReadyList = list.filter((env) => !isEnvironmentReady(env));
+  // Reuses ObservePage's cached project detail when warm, and fetches it when
+  // 0 Ready environments exist so linked projects never fall through to the
+  // "not linked to an agent yet" modal on a cold cache.
+  const needsProjectDetail =
+    !linkedAgent && environments.isSuccess && !readyList.length;
+  const projectDetail = useGetProjectDetails(projectId, needsProjectDetail);
+  const loadingProjectDetail = needsProjectDetail && projectDetail.isLoading;
   const resolvedLinkedAgent =
     linkedAgent ??
     (projectDetail.data as { linked_agent?: LinkedAgentRef | null } | undefined)
       ?.linked_agent ??
     null;
-  const list = environments.data ?? [];
-  const readyList = list.filter(isEnvironmentReady);
-  const nonReadyList = list.filter((env) => !isEnvironmentReady(env));
 
   const go = (envId: string) => {
     onClose();
@@ -84,7 +87,7 @@ export default function ObserveHandoff({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [only]);
 
-  if (environments.isSuccess && !readyList.length)
+  if (environments.isSuccess && !readyList.length && !loadingProjectDetail)
     return (
       <LinkProjectModal
         projectId={projectId}
@@ -103,7 +106,7 @@ export default function ObserveHandoff({
       onClose={onClose}
       data-testid="observe-handoff-menu"
     >
-      {environments.isLoading ? (
+      {environments.isLoading || loadingProjectDetail ? (
         <MenuItem disabled>
           <ListItemIcon>
             <CircularProgress size={14} />

@@ -21,7 +21,7 @@ export interface BlockedHandoffAlertProps {
 const describeHandoffItems = (handoff: Handoff): string => {
   if (handoff.source === "observe") {
     const pre = handoff.preselected as ObservePreselect | null;
-    const noun = pre?.kind ? KIND_NOUN[pre.kind] : "item";
+    const noun = (pre?.kind && KIND_NOUN[pre.kind]) ?? "item";
     const count = pre?.ids?.length ?? 0;
     if (count > 0) {
       return `${count.toLocaleString("en-US")} selected ${noun}${count === 1 ? "" : "s"}`;

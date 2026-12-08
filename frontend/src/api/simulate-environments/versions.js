@@ -884,14 +884,9 @@ export const refreshFollowers = (queryClient, envId) =>
 // review drawer), so the Scenarios table never paints stale "Unsaved · Save
 // to run" / "0 of N can run" rows next to the saved toast and new version pill.
 async function refreshAfterDraftSave(queryClient, envId, versions) {
-  try {
-    await queryClient.invalidateQueries({
-      queryKey: ["harness-scenarios", envId],
-    });
-  } catch {
-    // A failed list refetch must never block closing the save flow; the
-    // invalidation above already marked scenarios stale for the next read.
-  }
+  await queryClient.invalidateQueries({
+    queryKey: ["harness-scenarios", envId],
+  });
   if (versions) {
     queryClient.setQueryData(environmentVersionsKey(envId), versions);
   }

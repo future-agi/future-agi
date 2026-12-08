@@ -400,6 +400,7 @@ const ObserveTabBar = ({
             flexShrink: 0,
             maxWidth: "100%",
             overflowX: "auto",
+            overflowY: "hidden",
           }}
         >
           {visibleFixedTabs.map((tab) => (

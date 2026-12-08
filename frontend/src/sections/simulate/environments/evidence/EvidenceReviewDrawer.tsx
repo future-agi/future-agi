@@ -84,14 +84,22 @@ export default function EvidenceReviewDrawer({
   const { enqueueSnackbar, closeSnackbar } = useSnackbar();
   const statusToastKeyRef = useRef<SnackbarKey | null>(null);
   const showReviewToast = useCallback(
-    (message: string, options: OptionsObject = {}) => {
+    (
+      message: string,
+      options: OptionsObject & { dismissOnClose?: boolean } = {},
+    ) => {
+      const { dismissOnClose = true, ...snackbarOptions } = options;
       if (statusToastKeyRef.current != null) {
         closeSnackbar(statusToastKeyRef.current);
+        statusToastKeyRef.current = null;
       }
-      statusToastKeyRef.current = enqueueSnackbar(message, {
-        ...options,
+      const key = enqueueSnackbar(message, {
+        ...snackbarOptions,
         anchorOrigin: REVIEW_TOAST_ANCHOR,
       });
+      if (dismissOnClose) {
+        statusToastKeyRef.current = key;
+      }
     },
     [closeSnackbar, enqueueSnackbar],
   );
@@ -194,7 +202,7 @@ export default function EvidenceReviewDrawer({
             answer?.saved
               ? EVIDENCE_COPY.added_(caseIds.length)
               : EVIDENCE_COPY.addedToDraft(caseIds.length),
-            { variant: "success" },
+            { variant: "success", dismissOnClose: false },
           );
         },
       },
@@ -229,6 +237,7 @@ export default function EvidenceReviewDrawer({
     const href = baselineHref(envId, next);
     showReviewToast(REVIEW_COPY.epochStarted(k), {
       variant: "success",
+      dismissOnClose: false,
       ...(href
         ? {
             action: (

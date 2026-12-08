@@ -28,21 +28,17 @@ export interface ScanEmptyState {
     readonly value: string;
     readonly label: string;
   } | null;
+  readonly allProjectsOff: boolean;
   readonly offCount: number;
-  readonly activeCount: number;
-  readonly totalChecked: number;
   readonly samplingRatePercent: number | null;
-  readonly traceCount: number;
 }
 
 const CLEAN_STATE: ScanEmptyState = {
   kind: SCAN_EMPTY_KIND.CLEAN,
   singleProject: null,
+  allProjectsOff: false,
   offCount: 0,
-  activeCount: 0,
-  totalChecked: 0,
   samplingRatePercent: null,
-  traceCount: 0,
 };
 
 const projectHasTraces = (project: ProjectScanStatus): boolean =>
@@ -51,20 +47,27 @@ const projectHasTraces = (project: ProjectScanStatus): boolean =>
 
 /**
  * Distinguish an empty Error Feed because scanning is off (0% sampling — the
- * default for new Observe projects) or because sampling is active with incoming
- * traces whose scanning/grouping has not surfaced clusters yet, rather than
- * reassuring the user with "No errors — everything looks good!".
+ * default for new Observe projects) or because sampling is active on projects
+ * with recent traces, rather than reassuring the user with "No errors —
+ * everything looks good!".
  *
- * Fails open to CLEAN when sampling metadata is unavailable so network issues
- * on the secondary check never break the Error Feed page.
+ * Fails open to CLEAN when any project-detail read failed, when sampling
+ * metadata is unavailable, or when the org's project list exceeded the
+ * inspection cap and none of the checked projects had active sampling.
  */
 export function deriveScanEmptyState({
   scopedProjects,
   projectDetails,
+  hasError = false,
+  truncated = false,
 }: {
   scopedProjects: readonly ObserveProjectOption[];
   projectDetails: readonly ProjectScanStatus[];
+  hasError?: boolean;
+  truncated?: boolean;
 }): ScanEmptyState {
+  if (hasError) return CLEAN_STATE;
+
   const known = projectDetails.filter(
     (item): item is ProjectScanStatus & { samplingRate: number } =>
       typeof item.samplingRate === "number" &&
@@ -83,17 +86,13 @@ export function deriveScanEmptyState({
   const offWithTraces = offProjects.filter(projectHasTraces);
 
   if (activeProjects.length === 0) {
+    if (truncated) return CLEAN_STATE;
     return {
       kind: SCAN_EMPTY_KIND.OFF,
       singleProject: singleScoped,
+      allProjectsOff: true,
       offCount: offProjects.length,
-      activeCount: 0,
-      totalChecked: known.length,
       samplingRatePercent: 0,
-      traceCount: offWithTraces.reduce(
-        (sum, item) => sum + (item.last30DaysVol ?? 0),
-        0,
-      ),
     };
   }
 
@@ -105,14 +104,9 @@ export function deriveScanEmptyState({
     return {
       kind: SCAN_EMPTY_KIND.SCANNING,
       singleProject: singleScoped,
+      allProjectsOff: false,
       offCount: offProjects.length,
-      activeCount: activeProjects.length,
-      totalChecked: known.length,
       samplingRatePercent: ratePercent,
-      traceCount: activeWithTraces.reduce(
-        (sum, item) => sum + (item.last30DaysVol ?? 0),
-        0,
-      ),
     };
   }
 
@@ -124,22 +118,11 @@ export function deriveScanEmptyState({
     return {
       kind: SCAN_EMPTY_KIND.OFF,
       singleProject: singleScoped ?? onlyOffWithTraces,
+      allProjectsOff: false,
       offCount: offWithTraces.length,
-      activeCount: activeProjects.length,
-      totalChecked: known.length,
       samplingRatePercent: 0,
-      traceCount: offWithTraces.reduce(
-        (sum, item) => sum + (item.last30DaysVol ?? 0),
-        0,
-      ),
     };
   }
 
-  return {
-    ...CLEAN_STATE,
-    singleProject: singleScoped,
-    offCount: offProjects.length,
-    activeCount: activeProjects.length,
-    totalChecked: known.length,
-  };
+  return CLEAN_STATE;
 }

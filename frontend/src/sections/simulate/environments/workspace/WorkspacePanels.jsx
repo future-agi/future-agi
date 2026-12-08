@@ -221,18 +221,18 @@ export default function WorkspacePanels({
     Boolean(tabWaits[current.id]) &&
     searchParams.has(ADD_PARAM);
   useEffect(() => {
-    if (!waitingForScenariosHandoff) return;
+    if (!waitingForScenariosHandoff || !env?.id) return;
     const handoff = readHandoff(searchParams, location.state);
-    if (handoff) setBlockedHandoff({ envId: env?.id, handoff });
+    if (handoff) setBlockedHandoff({ envId: env.id, handoff });
     const next = new URLSearchParams(searchParams);
     HANDOFF_PARAMS.forEach((key) => next.delete(key));
     if (next.toString() !== searchParams.toString()) {
       setSearchParams(next, { replace: true });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [waitingForScenariosHandoff]);
+  }, [waitingForScenariosHandoff, env?.id]);
   const activeBlockedHandoff =
-    blockedHandoff && blockedHandoff.envId === env?.id
+    blockedHandoff && env?.id && blockedHandoff.envId === env.id
       ? blockedHandoff.handoff
       : null;
 

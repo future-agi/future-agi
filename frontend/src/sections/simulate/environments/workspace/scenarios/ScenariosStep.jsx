@@ -406,14 +406,14 @@ export default function ScenariosStep({
   // silently dropped.
   const staleHandoff = Boolean(addLockReason) && searchParams.has(ADD_PARAM);
   useEffect(() => {
-    if (!staleHandoff) return;
+    if (!staleHandoff || !env?.id) return;
     const handoff = readHandoff(searchParams, location.state);
-    if (handoff) setBlockedHandoff({ envId: env?.id, handoff });
+    if (handoff) setBlockedHandoff({ envId: env.id, handoff });
     closeAdding();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [staleHandoff]);
+  }, [staleHandoff, env?.id]);
   const activeBlockedHandoff =
-    blockedHandoff && blockedHandoff.envId === env?.id
+    blockedHandoff && env?.id && blockedHandoff.envId === env.id
       ? blockedHandoff.handoff
       : null;
   const [editing, setEditing] = useState(null);

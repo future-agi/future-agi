@@ -36,7 +36,7 @@ import { FEED_PAGE_STATE } from "../feedPageState";
 import { SCAN_EMPTY_KIND } from "../scanStatus";
 import { groupRowsByProject } from "../groupByProject";
 import ErrorFeedProjectGroupRow from "./ErrorFeedProjectGroupRow";
-import { useErrorFeedStore } from "../store";
+import { selectHasAttributeFilters, useErrorFeedStore } from "../store";
 import PropTypes from "prop-types";
 import { ROW_HEIGHT } from "src/theme/sizes";
 
@@ -225,7 +225,9 @@ function EmptyState({ filtered, scanEmptyState, onConfigureProject, onRetry }) {
     const project = scanEmptyState.singleProject;
     const body = project
       ? `Error Feed isn't scanning traces for ${project.label} because its sampling rate is 0%. Turn on sampling to start detecting issues.`
-      : "Error Feed isn't scanning traces for your Observe projects because their sampling rate is 0%. Turn on sampling on a project to start detecting issues.";
+      : !scanEmptyState.allProjectsOff && scanEmptyState.offCount > 0
+        ? `${scanEmptyState.offCount} ${scanEmptyState.offCount === 1 ? "project" : "projects"} with recent traces ${scanEmptyState.offCount === 1 ? "has" : "have"} 0% sampling. Turn on sampling to start detecting issues there.`
+        : "Error Feed isn't scanning traces for your Observe projects because their sampling rate is 0%. Turn on sampling on a project to start detecting issues.";
     return (
       <TableRow>
         <TableCell colSpan={COLUMN_COUNT} align="center" sx={{ py: 8 }}>
@@ -321,8 +323,8 @@ function EmptyState({ filtered, scanEmptyState, onConfigureProject, onRetry }) {
         ? ` (${scanEmptyState.samplingRatePercent}% sampling)`
         : "";
     const body = project
-      ? `Scanning is active${rateSuffix} for ${project.label} and traces are arriving. Detected issues will appear here once scanning and grouping finish.`
-      : "Scanning is active on your Observe projects and traces are arriving. Detected issues will appear here once scanning and grouping finish.";
+      ? `Scanning is on${rateSuffix} for ${project.label}. No issues have been surfaced from recent traces yet.`
+      : "Scanning is on for your Observe projects. No issues have been surfaced from recent traces yet.";
     return (
       <TableRow>
         <TableCell colSpan={COLUMN_COUNT} align="center" sx={{ py: 8 }}>
@@ -432,6 +434,8 @@ EmptyState.propTypes = {
   filtered: PropTypes.bool,
   scanEmptyState: PropTypes.shape({
     kind: PropTypes.string,
+    allProjectsOff: PropTypes.bool,
+    offCount: PropTypes.number,
     singleProject: PropTypes.shape({
       value: PropTypes.string,
       label: PropTypes.string,
@@ -559,18 +563,7 @@ export default function ErrorFeedTable({
     selectedProject,
   } = useErrorFeedStore();
 
-  const hasAttributeFilters = useErrorFeedStore(
-    (s) =>
-      !!(
-        s.searchQuery ||
-        s.selectedEnvironment ||
-        s.selectedStatus ||
-        s.selectedSeverity ||
-        s.selectedErrorType ||
-        s.selectedFixLayer ||
-        s.selectedSource
-      ),
-  );
+  const hasAttributeFilters = useErrorFeedStore(selectHasAttributeFilters);
   const isFiltered =
     hasAttributeFilters ||
     (Boolean(selectedProject) &&

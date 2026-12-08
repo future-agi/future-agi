@@ -58,7 +58,7 @@ const renderPage = () => {
   );
 };
 
-describe("ErrorFeedView scanning status empty states (TH-13980)", () => {
+describe("ErrorFeedView scanning status empty states", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useErrorFeedStore.setState({
@@ -125,7 +125,7 @@ describe("ErrorFeedView scanning status empty states (TH-13980)", () => {
       await screen.findByText("Scanning incoming traces"),
     ).toBeInTheDocument();
     expect(screen.getByTestId("error-feed-scanning-active")).toHaveTextContent(
-      "20% sampling",
+      "Scanning is on (20% sampling) for React agent. No issues have been surfaced from recent traces yet.",
     );
     expect(
       screen.queryByText("No errors — everything looks good!"),
@@ -189,5 +189,111 @@ describe("ErrorFeedView scanning status empty states (TH-13980)", () => {
         ],
       }).kind,
     ).toBe(SCAN_EMPTY_KIND.CLEAN);
+  });
+
+  it("holds skeleton rows while project sampling status loads so reassuring copy never flashes", async () => {
+    let resolveDetail!: (value: unknown) => void;
+    const pendingDetail = new Promise((resolve) => {
+      resolveDetail = resolve;
+    });
+    fetchAllObserveProjects.mockResolvedValue([
+      { id: "p-1", name: "Support bot", last_30_days_vol: 12 },
+    ]);
+    axiosGet.mockImplementation((url: string) => {
+      if (url === "/tracer/feed/issues/") return Promise.resolve(emptyFeed);
+      if (url === "/tracer/project/p-1/") return pendingDetail;
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    renderPage();
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(
+      screen.queryByText("No errors — everything looks good!"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("No errors match your filters"),
+    ).not.toBeInTheDocument();
+
+    resolveDetail({
+      data: { result: { id: "p-1", name: "Support bot", sampling_rate: 0 } },
+    });
+
+    expect(
+      await screen.findByText("Scanning is turned off (0% sampling)"),
+    ).toBeInTheDocument();
+  });
+
+  it("fails open to clean when a detail read errors or org projects are truncated past the cap", () => {
+    expect(
+      deriveScanEmptyState({
+        scopedProjects: [
+          { value: "p-1", label: "Bot 1" },
+          { value: "p-2", label: "Bot 2" },
+        ],
+        projectDetails: [
+          { id: "p-1", name: "Bot 1", samplingRate: 0, last30DaysVol: 10 },
+          { id: "p-2", name: "Bot 2", samplingRate: null, last30DaysVol: 10 },
+        ],
+        hasError: true,
+      }).kind,
+    ).toBe(SCAN_EMPTY_KIND.CLEAN);
+
+    expect(
+      deriveScanEmptyState({
+        scopedProjects: Array.from({ length: 12 }, (_, idx) => ({
+          value: `p-${idx}`,
+          label: `Bot ${idx}`,
+        })),
+        projectDetails: Array.from({ length: 10 }, (_, idx) => ({
+          id: `p-${idx}`,
+          name: `Bot ${idx}`,
+          samplingRate: 0,
+          last30DaysVol: 5,
+        })),
+        truncated: true,
+      }).kind,
+    ).toBe(SCAN_EMPTY_KIND.CLEAN);
+  });
+
+  it("uses mixed-state copy when active projects have 0 traces and multiple traced projects have 0% sampling", async () => {
+    fetchAllObserveProjects.mockResolvedValue([
+      { id: "p-active", name: "Active bot", last_30_days_vol: 0 },
+      { id: "p-off-1", name: "Off bot 1", last_30_days_vol: 40 },
+      { id: "p-off-2", name: "Off bot 2", last_30_days_vol: 15 },
+    ]);
+    axiosGet.mockImplementation((url: string) => {
+      if (url === "/tracer/feed/issues/") return Promise.resolve(emptyFeed);
+      if (url === "/tracer/project/p-active/") {
+        return Promise.resolve({
+          data: {
+            result: { id: "p-active", name: "Active bot", sampling_rate: 0.2 },
+          },
+        });
+      }
+      if (url === "/tracer/project/p-off-1/") {
+        return Promise.resolve({
+          data: {
+            result: { id: "p-off-1", name: "Off bot 1", sampling_rate: 0 },
+          },
+        });
+      }
+      if (url === "/tracer/project/p-off-2/") {
+        return Promise.resolve({
+          data: {
+            result: { id: "p-off-2", name: "Off bot 2", sampling_rate: 0 },
+          },
+        });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    renderPage();
+
+    expect(
+      await screen.findByTestId("error-feed-scanning-off"),
+    ).toHaveTextContent(
+      "2 projects with recent traces have 0% sampling. Turn on sampling to start detecting issues there.",
+    );
   });
 });

@@ -17,7 +17,11 @@ import ErrorFeedFilters from "./components/ErrorFeedFilters";
 import ErrorFeedTable from "./components/ErrorFeedTable";
 import { deriveFeedPageState, FEED_PAGE_STATE } from "./feedPageState";
 import { deriveScanEmptyState } from "./scanStatus";
-import { useErrorFeedApiParams, useErrorFeedStore } from "./store";
+import {
+  selectHasAttributeFilters,
+  useErrorFeedApiParams,
+  useErrorFeedStore,
+} from "./store";
 
 // Re-read on every visit/focus: a first Observe project is created by SDK
 // instrumentation, not by a mutation this page could invalidate, so a user
@@ -42,18 +46,7 @@ export default function ErrorFeedView() {
 
   const apiParams = useErrorFeedApiParams();
   const selectedProject = useErrorFeedStore((s) => s.selectedProject);
-  const hasAttributeFilters = useErrorFeedStore(
-    (s) =>
-      !!(
-        s.searchQuery ||
-        s.selectedEnvironment ||
-        s.selectedStatus ||
-        s.selectedSeverity ||
-        s.selectedErrorType ||
-        s.selectedFixLayer ||
-        s.selectedSource
-      ),
-  );
+  const hasAttributeFilters = useErrorFeedStore(selectHasAttributeFilters);
   const feed = useErrorFeedList(apiParams, REVALIDATE_ON_ENTRY);
   const catalog = useObserveProjectList(REVALIDATE_ON_ENTRY);
 
@@ -87,8 +80,15 @@ export default function ErrorFeedView() {
       deriveScanEmptyState({
         scopedProjects,
         projectDetails: scanStatus.projects,
+        hasError: scanStatus.hasError,
+        truncated: scanStatus.truncated,
       }),
-    [scopedProjects, scanStatus.projects],
+    [
+      scopedProjects,
+      scanStatus.projects,
+      scanStatus.hasError,
+      scanStatus.truncated,
+    ],
   );
 
   const handleRetry = useCallback(() => {
@@ -248,7 +248,9 @@ export default function ErrorFeedView() {
         <ErrorFeedTable
           rows={rows}
           totalCount={totalCount}
-          isLoading={feed.isLoading}
+          isLoading={
+            feed.isLoading || (checkScanStatus && scanStatus.isLoading)
+          }
           pageState={pageState}
           scanEmptyState={scanEmptyState}
           onConfigureProject={setConfigureProjectId}

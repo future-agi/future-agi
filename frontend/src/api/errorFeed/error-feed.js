@@ -122,21 +122,20 @@ export const useObserveProjectScanStatus = (
   projects = [],
   { enabled = false } = {},
 ) => {
-  const canReadDetail =
-    typeof endpoints.project?.projectExperimentDetail === "function";
-  const targets =
-    enabled && canReadDetail && Array.isArray(projects)
-      ? [...projects]
-          .sort((a, b) => (b?.last30DaysVol ?? 0) - (a?.last30DaysVol ?? 0))
-          .slice(0, MAX_SCAN_STATUS_PROJECTS)
-      : [];
+  const validProjects = Array.isArray(projects) ? projects : [];
+  const truncated = validProjects.length > MAX_SCAN_STATUS_PROJECTS;
+  const targets = enabled
+    ? [...validProjects]
+        .sort((a, b) => (b?.last30DaysVol ?? 0) - (a?.last30DaysVol ?? 0))
+        .slice(0, MAX_SCAN_STATUS_PROJECTS)
+    : [];
 
   const results = useQueries({
     queries: targets.map((project) => ({
       queryKey: projectDetailQueryKey(project.value),
-      queryFn: () => fetchProjectDetail(project.value),
+      queryFn: ({ signal }) => fetchProjectDetail(project.value, { signal }),
       select: (res) => res?.data?.result,
-      enabled: Boolean(enabled && canReadDetail && project?.value),
+      enabled: Boolean(enabled && project?.value),
       staleTime: 60 * 1000,
       retry: false,
     })),
@@ -144,6 +143,8 @@ export const useObserveProjectScanStatus = (
 
   return {
     isLoading: results.some((q) => q.isLoading),
+    hasError: results.some((q) => q.isError),
+    truncated,
     projects: targets.map((project, index) => {
       const detail = results[index]?.data;
       const rate = detail?.sampling_rate;

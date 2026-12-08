@@ -323,4 +323,34 @@ describe("ObserveHandoff", () => {
     ).not.toBeInTheDocument();
     expect(navigate).not.toHaveBeenCalled();
   });
+
+  it("fetches project detail on a cold cache when 0 Ready environments exist so linked agents are recognized", async () => {
+    serve(axios, {
+      [`GET ${LIST}`]: { results: [] },
+      [`GET /tracer/project/${PROJECT}/`]: {
+        status: true,
+        result: {
+          id: PROJECT,
+          linked_agent: { id: "agent-cold", name: "Cold-cache agent" },
+        },
+      },
+    });
+    const onClose = vi.fn();
+    renderWithQuery(
+      <ObserveHandoff
+        anchorEl={document.body}
+        projectId={PROJECT}
+        kind="trace"
+        ids={["t1"]}
+        onClose={onClose}
+      />,
+    );
+
+    expect(await screen.findByTestId("linked-no-ready-env")).toHaveTextContent(
+      "Cold-cache agent is linked to this project, but it doesn't have a Ready environment yet.",
+    );
+    expect(
+      screen.queryByText(/isn't linked to an agent yet/i),
+    ).not.toBeInTheDocument();
+  });
 });
