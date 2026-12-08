@@ -105,16 +105,17 @@ export default function RerunSelectionBar({
   // Each open reads the selection afresh; only the latest read may land, so a
   // slow earlier one can't replace a newer count.
   const readRef = useRef(0);
-  // Asking reads the selection first; a failed read is said here.
+  // Asking reads the selection first; a failed read, or a selection whose
+  // calls pass the ask's limit once read, is said here.
   const [asking, setAsking] = useState(false);
-  const [askFailed, setAskFailed] = useState(false);
+  const [askFailed, setAskFailed] = useState(null);
   const ask = async () => {
     setAsking(true);
-    setAskFailed(false);
+    setAskFailed(null);
     try {
       await onAsk();
-    } catch {
-      setAskFailed(true);
+    } catch (error) {
+      setAskFailed(error?.askReason ?? "Couldn't read the selected calls");
     } finally {
       setAsking(false);
     }
@@ -220,7 +221,7 @@ export default function RerunSelectionBar({
           role="alert"
           sx={{ typography: "s3", color: "error.main", whiteSpace: "nowrap" }}
         >
-          Couldn&apos;t read the selected calls
+          {askFailed}
         </Typography>
       )}
       <CustomTooltip

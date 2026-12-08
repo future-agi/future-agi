@@ -797,7 +797,7 @@ describe("RunTraceTable — asking a question about ticked calls", () => {
     await openRows(user);
     await user.click(pageBox());
     await user.click(
-      screen.getByRole("button", { name: "Select all 120 matching calls" }),
+      screen.getByRole("button", { name: "Select all 120 matching scenarios" }),
     );
     await user.click(rowBox("refund · Trial 1"));
 
@@ -816,7 +816,7 @@ describe("RunTraceTable — asking a question about ticked calls", () => {
     await openRows(user);
     await user.click(pageBox());
     await user.click(
-      screen.getByRole("button", { name: "Select all 600 matching calls" }),
+      screen.getByRole("button", { name: "Select all 600 matching scenarios" }),
     );
 
     expect(askButton()).toBeDisabled();
@@ -834,13 +834,66 @@ describe("RunTraceTable — asking a question about ticked calls", () => {
     await openRows(user);
     await user.click(pageBox());
     await user.click(
-      screen.getByRole("button", { name: "Select all 120 matching calls" }),
+      screen.getByRole("button", { name: "Select all 120 matching scenarios" }),
     );
 
     await user.click(askButton());
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Couldn't read the selected calls",
+    );
+    expect(onAskCalls).not.toHaveBeenCalled();
+  });
+
+  // A8
+  it("asks about every trial of a ticked scenario row", async () => {
+    const user = userEvent.setup();
+    mockGroups([
+      {
+        label: "Refunds",
+        rows: [
+          {
+            ...task("t1", "refund", 1),
+            trials: [{ callId: "t1" }, { callId: "t2" }, { callId: "t3" }],
+          },
+        ],
+      },
+    ]);
+    const onAskCalls = vi.fn();
+    renderTable({ onAskCalls });
+    await openRows(user);
+    await user.click(rowBox("refund · Trial 1"));
+
+    await user.click(askButton());
+
+    await waitFor(() =>
+      expect(onAskCalls).toHaveBeenCalledWith(["t1", "t2", "t3"]),
+    );
+  });
+
+  // A9
+  it("holds the question back when the matching scenarios' trials pass 500 calls", async () => {
+    const user = userEvent.setup();
+    total = 300;
+    listMatchingCalls.mockResolvedValue(
+      Array.from({ length: 300 }, (_, i) => ({
+        id: `m${i}`,
+        sourceScenarioKey: `k${i}`,
+        trialIds: [`m${i}`, `n${i}`],
+      })),
+    );
+    const onAskCalls = vi.fn();
+    renderTable({ onAskCalls });
+    await openRows(user);
+    await user.click(pageBox());
+    await user.click(
+      screen.getByRole("button", { name: "Select all 300 matching scenarios" }),
+    );
+
+    await user.click(askButton());
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "A question reads up to 500 calls; 600 are selected.",
     );
     expect(onAskCalls).not.toHaveBeenCalled();
   });

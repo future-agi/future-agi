@@ -665,19 +665,33 @@ export default function RunTraceTable({
       callIds: trialCallIds(calls),
     };
   };
-  // The ticked calls' ids, for a question about them. "All matching" reads the
-  // calls the table never loaded. Past the ask's limit it is held back here,
-  // with nothing read.
+  // The ticked calls' ids, for a question about them. A scenario row is every
+  // trial it ran, as a re-run in this run makes them all again. "All matching"
+  // reads the rows the table never loaded. Past the ask's limit it is held
+  // back: before reading when the ticked rows already pass it, after reading
+  // when their trials do.
+  const askLimitText = (calls) =>
+    `A question reads up to ${MAX_ASK_CALLS} calls; ${calls.toLocaleString()} are selected.`;
+  const tickedCalls = allMatching
+    ? selection.count
+    : selection.idList.reduce(
+        (sum, id) => sum + (trialIdsByIdRef.current.get(id)?.length || 1),
+        0,
+      );
   const askLimitReason =
-    selection.count > MAX_ASK_CALLS
-      ? `A question reads up to ${MAX_ASK_CALLS} calls; ${selection.count.toLocaleString()} are selected.`
-      : null;
+    tickedCalls > MAX_ASK_CALLS ? askLimitText(tickedCalls) : null;
   const askCalls = async () => {
-    const callIds = allMatching
-      ? (
-          await listMatchingCalls(executionId, serverFilters, selection.idList)
-        ).map((call) => call.id)
-      : selection.idList;
+    const rows = allMatching
+      ? await listMatchingCalls(executionId, serverFilters, selection.idList)
+      : selection.idList.map((id) => ({
+          id,
+          trialIds: trialIdsByIdRef.current.get(id),
+        }));
+    const callIds = trialCallIds(rows);
+    if (callIds.length > MAX_ASK_CALLS)
+      throw Object.assign(new Error("over the ask limit"), {
+        askReason: askLimitText(callIds.length),
+      });
     onAskCalls(callIds);
   };
   const banner = !hasSelection ? null : allMatching ? (
