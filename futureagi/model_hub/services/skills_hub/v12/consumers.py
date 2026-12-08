@@ -1116,6 +1116,7 @@ def _observation(
             if observations
             else None
         )
+
     # J6: a successful reporter is not evidence for every declared instance or
     # retained thread. Keep historical loaded facts, but never turn partial
     # cohort coverage (or a later failure) into a recovered target.
