@@ -469,7 +469,9 @@ def test_inventory_filename_review_and_overlap_cannot_be_overridden():
 def test_secret_findings_include_case_and_fixture_and_reject_fabrication():
     item = case()
     # Synthetic private-key marker exercises the detector, not a real credential.
-    marker = "-----BEGIN PRIVATE KEY-----\nSYNTHETIC NONKEY\n-----END PRIVATE KEY-----"
+    # Built at runtime so no PEM-shaped literal sits in source.
+    pem = "PRIVATE KEY-----"
+    marker = "-----BEGIN " + pem + "\nSYNTHETIC NONKEY\n" + "-----END " + pem
     item["prompt"] = marker
     item["fixtures"] = [{"id": str(uuid4()), "name": "synthetic", "text": marker}]
     plan = build_inventory(bundles=[], cases=[item])
