@@ -28,20 +28,18 @@ const useImagineStore = create((set, get) => ({
     set((s) => ({
       widgets: s.widgets.map((w) => {
         if (w.id !== id) return w;
-        // An update changes only the fields it carries. A position update
-        // merges per key, so the row and spans it did not send stay as
-        // stored, or take the tool's position defaults when none is stored.
-        // An explicit null position clears it; an absent one keeps it.
-        let position = w.position;
-        if ("position" in updates) {
-          position = updates.position
-            ? {
-                ...(w.position ?? DEFAULT_WIDGET_POSITION),
-                ...updates.position,
-              }
-            : updates.position;
+        // An update changes only the fields it carries, so an absent position
+        // keeps the stored one and a null position clears it. A position
+        // update merges per key: the keys it does not send keep their stored
+        // values, or take the tool's defaults when no position is stored.
+        const next = { ...w, ...updates };
+        if (updates.position) {
+          next.position = {
+            ...(w.position ?? DEFAULT_WIDGET_POSITION),
+            ...updates.position,
+          };
         }
-        return { ...w, ...updates, position };
+        return next;
       }),
     })),
 
