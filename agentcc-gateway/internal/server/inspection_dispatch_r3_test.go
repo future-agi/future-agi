@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -210,6 +211,9 @@ func TestInspectionR3StoredCurrentReaderHTTP(t *testing.T) {
 		}
 	}
 	srv.TenantStore.Set("org-runtime", &tenant.OrgConfig{Guardrails: &tenant.GuardrailConfig{KeyPolicies: []*tenant.KeyGuardrailPolicy{runtimePolicy("runtime-post", "enforce", "block", true, nil)}}})
+	// The change callback every store writer fires (the admin handlers do).
+	reloadGuardrails := srv.engine.Plugin("guardrails").(*guardrails.GuardrailPlugin).InvalidateDynamicCache
+	reloadGuardrails("org-runtime")
 	status, body := inspectionR3HTTP(t, gateway, "GET", "/v1/responses/r3-stored", "", inspectionR3Headers("a"))
 	if status != 403 || !strings.Contains(body, "output_guardrail_unsupported") || strings.Contains(body, "historical-sensitive-content") {
 		t.Fatalf("selected current reader status=%d body=%s", status, body)
@@ -224,6 +228,7 @@ func TestInspectionR3StoredCurrentReaderHTTP(t *testing.T) {
 	}
 	// Removing the current policy takes effect without touching the stored body.
 	srv.TenantStore.Set("org-runtime", &tenant.OrgConfig{Guardrails: &tenant.GuardrailConfig{}})
+	reloadGuardrails("org-runtime")
 	status, body = inspectionR3HTTP(t, gateway, "GET", "/v1/responses/r3-stored", "", inspectionR3Headers("a"))
 	if status != 200 || !strings.Contains(body, "historical-sensitive-content") {
 		t.Fatalf("policy removed status=%d body=%s", status, body)
