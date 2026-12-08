@@ -107315,6 +107315,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Release digest",
           type: "string",
           maxLength: 160,
+          "x-nullable": true,
         },
         policy: {
           $ref: "#/definitions/RlPolicy",

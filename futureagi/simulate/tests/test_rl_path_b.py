@@ -1135,6 +1135,19 @@ def test_runs_pinning_accepts_matching_lock_and_digest(trainer, chat_agent, star
 
     assert _start(trainer, {"lock_id": str(chat_agent.id)}).status_code == 201
     assert _start(trainer, HTTP_X_LOCK_ID=str(chat_agent.id)).status_code == 201
+    assert (
+        _start(trainer, HTTP_X_LOCK_ID=str(chat_agent.id).upper()).status_code
+        == 201
+    )
+    assert (
+        _start(
+            trainer,
+            {"lock_id": str(chat_agent.id)},
+            HTTP_X_LOCK_ID=str(chat_agent.id).upper(),
+        ).status_code
+        == 201
+    )
+    assert _start(trainer, {"release_digest": None}).status_code == 201
     for digest in (env_digest, suite_digest, f"{env_digest}:{suite_digest}"):
         assert _start(trainer, {"release_digest": digest}).status_code == 201
     assert _start(trainer, HTTP_X_RELEASE_DIGEST=env_digest).status_code == 201

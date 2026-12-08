@@ -18382,6 +18382,30 @@
             "maximum": 20,
             "minimum": 1
           },
+          "lock_id": {
+            "anyOf": [
+              {
+                "title": "Lock id",
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "release_digest": {
+            "anyOf": [
+              {
+                "title": "Release digest",
+                "type": "string",
+                "maxLength": 160
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "policy": {
             "$ref": "#/definitions/RlPolicy"
           },
@@ -18436,6 +18460,8 @@
             "env_name",
             "task_specs",
             "trials",
+            "lock_id",
+            "release_digest",
             "policy"
           ],
           "headers": {

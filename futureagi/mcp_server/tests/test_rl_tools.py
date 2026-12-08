@@ -62,9 +62,14 @@ def test_rl_run_tool_schemas(registry):
     assert create.request["parameters"].get("headers") == {
         "idempotency_key": "Idempotency-Key"
     }
-    assert {"env_name", "task_specs", "trials", "policy"} == set(
-        create.request["parameters"]["body"]
-    )
+    assert {
+        "env_name",
+        "task_specs",
+        "trials",
+        "policy",
+        "lock_id",
+        "release_digest",
+    } == set(create.request["parameters"]["body"])
     trials_schema = create.input_schema["properties"]["trials"]
     assert trials_schema["minimum"] == 1
     assert trials_schema["maximum"] == 20

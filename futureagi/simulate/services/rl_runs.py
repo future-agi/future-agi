@@ -192,6 +192,20 @@ def _header_pin_value(request, header_name: str) -> str | None:
     return value or None
 
 
+def _normalize_lock_id(value: str | None) -> str | None:
+    """Canonicalize a UUID string to lowercase hyphenated form, or refuse as lock_mismatch."""
+    if value is None:
+        return None
+    try:
+        return str(uuid.UUID(value))
+    except ValueError as exc:
+        raise _refuse(
+            "lock_mismatch",
+            f"Invalid lock_id {value!r}.",
+            409,
+        ) from exc
+
+
 def _resolve_pin_value(
     header_value: str | None, body_value: str | None, field_name: str
 ) -> str | None:
@@ -212,6 +226,7 @@ def _verify_playable_pin(
     release_digest: str | None = None,
 ) -> None:
     """Verify that ``playable`` matches any caller-supplied lock_id or release_digest."""
+    # Fallback can be dropped once Agent B's rl_sessions.verify_playable_pin lands on dev.
     verify = getattr(rl_sessions, "verify_playable_pin", None)
     if verify is not None:
         verify(playable, lock_id=lock_id, release_digest=release_digest)
@@ -244,10 +259,9 @@ def _verify_run_pin(request, body: Mapping[str, Any], lock: HarnessLockedVersion
     """Enforce optional lock_id / release_digest pinning from headers or request body."""
     raw_lock_id = body.get("lock_id")
     body_lock_id = str(raw_lock_id) if raw_lock_id is not None else None
+    header_lock_id = _normalize_lock_id(_header_pin_value(request, "X-Lock-Id"))
     body_digest = str(body.get("release_digest") or "").strip() or None
-    lock_id = _resolve_pin_value(
-        _header_pin_value(request, "X-Lock-Id"), body_lock_id, "lock_id"
-    )
+    lock_id = _resolve_pin_value(header_lock_id, body_lock_id, "lock_id")
     release_digest = _resolve_pin_value(
         _header_pin_value(request, "X-Release-Digest"),
         body_digest,
