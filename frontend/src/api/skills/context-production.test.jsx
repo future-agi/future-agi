@@ -81,7 +81,10 @@ it('fences compiled bytes when the saved draft revision changes', async () => {
 it('reads all compiled inventory pages including unchanged files without hydrating their bytes', async () => {
   const value = { candidate: { kind: 'draft', revision: 3, digest }, review_fingerprint: 'stable', head_review: { draft_revision: 3, candidate_digest: digest } };
   axios.post.mockImplementation(async (_, body) => envelope({ ...value, changes: { total_pages: 2, files: [{ path: body.page === 1 ? 'skills/policy/SKILL.md' : '.futureagi/context.json', status: 'unchanged', to_sha256: 'hash' }] }, head_changes: { total_pages: 1, files: [] } }));
-  const hook = renderHook(() => useContextDraftInventory('context', 3), { wrapper });
+  const hook = renderHook(({ revision, digest: savedDigest }) => useContextDraftInventory('context', revision, savedDigest), { wrapper, initialProps: { revision: 2, digest: null } });
+  expect(hook.result.current.fetchStatus).toBe('idle');
+  expect(axios.post).not.toHaveBeenCalled();
+  hook.rerender({ revision: 3, digest });
   await waitFor(() => expect(hook.result.current.isSuccess).toBe(true));
   expect(hook.result.current.data.files.map((file) => file.path)).toEqual(['skills/policy/SKILL.md', '.futureagi/context.json']);
   expect(axios.post).toHaveBeenCalledTimes(2);
@@ -89,7 +92,7 @@ it('reads all compiled inventory pages including unchanged files without hydrati
 });
 it('refuses a different compiled draft revision', async () => {
   axios.post.mockResolvedValue(envelope({ candidate: { kind: 'draft', revision: 4, digest }, review_fingerprint: 'stable', head_review: { draft_revision: 4, candidate_digest: digest }, changes: { files: [], total_pages: 1 }, head_changes: { files: [], total_pages: 1 } }));
-  const hook = renderHook(() => useContextDraftInventory('context', 3), { wrapper });
+  const hook = renderHook(() => useContextDraftInventory('context', 3, digest), { wrapper });
   await waitFor(() => expect(hook.result.current.isError).toBe(true));
   expect(hook.result.current.data).toBeUndefined();
 });

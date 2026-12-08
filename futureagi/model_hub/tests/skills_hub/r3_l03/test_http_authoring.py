@@ -332,7 +332,8 @@ def test_context_discard_takes_revision_from_query_and_keeps_newer_draft(admin):
     assert retry.status_code == 409 and retry.data["code"] == "draft_conflict"
 
 
-def test_incomplete_draft_save_stays_readable_with_diagnostics(admin):
+@pytest.mark.parametrize("empty_root", [True, False])
+def test_incomplete_draft_save_stays_readable_with_diagnostics(admin, empty_root):
     receipt = post(
         admin,
         BASE,
@@ -342,12 +343,16 @@ def test_incomplete_draft_save_stays_readable_with_diagnostics(admin):
     root = f"{BASE}{receipt['context_id']}/draft/"
     original = result(admin.get(root))
     assert original["revision"] == 1 and original["digest"] is not None
+    notes = {"path": "notes.md", "content": "Supporting notes"}
+    files = [notes]
+    if empty_root:
+        files.append({"path": "AGENTS.md", "content": ""})
     body = {
         "revision": 1,
         "base_version": None,
         "description": "Support instructions",
         "note": "",
-        "files": [{"path": "AGENTS.md", "content": ""}],
+        "files": files,
     }
     saved = result(admin.put(root, body, format="json"))
     assert saved["revision"] == 2 and saved["digest"] is None
@@ -364,13 +369,54 @@ def test_incomplete_draft_save_stays_readable_with_diagnostics(admin):
             {
                 **body,
                 "revision": 2,
-                "files": [{"path": "AGENTS.md", "content": "Reviewed instructions"}],
+                "files": [
+                    notes,
+                    {"path": "AGENTS.md", "content": "Reviewed instructions"},
+                ],
             },
             format="json",
         )
     )
     assert fixed["revision"] == 3 and fixed["digest"] is not None
     assert "root_missing" not in {item["code"] for item in fixed["checks"]["items"]}
+
+
+def test_blank_purpose_is_rejected_before_create_or_save(admin, context):
+    create = {"name": "blank-purpose", "description": " ", "tags": [], "files": None}
+    refused = admin.post(BASE, create, format="json", HTTP_IDEMPOTENCY_KEY=str(uuid4()))
+    assert refused.status_code == 400
+    assert not HubSkill.no_workspace_objects.filter(name="blank-purpose").exists()
+
+    path = f"{BASE}{context.pk}/draft/"
+    original = result(admin.get(path))
+    body = {
+        "revision": original["revision"],
+        "base_version": original["base_version"],
+        "description": " ",
+        "note": "",
+        "files": original["files"],
+    }
+    refused = admin.put(path, body, format="json")
+    assert refused.status_code == 400
+    assert result(admin.get(path)) == original
+
+    # A purpose stored before validation was tightened can still be repaired.
+    context.drafts.update(context_spec={**original["context_spec"], "description": " "})
+    legacy = result(admin.get(path))
+    assert legacy["digest"] is None and legacy["files"] == original["files"]
+    purpose = next(
+        item for item in legacy["checks"]["items"] if item["code"] == "purpose_missing"
+    )
+    assert purpose["detail"] == {"field": "description"}
+    fixed = result(
+        admin.put(path, {**body, "description": "New purpose"}, format="json")
+    )
+    assert fixed["revision"] == original["revision"] + 1 and fixed["digest"] is not None
+    # Other malformed definitions are not blank-purpose diagnostics.
+    context.drafts.update(context_spec={**fixed["context_spec"], "schema": 2})
+    malformed = admin.get(path)
+    assert malformed.status_code == 400
+    assert malformed.data["code"] == "invalid_context_definition"
 
 
 def test_campaign_collection_is_mounted_but_execution_stays_disabled(admin, settings):

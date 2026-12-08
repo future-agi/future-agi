@@ -125,6 +125,14 @@ const installDraft = (draft) => {
   useSkillV11Query.mockReturnValue({ data: { review: { draftRevision: 3, candidateDigest: 'sha256:candidate', reviewFingerprint: 'fp3' }, releaseState: { labels: [], permissions: { canPublish: true } } } });
 };
 
+it('opens an incomplete saved draft for repair instead of requesting its publication review', () => {
+  installDraft({ revision: 3, digest: null });
+  render(<MemoryRouter><ContextReviewController scopeKey="org:ws:author" contextId="context" View={PublishStub} /></MemoryRouter>);
+  expect(useSkillV11Query).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: false }));
+  expect(screen.getByRole('button', { name: 'Open draft' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'One step' })).not.toBeInTheDocument();
+});
+
 it('acknowledges the reviewed head with the same identity, publishes and carries the version into the request', async () => {
   installDraft({ revision: 3, digest: 'sha256:candidate', headAcknowledged: false });
   const ack = vi.fn().mockResolvedValue({ revision: 4, reviewFingerprint: 'fp4' });

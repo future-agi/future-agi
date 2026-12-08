@@ -13,7 +13,10 @@ from model_hub.services.skills_hub.drafts import _tombstone
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.r3.draft_recovery import draft_recovery_digest
 from model_hub.services.skills_hub.v12 import authoring, campaigns, releases
-from model_hub.services.skills_hub.v12.compiler import with_configured_bounds
+from model_hub.services.skills_hub.v12.compiler import (
+    check_context_files,
+    with_configured_bounds,
+)
 from model_hub.views.skills_context_foundation import IDEMPOTENCY, contract, header_uuid
 from model_hub.views.skills_hub import SkillsView, page
 
@@ -71,10 +74,34 @@ class ContextHumanView(SkillsView):
                     context=context, draft=draft, stored=True
                 )
             except SkillsHubError as exc:
-                if exc.code != "checks_failed":
+                digest = None
+                if exc.code == "checks_failed":
+                    checks = exc.detail
+                elif exc.code == "context_closure_too_large":
+                    checks = exc.detail["checks"]
+                elif (
+                    exc.code == "invalid_context_definition"
+                    and exc.detail.get("field") == "description"
+                ):
+                    # Older saves accepted blank purposes. Keep them repairable
+                    # without swallowing unrelated definition or lock errors.
+                    checks = check_context_files(
+                        files=draft.files, complete=False, stored=True
+                    )
+                    checks["items"].append(
+                        {
+                            "code": "purpose_missing",
+                            "severity": "error",
+                            "message": "Enter a nonblank context purpose.",
+                            "detail": {"field": "description"},
+                        }
+                    )
+                    checks["summary"]["errors"] += 1
+                else:
                     raise
-                # Drafts may be incomplete: keep them readable with diagnostics.
-                digest, checks = None, exc.detail
+                # Even if no complete tree exists, report the configured bounds
+                # that the owned files alone already exceed.
+                checks = with_configured_bounds(checks=checks, files=draft.files)
             else:
                 digest = compiled.digest
                 # Report what publish's configured bounds will reject.
