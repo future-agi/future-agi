@@ -31,6 +31,9 @@ func (e *StatusError) Error() string {
 	return fmt.Sprintf("CH HTTP %d: %s", e.Status, e.Message)
 }
 
+// ClickHouseStatus returns numeric diagnostics without the response text.
+func (e *StatusError) ClickHouseStatus() (status, code int) { return e.Status, e.Code }
+
 var exceptionCode = regexp.MustCompile(`Code: (\d+)\.`)
 
 func newStatusError(resp *http.Response, body []byte) *StatusError {

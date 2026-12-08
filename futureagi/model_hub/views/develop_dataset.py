@@ -8956,6 +8956,7 @@ class EditAndRunUserEvalView(APIView):
                     # reflects the new template when maybe_pin_new_version
                     # reads eval_metric.template.owner below.
                     eval_metric.template = new_template
+                    eval_metric.pinned_version = None
                     eval_metric.save()
 
                 # Validate config before creating a version to avoid orphans
@@ -8999,10 +9000,15 @@ class EditAndRunUserEvalView(APIView):
                 #     new version created with the edited config
                 # Both paths keep eval_metric.config and pinned_version.config_snapshot
                 # in lockstep (the invariant).
+                # On save-as, any pinned_version_id in the request belongs to
+                # the source template and must not be applied to the new one.
                 explicit_version_id = request_data.get("pinned_version_id")
-                version_switched = explicit_version_id and str(
-                    explicit_version_id
-                ) != str(eval_metric.pinned_version_id or "")
+                version_switched = (
+                    not save_as_template
+                    and explicit_version_id
+                    and str(explicit_version_id)
+                    != str(eval_metric.pinned_version_id or "")
+                )
                 if version_switched:
                     from model_hub.models.evals_metric import EvalTemplateVersion as ETV
 
