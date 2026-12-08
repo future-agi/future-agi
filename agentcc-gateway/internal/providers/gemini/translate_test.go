@@ -6,7 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/plugins/cost"
 )
 
 // ---------------------------------------------------------------------------
@@ -15,6 +17,28 @@ import (
 
 func ptrFloat64(v float64) *float64 { return &v }
 func ptrInt(v int) *int             { return &v }
+
+func TestCachedContentPricingMatchesBetweenResponseModes(t *testing.T) {
+	const wire = `{"usageMetadata":{"promptTokenCount":1000,"cachedContentTokenCount":800,"candidatesTokenCount":5,"totalTokenCount":1005}}`
+	var resp geminiResponse
+	if err := json.Unmarshal([]byte(wire), &resp); err != nil {
+		t.Fatal(err)
+	}
+	const model = "priced-model"
+	chunk, err := newStreamState(model).parseStreamData(wire)
+	if err != nil || chunk == nil {
+		t.Fatalf("chunk=%v err=%v", chunk, err)
+	}
+	db := modeldb.New(map[string]*modeldb.ModelInfo{model: {Pricing: modeldb.PricingInfo{InputPerToken: 1e-6, OutputPerToken: 2e-6, CachedInputPerToken: 0.5e-6}}}, nil)
+	plugin := cost.New(true, func() *modeldb.ModelDB { return db }, nil, nil)
+	for _, u := range []*models.Usage{translateResponse(&resp, model).Usage, chunk.Usage} {
+		rc := &models.RequestContext{Model: model, Response: &models.ChatCompletionResponse{Usage: u}, Metadata: map[string]string{}}
+		plugin.ProcessResponse(t.Context(), rc)
+		if got := rc.Metadata["cost"]; got != "0.000610" {
+			t.Errorf("cost=%s, want 0.000610", got)
+		}
+	}
+}
 
 func mustJSON(v interface{}) json.RawMessage {
 	b, err := json.Marshal(v)

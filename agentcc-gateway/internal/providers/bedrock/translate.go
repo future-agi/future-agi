@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/netguard"
 )
@@ -120,10 +121,7 @@ type bedrockResponse struct {
 	Usage      bedrockUsage          `json:"usage"`
 }
 
-type bedrockUsage struct {
-	InputTokens  int `json:"input_tokens"`
-	OutputTokens int `json:"output_tokens"`
-}
+type bedrockUsage = anthropicfmt.Usage
 
 // --- Translation functions ---
 
@@ -634,11 +632,7 @@ func translateResponse(resp *bedrockResponse) *models.ChatCompletionResponse {
 				FinishReason: mapStopReason(resp.StopReason),
 			},
 		},
-		Usage: &models.Usage{
-			PromptTokens:     resp.Usage.InputTokens,
-			CompletionTokens: resp.Usage.OutputTokens,
-			TotalTokens:      resp.Usage.InputTokens + resp.Usage.OutputTokens,
-		},
+		Usage: resp.Usage.Canonical(),
 	}
 }
 
