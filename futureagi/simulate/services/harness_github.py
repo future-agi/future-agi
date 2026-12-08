@@ -301,7 +301,7 @@ def github_get(
     # Quota telemetry is best effort; a cache write must not hide GitHub's answer.
     try:
         _note_remaining(response, credential, purpose)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - quota telemetry is best effort
         logger.warning("harness_github_quota_not_recorded", error=type(exc).__name__)
     code = response.status_code
     if code == 401:
