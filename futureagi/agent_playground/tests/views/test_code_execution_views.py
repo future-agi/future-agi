@@ -300,6 +300,19 @@ class TestCodeNodeTestRun:
         assert sent(urlopen)["input_data"] == {"a": 1}
         assert repr(PY_CODE) in sent(urlopen)["code"]
 
+    def test_object_list_and_null_inputs_are_accepted(
+        self, authenticated_client, graph, graph_version, code_node, code_on, urlopen
+    ) -> None:
+        inputs = {"obj": {"k": [1, None]}, "items": [1, "two"], "nothing": None}
+        respond(urlopen, envelope(value=None))
+        response = authenticated_client.post(
+            _test_run_url(graph, graph_version, code_node.id),
+            {"inputs": inputs},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+        assert sent(urlopen)["input_data"] == inputs
+
     def test_code_failure_is_200_not_ok(
         self, authenticated_client, graph, graph_version, code_node, code_on, urlopen
     ) -> None:

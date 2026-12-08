@@ -3626,7 +3626,10 @@ export const agentPlaygroundGraphsVersionsNodesTestRunCreateBodyInputsDefault =
 
 export const AgentPlaygroundGraphsVersionsNodesTestRunCreateBody = zod.object({
   inputs: zod
-    .record(zod.string(), zod.string())
+    .record(
+      zod.string(),
+      zod.object({}).passthrough().describe("Any valid JSON value."),
+    )
     .default(agentPlaygroundGraphsVersionsNodesTestRunCreateBodyInputsDefault),
 });
 

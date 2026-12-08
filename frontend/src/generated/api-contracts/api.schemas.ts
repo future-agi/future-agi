@@ -2267,7 +2267,9 @@ export interface UpdateNodeApi {
   ports?: PortCreateApi[];
 }
 
-export type CodeTestRunRequestApiInputs = { [key: string]: string };
+export type CodeTestRunRequestApiInputs = {
+  [key: string]: { [key: string]: unknown };
+};
 
 export interface CodeTestRunRequestApi {
   inputs?: CodeTestRunRequestApiInputs;

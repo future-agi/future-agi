@@ -1,9 +1,13 @@
 from rest_framework import serializers
 
+from tfc.utils.serializer_fields import JsonValueField
+
 
 class CodeTestRunRequestSerializer(serializers.Serializer):
     # Keyed by input port name, as the node receives them in a run.
-    inputs = serializers.DictField(required=False, default=dict)
+    inputs = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False, default=dict
+    )
 
 
 class CodeTestRunResultSerializer(serializers.Serializer):

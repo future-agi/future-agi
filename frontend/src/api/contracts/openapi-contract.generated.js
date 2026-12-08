@@ -73555,8 +73555,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Inputs",
           type: "object",
           additionalProperties: {
-            type: "string",
+            type: "object",
             "x-nullable": true,
+            "x-json-value": true,
+            description: "Any valid JSON value.",
           },
           default: {},
         },
