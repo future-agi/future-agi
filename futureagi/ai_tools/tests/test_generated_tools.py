@@ -4,19 +4,8 @@ import json
 import uuid
 
 import pytest
-from mcp_server.api_executor import APIExecutionError
-from mcp_server.generated_registry import registry as generated_registry
-from tfc.ee_loader import has_ee
-from accounts.models.workspace import Workspace
-from model_hub.models.choices import (
-    DataTypeChoices,
-    DatasetSourceChoices,
-    SourceChoices,
-    StatusType,
-)
-from model_hub.models.develop_dataset import Column, Dataset
-from model_hub.models.experiments import ExperimentsTable
 
+from accounts.models.workspace import Workspace
 from ai_tools.generated import (
     GeneratedAPITool,
     category_for_group,
@@ -24,6 +13,17 @@ from ai_tools.generated import (
     render_result,
 )
 from ai_tools.registry import ToolRegistry, registry
+from mcp_server.api_executor import APIExecutionError
+from mcp_server.generated_registry import registry as generated_registry
+from model_hub.models.choices import (
+    DatasetSourceChoices,
+    DataTypeChoices,
+    SourceChoices,
+    StatusType,
+)
+from model_hub.models.develop_dataset import Column, Dataset
+from model_hub.models.experiments import ExperimentsTable
+from tfc.ee_loader import has_ee
 
 pytestmark = pytest.mark.django_db
 
@@ -33,7 +33,8 @@ class TestRegistration:
         for generated in generated_registry.list_all():
             tool = registry.get(generated.name)
             if generated.requires_api_key or (
-                generated.request["path"].startswith("/usage/") and not has_ee("ee.cloud")
+                generated.request["path"].startswith("/usage/")
+                and not has_ee("ee.cloud")
             ):
                 assert tool is None
                 continue

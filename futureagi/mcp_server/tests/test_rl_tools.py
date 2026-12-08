@@ -220,7 +220,10 @@ def test_create_rl_run_records_rl_api_key_id_for_revocation(
         registry.get("create_rl_run"),
         {
             "env_name": env.name,
-            "policy": {"base_url": "https://trainer.example.com/v1", "api_key": "sk-test"},
+            "policy": {
+                "base_url": "https://trainer.example.com/v1",
+                "api_key": "sk-test",
+            },
             "trials": 1,
             "idempotency_key": str(uuid4()),
         },
