@@ -12,6 +12,7 @@ import asyncio
 import threading
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from evaluations.engine.refusals import input_too_large_refusal
 from tfc.utils.evaluation_denials import EvaluationDenied
 
 import structlog
@@ -25,6 +26,10 @@ from ee.agent_opt.utils.template_variables import (
 from model_hub.utils.scoring import score_eval_output
 
 logger = structlog.get_logger(__name__)
+
+
+def _not_measured_reason(entry: dict[str, Any]) -> str:
+    return f"Not measured: {entry['eval']} ({entry['reason']})"
 
 
 def _run_async(coro):
@@ -143,6 +148,12 @@ class DirectEvaluator:
             except EvaluationDenied:
                 raise
             except Exception as e:
+                # A refused input is not measured; scoring it 0.0 would steer
+                # the optimiser with a grade nobody gave, and raising it would
+                # fail the whole pass into a retry that grades every row again.
+                refused = input_too_large_refusal(e)
+                if refused:
+                    return self._row_not_measured(input_data, refused)
                 logger.error(f"Evaluation failed for input {idx}: {e}", exc_info=True)
                 return EvaluationResult(score=0.0, reason=f"Evaluation failed: {e}")
 
@@ -205,8 +216,13 @@ class DirectEvaluator:
             llm_output = await self._call_llm_async(filled_prompt)
 
             loop = asyncio.get_event_loop()
-            eval_scores = []
-            for eval_config in self.user_eval_configs:
+            # One (score, reason) pair per eval config, in order: the stored
+            # evaluations are matched to the configs by position. An eval
+            # refused before anything was sent keeps its place with a score of
+            # None and is listed in not_measured with that position.
+            eval_scores: list[tuple[float | None, str]] = []
+            not_measured = []
+            for position, eval_config in enumerate(self.user_eval_configs):
                 try:
                     score, reason = await loop.run_in_executor(
                         None,
@@ -220,10 +236,40 @@ class DirectEvaluator:
                 except EvaluationDenied:
                     raise
                 except Exception as e:
+                    refused = input_too_large_refusal(e)
+                    if refused:
+                        entry = {
+                            "eval": self._eval_name(eval_config),
+                            "reason": str(refused),
+                            "position": position,
+                        }
+                        not_measured.append(entry)
+                        eval_scores.append((None, _not_measured_reason(entry)))
+                        continue
                     logger.warning(f"Eval failed: {e}", exc_info=True)
                     eval_scores.append((0.0, str(e)))
 
-            scores_only = [s for s, _ in eval_scores]
+            metadata = {
+                "input": input_vars,
+                "output": llm_output,
+                "filled_prompt": filled_prompt,
+                "individual_scores": eval_scores,
+            }
+            if not_measured:
+                metadata["not_measured"] = not_measured
+
+            scores_only = [s for s, _ in eval_scores if s is not None]
+            if not_measured and not scores_only:
+                # Every configured eval was refused: this row says nothing
+                # about the prompt. It is not measured, not scored, and the
+                # rest of the pass goes on.
+                return EvaluationResult(
+                    score=0.0,
+                    reason="; ".join(r for _, r in eval_scores),
+                    metadata=metadata,
+                    measured=False,
+                )
+
             if scores_only:
                 final_score = sum(scores_only) / len(scores_only)
                 reasons = [r for _, r in eval_scores if r]
@@ -252,19 +298,48 @@ class DirectEvaluator:
             return EvaluationResult(
                 score=final_score,
                 reason=reason_text,
-                metadata={
-                    "input": input_vars,
-                    "output": llm_output,
-                    "filled_prompt": filled_prompt,
-                    "individual_scores": eval_scores,
-                },
+                metadata=metadata,
             )
 
         except EvaluationDenied:
             raise
         except Exception as e:
+            refused = input_too_large_refusal(e)
+            if refused:
+                return self._row_not_measured(input_data, refused)
             logger.error(f"Evaluation failed for input {idx}: {e}", exc_info=True)
             return EvaluationResult(score=0.0, reason=f"Evaluation failed: {e}")
+
+    def _row_not_measured(self, input_data, refused) -> EvaluationResult:
+        """A row refused as a whole: every eval keeps its place, unmeasured."""
+        not_measured = [
+            {
+                "eval": self._eval_name(eval_config),
+                "reason": str(refused),
+                "position": position,
+            }
+            for position, eval_config in enumerate(self.user_eval_configs)
+        ]
+        reasons = [_not_measured_reason(entry) for entry in not_measured]
+        return EvaluationResult(
+            score=0.0,
+            reason="; ".join(reasons) or f"Not measured: {refused}",
+            metadata={
+                "input": input_data.get("input", {}),
+                "individual_scores": [(None, reason) for reason in reasons],
+                "not_measured": not_measured,
+            },
+            measured=False,
+        )
+
+    @staticmethod
+    def _eval_name(eval_config) -> str:
+        template = getattr(eval_config, "eval_template", None)
+        return (
+            getattr(eval_config, "name", None)
+            or getattr(template, "name", None)
+            or "unnamed eval"
+        )
 
     def _fill_template(self, template: str, variables: Dict[str, Any]) -> str:
         """Replace {variable} and {{variable}} placeholders with actual values."""
@@ -485,6 +560,9 @@ class DirectEvaluator:
         except EvaluationDenied:
             raise
         except Exception as e:
+            # The fallback would only run the refused eval again.
+            if input_too_large_refusal(e):
+                raise
             logger.warning(f"run_eval_func failed: {e}", exc_info=True)
             # Fallback: direct eval class instantiation
             return self._run_eval_direct(eval_template, updated_mapping)
@@ -505,7 +583,11 @@ class DirectEvaluator:
             return 0.0, f"Eval class {eval_type_id} not found"
 
         try:
+            from evaluations.engine.instance import refuse_decision_model
+
             config = template_config.copy()
+            # An ordinary evaluator is never given a decision model.
+            refuse_decision_model(config.get("model"))
             eval_instance = eval_class(**config)
             result = eval_instance.run(**mapping)
 
@@ -520,5 +602,7 @@ class DirectEvaluator:
                 return score, reason
             return 0.0, "No eval results"
         except Exception as e:
+            if input_too_large_refusal(e):
+                raise
             logger.error(f"Direct eval failed: {e}", exc_info=True)
             return 0.0, str(e)

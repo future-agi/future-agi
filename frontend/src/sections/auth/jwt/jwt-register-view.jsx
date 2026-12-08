@@ -16,9 +16,12 @@ import { useAuthContext } from "src/auth/hooks";
 import { enqueueSnackbar } from "src/components/snackbar";
 import axios, { endpoints } from "src/utils/axios";
 import { Events, trackEvent, PropertyName } from "src/utils/Mixpanel";
-import { trackSignupConversion } from "src/utils/googleAds";
-import { trackRedditSignup } from "src/utils/redditAds";
-import { trackTwitterSignup } from "src/utils/twitterAds";
+// Ad-platform signup conversions are disabled; Google Analytics loads from
+// src/utils/googleAnalytics.js. To restore them, uncomment these imports and
+// the calls below (see src/utils/googleAds.js).
+// import { trackSignupConversion } from "src/utils/googleAds";
+// import { trackRedditSignup } from "src/utils/redditAds";
+// import { trackTwitterSignup } from "src/utils/twitterAds";
 import Iconify from "src/components/iconify";
 import FormProvider, { RHFTextField } from "src/components/hook-form";
 import "./register.css";
@@ -30,7 +33,9 @@ import SvgColor from "src/components/svg-color";
 import { RouterLink } from "src/routes/components";
 import RegionSelect from "src/components/RegionSelect";
 import RightSectionAuth from "./RightSectionAuth";
+import { redirectHostForLog } from "./sso-redirect";
 import { isValidUtm } from "src/utils/utmUtils";
+import { safeInAppPath } from "src/utils/safeInAppPath";
 import { getSignupFieldErrors } from "src/utils/errorUtils";
 import { isWorkEmail } from "src/utils/workEmail";
 import {
@@ -100,10 +105,11 @@ export default function JwtRegisterView() {
       if (isValidUtm(val)) utmParams.set(key, val);
     });
 
-    const returnTo = params.get("returnTo");
+    // URLSearchParams.get has already decoded the value; a value that is not
+    // a plain in-app path carries no UTM keys worth keeping.
+    const returnTo = safeInAppPath(params.get("returnTo"));
     if (returnTo) {
-      const decodedReturnTo = decodeURIComponent(returnTo);
-      const innerUrl = new URL(decodedReturnTo, window.location.origin);
+      const innerUrl = new URL(returnTo, window.location.origin);
       const innerParams = new URLSearchParams(innerUrl.search);
 
       utmKeys.forEach((key) => {
@@ -125,8 +131,10 @@ export default function JwtRegisterView() {
   // Persist returnTo on an auth action so it survives flows that drop the
   // URL param (OAuth / SSO round-trip, register → setup-org).
   const persistReturnTo = () => {
-    const returnTo = new URLSearchParams(search).get("returnTo");
-    if (returnTo && returnTo.startsWith("/") && !returnTo.startsWith("//")) {
+    const returnTo = safeInAppPath(
+      new URLSearchParams(search).get("returnTo"),
+    );
+    if (returnTo) {
       localStorage.setItem("redirectUrl", returnTo);
     }
   };
@@ -215,24 +223,25 @@ export default function JwtRegisterView() {
           [PropertyName.email]: data.email,
           [PropertyName.name]: data.fullName,
         });
-        if (typeof window.gtag === "function") {
-          trackSignupConversion({
-            email: data.email,
-            method: "email",
-            userId: response?.result?.user_id,
-          });
-        }
-        if (typeof window.rdt === "function") {
-          trackRedditSignup({
-            email: data.email,
-            userId: response?.result?.user_id,
-          });
-        }
-        trackTwitterSignup({
-          email: data.email,
-          method: "email",
-          userId: response?.result?.user_id,
-        });
+        // Disabled ad-platform signup conversions (see the imports above):
+        // if (typeof window.gtag === "function") {
+        //   trackSignupConversion({
+        //     email: data.email,
+        //     method: "email",
+        //     userId: response?.result?.user_id,
+        //   });
+        // }
+        // if (typeof window.rdt === "function") {
+        //   trackRedditSignup({
+        //     email: data.email,
+        //     userId: response?.result?.user_id,
+        //   });
+        // }
+        // trackTwitterSignup({
+        //   email: data.email,
+        //   method: "email",
+        //   userId: response?.result?.user_id,
+        // });
 
         if (isOSS) {
           try {
@@ -246,7 +255,9 @@ export default function JwtRegisterView() {
             if (response.result.new_org) {
               navigate(paths.auth.jwt.setup_org + search);
             } else {
-              const returnTo = new URLSearchParams(search).get("returnTo");
+              const returnTo = safeInAppPath(
+                new URLSearchParams(search).get("returnTo"),
+              );
               if (returnTo) localStorage.setItem("initial-render", "done");
               navigate(returnTo || postLoginPath);
               localStorage.removeItem("redirectUrl");
@@ -368,13 +379,16 @@ export default function JwtRegisterView() {
   const handleServiceProvider = async (provider) => {
     persistReturnTo();
     try {
+      // withCredentials keeps the cookie that ties the provider's callback to
+      // this browser.
       const response = await axios.get(
         endpoints.auth.service(provider, onboarding_gcp_token),
+        { withCredentials: true },
       );
+      // The URL's query carries the sign-in's state, so log the host only.
       logger.debug("Service provider response:", {
         provider,
-        response: response.data,
-        url: response.data?.result?.url,
+        host: redirectHostForLog(response.data?.result?.url),
       });
       localStorage.setItem("signupProvider", provider);
 

@@ -2,12 +2,14 @@ package guardrails
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/policy"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // resolvedRule is a guardrail bound to its config-driven parameters.
@@ -180,6 +182,7 @@ func (e *Engine) run(ctx context.Context, rules []resolvedRule, input *CheckInpu
 		case ActionBlock:
 			result.Blocked = true
 			result.Unavailable = checkResult.Err != nil
+			result.Misconfigured = errors.Is(checkResult.Err, ErrMisconfigured)
 			return result // Short-circuit on block.
 		case ActionWarn:
 			result.Warnings = append(result.Warnings, fmt.Sprintf("%s: %s", rule.guardrail.Name(), checkResult.Message))
@@ -197,6 +200,15 @@ func (e *Engine) run(ctx context.Context, rules []resolvedRule, input *CheckInpu
 }
 
 func (e *Engine) runSync(ctx context.Context, rule resolvedRule, input *CheckInput) *CheckResult {
+	if input.InspectionOnly {
+		// Static remediators must not modify the shared projection either: org
+		// and key policies run after them against the same actual wire input.
+		owned, err := cloneCheckInput(input)
+		if err != nil {
+			return e.handleError(rule, err)
+		}
+		input = owned
+	}
 	checkCtx, cancel := context.WithTimeout(ctx, rule.timeout)
 	defer cancel()
 
@@ -235,10 +247,21 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, input *CheckInp
 	if res.err != nil {
 		return e.handleError(rule, res.err)
 	}
+	if input.InspectionOnly && mutatesInput(rule.guardrail) && res.cr != nil && !res.cr.Pass {
+		res.cr.Message += passThroughNote
+	}
 	return res.cr
 }
 
 func (e *Engine) runAsync(rule resolvedRule, input *CheckInput) {
+	if input.InspectionOnly {
+		owned, err := cloneCheckInput(input)
+		if err != nil {
+			e.handleError(rule, err)
+			return
+		}
+		input = owned
+	}
 	// Acquire semaphore slot to bound concurrency. Drop if full.
 	select {
 	case e.asyncSem <- struct{}{}:
@@ -275,16 +298,26 @@ func (e *Engine) runAsync(rule resolvedRule, input *CheckInput) {
 	}()
 }
 
+// loggedGuardrailError is the text a log line records for a guardrail's
+// error. A guardrail backed by a remote service can return that service's
+// error text, which can quote a credential back; it is removed.
+func loggedGuardrailError(err error) string {
+	if err == nil {
+		return ""
+	}
+	return models.RedactSecrets(err.Error())
+}
+
 func (e *Engine) handleError(rule resolvedRule, err error) *CheckResult {
 	slog.Error("guardrail error",
 		"guardrail", rule.guardrail.Name(),
-		"error", err,
+		"error", loggedGuardrailError(err),
 		"fail_open", e.failOpen,
 	)
 	return &CheckResult{
 		Pass: false, Score: 1.0, Action: rule.action,
 		Err: err, FailureAdmitted: e.failOpen,
-		Message: fmt.Sprintf("guardrail_unavailable: %q", rule.guardrail.Name()),
+		Message: failureMessage(rule.guardrail.Name(), err),
 	}
 }
 

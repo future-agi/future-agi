@@ -3,6 +3,8 @@
 from types import SimpleNamespace
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from rest_framework import status
 
 from accounts.models.workspace import Workspace
@@ -274,6 +276,50 @@ class TestAgentPromptOptimiserCRUD:
         assert response.data["result"]["metadata"]["total_rows"] == 0
         assert response.data["result"]["table"] == []
 
+    def test_list_counts_live_trials_without_a_query_per_row(
+        self, auth_client, active_fixture
+    ):
+        base = active_fixture.run
+
+        def list_trial_counts():
+            with CaptureQueriesContext(connection) as captured:
+                response = auth_client.get("/simulate/api/agent-prompt-optimiser/")
+            assert response.status_code == status.HTTP_200_OK
+            rows = {
+                row["id"]: row["no_of_trials"]
+                for row in response.data["result"]["table"]
+            }
+            trial_queries = sum(
+                "prompt_trial" in query["sql"] for query in captured.captured_queries
+            )
+            return rows, trial_queries
+
+        _, one_run_trial_queries = list_trial_counts()
+
+        expected = {str(base.id): 2}
+        for index, (live, deleted) in enumerate([(0, 0), (1, 1), (3, 0)]):
+            run = AgentPromptOptimiserRun.no_workspace_objects.create(
+                name=f"extra prompt optimiser {index}",
+                agent_optimiser=base.agent_optimiser,
+                agent_optimiser_run=base.agent_optimiser_run,
+                test_execution=base.test_execution,
+                optimiser_type=base.optimiser_type,
+                model=base.model,
+            )
+            for trial_number in range(live + deleted):
+                PromptTrial.no_workspace_objects.create(
+                    agent_prompt_optimiser_run=run,
+                    trial_number=trial_number,
+                    average_score=0.5,
+                    deleted=trial_number >= live,
+                )
+            expected[str(run.id)] = live
+
+        rows, many_run_trial_queries = list_trial_counts()
+
+        assert rows == expected
+        assert many_run_trial_queries == one_run_trial_queries
+
     def test_create_persists_run_scoped_to_workspace(
         self,
         auth_client,
@@ -324,20 +370,28 @@ class TestAgentPromptOptimiserCRUD:
         assert mock_optimiser_side_effects["steps"] == []
         assert mock_optimiser_side_effects["workflow"] == []
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="AgentPromptOptimiserRunCreateSerializer silently drops unknown fields; XPASSes when reject_unknown_fields is added.",
+    @pytest.mark.parametrize(
+        ("extra", "named"),
+        [
+            ({"legacy_extra": "ignore me"}, "legacy_extra"),
+            # A typo of a real field: without the check, the run would start
+            # with the default name instead of the one the caller sent.
+            ({"nmae": "Typo"}, "nmae"),
+            ({"zeta": 1, "alpha": 2}, "alpha"),
+        ],
     )
-    def test_create_ignores_unknown_body_field(
+    def test_create_rejects_unknown_body_field_before_work(
         self,
         auth_client,
         active_fixture,
         mock_optimiser_side_effects,
+        extra,
+        named,
     ):
-        payload = {
-            **_create_payload(active_fixture.test_execution.id),
-            "legacy_extra": "ignore me",
-        }
+        payload = {**_create_payload(active_fixture.test_execution.id), **extra}
+        baseline_count = AgentPromptOptimiserRun.no_workspace_objects.filter(
+            test_execution=active_fixture.test_execution
+        ).count()
 
         response = auth_client.post(
             "/simulate/api/agent-prompt-optimiser/",
@@ -346,6 +400,37 @@ class TestAgentPromptOptimiserCRUD:
         )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.data["result"] == f"{named}: Unknown field."
+        assert (
+            AgentPromptOptimiserRun.no_workspace_objects.filter(
+                test_execution=active_fixture.test_execution
+            ).count()
+            == baseline_count
+        )
+        assert mock_optimiser_side_effects["steps"] == []
+        assert mock_optimiser_side_effects["workflow"] == []
+
+    def test_create_names_the_invalid_configuration_key(
+        self,
+        auth_client,
+        active_fixture,
+        mock_optimiser_side_effects,
+    ):
+        payload = _create_payload(active_fixture.test_execution.id)
+        payload["configuration"] = {**payload["configuration"], "beam_sizee": 3}
+
+        response = auth_client.post(
+            "/simulate/api/agent-prompt-optimiser/",
+            payload,
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.data["result"] == (
+            "configuration: Unexpected keys provided for optimizer 'protegi': "
+            "beam_sizee"
+        )
+        assert mock_optimiser_side_effects["workflow"] == []
 
     def test_retrieve_returns_full_detail_body(
         self, auth_client, active_fixture, mock_provider_logo

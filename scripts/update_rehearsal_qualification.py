@@ -129,8 +129,9 @@ from scripts.update_rehearsal_milestone import (
     INTEGRITY_CASES, label, record, validate_interruption_results,
 )
 from scripts.update_rehearsal_shipping import (
-    ProductWitnesses, copy_retained_files, retain_source_preimages, wire, REDIS_OPERATION,
+    ProductWitnesses, copy_retained_files, retain_source_preimages, wire, DJANGO_PREFIX, REDIS_OPERATION,
 )
+from scripts.update_rehearsal_investigation_reference import verify_investigation_backfill
 from deploy.tests.update_e2e.real_automatic import ProductHarness
 
 # Interim reference workload for the app-data volume role (not a model change).
@@ -211,23 +212,8 @@ class QualificationRehearsal(RestoreMilestone):
         self.descriptor = self.row.release.manifest
 
     def install_and_boot(self):
-        from deploy.update.manifest import parse_image_ref
         super().install_and_boot()
-        actual = []
-        model = self.installation.config(refresh=True)
-        for service in ('postgres', 'clickhouse'):
-            # Retained Compose files use short Hub names (postgres:16); signed
-            # proofs require the canonical tagged reference for the same image.
-            image = parse_image_ref(model['services'][service]['image'])
-            digests = {parse_image_ref(ref).digest for ref in self.image_inspections[service]['RepoDigests']
-                       if parse_image_ref(ref).name == image.name}
-            p.need(len(digests) == 1, 'dependency image digest is ambiguous')
-            actual.append(dict(service=service, image=str(image), digest=digests.pop()))
-        if self.dependencies:
-            p.equal(sorted(actual, key=lambda row: row['service']),
-                    sorted((dict(row, image=str(parse_image_ref(row['image']))) for row in self.dependencies),
-                           key=lambda row: row['service']), 'retained dependency lock differs')
-        self.dependencies = tuple(sorted(actual, key=lambda row: row['service']))
+        self.dependencies = self._checked_dependency_images(self.installation.config(refresh=True), self.dependencies)
         from scripts.update_rehearsal_spool import ObservedSpoolWitness
         self.spool_witness = ObservedSpoolWitness(self)
 
@@ -469,6 +455,13 @@ print(json.dumps({'postgres':schema}))
         p.equal(measured, {(row['engine'], row['table']): row for row in self.sink.reference},
                 'reference inventory differs from the prepared reference')
 
+    def assert_large_volume_migrations(self):
+        self.assert_reference_inventory()
+        # Reference fixtures give the pending migrations real work. This one also
+        # reads, read-only on the migrated target, what the investigation backfill
+        # wrote; it does nothing when that family was not in scope.
+        verify_investigation_backfill(self, prefix=DJANGO_PREFIX, producer=p)
+
     def assert_restored_source_ready(self):
         observed = self.verify_restored_source().facts.runtime_observation
         p.need(observed.ready and observed.stable, 'restored source is not ready and stable')
@@ -527,7 +520,7 @@ print(json.dumps({'postgres':schema}))
         self.check(suite, 'migration_resource_measurements', lambda: p.equal(validate_bootstrap_envelope(
             fields, self.corpus, self.target, references), fields['migration_measurements'],
             'validated bootstrap measurement differs'))
-        self.check(suite, 'large_volume_migrations', self.assert_reference_inventory)
+        self.check(suite, 'large_volume_migrations', self.assert_large_volume_migrations)
         old = self.current_source_witnesses()
         for domain in p.topology_profile('standalone', ()).backup_domains:
             self.check(suite, 'new_reads_old:'+domain,
@@ -612,13 +605,16 @@ print(json.dumps({'postgres':schema}))
         self._remember_resources()
 
     def restore_assertions(self, suite):
+        self.check(suite, 'shipping_restore', lambda: p.need(self.engine.automatic_outcome == 'restored' and
+            self.ledger.phase == 'restored', 'shipping recovery did not reach restored'))
+        # source_ready verifies the restored source once; its closing
+        # observe_source re-captures self.binding, so same_volume_objects below
+        # compares the restored binding, not one captured before recovery.
+        self.check(suite, 'source_ready', self.assert_restored_source_ready)
         self.check(suite, 'same_volume_objects', lambda: p.equal(
             {key: json.loads(self.binding.raw)[key] for key in ('volumes', 'volume_root_ids')},
             {key: self._primary_snapshot['binding'][key] for key in ('volumes', 'volume_root_ids')},
             'restore replaced original volume objects or roots'))
-        self.check(suite, 'shipping_restore', lambda: p.need(self.engine.automatic_outcome == 'restored' and
-            self.ledger.phase == 'restored', 'shipping recovery did not reach restored'))
-        self.check(suite, 'source_ready', self.assert_restored_source_ready)
         self.check(suite, 'source_migrations_exact', lambda: p.equal(
             ProductHarness.migration_inventory(self), self._source_migrations, 'source migrations not restored'))
         self.check(suite, 'candidate_only_absent', lambda: p.need(self.witnesses.assert_absent('target') is True,
@@ -647,7 +643,8 @@ print(json.dumps({'postgres':schema}))
         self.check('interruption_restore', 'fresh_recovery_process', lambda: p.need(
             all(row['killed_pid'] != row['recovery_pid'] for row in cases), 'recovery reused killed process'))
         self.check('interruption_restore', 'durable_boundaries', lambda: validate_interruption_results(cases))
-        self.verify_restored_source()
+        # restore_assertions verifies the restored source exactly once
+        # (source_ready) before it compares the binding.
         with self.locks():
             self.restore_assertions('interruption_restore')
 

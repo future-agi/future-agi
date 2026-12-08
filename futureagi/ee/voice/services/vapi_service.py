@@ -25,19 +25,9 @@ try:
     )
 except ImportError:
     ConversationGraphGenerator = _ee_stub("ConversationGraphGenerator")
-from ee.voice.exceptions import VapiApiError
-from simulate.pydantic_schemas.chat import (
-    ChatMessage,
-    ChatRole,
-    ChatSessionResponse,
-    ChatSessionSendMessageResponse,
-)
+
+from ee.voice.exceptions import VapiApiError, VapiCallDataFetchError
 from ee.voice.semantics import FAGICallData, RecordingPayload
-from simulate.semantics import (
-    CallExecutionStatus,
-    CallType,
-    ToolCallingSupportedProviders,
-)
 from ee.voice.services.types.voice import (
     CallResult,
     CostBreakdown,
@@ -54,9 +44,21 @@ from ee.voice.services.types.voice import (
     TranscriptMessage,
 )
 from ee.voice.services.voice_engine import VoiceServiceBlueprint
+from simulate.pydantic_schemas.chat import (
+    ChatMessage,
+    ChatRole,
+    ChatSessionResponse,
+    ChatSessionSendMessageResponse,
+)
+from simulate.semantics import (
+    CallExecutionStatus,
+    CallType,
+    ToolCallingSupportedProviders,
+)
 from tfc.utils.slack import send_critical_slack_notification
 from tfc.utils.storage import download_audio_from_url, upload_audio_to_s3
 from tracer.models.observability_provider import ProviderChoices
+from tracer.utils.attribute_accessor import vapi_customer
 
 logger = structlog.get_logger(__name__)
 
@@ -137,23 +139,26 @@ class VapiService(VoiceServiceBlueprint):
         response: requests.Response,
         action: str,
         use_provider_message: bool = False,
+        *,
+        log_response: bool = True,
     ) -> None:
         """
         Centralized error handler for VAPI API responses.
 
-        Logs the full response body for debugging, then raises VapiApiError.
+        Optionally logs the response body for debugging, then raises VapiApiError.
         When *use_provider_message* is True (outbound calls), extracts the
         provider's own error message from the JSON body so it is baked into
         str(e) — custom exception attributes like response_body can be lost
         when the exception crosses sync_to_async / thread-pool boundaries.
         """
         response_text = response.text
-        logger.error(
-            "vapi_api_error",
-            action=action,
-            status_code=response.status_code,
-            response_body=response_text,
-        )
+        if log_response:
+            logger.error(
+                "vapi_api_error",
+                action=action,
+                status_code=response.status_code,
+                response_body=response_text,
+            )
         provider_message = None
         if use_provider_message:
             try:
@@ -990,10 +995,12 @@ class VapiService(VoiceServiceBlueprint):
             if response.status_code == 200:
                 return response.json()
             else:
-                self._handle_error_response(response, "get assistant")
+                self._handle_error_response(
+                    response, "get assistant", log_response=False
+                )
 
         except Exception as e:
-            logger.error(f"Error getting assistant: {str(e)}")
+            logger.error("get_assistant_failed", error_type=type(e).__name__)
             raise
 
     def update_assistant(self, assistant_id: str, **kwargs) -> dict[str, Any]:
@@ -1849,9 +1856,7 @@ class VapiService(VoiceServiceBlueprint):
             system_phone_number = str(
                 (call_data.get("phoneNumber") or {}).get("twilioPhoneNumber") or ""
             )
-            customer_phone_number = str(
-                (call_data.get("customer") or {}).get("number") or ""
-            )
+            customer_phone_number = str(vapi_customer(call_data).get("number") or "")
 
             return FAGICallData(
                 call_id=str(call_data.get("id") or ""),
@@ -2263,7 +2268,7 @@ class VapiService(VoiceServiceBlueprint):
                     if isinstance(call_phone_obj, dict)
                     else ""
                 )
-                call_customer_number = call.get("customer", {}).get("number", "")
+                call_customer_number = vapi_customer(call).get("number", "")
 
                 phone_match = False
                 if (
@@ -2676,19 +2681,23 @@ class VapiService(VoiceServiceBlueprint):
         fagi_call_data = None
         if provider_call_id:
             try:
-                loop = asyncio.get_running_loop()
-                fagi_call_data = await loop.run_in_executor(
-                    None,
-                    lambda: self.get_call(
-                        GetCallInput(call_id=provider_call_id, call_data_stored=True)
-                    ),
+                fagi_call_data = await self.get_call_async(
+                    GetCallInput(call_id=provider_call_id, call_data_stored=True)
                 )
-            except Exception as e:
-                logger.warning(
-                    "vapi_fetch_call_data_failed",
-                    call_id=call_execution_id,
-                    error=str(e),
-                )
+            except (
+                VapiApiError,
+                OSError,
+                ValueError,
+                KeyError,
+                TypeError,
+                AttributeError,
+            ):
+                # A failed read or a malformed payload. Billing uses the monitored
+                # duration even if artifacts never arrive.
+                if duration_seconds is not None:
+                    call.duration_seconds = int(duration_seconds)
+                    await call.asave(update_fields=["duration_seconds"])
+                raise VapiCallDataFetchError("VAPI call data unavailable.") from None
 
         message_count = 0
         has_agent_message = False

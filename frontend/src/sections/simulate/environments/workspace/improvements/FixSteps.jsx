@@ -6,7 +6,12 @@ import Iconify from "src/components/iconify";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 
-import { heldToRows, measuredNotice, stepRows } from "./fixRunView";
+import {
+  formatTimeRemaining,
+  heldToRows,
+  measuredNotice,
+  stepRows,
+} from "./fixRunView";
 
 const NUM = { fontVariantNumeric: "tabular-nums" };
 
@@ -72,6 +77,7 @@ export default function FixSteps({ fix, runTestId }) {
       : null;
   const heldTo = heldToRows(fix);
   const notice = measuredNotice(fix);
+  const timeLeft = formatTimeRemaining(fix.estimated_seconds_remaining);
   return (
     <Box
       data-testid="fix-steps"
@@ -83,6 +89,37 @@ export default function FixSteps({ fix, runTestId }) {
         bgcolor: "background.paper",
       }}
     >
+      {timeLeft && (
+        <Stack
+          data-testid="epoch-time-remaining"
+          direction="row"
+          alignItems="center"
+          spacing={1}
+          sx={{
+            px: 2,
+            py: 1,
+            borderBottom: "1px solid",
+            borderColor: "divider",
+            bgcolor: "background.neutral",
+          }}
+        >
+          <Iconify
+            icon="solar:clock-circle-linear"
+            width={16}
+            sx={{ color: "text.secondary", flexShrink: 0 }}
+          />
+          <Typography
+            sx={{
+              typography: "s2",
+              fontWeight: 500,
+              color: "text.secondary",
+              ...NUM,
+            }}
+          >
+            {timeLeft}
+          </Typography>
+        </Stack>
+      )}
       {rows.map((row, i) => {
         const quiet = row.state === "todo";
         const [text, ...subs] = row.lines;
@@ -127,9 +164,11 @@ export default function FixSteps({ fix, runTestId }) {
                 </Typography>
               )}
               {!quiet &&
-                subs.map((sub) => (
+                subs.map((sub, n) => (
                   <Typography
-                    key={sub}
+                    // A diagnosis can name the same cause twice.
+                    // eslint-disable-next-line react/no-array-index-key
+                    key={n}
                     sx={{ typography: "s3", color: "text.subtitle", mt: 0.25 }}
                   >
                     {sub}

@@ -1,7 +1,7 @@
 """Third-party calls on the auth and first-run path run only when their key is set.
 
 A self-hosted install ships with HUBSPOT_API_TOKEN, SLACK_WEBHOOK_CHANNEL,
-ERROR_LOGS_WEBHOOK, MIX_PANEL_TOKEN, POSTHOG_API_KEY and RECAPTCHA_SECRET_KEY
+ERROR_LOGS_WEBHOOK, POSTHOG_API_KEY and RECAPTCHA_SECRET_KEY
 empty. Signup, login, token refresh and first-account creation must then make
 no outbound request, log nothing above debug for the skipped integration, add
 no latency and never fail because of it. Each integration still fires once its
@@ -37,7 +37,7 @@ HUBSPOT_UPDATE_URL = (
 def outbound_calls(monkeypatch):
     """Record every outbound HTTP request instead of sending it.
 
-    Covers ``requests`` (HubSpot, reCAPTCHA, Mixpanel's consumer, PostHog),
+    Covers ``requests`` (HubSpot, reCAPTCHA, PostHog),
     ``httpx`` and Slack's ``WebhookClient``. Tests that expect silence assert
     the list stays empty; tests that expect a call read it back.
     """
@@ -47,7 +47,11 @@ def outbound_calls(monkeypatch):
         calls.append(("requests", str(method).upper(), str(url)))
         response = requests.Response()
         response.status_code = 200
-        response._content = b'{"success": true}'
+        # A valid reCAPTCHA v3 answer; the other services ignore the body.
+        response._content = (
+            b'{"success": true, "score": 0.9, "action": "login",'
+            b' "hostname": "app.example.com"}'
+        )
         response.url = str(url)
         return response
 
@@ -579,12 +583,11 @@ NO_THIRD_PARTY_KEYS = {
 
 @pytest.fixture
 def analytics_off():
-    """Mixpanel and PostHog as a self-hosted install has them: no key."""
-    from analytics.mixpanel_util import mixpanel_tracker
+    """PostHog (which also carries the server-side product events) as a
+    self-hosted install has it: no key."""
     from analytics.posthog_util import posthog_tracker
 
     with (
-        patch.object(mixpanel_tracker, "mp", None),
         patch.object(posthog_tracker, "client", None),
         patch("accounts.views.signup.RECAPTCHA_ENABLED", False),
     ):

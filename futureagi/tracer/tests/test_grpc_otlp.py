@@ -9,6 +9,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from django.conf import settings
+from django.utils.module_loading import import_string
 from google.protobuf.json_format import MessageToJson
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceRequest,
@@ -22,8 +24,20 @@ from opentelemetry.proto.trace.v1.trace_pb2 import (
     Span,
     Status,
 )
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 
+from accounts.authentication import APIKeyAuthentication
+from accounts.services.api_key_user import INVALID_API_KEY_MESSAGE
+from accounts.tests._api_key_tenant import (
+    SYSTEM_KEY_CASES,
+    system_key_tenant,
+    user_key_tenant,
+)
+from tfc.middleware.workspace_context import clear_workspace_context
 from tracer.services.grpc import ObservationSpanService
+
+REFUSED = f"^{INVALID_API_KEY_MESSAGE}$"
+NOT_A_MEMBER = "^You're not a member of this organization.$"
 
 
 def create_test_otlp_request(num_spans: int = 1) -> ExportTraceServiceRequest:
@@ -245,3 +259,60 @@ class TestGRPCServiceConfiguration:
         # Verify add_TraceServiceServicer_to_server was called
         # The function is called on the mock_server
         assert mock_server.method_calls or True  # Handler modifies server
+
+
+@pytest.mark.django_db
+class TestGRPCAPIKeyUser:
+    """The user an API key acts as through the gRPC authentication classes."""
+
+    @pytest.fixture(autouse=True)
+    def _clear_context(self):
+        yield
+        clear_workspace_context()
+
+    @staticmethod
+    def _authenticate(key):
+        (path,) = settings.GRPC_FRAMEWORK["DEFAULT_AUTHENTICATION_CLASSES"]
+        request = MagicMock(spec=[])
+        request.method = "GET"
+        request.path = "/opentelemetry.proto.collector.trace.v1.TraceService/Export"
+        request.headers = {"X-Api-Key": key.api_key, "X-Secret-Key": key.secret_key}
+        request.GET = {}
+        request.META = {}
+        return import_string(path)().authenticate(request)
+
+    def test_grpc_uses_api_key_authentication(self):
+        (path,) = settings.GRPC_FRAMEWORK["DEFAULT_AUTHENTICATION_CLASSES"]
+
+        assert issubclass(import_string(path), APIKeyAuthentication)
+
+    def test_key_of_active_user_authenticates(self):
+        key, user = user_key_tenant(key_type="user", active=True)
+
+        authenticated, _ = self._authenticate(key)
+
+        assert authenticated == user
+
+    def test_key_of_inactive_user_is_refused(self):
+        key, _ = user_key_tenant(key_type="user", active=False)
+
+        with pytest.raises(AuthenticationFailed, match=REFUSED):
+            self._authenticate(key)
+
+    def test_key_of_removed_member_is_refused(self):
+        key, _ = user_key_tenant(key_type="user", active=True, membership_active=False)
+
+        with pytest.raises(PermissionDenied, match=NOT_A_MEMBER):
+            self._authenticate(key)
+
+    @pytest.mark.parametrize("case", list(SYSTEM_KEY_CASES))
+    def test_system_key_authenticates_as_its_user(self, case):
+        key, expected = system_key_tenant(case)
+
+        if expected is None:
+            with pytest.raises(AuthenticationFailed, match=REFUSED):
+                self._authenticate(key)
+            return
+        authenticated, _ = self._authenticate(key)
+
+        assert authenticated == expected

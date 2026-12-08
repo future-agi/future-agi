@@ -1015,11 +1015,15 @@ def test_reviewed_attachment_preserves_identity_and_reopens_resolved_issue(
     assert issue.cluster.title == mechanism["title"]
     assert issue.cluster.rca_synthesis == "Human-reviewed root cause"
     assert issue.cluster.rca_fix == "Human-reviewed fix"
-    assert issue.cluster.status == ("for_review" if status == "resolved" else status)
+    assert issue.cluster.status == ("reopened" if status == "resolved" else status)
     if status == "resolved":
         assert issue.protected
+        assert issue.cluster.status_origin == "system"
+        assert issue.cluster.status_changed_at is not None
+        assert issue.cluster.status_changed_by is None
         assert result["reopened_issues"][0]["reason"] == "new_occurrence"
         assert result["reopened_issues"][0]["from_status"] == "resolved"
+        assert result["reopened_issues"][0]["to_status"] == "reopened"
         assert result["reopened_issues"][0]["occurrence_ids"] == [str(second.pk)]
     else:
         assert result["reopened_issues"] == []

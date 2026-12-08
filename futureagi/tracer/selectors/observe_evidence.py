@@ -23,13 +23,19 @@ from model_hub.models.score import Score
 from simulate.utils.session_comparison import parse_voice_span_transcripts
 from tracer.models.project import Project
 from tracer.services.analysis_retention import retained_spans
-from tracer.services.clickhouse.v2.span_reader import CHSpan, merge_span_attributes
-from tracer.services.instant_eval_rows import message_text
+from tracer.services.clickhouse.v2.span_reader import (
+    CHSpan,
+    TraceUnit,
+    merge_span_attributes,
+)
+from tracer.services.instant_eval_rows import agent_text, message_text
 from tracer.utils.pii_scrubber import STRADDLE_CHARS, cut_clear
 
 logger = structlog.get_logger(__name__)
 
-SourceKind = Literal["session", "call"]
+# A "trace" is one trace with no conversation root, read as one exchange: an SDK
+# agent's trace that has no session.
+SourceKind = Literal["session", "call", "trace"]
 # What a label was given to: the whole session, one trace, or one span.
 # "row": a dataset row's label column.
 LabelTarget = Literal["session", "trace", "span", "row"]
@@ -42,13 +48,15 @@ TOOL_FIELD_CHARS = 2000
 TOOL_ERROR_CHARS = 300
 MAX_TURNS = 100
 MAX_TOOL_CALLS = 100
+# Trace ids one read of their roots binds (traces_in_sessions): a statement
+# inlines them, about 40 bytes each.
+_TRACE_BATCH = 2000
 
 # A character class that matches nothing. The activity read counts image and
 # audio parts with a pair of patterns; evidence reads no media, so it counts none.
 _NO_MEDIA = (r"[^\s\S]", r"[^\s\S]")
 _DATA_URI = re.compile(r"data:[\w.+-]+/[\w.+-]+;base64,[A-Za-z0-9+/=]*")
 _BASE64_RUN = re.compile(r"[A-Za-z0-9+/=]{200,}")
-_AGENT_ROLES = ("assistant", "ai", "agent", "model", "bot")
 
 
 @dataclass(frozen=True)
@@ -119,8 +127,8 @@ def observe_evidence(
 ) -> dict[str, SourceEvidence]:
     """Evidence for each id asked that the project still holds, keyed by that
     id as given. An id is absent when nothing of it is retained in the project,
-    or when it names a trace that is not a call: a trace is never read as
-    another kind of source."""
+    or when it names a trace of the other kind (a call has a conversation root,
+    a trace has none): a trace is never read as another kind of source."""
     from tracer.services.clickhouse.v2 import get_reader
 
     project_id = str(project.id)
@@ -131,12 +139,13 @@ def observe_evidence(
                 list(asked.values()), project_id=project_id
             )
         else:
+            call = source_kind == "call"
             roots = [
                 root
                 for root in reader.roots_by_trace_ids(
-                    list(asked.values()), project_id=project_id, include_heavy=True
+                    list(asked.values()), project_id=project_id, include_heavy=call
                 )
-                if root.observation_type == "conversation"
+                if (root.observation_type == "conversation") == call
             ]
         roots = retained_spans(project_id, roots)
         activity = _activity(reader, project_id, roots)
@@ -158,6 +167,42 @@ def observe_evidence(
             labels.get(source_id, ()),
         )
         for source_id, spans in by_source.items()
+    }
+
+
+def traces_in_sessions(
+    project_id: str, trace_ids: list[str], session_ids: list[str]
+) -> set[tuple[str, str]]:
+    """Each of ``trace_ids`` the project holds in one of ``session_ids``, with that
+    session, both as given: a session is read as every trace in it, so a call or
+    trace of the session is part of what a read of the session holds. A session is
+    matched through its consolidation (its survivor), as Observe reads one; a trace
+    whose root is deleted is left out. Bounded reads of the traces' roots
+    (``trace_units``) and of the sessions' remaps."""
+    from tracer.services.clickhouse.v2 import get_reader
+
+    traces = list(dict.fromkeys(trace_ids))
+    if not traces or not session_ids:
+        return set()
+    units: dict[str, TraceUnit] = {}
+    with get_reader() as reader:
+        for start in range(0, len(traces), _TRACE_BATCH):
+            units.update(
+                reader.trace_units(
+                    traces[start : start + _TRACE_BATCH], project_id=project_id
+                )
+            )
+        survivors = reader.remap_groups("trace_session_id_remap", session_ids)
+    sessions: dict[str, list[str]] = defaultdict(list)
+    for session_id in dict.fromkeys(session_ids):
+        canonical = _canonical(session_id)
+        sessions[_canonical(survivors.get(canonical, canonical))].append(session_id)
+    given = {_canonical(trace_id): trace_id for trace_id in traces}
+    return {
+        (given[_canonical(trace_id)], session_id)
+        for trace_id, unit in units.items()
+        if unit.session_id and _canonical(trace_id) in given
+        for session_id in sessions.get(_canonical(unit.session_id), ())
     }
 
 
@@ -200,7 +245,7 @@ def _evidence(
     activity: dict[str, list[dict]] | None,
     labels: tuple[Label, ...],
 ) -> SourceEvidence:
-    if source_kind == "session":
+    if source_kind in ("session", "trace"):
         turns, unreadable = _session_turns(roots), False
     else:
         turns, unreadable = _call_turns(roots)
@@ -228,14 +273,14 @@ def head_and_tail(turns: list[Turn], keep: int) -> tuple[Turn, ...]:
 
 
 def _session_turns(roots: list[CHSpan]) -> list[Turn]:
-    """A text session: each trace is one exchange, the user's input then the
-    agent's output, as Insights reads a session."""
+    """A text session: each trace is one exchange, the user's text in its input
+    (``message_text``) then the agent's reply in its output (``agent_text``)."""
     turns = []
     for root in roots:
         attrs = root.attrs_string or {}
         for role, value in (
             ("user", message_text(attrs.get("input.value") or root.input)),
-            ("agent", _agent_text(attrs.get("output.value") or root.output)),
+            ("agent", agent_text(attrs.get("output.value") or root.output)),
         ):
             turn = recorded_turn(role, value, str(root.trace_id), root.start_time)
             if turn is not None:
@@ -298,31 +343,6 @@ def recorded_turn(role, value: str, trace_id: str, at: datetime | None) -> Turn 
         trace_id=trace_id,
         at=at,
     )
-
-
-def _agent_text(value) -> str:
-    """The agent's reply in a root's output. A chat array, or an object holding
-    one under ``messages``, gives its last agent message, and nothing when it
-    holds none: ``message_text`` would read the user's message there."""
-    text = value if isinstance(value, str) else json.dumps(value)
-    stripped = (text or "").strip()
-    if stripped[:1] not in ("[", "{"):
-        return text or ""
-    try:
-        parsed = json.loads(stripped)
-    except ValueError:
-        return text
-    if isinstance(parsed, dict) and isinstance(parsed.get("messages"), list):
-        parsed = parsed["messages"]
-    if not isinstance(parsed, list):
-        return message_text(text)
-    for message in reversed(parsed):
-        if isinstance(message, dict) and message.get("role") in _AGENT_ROLES:
-            content = message.get("content")
-            if content is None:
-                return ""
-            return content if isinstance(content, str) else json.dumps(content)
-    return ""
 
 
 def _tool_calls(

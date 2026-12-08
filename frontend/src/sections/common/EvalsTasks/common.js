@@ -52,12 +52,11 @@ export const getEvalsTaskColumnConfig = (observeId) => {
           );
         }
 
-        // Canonical key is `filters`; `span_attributes_filters` is the
-        // legacy form still present on un-migrated rows.
-        const spanAttributes =
-          params?.data?.filters_applied?.filters ??
-          params?.data?.filters_applied?.span_attributes_filters ??
-          [];
+        const scope = params?.data?.filters_applied;
+        const spanAttributes = [
+          ...(scope?.filters || []),
+          ...(scope?.span_attributes_filters || []),
+        ];
 
         if (spanAttributes.length > 0) {
           const customAttributeString = `Custom attribute is ${spanAttributes
@@ -224,35 +223,45 @@ const FILTER_KEY_ALIAS = {
   observation_type: "span_kind",
 };
 
-export const formatTaskFilters = (filters_applied) => {
+export const formatTaskFilters = (
+  filters_applied,
+  preserveEnvelope = false,
+) => {
   if (!filters_applied) return [];
 
-  // Attribute filters are stored on the wire as {column_id, filter_config}
-  // (snake_case — see extractAttributeFilters). Prefer the canonical `filters`
-  // key; fall back to legacy `span_attributes_filters`. `col_type` round-trips
-  // as `apiColType` so the panel picks the right chip.
-  const span_attributes_filters = hydrateStoredFilterList(
-    filters_applied.filters || filters_applied.span_attributes_filters || [],
-  ).map((i) => ({
-    property: "attributes",
-    propertyId: i?.column_id,
-    ...(i?.property_id ? { registryId: i.property_id } : {}),
-    // Hydration's generic attributes sentinel must not retype legacy controls.
-    apiColType:
-      i?.filter_config?.col_type ||
-      (ANNOTATION_COLUMN_IDS.has(i?.column_id)
-        ? "ANNOTATION"
-        : ID_ONLY_FIELDS.has(i?.column_id) || i?.column_id === "session_id"
-          ? "SYSTEM_METRIC"
-          : undefined),
-    filterConfig: {
-      filterType: i?.filter_config?.filter_type,
-      filterOp: i?.filter_config?.filter_op,
-      filterValue: i?.filter_config?.filter_value,
-      colType: i?.filter_config?.col_type,
-      attributeValueTypes: i?.filter_config?.attribute_value_types,
-    },
-  }));
+  // The backend ANDs these lists; neither is an alias for the other.
+  const span_attributes_filters = [
+    "filters",
+    "span_attributes_filters",
+  ].flatMap((list) =>
+    (Array.isArray(filters_applied[list]) ? filters_applied[list] : []).flatMap(
+      (raw, index) =>
+        hydrateStoredFilterList([raw]).map((i) => ({
+          ...(preserveEnvelope
+            ? { storedFilterList: list, storedFilterIndex: index }
+            : {}),
+          property: "attributes",
+          propertyId: i?.column_id,
+          ...(i?.property_id ? { registryId: i.property_id } : {}),
+          // Hydration's generic attributes sentinel must not retype legacy controls.
+          apiColType:
+            i?.filter_config?.col_type ||
+            (ANNOTATION_COLUMN_IDS.has(i?.column_id)
+              ? "ANNOTATION"
+              : ID_ONLY_FIELDS.has(i?.column_id) ||
+                  i?.column_id === "session_id"
+                ? "SYSTEM_METRIC"
+                : undefined),
+          filterConfig: {
+            filterType: i?.filter_config?.filter_type,
+            filterOp: i?.filter_config?.filter_op,
+            filterValue: i?.filter_config?.filter_value,
+            colType: i?.filter_config?.col_type,
+            attributeValueTypes: i?.filter_config?.attribute_value_types,
+          },
+        })),
+    ),
+  );
 
   // Every other top-level key → one generic system-filter row per value.
   // canonicalEntries skips the camelCase aliases the axios interceptor adds
@@ -283,7 +292,13 @@ export const getDefaultTaskValues = (data, observeId) => {
     const values = {
       name: data?.name,
       project: data?.project_id,
-      filters: formatTaskFilters(data?.filters_applied || {}),
+      filters: formatTaskFilters(
+        data.filters_applied,
+        Boolean(data.sampling_policy),
+      ),
+      ...(data.sampling_policy && {
+        storedFilterEnvelope: data.filters_applied || {},
+      }),
       spansLimit: Number(data?.spans_limit),
       samplingRate: Number(data?.sampling_rate),
       samplingPolicy: data?.sampling_policy ?? null,

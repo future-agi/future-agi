@@ -1,0 +1,419 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import axios from "src/utils/axios";
+import {
+  ENV,
+  ENVS,
+  IMPORT,
+  IMPORTS,
+  PROJECT,
+  peek,
+  renderWithQuery,
+  review,
+  serve,
+  sessionPage,
+  type Routes,
+} from "./evidenceTestKit";
+
+vi.mock("src/auth/hooks", () => ({
+  useAuthContext: () => ({ role: "Owner" }),
+}));
+vi.mock("src/api/project/observe-project-list", () => ({
+  fetchAllObserveProjects: async () => [
+    { id: PROJECT, name: "Support prod" },
+    { id: "other-project", name: "Staging" },
+  ],
+}));
+const navigate = vi.hoisted(() => vi.fn());
+vi.mock("react-router-dom", async (importOriginal) => ({
+  ...((await importOriginal()) as object),
+  useNavigate: () => navigate,
+}));
+
+const { default: ObservePanel } = await import("../ObservePanel");
+
+// A2: "From production" inside the Add scenarios drawer. The environment's
+// agent names the Observe project; the person picks sessions here, sets the
+// draft, and nothing leaves the drawer.
+
+const AGENT = "/simulate/agent-definitions/agent-1/";
+const EDIT = "/simulate/agent-definitions/agent-1/edit/";
+const SESSIONS = "/tracer/trace-session/list_sessions/";
+const PEEK = `${ENVS}evidence-sources/peek/`;
+const ENV_PATH = `/dashboard/simulate/environments/${ENV.id}`;
+
+const agent = (overrides = {}) => ({
+  result: {
+    id: "agent-1",
+    agent_name: "Support agent",
+    agent_kind: "source",
+    observe_project: { id: PROJECT, name: "Support prod" },
+    ...overrides,
+  },
+});
+const ROWS = [
+  { id: "s1aaaaaa-0000", message: "Where is my refund?" },
+  { id: "s2bbbbbb-0000", message: "Change my address" },
+  { id: "s3cccccc-0000", message: "Cancel my plan" },
+];
+
+// What each list read asked for, parsed.
+const listFilters = (post: ReturnType<typeof serve>["post"]) =>
+  post.mock.calls
+    .filter(([url]) => url === SESSIONS)
+    .map(([, body]) => JSON.parse((body as { filters: string }).filters));
+
+const show = (routes: Routes = {}, preselected = null as unknown) => {
+  const calls = serve(axios, {
+    [`GET ${AGENT}`]: agent(),
+    [`POST ${SESSIONS}`]: sessionPage(ROWS),
+    ...routes,
+  });
+  const onCreated = vi.fn();
+  const onSelectSource = vi.fn();
+  renderWithQuery(
+    <ObservePanel
+      env={ENV}
+      preselected={preselected as never}
+      onCreated={onCreated}
+      onSelectSource={onSelectSource}
+      onClose={vi.fn()}
+      footer={document.body}
+    />,
+  );
+  return { ...calls, onCreated, onSelectSource };
+};
+
+const pickBox = (id: string) =>
+  screen.getByRole("checkbox", { name: `Pick session ${id.slice(0, 8)}` });
+
+beforeEach(() => {
+  vi.restoreAllMocks();
+  navigate.mockReset();
+  window.history.pushState({}, "", `${ENV_PATH}?tab=scenarios`);
+});
+
+describe("ObservePanel", () => {
+  it("lists the linked project's sessions for the last 7 days", async () => {
+    const { post } = show();
+
+    expect(await screen.findByText("Where is my refund?")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Observe project Support prod · pick the exact sessions — personal data is replaced before anything is saved",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("observe-count")).toHaveTextContent(
+      "3 sessions in this range",
+    );
+    const [first] = listFilters(post);
+    expect(first).toEqual([
+      expect.objectContaining({
+        column_id: "created_at",
+        filter_config: expect.objectContaining({ filter_op: "between" }),
+      }),
+    ]);
+    expect(post.mock.calls[0][1]).toMatchObject({ project_id: PROJECT });
+    expect(
+      screen.getByRole("button", { name: "Pick sessions" }),
+    ).toBeDisabled();
+  });
+
+  it("sends the search as a filter beside the date", async () => {
+    const { post } = show();
+    await screen.findByText("Where is my refund?");
+
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Search by id, name or message" }),
+      { target: { value: "refund" } },
+    );
+
+    await waitFor(
+      () =>
+        expect(listFilters(post).at(-1)).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ column_id: "created_at" }),
+            {
+              column_id: "first_message",
+              filter_config: {
+                filter_type: "text",
+                filter_op: "contains",
+                filter_value: "refund",
+              },
+            },
+          ]),
+        ),
+      { timeout: 2000 },
+    );
+  });
+
+  it("peeks at a session under its row and opens Observe only in a new tab", async () => {
+    const { get } = show({ [`GET ${PEEK}`]: peek() });
+    await screen.findByText("Where is my refund?");
+
+    fireEvent.click(screen.getByRole("button", { name: "Peek s1aaaaaa" }));
+
+    const opened = await screen.findByTestId("observe-peek-s1aaaaaa-0000");
+    expect(opened).toHaveTextContent("Caller: Where is my refund?");
+    expect(opened).toHaveTextContent("Agent: Let me check.");
+    expect(opened).toHaveTextContent("… 4 more turns");
+    expect(opened).toHaveTextContent("lookup_order · issue_refund failed");
+    expect(opened).toHaveTextContent("Starting state: not recorded");
+    expect(get).toHaveBeenCalledWith(PEEK, {
+      params: { project_id: PROJECT, kind: "session", id: "s1aaaaaa-0000" },
+    });
+    const link = within(opened).getByRole("link", {
+      name: "Open in Observe ↗",
+    });
+    expect(link).toHaveAttribute("target", "_blank");
+  });
+
+  it("selects every matching session, sends the filter with the ones left out, and never navigates", async () => {
+    const { post, onCreated } = show({
+      [`POST ${IMPORTS}`]: { id: IMPORT, cases: [] },
+      [`POST ${IMPORTS}${IMPORT}/draft/`]: review(),
+    });
+    await screen.findByText("Where is my refund?");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Select all 3 matching" }),
+    );
+    await waitFor(() => expect(pickBox("s2bbbbbb")).toBeChecked());
+    fireEvent.click(pickBox("s2bbbbbb"));
+    expect(screen.getByTestId("observe-count")).toHaveTextContent(
+      "2 of 3 picked",
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Continue with 2 sessions" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Create 2 drafts/ }),
+    );
+
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(IMPORT));
+    const created = post.mock.calls.find(([url]) => url === IMPORTS)?.[1] as {
+      selection: { filter: unknown[]; exclude_ids: string[] };
+      ids?: string[];
+    };
+    expect(created).toMatchObject({
+      source_kind: "session",
+      project_id: PROJECT,
+      selection: {
+        mode: "filter",
+        source_type: "trace_session",
+        project_id: PROJECT,
+        exclude_ids: ["s2bbbbbb-0000"],
+      },
+    });
+    expect(created.ids).toBeUndefined();
+    expect(created.selection.filter).toEqual(listFilters(post)[0]);
+    expect(post).toHaveBeenCalledWith(`${IMPORTS}${IMPORT}/draft/`, {
+      all_pending: true,
+    });
+    expect(navigate).not.toHaveBeenCalled();
+    expect(window.location.pathname).toBe(ENV_PATH);
+  });
+
+  it("keeps the picks when Draft settings changes the selection", async () => {
+    show();
+    await screen.findByText("Where is my refund?");
+    fireEvent.click(pickBox("s1aaaaaa"));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Continue with 1 session" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Change selection" }),
+    );
+
+    expect(pickBox("s1aaaaaa")).toBeChecked();
+    expect(window.location.pathname).toBe(ENV_PATH);
+  });
+
+  // The picker stays mounted, hidden, under Draft settings: its Continue must
+  // leave the footer, or the footer holds two primary actions.
+  it("gives the footer one primary action per step", async () => {
+    show();
+    await screen.findByText("Where is my refund?");
+    fireEvent.click(pickBox("s1aaaaaa"));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Continue with 1 session" }),
+    );
+
+    expect(
+      await screen.findByRole("button", { name: /^Create 1 draft/ }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Continue with/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Change selection" }));
+
+    expect(
+      await screen.findByRole("button", { name: "Continue with 1 session" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^Create 1 draft/ }),
+    ).toBeNull();
+  });
+
+  it("ticks the sessions picked in Observe", async () => {
+    show(
+      {},
+      {
+        kind: "session",
+        projectId: PROJECT,
+        ids: ["s1aaaaaa-0000", "s3cccccc-0000"],
+      },
+    );
+    await screen.findByText("Where is my refund?");
+
+    expect(pickBox("s1aaaaaa")).toBeChecked();
+    expect(pickBox("s2bbbbbb")).not.toBeChecked();
+    expect(pickBox("s3cccccc")).toBeChecked();
+    expect(screen.getByTestId("observe-count")).toHaveTextContent(
+      "2 of 3 picked · 2 picked in Observe",
+    );
+  });
+
+  it("refuses a select-all larger than one import", async () => {
+    show({
+      [`POST ${SESSIONS}`]: sessionPage(ROWS, { total: 2500 }),
+    });
+    await screen.findByText("Where is my refund?");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Select all 2,500 matching" }),
+    );
+
+    expect(
+      await screen.findByText(
+        "An import takes up to 2,000 sessions. Narrow the filter or the date range.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Pick sessions" }),
+    ).toBeDisabled();
+  });
+
+  it("counts a select-all handed over from Observe exactly before it is picked", async () => {
+    const { post } = show(
+      {
+        [`POST ${SESSIONS}`]: (body: unknown) =>
+          (body as { allow_sampled?: boolean }).allow_sampled === false
+            ? sessionPage(ROWS, { total: 3 })
+            : sessionPage(ROWS, { total: 500, lowerBound: true }),
+      },
+      {
+        kind: "session",
+        projectId: PROJECT,
+        selection: { filter: [], exclude_ids: [] },
+      },
+    );
+    await screen.findByText("Where is my refund?");
+
+    await waitFor(() =>
+      expect(screen.getByTestId("observe-count")).toHaveTextContent(
+        "3 picked in Observe",
+      ),
+    );
+    expect(
+      post.mock.calls.some(
+        ([url, body]) =>
+          url === SESSIONS &&
+          (body as { allow_sampled?: boolean }).allow_sampled === false,
+      ),
+    ).toBe(true);
+    expect(
+      screen.getByRole("button", { name: "Continue with 3 sessions" }),
+    ).toBeEnabled();
+  });
+
+  it("refuses a handed-over select-all larger than one import before drafting", async () => {
+    show(
+      { [`POST ${SESSIONS}`]: sessionPage(ROWS, { total: 2500 }) },
+      {
+        kind: "session",
+        projectId: PROJECT,
+        selection: { filter: [], exclude_ids: [] },
+      },
+    );
+    await screen.findByText("Where is my refund?");
+
+    expect(
+      await screen.findByText(
+        "An import takes up to 2,000 sessions. Narrow the filter or the date range.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Pick sessions" }),
+    ).toBeDisabled();
+  });
+
+  it("links a project in place when the agent has none, then lists its sessions", async () => {
+    let linked = false;
+    const { put } = show({
+      [`GET ${AGENT}`]: () => agent(linked ? {} : { observe_project: null }),
+      [`PUT ${EDIT}`]: () => {
+        linked = true;
+        return {};
+      },
+    });
+
+    expect(
+      await screen.findByText(
+        "Support agent isn't linked to an Observe project yet",
+      ),
+    ).toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByPlaceholderText("Choose a project"));
+    fireEvent.click(
+      await screen.findByRole("option", { name: "Support prod" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Link project" }));
+
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith(EDIT, {
+        production_project_id: PROJECT,
+      }),
+    );
+    expect(await screen.findByText("Where is my refund?")).toBeInTheDocument();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(window.location.pathname).toBe(ENV_PATH);
+  });
+
+  it("turns on observability in place for a hosted agent", async () => {
+    const { put } = show({
+      [`GET ${AGENT}`]: agent({ agent_kind: "hosted", observe_project: null }),
+      [`PUT ${EDIT}`]: {},
+    });
+
+    expect(
+      await screen.findByText(
+        "Turn on observability to record Support agent's calls. They show up here once calls come in.",
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Turn on observability" }),
+    );
+
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith(EDIT, { observability_enabled: true }),
+    );
+  });
+
+  it("offers a dataset in the drawer when the environment has no agent", async () => {
+    const { onSelectSource } = show();
+    // Same panel, an environment with no agent.
+    renderWithQuery(
+      <ObservePanel
+        env={{ ...ENV, id: "env-2", testSubject: null }}
+        onCreated={vi.fn()}
+        onSelectSource={onSelectSource}
+        onClose={vi.fn()}
+        footer={document.body}
+      />,
+    );
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "From a dataset" }),
+    );
+    expect(onSelectSource).toHaveBeenCalledWith("dataset");
+  });
+});

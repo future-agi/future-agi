@@ -402,10 +402,7 @@ class TestE2EOrgSwitchScenarios:
         assert org_ws_map.get(str(org_a.id)) == str(ws_a_staging.id)
 
     def test_removed_user_cannot_switch_to_org(self, auth_client, multi_user, org_b):
-        """
-        Scenario: User's membership in Beta is deactivated.
-        Switch to Beta should fail.
-        """
+        """A deactivated membership cannot switch into that org."""
         membership = OrganizationMembership.no_workspace_objects.get(
             user=multi_user, organization=org_b
         )
@@ -421,3 +418,92 @@ class TestE2EOrgSwitchScenarios:
             status.HTTP_400_BAD_REQUEST,
             status.HTTP_403_FORBIDDEN,
         ]
+
+
+def _pending_invite_into_new_org(user):
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+
+    other = Organization.objects.create(name="Pending Org")
+    other_ws = Workspace.objects.create(
+        name="Pending Default",
+        organization=other,
+        is_default=True,
+        is_active=True,
+        created_by=user,
+    )
+    membership = OrganizationMembership.no_workspace_objects.create(
+        user=user,
+        organization=other,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=False,
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        user=user,
+        workspace=other_ws,
+        role=OrganizationRoles.WORKSPACE_MEMBER,
+        level=Level.WORKSPACE_MEMBER,
+        is_active=False,
+    )
+    invite = OrganizationInvite.objects.create(
+        organization=other,
+        target_email=user.email,
+        status=InviteStatus.PENDING,
+        level=Level.MEMBER,
+        workspace_access=[
+            {"workspace_id": str(other_ws.id), "level": Level.WORKSPACE_MEMBER}
+        ],
+    )
+    return other, other_ws, membership, invite
+
+
+@pytest.mark.django_db
+def test_open_session_org_list_accepts_pending_invite(multi_user):
+    """An already-open session accepts a pending invite when it loads orgs.
+
+    GuestGuard sends that user away from the login page, so they never
+    post /accounts/token/ again. GET /accounts/organizations/ is the
+    request that session already makes.
+    """
+    from accounts.models.organization_invite import InviteStatus
+    from accounts.services.token_service import issue_tokens
+
+    # The session was opened before the invite was sent.
+    tokens = issue_tokens(multi_user)
+    other, other_ws, membership, invite = _pending_invite_into_new_org(multi_user)
+
+    response = APIClient().get(
+        "/accounts/organizations/", HTTP_AUTHORIZATION=f"Bearer {tokens['access']}"
+    )
+    assert response.status_code == status.HTTP_200_OK
+    result = response.json().get("result", response.json())
+    assert str(other.id) in {org["id"] for org in result["organizations"]}
+
+    membership.refresh_from_db()
+    invite.refresh_from_db()
+    workspace_membership = WorkspaceMembership.no_workspace_objects.get(
+        user=multi_user, workspace=other_ws
+    )
+    assert membership.is_active is True
+    assert workspace_membership.is_active is True
+    assert invite.status == InviteStatus.ACCEPTED
+
+
+@pytest.mark.django_db
+def test_org_list_from_a_non_session_caller_leaves_the_invite_pending(
+    auth_client, multi_user
+):
+    """Only the person's own signed-in session accepts an invite."""
+    from accounts.models.organization_invite import InviteStatus
+
+    other, _, membership, invite = _pending_invite_into_new_org(multi_user)
+
+    response = auth_client.get("/accounts/organizations/")
+    assert response.status_code == status.HTTP_200_OK
+    result = response.json().get("result", response.json())
+    assert str(other.id) not in {org["id"] for org in result["organizations"]}
+
+    membership.refresh_from_db()
+    invite.refresh_from_db()
+    assert membership.is_active is False
+    assert invite.status == InviteStatus.PENDING

@@ -21,6 +21,7 @@ from tracer.models.feed_alert import (
     FeedAlertTrigger,
 )
 from tracer.models.project import Project
+from tracer.models.trace_error_analysis import FeedIssueStatus
 
 
 class FeedAlertError(Exception):
@@ -34,7 +35,7 @@ _SEVERITIES = {"low", "medium", "high", "critical"}
 _FILTER_CHOICES = {
     "sources": {"scanner", "eval"},
     "severities": _SEVERITIES,
-    "statuses": {"for_review", "escalating", "acknowledged", "resolved"},
+    "statuses": set(FeedIssueStatus.values),
 }
 _FILTER_KEYS = {*_FILTER_CHOICES, "issue_groups", "issue_categories"}
 _WRITE_KEYS = {

@@ -23,6 +23,7 @@ import {
   VOICE_TRANSPORT_COPY,
   isLiveKitProvider,
   supportsConcurrency,
+  concurrencyFieldProps,
   validateLiveKitCredentials,
 } from "../../constants";
 import { ShowComponent } from "src/components/show";
@@ -207,10 +208,12 @@ export default function AgentVoiceForm() {
     meta: {
       errorHandled: true,
     },
-    onError: () => {
+    onError: (error) => {
       setError("assistantId", {
         type: "manual",
-        message: `Syncing with ${selectedProvider} failed, Recheck the ID `,
+        message:
+          (error?.statusCode && error?.message) ||
+          `Syncing with ${selectedProvider} failed, Recheck the ID `,
       });
     },
   });
@@ -636,8 +639,7 @@ export default function AgentVoiceForm() {
             type="number"
             size="small"
             fullWidth
-            inputProps={{ min: 1, max: orgLimit }}
-            helperText={`Max simultaneous test calls. If you have multiple agent workers, set this to the total capacity across all workers (default: 5, max: ${orgLimit})`}
+            {...concurrencyFieldProps(orgLimit)}
           />
         </ShowComponent>
         <ShowComponent

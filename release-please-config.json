@@ -3,6 +3,7 @@
   "include-component-in-tag": false,
   "include-v-in-tag": true,
   "pull-request-title-pattern": "chore(main): release ${version}",
+  "skip-changelog": true,
   "changelog-sections": [
     {
       "type": "feat",
@@ -53,6 +54,10 @@
         {
           "type": "generic",
           "path": "deploy/helm/futureagi/Chart.yaml"
+        },
+        {
+          "type": "generic",
+          "path": "CITATION.cff"
         }
       ]
     }

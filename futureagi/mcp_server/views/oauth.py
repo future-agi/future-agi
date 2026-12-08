@@ -22,6 +22,7 @@ from mcp_server.oauth_utils import (
     generate_authorization_code,
     generate_oauth_token,
     generate_refresh_token,
+    is_allowed_redirect_uri,
     verify_client_secret,
 )
 from mcp_server.serializers.contracts import (
@@ -70,6 +71,19 @@ def _get_active_oauth_client(client_id, protocol="management"):
     except DatabaseError:
         logger.exception("mcp_oauth_client_registry_unavailable", client_id=client_id)
         return None, _client_registry_unavailable_response(protocol=protocol)
+
+
+def _redirect_uri_is_usable(client, redirect_uri):
+    """The redirect URI is registered for the client and of an allowed form.
+
+    The form is checked here too, not only at registration, so a client row
+    stored with a URI that is no longer allowed cannot be redirected to."""
+    if redirect_uri not in client.redirect_uris:
+        return False
+    if not is_allowed_redirect_uri(redirect_uri):
+        logger.warning("mcp_oauth_redirect_uri_not_allowed", client_id=client.client_id)
+        return False
+    return True
 
 
 def _oauth_validation_error_response(errors):
@@ -137,7 +151,7 @@ class MCPOAuthAuthorizeView(APIView):
                 status=400,
             )
 
-        if redirect_uri not in client.redirect_uris:
+        if not _redirect_uri_is_usable(client, redirect_uri):
             return Response(
                 {"status": False, "error": "Invalid redirect_uri"},
                 status=400,
@@ -216,7 +230,7 @@ class MCPOAuthConsentView(APIView):
                 status=400,
             )
 
-        if redirect_uri not in client.redirect_uris:
+        if not _redirect_uri_is_usable(client, redirect_uri):
             return Response(
                 {"status": False, "error": "Invalid redirect_uri"},
                 status=400,

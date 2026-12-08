@@ -1275,7 +1275,7 @@ def test_redis_storage():
 
     old_storage = ps_mod._payload_storage
     ps_mod._payload_storage = ps_mod.PayloadStorage(
-        redis_url="redis://localhost:16379/0"
+        redis_url=f"redis://localhost:{os.environ.get('FI_TEST_REDIS_PORT', '16379')}/0"
     )
     yield
     ps_mod._payload_storage = old_storage

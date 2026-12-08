@@ -64,7 +64,12 @@ beforeEach(() => {
     loading: false,
   };
   mocks.org = { isReady: true, currentOrganizationId: "org-a" };
-  mocks.deployment = { isSuccess: true, isLoading: false, mode: "oss" };
+  mocks.deployment = {
+    isSuccess: true,
+    isLoading: false,
+    mode: "oss",
+    hostUpdateStatus: true,
+  };
   mocks.get.mockReset().mockResolvedValue({ data: responseFixture() });
   localStorage.clear();
   focusManager.setFocused(true);

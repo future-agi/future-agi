@@ -1,14 +1,15 @@
 import json
-import os
 
 from openai import OpenAI
+
+from agentic_eval.core.llm.provider_keys import required_provider_key
 
 
 class MetadataGenerator:
     def __init__(self):
         self.client = OpenAI(
             base_url="https://openrouter.ai/api/v1",
-            api_key=os.getenv("OPENROUTER_API_KEY"),
+            api_key=required_provider_key("openrouter", None, "OPENROUTER_API_KEY"),
         )
         self.global_metadata = {}
 

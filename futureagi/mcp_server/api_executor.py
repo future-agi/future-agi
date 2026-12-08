@@ -5,8 +5,9 @@ from __future__ import annotations
 import inspect
 import json
 from dataclasses import dataclass
-from typing import Any
-from urllib.parse import quote, urlencode
+from typing import Any, cast
+from urllib.parse import quote, unquote, urlencode
+from uuid import UUID
 
 from asgiref.sync import async_to_sync, sync_to_async
 from django.urls import Resolver404, get_resolver, resolve
@@ -15,14 +16,18 @@ from rest_framework.exceptions import APIException, PermissionDenied
 from rest_framework.response import Response
 from rest_framework.test import APIRequestFactory, force_authenticate
 
-from accounts.authentication import APIKeyAuthentication
+from accounts.authentication import APIKeyAuthentication, workspace_write_denied
 from mcp_server.generated_registry import GeneratedTool
+from mcp_server.request_headers import validate_header_mapping
 from mcp_server.response_limits import ResponseTooLargeError, bounded_response
+from mcp_server.usage_helpers import is_redacted_param, redact_params
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     get_current_organization,
     get_current_user,
     get_current_workspace,
+    restored_workspace_context,
+    restores_workspace_context,
     set_workspace_context,
     workspace_context,
 )
@@ -60,10 +65,26 @@ def load_urlconf_outside_workspace() -> None:
         set_workspace_context(workspace=saved[0], organization=saved[1], user=saved[2])
 
 
+_NAME_ONLY_VALIDATORS = frozenset(
+    {"required", "additionalProperties", "dependentRequired", "dependencies"}
+)
+
+
+def _argument_error(exc: ValidationError) -> str:
+    path = [str(part) for part in exc.absolute_path]
+    if exc.validator in _NAME_ONLY_VALIDATORS or not (
+        any(is_redacted_param(part) for part in path)
+        or redact_params(exc.instance) != exc.instance
+    ):
+        return str(exc.message)
+    return f"{'.'.join(path) or 'arguments'} failed the {exc.validator} check"
+
+
 class APIExecutionError(RuntimeError):
     def __init__(self, message: str, *, status_code: int = 500, data: Any = None):
         super().__init__(message)
         self.status_code = status_code
+        self.public_message = message if status_code < 500 else "Tool execution failed"
         self.data = data
 
 
@@ -102,10 +123,18 @@ class DjangoAPIExecutor:
         arguments: dict[str, Any],
         context: MCPRequestContext,
     ) -> Any:
-        return await sync_to_async(self.execute_sync, thread_sensitive=True)(
-            tool, arguments, context
-        )
+        # On cancellation, sync_to_async can copy the worker's context back
+        # before execute_sync leaves the view and restores its bindings.
+        with restored_workspace_context(
+            workspace=get_current_workspace(),
+            organization=get_current_organization(),
+            user=get_current_user(),
+        ):
+            return await sync_to_async(self.execute_sync, thread_sensitive=True)(
+                tool, arguments, context
+            )
 
+    @restores_workspace_context
     def execute_sync(
         self,
         tool: GeneratedTool,
@@ -116,7 +145,7 @@ class DjangoAPIExecutor:
             tool.validator.validate(arguments)
         except ValidationError as exc:
             raise APIExecutionError(
-                f"Invalid tool arguments: {exc.message}", status_code=400
+                f"Invalid tool arguments: {_argument_error(exc)}", status_code=400
             ) from exc
         method = tool.request["method"].upper()
         parameter_map = tool.request["parameters"]
@@ -137,12 +166,27 @@ class DjangoAPIExecutor:
         if query:
             request_path = f"{path}?{urlencode(query, doseq=True)}"
 
-        request_kwargs = {
+        request_kwargs: dict[str, Any] = {
             "HTTP_X_ORGANIZATION_ID": str(context.organization.id),
             "HTTP_X_WORKSPACE_ID": (
                 str(context.workspace.id) if context.workspace is not None else ""
             ),
         }
+        for name, header in parameter_map.get("headers", {}).items():
+            if arguments.get(name) is not None:
+                request_kwargs["HTTP_" + header.upper().replace("-", "_")] = str(
+                    arguments[name]
+                )
+        try:
+            for name in validate_header_mapping(parameter_map.get("header", [])):
+                if name in arguments:
+                    value = arguments[name]
+                    UUID(value)
+                    request_kwargs["HTTP_" + name.upper().replace("-", "_")] = value
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise APIExecutionError(
+                "Invalid caller header mapping or UUID.", status_code=400
+            ) from exc
         if body:
             request = self._request_factory.generic(
                 method,
@@ -163,13 +207,22 @@ class DjangoAPIExecutor:
             raise APIExecutionError(
                 f"Generated API route no longer resolves: {method} {path}"
             ) from exc
+        # Match encoded segments first, then give the view their original text.
+        # A slash in a value is data, not a separator selecting another route.
+        match.kwargs = {
+            name: unquote(value) if isinstance(value, str) else value
+            for name, value in match.kwargs.items()
+        }
         request.resolver_match = match
         request.mcp_response = True
+        # The tool groups an OAuth token was granted (None for any other credential):
+        # a view reads less for a token that holds only a coding agent's tools.
+        cast(Any, request).mcp_oauth_scopes = context.oauth_scopes
 
         # Reuse the existing workspace membership and write-access checks, then
         # inject the already authenticated MCP user for normal DRF permissions.
         if context.api_key is not None:
-            request.org_api_key = context.api_key
+            cast(Any, request).org_api_key = context.api_key
         try:
             self._require_tenant_access(context)
             authentication = APIKeyAuthentication()
@@ -185,7 +238,7 @@ class DjangoAPIExecutor:
                     context.user, request.workspace
                 )
             ):
-                raise PermissionDenied("Write access denied to this workspace")
+                raise workspace_write_denied(request)
         except APIException as exc:
             raise APIExecutionError(
                 str(exc.detail), status_code=exc.status_code, data=exc.detail
@@ -212,7 +265,7 @@ class DjangoAPIExecutor:
             if not tool.annotations["readOnlyHint"]:
                 # The API has already committed this write. Preserve its receipt
                 # so clients do not retry a successful mutation after a size error.
-                receipt = {
+                receipt: dict[str, Any] = {
                     "_mcp": {
                         "truncated": True,
                         "message": (
@@ -227,7 +280,7 @@ class DjangoAPIExecutor:
                             (key == "id" or key.endswith("_id") or key == "status")
                             and (
                                 value is None
-                                or isinstance(value, (str, int, float, bool))
+                                or isinstance(value, str | int | float | bool)
                             )
                             and len(str(value)) <= 200
                         ):
@@ -281,7 +334,8 @@ class DjangoAPIExecutor:
     ) -> str:
         path = path_template
         for name in path_parameters:
-            if name not in arguments or arguments[name] is None:
+            # An empty value would drop a path segment and reach another route, or none.
+            if name not in arguments or not str(arguments[name] or "").strip():
                 raise APIExecutionError(
                     f"Missing required path parameter: {name}", status_code=400
                 )
@@ -302,8 +356,14 @@ class DjangoAPIExecutor:
             status_code = getattr(response, "status_code", 500)
             try:
                 data = json.loads(response.content)
-            except (AttributeError, json.JSONDecodeError, TypeError):
+            except (AttributeError, TypeError, ValueError):  # Not JSON, or not text.
                 data = getattr(response, "content", None)
+                # A text body, such as an Epoch candidate's git patch, is the
+                # result itself: return its text, not the bytes' repr.
+                if isinstance(data, bytes) and response.get(
+                    "Content-Type", ""
+                ).startswith("text/"):
+                    data = data.decode(response.charset, errors="replace")
 
         if status_code >= 400:
             message = "Django API request failed"

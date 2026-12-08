@@ -13,23 +13,18 @@ import SetupOrganization from "../setup-org";
 import { Events } from "src/utils/Mixpanel";
 
 const mocks = vi.hoisted(() => {
-  vi.stubEnv("VITE_MIXPANEL_TOKEN", "synthetic-project-token");
   return {
     get: vi.fn(),
     post: vi.fn(),
     enqueueSnackbar: vi.fn(),
-    mixpanel: {
-      init: vi.fn(),
-      track: vi.fn(),
-      register: vi.fn(),
-      get_config: vi.fn(),
-      set_config: vi.fn(),
-      stop_session_recording: vi.fn(),
-    },
+    posthog: { capture: vi.fn() },
   };
 });
 
-vi.mock("mixpanel-browser", () => ({ default: mocks.mixpanel }));
+vi.mock("src/utils/PostHog/posthog", async (importOriginal) => ({
+  ...(await importOriginal()),
+  trackPostHogEvent: mocks.posthog.capture,
+}));
 vi.mock("src/utils/axios", async (importOriginal) => ({
   ...(await importOriginal()),
   default: { get: mocks.get, post: mocks.post },
@@ -56,7 +51,7 @@ const typedRole = "SYNTHETIC_ROLE_TEXT_3c9d";
 const goal = "Monitor LLMs and Agents";
 
 const signUpEvents = () =>
-  mocks.mixpanel.track.mock.calls.filter(
+  mocks.posthog.capture.mock.calls.filter(
     ([eventName]) => eventName === Events.signUpCompleted,
   );
 
@@ -123,7 +118,7 @@ describe("onboarding profile event fields", () => {
         ...roleFields,
       });
       if (kind === "typed") {
-        expect(JSON.stringify(mocks.mixpanel.track.mock.calls)).not.toContain(
+        expect(JSON.stringify(mocks.posthog.capture.mock.calls)).not.toContain(
           typedRole,
         );
       }

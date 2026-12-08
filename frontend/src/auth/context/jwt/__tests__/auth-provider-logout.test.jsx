@@ -77,6 +77,22 @@ describe("AuthProvider logout", () => {
     expectPreviousUserGone(queryClient);
   });
 
+  it("sends the session's refresh token so the server can retire it", async () => {
+    post.mockResolvedValue({ status: 200, data: {} });
+    const { getAuth } = renderProvider();
+    await waitFor(() => expect(getAuth().loading).toBe(false));
+    localStorage.setItem("refreshToken", "session-refresh-token");
+
+    await act(() => getAuth().logout());
+
+    expect(post).toHaveBeenCalledWith(
+      "/accounts/logout/",
+      { refresh: "session-refresh-token" },
+      expect.anything(),
+    );
+    expect(localStorage.getItem("refreshToken")).toBeNull();
+  });
+
   it("clears them even when the logout request fails", async () => {
     // An expired access token or a network error makes the server-side logout
     // fail; the tab still signs out and the next account can sign in on it.

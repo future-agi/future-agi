@@ -20,7 +20,6 @@ import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { getCreatedRowsDatasetId } from "./createDatasetRowsResponse";
 import CreateEnvironmentTestDialog from "src/sections/simulate/environments/evidence/CreateEnvironmentTestDialog";
 import { EVIDENCE_COPY } from "src/sections/simulate/environments/evidence/evidence.constants";
-import { MAX_EVIDENCE_SOURCES } from "src/api/simulate-environments/evidenceImports";
 
 const DevelopDataSelectionActive = () => {
   const { dataset } = useParams();
@@ -243,13 +242,6 @@ const DevelopDataSelectionActive = () => {
     }
   }, [toggledNodes, selectAll, gridApi]);
 
-  // An import names its rows one by one: no select-all, and at most the
-  // backend's limit.
-  let evidenceBlocked = null;
-  if (selectAll) evidenceBlocked = EVIDENCE_COPY.actionAll;
-  else if (toggledNodes.length > MAX_EVIDENCE_SOURCES)
-    evidenceBlocked = EVIDENCE_COPY.actionTooMany;
-
   return (
     <>
       <SelectionBar
@@ -294,8 +286,7 @@ const DevelopDataSelectionActive = () => {
           {
             label: EVIDENCE_COPY.action,
             icon: "solar:test-tube-linear",
-            disabled: Boolean(evidenceBlocked),
-            tooltip: evidenceBlocked ?? undefined,
+            disabled: !RolePermission.DATASETS[PERMISSIONS.UPDATE][role],
             onClick: () => setIsEvidence(true),
           },
           {
@@ -349,6 +340,7 @@ const DevelopDataSelectionActive = () => {
           datasetId={dataset}
           sourceKind="dataset"
           ids={toggledNodes}
+          selectedAllRows={selectAll}
         />
       ) : null}
 

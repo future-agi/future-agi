@@ -28,7 +28,7 @@ from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers
 from rest_framework import status as drf_status
 from rest_framework.decorators import action
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.fields import DateTimeField
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -94,9 +94,9 @@ from tracer.services.eval_tasks.entries import (
 )
 from tracer.services.eval_tasks.sampling.policy import (
     InvalidSamplingPolicy,
-    normalize_policy_update,
     population_changed,
 )
+from tracer.services.eval_tasks.sampling.semantics import validate_fresh_run
 from tracer.services.filter_principal_context import (
     FilterPrincipalContextError,
     bind_request_my_annotations_principal,
@@ -111,6 +111,28 @@ from tracer.utils.helper import get_default_eval_task_config
 from tracer.views.eval_sampling import SamplingPreviewMixin
 
 logger = structlog.get_logger(__name__)
+
+
+class _EvalTaskCreateFailure(Exception):
+    """Local create/start failure carrying only a bounded exception type name."""
+
+    def __init__(self, error_type: str):
+        self.error_type = error_type[:80]
+        super().__init__(self.error_type)
+
+
+@contextmanager
+def _normalize_eval_task_create_failure(*, preserve_validation_errors: bool):
+    """Expose only bounded failure metadata to create's local handlers."""
+    try:
+        yield
+    except Exception as exc:
+        # Validation remains client-facing only in the precommit path.
+        if preserve_validation_errors and isinstance(
+            exc, (ValidationError, FilterPrincipalContextError)
+        ):
+            raise
+        raise _EvalTaskCreateFailure(type(exc).__name__) from None
 
 
 class _RegexpReplace(Func):
@@ -1784,6 +1806,14 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
 
     def get_queryset(self):
         eval_task_id = self.kwargs.get("pk")
+        if eval_task_id:
+            # The router also sends unknown action names here as a pk. This
+            # queryset filters by id before DRF's object lookup can catch an
+            # invalid UUID, so normalize it to a 404 before ORM coercion.
+            try:
+                eval_task_id = uuid_module.UUID(str(eval_task_id))
+            except ValueError:
+                raise NotFound() from None
 
         # Get base queryset with automatic filtering from mixin
         queryset = self._scope_eval_task_queryset(super().get_queryset())
@@ -1799,6 +1829,8 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
 
         if eval_task_id:
             queryset = queryset.filter(id=eval_task_id)
+            if getattr(self, "_locking_detail_edit", False):
+                queryset = queryset.select_for_update(of=("self",))
 
         project_id = self.request.query_params.get("project_id")
         if project_id:
@@ -1880,19 +1912,33 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
     # serialization. Keep primary_required outside validated_request; browsing
     # deliberately retains replica-eligible prefetches.
     @primary_required
-    @validated_request(request_serializer=EvalTaskSerializer)
+    @validated_request(
+        request_serializer=EvalTaskSerializer,
+        serializer_context={"sampling_edit_preflight": True},
+    )
     def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
+        return self._locked_detail_edit(request, *args, **kwargs)
+
+    def _locked_detail_edit(self, request, *args, **kwargs):
+        # Validation resolves the pin and checks queued work against this exact
+        # revision. A concurrent edit/freeze must not slip in before save.
+        with transaction.atomic():
+            self._locking_detail_edit = True
+            try:
+                return super().update(request, *args, **kwargs)
+            finally:
+                self._locking_detail_edit = False
 
     @primary_required
     @validated_request(
         request_serializer=EvalTaskSerializer,
         partial_request_validation=True,
         strict_request_validation=False,
+        serializer_context={"sampling_edit_preflight": True},
     )
     def partial_update(self, request, *args, **kwargs):
         kwargs["partial"] = True
-        return super().update(request, *args, **kwargs)
+        return self._locked_detail_edit(request, *args, **kwargs)
 
     def perform_destroy(self, instance):
         # Cascade soft-delete to the task's loggers and eval results so they
@@ -1915,50 +1961,74 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
     )
     def create(self, request, *args, **kwargs):
         try:
-            data = request.data.copy()
-            data["status"] = EvalTaskStatus.PENDING
-            filters = data.get("filters") or {}
-            project_id = data.get("project")
-            if (
-                project_id
-                and not self._scope_project_queryset(Project.objects.all())
-                .filter(id=project_id)
-                .exists()
-            ):
-                return self._gm.bad_request("Project not found")
-            if project_id:
-                filters["project_id"] = project_id
-            data["filters"] = filters
+            with _normalize_eval_task_create_failure(preserve_validation_errors=True):
+                data = request.data.copy()
+                data["status"] = EvalTaskStatus.PENDING
+                filters = data.get("filters") or {}
+                project_id = data.get("project")
+                if (
+                    project_id
+                    and not self._scope_project_queryset(Project.objects.all())
+                    .filter(id=project_id)
+                    .exists()
+                ):
+                    return self._gm.bad_request("Project not found")
+                if project_id:
+                    filters["project_id"] = project_id
+                data["filters"] = filters
 
-            data["last_run"] = datetime.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ")
-            serializer = self.get_serializer(data=data)
-            serializer.is_valid(raise_exception=True)
-            invalid_eval_ids = self._invalid_eval_ids_for_project(
-                [eval_config.id for eval_config in serializer.validated_data["evals"]],
-                project_id,
-            )
-            if invalid_eval_ids:
-                return self._gm.bad_request(
-                    "Eval configs not found for project: " + ", ".join(invalid_eval_ids)
+                data["last_run"] = datetime.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+                serializer = self.get_serializer(data=data)
+                serializer.is_valid(raise_exception=True)
+                invalid_eval_ids = self._invalid_eval_ids_for_project(
+                    [
+                        eval_config.id
+                        for eval_config in serializer.validated_data["evals"]
+                    ],
+                    project_id,
                 )
-            eval_task = serializer.save()
-
-            # The workflow's first step materializes entries, so create returns
-            # immediately even for large tasks.
-            start_eval_task_workflow_sync(eval_task)
-
-            return self._gm.success_response({"id": eval_task.id})
+                if invalid_eval_ids:
+                    return self._gm.bad_request(
+                        "Eval configs not found for project: "
+                        + ", ".join(invalid_eval_ids)
+                    )
+                # DRF saves the row before assigning its M2M relations. Both must
+                # roll back together if any part of persistence fails.
+                with transaction.atomic(using="default"):
+                    eval_task = serializer.save()
 
         except ValidationError as exc:
             return self._gm.bad_request(exc.detail)
         except FilterPrincipalContextError as exc:
             return self._gm.bad_request(str(exc))
-        except Exception as exc:
-            logger.exception(
+        except _EvalTaskCreateFailure as failure:
+            logger.warning(
                 "eval_task.create_failed",
-                error_type=type(exc).__name__,
+                error_type=failure.error_type,
+                exc_info=False,
             )
             return self._gm.bad_request("Evaluation task could not be created")
+
+        def dispatch_saved_task():
+            try:
+                with _normalize_eval_task_create_failure(
+                    preserve_validation_errors=False
+                ):
+                    # Initial, non-replacing start only. An uncertain acknowledgement
+                    # cannot justify a second start or any saved-state compensation.
+                    start_eval_task_workflow_sync(eval_task)
+            except _EvalTaskCreateFailure as failure:
+                logger.warning(
+                    "eval_task.create_start_unconfirmed",
+                    error_type=failure.error_type,
+                    exc_info=False,
+                )
+
+        # Outside the failed-create boundary: dispatch must see the actual
+        # primary commit, including any outer transaction. An outer rollback
+        # discards this callback. HTTP 200 acknowledges saving, not running.
+        transaction.on_commit(dispatch_saved_task, using="default", robust=True)
+        return self._gm.success_response({"id": eval_task.id})
 
     @action(detail=False, methods=["get"], pagination_class=None)
     @validated_request(
@@ -2776,15 +2846,21 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                     "Cannot delete running eval tasks. Pause them first."
                 )
 
+            # Only the tasks found in the caller's scope, read before the update
+            # below hides them from this queryset.
+            scoped_task_ids = [
+                str(task_id) for task_id in eval_tasks.values_list("id", flat=True)
+            ]
+
             eval_tasks.update(
                 deleted=True, deleted_at=timezone.now(), status=EvalTaskStatus.DELETED
             )
 
-            EvalTaskLogger.objects.filter(eval_task_id__in=eval_task_ids).update(
+            EvalTaskLogger.objects.filter(eval_task_id__in=scoped_task_ids).update(
                 deleted=True, deleted_at=timezone.now()
             )
             soft_delete_eval_results(
-                EvalLogger.objects.filter(eval_task_id__in=eval_task_ids)
+                EvalLogger.objects.filter(eval_task_id__in=scoped_task_ids)
             )
 
             return self._gm.success_response(
@@ -3041,11 +3117,6 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 return self._gm.bad_request(serializer.errors)
 
             validated_data = serializer.validated_data
-            if "filters" in validated_data:
-                validated_data["filters"] = bind_request_my_annotations_principal(
-                    request,
-                    validated_data["filters"],
-                )
             edit_type = validated_data["edit_type"]
 
             # Get eval task with row-level locking to prevent concurrent modifications
@@ -3080,10 +3151,13 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 original_evals = set(eval_task.evals.values_list("id", flat=True))
                 original_run_type = eval_task.run_type
                 update_fields = self._extract_update_fields(validated_data)
-                try:
-                    normalize_policy_update(eval_task, update_fields)
-                except InvalidSamplingPolicy as exc:
-                    return self._gm.bad_request(str(exc))
+                if edit_type == "fresh_run":
+                    # A fresh run deletes results even when the client sent no policy.
+                    # Refuse semantics this binary cannot interpret before *any* write.
+                    try:
+                        validate_fresh_run(eval_task)
+                    except InvalidSamplingPolicy as exc:
+                        return self._gm.bad_request(str(exc))
 
                 # Validate the requested evals belong to the task's project.
                 requested_evals = validated_data.get("evals")
@@ -3105,9 +3179,45 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 evals_changed = (
                     requested_evals is not None and new_evals != original_evals
                 )
+                # Resolve against the locked task once. The guard and save must use
+                # these very same values: a second wire parse can turn an implicit
+                # integer rate of 100 into 100.0, changing the population hash.
+                update_fields["status"] = EvalTaskStatus.PENDING
+                update_fields["last_run"] = timezone.now()
+                task_serializer = self.get_serializer(
+                    eval_task, data=update_fields, partial=True
+                )
+                resolving_population = (
+                    eval_task.sampling_policy is not None
+                    or update_fields.get("sampling_policy") is not None
+                )
+                if resolving_population:
+                    task_serializer.is_valid(raise_exception=True)
+                    update_fields = task_serializer.validated_data
+                if resolving_population and "filters" not in update_fields:
+                    # Omitted filters keep the stored envelope. Like the
+                    # preview, never rerun someone else's user-relative
+                    # population under this requester's edit.
+                    stored = eval_task.filters or {}
+                    if bind_request_my_annotations_principal(request, stored) != stored:
+                        return self._gm.bad_request(
+                            "Re-select the annotation filter for the current user."
+                        )
+                comparison_filters = update_fields.get("filters")
+                if not resolving_population and "filters" in update_fields:
+                    # Compare as the model serializer will store it, without
+                    # feeding a server-bound user_id back to its wire validator.
+                    comparison_filters = bind_request_my_annotations_principal(
+                        request, comparison_filters
+                    )
                 rows_changed = any(
                     field in update_fields
-                    and update_fields[field] != getattr(eval_task, field)
+                    and (
+                        comparison_filters
+                        if field == "filters"
+                        else update_fields[field]
+                    )
+                    != getattr(eval_task, field)
                     for field in (
                         "filters",
                         "sampling_rate",
@@ -3154,13 +3264,10 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                         "Switching to a historical task requires a row limit."
                     )
 
-                # Write the desired config (evals are an m2m the serializer sets).
-                update_fields["status"] = EvalTaskStatus.PENDING
-                update_fields["last_run"] = timezone.now()
-                task_serializer = self.get_serializer(
-                    eval_task, data=update_fields, partial=True
-                )
-                task_serializer.is_valid(raise_exception=True)
+                if not resolving_population:
+                    # Keep the legacy action/row-limit errors ahead of model
+                    # validation on percentage-only tasks, as before.
+                    task_serializer.is_valid(raise_exception=True)
                 eval_task = task_serializer.save()
 
                 effective_run_type = update_fields.get("run_type", original_run_type)

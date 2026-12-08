@@ -11,7 +11,7 @@ import pytest
 from django.db import IntegrityError, transaction
 from rest_framework import status
 
-from accounts.tests.test_rbac_regressions import WORKSPACE_WRITE_DENIED, _viewer_client
+from accounts.tests.test_rbac_regressions import _viewer_client
 from simulate.models import EvidenceImport, EvidenceImportCase, HostedHarnessJob
 from simulate.selectors.evidence_import import (
     BASIC_REDACTION,
@@ -149,6 +149,41 @@ class TestCreate:
         ]
         assert body["cases"][1]["transcript"]["turns"][1]["text"] == "On its way."
         assert body["production"] is False
+
+    def test_a_transcript_keeps_its_own_id_and_else_its_name(
+        self, client, environment, no_observe
+    ):
+        """The id a JSON transcript gives itself is its source reference, so the
+        review can name the real conversation; without one, the file name is."""
+        messages = [{"role": "user", "content": "Cancel it"}]
+
+        made = _post(
+            client,
+            environment,
+            _transcript(
+                json.dumps({"id": "chat_refund_two", "messages": messages}),
+                "json",
+                "export.json",
+            ),
+            _transcript(
+                json.dumps([{"role": "user", "content": "Where is my parcel?"}]),
+                "json",
+                "chat.json",
+            ),
+        ).json()
+
+        assert list(
+            EvidenceImportCase.objects.order_by("position").values_list(
+                "source_id", "source_ref"
+            )
+        ) == [("transcript-1", "chat_refund_two"), ("transcript-2", "chat.json")]
+        review = client.get(
+            f"{ENVIRONMENTS}/{environment.id}/evidence-imports/{made['id']}/review/"
+        )
+        assert [row["source_ref"] for row in review.json()["cases"]] == [
+            "chat_refund_two",
+            "chat.json",
+        ]
 
     def test_system_and_tool_messages_left_out_are_named(
         self, client, environment, no_observe
@@ -336,7 +371,7 @@ class TestRefused:
         response = _post(viewer, environment)
 
         assert response.status_code == status.HTTP_403_FORBIDDEN
-        assert WORKSPACE_WRITE_DENIED in str(response.data)
+        assert response.data["code"] == "viewer_read_only"
         assert not EvidenceImport.no_workspace_objects.exists()
 
 

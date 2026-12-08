@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   Alert,
   Box,
@@ -23,9 +23,18 @@ import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 import DataTablePagination from "src/components/data-table/DataTablePagination";
 import ErrorStatusChip from "./ErrorStatusChip";
+import { escalationReasonText } from "./EscalationReason";
 import ErrorSeverityBadge from "./ErrorSeverityBadge";
 import ErrorTrendSparkline from "./ErrorTrendSparkline";
+import {
+  issueEpochStatus,
+  issueKey,
+  useIssueEpochs,
+} from "src/api/errorFeed/epochFromIssue";
+import EpochIssueIcon from "../epoch/EpochIssueIcon";
 import { FEED_PAGE_STATE } from "../feedPageState";
+import { groupRowsByProject } from "../groupByProject";
+import ErrorFeedProjectGroupRow from "./ErrorFeedProjectGroupRow";
 import { useErrorFeedStore } from "../store";
 import PropTypes from "prop-types";
 import { ROW_HEIGHT } from "src/theme/sizes";
@@ -140,6 +149,8 @@ const COLUMNS = [
   { id: "trends", label: "Trend (14d)", sortable: false, width: 130 },
   { id: "lastSeen", label: "Last seen", sortable: true, width: 120 },
 ];
+// The checkbox and actions cells around COLUMNS.
+const COLUMN_COUNT = COLUMNS.length + 2;
 
 function SortIcon({ active, dir }) {
   if (!active)
@@ -356,8 +367,15 @@ export default function ErrorFeedTable({
 }) {
   const theme = useTheme();
   const navigate = useNavigate();
-  const { sortBy, sortDir, setSortBy, page, pageSize, setPage } =
-    useErrorFeedStore();
+  const {
+    sortBy,
+    sortDir,
+    setSortBy,
+    page,
+    pageSize,
+    setPage,
+    selectedProject,
+  } = useErrorFeedStore();
 
   const isFiltered = useErrorFeedStore(
     (s) =>
@@ -372,6 +390,8 @@ export default function ErrorFeedTable({
   );
 
   const rows = useMemo(() => rowsProp ?? [], [rowsProp]);
+  // Each visible issue's latest epoch, in one read for the page.
+  const { jobs: epochs } = useIssueEpochs(rows.map((r) => r.cluster_id));
   const showError = pageState === FEED_PAGE_STATE.ERROR;
   const showNoProjects = pageState === FEED_PAGE_STATE.NO_PROJECTS;
   const showSkeleton =
@@ -382,6 +402,30 @@ export default function ErrorFeedTable({
       navigate(`/dashboard/error-feed/${clusterId}`);
     },
     [navigate],
+  );
+
+  // With every project in view the page's rows sit under one header per
+  // project; picking a project narrows the list and the headers go.
+  const showGroupHeaders = !selectedProject;
+  const tableGroups = useMemo(
+    () =>
+      showGroupHeaders
+        ? groupRowsByProject(rows)
+        : [{ key: "", label: "", rows }],
+    [rows, showGroupHeaders],
+  );
+
+  // Projects the person folded; all start open. Kept per page view: a refetch
+  // or a page change keeps the fold, a reload resets it.
+  const [foldedProjects, setFoldedProjects] = useState(() => new Set());
+  const toggleProject = useCallback(
+    (key) =>
+      setFoldedProjects((prev) => {
+        const next = new Set(prev);
+        if (!next.delete(key)) next.add(key);
+        return next;
+      }),
+    [],
   );
 
   const hoverBg = theme.palette.action.hover;
@@ -486,162 +530,202 @@ export default function ErrorFeedTable({
             ) : rows.length === 0 ? (
               <EmptyState filtered={isFiltered} />
             ) : (
-              rows.map((row) => {
-                const isSelected = selected.includes(row.cluster_id);
-                return (
-                  <TableRow
-                    key={row.cluster_id}
-                    hover
-                    selected={isSelected}
-                    onClick={() => handleRowClick(row.cluster_id)}
-                    sx={{
-                      cursor: "pointer",
-                      height: ROW_HEIGHT.twoLine,
-                      "&.MuiTableRow-hover:hover": { bgcolor: hoverBg },
-                      "&.Mui-selected": { bgcolor: selectedBg },
-                      "&.Mui-selected:hover": { bgcolor: selectedBg },
-                      "& .MuiTableCell-body": {
-                        borderBottom: "1px solid",
-                        borderColor: "divider",
-                        px: 1.5,
-                        py: 0,
-                      },
-                    }}
-                  >
-                    {/* Checkbox */}
-                    <TableCell
-                      padding="checkbox"
-                      onClick={(e) => e.stopPropagation()}
+              tableGroups.flatMap((group) => [
+                showGroupHeaders && (
+                  <ErrorFeedProjectGroupRow
+                    key={`group-${group.key}`}
+                    label={group.label}
+                    count={group.rows.length}
+                    colSpan={COLUMN_COUNT}
+                    open={!foldedProjects.has(group.key)}
+                    onToggle={() => toggleProject(group.key)}
+                    projectHref={
+                      group.key
+                        ? `${paths.dashboard.observe}/${group.key}/llm-tracing`
+                        : undefined
+                    }
+                  />
+                ),
+                ...(showGroupHeaders && foldedProjects.has(group.key)
+                  ? []
+                  : group.rows
+                ).map((row) => {
+                  const isSelected = selected.includes(row.cluster_id);
+                  return (
+                    <TableRow
+                      key={row.cluster_id}
+                      hover
+                      selected={isSelected}
+                      onClick={() => handleRowClick(row.cluster_id)}
+                      sx={{
+                        cursor: "pointer",
+                        height: ROW_HEIGHT.twoLine,
+                        "&.MuiTableRow-hover:hover": { bgcolor: hoverBg },
+                        "&.Mui-selected": { bgcolor: selectedBg },
+                        "&.Mui-selected:hover": { bgcolor: selectedBg },
+                        "& .MuiTableCell-body": {
+                          borderBottom: "1px solid",
+                          borderColor: "divider",
+                          px: 1.5,
+                          py: 0,
+                        },
+                      }}
                     >
-                      <Checkbox
-                        size="small"
-                        checked={isSelected}
-                        onChange={(e) =>
-                          onSelect(row.cluster_id, e.target.checked)
-                        }
-                      />
-                    </TableCell>
-
-                    {/* Error name + type */}
-                    <TableCell>
-                      <Stack
-                        direction="column"
-                        gap={0.5}
-                        justifyContent="center"
+                      {/* Checkbox */}
+                      <TableCell
+                        padding="checkbox"
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        <Tooltip
-                          title={row.error.name}
-                          placement="top-start"
-                          arrow
-                        >
-                          <Typography
-                            typography="s2_1"
-                            fontWeight="fontWeightMedium"
-                            color="text.primary"
-                            sx={{
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                              whiteSpace: "nowrap",
-                              maxWidth: 420,
-                              display: "block",
-                            }}
-                          >
-                            {row.error.name}
-                          </Typography>
-                        </Tooltip>
-                        <Stack direction="row" alignItems="center" gap={0.75}>
-                          <SourceTag source={row.source} />
-                          <ErrorTypeTag type={row.error.type} />
-                          {row.eval_score != null && (
-                            <Typography
-                              typography="s3"
-                              color="text.disabled"
-                              sx={{ fontFeatureSettings: "'tnum'" }}
-                            >
-                              eval: {row.eval_score.toFixed(2)}
-                            </Typography>
-                          )}
-                        </Stack>
-                      </Stack>
-                    </TableCell>
-
-                    {/* Severity */}
-                    <TableCell>
-                      <ErrorSeverityBadge
-                        severity={row.severity}
-                        assessmentStatus={row.severity_assessment_status}
-                        source={row.severity_source}
-                        reason={row.severity_reason}
-                      />
-                    </TableCell>
-
-                    {/* Status */}
-                    <TableCell onClick={(e) => e.stopPropagation()}>
-                      <ErrorStatusChip status={row.status} />
-                    </TableCell>
-
-                    {/* Events */}
-                    <TableCell>
-                      <Typography
-                        typography="s2_1"
-                        fontWeight="fontWeightMedium"
-                        color="text.primary"
-                        sx={{ fontFeatureSettings: "'tnum'" }}
-                      >
-                        {fmt(row.trace_count)}
-                      </Typography>
-                    </TableCell>
-
-                    {/* Users */}
-                    <TableCell>
-                      <Typography
-                        typography="s2_1"
-                        color="text.secondary"
-                        sx={{ fontFeatureSettings: "'tnum'" }}
-                      >
-                        {fmt(row.users_affected)}
-                      </Typography>
-                    </TableCell>
-
-                    {/* Fix Layer */}
-                    <TableCell>
-                      <FixLayerChip layer={row.fix_layer} />
-                    </TableCell>
-
-                    {/* Trend sparkline */}
-                    <TableCell sx={{ p: "0 8px !important" }}>
-                      <ErrorTrendSparkline
-                        data={row.trends}
-                        severity={row.severity}
-                      />
-                    </TableCell>
-
-                    {/* Last seen */}
-                    <TableCell>
-                      <Typography typography="s3" color="text.disabled" noWrap>
-                        {row.lastSeenHuman ?? humanizeTime(row.last_seen)}
-                      </Typography>
-                    </TableCell>
-
-                    {/* Actions */}
-                    <TableCell onClick={(e) => e.stopPropagation()}>
-                      <Tooltip title="View details" arrow>
-                        <IconButton
+                        <Checkbox
                           size="small"
-                          sx={{
-                            opacity: 0,
-                            transition: "opacity 0.15s",
-                            ".MuiTableRow-root:hover &": { opacity: 1 },
-                          }}
-                          onClick={() => handleRowClick(row.cluster_id)}
+                          checked={isSelected}
+                          onChange={(e) =>
+                            onSelect(row.cluster_id, e.target.checked)
+                          }
+                        />
+                      </TableCell>
+
+                      {/* Error name + type */}
+                      <TableCell>
+                        <Stack
+                          direction="column"
+                          gap={0.5}
+                          justifyContent="center"
                         >
-                          <Iconify icon="solar:arrow-right-linear" width={16} />
-                        </IconButton>
-                      </Tooltip>
-                    </TableCell>
-                  </TableRow>
-                );
-              })
+                          <Stack direction="row" alignItems="center" gap={0.75}>
+                            <Tooltip
+                              title={row.error.name}
+                              placement="top-start"
+                              arrow
+                            >
+                              <Typography
+                                typography="s2_1"
+                                fontWeight="fontWeightMedium"
+                                color="text.primary"
+                                sx={{
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
+                                  whiteSpace: "nowrap",
+                                  maxWidth: 420,
+                                  display: "block",
+                                }}
+                              >
+                                {row.error.name}
+                              </Typography>
+                            </Tooltip>
+                            <EpochIssueIcon
+                              status={issueEpochStatus(
+                                epochs[
+                                  issueKey(row.project_id, row.cluster_id)
+                                ],
+                              )}
+                            />
+                          </Stack>
+                          <Stack direction="row" alignItems="center" gap={0.75}>
+                            <SourceTag source={row.source} />
+                            <ErrorTypeTag type={row.error.type} />
+                            {row.eval_score != null && (
+                              <Typography
+                                typography="s3"
+                                color="text.disabled"
+                                sx={{ fontFeatureSettings: "'tnum'" }}
+                              >
+                                eval: {row.eval_score.toFixed(2)}
+                              </Typography>
+                            )}
+                          </Stack>
+                        </Stack>
+                      </TableCell>
+
+                      {/* Severity */}
+                      <TableCell>
+                        <ErrorSeverityBadge
+                          severity={row.severity}
+                          assessmentStatus={row.severity_assessment_status}
+                          source={row.severity_source}
+                          reason={row.severity_reason}
+                        />
+                      </TableCell>
+
+                      {/* Status */}
+                      <TableCell onClick={(e) => e.stopPropagation()}>
+                        <Tooltip title={escalationReasonText(row)} arrow>
+                          <span>
+                            <ErrorStatusChip status={row.status} />
+                          </span>
+                        </Tooltip>
+                      </TableCell>
+
+                      {/* Events */}
+                      <TableCell>
+                        <Typography
+                          typography="s2_1"
+                          fontWeight="fontWeightMedium"
+                          color="text.primary"
+                          sx={{ fontFeatureSettings: "'tnum'" }}
+                        >
+                          {fmt(row.trace_count)}
+                        </Typography>
+                      </TableCell>
+
+                      {/* Users */}
+                      <TableCell>
+                        <Typography
+                          typography="s2_1"
+                          color="text.secondary"
+                          sx={{ fontFeatureSettings: "'tnum'" }}
+                        >
+                          {fmt(row.users_affected)}
+                        </Typography>
+                      </TableCell>
+
+                      {/* Fix Layer */}
+                      <TableCell>
+                        <FixLayerChip layer={row.fix_layer} />
+                      </TableCell>
+
+                      {/* Trend sparkline */}
+                      <TableCell sx={{ p: "0 8px !important" }}>
+                        <ErrorTrendSparkline
+                          data={row.trends}
+                          severity={row.severity}
+                        />
+                      </TableCell>
+
+                      {/* Last seen */}
+                      <TableCell>
+                        <Typography
+                          typography="s3"
+                          color="text.disabled"
+                          noWrap
+                        >
+                          {row.lastSeenHuman ?? humanizeTime(row.last_seen)}
+                        </Typography>
+                      </TableCell>
+
+                      {/* Actions */}
+                      <TableCell onClick={(e) => e.stopPropagation()}>
+                        <Tooltip title="View details" arrow>
+                          <IconButton
+                            size="small"
+                            sx={{
+                              opacity: 0,
+                              transition: "opacity 0.15s",
+                              ".MuiTableRow-root:hover &": { opacity: 1 },
+                            }}
+                            onClick={() => handleRowClick(row.cluster_id)}
+                          >
+                            <Iconify
+                              icon="solar:arrow-right-linear"
+                              width={16}
+                            />
+                          </IconButton>
+                        </Tooltip>
+                      </TableCell>
+                    </TableRow>
+                  );
+                }),
+              ])
             )}
           </TableBody>
         </Table>

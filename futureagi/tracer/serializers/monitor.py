@@ -3,6 +3,11 @@ import json
 from rest_framework import serializers
 
 from accounts.serializers.user import UserSerializer
+from tfc.utils.api_serializers import (
+    ApiErrorObjectSerializer,
+    ApiErrorResponseSerializer,
+)
+from tfc.utils.serializer_fields import JsonValueField
 from tfc.utils.ssrf_guard import SsrfBlocked
 from tfc.utils.webhook_delivery import validate_webhook_url
 from tracer.models.custom_eval_config import CustomEvalConfig
@@ -24,6 +29,21 @@ from tracer.serializers.filters import (
 from tracer.utils.monitor import uses_choice_threshold
 
 OBSERVATION_SPAN_TYPES = [t[0] for t in ObservationSpan.OBSERVATION_SPAN_TYPES]
+
+
+class UserAlertMonitorCreateResponseSerializer(serializers.Serializer):
+    """The existing HTTP 200 GeneralMethods string-result envelope, not a model."""
+
+    status = serializers.ChoiceField(choices=[True])
+    result = serializers.CharField()
+
+
+class UserAlertMonitorEntitlementResponseSerializer(ApiErrorResponseSerializer):
+    """FeatureUnavailable as emitted by custom_exception_handler before creation."""
+
+    error = ApiErrorObjectSerializer()  # type: ignore[assignment]  # nested object replaces the base string field
+    upgrade_required = serializers.BooleanField()
+    upgrade_cta = JsonValueField(required=False)
 
 
 class UserAlertMonitorListQuerySerializer(serializers.Serializer):
@@ -59,7 +79,7 @@ class UserAlertMonitorListItemSerializer(serializers.Serializer):
     updated_at = serializers.DateTimeField()
     metric_type = serializers.CharField()
     filters = serializers.JSONField(allow_null=True)
-    status = serializers.ChoiceField(choices=["triggered", "healthy"])
+    status = serializers.ChoiceField(choices=["triggered", "healthy", "needs_project"])
     no_of_alerts = serializers.IntegerField(min_value=0)
     last_triggered = serializers.DateTimeField(allow_null=True)
     is_mute = serializers.BooleanField()
@@ -88,13 +108,21 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
     )
     name = serializers.CharField(required=True)
     metric_name = serializers.SerializerMethodField()
+    # Switching from email to webhook explicitly clears the email channel.
+    notification_emails = serializers.ListField(
+        child=serializers.EmailField(), required=False, allow_empty=True
+    )
 
     class Meta:
         model = UserAlertMonitor
         fields = "__all__"
-        read_only_fields = ("last_checked_at", "logs", "deleted", "deleted_at")
-        # Switching from email to webhook explicitly clears the email channel.
-        extra_kwargs = {"notification_emails": {"allow_empty": True}}
+        read_only_fields = (
+            "last_checked_at",
+            "last_derived_run_id",
+            "logs",
+            "deleted",
+            "deleted_at",
+        )
 
     def get_metric_name(self, obj):
         if obj.metric_type == MonitorMetricTypeChoices.EVALUATION_METRICS.value:
@@ -156,6 +184,52 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
         metric = data.get("metric")
         project = data.get("project")
         threshold_metric_value = data.get("threshold_metric_value")
+        if data.get("alert_when", "point") == "confident" and (
+            metric_type != MonitorMetricTypeChoices.DERIVED_METRIC.value
+            or data.get("threshold_type") != "static"
+            or data.get("threshold_operator") not in ("greater_than", "less_than")
+        ):
+            raise serializers.ValidationError(
+                {
+                    "alert_when": "Confidence gating requires a derived metric with a static above/below threshold."
+                }
+            )
+
+        if metric_type == MonitorMetricTypeChoices.DERIVED_METRIC.value:
+            from uuid import UUID
+
+            from tracer.models.derived_metric import DerivedMetric
+
+            try:
+                metric_id = UUID(str(metric))
+            except (ValueError, TypeError) as exc:
+                raise serializers.ValidationError(
+                    {"metric": "Select a derived metric."}
+                ) from exc
+            workspace = data.get("workspace") or getattr(
+                self.instance, "workspace", None
+            )
+            if not DerivedMetric.objects.filter(
+                pk=metric_id,
+                project=project,
+                workspace=workspace,
+                organization=data.get("organization"),
+                deleted=False,
+            ).exists():
+                raise serializers.ValidationError(
+                    {
+                        "metric": "Derived metric is not available in this project/workspace."
+                    }
+                )
+            if (
+                data.get("threshold_type") != "static"
+                or data.get("filters")
+                or threshold_metric_value
+            ):
+                raise serializers.ValidationError(
+                    "Derived metrics use static thresholds and the filters frozen into their runs."
+                )
+            return False
 
         if metric_type == MonitorMetricTypeChoices.EVALUATION_METRICS.value:
             if not metric:
@@ -312,7 +386,30 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
         return validated_data
 
 
-class UserAlertMonitorBulkMuteRequestSerializer(StrictInputSerializer):
+class UserAlertMonitorBulkSelectionFilterSerializer(serializers.Serializer):
+    """List filters a ``select_all`` bulk action applies, as the list does."""
+
+    # Not trimmed: the list reads these query parameters as sent, so a bulk
+    # action must match the same rows the list showed.
+    search_text = serializers.CharField(
+        required=False, allow_blank=True, trim_whitespace=False
+    )
+    project_id = serializers.ListField(
+        child=serializers.UUIDField(), required=False, default=list
+    )
+    status = serializers.ListField(
+        child=serializers.ChoiceField(choices=["triggered", "healthy"]),
+        required=False,
+        default=list,
+    )
+    metric_type = serializers.ListField(
+        child=serializers.CharField(trim_whitespace=False), required=False, default=list
+    )
+
+
+class UserAlertMonitorBulkMuteRequestSerializer(
+    StrictInputSerializer, UserAlertMonitorBulkSelectionFilterSerializer
+):
     ids = serializers.ListField(
         child=serializers.UUIDField(),
         required=False,
@@ -629,16 +726,19 @@ class FetchGraphSerializer(StrictInputSerializer):
     )
 
 
-_FETCH_GRAPH_POINT_SCHEMA = {
-    "type": "object",
-    "required": ["timestamp", "value"],
-    "properties": {
-        "timestamp": {"type": "string"},
-        "value": {"type": "number"},
-        "primary_traffic": {"type": "number"},
-    },
-    "additionalProperties": True,
-}
+def _fetch_graph_point_schema(*, nullable=False):
+    return {
+        "type": "object",
+        "required": ["timestamp", "value"],
+        "properties": {
+            "timestamp": {"type": "string"},
+            "value": {"type": "number", **({"x-nullable": True} if nullable else {})},
+            "primary_traffic": {"type": "number"},
+        },
+        "additionalProperties": True,
+    }
+
+
 _FETCH_GRAPH_METADATA_PROPERTIES = {
     "query_complete": {"type": "boolean"},
     "query_status": {
@@ -657,19 +757,27 @@ _FETCH_GRAPH_METRIC_STATISTIC_SCHEMA = {
     "type": "string",
     "enum": list(OBSERVE_GRAPH_METRIC_STATISTIC_CHOICES),
 }
-_FETCH_GRAPH_SERIES_SCHEMA = {
-    "type": "object",
-    "required": ["data", "query_complete", "query_status", "query_sampled"],
-    "properties": {
-        "metric_name": {"type": "string"},
-        "id": {"type": "string"},
-        "name": {"type": "string"},
-        # System-metric series only; latency is always "mean".
-        "metric_statistic": _FETCH_GRAPH_METRIC_STATISTIC_SCHEMA,
-        "data": {"type": "array", "items": _FETCH_GRAPH_POINT_SCHEMA},
-        **_FETCH_GRAPH_METADATA_PROPERTIES,
-    },
-}
+
+
+def _fetch_graph_series_schema(*, nullable=False):
+    return {
+        "type": "object",
+        "required": ["data", "query_complete", "query_status", "query_sampled"],
+        "properties": {
+            "metric_name": {"type": "string"},
+            "id": {"type": "string"},
+            "name": {"type": "string"},
+            # System-metric series only; latency is always "mean".
+            "metric_statistic": _FETCH_GRAPH_METRIC_STATISTIC_SCHEMA,
+            "data": {
+                "type": "array",
+                "items": _fetch_graph_point_schema(nullable=nullable),
+            },
+            **_FETCH_GRAPH_METADATA_PROPERTIES,
+        },
+    }
+
+
 _FETCH_ALL_SYSTEM_METRICS_SCHEMA = {
     "type": "object",
     "required": [
@@ -683,7 +791,7 @@ _FETCH_ALL_SYSTEM_METRICS_SCHEMA = {
     ],
     "properties": {
         **{
-            metric: {"type": "array", "items": _FETCH_GRAPH_POINT_SCHEMA}
+            metric: {"type": "array", "items": _fetch_graph_point_schema()}
             for metric in ("latency", "tokens", "cost", "traffic")
         },
         "system_metric_statistics": {
@@ -694,9 +802,11 @@ _FETCH_ALL_SYSTEM_METRICS_SCHEMA = {
     },
     "additionalProperties": True,
 }
+# A populated evaluation bucket can have traffic but no resolved verdict.
+_FETCH_NULLABLE_SERIES_SCHEMA = _fetch_graph_series_schema(nullable=True)
 _FETCH_EVAL_GRAPH_SERIES_SCHEMA = {
     "type": "array",
-    "items": _FETCH_GRAPH_SERIES_SCHEMA,
+    "items": _FETCH_NULLABLE_SERIES_SCHEMA,
 }
 
 
@@ -705,13 +815,13 @@ class FetchGraphResultField(serializers.JSONField):
 
     class Meta:
         swagger_schema_fields = {
-            **_FETCH_GRAPH_SERIES_SCHEMA,
+            **_FETCH_NULLABLE_SERIES_SCHEMA,
             "description": (
                 "A single system-metric series, an all-system-metrics bundle, "
                 "or an array of evaluation series."
             ),
             "x-one-of": [
-                _FETCH_GRAPH_SERIES_SCHEMA,
+                _fetch_graph_series_schema(),
                 _FETCH_ALL_SYSTEM_METRICS_SCHEMA,
                 _FETCH_EVAL_GRAPH_SERIES_SCHEMA,
             ],

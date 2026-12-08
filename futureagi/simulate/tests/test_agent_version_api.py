@@ -6,7 +6,6 @@ Tests cover:
 - CreateAgentVersionView: POST /simulate/agent-definitions/{id}/versions/create/
 - AgentVersionDetailView: GET /simulate/agent-definitions/{id}/versions/{id}/
 - ActivateAgentVersionView: POST /simulate/agent-definitions/{id}/versions/{id}/activate/
-- DeleteAgentVersionView: DELETE /simulate/agent-definitions/{id}/versions/{id}/delete/
 - RestoreAgentVersionView: POST /simulate/agent-definitions/{id}/versions/{id}/restore/
 - AgentVersionEvalSummaryView: GET .../eval-summary/
 - AgentVersionCallExecutionView: GET .../call-executions/
@@ -201,9 +200,10 @@ class TestCreateAgentVersion:
             == 1
         )
 
-    def test_create_with_masked_api_key_preserves_existing_secret(
-        self, auth_client, agent_definition, agent_version
+    def test_unowned_shared_storage_requires_reentry(
+        self, auth_client, agent_definition, agent_version, settings
     ):
+        settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = True
         raw_api_key = "sk-version-preserve-secret-123456"
         agent_definition.provider = "vapi"
         agent_definition.api_key = raw_api_key
@@ -227,14 +227,10 @@ class TestCreateAgentVersion:
             format="json",
         )
 
-        assert response.status_code == status.HTTP_201_CREATED
-        agent_definition.refresh_from_db()
-        assert agent_definition.api_key == raw_api_key
-        version = agent_definition.latest_version
-        assert version.credentials.get_api_key() == raw_api_key
-        serialized = response.json()
-        assert raw_api_key not in str(serialized)
-        assert serialized["version"]["api_key"] == mask_key(raw_api_key)
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert agent_definition.version_count == 1
+        assert agent_definition.credentials_legacy.agent_version_id is None
+        assert raw_api_key not in str(response.json())
 
     def test_create_with_masked_api_key_preserves_direct_version_creds(
         self, auth_client, agent_definition, agent_version
@@ -478,58 +474,6 @@ class TestActivateAgentVersion:
     def test_unauthenticated(self, api_client, agent_definition, agent_version):
         response = api_client.post(
             _version_url(agent_definition.id, agent_version.id, "activate/")
-        )
-        assert response.status_code in [
-            status.HTTP_401_UNAUTHORIZED,
-            status.HTTP_403_FORBIDDEN,
-        ]
-
-
-# ============================================================================
-# TestDeleteAgentVersion
-# ============================================================================
-
-
-@pytest.mark.integration
-@pytest.mark.api
-class TestDeleteAgentVersion:
-    """Tests for DELETE /simulate/agent-definitions/{id}/versions/{id}/delete/"""
-
-    def test_delete_success(
-        self, auth_client, agent_definition, agent_version, second_version
-    ):
-        # Delete the archived version (not the only active one)
-        response = auth_client.delete(
-            _version_url(agent_definition.id, second_version.id, "delete/")
-        )
-        assert response.status_code == status.HTTP_200_OK
-        data = response.json()
-        assert data["message"] == "Agent version deleted successfully"
-
-    def test_cannot_delete_only_active(
-        self, auth_client, agent_definition, agent_version
-    ):
-        response = auth_client.delete(
-            _version_url(agent_definition.id, agent_version.id, "delete/")
-        )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert "Cannot delete the only active version" in response.json()["error"]
-
-    def test_agent_not_found(self, auth_client, agent_version):
-        response = auth_client.delete(
-            _version_url(uuid.uuid4(), agent_version.id, "delete/")
-        )
-        assert response.status_code == status.HTTP_404_NOT_FOUND
-
-    def test_version_not_found(self, auth_client, agent_definition):
-        response = auth_client.delete(
-            _version_url(agent_definition.id, uuid.uuid4(), "delete/")
-        )
-        assert response.status_code == status.HTTP_404_NOT_FOUND
-
-    def test_unauthenticated(self, api_client, agent_definition, agent_version):
-        response = api_client.delete(
-            _version_url(agent_definition.id, agent_version.id, "delete/")
         )
         assert response.status_code in [
             status.HTTP_401_UNAUTHORIZED,
@@ -1043,6 +987,7 @@ class TestCreateAgentVersionObservability:
                 agent,
                 {
                     "agent_name": "After Rename",
+                    "provider": "vapi",
                     "api_key": "new-test-key",
                     "assistant_id": "new-assistant",
                     "observability_enabled": True,
@@ -1065,7 +1010,9 @@ class TestCreateAgentVersionObservability:
     def test_version_turn_on_without_agent_id_is_refused_by_the_switch(
         self, auth_client, organization, workspace
     ):
-        agent = _agent(organization, workspace, inbound=False, assistant_id=None)
+        agent = _agent(
+            organization, workspace, api_key="", inbound=False, assistant_id=None
+        )
         created = _created()
         versions = AgentVersion.objects.filter(agent_definition=agent).count()
 
@@ -1092,9 +1039,11 @@ class TestCreateAgentVersionObservability:
     def test_switch_runs_after_credentials_and_before_the_snapshot(
         self, auth_client, organization, workspace
     ):
-        agent = _agent(organization, workspace)
+        agent = _agent(organization, workspace, api_key="")
         order = []
-        real_sync = agent_version_views.sync_provider_credentials
+        from simulate.services.voice_binding_writer import WritePlan
+
+        real_sync = WritePlan.apply
         real_switch = agent_version_views.set_agent_observability
         real_snapshot = AgentVersion.create_snapshot
 
@@ -1112,7 +1061,7 @@ class TestCreateAgentVersionObservability:
 
         with (
             seams(make_summary(agent_definition_id=agent.id)),
-            patch.object(agent_version_views, "sync_provider_credentials", sync),
+            patch.object(WritePlan, "apply", sync),
             patch.object(agent_version_views, "set_agent_observability", switch),
             patch.object(AgentVersion, "create_snapshot", snapshot),
         ):
@@ -1142,7 +1091,7 @@ class TestCreateAgentVersionObservability:
     def test_new_version_keeps_observability_on(
         self, auth_client, organization, workspace
     ):
-        agent = _agent_with_row(organization, workspace, enabled=True)
+        agent = _agent_with_row(organization, workspace, api_key="", enabled=True)
         refusing = make_summary(missing=("credential", "provider_agent_id"))
         with seams(refusing) as (read_summary, read_list):
             response = _create_version(
@@ -1160,7 +1109,7 @@ class TestCreateAgentVersionObservability:
         self, auth_client, organization, workspace
     ):
         for kind in (None, "hosted", "endpoint"):
-            agent = _agent_with_row(organization, workspace, enabled=True)
+            agent = _agent_with_row(organization, workspace, api_key="", enabled=True)
             with seams(make_summary(agent_definition_id=agent.id, kind=kind)):
                 response = _create_version(auth_client, agent, {})
             assert response.status_code == status.HTTP_201_CREATED
@@ -1168,7 +1117,7 @@ class TestCreateAgentVersionObservability:
             assert _newest_snapshot(agent)[1]["observability_enabled"] is False
 
         # An explicit false does the same.
-        agent = _agent_with_row(organization, workspace, enabled=True)
+        agent = _agent_with_row(organization, workspace, api_key="", enabled=True)
         with seams(make_summary(agent_definition_id=agent.id)):
             response = _create_version(
                 auth_client, agent, {"observability_enabled": False}
@@ -1186,7 +1135,7 @@ class TestCreateAgentVersionObservability:
         }
 
         # On stays on, and the version records it.
-        agent = _agent_with_row(organization, workspace, enabled=True)
+        agent = _agent_with_row(organization, workspace, api_key="", enabled=True)
         with seams(make_summary(agent_definition_id=agent.id, **source)):
             response = _create_version(auth_client, agent, {})
         assert response.status_code == status.HTTP_201_CREATED
@@ -1194,14 +1143,14 @@ class TestCreateAgentVersionObservability:
         assert _newest_snapshot(agent)[1]["observability_enabled"] is True
 
         # Off stays off, with no refusal for a summary that would refuse a turn-on.
-        agent = _agent_with_row(organization, workspace, enabled=False)
+        agent = _agent_with_row(organization, workspace, api_key="", enabled=False)
         with seams(make_summary(agent_definition_id=agent.id, **source)):
             response = _create_version(auth_client, agent, {})
         assert response.status_code == status.HTTP_201_CREATED
         assert _stored(agent.observability_provider)[1] is False
 
         # No row stays no row.
-        bare = _agent(organization, workspace)
+        bare = _agent(organization, workspace, api_key="")
         created = _created()
         with seams(make_summary(agent_definition_id=bare.id, **source)):
             response = _create_version(auth_client, bare, {})
@@ -1209,7 +1158,7 @@ class TestCreateAgentVersionObservability:
         assert _created() == created
 
         # A false that is sent turns it off for a code agent too.
-        agent = _agent_with_row(organization, workspace, enabled=True)
+        agent = _agent_with_row(organization, workspace, api_key="", enabled=True)
         with seams(make_summary(agent_definition_id=agent.id, **source)):
             response = _create_version(
                 auth_client, agent, {"observability_enabled": False}
@@ -1222,7 +1171,7 @@ class TestCreateAgentVersionObservability:
         self, auth_client, organization, workspace, delete
     ):
         # The link still points at the deleted row, whose enabled column says on.
-        agent = _agent_with_row(organization, workspace, enabled=True)
+        agent = _agent_with_row(organization, workspace, api_key="", enabled=True)
         delete(agent)
         created = _created()
         summary = make_summary(agent_definition_id=agent.id, kind="source")
@@ -1249,7 +1198,7 @@ class TestCreateAgentVersionObservability:
     ):
         # The user deleted the project, so the link is off. One save with the
         # box on, the web app's path, makes the new project and row.
-        agent = _agent_with_row(organization, workspace, enabled=True)
+        agent = _agent_with_row(organization, workspace, api_key="", enabled=True)
         dead = agent.observability_provider
         _delete_project(agent)
         projects, rows = _created()
@@ -1269,7 +1218,7 @@ class TestCreateAgentVersionObservability:
     def test_save_with_false_after_the_project_is_deleted_makes_nothing(
         self, auth_client, organization, workspace
     ):
-        agent = _agent_with_row(organization, workspace, enabled=True)
+        agent = _agent_with_row(organization, workspace, api_key="", enabled=True)
         _delete_project(agent)
         created = _created()
         with seams(make_summary(agent_definition_id=agent.id)):
@@ -1285,7 +1234,7 @@ class TestCreateAgentVersionObservability:
     def test_agent_page_reads_off_after_the_project_is_deleted(
         self, auth_client, organization, workspace
     ):
-        agent = _agent_with_row(organization, workspace, enabled=True)
+        agent = _agent_with_row(organization, workspace, api_key="", enabled=True)
         version = agent.create_version(
             description="while on",
             commit_message="while on",
@@ -1315,7 +1264,7 @@ class TestCreateAgentVersionObservability:
         self, auth_client, organization, workspace
     ):
         # The form starts from the snapshot it opened and sends it back as is.
-        agent = _agent_with_row(organization, workspace, enabled=True)
+        agent = _agent_with_row(organization, workspace, api_key="", enabled=True)
         version = agent.create_version(
             description="while on",
             commit_message="while on",
@@ -1344,7 +1293,7 @@ class TestCreateAgentVersionObservability:
     ):
         # The Update Keys dialog on the test-run page starts from the version
         # that page shows and saves through the version-create endpoint.
-        agent = _agent_with_row(organization, workspace, enabled=True)
+        agent = _agent_with_row(organization, workspace, api_key="", enabled=True)
         version = agent.create_version(
             description="while on",
             commit_message="while on",
@@ -1388,7 +1337,7 @@ class TestCreateAgentVersionObservability:
     def test_double_submit_after_the_project_is_deleted_makes_one_project(
         self, auth_client, organization, workspace
     ):
-        agent = _agent_with_row(organization, workspace, enabled=True)
+        agent = _agent_with_row(organization, workspace, api_key="", enabled=True)
         _delete_project(agent)
         projects, rows = _created()
 
@@ -1414,7 +1363,11 @@ class TestCreateAgentVersionObservability:
         self, auth_client, organization, workspace
     ):
         agent = _agent_with_row(
-            organization, workspace, enabled=True, agent_name="Before Rename"
+            organization,
+            workspace,
+            api_key="",
+            enabled=True,
+            agent_name="Before Rename",
         )
         dead_id = agent.observability_provider_id
         agent.create_version(
@@ -1443,7 +1396,7 @@ class TestCreateAgentVersionObservability:
         assert _created() == created
 
     def test_project_error_is_500(self, auth_client, organization, workspace):
-        agent = _agent(organization, workspace, agent_name="Before Rename")
+        agent = _agent(organization, workspace, api_key="", agent_name="Before Rename")
         versions = AgentVersion.objects.filter(agent_definition=agent).count()
         created = _created()
         with (
@@ -1485,7 +1438,7 @@ class TestCreateAgentVersionObservability:
     def test_double_submit_gives_the_agent_one_project_and_one_row(
         self, auth_client, organization, workspace
     ):
-        agent = _agent(organization, workspace, description="Before")
+        agent = _agent(organization, workspace, api_key="", description="Before")
 
         # Both submits read the agent before either one switched it on.
         with seams(make_summary(agent_definition_id=agent.id)), stale_copies(agent):
@@ -1508,7 +1461,7 @@ class TestCreateAgentVersionObservability:
     def test_version_view_never_writes_the_link_and_keeps_other_writes(
         self, auth_client, organization, workspace
     ):
-        agent = _agent_with_row(organization, workspace, enabled=True)
+        agent = _agent_with_row(organization, workspace, api_key="", enabled=True)
         # Another copy writes a field, and clears the link, after this one is read.
         with stale_copies(agent, count=1):
             AgentDefinition.no_workspace_objects.filter(pk=agent.pk).update(
@@ -1533,7 +1486,7 @@ class TestCreateAgentVersionObservability:
     def test_version_saves_a_changed_knowledge_base(
         self, auth_client, organization, workspace
     ):
-        agent = _agent(organization, workspace)
+        agent = _agent(organization, workspace, api_key="")
         knowledge_base = KnowledgeBaseFile.objects.create(
             name="kb", organization=organization
         )
@@ -1548,7 +1501,7 @@ class TestCreateAgentVersionObservability:
     def test_version_without_changed_fields_does_not_update_the_agent(
         self, auth_client, organization, workspace
     ):
-        agent = _agent(organization, workspace)
+        agent = _agent(organization, workspace, api_key="")
         seen, recording = _statements()
         with recording:
             response = _create_version(auth_client, agent, {})

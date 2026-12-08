@@ -60,6 +60,44 @@ def _room_name(call_id: str) -> str:
     return f"call_{call_id}"
 
 
+async def _call_organization_id(call_id: str) -> str:
+    """The organization that owns the call execution."""
+    from simulate.models.test_execution import CallExecution
+
+    rows = CallExecution.objects.filter(id=call_id).values_list(
+        "test_execution__run_test__organization_id", flat=True
+    )
+    org_id = await rows.afirst()
+    if org_id is None:
+        raise CallExecution.DoesNotExist(f"CallExecution {call_id} not found")
+    return str(org_id)
+
+
+async def _dispatch_call_token(
+    call_id: str, voice_settings: dict[str, Any] | None, workflow_id: str
+) -> dict[str, str]:
+    """The agent worker's credential for this dispatch of the call, as the
+    dispatch metadata entry; empty while per-call tokens are off."""
+    from simulate.services.voice_call_tokens import (
+        call_token_ttl,
+        call_tokens_enabled,
+        mint_call_token,
+    )
+
+    if not call_tokens_enabled():
+        return {}
+    org_id = await _call_organization_id(call_id)
+    token = mint_call_token(
+        call_id, org_id, call_token_ttl(voice_settings), workflow_id=workflow_id
+    )
+    return {"call_token": token}
+
+
+def _without_call_token(metadata: dict[str, Any] | None) -> dict[str, Any]:
+    """Workflow metadata for dispatch; only dispatch itself sets a call token."""
+    return {k: v for k, v in (metadata or {}).items() if k != "call_token"}
+
+
 def _run_async(coro):
     """Run an async coroutine from sync context.
 
@@ -136,33 +174,53 @@ class LivekitService(VoiceServiceBlueprint):
             )
             room = await create_room(lkapi, room_name, metadata=room_metadata)
 
-            # Persist workflow_id so the room_finished webhook can signal
-            # the correct Temporal workflow (normal vs rerun have different
-            # workflow IDs).  Must happen before SIP dial — the call could
-            # complete very quickly (busy signal) and the webhook must find it.
-            workflow_id = (input.metadata or {}).get("workflow_id", "")
-            if workflow_id:
-                from simulate.models.test_execution import CallExecution
+            # Persist the room and workflow_id so the room_finished webhook can
+            # signal the correct Temporal workflow (normal vs rerun have
+            # different workflow IDs).  Must happen before SIP dial — the call
+            # could complete very quickly (busy signal) and the webhook must
+            # find it. The stored room is the call's room from dispatch on.
+            # The worker signals only the workflow its dispatch metadata names,
+            # this same value, so a call stored without one has none to signal.
+            # A rerun reuses the call: an earlier run's egress and provider
+            # call id are cleared so this run's worker records and binds its own.
+            # The stored workflow is this dispatch's, which the worker's call
+            # token names, so a token from an earlier dispatch stops working.
+            from simulate.models.test_execution import CallExecution
 
-                ce = await CallExecution.objects.aget(id=input.call_id)
-                pd = ce.provider_call_data or {}
-                lk = pd.setdefault(PROVIDER_KEY, {})
+            workflow_id = (input.metadata or {}).get("workflow_id", "")
+            ce = await CallExecution.objects.aget(id=input.call_id)
+            pd = ce.provider_call_data or {}
+            lk = pd.setdefault(PROVIDER_KEY, {})
+            lk["room_name"] = room_name
+            lk.pop("egress_id", None)
+            if workflow_id:
                 lk["workflow_id"] = workflow_id
-                ce.provider_call_data = pd
-                await ce.asave(update_fields=["provider_call_data"])
+            else:
+                lk.pop("workflow_id", None)
+            ce.provider_call_data = pd
+            ce.service_provider_call_id = None
+            await ce.asave(
+                update_fields=["provider_call_data", "service_provider_call_id"]
+            )
 
             # Egress (recording) is started by the agent worker, not here.
             # The agent worker starts egress in its entrypoint so recording
             # begins when the agent is ready, keeping timestamp alignment simple.
 
-            # 2. Dispatch agent with persona metadata
+            # 2. Dispatch agent with persona metadata. The call token, while
+            #    tokens are on, goes in the dispatch metadata, which only the
+            #    dispatched agent gets.
+            call_token = await _dispatch_call_token(
+                input.call_id, input.voice_settings, workflow_id
+            )
             metadata = json.dumps(
                 {
                     "system_prompt": input.system_prompt,
                     "voice_settings": input.voice_settings or {},
                     "call_id": input.call_id,
                     "backend_url": self.config.backend_callback_url,
-                    **(input.metadata or {}),
+                    **_without_call_token(input.metadata),
+                    **call_token,
                 }
             )
             dispatch = await lkapi.agent_dispatch.create_dispatch(
@@ -278,7 +336,11 @@ class LivekitService(VoiceServiceBlueprint):
             )
             room = await create_room(lkapi, room_name, metadata=room_metadata)
 
-            # 3. Store workflow_id and outbound flag in DB
+            # 3. Store workflow_id and outbound flag in DB. A rerun reuses the
+            #    call: an earlier run's egress and provider call id (its SIP
+            #    room) are cleared so this run's worker records and binds its own.
+            #    The stored workflow is this dispatch's, which the worker's call
+            #    token names, so a token from an earlier dispatch stops working.
             workflow_id = (input.metadata or {}).get("workflow_id", "")
             call_execution = await CallExecution.objects.aget(
                 id=input.call_execution_id
@@ -288,12 +350,21 @@ class LivekitService(VoiceServiceBlueprint):
             lk_meta["outbound_sip"] = True
             lk_meta["backend_url"] = self.config.backend_callback_url
             lk_meta["room_name"] = room_name
+            lk_meta.pop("egress_id", None)
             if workflow_id:
                 lk_meta["workflow_id"] = workflow_id
+            else:
+                lk_meta.pop("workflow_id", None)
             call_execution.provider_call_data = provider_data
-            await call_execution.asave(update_fields=["provider_call_data"])
+            call_execution.service_provider_call_id = None
+            await call_execution.asave(
+                update_fields=["provider_call_data", "service_provider_call_id"]
+            )
 
             # 4. Dispatch agent with full config (same as inbound)
+            call_token = await _dispatch_call_token(
+                input.call_execution_id, input.voice_settings, workflow_id
+            )
             dispatch_metadata = json.dumps(
                 {
                     "system_prompt": input.system_prompt,
@@ -301,7 +372,8 @@ class LivekitService(VoiceServiceBlueprint):
                     "call_id": input.call_execution_id,
                     "backend_url": self.config.backend_callback_url,
                     "outbound_sip": True,
-                    **(input.metadata or {}),
+                    **_without_call_token(input.metadata),
+                    **call_token,
                 }
             )
             dispatch = await lkapi.agent_dispatch.create_dispatch(
@@ -917,7 +989,7 @@ class LivekitService(VoiceServiceBlueprint):
         usage = provider_data.get("usage", {})
 
         if not usage:
-            return CostBreakdown()
+            return CostBreakdown(usage_snapshot={})
 
         costs = calculate_call_costs(
             usage,
@@ -930,6 +1002,7 @@ class LivekitService(VoiceServiceBlueprint):
             llm=float(costs["llm"]),
             tts=float(costs["tts"]),
             storage=float(costs["storage"]),
+            usage_snapshot=usage,
         )
 
     async def fetch_and_store_call_data(

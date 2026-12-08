@@ -5,11 +5,37 @@ import {
   POSTHOG_KEY,
   POSTHOG_HOST,
 } from "src/config-global";
-import { SESSION_REPLAY_URL_BLOCKLIST } from "src/utils/sessionReplayPolicy";
+import {
+  isSessionReplayBlockedPath,
+  SESSION_REPLAY_URL_BLOCKLIST,
+} from "src/utils/sessionReplayPolicy";
+import {
+  clearOrganizationFlagsPending,
+  currentOrganizationGroup,
+  markOrganizationFlagsPending,
+} from "./organizationFlags";
 
-const posthogHost = POSTHOG_HOST || "https://us.i.posthog.com";
-
+// Read at call time: some test suites mock the config module without this value.
+const recordingEnabledByConfig = () => CURRENT_ENVIRONMENT !== "local";
 let initialized = false;
+let replayBlocked = false;
+
+export const syncPostHogReplay = (pathname) => {
+  if (!initialized || !recordingEnabledByConfig()) return;
+  const blocked = isSessionReplayBlockedPath(pathname);
+  if (blocked === replayBlocked) return;
+
+  // A recorder still loading on entry to /auth can start after stop. An active
+  // recorder can also copy the destination href during pushState, before the
+  // React effect calls stop. Both cases require the project replay URL blocklist.
+  try {
+    if (blocked) posthog.stopSessionRecording();
+    else posthog.startSessionRecording();
+    replayBlocked = blocked;
+  } catch (error) {
+    logger.error("Failed to update PostHog recording:", error);
+  }
+};
 
 export const initPostHog = () => {
   if (initialized || !POSTHOG_KEY) {
@@ -22,8 +48,9 @@ export const initPostHog = () => {
   }
 
   try {
+    replayBlocked = isSessionReplayBlockedPath(window.location.pathname);
     posthog.init(POSTHOG_KEY, {
-      api_host: posthogHost,
+      api_host: POSTHOG_HOST || "https://us.i.posthog.com",
       // Share cookie across *.futureagi.com so UTM/session survives marketing → app
       cross_subdomain_cookie: true,
       cookie_domain: ".futureagi.com",
@@ -36,9 +63,7 @@ export const initPostHog = () => {
         maskInputOptions: {
           password: true,
         },
-        // PostHog is the retained replay provider. Pause replay on grids and
-        // dashboards where a large mutation stream can otherwise dominate the
-        // renderer heap. The SDK automatically resumes after leaving the route.
+        // Do not record authentication pages or configured dashboard routes.
         urlBlocklist: SESSION_REPLAY_URL_BLOCKLIST,
       },
       // Capture performance / web vitals
@@ -48,8 +73,8 @@ export const initPostHog = () => {
       capture_pageview: "history_change",
       // Feature flags — load on init
       advanced_disable_feature_flags: false,
-      // Disable in local dev
-      disable_session_recording: CURRENT_ENVIRONMENT === "local",
+      // posthog-js 1.360.2 session-recording.js:63–66 checks this before loading.
+      disable_session_recording: !recordingEnabledByConfig() || replayBlocked,
       loaded: (ph) => {
         // Debug mode in non-production
         if (CURRENT_ENVIRONMENT !== "production") {
@@ -119,11 +144,18 @@ export const identifyPostHogUser = (userData = {}) => {
       Object.keys(setOnce).length ? setOnce : undefined,
     );
 
-    // Group: Organization (type 0)
+    // Group: Organization (type 0). A rename sets only display_name, so it
+    // wins over name, as on the backend (analytics/product_events.py).
     if (organization?.id) {
+      const previousOrganization = currentOrganizationGroup();
       posthog.group("organization", organization.id, {
-        name: organization.name || organization.display_name,
+        name: organization.display_name || organization.name,
       });
+      // The flags PostHog holds were computed without this organization
+      // until the reload group() schedules comes back.
+      if (previousOrganization !== organization.id) {
+        markOrganizationFlagsPending();
+      }
     }
 
     // Group: Workspace (type 1)
@@ -142,6 +174,7 @@ export const identifyPostHogUser = (userData = {}) => {
  */
 export const resetPostHogUser = () => {
   if (!initialized) return;
+  clearOrganizationFlagsPending();
   try {
     posthog.reset();
   } catch (error) {

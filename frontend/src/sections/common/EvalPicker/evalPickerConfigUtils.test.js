@@ -1,3 +1,4 @@
+import { taskCodeInputs } from "src/utils/codeEvalParams";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -6,6 +7,8 @@ import {
   contextOptionsForRowType,
   extractCodeEvaluateParams,
   getSourceModeVariables,
+  hostContextDefaults,
+  sendableContextOptions,
 } from "./evalPickerConfigUtils";
 
 describe("contextOptionsForRowType", () => {
@@ -58,6 +61,25 @@ describe("buildDataInjection", () => {
       span_context: true,
       call_context: true,
     });
+  });
+});
+
+describe("task JavaScript entry point selection", () => {
+  const main = "function main({ vote }) { return evaluate[vote]; }";
+
+  it("uses main when evaluate is a constant lookup object", () => {
+    expect(taskCodeInputs(`const evaluate = { yes: 1, no: 0 }; ${main}`, "javascript"))
+      .toEqual([{ name: "vote", required: true }]);
+  });
+
+  it("prefers callable evaluate over main", () => {
+    expect(taskCodeInputs(`${main} const evaluate = ({ choice }) => choice;`, "javascript"))
+      .toEqual([{ name: "choice", required: true }]);
+  });
+
+  it("does not guess main for an evaluate initializer of unknown type", () => {
+    expect(taskCodeInputs(`const evaluate = getEvaluator(); ${main}`, "javascript"))
+      .toBeNull();
   });
 });
 
@@ -321,5 +343,46 @@ describe("getSourceModeVariables", () => {
         compositeUnionKeys: ["child_input", "child_output"],
       }),
     ).toEqual(["child_input", "child_output"]);
+  });
+});
+
+describe("host context defaults", () => {
+  const HOSTED = ["call_context"];
+
+  it("ticks the host's default only for an agent eval on an ordinary model", () => {
+    expect(hostContextDefaults(HOSTED, "agent", "turing_large")).toEqual(
+      HOSTED,
+    );
+    expect(hostContextDefaults(HOSTED, "code", "turing_large")).toEqual([]);
+    expect(hostContextDefaults(HOSTED, "llm", "turing_large")).toEqual([]);
+    expect(hostContextDefaults(HOSTED, "agent", "jev-latest")).toEqual([]);
+    expect(
+      hostContextDefaults(HOSTED, "agent", "decision/openrouter/liquid/d1"),
+    ).toEqual([]);
+    expect(hostContextDefaults(null, "agent", "turing_large")).toEqual([]);
+  });
+
+  it("never sends a host default to an eval that cannot read it", () => {
+    expect(
+      sendableContextOptions(HOSTED, HOSTED, "agent", "turing_large"),
+    ).toEqual(HOSTED);
+    expect(
+      sendableContextOptions(HOSTED, HOSTED, "agent", "jev-latest"),
+    ).toEqual(["variables_only"]);
+    expect(
+      sendableContextOptions(
+        ["call_context", "dataset_row"],
+        HOSTED,
+        "code",
+        "turing_large",
+      ),
+    ).toEqual(["dataset_row"]);
+  });
+
+  it("sends the options as they are where no host default applies", () => {
+    const options = ["call_context"];
+    expect(sendableContextOptions(options, null, "code", "turing_large")).toBe(
+      options,
+    );
   });
 });

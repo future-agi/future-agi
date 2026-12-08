@@ -28,6 +28,9 @@ vi.mock("src/utils/axios", () => ({
   },
 }));
 
+const { NOT_PROVIDED } = await import(
+  "src/sections/simulate/environments/myEnvironments.constants"
+);
 const { createHarnessJob, preflightHarnessJob, uploadHarnessSecretFile } =
   await import("src/api/harness/harness");
 const { useRuntimePreflight } = await import("../useRuntimePreflight");
@@ -43,7 +46,6 @@ const {
   useBuildEnvironment,
   useUploadSecretFile,
   useRunSimulation,
-  useAdoptTemplate,
   useAddRunEvaluation,
   useRemoveAppliedEvaluation,
   useEnvironmentRunTest,
@@ -146,6 +148,67 @@ describe("useMyEnvironments", () => {
     });
   });
 
+  it("reads status counts, or marks them missing", async () => {
+    const counts = { building: 1, running: 0, completed: 30, failed: 6 };
+    listHarnessEnvironments.mockResolvedValue({
+      count: 0,
+      results: [],
+      status_counts: counts,
+    });
+    const first = makeWrapper();
+    const withCounts = renderHook(() => useMyEnvironments(), {
+      wrapper: first.Wrapper,
+    });
+    await waitFor(() => expect(withCounts.result.current.isSuccess).toBe(true));
+    expect(withCounts.result.current.data.statusCounts).toEqual(counts);
+
+    listHarnessEnvironments.mockResolvedValue({ count: 0, results: [] });
+    const second = makeWrapper();
+    const without = renderHook(() => useMyEnvironments(), {
+      wrapper: second.Wrapper,
+    });
+    await waitFor(() => expect(without.result.current.isSuccess).toBe(true));
+    expect(without.result.current.data.statusCounts).toBe(NOT_PROVIDED);
+  });
+
+  it("keeps the filters on the polled request", async () => {
+    listHarnessEnvironments.mockResolvedValue({
+      count: 1,
+      results: [
+        {
+          id: "env-b",
+          name: "b",
+          agent_type: "chat",
+          status: "building",
+          stage: "building",
+        },
+      ],
+    });
+    // The poll waits seconds between reads: move the clock rather than wait it out.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { Wrapper } = makeWrapper();
+      const filters = { search: "", status: "", agentType: "", agentId: "u1" };
+      renderHook(() => useMyEnvironments({ page: 0, pageSize: 25, filters }), {
+        wrapper: Wrapper,
+      });
+      await waitFor(() =>
+        expect(listHarnessEnvironments).toHaveBeenCalledTimes(1),
+      );
+      await vi.advanceTimersByTimeAsync(10000);
+      await waitFor(() =>
+        expect(
+          listHarnessEnvironments.mock.calls.length,
+        ).toBeGreaterThanOrEqual(2),
+      );
+      for (const [args] of listHarnessEnvironments.mock.calls) {
+        expect(args).toEqual({ page: 1, limit: 25, agentDefinitionId: "u1" });
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("requests the 1-indexed page for a later table page", async () => {
     const { Wrapper } = makeWrapper();
     renderHook(() => useMyEnvironments({ page: 2, pageSize: 10 }), {
@@ -166,7 +229,11 @@ describe("useMyEnvironments", () => {
       wrapper: Wrapper,
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.data).toEqual({ rows: [], total: 0 });
+    expect(result.current.data).toEqual({
+      rows: [],
+      total: 0,
+      statusCounts: NOT_PROVIDED,
+    });
   });
 
   describe("polling", () => {
@@ -188,19 +255,58 @@ describe("useMyEnvironments", () => {
       return { queryClient, query, unmount: view.unmount };
     };
 
-    it("polls every 3s while a row is still building", async () => {
+    it("polls every 10s while a row is still building", async () => {
       listHarnessEnvironments.mockResolvedValue({
         count: 1,
         results: [envRow("env-b", "building")],
       });
       const { query, unmount } = await renderList();
-      expect(query.options.refetchInterval(query)).toBe(3000);
+      expect(query.options.refetchInterval(query)).toBe(10000);
+      unmount();
+    });
+
+    it("polls while a design is drafting or awaiting approval", async () => {
+      listHarnessEnvironments.mockResolvedValue({
+        count: 1,
+        results: [envRow("env-d", "designing")],
+      });
+      const { queryClient, query, unmount } = await renderList();
+      expect(query.options.refetchInterval(query)).toBe(10000);
+      queryClient.setQueryData(query.queryKey, {
+        count: 1,
+        results: [
+          { ...envRow("env-d", "awaiting_approval"), source_kind: "design" },
+        ],
+      });
+      expect(query.options.refetchInterval(query)).toBe(10000);
       unmount();
     });
 
     it("polls while one row is running among finished ones", async () => {
       const { query, unmount } = await renderList();
-      expect(query.options.refetchInterval(query)).toBe(3000);
+      expect(query.options.refetchInterval(query)).toBe(10000);
+      unmount();
+    });
+
+    it("polls slowly while the only building rows wait for approval", async () => {
+      listHarnessEnvironments.mockResolvedValue({
+        count: 2,
+        results: [
+          { ...envRow("env-w", "building"), stage: "awaiting_approval" },
+          envRow("env-c", "completed"),
+        ],
+      });
+      const { queryClient, query, unmount } = await renderList();
+      expect(query.options.refetchInterval(query)).toBe(30000);
+
+      queryClient.setQueryData(query.queryKey, {
+        count: 2,
+        results: [
+          { ...envRow("env-w", "building"), stage: "awaiting_approval" },
+          envRow("env-b", "building"),
+        ],
+      });
+      expect(query.options.refetchInterval(query)).toBe(10000);
       unmount();
     });
 
@@ -452,18 +558,6 @@ describe("useRunSimulation", () => {
     const out = await result.current.mutateAsync("env-x");
     expect(out.envId).toBe("env-x");
     expect(out.runId).toMatch(/^run-/);
-  });
-});
-
-describe("useAdoptTemplate", () => {
-  it("mints an env id from a template id without echoing the template", async () => {
-    const { Wrapper } = makeWrapper();
-    const { result } = renderHook(() => useAdoptTemplate(), {
-      wrapper: Wrapper,
-    });
-    const out = await result.current.mutateAsync("env-voice-support");
-    expect(out.envId).toMatch(/^env-/);
-    expect(out.templateId).toBeUndefined();
   });
 });
 

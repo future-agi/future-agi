@@ -50,6 +50,7 @@ import {
   getDefaultReasoningState,
   getOutputFormatForModelType,
   MODEL_TYPES,
+  needsOpenAiKey,
   replaceVariablesWithFields,
   transformDefaultData,
   transformParameterType,
@@ -675,13 +676,11 @@ export const RunPromptForm = React.forwardRef(
 
     // We have put this check here so that user is forced to put api key in case of Sample Dataset where a model is already selected
     const performExtraCheckForSampleDataset = (submitObject) => {
-      if (submitObject.config.model === "gpt-4o-mini") {
-        if (!apiKeysStatus.find((key) => key.provider === "openai")?.hasKey) {
-          enqueueSnackbar("Please configure OpenAI API key", {
-            variant: "error",
-          });
-          return true;
-        }
+      if (needsOpenAiKey(submitObject.config, apiKeysStatus)) {
+        enqueueSnackbar("Please configure OpenAI API key", {
+          variant: "error",
+        });
+        return true;
       }
       return false;
     };

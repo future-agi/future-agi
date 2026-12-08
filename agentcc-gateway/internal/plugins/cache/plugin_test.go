@@ -70,7 +70,7 @@ func TestPlugin_CacheHit(t *testing.T) {
 
 	// Pre-populate cache.
 	req := makeReq("gpt-4o", "hello")
-	key := BuildCacheKey("default", req)
+	key := BuildCacheKey(cache.NoOrgScope, "default", req)
 	cachedResp := makeResp("cached-1")
 	store.Set(key, cachedResp, 5*time.Minute)
 
@@ -118,7 +118,7 @@ func TestPlugin_ForceRefresh(t *testing.T) {
 
 	// Pre-populate cache.
 	req := makeReq("gpt-4o", "hello")
-	key := BuildCacheKey("default", req)
+	key := BuildCacheKey(cache.NoOrgScope, "default", req)
 	store.Set(key, makeResp("old"), 5*time.Minute)
 
 	rc := models.AcquireRequestContext()
@@ -160,7 +160,7 @@ func TestPlugin_CacheControlNoCache(t *testing.T) {
 
 	// Pre-populate cache.
 	req := makeReq("gpt-4o", "hello")
-	key := BuildCacheKey("default", req)
+	key := BuildCacheKey(cache.NoOrgScope, "default", req)
 	store.Set(key, makeResp("old"), 5*time.Minute)
 
 	rc := models.AcquireRequestContext()
@@ -207,6 +207,37 @@ func TestPlugin_PostResponseStores(t *testing.T) {
 	}
 	if got.ID != "provider-1" {
 		t.Errorf("cached ID = %q, want %q", got.ID, "provider-1")
+	}
+}
+
+// A response served by another fallback model than the one bound at lookup
+// is not stored under the bound model's key; one served by it still is.
+func TestPlugin_PostResponseSkipsWhenFallbackModelReplaced(t *testing.T) {
+	p, store := newTestPlugin()
+	rc := models.AcquireRequestContext()
+	defer rc.Release()
+	rc.Request = makeReq("bound-upstream", "hello")
+	rc.Model = "requested"
+	rc.FallbackModel = "bound"
+	p.ProcessRequest(context.Background(), rc)
+
+	rc.FallbackModel = "other"
+	rc.Response = makeResp("served-by-other")
+	p.ProcessResponse(context.Background(), rc)
+	if store.Len() != 0 {
+		t.Fatal("response of another fallback model stored under the bound model's key")
+	}
+
+	rc2 := models.AcquireRequestContext()
+	defer rc2.Release()
+	rc2.Request = makeReq("bound-upstream", "hello")
+	rc2.Model = "requested"
+	rc2.FallbackModel = "bound"
+	p.ProcessRequest(context.Background(), rc2)
+	rc2.Response = makeResp("served-by-bound")
+	p.ProcessResponse(context.Background(), rc2)
+	if got, ok := store.Get(rc2.Metadata["cache_key"]); !ok || got.ID != "served-by-bound" {
+		t.Fatalf("bound fallback's own response not stored: ok=%t", ok)
 	}
 }
 
@@ -302,7 +333,7 @@ func TestPlugin_NamespaceIsolation(t *testing.T) {
 	req := makeReq("gpt-4o", "hello")
 
 	// Store in namespace "ns1".
-	key1 := BuildCacheKey("ns1", req)
+	key1 := BuildCacheKey(cache.NoOrgScope, "ns1", req)
 	store.Set(key1, makeResp("ns1-resp"), 5*time.Minute)
 
 	// Request in namespace "ns2" — should miss.
@@ -336,8 +367,8 @@ func TestBuildCacheKey_SameRequestSameKey(t *testing.T) {
 	req1 := makeReq("gpt-4o", "hello world")
 	req2 := makeReq("gpt-4o", "hello world")
 
-	k1 := BuildCacheKey("default", req1)
-	k2 := BuildCacheKey("default", req2)
+	k1 := BuildCacheKey(cache.NoOrgScope, "default", req1)
+	k2 := BuildCacheKey(cache.NoOrgScope, "default", req2)
 
 	if k1 != k2 {
 		t.Errorf("same requests should produce same key:\n  k1=%s\n  k2=%s", k1, k2)
@@ -348,8 +379,8 @@ func TestBuildCacheKey_DifferentMessagesDifferentKey(t *testing.T) {
 	req1 := makeReq("gpt-4o", "hello")
 	req2 := makeReq("gpt-4o", "world")
 
-	k1 := BuildCacheKey("default", req1)
-	k2 := BuildCacheKey("default", req2)
+	k1 := BuildCacheKey(cache.NoOrgScope, "default", req1)
+	k2 := BuildCacheKey(cache.NoOrgScope, "default", req2)
 
 	if k1 == k2 {
 		t.Error("different messages should produce different keys")
@@ -360,8 +391,8 @@ func TestBuildCacheKey_DifferentModelsDifferentKey(t *testing.T) {
 	req1 := makeReq("gpt-4o", "hello")
 	req2 := makeReq("gpt-4o-mini", "hello")
 
-	k1 := BuildCacheKey("default", req1)
-	k2 := BuildCacheKey("default", req2)
+	k1 := BuildCacheKey(cache.NoOrgScope, "default", req1)
+	k2 := BuildCacheKey(cache.NoOrgScope, "default", req2)
 
 	if k1 == k2 {
 		t.Error("different models should produce different keys")
@@ -371,8 +402,8 @@ func TestBuildCacheKey_DifferentModelsDifferentKey(t *testing.T) {
 func TestBuildCacheKey_DifferentNamespacesDifferentKey(t *testing.T) {
 	req := makeReq("gpt-4o", "hello")
 
-	k1 := BuildCacheKey("ns1", req)
-	k2 := BuildCacheKey("ns2", req)
+	k1 := BuildCacheKey(cache.NoOrgScope, "ns1", req)
+	k2 := BuildCacheKey(cache.NoOrgScope, "ns2", req)
 
 	if k1 == k2 {
 		t.Error("different namespaces should produce different keys")
@@ -389,8 +420,8 @@ func TestBuildCacheKey_TemperatureAffectsKey(t *testing.T) {
 	req2 := makeReq("gpt-4o", "hello")
 	req2.Temperature = &temp2
 
-	k1 := BuildCacheKey("default", req1)
-	k2 := BuildCacheKey("default", req2)
+	k1 := BuildCacheKey(cache.NoOrgScope, "default", req1)
+	k2 := BuildCacheKey(cache.NoOrgScope, "default", req2)
 
 	if k1 == k2 {
 		t.Error("different temperatures should produce different keys")

@@ -1,6 +1,7 @@
 """Compare two runs scenario by scenario, on pass rates over trials.
 
-A trial passes when every sub-goal check in its receipt held. The verdict on a
+A trial passes when every sub-goal check in its receipt held, and fails when the
+run results fail it on a required eval, as they do the call. The verdict on a
 scenario comes from the difference in pass rates and its Newcombe 95% interval
 against a ±10-point margin; eval scores ride along as context only.
 """
@@ -18,8 +19,17 @@ from simulate.models import (
     HarnessSuiteVersion,
 )
 from simulate.services.harness_versioning.read import run_version_labels
+from simulate.services.hosted_harness_ingestion import SUB_GOAL_PASSED, sub_goal_result
 from simulate.services.run_reliability_v3 import wilson
-from simulate.services.run_results_v3_scoring import HARNESS_FAILED, HARNESS_PASSED
+from simulate.services.run_results_v3_scoring import (
+    HARNESS_ERROR,
+    HARNESS_FAILED,
+    HARNESS_INCONCLUSIVE,
+    HARNESS_NO_SCORE,
+    HARNESS_PASSED,
+    required_eval_rule_on,
+)
+from simulate.types import is_worker_subject
 
 # Two-sided 95%.
 Z = 1.959963984540054
@@ -32,6 +42,11 @@ IMPROVED = "improved"
 REGRESSED = "regressed"
 NO_MEANINGFUL_CHANGE = "no_meaningful_change"
 INCONCLUSIVE = "inconclusive"
+VERDICTS = (IMPROVED, REGRESSED, NO_MEANINGFUL_CHANGE, INCONCLUSIVE)
+
+# Why two runs' verdicts are withheld.
+DIFFERENT_VERSIONS = "different_versions"
+DIFFERENT_SPLIT = "different_split"
 
 PAIRED = "paired"
 CRITERIA_CHANGED = "criteria_changed"
@@ -40,6 +55,11 @@ NOT_APPLICABLE = "not_applicable"
 
 # A call that never ran to an end says nothing about the agent.
 _UNRUN_OUTCOMES = ("queued", "in_progress", "error")
+_FAILED_ONLY_BY_REQUIRED_EVAL = (
+    *HARNESS_PASSED,
+    *HARNESS_NO_SCORE,
+    *HARNESS_INCONCLUSIVE,
+)
 
 
 def wilson_interval(passed: int, trials: int) -> tuple[float, float]:
@@ -62,9 +82,35 @@ def newcombe_interval(
 
 
 def verdict(
-    passed: int, trials: int, other_passed: int, other_trials: int
+    passed: int,
+    trials: int,
+    other_passed: int,
+    other_trials: int,
+    undecided: int = 0,
+    other_undecided: int = 0,
 ) -> tuple[str, tuple[float, float] | None]:
-    """The current run (``passed``/``trials``) against the other, and the interval."""
+    """The current run (``passed``/``trials``) against the other, and the interval. Undecided trials could have gone
+    either way: a regression holds only with every undecided trial read in its favour (the current run's as passes,
+    the other's as failures), an improvement only with every one read against it; otherwise it is inconclusive."""
+    if undecided or other_undecided:
+        outcome, interval = verdict(passed, trials, other_passed, other_trials)
+        if outcome == REGRESSED:
+            bound = verdict(
+                passed + undecided,
+                trials + undecided,
+                other_passed,
+                other_trials + other_undecided,
+            )[0]
+            return (REGRESSED if bound == REGRESSED else INCONCLUSIVE), interval
+        if outcome == IMPROVED:
+            bound = verdict(
+                passed,
+                trials + undecided,
+                other_passed + other_undecided,
+                other_trials + other_undecided,
+            )[0]
+            return (IMPROVED if bound == IMPROVED else INCONCLUSIVE), interval
+        return outcome, interval
     if not trials or not other_trials:
         return INCONCLUSIVE, None
     difference = passed / trials - other_passed / other_trials
@@ -81,26 +127,54 @@ def verdict(
     return INCONCLUSIVE, (low, high)
 
 
-def trial_passed(sub_goals: Any, harness_status: Any) -> bool | None:
-    """Whether a trial passed: every sub-goal held. ``None`` when nothing decided it.
+def failed_by_required_eval(
+    harness_status: Any, call_outcome: Any, judged: bool = True
+) -> bool:
+    return (
+        judged
+        and required_eval_rule_on()
+        and call_outcome == "failed"
+        and str(harness_status or "").lower() in _FAILED_ONLY_BY_REQUIRED_EVAL
+    )
 
-    A sub-goal nothing decided (``held`` null) leaves the whole trial undecided,
-    even beside a failed one: counting those as failed while dropping the ones
-    beside held checks would only ever drop would-be passes. A receipt without
-    sub-goals falls back to its own status.
-    """
-    checks = [one for one in sub_goals or [] if isinstance(one, Mapping)]
-    if checks:
-        held = [one.get("held") for one in checks]
-        if any(value is None for value in held):
-            return None
-        return all(value is True for value in held)
-    status = str(harness_status or "").lower()
-    if status in HARNESS_PASSED:
-        return True
-    if status in HARNESS_FAILED:
+
+def trial_passed(
+    sub_goals: Any,
+    harness_status: Any,
+    failure: Any = None,
+    *,
+    required_eval_failed: bool = False,
+) -> bool | None:
+    """Whether a trial passed: every sub-goal held. A failed check, or a trial graded failed with none (the world
+    committed a write twice), fails it; else a check undecided or never verified leaves it undecided. Not applicable
+    and inconclusive sub-goals are left out; no sub-goals reads the status. A failed required eval fails the trial
+    whatever its sub-goals say."""
+    if required_eval_failed:
         return False
-    return None
+    goals = [one for one in sub_goals or [] if isinstance(one, Mapping)]
+    # A worker's own check sits beside the task's verdict, never in it.
+    checks = [one for one in goals if not is_worker_subject(one.get("subject"))]
+    results = [sub_goal_result(dict(one)) for one in checks]
+    status = str(harness_status or "").lower()
+    if status in HARNESS_ERROR:
+        # Ended on a failure: the agent's fails it, ours (or one not known) decides nothing about the agent.
+        return (
+            False
+            if isinstance(failure, Mapping) and failure.get("domain") == "agent"
+            else None
+        )
+    if "fail" in results or status in HARNESS_FAILED:
+        return False
+    if goals and not checks:
+        # Only worker checks: nothing measured the task itself.
+        return None
+    if checks:
+        # A check nothing decided, or one never verified for this scenario, leaves the trial undecided: never a pass.
+        if any(result in (None, "unmeasured") for result in results):
+            return None
+        held = [SUB_GOAL_PASSED[one] for one in results if one in SUB_GOAL_PASSED]
+        return all(held) if held else None
+    return True if status in HARNESS_PASSED else None
 
 
 @dataclass
@@ -115,20 +189,40 @@ class ScenarioTrials:
     sub_goals: set[str] = field(default_factory=set)
 
     def add(
-        self, sub_goals: Any, harness_status: Any, call_outcome: Any, eval_outcome: Any
+        self,
+        sub_goals: Any,
+        harness_status: Any,
+        call_outcome: Any,
+        eval_outcome: Any,
+        failure: Any = None,
+        *,
+        judged: bool = True,
     ) -> None:
         for one in sub_goals or []:
             if isinstance(one, Mapping) and one.get("name"):
                 self.sub_goals.add(str(one["name"]))
+        # A trial sealed on a failure ran: the agent's (it stalled, it hung up) fails it, ours (the judge left a check
+        # open, the simulator broke) leaves it undecided, counted beside the decided ones, never dropped as unrun.
+        sealed = isinstance(failure, Mapping) and bool(failure.get("domain"))
+        unrun = call_outcome in _UNRUN_OUTCOMES and not (
+            call_outcome == "error" and sealed
+        )
         outcome = (
             None
-            if call_outcome in _UNRUN_OUTCOMES
-            else trial_passed(sub_goals, harness_status)
+            if unrun
+            else trial_passed(
+                sub_goals,
+                harness_status,
+                failure,
+                required_eval_failed=failed_by_required_eval(
+                    harness_status, call_outcome, judged
+                ),
+            )
         )
         if outcome is not None:
             self.decided += 1
             self.passed += int(outcome)
-        elif call_outcome not in _UNRUN_OUTCOMES:
+        elif not unrun:
             self.undecided += 1
         if eval_outcome in ("passed", "failed"):
             self.eval_measured += 1
@@ -215,7 +309,12 @@ def scenario_pairs(
                 now.sub_goals | then.sub_goals, digests, against_digests
             )
             outcome, interval = verdict(
-                now.passed, now.decided, then.passed, then.decided
+                now.passed,
+                now.decided,
+                then.passed,
+                then.decided,
+                now.undecided,
+                then.undecided,
             )
             pair.update(
                 band=CRITERIA_CHANGED if changed else PAIRED,
@@ -270,17 +369,58 @@ def _summary(
     }
 
 
-def run_versions(execution_ids: Iterable[Any]) -> dict[str, dict[str, Any]]:
-    """Each run's pinned ``{agent, environment, suite}``; an unpinned run's are null."""
-    labels = run_version_labels(execution_ids)
-    return {
-        str(one): {
-            piece: (labels.get(str(one)) or {}).get(f"{piece}_version")
-            for piece in ("agent", "environment", "suite")
+def run_versions(
+    execution_ids: Iterable[Any], labels: Mapping[str, Any] | None = None
+) -> dict[str, dict[str, Any]]:
+    """Each run's pinned ``{agent, environment, suite}`` with its ``split`` and
+    ``locked_version``; an unpinned run's are null. ``labels`` are
+    ``run_version_labels`` already read for these runs."""
+    execution_ids = list(execution_ids)
+    if labels is None:
+        labels = run_version_labels(execution_ids)
+
+    def pinned(held: Mapping[str, Any]) -> dict[str, Any]:
+        return {
+            **{
+                piece: held.get(f"{piece}_version")
+                for piece in ("agent", "environment", "suite")
+            },
+            "split": held.get("split"),
+            "locked_version": held.get("locked_version"),
         }
-        for one in execution_ids
-        if one
+
+    return {
+        str(one): pinned(labels.get(str(one)) or {}) for one in execution_ids if one
     }
+
+
+def _pinned_id(versions: Mapping[str, Any], piece: str) -> Any:
+    return (versions.get(piece) or {}).get("id")
+
+
+def comparability(
+    current: Mapping[str, Any], against: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    """Whether the verdicts between two runs mean better or worse, as ``run_versions``
+    gives each. Runs without a split compare as always. A run of a split compares
+    only with a run of the same split of the same environment and suite versions."""
+    reasons = []
+    if against is not None and (current.get("split") or against.get("split")):
+        if any(
+            _pinned_id(current, piece) != _pinned_id(against, piece)
+            for piece in ("environment", "suite")
+        ):
+            reasons.append(DIFFERENT_VERSIONS)
+        if current.get("split") != against.get("split"):
+            reasons.append(DIFFERENT_SPLIT)
+    return {"comparable": not reasons, "reasons": reasons}
+
+
+def withhold_verdicts(pairs: list[dict[str, Any]], summary: dict[str, Any]) -> None:
+    """Clear every verdict and its count, keeping the pairs and their differences."""
+    for pair in pairs:
+        pair["verdict"] = None
+    summary.update(dict.fromkeys(VERDICTS))
 
 
 def sub_goal_digests(environment_version_ids: Iterable[Any]) -> dict[str, Any]:
@@ -292,6 +432,59 @@ def sub_goal_digests(environment_version_ids: Iterable[Any]) -> dict[str, Any]:
         id__in=ids
     ).values_list("id", "documents__sub_goal_digests")
     return {str(version_id): digests for version_id, digests in rows}
+
+
+def changed_tests(
+    suite_id: Any,
+    other_suite_id: Any,
+    environment_id: Any,
+    other_environment_id: Any,
+    keys: Iterable[str],
+) -> set[str]:
+    """Keys whose case is not the same test in the two runs: its content differs between the two
+    suite versions, or the environment versions differ and a rule or file it cites changed."""
+    from simulate.services.canonical_json import canonical_digest
+    from simulate.services.harness_scenario_lifecycle import changed_refs
+
+    keys = list(keys)
+    if not keys:
+        return set()
+
+    def contents(suite: Any) -> dict[str, Any]:
+        if not suite:
+            return {}
+        return dict(
+            HarnessSuiteMember.no_workspace_objects.filter(
+                suite_version_id=suite, scenario_key__in=keys
+            ).values_list("scenario_key", "content")
+        )
+
+    now, then = contents(suite_id), contents(other_suite_id)
+    changed = {
+        key
+        for key in now.keys() & then.keys()
+        if canonical_digest(now[key] or {}) != canonical_digest(then[key] or {})
+    }
+    if (
+        environment_id
+        and other_environment_id
+        and environment_id != other_environment_id
+    ):
+        versions = {
+            str(one.id): one
+            for one in HarnessEnvironmentVersion._base_manager.filter(
+                id__in=[environment_id, other_environment_id]
+            )
+        }
+        version, other = (
+            versions.get(str(environment_id)),
+            versions.get(str(other_environment_id)),
+        )
+        if version is not None and other is not None:
+            changed |= set(
+                changed_refs(version, now, parent_documents=other.documents or {})
+            )
+    return changed
 
 
 def suite_members(suite_id: Any, keys: Iterable[str]) -> set[str]:

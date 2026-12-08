@@ -1,8 +1,15 @@
 import PropTypes from "prop-types";
 import { useMemo, useState } from "react";
-import { Box, Stack, Typography, Collapse } from "@mui/material";
+import { Box, Button, Stack, Typography, Collapse } from "@mui/material";
 import Iconify from "src/components/iconify";
 
+import ViewerLock from "../../components/ViewerLock";
+import { WORKSPACE_COPY } from "../../workspace/workspace.constants";
+import { CONSOLE_COPY } from "../build.constants";
+import {
+  isAdaptationApproval,
+  isAdaptationYes,
+} from "src/pages/dashboard/harness/harnessShared";
 import AskUserQuestionCard from "./AskUserQuestionCard";
 import ChatMarkdown from "./ChatMarkdown";
 import NudgeCard from "./NudgeCard";
@@ -24,8 +31,11 @@ const STEP_SHAPE = PropTypes.shape({
     "cancelled",
     "completed",
     "nudge-line",
+    "node",
   ]),
   text: PropTypes.string,
+  // kind "node": a card the chat carries as is.
+  node: PropTypes.node,
   markdown: PropTypes.bool,
   label: PropTypes.string,
   result: PropTypes.string,
@@ -38,6 +48,9 @@ const STEP_SHAPE = PropTypes.shape({
   question: PropTypes.object,
   resolved: PropTypes.bool,
   answerText: PropTypes.string,
+  // The server did not take the answer: the reason it serves.
+  answerFailed: PropTypes.shape({ reason: PropTypes.string }),
+  closed: PropTypes.shape({ reason: PropTypes.string }),
   onSubmit: PropTypes.func,
   onSkip: PropTypes.func,
   onRetry: PropTypes.func,
@@ -50,18 +63,34 @@ export function Turn({ turn }) {
 
   if (turn.role === "user") {
     return (
-      <Stack alignItems="flex-end">
+      <Stack alignItems="flex-end" spacing={0.25} data-message-id={turn.id}>
         <Box
           sx={{
-            maxWidth: "82%", px: 2, py: 1, borderRadius: "8px",
+            maxWidth: "82%",
+            px: 2,
+            py: 1,
+            borderRadius: "8px",
             bgcolor: "action.selected",
+            // Waiting in the server's queue; the builder hasn't picked it up yet.
+            opacity: turn.queued ? 0.6 : 1,
           }}
         >
           {/* pre-wrap keeps the line breaks the user typed. */}
-          <Typography sx={{ typography: "m3", color: "text.primary", whiteSpace: "pre-wrap" }}>
+          <Typography
+            sx={{
+              typography: "m3",
+              color: "text.primary",
+              whiteSpace: "pre-wrap",
+            }}
+          >
             {turn.text}
           </Typography>
         </Box>
+        {turn.queued && (
+          <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+            {CONSOLE_COPY.queued}
+          </Typography>
+        )}
       </Stack>
     );
   }
@@ -72,12 +101,53 @@ export function Turn({ turn }) {
     <Stack spacing={1.5}>
       {turn.title && (
         <Typography
-          sx={{ typography: "s1", fontWeight: 500, color: "text.primary", pt: 0.5 }}
+          sx={{
+            typography: "s1",
+            fontWeight: 500,
+            color: "text.primary",
+            pt: 0.5,
+          }}
         >
           {turn.title}
         </Typography>
       )}
-      {(turn.steps || []).map((step, i) => <Step key={step.id ?? i} step={step} />)}
+      {(turn.steps || []).map((step, i) => (
+        <div
+          key={step.id ?? i}
+          data-message-id={step.id ?? undefined}
+          data-answer-id={step.answerId}
+        >
+          <Step step={step} />
+        </div>
+      ))}
+      {turn.card && (
+        <Box
+          sx={{
+            border: "1px solid",
+            borderColor: "divider",
+            borderRadius: 1,
+            px: 1.5,
+            py: 1.25,
+          }}
+        >
+          {/* The fix's outcome can carry the builder's own markdown. */}
+          <ChatMarkdown text={turn.card.text} small />
+          <ViewerLock
+            locked={turn.card.locked}
+            title={WORKSPACE_COPY.viewer.run}
+          >
+            <Button
+              size="small"
+              variant="contained"
+              disabled={turn.card.locked}
+              onClick={turn.card.onAction}
+              sx={{ mt: 1 }}
+            >
+              {turn.card.action}
+            </Button>
+          </ViewerLock>
+        </Box>
+      )}
     </Stack>
   );
 }
@@ -88,6 +158,15 @@ Turn.propTypes = {
     title: PropTypes.string,
     text: PropTypes.string,
     steps: PropTypes.arrayOf(STEP_SHAPE),
+    // A user line still waiting for the builder.
+    queued: PropTypes.bool,
+    // A short note with one button, e.g. how a fix ended.
+    card: PropTypes.shape({
+      text: PropTypes.string,
+      action: PropTypes.string,
+      locked: PropTypes.bool,
+      onAction: PropTypes.func,
+    }),
   }),
 };
 
@@ -102,6 +181,26 @@ const TOOL_ROLE = {
   // A tool that never finished because the run stopped — a muted, non-pulsing dot.
   interrupted: "neutral",
 };
+
+// Where an adaptation's approval stands: only a yes the builder took is an approval.
+function approvalRow({ resolved, answerText, answerFailed }) {
+  if (!resolved)
+    return {
+      role: "warning",
+      text: "Waiting for your approval in Review the design",
+    };
+  const reply = answerText ? `: “${answerText}”` : "";
+  if (answerFailed)
+    return {
+      role: "danger",
+      text: [`Your reply wasn't taken${reply}`, answerFailed.reason]
+        .filter(Boolean)
+        .join(". "),
+    };
+  if (isAdaptationYes(answerText))
+    return { role: "success", text: "Approved in Review the design" };
+  return { role: "neutral", text: `You replied${reply}` };
+}
 
 export function Step({ step }) {
   const [open, setOpen] = useState(false);
@@ -124,6 +223,20 @@ export function Step({ step }) {
     );
   }
 
+  if (step.kind === "node") return step.node;
+
+  if (step.kind === "ask" && isAdaptationApproval(step.question)) {
+    // An adaptation's design is approved on Review the design, not answered here.
+    const { role, text } = approvalRow(step);
+    return (
+      <QuietRow role={role}>
+        <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+          {text}
+        </Typography>
+      </QuietRow>
+    );
+  }
+
   if (step.kind === "ask") {
     return (
       <AskUserQuestionCard
@@ -132,6 +245,8 @@ export function Step({ step }) {
         onSkip={step.onSkip}
         resolved={step.resolved}
         answerText={step.answerText}
+        answerFailed={step.answerFailed}
+        closed={step.closed}
       />
     );
   }
@@ -139,10 +254,26 @@ export function Step({ step }) {
   if (step.kind === "file") {
     return (
       <QuietRow role="success">
-        <Typography sx={{ typography: "s1", fontFamily: MONO, flexShrink: 0, maxWidth: "60%", color: "text.primary" }}>
+        <Typography
+          sx={{
+            typography: "s1",
+            fontFamily: MONO,
+            flexShrink: 0,
+            maxWidth: "60%",
+            color: "text.primary",
+          }}
+        >
           {step.path}
         </Typography>
-        <Typography noWrap sx={{ typography: "s1", color: "text.secondary", flex: 1, minWidth: 0 }}>
+        <Typography
+          noWrap
+          sx={{
+            typography: "s1",
+            color: "text.secondary",
+            flex: 1,
+            minWidth: 0,
+          }}
+        >
           {step.note}
         </Typography>
       </QuietRow>
@@ -153,25 +284,46 @@ export function Step({ step }) {
     return (
       <Box>
         <Stack
-          direction="row" alignItems="center" spacing={1}
+          direction="row"
+          alignItems="center"
+          spacing={1}
           onClick={() => setOpen((o) => !o)}
-          sx={{ py: 0.5, cursor: "pointer", borderRadius: "4px", px: 1, "&:hover": { bgcolor: "action.hover" } }}
+          sx={{
+            py: 0.5,
+            cursor: "pointer",
+            borderRadius: "4px",
+            px: 1,
+            "&:hover": { bgcolor: "action.hover" },
+          }}
         >
           <Iconify
-            icon={open ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
+            icon={
+              open
+                ? "solar:alt-arrow-down-linear"
+                : "solar:alt-arrow-right-linear"
+            }
             width={12}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           />
-          <Typography sx={{ typography: "s1", fontFamily: MONO, color: "text.secondary" }}>
+          <Typography
+            sx={{ typography: "s1", fontFamily: MONO, color: "text.secondary" }}
+          >
             {step.label}
           </Typography>
         </Stack>
         <Collapse in={open} unmountOnExit>
           <Typography
             sx={{
-              ml: 3, mt: 0.5, px: 1.5, py: 1, borderRadius: "4px",
-              typography: "s1", color: "text.secondary", whiteSpace: "pre-wrap",
-              fontFamily: MONO, bgcolor: "background.neutral",
+              ml: 3,
+              mt: 0.5,
+              px: 1.5,
+              py: 1,
+              borderRadius: "4px",
+              typography: "s1",
+              color: "text.secondary",
+              whiteSpace: "pre-wrap",
+              fontFamily: MONO,
+              bgcolor: "background.neutral",
             }}
           >
             {step.value}
@@ -187,12 +339,24 @@ export function Step({ step }) {
     return (
       <Box>
         <Stack
-          direction="row" alignItems="center" spacing={1}
+          direction="row"
+          alignItems="center"
+          spacing={1}
           onClick={() => setOpen((o) => !o)}
-          sx={{ py: 0.5, cursor: "pointer", borderRadius: "4px", px: 1, "&:hover": { bgcolor: "action.hover" } }}
+          sx={{
+            py: 0.5,
+            cursor: "pointer",
+            borderRadius: "4px",
+            px: 1,
+            "&:hover": { bgcolor: "action.hover" },
+          }}
         >
           <Iconify
-            icon={open ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
+            icon={
+              open
+                ? "solar:alt-arrow-down-linear"
+                : "solar:alt-arrow-right-linear"
+            }
             width={12}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           />
@@ -203,7 +367,14 @@ export function Step({ step }) {
         <Collapse in={open} unmountOnExit>
           <Stack spacing={0.25} sx={{ ml: 3, mt: 0.5 }}>
             {(step.lines || []).map((line, i) => (
-              <Typography key={i} sx={{ typography: "s1", color: "text.secondary", fontFamily: MONO }}>
+              <Typography
+                key={i}
+                sx={{
+                  typography: "s1",
+                  color: "text.secondary",
+                  fontFamily: MONO,
+                }}
+              >
                 {line}
               </Typography>
             ))}
@@ -216,7 +387,9 @@ export function Step({ step }) {
   if (step.kind === "error") {
     return (
       <QuietRow role="danger">
-        <Typography sx={{ typography: "s1", color: "text.primary", flex: 1, minWidth: 0 }}>
+        <Typography
+          sx={{ typography: "s1", color: "text.primary", flex: 1, minWidth: 0 }}
+        >
           {step.text}
         </Typography>
         {step.onRetry && (
@@ -224,8 +397,13 @@ export function Step({ step }) {
             component="button"
             onClick={step.onRetry}
             sx={{
-              flexShrink: 0, border: "none", background: "none", cursor: "pointer",
-              typography: "s1", fontWeight: 500, color: "text.primary",
+              flexShrink: 0,
+              border: "none",
+              background: "none",
+              cursor: "pointer",
+              typography: "s1",
+              fontWeight: 500,
+              color: "text.primary",
               textDecoration: "underline",
               "&:hover": { color: "text.secondary" },
             }}
@@ -239,18 +417,40 @@ export function Step({ step }) {
 
   if (step.kind === "cancelled") {
     return (
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ px: 0.5, py: 0.25 }}>
-        <Iconify icon="solar:close-circle-linear" width={14} sx={{ color: "text.secondary", flexShrink: 0 }} />
-        <Typography sx={{ typography: "s1", color: "text.secondary" }}>{step.text || "Stopped."}</Typography>
+      <Stack
+        direction="row"
+        alignItems="center"
+        spacing={1}
+        sx={{ px: 0.5, py: 0.25 }}
+      >
+        <Iconify
+          icon="solar:close-circle-linear"
+          width={14}
+          sx={{ color: "text.secondary", flexShrink: 0 }}
+        />
+        <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+          {step.text || "Stopped."}
+        </Typography>
       </Stack>
     );
   }
 
   if (step.kind === "completed") {
     return (
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ px: 0.5, py: 0.25 }}>
-        <Iconify icon="solar:check-circle-bold" width={14} sx={{ color: "status.success.solid", flexShrink: 0 }} />
-        <Typography sx={{ typography: "s1", color: "text.secondary" }}>{step.text || "Done."}</Typography>
+      <Stack
+        direction="row"
+        alignItems="center"
+        spacing={1}
+        sx={{ px: 0.5, py: 0.25 }}
+      >
+        <Iconify
+          icon="solar:check-circle-bold"
+          width={14}
+          sx={{ color: "status.success.solid", flexShrink: 0 }}
+        />
+        <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+          {step.text || "Done."}
+        </Typography>
       </Stack>
     );
   }
@@ -273,7 +473,9 @@ Step.propTypes = { step: STEP_SHAPE };
 function formatToolOutput(text) {
   try {
     const parsed = JSON.parse(text);
-    return parsed !== null && typeof parsed === "object" ? JSON.stringify(parsed, null, 2) : text;
+    return parsed !== null && typeof parsed === "object"
+      ? JSON.stringify(parsed, null, 2)
+      : text;
   } catch {
     return text;
   }
@@ -297,10 +499,21 @@ function ToolStep({ step }) {
 
   const row = (
     <QuietRow role={role} pulse={running}>
-      <Typography sx={{ typography: "s1", fontFamily: MONO, flexShrink: 0, maxWidth: "60%", color: "text.primary" }}>
+      <Typography
+        sx={{
+          typography: "s1",
+          fontFamily: MONO,
+          flexShrink: 0,
+          maxWidth: "60%",
+          color: "text.primary",
+        }}
+      >
         {step.label}
       </Typography>
-      <Typography noWrap sx={{ typography: "s1", color: "text.secondary", flex: 1, minWidth: 0 }}>
+      <Typography
+        noWrap
+        sx={{ typography: "s1", color: "text.secondary", flex: 1, minWidth: 0 }}
+      >
         {running ? "…" : step.result}
       </Typography>
       {expandable && (
@@ -313,7 +526,10 @@ function ToolStep({ step }) {
             color: "text.secondary",
             opacity: open ? 1 : 0,
             transform: open ? "rotate(180deg)" : "none",
-            transition: (t) => t.transitions.create(["opacity", "transform"], { duration: t.transitions.duration.shorter }),
+            transition: (t) =>
+              t.transitions.create(["opacity", "transform"], {
+                duration: t.transitions.duration.shorter,
+              }),
           }}
         />
       )}
@@ -344,7 +560,9 @@ function ToolStep({ step }) {
           borderRadius: "4px",
           outline: "none",
           "&:hover, &:focus-visible": { bgcolor: "action.hover" },
-          "&:hover .tool-step-chevron, &:focus-visible .tool-step-chevron": { opacity: 1 },
+          "&:hover .tool-step-chevron, &:focus-visible .tool-step-chevron": {
+            opacity: 1,
+          },
         }}
       >
         {row}
@@ -353,11 +571,22 @@ function ToolStep({ step }) {
         <Typography
           data-testid="tool-step-output"
           sx={{
-            ml: 3, mt: 0.5, mb: 0.5, px: 1.5, py: 1, borderRadius: "4px",
-            typography: "s1", fontFamily: MONO, color: "text.secondary",
-            whiteSpace: "pre-wrap", overflowWrap: "anywhere",
-            maxHeight: 320, overflowY: "auto",
-            bgcolor: "background.neutral", border: "1px solid", borderColor: "divider",
+            ml: 3,
+            mt: 0.5,
+            mb: 0.5,
+            px: 1.5,
+            py: 1,
+            borderRadius: "4px",
+            typography: "s1",
+            fontFamily: MONO,
+            color: "text.secondary",
+            whiteSpace: "pre-wrap",
+            overflowWrap: "anywhere",
+            maxHeight: 320,
+            overflowY: "auto",
+            bgcolor: "background.neutral",
+            border: "1px solid",
+            borderColor: "divider",
           }}
         >
           {output}
@@ -376,13 +605,25 @@ ToolStep.propTypes = { step: STEP_SHAPE };
 // `pulse` animates the dot for an in-flight tool call.
 export function QuietRow({ role, pulse, children }) {
   return (
-    <Stack direction="row" alignItems="center" spacing={1} sx={{ px: 0.5, py: 0.25 }}>
+    <Stack
+      direction="row"
+      alignItems="center"
+      spacing={1}
+      sx={{ px: 0.5, py: 0.25 }}
+    >
       <Box
         sx={{
-          width: 8, height: 8, borderRadius: "50%", flexShrink: 0, bgcolor: `status.${role}.solid`,
+          width: 8,
+          height: 8,
+          borderRadius: "50%",
+          flexShrink: 0,
+          bgcolor: `status.${role}.solid`,
           ...(pulse && {
             animation: "quietPulse 1.1s ease-in-out infinite",
-            "@keyframes quietPulse": { "0%,100%": { opacity: 0.35 }, "50%": { opacity: 1 } },
+            "@keyframes quietPulse": {
+              "0%,100%": { opacity: 0.35 },
+              "50%": { opacity: 1 },
+            },
             "@media (prefers-reduced-motion: reduce)": { animation: "none" },
           }),
         }}
@@ -392,7 +633,14 @@ export function QuietRow({ role, pulse, children }) {
   );
 }
 QuietRow.propTypes = {
-  role: PropTypes.oneOf(["success", "warning", "danger", "info", "neutral", "discovery"]),
+  role: PropTypes.oneOf([
+    "success",
+    "warning",
+    "danger",
+    "info",
+    "neutral",
+    "discovery",
+  ]),
   pulse: PropTypes.bool,
   children: PropTypes.node,
 };

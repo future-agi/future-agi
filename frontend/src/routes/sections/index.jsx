@@ -1,4 +1,5 @@
-import React, { Suspense, useMemo } from "react";
+import React, { Suspense, useLayoutEffect, useMemo } from "react";
+import { initGoogleAnalytics } from "src/utils/googleAnalytics";
 import lazyWithRetry from "src/utils/lazyWithRetry";
 import { registerPreloadRoutes } from "src/routes/preload";
 import { Navigate, useRoutes } from "react-router-dom";
@@ -49,58 +50,71 @@ export default function Router() {
     rootTarget = paths.ossSetup;
   }
 
-  const element = useRoutes([
-    {
-      path: "/",
-      element: <Navigate to={rootTarget} replace />,
-    },
-    {
-      path: paths.ossSetup,
-      element: (
-        <Suspense fallback={<SplashScreen />}>
-          <OssSetupView />
-        </Suspense>
-      ),
-    },
-    {
-      path: "/sos",
-      element: <SOSLoginPage />,
-    },
-
-    // MCP OAuth consent (standalone, no dashboard layout, requires auth)
-    {
-      path: "/mcp/authorize",
-      element: (
-        <AuthGuard>
+  // Stable between renders, so the GA binding below only rebinds when the
+  // route tree actually changes.
+  const routes = useMemo(
+    () => [
+      {
+        path: "/",
+        element: <Navigate to={rootTarget} replace />,
+      },
+      {
+        path: paths.ossSetup,
+        element: (
           <Suspense fallback={<SplashScreen />}>
-            <OAuthConsent />
+            <OssSetupView />
           </Suspense>
-        </AuthGuard>
-      ),
-    },
+        ),
+      },
+      {
+        path: "/sos",
+        element: <SOSLoginPage />,
+      },
 
-    // Auth routes
-    ...authRoutes,
+      // MCP OAuth consent (standalone, no dashboard layout, requires auth)
+      {
+        path: "/mcp/authorize",
+        element: (
+          <AuthGuard>
+            <Suspense fallback={<SplashScreen />}>
+              <OAuthConsent />
+            </Suspense>
+          </AuthGuard>
+        ),
+      },
 
-    // Dashboard routes
-    ...dashboardRoutesArray,
+      // Auth routes
+      ...authRoutes,
 
-    // Shared resource viewer (public — no dashboard layout, no auth guard)
-    {
-      path: "/shared/:token",
-      element: (
-        <Suspense fallback={<SplashScreen />}>
-          <SharedView />
-        </Suspense>
-      ),
-    },
+      // Dashboard routes
+      ...dashboardRoutesArray,
 
-    // Main routes
-    ...mainRoutes,
+      // Shared resource viewer (public — no dashboard layout, no auth guard)
+      {
+        path: "/shared/:token",
+        element: (
+          <Suspense fallback={<SplashScreen />}>
+            <SharedView />
+          </Suspense>
+        ),
+      },
 
-    // No match 404
-    { path: "*", element: <Navigate to="/404" replace /> },
-  ]);
+      // Main routes
+      ...mainRoutes,
+
+      // No match 404
+      { path: "*", element: <Navigate to="/404" replace /> },
+    ],
+    [rootTarget, dashboardRoutesArray],
+  );
+  const element = useRoutes(routes);
+
+  // Publish exactly the tree useRoutes committed, before passive redirects.
+  // Abandoned renders and the provisional deployment-mode tree never start GA.
+  useLayoutEffect(() => {
+    if (!isDeploymentModeLoading) return initGoogleAnalytics(routes);
+    return undefined;
+  }, [isDeploymentModeLoading, routes]);
 
   // Wait for deployment-mode resolution before rendering the route tree.
   // Otherwise the first render uses the hook's default (self-hosted), which

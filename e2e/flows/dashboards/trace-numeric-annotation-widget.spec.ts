@@ -7,7 +7,7 @@ import { E2E } from '../../lib/env';
 import { POLL } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { captureAnnotationHttp, type Receipt } from '../../lib/annotation-http';
-
+import { waitForScoreOutbox } from '../../lib/score-outbox-barrier';
 // AnnotationSidebarContent/scores.js, annotation_queues.py and WidgetEditorView.
 const LABELS = '/model-hub/annotations-labels/', QUEUES = '/model-hub/annotation-queues/';
 const BULK = '/model-hub/scores/bulk/', LIST = '/tracer/trace/list_traces_of_session/';
@@ -225,20 +225,26 @@ test('DASH-E2E-010: a saved trace annotation widget retains numeric scores', {
     const scopeOf = (owner: ScopeActor): Scope => ({ organizationId: owner.organizationId, workspaceId: owner.workspaceId });
     const capture = captureAnnotationHttp([page, foreignPage], E2E.apiUrl, attach);
     const { receipts, pending } = capture;
-    // A matching failure outranks a later success; unrelated inputs/scopes do not.
+    // A matching failure outranks a later success; unrelated inputs/scopes do not. Only with
+    // supersededAborts (catalog reads, whose search the client re-issues and cancels), a client abort
+    // (request_failed, no HTTP status) followed in request order by a matching 200 is superseded. An
+    // abort with no later 200 is never passed over: the poll waits for a successor and fails without one.
     const readNative = async <T>(path: string, input: Wire | ((wire: Wire) => boolean) | undefined, since: number,
-      method = 'POST', owner = actor, complete?: (body: T) => boolean): Promise<Receipt<T>> => {
+      method = 'POST', owner = actor, complete?: (body: T) => boolean, supersededAborts = false): Promise<Receipt<T>> => {
       let chosen: Receipt<unknown> | undefined;
+      const ok = (r: Receipt<unknown>) => r.settled && !r.error && r.status === 200;
+      const aborted = (r: Receipt<unknown>) => supersededAborts && r.settled && r.error === 'request_failed' && r.status === 0;
       await expect.poll(() => {
         const matching = receipts.filter(r => r.path === path && r.method === method && r.startedAt >= since &&
           isDeepStrictEqual(r.scope, scopeOf(owner)) && (input === undefined || (typeof input === 'function' ? input(r.input) : isDeepStrictEqual(r.input, input))));
-        chosen = matching.find(r => r.settled && (r.error || r.status !== 200));
-        if (!chosen) {
-          const good = matching.filter(r => r.settled && (!complete || complete(r.body as T))).at(-1);
+        chosen = matching.find(r => r.settled && (r.error || r.status !== 200) && !aborted(r));
+        const openAbort = matching.some((r, index) => aborted(r) && !matching.slice(index + 1).some(ok));
+        if (!chosen && !openAbort) {
+          const good = matching.filter(r => ok(r) && (!complete || complete(r.body as T))).at(-1);
           if (good && matching.every(r => r.startedAt > good.startedAt || r.settled)) chosen = good;
         }
         return Boolean(chosen);
-      }, { timeout: UI_READY }).toBe(true);
+      }, { timeout: UI_READY, message: `${method} ${path}: a settled matching receipt (a client abort needs a later matching 200)` }).toBe(true);
       const receipt = chosen! as Receipt<T>; await attach(`native-${path.split('/').filter(Boolean).at(-1)}`, receipt);
       expect(receipt.error).toBeUndefined(); expect(receipt.status).toBe(200); expect(receipt.scope).toEqual(scopeOf(owner)); expect(receipt.authorized).toBe(true);
       return receipt;
@@ -277,11 +283,13 @@ test('DASH-E2E-010: a saved trace annotation widget retains numeric scores', {
     const searchCatalog = async (property: Property, mode: 'metric' | 'filter' | 'breakdown', category: 'All' | 'Traces' | 'Annotations') => {
       const since = Date.now(); await selectCategory(category);
       const search = page.getByPlaceholder(mode === 'metric' ? 'Search metrics...' : mode === 'filter' ? 'Search filter attributes...' : 'Search breakdown attributes...');
+      // The category click and the clear/refill can each start a matching read; the client cancels the
+      // superseded one, so only an abort followed by a matching 200 is passed over (TH-12002).
       await search.fill(''); await search.fill(property.display_name);
       const input = { cursor_mode: true, search: property.display_name, ...(mode === 'metric' ? { role: 'metric' } : {}),
         ...(category === 'All' ? {} : category === 'Annotations' ? { category: 'annotation_metric' } : { category: 'system_metric', source: 'traces' }) };
       const receipt = await readNative<CatalogBody>(METRICS, wire => Number.isInteger(wire.page_size) && Number(wire.page_size) > 0 &&
-        isDeepStrictEqual(wire, { ...input, page_size: wire.page_size }), since);
+        isDeepStrictEqual(wire, { ...input, page_size: wire.page_size }), since, 'POST', actor, undefined, true);
       expect(receipt.body!.result).toMatchObject({ ...metadata, has_more: false, next_cursor: null });
       const rows = receipt.body!.result.metrics.filter(row => row.property_id === property.property_id);
       expect(rows).toHaveLength(1); expect(rows[0]).toMatchObject(property);
@@ -541,6 +549,7 @@ test('DASH-E2E-010: a saved trace annotation widget retains numeric scores', {
           call_execution_id: null, prototype_run_id: null, dataset_row_id: null, organization_id: actors[seed.project].organizationId,
           workspace_id: actors[seed.project].workspaceId, deleted: false }))));
         try {
+          await waitForScoreOutbox(probe, submissions.map(({ receipt }) => receipt.body!.result.scores[0].id), attach);
           await expect.poll(async () => {
             initialCHScores = await readCH();
             return { scores: initialCHScores.map(semanticScore), labels: await probe.pg(labelSql, [labelName, labelIds]),
