@@ -931,7 +931,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 				break
 			}
 			if err != nil {
-				slog.Warn("translator stream error", "request_id", rc.RequestID, "error", rc.LoggedError(err))
+				slog.Warn("translator stream error", "request_id", rc.RequestID, models.ErrorTypeAttr(err))
 				// The translator reports on errs first, then queues its own
 				// error event. Forward what it queued, or the client never
 				// learns why the stream ended.
