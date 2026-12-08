@@ -86,8 +86,11 @@ class ListWorkspaceMembersTool(BaseTool):
         rows = []
         data_list = []
         for m in memberships:
+            inviter = m.invited_by
             invited_by = (
-                m.invited_by.email if m.invited_by_id in member_inviter_ids else "—"
+                inviter.email
+                if inviter is not None and m.invited_by_id in member_inviter_ids
+                else "—"
             )
             rows.append(
                 [
