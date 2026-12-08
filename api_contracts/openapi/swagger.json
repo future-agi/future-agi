@@ -204482,6 +204482,13 @@
                     },
                     "x-nullable": true
                 },
+                "untestable_rules": {
+                    "type": "array",
+                    "items": {
+                        "type": "object"
+                    },
+                    "x-nullable": true
+                },
                 "runtime": {
                     "title": "Runtime",
                     "type": "object",
@@ -206393,6 +206400,13 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/HarnessEnvironmentContractItem"
+                    },
+                    "x-nullable": true
+                },
+                "untestable_rules": {
+                    "type": "array",
+                    "items": {
+                        "type": "object"
                     },
                     "x-nullable": true
                 },
@@ -214201,6 +214215,34 @@
                 }
             }
         },
+        "DesignUntestableRule": {
+            "required": [
+                "text",
+                "reason"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "default": ""
+                },
+                "text": {
+                    "title": "Text",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string"
+                },
+                "removed": {
+                    "title": "Removed",
+                    "type": "boolean",
+                    "default": false
+                }
+            }
+        },
         "DesignEdit": {
             "required": [
                 "edit_id",
@@ -214344,6 +214386,13 @@
                     "items": {
                         "$ref": "#/definitions/DesignUnsupported"
                     }
+                },
+                "untestable_rules": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DesignUntestableRule"
+                    },
+                    "default": []
                 },
                 "edits": {
                     "type": "array",

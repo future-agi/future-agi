@@ -31924,6 +31924,10 @@ export type HarnessEnvironmentContractApiDomain = { [key: string]: unknown };
 
 export type HarnessEnvironmentContractApiToolsItem = { [key: string]: unknown };
 
+export type HarnessEnvironmentContractApiUntestableRulesItem = {
+  [key: string]: unknown;
+};
+
 export type HarnessEnvironmentContractApiRuntime = { [key: string]: unknown };
 
 export type HarnessEnvironmentContractApiDependenciesItem = {
@@ -31975,6 +31979,7 @@ export interface HarnessEnvironmentContractApi {
   real_use_case_details?: HarnessEnvironmentContractItemApi[];
   hard_constraints?: string[];
   hard_constraint_details?: HarnessEnvironmentContractItemApi[];
+  untestable_rules?: HarnessEnvironmentContractApiUntestableRulesItem[];
   runtime?: HarnessEnvironmentContractApiRuntime;
   dependencies?: HarnessEnvironmentContractApiDependenciesItem[];
   /** Runtime dependencies with used_by containing only consumers identified by ALK. */
@@ -32704,6 +32709,10 @@ export interface HarnessEnvironmentAmendmentV2Api {
 
 export type HarnessEnvironmentContractV2ApiDomain = { [key: string]: unknown };
 
+export type HarnessEnvironmentContractV2ApiUntestableRulesItem = {
+  [key: string]: unknown;
+};
+
 export type HarnessEnvironmentContractV2ApiRuntime = { [key: string]: unknown };
 
 export type HarnessEnvironmentContractV2ApiDependenciesItem = {
@@ -32751,6 +32760,7 @@ export interface HarnessEnvironmentContractV2Api {
   real_use_case_details?: HarnessEnvironmentContractItemApi[];
   hard_constraints: HarnessEnvironmentContractItemApi[];
   hard_constraint_details?: HarnessEnvironmentContractItemApi[];
+  untestable_rules?: HarnessEnvironmentContractV2ApiUntestableRulesItem[];
   runtime?: HarnessEnvironmentContractV2ApiRuntime;
   dependencies?: HarnessEnvironmentContractV2ApiDependenciesItem[];
   /** Runtime dependencies with used_by containing only consumers identified by ALK. */
@@ -35874,6 +35884,14 @@ export interface DesignUnsupportedApi {
   removed: boolean;
 }
 
+export interface DesignUntestableRuleApi {
+  id?: string;
+  /** @minLength 1 */
+  text: string;
+  reason: string;
+  removed?: boolean;
+}
+
 export type DesignEditApiOp =
   (typeof DesignEditApiOp)[keyof typeof DesignEditApiOp];
 
@@ -35920,6 +35938,7 @@ export interface DesignReviewApi {
   brief: DesignBriefApi;
   actors: DesignActorApi[];
   unsupported: DesignUnsupportedApi[];
+  untestable_rules?: DesignUntestableRuleApi[];
   edits: DesignEditApi[];
   /** @minLength 1 */
   revision: string;
