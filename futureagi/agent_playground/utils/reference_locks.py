@@ -1,11 +1,11 @@
 from django.core.exceptions import ValidationError
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 
 from agent_playground.models.graph import Graph
 from agent_playground.models.graph_version import GraphVersion
 
 
-def reference_versions(organization_id, workspace_id):
+def reference_versions(organization_id, workspace_id) -> QuerySet[GraphVersion]:
     # Templates are shared. An unresolved workspace must not widen private scope.
     scope = Q(graph__is_template=True)
     if organization_id is not None:

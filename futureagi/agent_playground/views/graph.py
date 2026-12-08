@@ -299,7 +299,11 @@ class GraphViewSet(ModelViewSet):
                 .values_list("name", flat=True)
                 .first()
             )
-            if referencing_name is None or node.graph_version.deleted:
+            if (
+                referencing_name is None
+                or node.graph_version.deleted
+                or node.ref_graph_version is None
+            ):
                 return (
                     "Unable to delete: a graph version is referenced by another graph"
                 )
