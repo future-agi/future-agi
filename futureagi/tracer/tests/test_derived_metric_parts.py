@@ -25,6 +25,7 @@ from tracer.services.derived_metrics.storage import BUCKET_STAT_SCHEMA
 from tracer.services.derived_metrics.unit_reads import committed_unit_values_select
 from tracer.tests.test_derived_metric_clickhouse import (  # noqa: F401
     SCHEMA_EXTENSIONS,
+    apply_schema_extension,
     metric_ch,
 )
 from tracer.tests.test_derived_metric_uncertainty import (
@@ -333,6 +334,7 @@ SCHEMA_EXTENSIONS["parts_ch"] = (
 
 @pytest.fixture
 def parts_ch(metric_ch):
+    apply_schema_extension(metric_ch, "parts_ch")
     return metric_ch
 
 

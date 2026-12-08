@@ -95,6 +95,7 @@ def metric_ch(request, tmp_path, settings):
         client = EmbeddedClient(session)
         try:
             _apply_schema(client, extensions)
+            client.schema_extensions = extensions
             yield client
         finally:
             session.close()
@@ -107,6 +108,7 @@ def metric_ch(request, tmp_path, settings):
         ):
             client.server_enforced_readonly = False
             _apply_schema(client, extensions)
+            client.schema_extensions = extensions
             yield client
     else:
         databases = request.getfixturevalue("_metric_ch_databases")
@@ -129,6 +131,7 @@ class ModuleDatabases:
         failed = session.testsfailed
         with _ch_test_native_client(database=database) as client:
             client.server_enforced_readonly = False
+            client.schema_extensions = extensions
             yield client
         reusable = False
         try:
@@ -205,15 +208,29 @@ def _reset(client, database, schema):
     return True
 
 
+def apply_schema_extension(client, name):
+    """Add an extension's schema when metric_ch's database was built without it.
+
+    That happens when a test fetches the extension fixture with
+    ``request.getfixturevalue``, after metric_ch chose its database. The schema
+    then differs from the one built, so the database is not reused.
+    """
+    if name not in client.schema_extensions:
+        _apply_files(client, SCHEMA_EXTENSIONS[name])
+
+
 def _apply_schema(client, extensions):
     _create_base_schema(client)
-    applied = set()
-    for extension in extensions:
-        for filename in SCHEMA_EXTENSIONS[extension]:
-            if filename not in applied:
-                applied.add(filename)
-                for statement in split_statements((SCHEMA / filename).read_text()):
-                    client.execute(statement)
+    _apply_files(
+        client,
+        dict.fromkeys(name for e in extensions for name in SCHEMA_EXTENSIONS[e]),
+    )
+
+
+def _apply_files(client, filenames):
+    for filename in filenames:
+        for statement in split_statements((SCHEMA / filename).read_text()):
+            client.execute(statement)
 
 
 def _create_base_schema(client):

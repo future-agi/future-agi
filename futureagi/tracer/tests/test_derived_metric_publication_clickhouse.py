@@ -32,6 +32,7 @@ from tracer.services.derived_metrics.refresh import RefreshWriter
 from tracer.services.derived_metrics.storage import FIELD_VALUES, TABLES, UNIT_STATE
 from tracer.tests.test_derived_metric_clickhouse import (  # noqa: F401
     SCHEMA_EXTENSIONS,
+    apply_schema_extension,
     metric_ch,
 )
 
@@ -43,6 +44,7 @@ SCHEMA_EXTENSIONS["publication_store"] = (
 
 @pytest.fixture
 def publication_store(metric_ch):
+    apply_schema_extension(metric_ch, "publication_store")
     return ClickHousePublicationStore(metric_ch)
 
 

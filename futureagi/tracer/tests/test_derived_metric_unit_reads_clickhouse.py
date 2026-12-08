@@ -25,6 +25,7 @@ from tracer.services.derived_metrics.unit_reads import (
 )
 from tracer.tests.test_derived_metric_clickhouse import (  # noqa: F401
     SCHEMA_EXTENSIONS,
+    apply_schema_extension,
     metric_ch,
     recipe,
     seed_eval,
@@ -65,6 +66,7 @@ SCHEMA_EXTENSIONS["unit_ch"] = (
 
 @pytest.fixture
 def unit_ch(metric_ch):
+    apply_schema_extension(metric_ch, "unit_ch")
     return metric_ch
 
 
