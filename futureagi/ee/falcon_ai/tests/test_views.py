@@ -593,23 +593,24 @@ class TestMemoryView:
         detail_url = f"{self.URL}{created.data['result']['id']}/"
         assert auth_client.delete(detail_url).status_code == 204
 
-        def listed_values():
+        def listed():
             response = auth_client.get(self.URL)
             assert response.status_code == 200
-            return [
-                (row["value"], row["source"])
-                for row in response.data["results"]
-                if row["key"] == key
-            ]
+            return [row for row in response.data["results"] if row["key"] == key]
 
-        assert listed_values() == []
+        assert listed() == []
         replacement = {"key": key, "value": "detailed"}
         if source == "user":
             saved = auth_client.post(self.URL, replacement, format="json")
-            assert saved.status_code in (200, 201)
+            assert saved.status_code == 201
         else:
             assert not SaveMemoryTool().run(replacement, falcon_context).is_error
-        assert listed_values() == [("detailed", source)]
+
+        [row] = listed()
+        assert row["id"] != created.data["result"]["id"]
+        assert (row["value"], row["source"]) == ("detailed", source)
+        assert auth_client.delete(detail_url).status_code == 404
+        assert listed() == [row]
 
     def test_same_org_other_workspace_delete_isolation(self, auth_client, user):
         from accounts.models.workspace import Workspace
@@ -912,6 +913,8 @@ class TestSkillListView:
         assert saved.status_code == 201
         [row] = listed()
         assert row["id"] == saved.data["result"]["id"]
+        assert row["id"] != created.data["result"]["id"]
+        assert auth_client.patch(detail_url, original, format="json").status_code == 404
         detail = auth_client.get(f"{self.URL}{row['id']}/")
         assert detail.status_code == 200
         skill = detail.data["result"]

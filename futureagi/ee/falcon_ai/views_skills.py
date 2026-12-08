@@ -1,6 +1,5 @@
 from django.db import transaction
 from django.db.models import Q
-from django.utils import timezone
 from django.utils.text import slugify
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
@@ -53,15 +52,12 @@ def _create_custom_skill(organization, workspace, slug, data, user):
     local = Skill.all_objects.filter(
         id=skill.id, organization=organization, workspace=workspace, is_builtin=False
     )
-    if local.filter(deleted=True).update(
-        **fields,
-        deleted=False,
-        deleted_at=None,
-        is_active=True,
-        example_trajectories=[],
-        updated_at=timezone.now(),
-    ):
-        return local.get()
+    # Keep references to the deleted skill on its old ID. A leading hyphen
+    # keeps the archived slug outside the names produced by slugify().
+    if local.filter(slug=slug, deleted=True).update(slug=f"-deleted-{skill.id}"):
+        return Skill.objects.create(
+            organization=organization, workspace=workspace, slug=slug, **fields
+        )
     return None
 
 

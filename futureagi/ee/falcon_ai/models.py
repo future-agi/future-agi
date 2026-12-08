@@ -265,13 +265,19 @@ class FalconMemory(BaseModel):
         if created:
             return memory, True
 
-        replacing_deleted = memory.deleted
-        if replacing_deleted:
-            fields.update(deleted=False, deleted_at=None, conversation=None)
+        if memory.deleted:
+            # Free the unique key without reusing the deleted memory's public ID.
+            memory.key = f"deleted-{uuid.uuid4().hex}"
+            memory.save(update_fields=["key"])
+            replacement = cls.all_objects.create(
+                organization=organization, workspace=workspace, key=key, **fields
+            )
+            return replacement, True
+
         for field, new_value in fields.items():
             setattr(memory, field, new_value)
         memory.save(update_fields=[*fields, "updated_at"])
-        return memory, replacing_deleted
+        return memory, False
 
     def __str__(self):
         return f"{self.key}: {self.value[:50]}"
