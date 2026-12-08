@@ -160,9 +160,7 @@ class WallCappedAnalytics:
 
     @property
     def supports_server_rows_to_read_cap(self) -> bool:
-        return bool(
-            getattr(self._delegate, "supports_server_rows_to_read_cap", False)
-        )
+        return bool(getattr(self._delegate, "supports_server_rows_to_read_cap", False))
 
     def execute_ch_query(
         self,

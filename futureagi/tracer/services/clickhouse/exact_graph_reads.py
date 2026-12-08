@@ -4238,11 +4238,12 @@ def _session_member_usage_sql(
     """  # noqa: S608 - code-built fragments; every value is a bound parameter
     if not having_clause:
         return member_usage_ctes, joined
-    return member_usage_ctes, f"""
+    filtered = f"""
     SELECT *
     FROM ({joined}) AS session_member_usage_rows_filtered
     WHERE {having_clause}
     """  # noqa: S608 - code-built fragments; every value is a bound parameter
+    return member_usage_ctes, filtered
 
 
 def _session_trace_membership_sql(

@@ -249,9 +249,7 @@ def store():
 
                 # unknown: one known and one unknown-cost LLM child.
                 rows.append(root("unknown"))
-                rows.append(
-                    span("unknown", "k1", model="gpt-x", **usage(0.25, 5, 5))
-                )
+                rows.append(span("unknown", "k1", model="gpt-x", **usage(0.25, 5, 5)))
                 rows.append(
                     span(
                         "unknown",

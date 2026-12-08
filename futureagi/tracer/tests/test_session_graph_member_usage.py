@@ -341,9 +341,10 @@ def test_every_caller_flag_path_carries_the_member_pass(options):
     if "filters" in options and "first_message" in str(options["filters"]):
         assert "argMin(rs.input, rs.start_time) AS first_message" in sql
         assert "root_sessions.first_message AS first_message" in compact
-        assert "first_message ILIKE %(session_having_1)s" in compact.rsplit(
-            "session_member_usage_rows_filtered WHERE", 1
-        )[1]
+        assert (
+            "first_message ILIKE %(session_having_1)s"
+            in compact.rsplit("session_member_usage_rows_filtered WHERE", 1)[1]
+        )
 
 
 def test_lean_and_exact_candidates_resolve_members_through_one_map():
