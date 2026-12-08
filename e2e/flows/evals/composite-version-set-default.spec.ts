@@ -1,4 +1,4 @@
-import type { Page, Request, Response } from '@playwright/test';
+import type { Page, Request } from '@playwright/test';
 import { test, expect, signInThroughPage } from '../../lib/page-sign-in';
 import { POLL } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
@@ -27,10 +27,7 @@ const UI_READY = 60_000;
 
 interface Created { result: { id: string } }
 interface PatchResult { status: boolean; result: { version_number: number } }
-interface ExecuteResult {
-  status: boolean;
-  result: { completed_children: number; failed_children: number };
-}
+interface ExecuteResult { status: boolean; result: { completed_children: number } }
 interface LinkRow { child_id: string; weight: number; pinned_version_id: string | null }
 interface VersionRow { id: string; version_number: number; is_default: boolean }
 
@@ -76,16 +73,16 @@ test('EVAL-E2E-024: Set as Default on a composite version puts its evaluators ba
       'on the Versions tab, click V3 to view it, edit the description and click Save Changes: the page stops viewing V3 and Run Composite stays enabled',
     ],
     backendChecks: [
-      'Postgres model_hub_composite_eval_child (joined to its parent for the organization) after Set as Default: the first child with weight 2 pinned to its V1, and the second child back with weight 1 and no pin',
+      'Postgres model_hub_composite_eval_child (joined to its parent for the organization) after Set as Default: the first child with weight 2 pinned to its V1, and the second child back with weight 1 and no pin; the composite\'s description is V1\'s',
       'an unedited Run Composite sends no PATCH to the composite, and Postgres still has 2 versions of it with V1 the default',
       'the PATCH an edited Run or a Save sends carries child_pinned_versions with the first child\'s V1 and null for the second, and Postgres keeps those links',
       'Postgres has 3 versions after the edited Run (V3 the default) and 4 after the Save (V4 the default)',
     ],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
-  // Two composite runs (2 x POLL.EVAL_RESULT, 180 s) and the two saves' version-list refetches
-  // (2 x UI_READY, 120 s): 300 s, so a slow run fails on its own assertion, not on the test's.
-  test.setTimeout(300_000);
+  // Two composite runs (2 x POLL.EVAL_RESULT, 180 s) and 180 s for the seed, sign-in and the page's
+  // waits (UI_READY each, normally seconds): 360 s, so a slow run fails on its own assertion.
+  test.setTimeout(360_000);
   const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
   const child1Name = `e2e-cv-tone-${suffix}`;
   const child2Name = `e2e-cv-acc-${suffix}`;
@@ -180,7 +177,6 @@ test('EVAL-E2E-024: Set as Default on a composite version puts its evaluators ba
   const { compositeId, child1Id, child2Id, child1V1Id, compositeV1Id } = seeded;
   const compositePath = templatePath(compositeId, 'composite/');
   const executePath = templatePath(compositeId, 'composite/execute/');
-  const versionsPath = templatePath(compositeId, 'versions/');
   const expectedPins = { [child1Id]: child1V1Id, [child2Id]: null };
 
   // Every PATCH to the composite, as the browser sends it.
@@ -188,19 +184,6 @@ test('EVAL-E2E-024: Set as Default on a composite version puts its evaluators ba
   page.on('request', r => {
     if (r.method() === 'PATCH' && new URL(r.url()).pathname === compositePath) patches.push(r);
   });
-  // The version list the page reads again after a save: the first GET after the PATCH's answer.
-  const refetchAfterSave = () => {
-    let saved = false;
-    const onPatch = (r: Response) => {
-      if (r.request().method() === 'PATCH' && new URL(r.url()).pathname === compositePath) saved = true;
-    };
-    page.on('response', onPatch);
-    return page.waitForResponse(
-      r => saved && r.request().method() === 'GET' && new URL(r.url()).pathname === versionsPath,
-      { timeout: UI_READY },
-    ).finally(() => page.off('response', onPatch));
-  };
-
   const description = page.getByPlaceholder('Describe what this composite evaluates');
   const runComposite = page.getByRole('button', { name: 'Run Composite', exact: true });
   const saveChanges = page.getByRole('button', { name: 'Save Changes', exact: true });
@@ -234,8 +217,8 @@ test('EVAL-E2E-024: Set as Default on a composite version puts its evaluators ba
     const card1 = childCard(page, child1Name, [child2Name]);
     await expect(card1.getByLabel('Weight')).toHaveCount(1, { timeout: UI_READY });
     await expect(card1.getByText('llm · v2', { exact: true })).toBeVisible({ timeout: UI_READY });
-    await expect(card1.getByLabel('Weight')).toHaveValue('3');
-    await expect(page.getByText(child2Name, { exact: true })).toHaveCount(0);
+    await expect(card1.getByLabel('Weight')).toHaveValue('3', { timeout: UI_READY });
+    await expect(page.getByText(child2Name, { exact: true })).toHaveCount(0, { timeout: UI_READY });
     await expect(runComposite).toBeEnabled({ timeout: UI_READY });
   });
 
@@ -244,8 +227,8 @@ test('EVAL-E2E-024: Set as Default on a composite version puts its evaluators ba
     const v1Row = versionRow(page, 'V1', ['V2']);
     const v2Row = versionRow(page, 'V2', ['V1']);
     await expect(v1Row.getByRole('button', { name: 'Actions' })).toHaveCount(1, { timeout: UI_READY });
-    await expect(v2Row.getByText('Default', { exact: true })).toBeVisible();
-    await expect(v1Row.getByText('Default', { exact: true })).toHaveCount(0);
+    await expect(v2Row.getByText('Default', { exact: true })).toBeVisible({ timeout: UI_READY });
+    await expect(v1Row.getByText('Default', { exact: true })).toHaveCount(0, { timeout: UI_READY });
 
     await v1Row.getByRole('button', { name: 'Actions' }).click();
     const setDefault = page.getByRole('menuitem', { name: /Set as Default/ });
@@ -267,6 +250,10 @@ test('EVAL-E2E-024: Set as Default on a composite version puts its evaluators ba
     // proof; the form below could be filled from the snapshot alone).
     expect(await linkTuples(compositeId)).toEqual([[child1Id, 2, child1V1Id], [child2Id, 1, null]]);
     expect(await defaults(compositeId)).toEqual([[1, true], [2, false]]);
+    expect(await probe.pg<{ description: string }>(
+      'SELECT description FROM model_hub_evaltemplate WHERE id = $1 AND organization_id = $2',
+      [compositeId, actor.organizationId],
+    )).toEqual([{ description: v1Desc }]);
 
     await expect(v1Row.getByText('Default', { exact: true })).toBeVisible({ timeout: UI_READY });
     await expect(page).toHaveURL(/[?&]v=1(&|$)/, { timeout: UI_READY });
@@ -274,9 +261,9 @@ test('EVAL-E2E-024: Set as Default on a composite version puts its evaluators ba
     const card1 = childCard(page, child1Name, [child2Name]);
     const card2 = childCard(page, child2Name, [child1Name]);
     await expect(card1.getByText('llm · v1', { exact: true })).toBeVisible({ timeout: UI_READY });
-    await expect(card1.getByLabel('Weight')).toHaveValue('2');
+    await expect(card1.getByLabel('Weight')).toHaveValue('2', { timeout: UI_READY });
     await expect(card2.getByLabel('Weight')).toHaveValue('1', { timeout: UI_READY });
-    await expect(viewingBanner).toHaveCount(0);
+    await expect(viewingBanner).toHaveCount(0, { timeout: UI_READY });
   });
 
   await test.step('run the composite without editing it: no save, no new version', async () => {
@@ -291,7 +278,7 @@ test('EVAL-E2E-024: Set as Default on a composite version puts its evaluators ba
     await expect(editorView).toContainText(sampleInput, { timeout: UI_READY });
     await expect(page.getByText('Invalid JSON', { exact: true })).toBeHidden({ timeout: UI_READY });
 
-    await expect(saveChanges).toBeDisabled();
+    await expect(saveChanges).toBeDisabled({ timeout: UI_READY });
     await expect(runComposite).toBeEnabled({ timeout: UI_READY });
     const executed = page.waitForResponse(
       r => new URL(r.url()).pathname === executePath && r.request().method() === 'POST',
@@ -311,16 +298,23 @@ test('EVAL-E2E-024: Set as Default on a composite version puts its evaluators ba
   });
 
   await test.step('edit the description and run again: saved once with the pins, and V1 is no longer viewed', async () => {
-    await expect(page).toHaveURL(/[?&]v=1(&|$)/);
+    await expect(page).toHaveURL(/[?&]v=1(&|$)/, { timeout: UI_READY });
     await description.fill(v3Desc);
-    const refetched = refetchAfterSave();
+    // The save reads the composite's detail again: the next step edits the form only after that.
+    const detailRead = page.waitForResponse(
+      r => new URL(r.url()).pathname === compositePath && r.request().method() === 'GET',
+      { timeout: POLL.EVAL_RESULT.timeout },
+    );
     const executed = page.waitForResponse(
       r => new URL(r.url()).pathname === executePath && r.request().method() === 'POST',
       { timeout: POLL.EVAL_RESULT.timeout },
     );
     await runComposite.click();
     const executeResponse = await executed;
-    expect(executeResponse.status()).toBe(200);
+    const executeBody = await executeResponse.json() as ExecuteResult;
+    await testInfo.attach('execute-edited.json', { contentType: 'application/json', body: JSON.stringify(executeBody) });
+    expect(executeResponse.status(), JSON.stringify(executeBody)).toBe(200);
+    expect(executeBody.result.completed_children).toBe(2);
 
     expect(patches).toHaveLength(1);
     const patchResponse = await patches[0].response();
@@ -337,12 +331,12 @@ test('EVAL-E2E-024: Set as Default on a composite version puts its evaluators ba
     // The save made V3 the default, so the page stops viewing V1 (its ?v= goes); without that, V1
     // would read as not the default once the list is read again, and Run Composite would be off.
     await expect(page).not.toHaveURL(viewingParam, { timeout: UI_READY });
-    await refetched;
+    await detailRead;
     await versionsTab.click();
     await expect(versionRow(page, 'V3', ['V1', 'V2']).getByText('Default', { exact: true }))
       .toBeVisible({ timeout: UI_READY });
-    await expect(viewingBanner).toHaveCount(0);
-    await expect(runComposite).toBeEnabled();
+    await expect(viewingBanner).toHaveCount(0, { timeout: UI_READY });
+    await expect(runComposite).toBeEnabled({ timeout: UI_READY });
 
     expect(await defaults(compositeId)).toEqual([[1, false], [2, false], [3, true]]);
     expect(await linkTuples(compositeId)).toEqual([[child1Id, 2, child1V1Id], [child2Id, 1, null]]);
@@ -353,7 +347,6 @@ test('EVAL-E2E-024: Set as Default on a composite version puts its evaluators ba
     await expect(page).toHaveURL(/[?&]v=3(&|$)/, { timeout: UI_READY });
     await expect(description).toHaveValue(v3Desc, { timeout: UI_READY });
     await description.fill(v4Desc);
-    const refetched = refetchAfterSave();
     await expect(saveChanges).toBeEnabled({ timeout: UI_READY });
     await saveChanges.click();
     await expect(page.getByText('Composite evaluation saved — V4', { exact: true }))
@@ -365,12 +358,11 @@ test('EVAL-E2E-024: Set as Default on a composite version puts its evaluators ba
     });
 
     await expect(page).not.toHaveURL(viewingParam, { timeout: UI_READY });
-    await refetched;
     await expect(versionRow(page, 'V4', ['V1', 'V2', 'V3']).getByText('Default', { exact: true }))
       .toBeVisible({ timeout: UI_READY });
-    await expect(viewingBanner).toHaveCount(0);
-    await expect(runComposite).toBeEnabled();
-    await expect(saveChanges).toBeDisabled();
+    await expect(viewingBanner).toHaveCount(0, { timeout: UI_READY });
+    await expect(runComposite).toBeEnabled({ timeout: UI_READY });
+    await expect(saveChanges).toBeDisabled({ timeout: UI_READY });
 
     expect(await defaults(compositeId)).toEqual([[1, false], [2, false], [3, false], [4, true]]);
     expect(await linkTuples(compositeId)).toEqual([[child1Id, 2, child1V1Id], [child2Id, 1, null]]);
