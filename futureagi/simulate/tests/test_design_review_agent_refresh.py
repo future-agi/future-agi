@@ -12,7 +12,10 @@ from simulate.models import (
     HostedHarnessJob,
 )
 from simulate.services import agent_versions
-from simulate.services.harness_agent_versions import create_agent_version
+from simulate.services.harness_agent_versions import (
+    ADMITTED_VERSION_KEY,
+    create_agent_version,
+)
 from simulate.services.harness_design_review import (
     AWAITING_APPROVAL,
     READING,
@@ -167,6 +170,30 @@ class TestRefreshBeforeReview:
         assert review["status"] == READING
         assert review["agent_version_id"] == str(current.id)
         assert job.current_stage == READING_STAGE
+
+    def test_a_refresh_moves_the_admitted_version_with_the_build(
+        self, agent, user, workspace
+    ):
+        pinned = _pin(agent)
+        job = _build_on(user, workspace, pinned)
+        job.payload = {
+            **job.payload,
+            "metadata": {
+                **(job.payload.get("metadata") or {}),
+                ADMITTED_VERSION_KEY: str(pinned.id),
+            },
+        }
+        job.save(update_fields=["payload", "updated_at"])
+
+        _begin(job, live=_live())
+
+        current = AgentVersion.no_workspace_objects.get(
+            agent_definition=agent, version_number=2
+        )
+        assert job.agent_version_id == current.id
+        metadata = job.payload["metadata"]
+        assert metadata[BUILD_PIN_KEY] == str(current.id)
+        assert metadata[ADMITTED_VERSION_KEY] == str(current.id)
 
     def test_a_design_read_from_the_pinned_agent_is_not_reviewed(
         self, agent, user, workspace
