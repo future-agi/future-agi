@@ -284,6 +284,39 @@ type CapOverrideConfig struct {
 type AuthConfig struct {
 	Enabled bool            `yaml:"enabled" json:"enabled"`
 	Keys    []AuthKeyConfig `yaml:"keys" json:"keys"`
+
+	// KeySyncNewKeyGraceSeconds keeps a key this gateway added shortly
+	// before a key sync started through a response that says the control
+	// plane holds no keys, so a key the control plane has not stored yet is
+	// not dropped at once. nil means DefaultKeySyncNewKeyGraceSeconds; the
+	// value must be from 0 to MaxKeySyncNewKeyGraceSeconds. Set only from the
+	// environment, by EnvKeySyncNewKeyGraceSeconds.
+	KeySyncNewKeyGraceSeconds *int `yaml:"-" json:"-"`
+
+	// envErrors are auth settings in the environment that do not parse;
+	// Validate refuses them.
+	envErrors []string
+}
+
+// Bounds of AuthConfig.KeySyncNewKeyGraceSeconds and the environment
+// variable that sets it.
+const (
+	EnvKeySyncNewKeyGraceSeconds     = "KEY_SYNC_NEW_KEY_GRACE_SECONDS"
+	DefaultKeySyncNewKeyGraceSeconds = 5
+	MaxKeySyncNewKeyGraceSeconds     = 300
+)
+
+// validateKeySyncGrace refuses a new-key grace that does not parse or is out
+// of bounds, rather than running with a grace nobody chose.
+func (a AuthConfig) validateKeySyncGrace() error {
+	if len(a.envErrors) > 0 {
+		return fmt.Errorf("%s", strings.Join(a.envErrors, "; "))
+	}
+	if g := a.KeySyncNewKeyGraceSeconds; g != nil && (*g < 0 || *g > MaxKeySyncNewKeyGraceSeconds) {
+		return fmt.Errorf("%s must be from 0 to %d, got %d",
+			EnvKeySyncNewKeyGraceSeconds, MaxKeySyncNewKeyGraceSeconds, *g)
+	}
+	return nil
 }
 
 type LicenseAuthConfig struct {
@@ -1687,6 +1720,17 @@ func loadFromEnv(cfg *Config) {
 			})
 		}
 	}
+	// A grace that does not parse fails startup rather than being ignored:
+	// ignoring it would run with a grace the operator did not choose.
+	if v := os.Getenv(EnvKeySyncNewKeyGraceSeconds); v != "" {
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+			cfg.Auth.KeySyncNewKeyGraceSeconds = &n
+		} else {
+			cfg.Auth.envErrors = append(cfg.Auth.envErrors, fmt.Sprintf(
+				"%s must be a whole number of seconds from 0 to %d, got %q",
+				EnvKeySyncNewKeyGraceSeconds, MaxKeySyncNewKeyGraceSeconds, v))
+		}
+	}
 
 	// Redis state env overrides.
 	if v := os.Getenv("AGENTCC_REDIS_ADDRESS"); v != "" {
@@ -1743,6 +1787,10 @@ func (c *Config) Validate() error {
 	}
 
 	if err := c.validateLicenseAuth(); err != nil {
+		return err
+	}
+
+	if err := c.Auth.validateKeySyncGrace(); err != nil {
 		return err
 	}
 
