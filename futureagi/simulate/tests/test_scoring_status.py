@@ -485,6 +485,7 @@ def test_scoring_keys_reset_and_reserved(auth_client, run_test, dispatch):
     ``eval_completed``."""
     from simulate.services.alk_simulate_ingestion import (
         _RESERVED_CALL_METADATA_KEYS,
+        SDK_RESULT_SINK,
         create_alk_sim_test_execution,
     )
 
@@ -507,7 +508,8 @@ def test_scoring_keys_reset_and_reserved(auth_client, run_test, dispatch):
         "eval_completed": "yes",
     }
     assert set(forged) <= _RESERVED_CALL_METADATA_KEYS
-    execution = create_alk_sim_test_execution(run_test)
+    # Started as the SDK start route starts it, so the SDK caller allocates.
+    execution = create_alk_sim_test_execution(run_test, result_sink=SDK_RESULT_SINK)
     batch = auth_client.post(
         f"{ALK_BASE}/test-executions/{execution.id}/batch/", {}, format="json"
     )
