@@ -110,8 +110,8 @@ vi.mock("src/api/agents/connectedAgents", () => ({
   }),
 }));
 
-vi.mock("src/api/harness/releases", () => ({
-  HARNESS_RELEASES_KEY: ["harness-releases"],
+vi.mock("src/api/harness/releases", async (importOriginal) => ({
+  ...(await importOriginal()),
   useHarnessReleases: () => ({
     data: releasesState.data,
     isLoading: releasesState.isLoading,
@@ -476,7 +476,7 @@ describe("BuildEnvironmentDrawer catalog", () => {
   it("lists the published ready environments, each with its two ways in", () => {
     render();
     const card = screen.getByRole("listitem", { name: "Retail" });
-    expect(card).toHaveTextContent("100 scenarios · 1 tools");
+    expect(card).toHaveTextContent("100 tasks · Not locked");
     expect(
       within(card).getByRole("button", { name: "Use with my agent" }),
     ).toBeEnabled();
