@@ -742,15 +742,37 @@ const AddProviderDialog = ({
       comparablePathPrefix(savedDestination.current?.apiPathPrefix, apiFormat)
     )
       return;
+    // Nor at a new base URL or API format, which move the key as a new prefix
+    // does, nor in a format without the prefix field (System One is never
+    // probed). A by-name fetch lists at the saved base URL and format, so it
+    // would show their models under the new ones.
+    const saved = savedDestination.current;
+    if (
+      !saved ||
+      apiFormat !== "openai" ||
+      apiFormat !== saved.apiFormat ||
+      comparableBaseUrl(baseUrl) !== comparableBaseUrl(saved.baseUrl)
+    )
+      return;
 
+    // Held from the edit, as a typed key is: a Save clicked inside the debounce
+    // would land on the button just as the refetch disables it. The returns
+    // above leave the flag alone, since it may be the key effect's hold; this
+    // effect's own hold is dropped by the cleanup, which runs before either
+    // effect does again.
+    setFetchScheduled(true);
     const timer = setTimeout(() => {
+      setFetchScheduled(false);
       doFetchModels({
         providerName: provider.name,
         format: apiFormat,
         prefix: apiPathPrefix,
       });
     }, 600);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      setFetchScheduled(false);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     apiPathPrefix,
@@ -760,6 +782,11 @@ const AddProviderDialog = ({
     isAwsAuth,
     isVertexAuth,
     requiresDeploymentIds,
+    // The key effect clears the flag whenever it runs with a blank key, so
+    // this one runs on all of its deps too, after it, and holds again while
+    // the refetch is still due.
+    baseUrl,
+    apiFormat,
   ]);
 
   const resetForm = () => {
