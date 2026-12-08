@@ -200,7 +200,8 @@ def _counted(queryset):
     failed on the platform's side before any checkpoint saw a test prompt (no trial graded or
     coverage shortfall from platform failures, no code that names the trainer's side, and no
     trial with ``checkpoint_asked_at`` set), an ``isolation_outage`` or ``release_removed``
-    with no trainer-side codes (both leave the evaluation with no score), a preflight
+    with no trainer-side codes (both withhold ``pass_rate`` and ``pass_rate_wilson_95`` as
+    ``None`` while still returning ``graded``, ``passed``, and ``failed`` counts), a preflight
     ``checkpoint_busy`` before any prompt was sent, or a ``policy_only`` evaluation that failed
     before any trial started. Those give their place back; they still count in
     ``test_exposures``."""
