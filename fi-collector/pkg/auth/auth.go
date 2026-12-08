@@ -114,10 +114,12 @@ type typedProjectResolver interface {
 // typeScopedProjectResolver is a typedProjectResolver that also returns, in
 // the same lookup, every live project of each name keyed by trace_type
 // (PGResolver does), so a resource that names its project_type reaches the
-// project of that type. A resolver that does not cannot show that no project
-// of a type exists: a resource whose project_type it leaves unanswered is
-// retried (ErrProjectResolutionUnavailable), never dropped or given the
-// project of another type.
+// project of that type; an experiment resource whose name has none, on the
+// read pool and the writer, takes the name's own project. A resolver that
+// does not cannot show that no project of a type exists: a resource whose
+// project_type it leaves unanswered is retried
+// (ErrProjectResolutionUnavailable), never dropped or given the project of
+// another type.
 type typeScopedProjectResolver interface {
 	ResolveProjectsByType(context.Context, string, string, []string) (map[string]ResolvedProject, map[string]map[string]ResolvedProject, error)
 }
@@ -125,8 +127,10 @@ type typeScopedProjectResolver interface {
 // primaryProjectResolver is a typeScopedProjectResolver that can repeat the
 // lookup on the primary (PGResolver does). Its read pool may lag: when a
 // requested Experiment project is not on the read pool, the writer is read
-// once with the same organization and workspace predicates before the request
-// is handed to the retry path.
+// once with the same organization and workspace predicates. When the writer
+// shows no Experiment project for the name either, the name's experiment
+// resources take the name's own project (experimentProjectID); a name with no
+// project of its own is handed to the retry path.
 type primaryProjectResolver interface {
 	ResolveProjectsByTypeOnPrimary(context.Context, string, string, []string) (map[string]ResolvedProject, map[string]map[string]ResolvedProject, error)
 }
@@ -142,6 +146,11 @@ type projectRequest struct {
 	// name has no cached Experiment project, so the name is looked up even
 	// when it is cached.
 	lookup bool
+	// noExperiment: set by resolveProjectsForKey, for this request only, when
+	// the type-scoped lookup and the writer read have both answered that the
+	// name has no Experiment project. The name's experiment resources then
+	// take the name's own project (experimentProjectID).
+	noExperiment bool
 }
 
 // requestFor is the request for name; a caller that names no types asks for
@@ -386,7 +395,9 @@ func (a *Authenticator) ResolveProjectsForKey(ctx context.Context, cacheKey stri
 }
 
 // resolveProjectsForKey is ResolveProjectsForKey for the project types each
-// name's resources ask for (requests; nil asks for each name's default).
+// name's resources ask for (requests; nil asks for each name's default). It
+// marks projectRequest.noExperiment on the requests of the names it shows have
+// no Experiment project.
 func (a *Authenticator) resolveProjectsForKey(ctx context.Context, cacheKey string, result *ResolveResult, names []string, requests map[string]projectRequest) error {
 	if a == nil || result == nil {
 		return nil
@@ -439,7 +450,9 @@ func (a *Authenticator) resolveProjectsForKey(ctx context.Context, cacheKey stri
 	// The read pool may lag the writer. The Experiment projects that resources
 	// ask for and the read pool does not show yet are read once more, on the
 	// writer, in one statement with the same organization and workspace
-	// predicates. Only counts are logged.
+	// predicates. Only counts are logged. A name that a type-scoped read pool
+	// lookup and the writer both show without an Experiment project is marked
+	// noExperiment.
 	var unconfirmed []string
 	for _, name := range missing {
 		if !requestFor(requests, name).experiment {
@@ -457,10 +470,14 @@ func (a *Authenticator) resolveProjectsForKey(ctx context.Context, cacheKey stri
 		if !a.publishProjectLookup(cacheKey, result, lookupFromTyped(found, foundByType)) {
 			return &ProjectAuthChangedError{}
 		}
+		_, typeScoped := resolver.(typeScopedProjectResolver)
 		n := 0
 		for _, name := range unconfirmed {
 			if _, ok := result.GetProjectOfTypeInWorkspace(result.WorkspaceID, name, ProjectTypeExperiment); ok {
 				n++
+			} else if req, listed := requests[name]; listed && typeScoped && !isReservedProjectName(name) {
+				req.noExperiment = true
+				requests[name] = req
 			}
 		}
 		a.logger().Info("typed project lookup read the writer", "names", len(unconfirmed), "found", n)
@@ -525,13 +542,16 @@ func (a *Authenticator) resolveProjectsForKey(ctx context.Context, cacheKey stri
 	// A requested Experiment project that neither the read pool nor the writer
 	// shows, or that a resolver unable to read projects by type cannot show, is
 	// not proof that none will exist: the request is retried, never dropped.
-	// A name whose create failed permanently is dropped as before.
+	// The one exception is a name marked noExperiment that has its own project
+	// (found, cached or created above): its experiment resources take that
+	// project (experimentProjectID, which the stamp uses too). A name whose
+	// create failed permanently is dropped as before.
 	pending := 0
 	for _, name := range missing {
 		if isReservedProjectName(name) || failed[name] || !requestFor(requests, name).experiment {
 			continue
 		}
-		if _, ok := result.GetProjectOfTypeInWorkspace(result.WorkspaceID, name, ProjectTypeExperiment); !ok {
+		if _, ok := experimentProjectID(result, name, requests); !ok {
 			pending++
 		}
 	}

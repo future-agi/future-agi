@@ -701,8 +701,10 @@ func (r *PGResolver) ResolveProjectsWithTypes(
 // statement, every live project of each name keyed by trace_type: the
 // unique index on live (name, trace_type) per organization and workspace
 // leaves at most one of each. A resource that names its project_type is
-// stamped with the project of that type; one that names none takes the
-// name's project, the Observe one.
+// stamped with the project of that type, except that an experiment resource
+// whose name has no Experiment project on the read pool or the writer takes
+// the name's own project; one that names none takes the name's project,
+// the Observe one.
 func (r *PGResolver) ResolveProjectsByType(
 	ctx context.Context, orgID, workspaceID string, names []string,
 ) (map[string]ResolvedProject, map[string]map[string]ResolvedProject, error) {

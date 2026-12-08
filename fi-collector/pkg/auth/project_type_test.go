@@ -333,10 +333,10 @@ func TestPostgresResolveProjectsPrefersObserveForDuplicateName(t *testing.T) {
 	}
 }
 
-// An Experiment resource whose name has only an Observe project is retried,
-// not dropped and not stamped with the Observe project. Once the Experiment
-// project exists, the same name, already cached, is looked up again and the
-// resource reaches it.
+// An Experiment resource whose name has only an Observe project, on the read
+// pool and the writer, is stamped with that Observe project and keeps its
+// project_type. Once the Experiment project exists, the same name, already
+// cached, is looked up again and the resource reaches it.
 func TestPostgresStampFindsExperimentCreatedAfterObserveLookup(t *testing.T) {
 	v := newVersionAuth(t)
 	insertProject := func(projectType string) string {
@@ -345,14 +345,25 @@ func TestPostgresStampFindsExperimentCreatedAfterObserveLookup(t *testing.T) {
 			VALUES ($1, 'p', $2, $3, 'GenerativeLLM', $4, 'prototype', '[]', now(), now(), false)`, id, v.result.OrgID, v.result.WorkspaceID, projectType)
 		return id
 	}
-	insertProject(ProjectTypeObserve)
+	obs := insertProject(ProjectTypeObserve)
 	td := versionRequest("", "")
 	rss := td.ResourceSpans()
-	rss.At(0).Resource().Attributes().PutStr("project_type", ProjectTypeObserve)
-	rss.At(1).Resource().Attributes().PutStr("project_type", ProjectTypeExperiment)
+	sent := []string{ProjectTypeObserve, ProjectTypeExperiment}
+	for i, projectType := range sent {
+		rss.At(i).Resource().Attributes().PutStr("project_type", projectType)
+	}
 	dropped, err := StampResourceAttrs(context.Background(), v.a, v.key, td, v.result)
-	if !errors.Is(err, ErrProjectResolutionUnavailable) || dropped != 0 || rss.Len() != 2 {
-		t.Errorf("before experiment creation: dropped=%d retained=%d err=%v; want a retryable error and nothing dropped", dropped, rss.Len(), err)
+	if err != nil || dropped != 0 || rss.Len() != 2 {
+		t.Fatalf("before experiment creation: dropped=%d retained=%d err=%v; want both resources stamped", dropped, rss.Len(), err)
+	}
+	for i, projectType := range sent {
+		attrs := rss.At(i).Resource().Attributes()
+		if got := getStrAttr(attrs, "fi.project_id"); got != obs {
+			t.Errorf("before experiment creation: %s resource stamped %q, want the observe project %q", projectType, got, obs)
+		}
+		if got := getStrAttr(attrs, "project_type"); got != projectType {
+			t.Errorf("before experiment creation: project_type = %q, want %q as sent", got, projectType)
+		}
 	}
 
 	exp, version := insertProject(ProjectTypeExperiment), uuid.NewString()
@@ -542,8 +553,9 @@ func withType(projectType string) func(pcommon.Map) {
 
 // An Experiment committed on the writer under a cached Observe name is
 // stamped while the read pool still shows only the Observe project: the
-// writer is read once. When the writer cannot answer, or shows no Experiment
-// either, the request is retried rather than dropped.
+// writer is read once. When the writer cannot answer, the request is retried
+// rather than dropped. When the writer shows no Experiment either, the
+// Experiment resource takes the name's own Observe project.
 func TestStampConfirmsExperimentOnPrimaryWhenReadPoolLags(t *testing.T) {
 	obs := ResolvedProject{ID: "id-lag-obs", TraceType: ProjectTypeObserve}
 	exp := ResolvedProject{ID: "id-lag-exp", TraceType: ProjectTypeExperiment}
@@ -580,14 +592,22 @@ func TestStampConfirmsExperimentOnPrimaryWhenReadPoolLags(t *testing.T) {
 		}
 	})
 
-	t.Run("writer has no experiment either: retried", func(t *testing.T) {
+	t.Run("writer has no experiment either: the name's own project", func(t *testing.T) {
 		resolver := newResolver()
 		delete(resolver.primary["p"], ProjectTypeExperiment)
 		a, result, key := newTypedAuth(resolver)
 		td := typedTraces("p", ProjectTypeExperiment, "")
 		dropped, err := StampResourceAttrs(context.Background(), a, key, td, result)
-		if !errors.Is(err, ErrProjectResolutionUnavailable) || dropped != 0 || td.ResourceSpans().Len() != 2 {
-			t.Fatalf("dropped=%d retained=%d err=%v; want a retryable error and nothing dropped", dropped, td.ResourceSpans().Len(), err)
+		if err != nil || dropped != 0 || td.ResourceSpans().Len() != 2 {
+			t.Fatalf("dropped=%d retained=%d err=%v; want both resources stamped", dropped, td.ResourceSpans().Len(), err)
+		}
+		for i := 0; i < td.ResourceSpans().Len(); i++ {
+			if got := getStrAttr(td.ResourceSpans().At(i).Resource().Attributes(), "fi.project_id"); got != obs.ID {
+				t.Errorf("resource %d stamped %q, want %q", i, got, obs.ID)
+			}
+		}
+		if got, _ := projectTypeAttr(td.ResourceSpans().At(0).Resource().Attributes()); got != ProjectTypeExperiment {
+			t.Errorf("experiment resource project_type = %q, want %q as sent", got, ProjectTypeExperiment)
 		}
 		if resolver.primaryCalls != 1 || len(resolver.created) != 0 {
 			t.Errorf("primary calls %d, creates %v; want 1 and none", resolver.primaryCalls, resolver.created)
@@ -599,23 +619,27 @@ func TestStampConfirmsExperimentOnPrimaryWhenReadPoolLags(t *testing.T) {
 // Observe project, the primary one that has both. The writer read keeps the
 // replica lookup's organization and workspace predicates: a same-name
 // Experiment project in another workspace of the organization, or in another
-// organization, is never reached, and the request is retried until the one in
-// the key's own scope exists.
+// organization, is never reached. Until the one in the key's own scope exists,
+// the Experiment resource takes the name's own Observe project, and a name
+// whose only projects are in other scopes is retried.
 func TestPostgresStampConfirmsExperimentOnPrimaryWhenReadPoolLags(t *testing.T) {
 	read, primary := routingDatabase(t), routingDatabase(t)
 	org, otherOrg := uuid.NewString(), uuid.NewString()
 	ws, otherWS := uuid.NewString(), uuid.NewString()
 	obs, exp := uuid.NewString(), uuid.NewString()
 	inOtherWS, inOtherOrg := uuid.NewString(), uuid.NewString()
-	insert := func(pool *pgxpool.Pool, id, orgID, wsID, traceType string) {
+	onlyInOtherWS, onlyInOtherOrg := uuid.NewString(), uuid.NewString()
+	insert := func(pool *pgxpool.Pool, id, name, orgID, wsID, traceType string) {
 		f := routingFixture{t: t, pool: pool}
 		f.exec(`INSERT INTO tracer_project (id, name, organization_id, workspace_id, model_type, trace_type, source, tags, created_at, updated_at, deleted)
-			VALUES ($1, 'p', $2, $3, 'GenerativeLLM', $4, 'prototype', '[]', now(), now(), false)`, id, orgID, wsID, traceType)
+			VALUES ($1, $2, $3, $4, 'GenerativeLLM', $5, 'prototype', '[]', now(), now(), false)`, id, name, orgID, wsID, traceType)
 	}
-	insert(read, obs, org, ws, ProjectTypeObserve)
-	insert(primary, obs, org, ws, ProjectTypeObserve)
-	insert(primary, inOtherWS, org, otherWS, ProjectTypeExperiment)
-	insert(primary, inOtherOrg, otherOrg, ws, ProjectTypeExperiment)
+	insert(read, obs, "p", org, ws, ProjectTypeObserve)
+	insert(primary, obs, "p", org, ws, ProjectTypeObserve)
+	insert(primary, inOtherWS, "p", org, otherWS, ProjectTypeExperiment)
+	insert(primary, inOtherOrg, "p", otherOrg, ws, ProjectTypeExperiment)
+	insert(primary, onlyInOtherWS, "q", org, otherWS, ProjectTypeExperiment)
+	insert(primary, onlyInOtherOrg, "q", otherOrg, ws, ProjectTypeExperiment)
 
 	columns := newRoutingColumns(slog.Default())
 	columns.set(columnsPresent)
@@ -625,19 +649,24 @@ func TestPostgresStampConfirmsExperimentOnPrimaryWhenReadPoolLags(t *testing.T) 
 		t.Fatalf("untyped resource stamped %q, want %q", got, obs)
 	}
 
-	td := typedTraces("p", ProjectTypeExperiment)
-	dropped, err := StampResourceAttrs(context.Background(), a, key, td, result)
-	if !errors.Is(err, ErrProjectResolutionUnavailable) || dropped != 0 || td.ResourceSpans().Len() != 1 {
-		t.Fatalf("out-of-scope experiments only: dropped=%d retained=%d err=%v; want a retryable error", dropped, td.ResourceSpans().Len(), err)
+	// "p" has Experiment projects in other scopes only: the resource takes
+	// the name's own Observe project and keeps its project_type.
+	attrs := stampOne(t, a, key, result, "p", withType(ProjectTypeExperiment))
+	if got := getStrAttr(attrs, "fi.project_id"); got != obs {
+		t.Fatalf("out-of-scope experiments only: stamped %q, want the observe project %q", got, obs)
+	}
+	if got, _ := projectTypeAttr(attrs); got != ProjectTypeExperiment {
+		t.Errorf("experiment resource project_type = %q, want %q as sent", got, ProjectTypeExperiment)
 	}
 	if id, ok := result.GetProjectOfTypeInWorkspace(result.WorkspaceID, "p", ProjectTypeExperiment); ok {
 		t.Fatalf("experiment resolved to %q outside the key's scope", id)
 	}
-	ids, _ := result.ProjectIDsInWorkspace(result.WorkspaceID)
-	for _, foreign := range []string{inOtherWS, inOtherOrg} {
-		if _, ok := ids[foreign]; ok {
-			t.Errorf("project %s of another scope is resolved through the key", foreign)
-		}
+
+	// "q" has projects in other scopes only: it is retried.
+	td := typedTraces("q", ProjectTypeExperiment)
+	dropped, err := StampResourceAttrs(context.Background(), a, key, td, result)
+	if !errors.Is(err, ErrProjectResolutionUnavailable) || dropped != 0 || td.ResourceSpans().Len() != 1 {
+		t.Fatalf("out-of-scope projects only: dropped=%d retained=%d err=%v; want a retryable error", dropped, td.ResourceSpans().Len(), err)
 	}
 	// The refusal is the one a name with no project anywhere gets: a project
 	// of another scope leaves no trace in the answer.
@@ -645,8 +674,14 @@ func TestPostgresStampConfirmsExperimentOnPrimaryWhenReadPoolLags(t *testing.T) 
 	if _, absentErr := StampResourceAttrs(context.Background(), a, key, absent, result); absentErr == nil || absentErr.Error() != err.Error() {
 		t.Errorf("out-of-scope refusal %v, want the one for a name with no project: %v", err, absentErr)
 	}
+	ids, _ := result.ProjectIDsInWorkspace(result.WorkspaceID)
+	for _, foreign := range []string{inOtherWS, inOtherOrg, onlyInOtherWS, onlyInOtherOrg} {
+		if _, ok := ids[foreign]; ok {
+			t.Errorf("project %s of another scope is resolved through the key", foreign)
+		}
+	}
 
-	insert(primary, exp, org, ws, ProjectTypeExperiment)
+	insert(primary, exp, "p", org, ws, ProjectTypeExperiment)
 	if got := getStrAttr(stampOne(t, a, key, result, "p", withType(ProjectTypeExperiment)), "fi.project_id"); got != exp {
 		t.Errorf("experiment resource stamped %q, want %q", got, exp)
 	}
@@ -699,13 +734,14 @@ func TestWriterReadAtMostOncePerLookup(t *testing.T) {
 
 // The writer read and the retry decision log counts only, and the retry the
 // resource kind: no project name, organization or workspace reaches the log.
-// Every attempt that is refused as retryable logs its retry.
+// Every attempt that is refused as retryable logs its retry. The name has no
+// project on the read pool or the writer, so every attempt reads the writer
+// and is retried.
 func TestWriterReadLogsCountsOnly(t *testing.T) {
 	const name = "lagging-name-not-logged"
-	obs := ResolvedProject{ID: "id-quiet-obs", TraceType: ProjectTypeObserve}
 	resolver := &laggingResolver{
-		read:    map[string]map[string]ResolvedProject{name: {ProjectTypeObserve: obs}},
-		primary: map[string]map[string]ResolvedProject{name: {ProjectTypeObserve: obs}},
+		read:    map[string]map[string]ResolvedProject{},
+		primary: map[string]map[string]ResolvedProject{},
 	}
 	a, result, key := newTypedAuth(resolver)
 	var buf bytes.Buffer
@@ -761,8 +797,9 @@ func TestWriterReadLogsCountsOnly(t *testing.T) {
 
 // Observe is auto-created only for a name an untyped or "observe" resource
 // needs: an Experiment-only request for an unseen name creates nothing and is
-// retried, and a mixed request creates the Observe project its untyped
-// resource takes, then is retried for its Experiment resource.
+// retried. A mixed request creates the Observe project its untyped resource
+// takes; its Experiment resource, whose name has no Experiment project on the
+// read pool or the writer, takes that Observe project too.
 func TestStampCreatesObserveOnlyWhenAResourceNeedsIt(t *testing.T) {
 	resolver := &laggingResolver{read: map[string]map[string]ResolvedProject{}, primary: map[string]map[string]ResolvedProject{}}
 	a, result, key := newTypedAuth(resolver)
@@ -778,16 +815,94 @@ func TestStampCreatesObserveOnlyWhenAResourceNeedsIt(t *testing.T) {
 
 	td = typedTraces("mixed", ProjectTypeExperiment, "")
 	dropped, err = StampResourceAttrs(context.Background(), a, key, td, result)
-	if !errors.Is(err, ErrProjectResolutionUnavailable) || dropped != 0 || td.ResourceSpans().Len() != 2 {
-		t.Fatalf("mixed: dropped=%d retained=%d err=%v; want a retryable error", dropped, td.ResourceSpans().Len(), err)
+	if err != nil || dropped != 0 || td.ResourceSpans().Len() != 2 {
+		t.Fatalf("mixed: dropped=%d retained=%d err=%v; want both resources stamped", dropped, td.ResourceSpans().Len(), err)
 	}
-	for i := 0; i < td.ResourceSpans().Len(); i++ {
-		if got := getStrAttr(td.ResourceSpans().At(i).Resource().Attributes(), "fi.project_id"); got != "" {
-			t.Errorf("resource %d stamped %q before the retry", i, got)
+	for i, want := range []string{ProjectTypeExperiment, ProjectTypeObserve} {
+		attrs := td.ResourceSpans().At(i).Resource().Attributes()
+		if got := getStrAttr(attrs, "fi.project_id"); got != "created-mixed" {
+			t.Errorf("resource %d stamped %q, want the created Observe project", i, got)
+		}
+		if got, _ := projectTypeAttr(attrs); got != want {
+			t.Errorf("resource %d project_type = %q, want %q", i, got, want)
 		}
 	}
 	if len(resolver.created) != 1 || resolver.created[0] != "mixed/observe" {
 		t.Errorf("creates = %v, want one Observe project for mixed", resolver.created)
+	}
+}
+
+// An "experiment" resource whose name has no Experiment project on the read
+// pool or the writer, but has its own Observe project, is stamped with that
+// Observe project, keeps the project_type it was sent with and stays
+// unversioned. Nothing is created and the writer is read once, whether an
+// earlier untyped request cached the name or an untyped resource of the name
+// comes in the same request. Once an Experiment project of the name exists,
+// the next request reaches it.
+func TestStampExperimentResourceTakesNamesOwnProjectWithoutExperiment(t *testing.T) {
+	obs := ResolvedProject{ID: "id-own-obs", TraceType: ProjectTypeObserve}
+	exp := ResolvedProject{ID: "id-own-exp", TraceType: ProjectTypeExperiment}
+	for _, tc := range []struct {
+		name   string
+		cached bool
+		types  []string
+	}{
+		{"experiment resource, name cached by an untyped request", true, []string{ProjectTypeExperiment}},
+		{"experiment resource, name not cached", false, []string{ProjectTypeExperiment}},
+		{"untyped and experiment resources", false, []string{"", ProjectTypeExperiment}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resolver := &laggingResolver{
+				read:    map[string]map[string]ResolvedProject{"p": {ProjectTypeObserve: obs}},
+				primary: map[string]map[string]ResolvedProject{"p": {ProjectTypeObserve: obs}},
+			}
+			a, result, key := newTypedAuth(resolver)
+			if tc.cached {
+				if got := getStrAttr(stampOne(t, a, key, result, "p", nil), "fi.project_id"); got != obs.ID {
+					t.Fatalf("untyped resource stamped %q, want %q", got, obs.ID)
+				}
+			}
+			td := typedTraces("p", tc.types...)
+			for i, projectType := range tc.types {
+				if projectType == ProjectTypeExperiment {
+					td.ResourceSpans().At(i).Resource().Attributes().PutStr("project_version_name", "run-1")
+				}
+			}
+			dropped, err := StampResourceAttrs(context.Background(), a, key, td, result)
+			if err != nil || dropped != 0 || td.ResourceSpans().Len() != len(tc.types) {
+				t.Fatalf("dropped=%d retained=%d err=%v; want every resource stamped", dropped, td.ResourceSpans().Len(), err)
+			}
+			for i, projectType := range tc.types {
+				attrs := td.ResourceSpans().At(i).Resource().Attributes()
+				if got := getStrAttr(attrs, "fi.project_id"); got != obs.ID {
+					t.Errorf("resource %d stamped %q, want the observe project %q", i, got, obs.ID)
+				}
+				want := projectType
+				if want == "" {
+					want = ProjectTypeObserve
+				}
+				if got, _ := projectTypeAttr(attrs); got != want {
+					t.Errorf("resource %d project_type = %q, want %q", i, got, want)
+				}
+				if got := getStrAttr(attrs, "fi.project_version_id"); got != "" {
+					t.Errorf("resource %d versioned %q under an observe project", i, got)
+				}
+			}
+			if resolver.primaryCalls != 1 || len(resolver.created) != 0 {
+				t.Errorf("primary calls %d, creates %v; want 1 and none", resolver.primaryCalls, resolver.created)
+			}
+			if id, ok := result.GetProjectOfTypeInWorkspace(result.WorkspaceID, "p", ProjectTypeExperiment); ok {
+				t.Errorf("name resolved to experiment project %q, want none", id)
+			}
+
+			resolver.mu.Lock()
+			resolver.read["p"][ProjectTypeExperiment] = exp
+			resolver.primary["p"][ProjectTypeExperiment] = exp
+			resolver.mu.Unlock()
+			if got := getStrAttr(stampOne(t, a, key, result, "p", withType(ProjectTypeExperiment)), "fi.project_id"); got != exp.ID {
+				t.Errorf("after the experiment project exists: stamped %q, want %q", got, exp.ID)
+			}
+		})
 	}
 }
 
@@ -800,6 +915,24 @@ func TestStampWithNameOnlyResolverNeverDropsTypedResources(t *testing.T) {
 	dropped, err := StampResourceAttrs(context.Background(), a, ck, td, result)
 	if !errors.Is(err, ErrProjectResolutionUnavailable) || dropped != 0 || td.ResourceSpans().Len() != 1 {
 		t.Fatalf("experiment resource: dropped=%d retained=%d err=%v; want a retryable error", dropped, td.ResourceSpans().Len(), err)
+	}
+}
+
+// A resolver that reads projects by type but cannot read the writer cannot
+// show that the writer has no Experiment project: an "experiment" resource of
+// a name with only an Observe project is retried, not given that project.
+func TestStampWithoutWriterReadRetriesExperimentResource(t *testing.T) {
+	obs := ResolvedProject{ID: "id-no-writer-obs", TraceType: ProjectTypeObserve}
+	resolver := &typeScopedVersionResolver{
+		fakeVersionResolver: newFakeVersionResolver(),
+		byType:              map[string]map[string]ResolvedProject{"p": {ProjectTypeObserve: obs}},
+	}
+	resolver.known = map[string]ResolvedProject{"p": obs}
+	a, result, key := newTypedAuth(resolver)
+	td := typedTraces("p", ProjectTypeExperiment, "")
+	dropped, err := StampResourceAttrs(context.Background(), a, key, td, result)
+	if !errors.Is(err, ErrProjectResolutionUnavailable) || dropped != 0 || td.ResourceSpans().Len() != 2 {
+		t.Fatalf("dropped=%d retained=%d err=%v; want a retryable error and nothing dropped", dropped, td.ResourceSpans().Len(), err)
 	}
 }
 
