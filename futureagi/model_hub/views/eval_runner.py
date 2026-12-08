@@ -80,6 +80,7 @@ from model_hub.utils.eval_metadata import (
 )
 from model_hub.utils.eval_prompt_variables import sync_required_keys_from_prompt
 from model_hub.utils.eval_result_columns import infer_eval_result_column_data_type
+from model_hub.utils.eval_usage_log_config import merge_under_server_fields
 from model_hub.utils.evals import prepare_user_eval_config  # noqa: E402
 from model_hub.utils.json_path_resolver import (  # noqa: E402
     parse_json_safely,
@@ -1790,25 +1791,40 @@ class EvaluationRunner:
                 row, mappings, config={"mapping": mappings}
             )
 
-        api_call_config = {
+        server_fields = {
             "reference_id": reference_id,
             "is_futureagi_eval": is_futureagi_eval,
             "input_tokens": int(input_token_count),
         }
+        # ``source_configs`` are set by the code that constructs the runner.
         if self.source_configs:
-            api_call_config.update(self.source_configs)
-        # Version stamp for the Usage tab. source_configs from the dataset
-        # paths already carry it (setdefault-safe); this covers callers that
-        # constructed the runner without one.
+            server_fields.update(self.source_configs)
+        # Version stamp for the Usage tab. A working-copy run records no
+        # version; otherwise the version this runner resolved is written over
+        # any version source_configs carried, so the record names the version
+        # that actually ran.
         if getattr(self, "use_working_copy", False):
-            api_call_config["working_copy"] = True
-            api_call_config["version_id"] = None
-            api_call_config["version_number"] = None
+            server_fields["working_copy"] = True
+            server_fields["version_id"] = None
+            server_fields["version_number"] = None
         elif self._resolved_version:
-            api_call_config["version_id"] = str(self._resolved_version.id)
-            api_call_config["version_number"] = self._resolved_version.version_number
-        # else:
-        api_call_config.update(config)
+            server_fields["version_id"] = str(self._resolved_version.id)
+            server_fields["version_number"] = self._resolved_version.version_number
+        # ``config`` is the metric's stored runtime config, or on a preview the
+        # config ``process_eval_for_single_row`` built (with the dataset_id of
+        # the row it runs on). Its keys are copied first, without the run
+        # location keys (trace_id, project_id); the keys built above are
+        # written over them, so a stored key with the same name does not
+        # replace the value built here. ``dataset_id`` and ``source`` are in
+        # the built keys only when ``source_configs`` has them; outside a
+        # preview, the stored config's own dataset_id and source are left
+        # out either way, so the record has the dataset_id and source the
+        # runner was built with, or none (readers then use the row's own
+        # source). The mappings below are also written after the stored keys.
+        server_only_keys = () if preview else ("dataset_id", "source")
+        api_call_config = merge_under_server_fields(
+            server_fields, config, server_only_keys=server_only_keys
+        )
         if preview:
             required_field = req_map.get("required_field")
             mapping = req_map.get("mapping")
