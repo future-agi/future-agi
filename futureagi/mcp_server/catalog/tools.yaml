@@ -169,7 +169,7 @@ tools:
     access: write
   - name: update_eval_template
     group: evaluations
-    description: Update an existing evaluation template.
+    description: Update an existing single evaluation template. Composite evaluators are refused with 400; use the composite evaluator update endpoint instead.
     operation: {method: PUT, path: "/model-hub/eval-templates/{template_id}/update/"}
     access: write
   - name: list_eval_groups
