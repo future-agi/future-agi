@@ -599,6 +599,7 @@ class TestEphemeralSandboxCapture:
         assert len(long_log) > 2500
 
         from simulate.services.hosted_sandbox import SandboxFileNotFoundError
+        from simulate.tests.sandbox_reads import reading_exec
 
         def _fake_download_file(path, _t=None):
             if str(path).endswith("failure.json"):
@@ -617,7 +618,9 @@ class TestEphemeralSandboxCapture:
         class _FakeSandbox:
             id = "sbx-scan-cap"
             process = SimpleNamespace(
-                exec=lambda *_a, **_kw: SimpleNamespace(exit_code=0, result=long_log)
+                exec=reading_exec(
+                    {}, lambda *_a, **_kw: SimpleNamespace(exit_code=0, result=long_log)
+                )
             )
             fs = SimpleNamespace(
                 download_file=_fake_download_file,

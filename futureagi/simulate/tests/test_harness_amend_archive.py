@@ -21,6 +21,7 @@ from simulate.services.hosted_harness_gateway import (
     _rewritten_authoring_archive,
     push_scenarios_into_live_sandbox,
 )
+from simulate.tests.sandbox_reads import answer_read
 from simulate.tests.test_harness_provider import _v1_payload
 
 NAMES = ("book_ride_airport", "cancel_active_ride", "explain_pin")
@@ -246,9 +247,14 @@ class _Sandbox:
     def exec(self, command, timeout=None):
         if command.startswith("ls "):
             return _Result("\n".join(self.folders))
+        files = {
+            f"/work/authoring/scenarios/{name}/scenario.json": doc
+            for name, doc in self.folders.items()
+        }
+        if (answer := answer_read(files, command)) is not None:
+            return answer
+        assert command.startswith("rm -rf ")
         folder = command.split("/work/authoring/scenarios/")[1].split("/")[0].strip("'")
-        if command.startswith("cat "):
-            return _Result(json.dumps(self.folders[folder]))
         self.removed.append(folder)
         return _Result()
 

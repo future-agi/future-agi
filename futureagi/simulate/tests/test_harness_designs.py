@@ -324,9 +324,9 @@ def finished_design(organization, monkeypatch):
         commands, downloaded = [], []
 
         class Files:
-            def download_file(self, path, timeout=None):
+            def download_file_stream(self, path, timeout=None):
                 downloaded.append(path)
-                return body
+                yield body
 
         def run(command, **kwargs):
             commands.append(command)

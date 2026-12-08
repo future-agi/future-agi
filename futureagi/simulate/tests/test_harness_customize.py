@@ -495,9 +495,9 @@ def test_the_gateway_settles_a_copy_from_its_design_output(submit):
     ).encode()
 
     class Files:
-        def download_file(self, path, timeout):
+        def download_file_stream(self, path, timeout):
             packed.append(path)
-            return _targz({"result.json": stopped})
+            yield _targz({"result.json": stopped})
 
     sandbox = SimpleNamespace(
         fs=Files(),
@@ -567,8 +567,8 @@ def _sandbox(files_by_path):
     from simulate.tests.test_harness_compositions import _Gone
 
     class Files:
-        def download_file(self, path, timeout):
-            return files_by_path[path]
+        def download_file_stream(self, path, timeout):
+            yield files_by_path[path]
 
     sandbox = SimpleNamespace(
         fs=Files(),
@@ -921,8 +921,8 @@ def test_a_paused_design_too_large_to_keep_fails_the_copy(submit, store):
         )
 
     class Files:
-        def download_file(self, path, timeout):
-            return _targz({"result.json": WAITING})
+        def download_file_stream(self, path, timeout):
+            yield _targz({"result.json": WAITING})
 
     sandbox = SimpleNamespace(fs=Files(), process=SimpleNamespace(exec=run))
     client = _Gone()

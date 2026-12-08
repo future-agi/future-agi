@@ -10,7 +10,6 @@ import ipaddress
 import json
 import logging
 import os
-import posixpath
 import re
 import secrets
 import shlex
@@ -124,9 +123,11 @@ from simulate.services.hosted_harness_conversation import (
     settle_interrupted_turn,
 )
 from simulate.services.hosted_harness_diagnostics import (
+    _ENTRYPOINT_COMMAND_ID_FILE,
     SandboxDiagnostics,
     cache_attempt_redaction_values,
     cached_attempt_redaction_values,
+    entrypoint_command_id,
     forget_attempt_redaction_values,
     poll_sandbox_diagnostics,
     redaction_values,
@@ -142,6 +143,14 @@ from simulate.services.hosted_sandbox import (
     SandboxProviderError,
     SandboxProviderUnavailableError,
     get_sandbox_provider,
+    read_event_window,
+    read_file_head,
+)
+from simulate.services.hosted_sandbox.guest_files import (
+    capped_file_head,
+    file_probe,
+    probe_reports_absence,
+    read_archive_bytes,
 )
 from simulate.services.source_fingerprint import SourceFingerprint, path_order
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
@@ -196,7 +205,6 @@ HOSTED_RUNTIME_CATALOG = {
     "binaries": ["git", "ffmpeg"],
 }
 _ENTRYPOINT_SESSION = "alk-harness"
-_ENTRYPOINT_COMMAND_ID_FILE = "/run/futureagi/entrypoint-command-id"
 _CHAT_SESSION = "alk-chat"
 _CHAT_CAPABILITIES_PATH = "/run/futureagi/conversation.json"
 _CHAT_COMMAND_ID_FILE = "/run/futureagi/chat-command-id"
@@ -323,6 +331,21 @@ _PROVIDER_POLL_TIMEOUT_SECONDS = 15
 _DIAGNOSTICS_POLL_INTERVAL_SECONDS = 15
 _PROGRESS_FILE_TIMEOUT_SECONDS = 5
 _PROVIDER_UNREACHABLE_GRACE_SECONDS = 180
+# The guest can write the files the poller reads, so each read stops at a size that
+# comfortably holds what the file is for; a larger file is read as unreadable.
+# Spend ledgers and failure records: a few stage totals or one failure.
+_GUEST_RECORD_MAX_BYTES = 1024 * 1024
+# The usage journal: up to 10,000 call records of a few hundred bytes each.
+_USAGE_JOURNAL_MAX_BYTES = 16 * 1024 * 1024
+# Authoring documents: the limit a sealed authoring archive applies to each of them.
+_AUTHORING_DOCUMENT_MAX_BYTES = 8 * 1024 * 1024
+# The scenario index alone grows with the suite, up to 5,000 scenarios.
+_SCENARIO_INDEX_MAX_BYTES = 64 * 1024 * 1024
+_HARNESS_EVENTS_PATH = "/work/authoring/harness-events.jsonl"
+# Only the latest events are shown, so only the file's end is read.
+_HARNESS_EVENTS_TAIL_BYTES = 256 * 1024
+# The one stage-started event looked up in the whole file.
+_HARNESS_EVENT_MAX_BYTES = 64 * 1024
 
 _ENDED_JOB_STATES = frozenset(
     {
@@ -565,9 +588,6 @@ _SEED_CANCELED = "canceled"
 # A wait that could not tell whether a file is there: it decides nothing, and the
 # dispatch keeps waiting for the next poll.
 _SEED_UNKNOWN = "unknown"
-# What the existence probe prints for a path that is not there, so that an exit code
-# alone is never taken for absence.
-_PROBE_ABSENT = "futureagi-path-absent"
 # How E2B reports a command that ended without writing its exit code.
 _COMMAND_DISAPPEARED = "disappeared without an exit marker"
 
@@ -853,79 +873,19 @@ def _time_left(deadline: float, cap: int) -> int:
     return max(0, min(cap, int(deadline - time.monotonic())))
 
 
-def _file_probe(path: str) -> str:
-    """A shell test that passes when ``path`` is a regular file. Otherwise it prints
-    the absence word and exits 1 only when nothing is at ``path`` and the nearest
-    directory above it that is there can be searched, so nothing can be at the path;
-    anything else at the path, or a directory above it that cannot be searched, exits
-    2: not known. Nothing of any file is read."""
-    quoted = shlex.quote(path)
-    parent = shlex.quote(posixpath.dirname(path) or ".")
-    return (
-        f"test -f {quoted} || {{ test -e {quoted} || test -L {quoted} || {{ "
-        f"d={parent}; "
-        'while ! test -e "$d" && ! test -L "$d"; do d=$(dirname "$d"); done; '
-        f'test -d "$d" && test -x "$d" && echo {_PROBE_ABSENT} && exit 1; '
-        "}; exit 2; }"
-    )
-
-
-def _sandbox_file_head(
-    sandbox: Any, path: str, timeout: int, limit: int
-) -> bytes | None:
-    """The first ``limit`` bytes of ``path``, or None when the file is longer, read with
-    head in the sandbox on every provider, so no more than ``limit`` and one byte is
-    taken. The sandbox prints the byte count of that cut on the first line, then the
-    cut in base64: the length is told by the count, and the bytes by the decoded text,
-    whose line breaks a provider may rewrite without changing what it decodes to. Raises
-    FileNotFoundError when the probe reports the file absent, and SandboxProviderError
-    for any other exit (a sandbox without base64 among them), a first line that is not
-    a count, or text that does not decode to as many bytes as counted, so a read that
-    failed is never taken for a missing file or for what the file holds; raises as exec
-    does otherwise. Only the command's standard output is taken; its result is used
-    only when the provider's answer has no stdout field."""
-    # One cut into a file in the sandbox, counted and printed from that same file, so
-    # a receipt still being written is never counted at one length, printed at another.
-    read = sandbox.process.exec(
-        f"{_file_probe(path)}; t=$(mktemp); "
-        f'head -c {limit + 1} {shlex.quote(path)} >"$t" 2>/dev/null; s=$?; '
-        f'wc -c <"$t"; base64 <"$t"; b=$?; rm -f "$t"; '
-        'test "$s" -eq 0 && test "$b" -eq 0 || exit 2',
-        timeout=timeout,
-    )
-    stdout = getattr(read, "stdout", None)
-    output = str((read.result if stdout is None else stdout) or "")
-    if read.exit_code == 1 and output.split() == [_PROBE_ABSENT]:
-        raise FileNotFoundError(path)
-    if read.exit_code != 0:
-        raise SandboxProviderError(f"reading {path} exited {read.exit_code}")
-    count, _newline, encoded = output.partition("\n")
-    if not re.fullmatch(r"[0-9]+", count.strip()):
-        raise SandboxProviderError(f"reading {path} printed no byte count")
-    if int(count.strip()) > limit:
-        return None
-    try:
-        body = base64.b64decode("".join(encoded.split()), validate=True)
-    except ValueError as exc:
-        raise SandboxProviderError(f"reading {path} printed no base64 cut") from exc
-    if len(body) != int(count.strip()):
-        raise SandboxProviderError(f"reading {path} printed a cut of another length")
-    return body
-
-
 def _sandbox_has_file(sandbox: Any, path: str, timeout: int) -> bool | None:
     """Whether ``path`` is a file in the sandbox, asked of its metadata only: nothing
     of the file is read. True when a regular file is there, False when the probe
     reports nothing there, and None when that is not known: something other than a
     regular file is there, the probe failed, ran out of time, or did not report
-    absence plainly (see _file_probe). None is never taken for absent. Never raises."""
+    absence plainly (see file_probe). None is never taken for absent. Never raises."""
     try:
-        probe = sandbox.process.exec(_file_probe(path), timeout=timeout)
+        probe = sandbox.process.exec(file_probe(path), timeout=timeout)
     except Exception:  # noqa: BLE001 - not known yet: asked again on the next pass
         return None
     if probe.exit_code == 0:
         return True
-    if probe.exit_code == 1 and _PROBE_ABSENT in str(probe.result or "").split():
+    if probe_reports_absence(probe):
         return False
     return None
 
@@ -961,7 +921,7 @@ def _seed_receipt_read(
     its timeout's details. It is known, though, so the wait still times out at its
     bound (see _await_seed_accepted)."""
     try:
-        body = _sandbox_file_head(
+        body = capped_file_head(
             sandbox, _SEED_RESULT_PATH, timeout, _SEED_RESULT_MAX_BYTES
         )
     except (SandboxNotFoundError, SandboxFileNotFoundError, FileNotFoundError):
@@ -1176,7 +1136,7 @@ def _seed_receipt(sandbox: Any) -> dict[str, Any]:
     sandbox. Never raises. A missing file reads as missing; a read that fails for
     another reason reads as unreadable."""
     try:
-        body = _sandbox_file_head(
+        body = capped_file_head(
             sandbox,
             _SEED_RESULT_PATH,
             _PROGRESS_FILE_TIMEOUT_SECONDS,
@@ -1326,9 +1286,10 @@ def _read_verified(sandbox: Any, path: str) -> dict[str, Any] | None:
     that sandbox. A read the provider failed is raised, to be tried again: it says nothing of
     what was verified."""
     try:
-        document = json.loads(
-            sandbox.fs.download_file(path, _PROVIDER_POLL_TIMEOUT_SECONDS)
+        body = capped_file_head(
+            sandbox, path, _PROVIDER_POLL_TIMEOUT_SECONDS, _GUEST_RECORD_MAX_BYTES
         )
+        document = json.loads(body) if body is not None else None
     except (SandboxNotFoundError, SandboxFileNotFoundError, FileNotFoundError):
         return None
     except (TypeError, ValueError):
@@ -4114,7 +4075,7 @@ class HostedHarnessGateway:
                     status_code=502,
                     retryable=True,
                 )
-            return sandbox.fs.download_file("/tmp/authoring.tar.gz", 300)
+            return read_archive_bytes(sandbox, "/tmp/authoring.tar.gz", timeout=300)
         finally:
             if sandbox is not None:
                 try:
@@ -5795,13 +5756,7 @@ class HostedHarnessGateway:
             str(attempt.provider_ref),
             request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS,
         )
-        command_id = (
-            sandbox.fs.download_file(
-                _ENTRYPOINT_COMMAND_ID_FILE, _PROVIDER_POLL_TIMEOUT_SECONDS
-            )
-            .decode()
-            .strip()
-        )
+        command_id = entrypoint_command_id(sandbox, _PROVIDER_POLL_TIMEOUT_SECONDS)
         command = sandbox.process.get_session_command(
             _ENTRYPOINT_SESSION,
             command_id,
@@ -5898,16 +5853,19 @@ class HostedHarnessGateway:
             response_path = (
                 request_path.removesuffix(".request.json") + ".response.json"
             )
-            try:
-                sandbox.fs.download_file(response_path, _PROGRESS_FILE_TIMEOUT_SECONDS)
+            if _sandbox_has_file(
+                sandbox, response_path, _PROGRESS_FILE_TIMEOUT_SECONDS
+            ) is not False:
+                # Process only a known-pending request. Retry an unknown on next poll.
                 continue
-            except Exception:  # noqa: BLE001 - absence means the request is pending
-                pass
             try:
                 request = json.loads(
-                    sandbox.fs.download_file(
-                        request_path, _PROGRESS_FILE_TIMEOUT_SECONDS
-                    ).decode("utf-8")
+                    read_file_head(
+                        sandbox,
+                        request_path,
+                        _AUTHORING_DOCUMENT_MAX_BYTES,
+                        timeout=_PROGRESS_FILE_TIMEOUT_SECONDS,
+                    )
                 )
                 if (
                     str(request.get("job_id")) != str(attempt.job_id)
@@ -6101,26 +6059,44 @@ class HostedHarnessGateway:
             # Snapshot-backed builds publish the suite only after the complete bundle is verified.
             return
 
-        def _json(path: str):
+        def _json(path: str, max_bytes: int = _AUTHORING_DOCUMENT_MAX_BYTES):
             try:
-                body = sandbox.fs.download_file(path, _PROGRESS_FILE_TIMEOUT_SECONDS)
-                if len(body) > 8 * 1024 * 1024:
-                    return None
-                return json.loads(body.decode("utf-8"))
+                return json.loads(
+                    read_file_head(
+                        sandbox,
+                        path,
+                        max_bytes,
+                        timeout=_PROGRESS_FILE_TIMEOUT_SECONDS,
+                    ).decode("utf-8")
+                )
             except Exception:  # noqa: BLE001 - an absent/incomplete stage file is expected
                 return None
 
-        try:
-            event_lines = (
-                sandbox.fs.download_file(
-                    "/work/authoring/harness-events.jsonl",
-                    _PROGRESS_FILE_TIMEOUT_SECONDS,
-                )
-                .decode("utf-8")
-                .splitlines()
+        contract = _json(_AUTHORING_CONTRACT_PATH)
+        if (
+            isinstance(contract, dict)
+            and approved_design_ignored(job, contract)
+            and platform_set_failure(attempt) is None
+        ):
+            # Read now: the sandbox, and what the builder left in it, is deleted next.
+            receipt = _seed_receipt(sandbox)
+            structlog_logger.warning(
+                "hosted_build_approved_design_ignored", job_id=str(job.id), **receipt
             )
-        except Exception:  # noqa: BLE001 - the file appears after the first model event
-            event_lines = []
+            fail_ignored_design(attempt, {**receipt, **_recorded_build_start(attempt)})
+            return
+
+        try:
+            stage_line, events_tail = read_event_window(
+                sandbox,
+                _HARNESS_EVENTS_PATH,
+                _HARNESS_EVENTS_TAIL_BYTES,
+                _HARNESS_EVENT_MAX_BYTES,
+                timeout=_PROGRESS_FILE_TIMEOUT_SECONDS,
+            )
+            event_lines = events_tail.decode("utf-8").splitlines()
+        except Exception:  # noqa: BLE001 - no readable event window yet
+            stage_line, event_lines = b"", []
 
         def _activity_events() -> list[dict[str, Any]]:
             events: list[dict[str, Any]] = []
@@ -6141,34 +6117,22 @@ class HostedHarnessGateway:
             return events
 
         def _running_authoring_stage() -> str:
-            """The stage the pipeline last started; after a rewind the files alone would say later."""
-            for line in reversed(event_lines):
-                if "harness.stage.started" not in line:
-                    continue
-                try:
-                    item = json.loads(line)
-                except ValueError:
-                    continue
-                return {
-                    "understand": "understanding_agent",
-                    "environment": "generating_environment",
-                    "scenarios": "generating_scenarios",
-                }.get(str((item.get("payload") or {}).get("stage") or ""), "")
-            return ""
+            """The stage the pipeline last started; after a rewind the files alone would say later.
 
-        contract = _json("/work/authoring/contract.json")
-        if (
-            isinstance(contract, dict)
-            and approved_design_ignored(job, contract)
-            and platform_set_failure(attempt) is None
-        ):
-            # Read now: the sandbox, and what the builder left in it, is deleted next.
-            receipt = _seed_receipt(sandbox)
-            structlog_logger.warning(
-                "hosted_build_approved_design_ignored", job_id=str(job.id), **receipt
-            )
-            fail_ignored_design(attempt, {**receipt, **_recorded_build_start(attempt)})
-            return
+            The whole file is searched, as that event can be older than the tail read
+            above; only its one line comes back."""
+            try:
+                item = json.loads(stage_line) if stage_line else None
+            except ValueError:
+                return ""
+            if not isinstance(item, dict):
+                return ""
+            return {
+                "understand": "understanding_agent",
+                "environment": "generating_environment",
+                "scenarios": "generating_scenarios",
+            }.get(str((item.get("payload") or {}).get("stage") or ""), "")
+
         environment = _json("/work/authoring/environment.json")
         # The current hosted authoring pipeline writes the deterministic environment compiler
         # output under ``environment-bundle``.  Keep reading the legacy flat artifact for cached
@@ -6190,8 +6154,8 @@ class HostedHarnessGateway:
             "/work/authoring/generic-harness/tool-certification.json"
         )
         # Read on every poll, so a sandbox deleted later still leaves its last known total.
-        cli_spend = _json(_AUTHORING_SPEND_PATH)
-        builder_spend = _json(_BUILDER_SPEND_PATH)
+        cli_spend = _json(_AUTHORING_SPEND_PATH, _GUEST_RECORD_MAX_BYTES)
+        builder_spend = _json(_BUILDER_SPEND_PATH, _GUEST_RECORD_MAX_BYTES)
         coverage = _json("/work/authoring/coverage.json")
         build_yield = _json("/work/authoring/generic-harness/yield.json")
         invariants = _json("/work/authoring/source-data-invariants.json")
@@ -6209,11 +6173,12 @@ class HostedHarnessGateway:
         )
 
         # Certifying prunes the suite index; a run reads the suite it was assembled with.
-        scenarios = _json(
+        scenario_index = (
             bundle_cache.SUITE_INDEX_PATH
             if bundle_cache.certifies_here(job)
             else "/work/authoring/scenarios.json"
         )
+        scenarios = _json(scenario_index, _SCENARIO_INDEX_MAX_BYTES)
         if (
             bundle_cache.wants_fill(job, attempt.attempt_number)
             and isinstance(bundle, dict)
@@ -6254,7 +6219,9 @@ class HostedHarnessGateway:
                 )
                 if packed.exit_code:
                     raise RuntimeError(str(packed.result or "authoring pack failed"))
-                body = sandbox.fs.download_file("/tmp/authoring-rerun.tar.gz", 300)
+                body = read_archive_bytes(
+                    sandbox, "/tmp/authoring-rerun.tar.gz", timeout=300
+                )
                 freeze_authoring_archive(
                     job,
                     body,
@@ -6360,8 +6327,11 @@ class HostedHarnessGateway:
     @staticmethod
     def _sync_adjustment_progress(job: HostedHarnessJob, sandbox) -> None:
         try:
-            raw = sandbox.fs.download_file(
-                _ADJUSTMENT_STATUS_PATH, _PROGRESS_FILE_TIMEOUT_SECONDS
+            raw = read_file_head(
+                sandbox,
+                _ADJUSTMENT_STATUS_PATH,
+                _AUTHORING_DOCUMENT_MAX_BYTES,
+                timeout=_PROGRESS_FILE_TIMEOUT_SECONDS,
             ).decode("utf-8")
         except Exception:  # noqa: BLE001 - status file does not exist before first boundary
             return
@@ -6996,13 +6966,7 @@ class HostedHarnessGateway:
                 str(attempt.provider_ref),
                 request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS,
             )
-            command_id = (
-                sandbox.fs.download_file(
-                    _ENTRYPOINT_COMMAND_ID_FILE, _PROVIDER_POLL_TIMEOUT_SECONDS
-                )
-                .decode()
-                .strip()
-            )
+            command_id = entrypoint_command_id(sandbox, _PROVIDER_POLL_TIMEOUT_SECONDS)
         except Exception:  # noqa: BLE001 - asked again on the next poll until the limit
             if _seed_wait_limit_passed(attempt):
                 _settle_seed_wait(
@@ -7235,7 +7199,8 @@ class HostedHarnessGateway:
                     retryable=True,
                 )
             job = reviewed_builds.complete(
-                attempt, sandbox.fs.download_file("/tmp/reviewed-build.tar.gz", 300)
+                attempt,
+                read_archive_bytes(sandbox, "/tmp/reviewed-build.tar.gz", timeout=300),
             )
             attempt.terminal_stage = (
                 "completed"
@@ -7515,7 +7480,9 @@ class HostedHarnessGateway:
         with tempfile.TemporaryDirectory() as directory:
             output: Path | None = None
             if not packed.exit_code:
-                body = sandbox.fs.download_file("/tmp/adaptation.tar.gz", 300)
+                body = read_archive_bytes(
+                    sandbox, "/tmp/adaptation.tar.gz", _ADAPTATION_MAX_BYTES, timeout=300
+                )
                 if _extract_adaptation(body, directory):
                     output = Path(directory)
             job = complete_adaptation(attempt.job, output, verified)
@@ -7553,7 +7520,9 @@ class HostedHarnessGateway:
         with tempfile.TemporaryDirectory() as directory:
             output: Path | None = None
             if not packed.exit_code:
-                body = sandbox.fs.download_file("/tmp/design.tar.gz", 300)
+                body = read_archive_bytes(
+                    sandbox, "/tmp/design.tar.gz", _ADAPTATION_MAX_BYTES, timeout=300
+                )
                 if _extract_adaptation(body, directory):
                     output = Path(directory)
             if design_waiting(output):
@@ -7587,8 +7556,11 @@ class HostedHarnessGateway:
                     try:
                         job = park_customization(
                             attempt.job,
-                            sandbox.fs.download_file(
-                                "/tmp/design-checkpoint.tar.gz", 300
+                            read_archive_bytes(
+                                sandbox,
+                                "/tmp/design-checkpoint.tar.gz",
+                                _ADAPTATION_MAX_BYTES,
+                                timeout=300,
                             ),
                         )
                     except HostedHarnessError as exc:
@@ -7629,7 +7601,12 @@ class HostedHarnessGateway:
         with tempfile.TemporaryDirectory() as directory:
             output: Path | None = None
             if not packed.exit_code:
-                body = sandbox.fs.download_file("/tmp/benchmark-output.tar.gz", 300)
+                body = read_archive_bytes(
+                    sandbox,
+                    "/tmp/benchmark-output.tar.gz",
+                    BENCHMARK_OUTPUT_MAX_BYTES,
+                    timeout=300,
+                )
                 if _extract_adaptation(
                     body, directory, max_bytes=BENCHMARK_OUTPUT_MAX_BYTES
                 ):
@@ -7679,7 +7656,9 @@ class HostedHarnessGateway:
             # Packing again would find it as large: the design ends without an output.
             job = complete_design(attempt, None)
         else:
-            body = sandbox.fs.download_file("/tmp/design.tar.gz", 300)
+            body = read_archive_bytes(
+                sandbox, "/tmp/design.tar.gz", DESIGN_OUTPUT_MAX_BYTES, timeout=300
+            )
             try:
                 scratch = unpack_output(body)
             except (tarfile.TarError, OSError, EOFError, zlib.error):
@@ -8593,9 +8572,14 @@ FAILURE_FILE_UNREADABLE = "unreadable"
 
 def read_failure_file(sandbox, path: str = _REFUSAL_FILE) -> Any:
     """The failure the guest wrote before exiting: None when absent, the parsed object,
-    invalid, or unreadable when the read itself failed."""
+    invalid, or unreadable when the read itself failed or the file is too large."""
     try:
-        body = sandbox.fs.download_file(path, _PROGRESS_FILE_TIMEOUT_SECONDS)
+        body = read_file_head(
+            sandbox,
+            path,
+            _GUEST_RECORD_MAX_BYTES,
+            timeout=_PROGRESS_FILE_TIMEOUT_SECONDS,
+        )
     except (SandboxNotFoundError, SandboxFileNotFoundError, FileNotFoundError):
         return None
     except Exception:  # noqa: BLE001 - unknown, so never read as "no file"
@@ -8637,11 +8621,15 @@ def _read_harness_usage(attempt: HostedHarnessAttempt, sandbox) -> None:
     record_sandbox_runtime(attempt)
 
     try:
-        body = sandbox.fs.download_file(
-            "/work/usage.json", _PROGRESS_FILE_TIMEOUT_SECONDS
+        body = read_file_head(
+            sandbox,
+            "/work/usage.json",
+            _USAGE_JOURNAL_MAX_BYTES,
+            timeout=_PROGRESS_FILE_TIMEOUT_SECONDS,
         )
     except Exception:
-        # Early failures and older snapshots have no usage journal.
+        # Early failures and older snapshots have no usage journal; an oversized one
+        # is skipped the same way.
         logger.debug("usage journal unavailable attempt=%s", attempt.id, exc_info=True)
         return
     try:
@@ -8679,7 +8667,12 @@ def _read_ledger(
     with it.
     """
     try:
-        body = sandbox.fs.download_file(path)
+        body = read_file_head(
+            sandbox,
+            path,
+            _GUEST_RECORD_MAX_BYTES,
+            timeout=_PROVIDER_POLL_TIMEOUT_SECONDS,
+        )
     except (SandboxFileNotFoundError, SandboxNotFoundError):
         return None
     except Exception:  # noqa: BLE001 - never raises; see _read_harness_spend
@@ -9501,13 +9494,15 @@ def _push_scenarios_to_sandbox(sandbox: Any, suite: list[dict]) -> None:
     )
     present = sorted(name for name in (listed.result or "").split() if name)
     for folder in present:
-        read = sandbox.process.exec(
-            f"cat /work/authoring/scenarios/{shlex.quote(folder)}/scenario.json",
-            timeout=60,
-        )
         try:
-            document = json.loads(read.result or "") if not read.exit_code else None
-        except ValueError:
+            body = read_file_head(
+                sandbox,
+                f"/work/authoring/scenarios/{folder}/scenario.json",
+                _AUTHORING_DOCUMENT_MAX_BYTES,
+                timeout=60,
+            )
+            document = json.loads(body)
+        except (SandboxFileNotFoundError, ValueError):
             document = None
         if not _scenario_folder_kept(folder, document, tokens):
             sandbox.process.exec(

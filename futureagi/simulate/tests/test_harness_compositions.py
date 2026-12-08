@@ -45,6 +45,7 @@ from simulate.services.hosted_harness_gateway import (
 from simulate.services.hosted_harness_ingestion import receipt_outcome_status
 from simulate.services.hosted_sandbox import SandboxNotFoundError
 from simulate.services.run_results_v3 import call_outcome
+from simulate.tests.sandbox_reads import reading_exec
 from simulate.tests.test_hosted_harness_conversation import _payload
 from simulate.tests.test_hosted_harness_gateway import _Daytona
 
@@ -1059,16 +1060,10 @@ class TestOutputArchive:
         attempt = _attempted(job)
         too_large = hosted_harness_gateway._ADAPTATION_TOO_LARGE_EXIT
 
-        class Files:
-            def download_file(self, path, timeout):
-                assert "adaptation.tar.gz" not in path
-                raise SandboxNotFoundError(path)
-
         sandbox = SimpleNamespace(
-            fs=Files(),
             process=SimpleNamespace(
-                exec=lambda *args, **kwargs: SimpleNamespace(
-                    exit_code=too_large, result=""
+                exec=reading_exec(
+                    {}, lambda *a, **kw: SimpleNamespace(exit_code=too_large, result="")
                 )
             ),
         )
