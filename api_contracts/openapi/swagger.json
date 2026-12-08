@@ -11080,7 +11080,7 @@
         "/agentcc/gateways/{id}/test-mcp-tool/": {
             "post": {
                 "operationId": "agentcc_gateways_test_mcp_tool",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
+                "description": "Org-saved servers have no runtime connection for tool testing yet.",
                 "parameters": [
                     {
                         "name": "data",
@@ -11389,7 +11389,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/GatewayMutationResponse"
+                            "$ref": "#/definitions/GatewayMCPServerUpdateResponse"
                         }
                     },
                     "400": {
@@ -123822,6 +123822,7 @@
             "properties": {
                 "enabled": {
                     "title": "Enabled",
+                    "description": "The organization MCP configuration flag, not connection health.",
                     "type": "boolean"
                 },
                 "sessions": {
@@ -123841,7 +123842,7 @@
                     "type": "integer"
                 },
                 "servers": {
-                    "description": "Gateway MCP server statuses are adapter-specific objects; the Django fallback normalizes configured servers to objects with id and status.",
+                    "description": "Organization server configurations, each with an id and status. A configured server has not been connected by saving it.",
                     "type": "array",
                     "items": {
                         "type": "object"
@@ -124566,6 +124567,84 @@
                         "x-json-value": true,
                         "description": "Any valid JSON value."
                     }
+                }
+            }
+        },
+        "GatewayMCPServerUpdateResult": {
+            "required": [
+                "gateway_synced",
+                "config_saved",
+                "connection_state"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "integer"
+                },
+                "gateway_synced": {
+                    "title": "Gateway synced",
+                    "description": "Configuration sync only; this does not confirm an MCP connection.",
+                    "type": "boolean"
+                },
+                "gateway_warning": {
+                    "title": "Gateway warning",
+                    "type": "string"
+                },
+                "action": {
+                    "title": "Action",
+                    "type": "string"
+                },
+                "provider": {
+                    "title": "Provider",
+                    "type": "string"
+                },
+                "guardrail": {
+                    "title": "Guardrail",
+                    "type": "string"
+                },
+                "budget": {
+                    "title": "Budget",
+                    "type": "string"
+                },
+                "server": {
+                    "title": "Server",
+                    "type": "string"
+                },
+                "enabled": {
+                    "title": "Enabled",
+                    "type": "boolean"
+                },
+                "config_saved": {
+                    "title": "Config saved",
+                    "type": "boolean"
+                },
+                "connection_state": {
+                    "title": "Connection state",
+                    "type": "string",
+                    "enum": [
+                        "not_attempted"
+                    ]
+                }
+            }
+        },
+        "GatewayMCPServerUpdateResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/GatewayMCPServerUpdateResult"
                 }
             }
         },
