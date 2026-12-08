@@ -439,6 +439,44 @@ def test_a_checkpoint_timeout_after_the_customer_spoke_ends_the_episode(
     assert trial.reward is None
 
 
+def test_oversized_reencoded_checkpoint_payload_is_checkpoint_bad_output_and_billed_once(
+    trainer, lock, provider, checkpoint, kicked
+):
+    # ~800 KiB UTF-8 of non-ASCII fits under MAX_CHECKPOINT_BYTES, but json.dumps(ensure_ascii=True)
+    # expands each character to \uXXXX (~2.4 MiB) past sandbox_relay.MAX_REQUEST_BYTES.
+    raw = json.dumps(
+        {
+            "choices": [
+                {
+                    "message": _call(
+                        {
+                            "name": "say",
+                            "arguments": json.dumps(
+                                {"message": "é" * 400_000}, ensure_ascii=False
+                            ),
+                        }
+                    )
+                }
+            ]
+        },
+        ensure_ascii=False,
+    ).encode()
+    assert len(raw) < rl_test_trials.MAX_CHECKPOINT_BYTES
+    checkpoint.script = [raw]
+    evaluation = _evaluation(_start(trainer))
+    trial = _claim(evaluation)[0]
+
+    rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+
+    trial.refresh_from_db()
+    assert (trial.state, trial.ungraded_code, trial.attempts) == (
+        "ungraded",
+        "checkpoint_bad_output",
+        0,
+    )
+    assert [call["name"] for call in provider.server.calls] == ["end_conversation"]
+
+
 def test_bad_checkpoint_output_is_ungraded(trainer, lock, provider, checkpoint, kicked):
     checkpoint.script = ["not a message"]
     evaluation = _evaluation(_start(trainer))
