@@ -4,6 +4,7 @@ import {
   OTHER_COLOR,
   OTHER_ID,
   buildAreaSeries,
+  reportColorOrder,
 } from "../insightsDistribution";
 import { nearestIndex, tickLabels, trendGeometry } from "../insightsTrend";
 
@@ -56,6 +57,24 @@ describe("buildAreaSeries", () => {
       { id: "b", name: "Beta", color: CATEGORY_PALETTE.light[1] },
       { id: OTHER_ID, name: "Other", color: OTHER_COLOR.light, muted: true },
     ]);
+  });
+
+  it("keeps historical topics named when newer topics take the first hues", () => {
+    const distribution = (ids) =>
+      [...ids].map((id, i) => ({ category_id: id, name: id, count: 5 - i }));
+    const oldest = run("old", "2026-10-01", distribution("ABCDE"));
+    const latest = run("new", "2026-10-02", distribution("FGHIJ"));
+    const history = [latest, oldest];
+    const order = reportColorOrder({ latest_run: latest, runs: history });
+    const trend = buildAreaSeries(history, { order });
+    expect(trend.series.map((s) => s.id)).toEqual([..."ABCDEFGH", OTHER_ID]);
+    expect(trend.rows.map((row) => row.counts)).toEqual([
+      { A: 5, B: 4, C: 3, D: 2, E: 1 },
+      { F: 5, G: 4, H: 3, [OTHER_ID]: 3 },
+    ]);
+    expect(trend.series.find((s) => s.id === "F").color).toBe(
+      CATEGORY_PALETTE.light[0],
+    );
   });
 
   it("preserves eight named identities with four hues before folding the tail", () => {

@@ -81,6 +81,29 @@ describe("rail card and report colours", () => {
     expect(reportColours(config, opened(oldest), ids)).toEqual(rail);
   });
 
+  it.each(["pending", "failed"])(
+    "keeps the open historical report's swatches when a rerun is %s",
+    (status) => {
+      const config = full({});
+      const open = opened(oldest);
+      const { result, rerender } = renderHook(
+        ({ current }) => useReportModel(current, open),
+        { initialProps: { current: config } },
+      );
+      const colours = () =>
+        open.result.categories.map(({ id }) => result.current.colorOf(id));
+      const before = colours();
+      const next = {
+        ...run("r3", "2026-10-15T09:00:00Z", [["partial", "Partial", 60]]),
+        status,
+      };
+      rerender({
+        current: { ...config, latest_run: next, runs: [next, ...config.runs] },
+      });
+      expect(colours()).toEqual(before);
+    },
+  );
+
   it("are unchanged for a report with saved categories", () => {
     const taxonomy = {
       tops: [

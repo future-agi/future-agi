@@ -757,6 +757,7 @@ export default function ReportPage({
                   runs={runs}
                   runId={effectiveRunId}
                   order={model.order}
+                  taxonomy={config.taxonomy}
                   currentSegments={currentSegments}
                   sharedTaxonomy={sharedTaxonomy}
                   onSelectRun={onSelectRun}
