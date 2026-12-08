@@ -500,6 +500,16 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         return not allowed
 
     def _lock_run_access_rows(self):
+        """Lock the rows that authorize the run until the caller's transaction
+        ends, so a change to the user's access waits for the caller's write.
+
+        The order is the one the SAML sign-in and identity-provider changes
+        take: the identity provider first, then the account, the organization
+        membership, the workspace and its membership, and the SAML credential
+        last.
+        """
+        from django.db.models import QuerySet
+
         from accounts.models.auth_token import AuthToken
         from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.user import User
@@ -508,13 +518,22 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
 
         if self.user is None:
             return
+        rows: list[QuerySet[Any]] = []
+        token: QuerySet[Any] | None = None
+        if self.scope.get("auth_scope") is not None:
+            token = AuthToken.objects.filter(pk=self.scope.get("auth_token_id"))
+            # Read unlocked, so the identity provider's row is locked first.
+            idp_id = token.values_list("origin_idp_id", flat=True).first()
+            rows.append(SAMLMetadataModel.no_workspace_objects.filter(pk=idp_id))
         # The user lock also orders new FK memberships against legacy access.
-        rows = [
-            User.objects.filter(pk=self.user.pk),
-            OrganizationMembership._base_manager.filter(
-                user=self.user, organization_id=self.organization_id
-            ),
-        ]
+        rows.extend(
+            [
+                User.objects.filter(pk=self.user.pk),
+                OrganizationMembership._base_manager.filter(
+                    user=self.user, organization_id=self.organization_id
+                ),
+            ]
+        )
         if self.workspace is not None:
             rows.extend(
                 [
@@ -524,18 +543,10 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                     ),
                 ]
             )
+        if token is not None:
+            rows.append(token)
         for qs in rows:
             list(qs.select_for_update().order_by("pk").values_list("pk", flat=True))
-        if self.scope.get("auth_scope") is not None:
-            idp_id = (
-                AuthToken.objects.select_for_update()
-                .filter(pk=self.scope.get("auth_token_id"))
-                .values_list("origin_idp_id", flat=True)
-                .first()
-            )
-            SAMLMetadataModel.no_workspace_objects.select_for_update().filter(
-                pk=idp_id
-            ).exists()
 
     async def _run_may_continue(self) -> bool:
         """Whether a run may start its next tool batch or step, or save its answer.
@@ -1307,6 +1318,9 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         try:
             with transaction.atomic():
                 conversation = Conversation.no_workspace_objects.get(**filters)
+                # Held until the answer commits: a change to the user's access
+                # either committed before the read below or waits for it.
+                self._lock_run_access_rows()
                 if not self._detached_access_allowed_now() or self._access_refused():
                     return None
                 message = Message(

@@ -81,7 +81,9 @@ class MembershipSocketGuard:
     Mirrors ``SamlSocketGuard.ensure_live``: deliveries reuse a recent result
     for a short interval, and a notification forces a fresh check. SAML
     sockets are revalidated by their own guard, which already requires an
-    active membership, so only forced checks run for them here.
+    active membership, so deliveries on them reuse the last result here;
+    forced checks and fresh run-boundary checks read the membership for
+    them too.
 
     A forced check that does not complete (for example a database error)
     leaves the socket pending: every delivery, SAML or not, then checks again

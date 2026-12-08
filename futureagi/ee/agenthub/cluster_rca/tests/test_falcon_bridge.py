@@ -642,11 +642,10 @@ class TestEachStepWaitsForItsCheck:
     """The worker runs a step only once its start frame has been checked and
     sent.
 
-    A run stopped while that check runs goes on as a stopped run does: after
-    an explicit Stop the diagnosis is stored as before. A step whose check can
-    no longer come, because the run's stream ended without a stop, was not
-    confirmed, so the run stores nothing. Each run is billed once, from the
-    worker.
+    A step whose check did not pass does not run. After an explicit Stop
+    while that check runs, or once the run's stream ended without a stop so
+    the check can no longer come, the step is skipped and the run stores and
+    posts nothing. Each run is billed once, from the worker.
     """
 
     _worker = TestRunClusterRcaPersistsThroughTheWorker

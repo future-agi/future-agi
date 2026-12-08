@@ -10,7 +10,7 @@ billed. A check that cannot complete stops only the run that asked.
 
 import asyncio
 import uuid
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -612,6 +612,129 @@ def test_explicit_stop_checks_before_saving_what_the_run_wrote(
     assert consumer._emit_chat_usage.call_args.args[0] == 21
     assert consumer._access_refused() is False
     consumer.close.assert_not_called()
+
+
+def _removal_commits_now(change, member, organization, workspace):
+    """Apply ``change`` (see ``_end_access``) in a transaction of its own, on
+    this thread's database connection. Instead of waiting for a row another
+    transaction holds locked, it gives up. Returns whether it committed.
+    """
+    from django.db import connection, connections, transaction
+
+    try:
+        with transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute("SET LOCAL lock_timeout = '100ms'")
+            _end_access(change, member, organization, workspace)
+    except OperationalError as exc:
+        # Postgres lock_not_available, not a connection or query failure.
+        cause = exc.__cause__
+        code = getattr(cause, "sqlstate", None) or getattr(cause, "pgcode", None)
+        if code == "55P03":
+            return False
+        raise
+    finally:
+        connections.close_all()
+    return True
+
+
+def _removal_from_another_connection(*access):
+    """Run ``_removal_commits_now`` on another thread, which has a database
+    connection of its own."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=1) as other:
+        return other.submit(_removal_commits_now, *access).result(timeout=10)
+
+
+@contextmanager
+def _removal_tried_inside_the_answer_save(*access):
+    """Within the block, each assistant message save first tries the removal
+    ``access`` names (as for ``_removal_commits_now``) from another database
+    connection, and records in the yielded list whether it committed.
+
+    The answer's transaction saves the message after its access read, so a
+    removal that committed there would fall between that read and the
+    answer's commit.
+    """
+    from django.db import connection
+
+    if connection.vendor != "postgresql":
+        pytest.skip("requires row locks and lock_timeout")
+    save = Message.save
+    committed = []
+
+    def save_after_a_removal(message, *args, **kwargs):
+        if message.role == "assistant":
+            committed.append(_removal_from_another_connection(*access))
+        return save(message, *args, **kwargs)
+
+    with patch.object(Message, "save", save_after_a_removal):
+        yield committed
+
+
+@pytest.mark.parametrize("change", ACCESS_CHANGES)
+def test_access_removed_during_the_answer_save_waits_for_its_commit(
+    change, user, organization, workspace
+):
+    """The answer's transaction locks the rows that grant access before it
+    reads them. A removal that would commit after that read and before the
+    answer commits waits for the commit instead, so an answer is stored only
+    while the user still had access."""
+    member = _member(organization, [workspace])
+    conversation = _conversation(member, organization, workspace)
+    consumer = _open_socket(member)
+    access = (change, member, organization, workspace)
+
+    with _removal_tried_inside_the_answer_save(*access) as committed:
+        sent, ran, statuses = _tool_turn(consumer, conversation)
+
+    assert committed == [False]
+    assert sent == ["text_delta", "tool_call_start", "done"]
+    assert ran == ["synthetic_tool"]
+    assert "cancelled" not in statuses
+    assert _saved_answers(conversation) == [ANSWER]
+    # The rows are released once the answer has committed.
+    assert _removal_from_another_connection(*access) is True
+
+
+def test_explicit_stop_with_access_saves_the_partial_answer_under_the_locks(
+    user, organization, workspace
+):
+    """The authorized control for Stop: the partial answer is saved, and a
+    removal that would commit inside that save waits for it."""
+    member = _member(organization, [workspace])
+    conversation = _conversation(member, organization, workspace)
+    consumer = _open_socket(member)
+    consumer._emit_chat_usage = MagicMock()
+    access = ("workspace_access_removed", member, organization, workspace)
+    stops = []
+
+    async def user_stops():
+        stops.append(asyncio.ensure_future(consumer._handle_stop()))
+        await asyncio.Event().wait()
+
+    async def stop_was_answered():
+        await stops[0]
+
+    with _removal_tried_inside_the_answer_save(*access) as committed:
+        sent, ran, statuses = _tool_turn(
+            consumer,
+            conversation,
+            before_step=user_stops,
+            after_run=stop_was_answered,
+            tokens=(21, 8),
+        )
+
+    assert committed == [False]
+    assert "stopped" in sent
+    assert ran == []
+    assert statuses[-1] == "cancelled"
+    assert _saved_answers(conversation) == [PARTIAL]
+    consumer._emit_chat_usage.assert_called_once()
+    assert consumer._access_refused() is False
+    consumer.close.assert_not_called()
+    assert _removal_from_another_connection(*access) is True
 
 
 @pytest.mark.parametrize("revoked", [True, False])
@@ -1250,6 +1373,7 @@ def test_refused_cluster_analysis_step_skips_dispatch_and_bills_once(
     forced, user, organization, workspace
 ):
     from ee.agenthub.cluster_rca import agent as rca
+
     member = _member(organization, [workspace])
     conversation = _conversation(member, organization, workspace)
     cluster = _cluster(organization, workspace)
