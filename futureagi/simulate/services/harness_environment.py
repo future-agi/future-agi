@@ -1319,7 +1319,11 @@ def _composition_section(job: HostedHarnessJob) -> dict[str, Any] | None:
         HarnessEnvironmentRelease,
         HarnessSuiteRelease,
     )
-    from simulate.services.harness_releases import _visible, composition_of
+    from simulate.services.harness_releases import (
+        _visible,
+        composition_of,
+        scenario_origin,
+    )
 
     composition = composition_of(job)
     if composition is None:
@@ -1368,7 +1372,7 @@ def _composition_section(job: HostedHarnessJob) -> dict[str, Any] | None:
             "scenarios": [
                 {
                     "key": entry["key"],
-                    "origin": entry["origin"],
+                    "origin": scenario_origin(entry),
                     "derived_from": entry.get("derived_from"),
                 }
                 for entry in manifest.get("scenarios") or []
