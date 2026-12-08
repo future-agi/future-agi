@@ -150,6 +150,10 @@ class E2BProcess:
         self, _session_id: str, request: SandboxCommandRequest
     ) -> SandboxCommand:
         if not request.run_async:
+            if request.require_isolation:
+                raise SandboxIsolationUnavailable(
+                    "synchronous session commands cannot isolate"
+                )
             result = self.exec(request.command, env=request.env)
             return SandboxCommand(
                 cmd_id=uuid.uuid4().hex,

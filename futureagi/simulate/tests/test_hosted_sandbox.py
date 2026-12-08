@@ -716,6 +716,28 @@ def test_e2b_require_isolation_without_marker_raises(monkeypatch):
         )
 
 
+def test_e2b_require_isolation_on_synchronous_command_raises(monkeypatch):
+    from simulate.services.hosted_sandbox import SandboxIsolationUnavailable
+
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    raw = _E2BSandbox()
+    raw.commands = _E2BIsolationCommands(marker=True)
+    process = E2BProcess(raw, "svc-control")
+
+    with pytest.raises(
+        SandboxIsolationUnavailable, match="synchronous session commands cannot isolate"
+    ):
+        process.execute_session_command(
+            "rl-serve",
+            SandboxCommandRequest(
+                command=_COMMAND,
+                steps=_STEPS,
+                run_async=False,
+                require_isolation=True,
+            ),
+        )
+
+
 def test_daytona_refuses_require_isolation():
     from simulate.services.hosted_sandbox.base import SandboxIsolationUnavailable
     from simulate.services.hosted_sandbox.daytona import DaytonaProcessProxy
