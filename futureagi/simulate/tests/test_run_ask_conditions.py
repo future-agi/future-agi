@@ -184,10 +184,11 @@ def test_each_question_has_its_own_deadline_read_in_one_place():
         )
         assert ask_selection.grading_deadline_seconds(CONFIGURED) == 600.0
     with _agent_deadline(None):
-        # Where the agent evaluator is absent nothing configured runs.
-        assert ask_selection.grading_deadline_seconds(CONFIGURED) == (
-            ask_selection.TYPED_GRADING_DEADLINE_SECONDS
-        )
+        # Where the agent evaluator is absent nothing configured runs: it is refused,
+        # never held to the typed time.
+        with pytest.raises(LaunchRefused) as refused:
+            ask_selection.grading_deadline_seconds(CONFIGURED)
+        assert refused.value.code == ask_selection.AGENT_EVALUATOR_UNAVAILABLE
 
 
 @pytest.mark.parametrize(
