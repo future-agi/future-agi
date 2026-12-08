@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"log/slog"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/future-agi/future-agi/fi-collector/pkg/piiscrub"
 	"github.com/future-agi/future-agi/fi-collector/pkg/server"
 )
 
@@ -25,6 +27,7 @@ func TestStartupPIIScrubOption(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("FI_PII_SCRUB", tc.env)
+			t.Setenv("ID_TOKEN_SECRET", "")
 			if tc.env == "" {
 				if err := os.Unsetenv("FI_PII_SCRUB"); err != nil {
 					t.Fatal(err)
@@ -46,6 +49,38 @@ func TestStartupPIIScrubOption(t *testing.T) {
 	}
 }
 
+func TestStartupIDTokenKey(t *testing.T) {
+	t.Setenv("FI_PII_SCRUB", "enforce")
+	for _, secret := range []string{"", "example span-row key"} {
+		t.Setenv("ID_TOKEN_SECRET", secret)
+		var buf bytes.Buffer
+		_, err := startupPIIScrubOption(slog.New(slog.NewTextHandler(&buf, nil)), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		warnings := strings.Count(buf.String(), "level=WARN")
+		cfg, err := piiScrubConfig(os.Getenv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if secret == "" {
+			if cfg.IDKeys != nil || warnings != 1 || !strings.Contains(buf.String(), "ID_TOKEN_SECRET") {
+				t.Fatal("expected plain tokens and one empty-key startup warning")
+			}
+			continue
+		}
+		if cfg.IDKeys == nil || warnings != 0 || strings.Contains(buf.String(), secret) {
+			t.Fatal("unexpected key-source configuration or log")
+		}
+		for _, id := range []string{"one", "two"} {
+			key := sha256.Sum256([]byte("tracer.span-row.id-token.v1:" + id + secret))
+			if cfg.IDKeys.SignerForProject(id)("fixture") != piiscrub.NewIDTokenSigner(key)("fixture") {
+				t.Fatal("configured source did not derive the project's span-row key")
+			}
+		}
+	}
+}
+
 func TestPIIScrubConfigFromEnv(t *testing.T) {
 	for _, tc := range []struct {
 		name, mode string
@@ -64,6 +99,9 @@ func TestPIIScrubConfigFromEnv(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg, err := piiScrubConfig(func(key string) string {
+				if key == "ID_TOKEN_SECRET" {
+					return ""
+				}
 				if key != "FI_PII_SCRUB" {
 					t.Fatal("the scrub configuration consulted another variable")
 				}

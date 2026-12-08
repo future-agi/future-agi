@@ -43,6 +43,7 @@ import (
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
 	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/observedcatalog"
+	"github.com/future-agi/future-agi/fi-collector/pkg/piiscrub"
 	"github.com/future-agi/future-agi/fi-collector/pkg/pricing"
 	"github.com/future-agi/future-agi/fi-collector/pkg/server"
 	"github.com/future-agi/future-agi/fi-collector/pkg/traceavailable"
@@ -515,7 +516,7 @@ func piiScrubConfig(getenv func(string) string) (server.PIIScrubConfig, error) {
 	if err != nil {
 		return server.PIIScrubConfig{}, err
 	}
-	return server.PIIScrubConfig{Mode: mode}, nil
+	return server.PIIScrubConfig{Mode: mode, IDKeys: piiscrub.NewIDTokenKeySource(getenv("ID_TOKEN_SECRET"))}, nil
 }
 
 // startupPIIScrubOption logs the effective mode and wires it into the server.
@@ -523,6 +524,9 @@ func startupPIIScrubOption(log *slog.Logger, authEnabled bool) (server.Option, e
 	cfg, err := piiScrubConfig(os.Getenv)
 	if err != nil {
 		return server.Option{}, err
+	}
+	if cfg.IDKeys == nil {
+		log.Warn("ID_TOKEN_SECRET is empty; ID redaction uses plain entity tokens")
 	}
 	switch {
 	case !authEnabled:

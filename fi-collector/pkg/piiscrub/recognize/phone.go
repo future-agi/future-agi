@@ -36,46 +36,37 @@ var (
 	phoneIPv4RE    = regexp.MustCompile(`^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$`)
 )
 
-const uuidWidth = 36
+// Scan protected spans independently of dial punctuation. Only digit runs
+// inside an exact UUID or emitted token are excluded, not nearby numbers.
+const signedIDPattern = `<(?:EMAIL_ADDRESS|PHONE_NUMBER|CREDIT_CARD|SSN|IP_ADDRESS|IBAN_CODE|CRYPTO|API_KEY|LONG_ID|UNSCANNABLE):[0-9a-f]{12}>`
 
-var uuidShape = regexp.MustCompile(`(?i)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}`)
+var (
+	signedIDRE    = regexp.MustCompile(signedIDPattern)
+	protectedIDRE = regexp.MustCompile(signedIDPattern + `|\b(?i:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b`)
+)
 
-// idPhonePart excludes identifier fragments before they can join a nearby
-// phone. Hyphens can occur in both IDs and phones: keep grouped phone numbers
-// unless the groups are in a UUID or contain an attached long digit run.
-func idPhonePart(text string, start, baseEnd, end int) bool {
-	part := text[start:baseEnd]
-	run, longest := 0, 0
-	dashed := false
-	for _, r := range part {
-		switch {
-		case unicode.IsDigit(r):
-			run++
-			longest = max(longest, run)
-		case r == '-':
-			dashed = true
-			run = 0
-		default:
-			return false // explicit dial punctuation, including a leading plus
+// contains advances monotonically with the digit runs (no list of matches).
+type idSpanCursor struct{ start, end int }
+
+func (c *idSpanCursor) contains(re *regexp.Regexp, text string, start, end int) bool {
+	for c.end <= start {
+		loc := re.FindStringIndex(text[c.end:])
+		if loc == nil {
+			c.start, c.end = len(text), len(text)
+			return false
 		}
+		c.start, c.end = c.end+loc[0], c.end+loc[1]
 	}
-	if dashed && len(part) <= uuidWidth {
-		// Any UUID in this bounded window contains the entire numeric part.
-		window := text[max(0, baseEnd-uuidWidth):min(len(text), start+uuidWidth)]
-		if uuidShape.MatchString(window) {
-			return true
-		}
-	}
-	if longest < phoneMinDigits {
-		return false // short groups only qualify together as a formatted number
-	}
-	if !dashed && start == 0 && baseEnd == len(text) {
-		return true
-	}
+	return c.start <= start && end <= c.end
+}
+
+// A long digit run attached to a slug is not a bare phone. Test the
+// outside edges of the match only: internal dashes separate dial groups.
+func idAttachedRun(text string, start, end, partStart, partEnd int) bool {
 	attached := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' }
 	left, _ := utf8.DecodeLastRuneInString(text[:start])
 	right, _ := utf8.DecodeRuneInString(text[end:])
-	return attached(left) || attached(right)
+	return start == partStart && attached(left) || end == partEnd && attached(right)
 }
 
 func phoneExcluded(text string, start, end int) bool {

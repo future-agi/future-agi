@@ -243,6 +243,13 @@ func TestScanDemandCountsWhatTheWalkScans(t *testing.T) {
 			sp.Attributes().PutStr("user.metadata", "hello")
 			sp.Attributes().PutInt("user.id.hash", 42)
 		}, 5 + 5 + 2},
+		{"metadata names and ID phone modes", func(rs ptrace.ResourceSpans, sp ptrace.Span) {
+			rs.Resource().Attributes().PutInt("user.id", 12345678)
+			sp.Attributes().PutStr("user.id.type", "phone")
+			sp.Attributes().PutDouble("user.id", 12345678)
+			sp.Attributes().PutEmptySlice("user.id.hash").AppendEmpty().SetDouble(12345678)
+			sp.Attributes().PutStr("user.metadata.12345678", "")
+		}, 3 * len("12345678")},
 		{"call number", func(_ ptrace.ResourceSpans, sp ptrace.Span) {
 			sp.Attributes().PutStr("gen_ai.voice.from_number", "+1 202 555 0142")
 		}, 0},

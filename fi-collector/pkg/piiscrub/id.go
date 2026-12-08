@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"math"
 	"strconv"
 	"unicode/utf8"
 
@@ -29,6 +30,21 @@ func NewIDTokenSigner(key [sha256.Size]byte) IDTokenSigner {
 		return hex.EncodeToString(mac.Sum(nil)[:6])
 	}
 }
+
+type projectIDKeys func(string) IDTokenSigner
+
+// NewIDTokenKeySource uses only the dedicated span-row ID redaction key.
+// An empty secret selects plain tokens, not another key source.
+func NewIDTokenKeySource(secret string) IDTokenKeySource {
+	if secret == "" {
+		return nil
+	}
+	return projectIDKeys(func(id string) IDTokenSigner {
+		return NewIDTokenSigner(sha256.Sum256([]byte("tracer.span-row.id-token.v1:" + id + secret)))
+	})
+}
+
+func (keys projectIDKeys) SignerForProject(id string) IDTokenSigner { return keys(id) }
 
 // NewProjectCache binds the signer once for all groups of a single project.
 func NewProjectCache(b *RequestBudget, projectID string, source IDTokenKeySource) *Cache {
@@ -57,19 +73,29 @@ func idText(v pcommon.Value) (string, bool) {
 		return v.Str(), true
 	case pcommon.ValueTypeInt:
 		return strconv.FormatInt(v.Int(), 10), true
+	case pcommon.ValueTypeDouble:
+		if f := v.Double(); !math.IsInf(f, 0) && math.Trunc(f) == f {
+			return strconv.FormatFloat(f, 'f', -1, 64), true
+		}
 	case pcommon.ValueTypeBytes:
 		return string(v.Bytes().AsRaw()), true
 	}
 	return "", false
 }
 
-func scrubEndUserID(v pcommon.Value, c *Cache) int {
+type idLeafScanner struct{ *Cache }
+
+func (s idLeafScanner) ScanText(text string, strict bool) (string, error) {
+	return s.scanText(text, strict, scanIDContentPhones)
+}
+
+func scrubEndUserID(v pcommon.Value, c *Cache, mode scanMode) int {
 	text, scalar := idText(v)
 	if !scalar {
-		// The backend scrubs non-scalar IDs by its ordinary whole-value rule.
-		return valueScrubOne(v, c)
+		// Walk native containers as content, but sign the detected leaves.
+		return valueScrubSelected(v, idLeafScanner{c}, "")
 	}
-	out, err := c.scanText(text, true, true)
+	out, err := c.scanText(text, true, mode)
 	if err != nil {
 		out = UnscannableValue
 	}

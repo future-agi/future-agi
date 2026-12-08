@@ -16,11 +16,20 @@ const UnscannableValue = recognize.UnscannableValue
 // turns into UnscannableValue.
 const ScanTextMaxRunes = 1_000_000
 
-// scanCacheKey keys one ScanText result.
+type scanMode uint8
+
+const (
+	scanContent scanMode = iota
+	scanID
+	scanIDContentPhones // declared phones and leaves of structured IDs
+	scanModeCount
+)
+
+// Detection boundaries and replacement tokens are part of the cache key.
 type scanCacheKey struct {
 	text   string
 	strict bool
-	id     bool // ID overlap handling and tokens differ from content
+	mode   scanMode
 }
 
 // Limit both map growth for short labels and key text for long leaves. The
@@ -76,7 +85,7 @@ func (b *RequestBudget) reserveKey(n int) bool {
 type Cache struct {
 	sign     IDTokenSigner
 	results  map[scanCacheKey]string
-	capped   map[scanCacheKey]struct{} // ValueLimit depends on id, not strict
+	capped   map[scanCacheKey]struct{} // ValueLimit depends on scan mode, not strict
 	request  *RequestBudget
 	budget   *recognize.FindingBudget
 	byBudget int
@@ -132,17 +141,17 @@ var scanRedact func(text string) string
 // The error is reserved and currently always nil. Neither the result of a
 // strict failure nor any log carries the text.
 func (c *Cache) ScanText(text string, strict bool) (string, error) {
-	return c.scanText(text, strict, false)
+	return c.scanText(text, strict, scanContent)
 }
 
-func (c *Cache) scanText(text string, strict, id bool) (string, error) {
+func (c *Cache) scanText(text string, strict bool, mode scanMode) (string, error) {
 	if text == "" {
 		return text, nil
 	}
 	var budget *recognize.FindingBudget
 	var sign IDTokenSigner
-	key := scanCacheKey{text: text, strict: strict, id: id}
-	capKey := scanCacheKey{text: text, id: id}
+	key := scanCacheKey{text: text, strict: strict, mode: mode}
+	capKey := scanCacheKey{text: text, mode: mode}
 	if c != nil {
 		if out, ok := c.results[key]; ok {
 			return out, nil
@@ -156,7 +165,7 @@ func (c *Cache) scanText(text string, strict, id bool) (string, error) {
 		}
 		budget, sign = c.budget, c.sign
 	}
-	out, cacheable, limit := scanTextOnce(text, strict, id, budget, sign)
+	out, cacheable, limit := scanTextOnce(text, strict, mode, budget, sign)
 	if c != nil {
 		switch limit {
 		case recognize.RequestLimit:
@@ -190,7 +199,7 @@ func (c *Cache) scanText(text string, strict, id bool) (string, error) {
 
 // scanTextOnce reports whether the result belongs in the mode-specific cache.
 // ScanText caches the per-value limit separately for each detection purpose.
-func scanTextOnce(text string, strict, id bool, budget *recognize.FindingBudget, sign IDTokenSigner) (out string, cacheable bool, limit recognize.Limit) {
+func scanTextOnce(text string, strict bool, mode scanMode, budget *recognize.FindingBudget, sign IDTokenSigner) (out string, cacheable bool, limit recognize.Limit) {
 	if scanTooLong(text) {
 		return UnscannableValue, true, recognize.WithinLimits
 	}
@@ -213,9 +222,12 @@ func scanTextOnce(text string, strict, id bool, budget *recognize.FindingBudget,
 	if scanRedact != nil {
 		return scanRedact(text), true, recognize.WithinLimits
 	}
-	if id {
+	switch mode {
+	case scanID:
 		out, limit = budget.RedactID(text, sign)
-	} else {
+	case scanIDContentPhones:
+		out, limit = budget.RedactIDWithContentPhones(text, sign)
+	default:
 		out, limit = budget.Redact(text)
 	}
 	return out, limit == recognize.WithinLimits, limit

@@ -52,7 +52,8 @@ func ScrubContentAttributes(m pcommon.Map, c *Cache) error {
 }
 
 // ScrubAllAttributes scrubs all attribute values, keeping the attribute
-// names. It is used for events. It returns an error only for a nil cache.
+// names. For event metadata key renaming use ScrubResourceSpans. It returns
+// an error only for a nil cache.
 func ScrubAllAttributes(m pcommon.Map, c *Cache) error {
 	if c == nil {
 		return errValueNilCache
@@ -74,18 +75,32 @@ func valueScrubAttributes(m pcommon.Map, s valueScanner, selected func(string) b
 
 // attributes estimates the same values selected by the resource/span walk
 // or, for events, all attribute values under the content rule. Top-level
-// names and call-number strings are never scanned. An explicit stack bounds
-// the call depth for deeply nested values.
+// names count only for flattened metadata. An explicit stack bounds the
+// call depth for deeply nested values.
 func (d *ProjectDemand) attributes(m pcommon.Map, event bool) int {
 	n := 0
-	var stack []pcommon.Value
+	type leaf struct {
+		v    pcommon.Value
+		mode scanMode
+	}
+	var stack []leaf
+	idMode := userIDMode(m)
 	m.Range(func(k string, v pcommon.Value) bool {
+		mode := scanContent
+		if suffix, ok := metadataSuffix(k); ok {
+			n += d.plain(suffix, mode)
+		}
 		if !event {
 			if isEndUserID(k) {
 				if text, ok := idText(v); ok {
-					n += d.plainIn(&d.ids, text)
+					mode = scanID
+					if k == "user.id" {
+						mode = idMode
+					}
+					n += d.plain(text, mode)
 					return true
 				}
+				mode = scanIDContentPhones
 			} else if !IsContentKey(k) {
 				return true
 			}
@@ -93,36 +108,37 @@ func (d *ProjectDemand) attributes(m pcommon.Map, event bool) int {
 		if v.Type() == pcommon.ValueTypeStr && v.Str() != "" && keyIsCallNumber(k) {
 			return true
 		}
-		stack = append(stack, v)
+		stack = append(stack, leaf{v, mode})
 		return true
 	})
 	for len(stack) > 0 {
-		v := stack[len(stack)-1]
+		item := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
+		v, mode := item.v, item.mode
 		switch v.Type() {
 		case pcommon.ValueTypeStr:
-			n += d.leaf(v.Str())
+			n += d.leaf(v.Str(), mode)
 		case pcommon.ValueTypeBytes:
 			// The walk scans a bytes leaf as the same text. Invalid UTF-8 is
 			// masked unscanned, so it is not converted.
 			if raw := v.Bytes().AsRaw(); utf8.Valid(raw) {
-				n += d.leaf(string(raw))
+				n += d.leaf(string(raw), mode)
 			}
-		case pcommon.ValueTypeInt:
-			if num := v.Int(); num >= 0 && valueMayBePIINumber(uint64(num)) {
-				n += d.plain(strconv.FormatInt(num, 10))
+		case pcommon.ValueTypeInt, pcommon.ValueTypeDouble:
+			if text, ok := numericLeafText(v, mode != scanContent); ok {
+				n += d.plain(text, mode)
 			}
 		case pcommon.ValueTypeMap:
 			v.Map().Range(func(k string, child pcommon.Value) bool {
 				// Keys are scanned as plain text, without the media rule.
-				n += d.plain(k)
-				stack = append(stack, child)
+				n += d.plain(k, mode)
+				stack = append(stack, leaf{child, mode})
 				return true
 			})
 		case pcommon.ValueTypeSlice:
 			s := v.Slice()
 			for i := 0; i < s.Len(); i++ {
-				stack = append(stack, s.At(i))
+				stack = append(stack, leaf{s.At(i), mode})
 			}
 		}
 	}
@@ -135,21 +151,21 @@ func (d *ProjectDemand) attributes(m pcommon.Map, event bool) int {
 // ScanTextMaxRunes; otherwise the text as plain text. A JSON document is an
 // overcount: the walk scans only its keys and leaves, and masks a refused
 // document without a scan.
-func (d *ProjectDemand) leaf(text string) int {
+func (d *ProjectDemand) leaf(text string, mode scanMode) int {
 	if !utf8.ValidString(text) {
 		return 0
 	}
 	if header, _, ok := valueSplitMediaDataURI(text); ok {
-		return d.plain(header)
+		return d.plain(header, mode)
 	}
 	// pyLoads skips the same four whitespace characters.
 	if body := strings.TrimLeft(text, " \t\n\r"); body != "" && (body[0] == '{' || body[0] == '[') {
-		if !d.first(&d.docs, text) {
+		if !d.first(&d.docs[mode], text) {
 			return 0
 		}
 		return len(text)
 	}
-	return d.plain(text)
+	return d.plain(text, mode)
 }
 
 // plain counts text that the walk passes to ScanText as it is: a plain text
@@ -157,12 +173,8 @@ func (d *ProjectDemand) leaf(text string) int {
 // text, invalid UTF-8 (masked unscanned), text over ScanTextMaxRunes (masked
 // without a candidate search) and a repeat that the project's cache would
 // answer count nothing.
-func (d *ProjectDemand) plain(text string) int {
-	return d.plainIn(&d.texts, text)
-}
-
-func (d *ProjectDemand) plainIn(set *map[string]struct{}, text string) int {
-	if text == "" || !utf8.ValidString(text) || scanTooLong(text) || !d.first(set, text) {
+func (d *ProjectDemand) plain(text string, mode scanMode) int {
+	if text == "" || !utf8.ValidString(text) || scanTooLong(text) || !d.first(&d.texts[mode], text) {
 		return 0
 	}
 	return len(text)
@@ -197,6 +209,9 @@ func valueScrubOne(v pcommon.Value, s valueScanner) int {
 func valueScrubSelected(v pcommon.Value, s valueScanner, key string) (masked int) {
 	wasMasked := v.Type() == pcommon.ValueTypeStr && v.Str() == UnscannableValue
 	c, _ := s.(*Cache)
+	if id, ok := s.(idLeafScanner); ok {
+		c = id.Cache
+	}
 	var beforeBudget, beforeCap int
 	if c != nil {
 		beforeBudget, beforeCap = c.byBudget, c.byCap
@@ -278,13 +293,12 @@ func (w *valueWalk) scrub(root pcommon.Value) error {
 			if f.copying || v.Type() == pcommon.ValueTypeBytes || text != out {
 				f.dst.SetStr(out)
 			}
-		case pcommon.ValueTypeInt:
-			n := v.Int()
+		case pcommon.ValueTypeInt, pcommon.ValueTypeDouble:
 			if f.copying {
-				f.dst.SetInt(n)
+				v.CopyTo(f.dst)
 			}
-			if n >= 0 && valueMayBePIINumber(uint64(n)) {
-				digits := strconv.FormatInt(n, 10)
+			_, id := w.scanner.(idLeafScanner)
+			if digits, ok := numericLeafText(v, id); ok {
 				out, err := w.scan(digits)
 				if err != nil {
 					return err
@@ -547,6 +561,20 @@ func (w *valueWalk) scrubString(text string, depth int) (string, error) {
 		return text, nil
 	}
 	return pyDumps(*root), nil
+}
+
+// Only native integer and double leaves reach this helper. In an ID their
+// decimal representation is the same regardless of the producer's encoding.
+func numericLeafText(v pcommon.Value, id bool) (string, bool) {
+	if id {
+		return idText(v)
+	}
+	if v.Type() == pcommon.ValueTypeInt {
+		if n := v.Int(); n >= 0 && valueMayBePIINumber(uint64(n)) {
+			return strconv.FormatInt(n, 10), true
+		}
+	}
+	return "", false
 }
 
 // Scan 11–19 digit non-negative integers as decimal text, excluding likely

@@ -38,6 +38,8 @@ const piiSecret = "sk-live-abcdefghij0123456789XY"
 const (
 	piiOnProject      = "aaaaaaaa-0000-4000-8000-000000000001"
 	piiOffProject     = "aaaaaaaa-0000-4000-8000-000000000002"
+	piiSecondProject  = "aaaaaaaa-0000-4000-8000-000000000005"
+	piiNoKeyProject   = "aaaaaaaa-0000-4000-8000-000000000006"
 	piiUnknownProject = "aaaaaaaa-0000-4000-8000-000000000003"
 	piiDeletedProject = "aaaaaaaa-0000-4000-8000-000000000004"
 )
@@ -68,6 +70,10 @@ func (r *piiTestResolver) GetOrCreateProject(_ context.Context, _, _, name, _ st
 		return piiOnProject, nil
 	case "pii-off":
 		return piiOffProject, nil
+	case "pii-second":
+		return piiSecondProject, nil
+	case "pii-no-key":
+		return piiNoKeyProject, nil
 	case "pii-unknown":
 		return piiUnknownProject, nil
 	case "pii-deleted":
@@ -84,7 +90,7 @@ func (r *piiTestResolver) ReadProjectPIIRedaction(_ context.Context, ids []strin
 	out := make(map[string]auth.PIIRead, len(ids))
 	for _, id := range ids {
 		switch id {
-		case piiOnProject:
+		case piiOnProject, piiSecondProject, piiNoKeyProject:
 			out[id] = auth.PIIRead{Enabled: true, Known: true}
 		case piiOffProject:
 			out[id] = auth.PIIRead{Known: true}

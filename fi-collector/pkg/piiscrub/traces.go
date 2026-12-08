@@ -1,6 +1,9 @@
 package piiscrub
 
 import (
+	"sort"
+	"strings"
+
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 )
@@ -21,7 +24,8 @@ type ResourceStats struct {
 //   - resource and span attributes, under the ID rule for end-user IDs
 //     and the content-key rule for other attributes;
 //   - every span's status message, as a content attribute string;
-//   - every span event's attributes, every value (ScrubAllAttributes).
+//   - every span event's attributes, every value;
+//   - flattened metadata key suffixes on resources, spans and events.
 //
 // Span names, event names, links and scope attributes are not changed.
 //
@@ -40,13 +44,17 @@ func ScrubResourceSpansWithStats(rs ptrace.ResourceSpans, c *Cache) (ResourceSta
 	if c == nil {
 		return st, errValueNilCache
 	}
-	st.Unscannable += scrubTraceAttributes(rs.Resource().Attributes(), c)
+	if err := st.scrubAttributes(rs.Resource().Attributes(), c, false); err != nil {
+		return st, err
+	}
 	scopes := rs.ScopeSpans()
 	for i := 0; i < scopes.Len(); i++ {
 		spans := scopes.At(i).Spans()
 		for j := 0; j < spans.Len(); j++ {
 			sp := spans.At(j)
-			st.Unscannable += scrubTraceAttributes(sp.Attributes(), c)
+			if err := st.scrubAttributes(sp.Attributes(), c, false); err != nil {
+				return st, err
+			}
 			if msg := sp.Status().Message(); msg != "" {
 				v := pcommon.NewValueStr(msg)
 				st.Unscannable += valueScrubOne(v, c)
@@ -56,7 +64,9 @@ func ScrubResourceSpansWithStats(rs ptrace.ResourceSpans, c *Cache) (ResourceSta
 			}
 			events := sp.Events()
 			for k := 0; k < events.Len(); k++ {
-				st.Unscannable += valueScrubAttributes(events.At(k).Attributes(), c, nil)
+				if err := st.scrubAttributes(events.At(k).Attributes(), c, true); err != nil {
+					return st, err
+				}
 			}
 			st.Spans++
 		}
@@ -64,18 +74,96 @@ func ScrubResourceSpansWithStats(rs ptrace.ResourceSpans, c *Cache) (ResourceSta
 	return st, nil
 }
 
-func scrubTraceAttributes(m pcommon.Map, c *Cache) int {
-	masked := 0
+const flatMetadataPrefix = "user.metadata."
+
+func metadataSuffix(k string) (string, bool) {
+	if len(k) < len(flatMetadataPrefix) || !strings.EqualFold(k[:len(flatMetadataPrefix)], flatMetadataPrefix) {
+		return "", false
+	}
+	return k[len(flatMetadataPrefix):], true
+}
+
+// Only user.id uses its sibling's declared type, not hashes or aliases.
+func userIDMode(m pcommon.Map) scanMode {
+	if typ, ok := m.Get("user.id.type"); ok && typ.Str() == "phone" {
+		return scanIDContentPhones
+	}
+	return scanID
+}
+
+func (st *ResourceStats) scrubAttributes(m pcommon.Map, c *Cache, event bool) error {
+	idMode := userIDMode(m)
+	var changed map[string]string
+	var scanErr error
 	m.Range(func(k string, v pcommon.Value) bool {
 		switch {
-		case isEndUserID(k):
-			masked += scrubEndUserID(v, c)
-		case IsContentKey(k):
-			masked += valueScrubSelected(v, c, k)
+		case !event && isEndUserID(k):
+			mode := scanID
+			if k == "user.id" {
+				mode = idMode
+			}
+			st.Unscannable += scrubEndUserID(v, c, mode)
+		case event || IsContentKey(k):
+			st.Unscannable += valueScrubSelected(v, c, k)
+		}
+		if suffix, flat := metadataSuffix(k); flat {
+			w := valueWalk{scanner: c}
+			out, err := w.scan(suffix)
+			st.Unscannable += w.masked
+			if err != nil {
+				scanErr = err
+				return false
+			}
+			if out != suffix {
+				if m.Len() > valueMaxRenamedMapKeys {
+					scanErr = errValueTooManyKeys
+					return false
+				}
+				if changed == nil {
+					changed = make(map[string]string)
+				}
+				changed[k] = k[:len(flatMetadataPrefix)] + out
+			}
 		}
 		return true
 	})
-	return masked
+	if scanErr == nil && len(changed) != 0 {
+		renameMetadataKeys(m, changed)
+	}
+	return scanErr
+}
+
+// Reserve original names, including later literal tokens. Assign suffixes in
+// key order so reordering the flattened attributes preserves their names.
+func renameMetadataKeys(m pcommon.Map, changed map[string]string) {
+	type entry struct {
+		key string
+		val pcommon.Value
+	}
+	var entries []entry
+	m.Range(func(k string, v pcommon.Value) bool {
+		if _, flat := metadataSuffix(k); flat {
+			entries = append(entries, entry{k, v})
+		}
+		return true
+	})
+	sort.SliceStable(entries, func(i, j int) bool { return entries[i].key < entries[j].key })
+	keys, scanned := make([]string, len(entries)), make([]string, len(entries))
+	for i, e := range entries {
+		keys[i], scanned[i] = e.key, e.key
+		if out, ok := changed[e.key]; ok {
+			scanned[i] = out
+		}
+	}
+	for i, name := range valueRenameKeys(keys, scanned) {
+		if name != keys[i] {
+			entries[i].val.CopyTo(m.PutEmpty(name))
+		}
+	}
+	m.RemoveIf(func(k string, _ pcommon.Value) bool {
+		_, remove := changed[k]
+		return remove
+	})
 }
 
 // ScanDemand estimates the scan work of ScrubResourceSpans on rs alone, with
@@ -93,9 +181,8 @@ func ScanDemand(rs ptrace.ResourceSpans) int {
 // estimates together record at most one entry per leaf of the request.
 // Discard them before the walk.
 type ProjectDemand struct {
-	texts    map[string]struct{} // text passed to a scan as it is
-	docs     map[string]struct{} // possible JSON documents
-	ids      map[string]struct{} // separate result cache entries from content
+	texts    [scanModeCount]map[string]struct{} // separate entries for each scan mode
+	docs     [scanModeCount]map[string]struct{} // possible JSON documents
 	entries  int
 	keyBytes int
 }
@@ -103,14 +190,14 @@ type ProjectDemand struct {
 // Add returns the estimated scan work that rs adds to the groups already
 // added. It selects what the walk selects: resource and span attribute
 // values under the ID and content-key rules, every span event attribute value, and
-// every status message. Top-level attribute names and call-number strings
-// are not scanned and are not counted; the keys of nested maps are. An
+// every status message. Only flattened metadata suffixes count from top-level
+// names; nested map keys count too. Call-number strings do not count. An
 // integer counts its decimal digits only when the walk scans it as a number,
 // and a media data URI counts only its header. Text the walk masks without a
 // candidate search counts nothing.
 //
-// Each distinct text counts its bytes once per project, because the cache
-// answers a repeat without scanning it. The estimate remains approximate:
+// Each distinct text counts its bytes once per project and scan mode, because
+// the cache answers a repeat without scanning it. The estimate remains approximate:
 //
 //   - A possible JSON array or object counts its full text once, although the
 //     walk scans only its keys and leaves, or masks a refused document
@@ -128,7 +215,7 @@ func (d *ProjectDemand) Add(rs ptrace.ResourceSpans) int {
 		for j := 0; j < spans.Len(); j++ {
 			sp := spans.At(j)
 			n += d.attributes(sp.Attributes(), false)
-			n += d.leaf(sp.Status().Message())
+			n += d.leaf(sp.Status().Message(), scanContent)
 			events := sp.Events()
 			for k := 0; k < events.Len(); k++ {
 				n += d.attributes(events.At(k).Attributes(), true)

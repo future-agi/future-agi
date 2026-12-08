@@ -86,17 +86,17 @@ func TestEndUserIDTypesAndLength(t *testing.T) {
 			{email + " " + email, plain + " " + plain},
 		} {
 			v := pcommon.NewValueStr(tc.sent)
-			if scrubEndUserID(v, c) != 0 || v.Str() != tc.want {
+			if scrubEndUserID(v, c, scanID) != 0 || v.Str() != tc.want {
 				t.Fatalf("incorrect ID text or length handling (keyed=%t)", keyed)
 			}
 		}
 		v := pcommon.NewValueInt(123456789)
-		scrubEndUserID(v, c)
+		scrubEndUserID(v, c, scanID)
 		if v.Type() != pcommon.ValueTypeInt || v.Int() != 123456789 {
 			t.Fatal("clean integer changed")
 		}
 		v.SetEmptyBytes().FromRaw([]byte("member-blue"))
-		scrubEndUserID(v, c)
+		scrubEndUserID(v, c, scanID)
 		if v.Type() != pcommon.ValueTypeBytes || string(v.Bytes().AsRaw()) != "member-blue" {
 			t.Fatal("clean byte ID changed")
 		}
@@ -110,6 +110,8 @@ func TestEndUserIDPhoneBoundaries(t *testing.T) {
 	for _, tc := range []struct{ key, sent, want string }{
 		{"user.id", "00012345", "00012345"},
 		{"user.id", uuid, uuid},
+		{"user.id", "(" + uuid + ")", "(" + uuid + ")"},
+		{"user.id", "(415) 555-0100", "<PHONE_NUMBER>"},
 		{"user.id", "01234567-1234-4321-8000-012345678901", "01234567-1234-4321-8000-012345678901"},
 		{"user.id.hash", hash, hash},
 		{"langfuse.user.id", "acct-12345678", "acct-12345678"},

@@ -181,6 +181,7 @@ type scanPurpose uint8
 const (
 	contentScan scanPurpose = iota
 	idScan
+	idContentPhones
 )
 
 // Redact analyzes valid, length-checked text. Refusal discards the entire
@@ -198,7 +199,17 @@ func (b *FindingBudget) Redact(text string) (string, Limit) {
 // Each overlapping run is signed over its entire original text. A nil signer
 // uses plain entity tokens, never the original finding.
 func (b *FindingBudget) RedactID(text string, sign func(string) string) (string, Limit) {
-	found, reason := b.findings(text, idScan)
+	return b.redactID(text, sign, idScan)
+}
+
+// RedactIDWithContentPhones keeps ID signing and token boundaries while
+// recognizing bare phone numbers, as in content.
+func (b *FindingBudget) RedactIDWithContentPhones(text string, sign func(string) string) (string, Limit) {
+	return b.redactID(text, sign, idContentPhones)
+}
+
+func (b *FindingBudget) redactID(text string, sign func(string) string, purpose scanPurpose) (string, Limit) {
+	found, reason := b.findings(text, purpose)
 	if reason != WithinLimits {
 		return UnscannableValue, reason
 	}
@@ -447,6 +458,11 @@ func (purpose scanPurpose) collectPhones(text string, other []Finding, admit fun
 		}
 		return true
 	}
+	var protected idSpanCursor
+	protectedRE := protectedIDRE
+	if purpose == idContentPhones {
+		protectedRE = signedIDRE
+	}
 	for pos := 0; pos < len(text); {
 		loc := phonePartRE.FindStringSubmatchIndex(text[pos:])
 		if loc == nil {
@@ -464,31 +480,45 @@ func (purpose scanPurpose) collectPhones(text string, other []Finding, admit fun
 				n, digits = 0, 0
 			}
 		}
-		if purpose == idScan && idPhonePart(text, start, baseEnd, end) {
-			// A preceding +country group marks this as a dial string even
-			// when the national number is a single attached digit run.
-			if n == 0 || !strings.ContainsAny(text[window[0].start:window[0].end], "+＋") {
-				n, digits = 0, 0
-				continue
-			}
-		}
 		g := group{start: start}
+		firstDigit := start
+		finishRun := func(last bool) bool {
+			if purpose != contentScan && protected.contains(protectedRE, text, firstDigit, g.end) {
+				n, digits = 0, 0
+				return true
+			}
+			bare := baseEnd == end && firstDigit == g.start && (!last || g.end == end)
+			wholeID := firstDigit == 0 && g.end == len(text)
+			if purpose == idScan && bare && g.digits >= phoneMinDigits &&
+				(wholeID || idAttachedRun(text, firstDigit, g.end, start, end)) {
+				if n == 0 || !strings.ContainsAny(text[window[0].start:window[0].end], "+＋") {
+					n, digits = 0, 0
+					return true
+				}
+			}
+			if last {
+				g.end = end // keep closing bracket and extension with this run
+			}
+			return push(g)
+		}
 		for i, r := range text[start:baseEnd] {
 			if !unicode.IsDigit(r) {
 				continue
 			}
 			at := start + i
 			if g.digits > 0 && g.end != at {
-				if !push(g) {
+				if !finishRun(false) {
 					return nil, false
 				}
 				g = group{start: at}
 			}
+			if g.digits == 0 {
+				firstDigit = at
+			}
 			g.digits++
 			g.end = at + utf8.RuneLen(r)
 		}
-		g.end = end // include closing bracket and extension
-		if !push(g) {
+		if !finishRun(true) {
 			return nil, false
 		}
 		if baseEnd < end {

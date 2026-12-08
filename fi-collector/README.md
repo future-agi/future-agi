@@ -314,9 +314,17 @@ unavailable settings. Both rules also detect a positive first sample.
 
 - Resource and span attributes `user.id`, `user.id.hash` and `langfuse.user.id`.
   Detected values get per-value tokens, or plain entity tokens when no project
-  key is configured. IDs with no findings are kept as sent.
-- Content attributes on resources and spans, including `user.metadata` and
-  `user.metadata.*`, as well as span status messages and event attribute values.
+  key is configured. The collector derives each project's signing key from
+  `ID_TOKEN_SECRET` (the span-row ID redaction key) and warns once at startup
+  if it is empty. Before rolling out shared tokens in a region, provision the
+  same dedicated key for both the collector and backend in that region.
+  Integral numeric IDs are scanned as decimal text; a clean
+  scalar retains its type. `user.id.type=phone` includes unformatted numbers.
+  Findings in structured IDs use the project signer too.
+- Content attributes on resources and spans, including `user.metadata`, as
+  well as span status messages and event attribute values. For flattened
+  `user.metadata.*` entries, both the key suffix and the value are scrubbed.
+  Colliding key names receive numbered suffixes so each entry is retained.
 
 Redaction does not cover:
 
