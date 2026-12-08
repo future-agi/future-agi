@@ -21,6 +21,7 @@ from ee.falcon_ai.serializers_skills import (
 )
 from ee.falcon_ai.workspace_scope import scoped_workspace
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.base_viewset import reads_every_workspace
 from tfc.utils.general_methods import GeneralMethods
 
 _gm = GeneralMethods()
@@ -29,6 +30,11 @@ _gm = GeneralMethods()
 def visible_skills_q(organization):
     """Skills visible to an org: its own custom skills plus all global builtins."""
     return Q(organization=organization) | Q(organization__isnull=True, is_builtin=True)
+
+
+def _foreign_workspace(request, workspace):
+    """True when the request names a workspace outside its organization."""
+    return workspace is None and getattr(request, "workspace", None) is not None
 
 
 @transaction.atomic
@@ -76,7 +82,7 @@ class SkillListView(APIView):
         organization = getattr(request, "organization", None)
         workspace = scoped_workspace(request)
 
-        if not workspace:
+        if not organization or _foreign_workspace(request, workspace):
             return _gm.forbidden_response("Organization and workspace context required")
 
         # Visible skills = this org's custom skills + global builtins (org IS NULL).
@@ -84,9 +90,14 @@ class SkillListView(APIView):
         # where organization_id IS NULL, which would hide every global skill.
         skills = Skill.no_workspace_objects.select_related("created_by").filter(
             visible_skills_q(organization),
-            models_workspace_filter(workspace),
             is_active=True,
         )
+
+        if workspace:
+            skills = skills.filter(models_workspace_filter(workspace))
+        elif not reads_every_workspace(request):
+            # Without a workspace: builtins and organization-level skills only.
+            skills = skills.filter(workspace__isnull=True)
 
         serializer = SkillListSerializer(skills, many=True)
         return Response({"status": True, "results": serializer.data})
@@ -131,19 +142,29 @@ class SkillDetailView(APIView):
 
     permission_classes = [IsAuthenticated]
 
-    def _get_skill(self, request, skill_id):
+    def _get_skill(self, request, skill_id, *, write=False):
         organization = getattr(request, "organization", None)
         workspace = scoped_workspace(request)
-        if not workspace:
+        # Changing a skill needs a workspace in the organization; reading one
+        # without a workspace stays in the workspaces the caller may read.
+        if (
+            not organization
+            or _foreign_workspace(request, workspace)
+            or (write and not workspace)
+        ):
             return None, _gm.forbidden_response(
                 "Organization and workspace context required"
             )
 
+        filters = visible_skills_q(organization) & Q(id=skill_id)
+        if workspace:
+            filters &= models_workspace_filter(workspace)
+        elif not reads_every_workspace(request):
+            filters &= Q(workspace__isnull=True)
+
         try:
             skill = Skill.no_workspace_objects.select_related("created_by").get(
-                visible_skills_q(organization),
-                models_workspace_filter(workspace),
-                id=skill_id,
+                filters,
             )
             return skill, None
         except Skill.DoesNotExist:
@@ -173,7 +194,7 @@ class SkillDetailView(APIView):
         },
     )
     def patch(self, request, skill_id):
-        skill, error = self._get_skill(request, skill_id)
+        skill, error = self._get_skill(request, skill_id, write=True)
         if error:
             return error
 
@@ -213,7 +234,7 @@ class SkillDetailView(APIView):
         }
     )
     def delete(self, request, skill_id):
-        skill, error = self._get_skill(request, skill_id)
+        skill, error = self._get_skill(request, skill_id, write=True)
         if error:
             return error
 

@@ -15,6 +15,7 @@ from ee.falcon_ai.serializers_memory import (
     FalconMemorySerializer,
 )
 from ee.falcon_ai.workspace_scope import scoped_workspace
+from tfc.utils.base_viewset import reads_every_workspace, without_workspace
 from tfc.utils.general_methods import GeneralMethods
 
 _gm = GeneralMethods()
@@ -35,12 +36,19 @@ class MemoryListView(APIView):
         organization = getattr(request, "organization", None)
         workspace = scoped_workspace(request)
 
-        if not workspace:
+        # A workspace outside the organization is refused. A request without a
+        # workspace reads only the workspaces its caller may read.
+        if not organization or (
+            workspace is None and getattr(request, "workspace", None) is not None
+        ):
             return _gm.forbidden_response("Organization and workspace context required")
 
-        memories = FalconMemory.objects.filter(
-            organization=organization, workspace=workspace
-        )
+        memories = FalconMemory.objects.filter(organization=organization)
+
+        if workspace:
+            memories = memories.filter(workspace=workspace)
+        else:
+            memories = without_workspace(memories, request)
 
         serializer = FalconMemorySerializer(memories, many=True)
         return Response({"status": True, "results": serializer.data})
@@ -98,6 +106,14 @@ class MemoryDeleteView(APIView):
         workspace = scoped_workspace(request)
 
         if not workspace:
+            # Deleting needs a workspace in the organization. A caller who reads
+            # no workspace without one has no memory to delete.
+            if (
+                organization
+                and getattr(request, "workspace", None) is None
+                and not reads_every_workspace(request)
+            ):
+                return _gm.not_found("Memory not found")
             return _gm.forbidden_response("Organization and workspace context required")
 
         try:
