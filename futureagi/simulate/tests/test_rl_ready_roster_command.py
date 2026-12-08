@@ -38,11 +38,7 @@ def test_rl_ready_roster_prints_release_roster(ready, tmp_path):  # noqa: F811
         stdout=out,
     )
     parsed = json.loads(out.getvalue())
-    assert parsed == {
-        "environment": ready.environment.digest,
-        "suite": ready.digest,
-        "roster": release_roster(ready),
-    }
+    assert parsed == release_roster(ready)
 
 
 @pytest.mark.django_db
@@ -78,7 +74,7 @@ def test_rl_ready_roster_selects_pinned_digest_over_newer_release(ready, tmp_pat
         name="newer",
         digest="sha256:" + "f" * 64,
         object_key="ready/newer",
-        manifest=ready.manifest,
+        manifest={"scenarios": []},
     )
     pinned = tmp_path / "ready_environments.json"
     pinned.write_text(
@@ -103,8 +99,40 @@ def test_rl_ready_roster_selects_pinned_digest_over_newer_release(ready, tmp_pat
         stdout=out,
     )
     parsed = json.loads(out.getvalue())
-    assert parsed["suite"] == ready.digest
-    assert parsed["roster"] == release_roster(ready)
+    assert parsed == release_roster(ready)
+
+
+@pytest.mark.django_db
+def test_rl_ready_roster_output_matches_alk_gates_roster_contract(ready, tmp_path):  # noqa: F811
+    pinned = tmp_path / "ready_environments.json"
+    pinned.write_text(
+        json.dumps(
+            {
+                "environments": [
+                    {
+                        "name": ready.environment.name,
+                        "environment": ready.environment.digest,
+                        "suite": ready.digest,
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    out = StringIO()
+    call_command(
+        "rl_ready_roster",
+        world=ready.environment.name,
+        pinned=str(pinned),
+        stdout=out,
+    )
+    # Exact parser from ALK's src/fi/alk/environments/gates.py:747-750.
+    parsed_roster = json.loads(out.getvalue())
+    assert isinstance(parsed_roster, dict)
+    roster = {str(k): str(v) for k, v in parsed_roster.items()}
+    assert roster
+    assert set(roster.values()) <= {"train", "test"}
+    assert set(roster.keys()) == set(release_roster(ready).keys())
 
 
 def test_rl_ready_roster_is_startup_safe_and_uses_pinned_default():

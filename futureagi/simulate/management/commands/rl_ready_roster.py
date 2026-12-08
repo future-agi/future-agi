@@ -64,9 +64,4 @@ class Command(BaseCommand):
                 f"({env_digest}, {suite_digest}); "
                 "re-run seed_ready_environments or pass --pinned matching the registered release"
             )
-        payload = {
-            "environment": suite.environment.digest,
-            "suite": suite.digest,
-            "roster": release_roster(suite),
-        }
-        self.stdout.write(json.dumps(payload, indent=2, sort_keys=True))
+        self.stdout.write(json.dumps(release_roster(suite), indent=2, sort_keys=True))
