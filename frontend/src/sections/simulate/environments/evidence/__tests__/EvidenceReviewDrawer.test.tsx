@@ -1,5 +1,6 @@
 import type { ReactElement } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { QueryClientProvider } from "@tanstack/react-query";
 import {
   fireEvent,
   render,
@@ -27,12 +28,15 @@ import {
   type Routes,
 } from "./evidenceTestKit";
 
-const snackbar = vi.hoisted(() => ({ enqueue: vi.fn() }));
+const snackbar = vi.hoisted(() => ({
+  enqueue: vi.fn(),
+  close: vi.fn(),
+}));
 vi.mock("notistack", async (importOriginal) => ({
   ...((await importOriginal()) as object),
   useSnackbar: () => ({
     enqueueSnackbar: snackbar.enqueue,
-    closeSnackbar: vi.fn(),
+    closeSnackbar: snackbar.close,
   }),
 }));
 // SideDrawer reads matchMedia, whose setup mock vi.restoreAllMocks() below empties.
@@ -98,6 +102,7 @@ const tooltipOf = async (button: HTMLElement) => {
 beforeEach(() => {
   vi.restoreAllMocks();
   snackbar.enqueue.mockReset();
+  snackbar.close.mockReset();
   capability.allowed = true;
 });
 
@@ -660,5 +665,122 @@ describe("EvidenceReviewDrawer", () => {
         get.mock.calls.filter(([url]) => url === importUrl("review/")).length,
       ).toBe(reads + 1),
     );
+  });
+
+  it("anchors action toasts at top-center and replaces prior toasts instead of stacking over the footer CTA", async () => {
+    let keySeq = 0;
+    snackbar.enqueue.mockImplementation(() => `toast-${++keySeq}`);
+
+    open(
+      routesFor(review(five), {
+        [`POST ${importUrl("reject/")}`]: review([
+          reviewCase({
+            id: "c1",
+            scenario_name: "Refund a cancelled order",
+            status: "rejected",
+          }),
+          ...five.slice(1),
+        ]),
+        [`POST ${importUrl("add/")}`]: { saved: true, evidence_import: {} },
+      }),
+    );
+
+    await screen.findByTestId("draft-detail-c1");
+    expect(snackbar.enqueue).toHaveBeenCalledWith(
+      expect.stringContaining("waiting for your review"),
+      expect.objectContaining({
+        anchorOrigin: { vertical: "top", horizontal: "center" },
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    fireEvent.change(
+      screen.getByLabelText("Why reject it (kept in the import's history)"),
+      { target: { value: "Duplicate of an existing test" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Reject draft" }));
+
+    await waitFor(() =>
+      expect(snackbar.enqueue).toHaveBeenCalledWith(
+        "Draft rejected",
+        expect.objectContaining({
+          variant: "info",
+          anchorOrigin: { vertical: "top", horizontal: "center" },
+        }),
+      ),
+    );
+    expect(snackbar.close).toHaveBeenCalledWith("toast-1");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Add .* to the suite/i }),
+    );
+
+    await waitFor(() =>
+      expect(snackbar.enqueue).toHaveBeenCalledWith(
+        expect.stringContaining("added to the suite"),
+        expect.objectContaining({
+          variant: "success",
+          anchorOrigin: { vertical: "top", horizontal: "center" },
+        }),
+      ),
+    );
+    expect(snackbar.close).toHaveBeenCalledWith("toast-2");
+  });
+
+  it("keeps terminal add success toast alive after drawer closes and unmounts while dismissing transient waiting toast", async () => {
+    let keySeq = 0;
+    snackbar.enqueue.mockImplementation(() => `toast-${++keySeq}`);
+
+    serve(
+      axios,
+      routesFor(review(five), {
+        [`POST ${importUrl("add/")}`]: { saved: true, evidence_import: {} },
+      }),
+    );
+
+    const { rerender, unmount, client } = renderWithQuery(
+      <EvidenceReviewDrawer envId={ENV.id} importId={IMPORT} open />,
+    );
+
+    await screen.findByTestId("draft-detail-c1");
+    expect(snackbar.enqueue).toHaveBeenCalledWith(
+      expect.stringContaining("waiting for your review"),
+      expect.anything(),
+    );
+
+    // Closing while only the transient waiting toast is active dismisses it.
+    rerender(
+      <QueryClientProvider client={client}>
+        <EvidenceReviewDrawer envId={ENV.id} importId={IMPORT} open={false} />
+      </QueryClientProvider>,
+    );
+    expect(snackbar.close).toHaveBeenCalledWith("toast-1");
+
+    // Reopen, trigger terminal Add toast, then close and unmount: terminal toast survives.
+    snackbar.close.mockClear();
+    rerender(
+      <QueryClientProvider client={client}>
+        <EvidenceReviewDrawer envId={ENV.id} importId={IMPORT} open />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Add .* to the suite/i }),
+    );
+    await waitFor(() =>
+      expect(snackbar.enqueue).toHaveBeenCalledWith(
+        expect.stringContaining("added to the suite"),
+        expect.objectContaining({ variant: "success" }),
+      ),
+    );
+    const addToastKey = `toast-${keySeq}`;
+    snackbar.close.mockClear();
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <EvidenceReviewDrawer envId={ENV.id} importId={IMPORT} open={false} />
+      </QueryClientProvider>,
+    );
+    unmount();
+    expect(snackbar.close).not.toHaveBeenCalledWith(addToastKey);
   });
 });

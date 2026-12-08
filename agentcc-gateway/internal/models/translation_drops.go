@@ -85,11 +85,12 @@ func GeminiToolPolicyWarning(req *ChatCompletionRequest) (params, names []string
 		}
 	}
 	var parallel, callers bool
-	if req.ParallelToolCalls != nil && !*req.ParallelToolCalls && len(tools) > 0 {
-		var choice string
-		_ = json.Unmarshal(req.ToolChoice, &choice)
+	// parallel_tool_calls=false, or the same restriction on a provider-native
+	// tool_choice object (disable_parallel_tool_use), which Gemini cannot enforce.
+	restrictsParallel := (req.ParallelToolCalls != nil && !*req.ParallelToolCalls) || nativeDisablesParallel(req.ToolChoice)
+	if restrictsParallel && len(tools) > 0 {
 		// NONE already permits zero calls, satisfying the restriction.
-		if choice != "none" {
+		if !toolChoiceIsNone(req.ToolChoice) {
 			parallel = true
 			params = append(params, "parallel_tool_calls")
 		}
@@ -108,6 +109,35 @@ func GeminiToolPolicyWarning(req *ChatCompletionRequest) (params, names []string
 		params = append(params, "allowed_callers")
 	}
 	return params, names
+}
+
+// toolChoiceIsNone reports "none" and the provider-native {"type":"none"}.
+func toolChoiceIsNone(raw json.RawMessage) bool {
+	var choice string
+	if json.Unmarshal(raw, &choice) == nil {
+		return choice == "none"
+	}
+	var obj struct {
+		Type string `json:"type"`
+	}
+	return json.Unmarshal(raw, &obj) == nil && obj.Type == "none"
+}
+
+// nativeDisablesParallel reports a provider-native tool_choice object (auto,
+// any or tool) that carries disable_parallel_tool_use=true.
+func nativeDisablesParallel(raw json.RawMessage) bool {
+	var obj struct {
+		Type                   string `json:"type"`
+		DisableParallelToolUse bool   `json:"disable_parallel_tool_use"`
+	}
+	if json.Unmarshal(raw, &obj) != nil || !obj.DisableParallelToolUse {
+		return false
+	}
+	switch obj.Type {
+	case "auto", "any", "tool":
+		return true
+	}
+	return false
 }
 
 // RouteNotes formats fresh provider parameter names for the ingress dialect:

@@ -6,7 +6,10 @@ import litellm
 import pytest
 
 from ee.agent_opt.optimizers.gepa import GEPAOptimizer
-from model_hub.utils.custom_model_credentials import PROVIDER_UNKNOWN
+from model_hub.utils.custom_model_credentials import (
+    MODEL_PROVIDER_MISMATCH,
+    PROVIDER_UNKNOWN,
+)
 
 
 class FakeResponse:
@@ -17,7 +20,10 @@ class FakeResponse:
 
 @pytest.fixture
 def optimizer():
-    return GEPAOptimizer(reflection_model="gemini/gemini-2.5-flash")
+    optimizer = GEPAOptimizer(reflection_model="gemini/gemini-2.5-flash")
+    # Credentials always come with the provider they were saved for.
+    optimizer.api_key_provider = "gemini"
+    return optimizer
 
 
 def test_no_key_raises(optimizer):
@@ -108,7 +114,7 @@ def test_transient_preflight_error_does_not_block(optimizer, monkeypatch):
     assert lm("prompt") == "ok"
 
 
-def test_string_key_without_provider_is_forwarded_unchanged(optimizer, monkeypatch):
+def test_string_key_is_pinned_to_its_provider(optimizer, monkeypatch):
     calls = []
 
     def fake_completion(**kwargs):
@@ -117,15 +123,38 @@ def test_string_key_without_provider_is_forwarded_unchanged(optimizer, monkeypat
 
     monkeypatch.setattr(litellm, "completion", fake_completion)
     optimizer.api_key = "sk-org-key"
-    assert optimizer.api_key_provider is None
 
     lm = optimizer._build_reflection_lm()
     lm("prompt")
+    assert len(calls) == 2  # auth pre-flight + reflection call
     for call in calls:
         assert call["model"] == "gemini/gemini-2.5-flash"
         assert call["api_key"] == "sk-org-key"
+        assert call["custom_llm_provider"] == "gemini"
         assert "api_base" not in call
-        assert "custom_llm_provider" not in call
+
+
+def test_string_key_without_provider_raises_before_any_call(optimizer, monkeypatch):
+    calls = []
+    monkeypatch.setattr(litellm, "completion", lambda **kw: calls.append(kw))
+    optimizer.api_key = "sk-org-key"
+    optimizer.api_key_provider = None
+
+    with pytest.raises(ValueError, match=re.escape(PROVIDER_UNKNOWN)):
+        optimizer._build_reflection_lm()
+    assert calls == []
+
+
+def test_reflection_model_for_another_provider_raises_before_any_call(monkeypatch):
+    calls = []
+    monkeypatch.setattr(litellm, "completion", lambda **kw: calls.append(kw))
+    optimizer = GEPAOptimizer(reflection_model="vertex_ai/gemini-2.5-pro")
+    optimizer.api_key = "sk-org-key"
+    optimizer.api_key_provider = "anthropic"
+
+    with pytest.raises(ValueError, match=re.escape(MODEL_PROVIDER_MISMATCH)):
+        optimizer._build_reflection_lm()
+    assert calls == []
 
 
 def test_dict_credential_is_unpacked_for_reflection(monkeypatch):
@@ -202,6 +231,7 @@ def test_dict_credential_without_provider_raises_before_any_call(
         "api_key": "sk-synthetic-not-a-real-key",
         "api_base": "https://llm.example.test/v1",
     }
+    optimizer.api_key_provider = None
 
     with pytest.raises(ValueError, match=re.escape(PROVIDER_UNKNOWN)):
         optimizer._build_reflection_lm()

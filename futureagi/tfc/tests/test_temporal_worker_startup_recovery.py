@@ -1,4 +1,4 @@
-"""A reachable Temporal frontend with unavailable persistence must not strand workers."""
+"""Temporal worker startup during a persistence outage and exit status on shutdown."""
 
 import asyncio
 import os
@@ -16,13 +16,15 @@ from temporalio.service import RPCError, RPCStatusCode
 from tfc.management.commands import start_temporal_worker as command
 from tfc.tests._temporal_worker_entry import ENTRY
 
+# Only a hang guard: a worker that never exits fails the test. The lifecycle
+# itself finishes in well under a second, but a loaded shared runner can take
+# several seconds, so the guard leaves plenty of room.
+WORKER_HANG_GUARD_SECONDS = 60
+
 
 @pytest.fixture
-def worker_command(monkeypatch):
-    """Run the real management-command lifecycle without process exit or providers.
-
-    The status the command would exit with is recorded in ``namespace.exits``.
-    """
+def command_lifecycle(monkeypatch):
+    """Run the command without changing process signal handlers or exiting."""
     handlers = {}
     exits = []
     monkeypatch.setattr(
@@ -30,6 +32,9 @@ def worker_command(monkeypatch):
     )
     monkeypatch.setattr(command.os, "_exit", exits.append)
     monkeypatch.setattr(command, "disable_litellm_logging_worker", lambda: None)
+    # No DB in these tests; a connection left open by an earlier test would
+    # otherwise make close_old_connections() touch the database.
+    monkeypatch.setattr("django.db.close_old_connections", lambda: None)
     monkeypatch.setattr("tfc.telemetry.temporal.init_otel_for_temporal", lambda _: None)
     monkeypatch.setattr(
         "tfc.telemetry.temporal.get_interceptors_for_client", lambda: []
@@ -39,10 +44,32 @@ def worker_command(monkeypatch):
         "tfc.temporal.get_workflows_and_activities_for_queue", lambda _: ([], [])
     )
 
+    def run():
+        command.Command().handle(
+            task_queue="tasks_s",
+            all_queues=False,
+            temporal_host="localhost:7233",
+            namespace="default",
+            graceful_timeout=1,
+            max_concurrent_activities=1,
+            max_concurrent_workflow_tasks=2,
+            target_memory_usage=None,
+            target_cpu_usage=None,
+            reload_dispatcher=False,
+        )
+
+    return handlers, exits, run
+
+
+@pytest.fixture
+def worker_command(command_lifecycle, monkeypatch):
+    """Exercise worker startup and shutdown with a synthetic Temporal service."""
+    handlers, exits, run = command_lifecycle
+
     class BoundedRunner(asyncio.Runner):
         def run(self, coro, **kwargs):
             async def bounded():
-                async with asyncio.timeout(2):
+                async with asyncio.timeout(WORKER_HANG_GUARD_SECONDS):
                     return await coro
 
             return super().run(bounded(), **kwargs)
@@ -112,21 +139,6 @@ def worker_command(monkeypatch):
             await self.shutdown()
 
     monkeypatch.setattr("temporalio.worker.Worker", Worker)
-
-    def run():
-        command.Command().handle(
-            task_queue="tasks_s",
-            all_queues=False,
-            temporal_host="localhost:7233",
-            namespace="default",
-            graceful_timeout=1,
-            max_concurrent_activities=1,
-            max_concurrent_workflow_tasks=2,
-            target_memory_usage=None,
-            target_cpu_usage=None,
-            reload_dispatcher=False,
-        )
-
     return namespace, run
 
 
@@ -217,21 +229,34 @@ def test_a_failed_flush_neither_blocks_exit_nor_hides_the_worker_error(
 
 @pytest.mark.parametrize("fatal,expected", [(False, 0), (True, 1)])
 def test_an_error_raised_by_the_flush_helper_still_forces_the_exit(
-    worker_command, monkeypatch, fatal, expected
+    command_lifecycle, monkeypatch, fatal, expected
 ):
-    """A second signal during the flush can raise out of the helper itself
-    (its handler runs on the closed runner); the forced exit must still run
-    with the status the worker earned."""
-    namespace, run = worker_command
-    namespace.fatal = fatal
+    """A flush failure must preserve the status of the completed worker run."""
+    _, exits, run = command_lifecycle
+    worker_error = ValueError("synthetic worker failure")
+    runner = Mock(spec=asyncio.Runner)
+
+    def finish(coro):
+        # Supply the worker's outcome independently of startup and its deadline.
+        coro.close()
+        if fatal:
+            raise worker_error
+
+    runner.run.side_effect = finish
+    monkeypatch.setattr(command.asyncio, "Runner", lambda: runner)
+    flush_error = RuntimeError("Runner is closed")
 
     def raising_helper(log):
-        raise RuntimeError("Runner is closed")
+        runner.close.assert_called_once_with()
+        raise flush_error
 
     monkeypatch.setattr(command, "_flush_product_analytics", raising_helper)
-    with pytest.raises((RuntimeError, ExceptionGroup)):
+    with pytest.raises(RuntimeError) as caught:
         run()
-    assert namespace.exits == [expected]
+    runner.run.assert_called_once()
+    assert caught.value is flush_error
+    assert flush_error.__context__ is (worker_error if fatal else None)
+    assert exits == [expected]
 
 
 def test_a_slow_flush_is_cut_off_and_the_worker_still_exits(
