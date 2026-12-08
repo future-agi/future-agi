@@ -19,7 +19,8 @@ stale or saw the path outside every test (arms 1 and 2); or when it would
 select FULL_SHARE or more of the main suite's time. Unknown inputs widen the
 plan, as in ci_scope.py: a test file the timings or the map do not know runs.
 
-Standard library only. Every path is relative to the repository root.
+Standard library and ci_scope.py only. Every path is relative to the
+repository root.
 """
 
 import argparse
@@ -37,6 +38,11 @@ import sys
 import zipfile
 from pathlib import Path
 
+# python3 -I leaves the script's directory off sys.path. The impact-log job
+# writes the same base's ci_scope.py blob next to this one.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ci_scope  # noqa: E402
+
 VERSION = 1
 BACKEND = "futureagi/"
 # A test file this fast runs in every arm: four in five test files cost
@@ -50,24 +56,10 @@ MAP_MAX_AGE = datetime.timedelta(hours=24)
 MAP_MAX_BYTES = 64 << 20
 # Newest map artifacts tried before giving up (two REST calls each).
 MAP_CANDIDATES = 3
-# What every backend test may read: a change here reaches every test. The
-# global half of METRICS_INPUTS on the Metrics-cut branch, plus this file.
-GLOBAL_INPUTS = (
-    "deploy/clickhouse/**",
-    "futureagi/conftest.py",
-    "futureagi/pytest.ini",
-    "futureagi/tfc/settings/**",
-    "futureagi/pyproject.toml",
-    "futureagi/uv.lock",
-    "futureagi/requirements*.txt",
-    "futureagi/docker-compose.test.yml",
-    "futureagi/.ci/**",
-    ".github/actions/backend-test-packages/**",
-    ".github/actions/checkout-ee/**",
-    ".github/workflows/backend-ci.yml",
-    ".github/scripts/ci_scope.py",
-    ".github/scripts/ci_impact.py",
-)
+# What every backend test may read: a change here reaches every test.
+# ci_scope.py's GLOBAL_INPUTS (the global half of METRICS_INPUTS), plus this
+# file.
+GLOBAL_INPUTS = ci_scope.GLOBAL_INPUTS + (".github/scripts/ci_impact.py",)
 # Files whose top-level statements register things other files look up by
 # name (routes, apps, admin, signal receivers). A change selects their area.
 REGISTRATION = re.compile(r"(urls|apps|admin|signals[^/]*)\.py")

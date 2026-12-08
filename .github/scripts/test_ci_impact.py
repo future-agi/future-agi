@@ -9,6 +9,7 @@ import os
 import runpy
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 import unittest.mock
@@ -94,6 +95,27 @@ class ArmZeroTest(unittest.TestCase):
         result = arm(0, ["futureagi/app/tests/conftest.py"])
         self.assertEqual(result["skipped"], [OTHER])
         self.assertEqual(result["why"][SLOW], "conftest")
+
+    def test_the_global_inputs_are_ci_scopes_plus_this_file(self):
+        scope = runpy.run_path(str(SCRIPTS / "ci_scope.py"))
+        self.assertEqual(
+            impact["GLOBAL_INPUTS"],
+            scope["GLOBAL_INPUTS"] + (".github/scripts/ci_impact.py",),
+        )
+        self.assertEqual(
+            scope["METRICS_INPUTS"][-len(scope["GLOBAL_INPUTS"]) :],
+            scope["GLOBAL_INPUTS"],
+        )
+        # The impact-log job runs both base blobs from one directory under -I.
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("ci_impact.py", "ci_scope.py"):
+                shutil.copy(SCRIPTS / name, Path(tmp) / name)
+            subprocess.run(
+                [sys.executable, "-I", str(Path(tmp) / "ci_impact.py"), "--help"],
+                cwd=tmp,
+                capture_output=True,
+                check=True,
+            )
 
     def test_global_inputs_migrations_and_the_clickhouse_schema_run_everything(self):
         for path, reason in (

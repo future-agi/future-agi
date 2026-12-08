@@ -48,21 +48,9 @@ BACKEND_READS = (
     "frontend/src/sections/evals/components/SimulationTestMode.jsx",
     "frontend/src/sections/evals/constant.js",
 )
-# The Metrics suite's inputs. Its modules live in futureagi/tracer/tests
-# (METRICS_SUITE_MODULES in its conftest.py), so the suite owns the tracer
-# app, plus the frontend fixtures its tests compare against. The licensing
-# and usage paths its requires_ee cases exercise stay too: a pull request a
-# person enqueues alone gets no other internal run before the queue, which
-# runs without the private package. The rest are global: what every backend
-# test loads or runs on. A pull request into dev that changes none of these
-# leaves the Metrics legs to its rollup and the merge queue.
-METRICS_INPUTS = (
-    "futureagi/tracer/**",
-    "frontend/src/sections/dashboards/__tests__/fixtures/**",
-    "frontend/src/sections/derived-metrics/__tests__/fixtures/**",
-    "futureagi/ee/usage/**",
-    "futureagi/tfc/capabilities/**",
-    "futureagi/tfc/licensing/**",
+# What every backend test loads or runs on: a change here reaches every test.
+# ci_impact.py reads this tuple too.
+GLOBAL_INPUTS = (
     "deploy/clickhouse/**",
     "futureagi/conftest.py",
     "futureagi/pytest.ini",
@@ -77,6 +65,22 @@ METRICS_INPUTS = (
     ".github/workflows/backend-ci.yml",
     ".github/scripts/ci_scope.py",
 )
+# The Metrics suite's inputs. Its modules live in futureagi/tracer/tests
+# (METRICS_SUITE_MODULES in its conftest.py), so the suite owns the tracer
+# app, plus the frontend fixtures its tests compare against. The licensing
+# and usage paths its requires_ee cases exercise stay too: a pull request a
+# person enqueues alone gets no other internal run before the queue, which
+# runs without the private package. The rest are the global inputs. A pull
+# request into dev that changes none of these leaves the Metrics legs to its
+# rollup and the merge queue.
+METRICS_INPUTS = (
+    "futureagi/tracer/**",
+    "frontend/src/sections/dashboards/__tests__/fixtures/**",
+    "frontend/src/sections/derived-metrics/__tests__/fixtures/**",
+    "futureagi/ee/usage/**",
+    "futureagi/tfc/capabilities/**",
+    "futureagi/tfc/licensing/**",
+) + GLOBAL_INPUTS
 # The batch train's rollup branches (devflow_approval.TRAIN_BRANCH_PREFIX).
 # Trusting the name only adds tests: a rollup runs the full suite.
 ROLLUP_PREFIX = "chore/devflow-train-"

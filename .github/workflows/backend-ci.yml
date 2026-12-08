@@ -1929,8 +1929,11 @@ jobs:
             echo "::notice title=Impact log::The base has no ci_impact.py; nothing to log."
             exit 0
           fi
-          git show "$policy:.github/scripts/ci_impact.py" > "$RUNNER_TEMP/ci-impact.py"
-          python3 -I "$RUNNER_TEMP/ci-impact.py" log \
+          # ci_impact.py imports the same base's ci_scope.py (GLOBAL_INPUTS).
+          mkdir -p "$RUNNER_TEMP/impact-policy"
+          git show "$policy:.github/scripts/ci_impact.py" > "$RUNNER_TEMP/impact-policy/ci_impact.py"
+          git show "$policy:.github/scripts/ci_scope.py" > "$RUNNER_TEMP/impact-policy/ci_scope.py"
+          python3 -I "$RUNNER_TEMP/impact-policy/ci_impact.py" log \
             --timings "$RUNNER_TEMP/impact/plan/.test_durations" \
             --receipts "$RUNNER_TEMP/impact/receipts" \
             --out "$RUNNER_TEMP/impact/impact-log.json"
