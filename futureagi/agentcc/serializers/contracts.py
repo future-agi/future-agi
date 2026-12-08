@@ -433,7 +433,7 @@ class GatewayNamedConfigRequestSerializer(serializers.Serializer):
 
 
 class GatewayPlaygroundTestRequestSerializer(serializers.Serializer):
-    prompt = serializers.CharField()
+    prompt = serializers.CharField(trim_whitespace=False)
     model = serializers.CharField(required=False, allow_blank=True)
     system_prompt = serializers.CharField(required=False, allow_blank=True)
 
