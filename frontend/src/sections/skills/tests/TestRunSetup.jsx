@@ -91,6 +91,8 @@ function CompetitorPicker({ skillId, value, onChange, limit, disabled }) {
             select
             size="small"
             label="Add published competitor"
+            // The menu lists the skills matched by the typed name, in a portal.
+            SelectProps={{ MenuProps: { className: "ph-no-capture" } }}
             value=""
             disabled={disabled || value.length >= limit || query.isLoading}
             onChange={(event) => {
