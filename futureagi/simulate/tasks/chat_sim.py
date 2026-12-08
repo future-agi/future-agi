@@ -1153,12 +1153,21 @@ def run_single_prompt_chat(call_execution_id: str):
 
 def _run_single_prompt_chat(call_execution_id: str, emitted: set[str]):
     # Lazy import: simulate.services.chat_sim imports from this module (circular)
-    from simulate.services.chat_sim import initiate_chat, run_prompt_based_conversation
+    from simulate.services.chat_sim import (
+        ChatStartClaimLost,
+        _fail_unless_finished,
+        initiate_chat,
+        run_prompt_based_conversation,
+    )
 
     # Set once this attempt has claimed the call: only then can it have used
     # tokens. attempt_start is the start its messages and event id are keyed on.
     attempt_started = False
     attempt_start = None
+    # Set once the call was read: read_start is the start this run saw before
+    # any claim. A failure before the claim is fenced on it.
+    call_read = False
+    read_start = None
     try:
         # Before the read: bounds the catch-up charge below to the messages
         # stored by the time this run saw the row.
@@ -1169,6 +1178,8 @@ def _run_single_prompt_chat(call_execution_id: str, emitted: set[str]):
             "test_execution__run_test__organization",
             "scenario",
         ).get(id=call_execution_id)
+        call_read = True
+        read_start = call_execution.started_at
 
         # A run of this activity that stopped before charging (a retry is
         # running now): charge its tokens before the status check or a
@@ -1197,11 +1208,17 @@ def _run_single_prompt_chat(call_execution_id: str, emitted: set[str]):
         if check_usage is not None and BillingEventType is not None:
             usage_check = check_usage(str(organization.id), BillingEventType.TEXT_CALL)
             if not usage_check.allowed:
-                call_execution.status = CallExecution.CallStatus.FAILED
-                call_execution.ended_reason = (
-                    usage_check.reason or "Usage limit exceeded"
+                # Only the ONGOING call this run read, under the start it
+                # read: a call that finished, ended its chat or was started
+                # again by another run since keeps that.
+                CallExecution.objects.filter(
+                    id=call_execution.id,
+                    status=CallExecution.CallStatus.ONGOING,
+                    started_at=read_start,
+                ).update(
+                    status=CallExecution.CallStatus.FAILED,
+                    ended_reason=usage_check.reason or "Usage limit exceeded",
                 )
-                call_execution.save(update_fields=["status", "ended_reason"])
                 return False
 
         logger.info(
@@ -1219,9 +1236,25 @@ def _run_single_prompt_chat(call_execution_id: str, emitted: set[str]):
         attempt_started = True
         attempt_start = call_execution.started_at
 
-        # Step 1: Initiate the chat
+        # Step 1: Initiate the chat, fenced on this attempt's claim (as the
+        # SDK path is): a call cancelled, closed or started again meanwhile
+        # is never written to.
         try:
-            initiate_chat(call_execution, organization, workspace)
+            initiate_chat(call_execution, organization, workspace, attempt_start)
+        except ChatStartClaimLost:
+            # A stopped attempt: no status is written. Only one whose own
+            # start landed (initiate_chat's, which moves started_at off the
+            # claim) can have stored a message; before it, every message
+            # since the claim is another attempt's.
+            logger.info(
+                "prompt_chat_start_claim_lost",
+                call_execution_id=call_execution_id,
+            )
+            if call_execution.started_at != attempt_start:
+                _charge_unbilled_prompt_chat(
+                    call_execution_id, emitted, started_at=call_execution.started_at
+                )
+            return False
         finally:
             # initiate_chat writes its own start before its first message;
             # the conversation may reload the row, so keep it here.
@@ -1255,17 +1288,28 @@ def _run_single_prompt_chat(call_execution_id: str, emitted: set[str]):
         logger.exception(
             f"Error running prompt-based chat simulation {call_execution_id}: {str(e)}"
         )
-        # Mark as failed if not already
+        # Mark as failed if not already, only under the start this run holds,
+        # so another run's call (a live run this one replaced after a
+        # time-out, or a retry that started the call again) is never failed.
+        # Once claimed, the attempt's own ANALYZING is not a finished call,
+        # as in run_prompt_based_conversation; before the claim every
+        # finished status, ANALYZING included, is kept. A run that could not
+        # read the call holds no start and writes nothing: the chat timeout
+        # sweep closes a call left ONGOING.
         try:
-            current = CallExecution.objects.get(id=call_execution_id)
-            if current.status not in [
-                CallExecution.CallStatus.COMPLETED,
-                CallExecution.CallStatus.FAILED,
-                CallExecution.CallStatus.CANCELLED,
-            ]:
-                current.status = CallExecution.CallStatus.FAILED
-                current.ended_reason = str(e)
-                current.save(update_fields=["status", "ended_reason"])
+            if attempt_started:
+                _fail_unless_finished(
+                    call_execution,
+                    str(e),
+                    started_at=attempt_start,
+                    protected=(
+                        CallExecution.CallStatus.COMPLETED,
+                        CallExecution.CallStatus.FAILED,
+                        CallExecution.CallStatus.CANCELLED,
+                    ),
+                )
+            elif call_read:
+                _fail_unless_finished(call_execution, str(e), started_at=read_start)
         except Exception:
             pass
         if attempt_started:

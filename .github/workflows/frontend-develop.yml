@@ -12,7 +12,9 @@ on:
     # and a path-filtered workflow never reports it on a PR that does not touch
     # the frontend, which would leave that PR waiting forever. The changes job
     # applies the push path list to the PR's own diff instead.
-    types: [opened, synchronize, reopened]
+    # The default activity types plus ready_for_review: a draft's runs skip
+    # the tests and the build, and marking it ready starts the full run.
+    types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
     types: [checks_requested]
   schedule:
@@ -149,6 +151,16 @@ jobs:
             frontend=true
           fi
           echo "frontend=$frontend" >> "$GITHUB_OUTPUT"
+      # Draft pull requests: quality-and-tests and build-check carry the draft
+      # condition and skip. "Frontend Develop Pass" still runs and fails on
+      # every draft's run, never skipped: its check sits on the head commit,
+      # which another pull request can share. Marking the pull request ready
+      # for review starts a full run, which becomes the newest suite for the
+      # head commit.
+      - name: Draft pull request, heavy suites wait for ready for review
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft
+        run: |
+          echo "::notice title=Draft pull request::Frontend Develop Pass fails and the frontend tests and the build are skipped while this pull request is a draft. Mark it ready for review to start the full run."
       - name: One latest migration per app
         # A merge group whose app has two latest migrations cannot merge: the
         # required Backend and E2E checks say no within minutes. This pipeline
@@ -211,7 +223,7 @@ jobs:
   # coverage job for why the verdict must not come from a coverage run.
   quality-and-tests:
     needs: changes
-    if: needs.changes.outputs.frontend == 'true'
+    if: needs.changes.outputs.frontend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -430,7 +442,7 @@ jobs:
   # Build validation, in parallel with the tests: neither needs the other.
   build-check:
     needs: changes
-    if: needs.changes.outputs.frontend == 'true'
+    if: needs.changes.outputs.frontend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
@@ -700,6 +712,9 @@ jobs:
 
   frontend-develop-pass:
     name: Frontend Develop Pass
+    # Never skipped, a draft's run included: a skipped check counts as
+    # passing for every pull request on this head commit. On a draft the
+    # checks skipped, so the last step fails the gate.
     if: ${{ always() }}
     needs: [changes, quality-and-tests, build-check]
     runs-on: ubuntu-latest
@@ -717,3 +732,8 @@ jobs:
             success:true:success:success|success:false:skipped:skipped) exit 0 ;;
             *) exit 1 ;;
           esac
+      - name: Fail while the pull request is a draft
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.draft }}
+        run: |
+          echo "::error title=Draft pull request::The checks are skipped while this pull request is a draft. Mark it ready for review to run them."
+          exit 1

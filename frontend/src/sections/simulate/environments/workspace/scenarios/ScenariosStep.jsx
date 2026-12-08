@@ -97,6 +97,7 @@ import usePlanSelectionSync, {
 import useSelection from "./useSelection";
 import PagedScenarioViews from "./PagedScenarioViews";
 import BulkTagMenu from "./BulkTagMenu";
+import { refusalText } from "../evals/refusalText";
 import BulkSuitePopover from "./BulkSuitePopover";
 import BulkActionConfirmDialog from "./BulkActionConfirmDialog";
 import GroupsBar from "./GroupsBar";
@@ -1468,8 +1469,10 @@ export default function ScenariosStep({
               : `Deleted ${names.length} scenarios`,
           );
         },
-        onError: () =>
-          enqueueSnackbar("Couldn't delete. Try again", { variant: "error" }),
+        onError: (error) =>
+          enqueueSnackbar(refusalText(error, "Couldn't delete. Try again"), {
+            variant: "error",
+          }),
       },
     );
   };
@@ -1486,8 +1489,10 @@ export default function ScenariosStep({
         (one) => one.outcome === "refused",
       );
       return { refused, failed: false };
-    } catch {
-      enqueueSnackbar("Couldn't save. Try again", { variant: "error" });
+    } catch (error) {
+      enqueueSnackbar(refusalText(error, "Couldn't save. Try again"), {
+        variant: "error",
+      });
       return { refused: [], failed: true };
     }
   };

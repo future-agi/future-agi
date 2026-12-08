@@ -7143,6 +7143,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
         runtimeResponseValidation: false,
         requestBody: null,
         queryParameters: {
+          status_code: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+            },
+          },
           page: {
             required: false,
             schema: {
@@ -7190,13 +7197,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
             },
           },
           provider: {
-            required: false,
-            schema: {
-              type: "string",
-              minLength: 1,
-            },
-          },
-          status_code: {
             required: false,
             schema: {
               type: "string",
@@ -18343,6 +18343,69 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/GroundTruthUploadResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/eval-templates/{template_id}/judge-agreement/": {
+      get: {
+        operationId: "model-hub_eval-templates_judge-agreement_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          user_eval_metric_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          source: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["dataset", "experiment"],
+            },
+          },
+          include_post: {
+            required: false,
+            schema: {
+              type: "boolean",
+              default: false,
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 5000,
+              default: 2000,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/JudgeAgreementResponse",
           },
           400: {
             $ref: "#/definitions/ModelHubErrorResponse",
@@ -37129,10 +37192,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
           402: {
             $ref: "#/definitions/SDKEvaluationDenialResponse",
           },
+          409: {
+            $ref: "#/definitions/SDKErrorResponse",
+          },
           429: {
             $ref: "#/definitions/SDKEvaluationDenialResponse",
           },
           500: {
+            $ref: "#/definitions/SDKErrorResponse",
+          },
+          503: {
             $ref: "#/definitions/SDKErrorResponse",
           },
           default: {
@@ -43438,6 +43507,197 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/api/harness-image-worlds/": {
+      get: {
+        operationId: "simulate_api_harness-image-worlds_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessImageWorldListResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-image-worlds/inspect/": {
+      post: {
+        operationId: "simulate_api_harness-image-worlds_inspect",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HarnessImageWorldInspectRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/HarnessImageWorldResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          409: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          422: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-image-worlds/{id}/": {
+      get: {
+        operationId: "simulate_api_harness-image-worlds_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessImageWorldResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-image-worlds/{id}/prove/": {
+      post: {
+        operationId: "simulate_api_harness-image-worlds_prove",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessImageWorldResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          422: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-image-worlds/{id}/publish/": {
+      post: {
+        operationId: "simulate_api_harness-image-worlds_publish",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HarnessImageWorldPublishRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/HarnessImageWorldResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          422: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-image-worlds/{id}/review/": {
+      post: {
+        operationId: "simulate_api_harness-image-worlds_review",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HarnessImageWorldReviewRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessImageWorldResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/harness-jobs/": {
       get: {
         operationId: "simulate_api_harness-jobs_list",
@@ -44339,6 +44599,186 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/HarnessReleaseListResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-releases/catalogue/": {
+      get: {
+        operationId: "simulate_api_harness-releases_catalogue",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          q: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 200,
+            },
+          },
+          agent_type: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["voice", "chat", "coding", "browser", "mcp"],
+            },
+          },
+          task_type: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "customer_support",
+                "scheduling",
+                "transactions_billing",
+                "knowledge_search",
+                "claims_intake",
+                "operations_logistics",
+                "coding_terminal",
+                "hr_it_ops",
+                "sales_crm",
+              ],
+            },
+          },
+          category: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "banking",
+                "healthcare",
+                "retail",
+                "travel",
+                "insurance",
+                "logistics",
+                "hr",
+                "it_ops",
+                "sales",
+                "software",
+                "saas",
+                "knowledge",
+                "legal",
+                "energy",
+                "safety",
+                "education",
+                "general",
+              ],
+            },
+          },
+          support: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "ready_to_run",
+                "checks_pending",
+                "discovered_unsupported",
+              ],
+            },
+          },
+          split: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["train", "validation", "test"],
+            },
+          },
+          source: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["futureagi", "public_benchmark", "open_environments"],
+            },
+          },
+          release: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["locked", "preview", "unreleased"],
+            },
+          },
+          sort: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["most_used", "name", "tasks", "recent"],
+              default: "most_used",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessCatalogueListResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-releases/catalogue/interest/": {
+      post: {
+        operationId: "simulate_api_harness-releases_catalogue_interest",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HarnessCatalogueInterestRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessCatalogueInterestResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-releases/catalogue/open-environments/": {
+      post: {
+        operationId:
+          "simulate_api_harness-releases_catalogue_open_environments",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HarnessCatalogueAddLinkRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessCatalogueAddLinkResponse",
+          },
+          201: {
+            $ref: "#/definitions/HarnessCatalogueAddLinkResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -48571,6 +49011,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
                 "-goal",
                 "outcome",
                 "-outcome",
+                "result",
+                "-result",
+                "trials_passed",
+                "-trials_passed",
               ],
               default: "-started_at",
             },
@@ -48592,6 +49036,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
               default: 50,
             },
           },
+          rows: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["calls", "scenarios"],
+              default: "calls",
+            },
+          },
           group_by: {
             required: false,
             schema: {
@@ -48605,6 +49057,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
                 "attack",
                 "task",
                 "status",
+                "actor",
               ],
               default: "",
             },
@@ -60472,6 +60925,40 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/tracer/why/change-points/": {
+      post: {
+        operationId: "tracer_why_change-points_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/WhyChangePointsRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WhyChangePointsResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/tracer/why/events/": {
       get: {
         operationId: "tracer_why_events_list",
@@ -60511,6 +60998,40 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/WhyEventsResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/why/series/": {
+      post: {
+        operationId: "tracer_why_series_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/WhySeriesRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WhySeriesResponse",
           },
           400: {
             $ref: "#/definitions/ApiErrorResponse",
@@ -81193,6 +81714,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           format: "uuid",
           "x-nullable": true,
         },
+        use_working_copy: {
+          title: "Use working copy",
+          type: "boolean",
+          default: false,
+        },
       },
     },
     EvalPlayGroundFeedback: {
@@ -82419,7 +82945,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         instructions: {
           title: "Instructions",
           type: "string",
-          minLength: 1,
           "x-nullable": true,
         },
         model: {
@@ -82532,6 +83057,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Publish",
           type: "boolean",
           "x-nullable": true,
+        },
+        is_draft: {
+          title: "Is draft",
+          type: "boolean",
+          default: false,
         },
         template_format: {
           title: "Template format",
@@ -86937,6 +87467,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           enum: [
             "checking",
+            "needs_input",
             "awaiting_approval",
             "building",
             "ready",
@@ -86953,6 +87484,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uuid",
           "x-nullable": true,
+        },
+        recovery: {
+          title: "Recovery",
+          description:
+            "Proof blocker awaiting a user decision; never final approval.",
+          type: "object",
+          "x-nullable": true,
+        },
+        ready_environment_id: {
+          title: "Ready environment id",
+          description:
+            "Ready release to use for a fresh adaptation with a revised agent or pairing.",
+          type: "string",
+          format: "uuid",
         },
         agent: {
           $ref: "#/definitions/HarnessReleaseFitAgent",
@@ -87755,6 +88300,84 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessCatalogueAddLinkRequest: {
+      required: ["url"],
+      type: "object",
+      properties: {
+        url: {
+          title: "Url",
+          type: "string",
+          maxLength: 1024,
+        },
+      },
+    },
+    HarnessCatalogueAddLinkResponse: {
+      required: ["entry", "created"],
+      type: "object",
+      properties: {
+        entry: {
+          $ref: "#/definitions/HarnessCatalogueEntry",
+        },
+        created: {
+          title: "Created",
+          type: "boolean",
+        },
+      },
+    },
+    HarnessCatalogueInterestRequest: {
+      required: ["entry_key"],
+      type: "object",
+      properties: {
+        entry_key: {
+          title: "Entry key",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+      },
+    },
+    HarnessCatalogueInterestResponse: {
+      required: ["entry_key", "requested", "interest_count"],
+      type: "object",
+      properties: {
+        entry_key: {
+          title: "Entry key",
+          type: "string",
+          minLength: 1,
+        },
+        requested: {
+          title: "Requested",
+          type: "boolean",
+        },
+        interest_count: {
+          title: "Interest count",
+          type: "integer",
+        },
+      },
+    },
+    HarnessCatalogueListResponse: {
+      required: ["results", "total", "filtered_total", "facets"],
+      type: "object",
+      properties: {
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessCatalogueEntry",
+          },
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+        filtered_total: {
+          title: "Filtered total",
+          type: "integer",
+        },
+        facets: {
+          $ref: "#/definitions/HarnessCatalogueFacets",
+        },
+      },
+    },
     HarnessCertifiedPairingPage: {
       required: ["items", "next"],
       type: "object",
@@ -87800,6 +88423,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "facets",
         "level_labels",
         "changed_count",
+        "scenario_status_counts",
         "count",
         "page",
         "page_size",
@@ -87841,8 +88465,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Changed count",
           type: "integer",
         },
+        scenario_status_counts: {
+          $ref: "#/definitions/HarnessCompareStatusCounts",
+        },
         count: {
           title: "Count",
+          description: "Matching scenarios.",
           type: "integer",
         },
         page: {
@@ -89514,6 +90142,264 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessImageWorldInspectRequest: {
+      required: ["image_ref", "runtime"],
+      type: "object",
+      properties: {
+        image_ref: {
+          title: "Image ref",
+          description:
+            "Pinned OCI image reference with lowercase @sha256:<64-hex> digest.",
+          type: "string",
+          maxLength: 1024,
+        },
+        runtime: {
+          title: "Runtime",
+          description:
+            "Container world runtime (postgres_rest, mysql_rest, sqlite_mcp).",
+          type: "string",
+          maxLength: 64,
+        },
+        name: {
+          title: "Name",
+          description: "Optional release slug matching ^[a-z][a-z0-9_]*$.",
+          type: "string",
+          pattern: "^[a-z][a-z0-9_]*$",
+          maxLength: 128,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        registry_auth: {
+          $ref: "#/definitions/HarnessImageWorldRegistryAuth",
+        },
+      },
+    },
+    HarnessImageWorldListResponse: {
+      required: ["results"],
+      type: "object",
+      properties: {
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessImageWorldResponse",
+          },
+        },
+      },
+    },
+    HarnessImageWorldPublishRequest: {
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          description: "Optional release slug matching ^[a-z][a-z0-9_]*$.",
+          type: "string",
+          pattern: "^[a-z][a-z0-9_]*$",
+          maxLength: 128,
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    HarnessImageWorldResponse: {
+      required: [
+        "id",
+        "name",
+        "image_ref",
+        "runtime",
+        "probe_source",
+        "resolved_image_digest",
+        "status",
+        "tables",
+        "tools",
+        "personal_data",
+        "relationships",
+        "stages",
+        "not_read",
+        "reviews",
+        "checks",
+        "check_details",
+        "release_digest",
+        "suite_digest",
+        "scenario_count",
+        "inspected_at",
+        "created_at",
+        "updated_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        image_ref: {
+          title: "Image ref",
+          type: "string",
+          minLength: 1,
+        },
+        runtime: {
+          title: "Runtime",
+          type: "string",
+          minLength: 1,
+        },
+        probe_source: {
+          title: "Probe source",
+          type: "string",
+        },
+        resolved_image_digest: {
+          title: "Resolved image digest",
+          type: "string",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        tables: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        tools: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        personal_data: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        relationships: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        stages: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        not_read: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        reviews: {
+          title: "Reviews",
+          type: "object",
+          additionalProperties: {
+            type: "boolean",
+          },
+        },
+        checks: {
+          title: "Checks",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        check_details: {
+          title: "Check details",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        release_digest: {
+          title: "Release digest",
+          type: "string",
+          "x-nullable": true,
+        },
+        suite_digest: {
+          title: "Suite digest",
+          type: "string",
+          "x-nullable": true,
+        },
+        scenario_count: {
+          title: "Scenario count",
+          type: "integer",
+        },
+        inspected_at: {
+          title: "Inspected at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    HarnessImageWorldReviewRequest: {
+      required: ["section", "approved"],
+      type: "object",
+      properties: {
+        section: {
+          title: "Section",
+          type: "string",
+          enum: ["tables", "tools", "personal_data", "relationships"],
+        },
+        approved: {
+          title: "Approved",
+          type: "boolean",
+        },
+        personal_data_actions: {
+          title: "Personal data actions",
+          description:
+            "Optional per-column personal data action overrides keyed by 'table.column'.",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            enum: ["replace_with_generated_data", "drop_column"],
+          },
+        },
+      },
+    },
     HarnessIngressRequest: {
       required: ["port"],
       type: "object",
@@ -89784,6 +90670,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "train",
         "test",
         "test_target",
+        "ready_release",
+        "comparable_with_ready",
       ],
       type: "object",
       properties: {
@@ -89827,6 +90715,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           "x-nullable": true,
         },
+        ready_release: {
+          $ref: "#/definitions/HarnessReadyRelease",
+        },
+        comparable_with_ready: {
+          title: "Comparable with ready",
+          description:
+            "Whether a lock's scores would be comparable with the ready release's other locks; null when no ready release's split applies.",
+          type: "boolean",
+          "x-nullable": true,
+        },
       },
     },
     HarnessLockRefusal: {
@@ -89836,7 +90734,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         error: {
           title: "Error",
           description:
-            "lock_not_ready, version_already_locked, lock_too_few_test, lock_too_few_train, version_locked, version_conflict or rebuild_running.",
+            "lock_not_ready, version_already_locked, lock_too_few_test, lock_too_few_ready_test, lock_too_few_train, version_locked, version_conflict or rebuild_running.",
           type: "string",
           minLength: 1,
         },
@@ -90577,6 +91475,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
     },
     HarnessReleaseFitResponse: {
       required: [
+        "split_coverage",
         "agent",
         "agent_tools",
         "rows",
@@ -90586,6 +91485,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
       ],
       type: "object",
       properties: {
+        split_coverage: {
+          $ref: "#/definitions/HarnessReleaseSplitCoverage",
+        },
         agent: {
           $ref: "#/definitions/HarnessReleaseFitAgent",
         },
@@ -90838,6 +91740,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minimum: 1,
           "x-nullable": true,
         },
+        source_run_id: {
+          title: "Source run id",
+          description:
+            "Re-run this run of the environment (its test execution or run id) with the versions it was pinned to. With `only`, the server picks its scenarios; scenario_ids, trials and agent_version_id still win.",
+          type: "string",
+          format: "uuid",
+        },
+        only: {
+          title: "Only",
+          description:
+            "The source run's scenarios to re-run, by their result over all trials.",
+          type: "string",
+          enum: ["failed", "flaky"],
+        },
       },
     },
     HarnessRunCreateResponse: {
@@ -90939,6 +91855,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "runnable",
         "blocked_code",
         "held_back",
+        "trials",
+        "calls",
+        "max_executions",
         "cost",
       ],
       type: "object",
@@ -90996,6 +91915,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             minLength: 1,
           },
+        },
+        trials: {
+          title: "Trials",
+          description: "Trials per scenario, as asked.",
+          type: "integer",
+        },
+        calls: {
+          title: "Calls",
+          description:
+            "The calls the run would make: selected scenarios × trials.",
+          type: "integer",
+        },
+        max_executions: {
+          title: "Max executions",
+          description:
+            "The most calls one run may make; a larger run is refused.",
+          type: "integer",
         },
         cost: {
           $ref: "#/definitions/HarnessRunCostEstimate",
@@ -97320,6 +98256,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    JudgeAgreementResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/JudgeAgreementResult",
+        },
+      },
+    },
     KnowledgeBase: {
       required: ["name", "chunk_size"],
       type: "object",
@@ -98287,6 +99236,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         status: {
           title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        call_token: {
+          title: "Call token",
           type: "string",
           minLength: 1,
         },
@@ -105805,6 +106759,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "trials",
         "scenarios",
         "consistent_pass",
+        "scenarios_failed",
+        "scenarios_running",
+        "not_scored",
+        "scenario_pass_rate",
         "passed_at_least_once",
         "repeated",
         "flaky",
@@ -105834,7 +106792,29 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         consistent_pass: {
           title: "Consistent pass",
+          description: "Scenarios that passed.",
           type: "integer",
+        },
+        scenarios_failed: {
+          title: "Scenarios failed",
+          type: "integer",
+        },
+        scenarios_running: {
+          title: "Scenarios running",
+          description: "Scenarios with a trial still queued or in progress.",
+          type: "integer",
+        },
+        not_scored: {
+          title: "Not scored",
+          description: "Scenarios no trial scored.",
+          type: "integer",
+        },
+        scenario_pass_rate: {
+          title: "Scenario pass rate",
+          description:
+            "Passed scenarios over the scored ones, in percent; null when none.",
+          type: "number",
+          "x-nullable": true,
         },
         passed_at_least_once: {
           title: "Passed at least once",
@@ -106436,6 +107416,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       required: [
         "execution",
         "summary",
+        "rows",
         "count",
         "page",
         "page_size",
@@ -106455,8 +107436,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
         summary: {
           $ref: "#/definitions/SimulateRunV3CallsSummary",
         },
+        rows: {
+          title: "Rows",
+          type: "string",
+          enum: ["calls", "scenarios"],
+        },
         count: {
           title: "Count",
+          description: "Calls, or scenarios with rows=scenarios.",
           type: "integer",
         },
         page: {
@@ -106472,10 +107459,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
         },
         results: {
+          description:
+            "The page's calls; with rows=scenarios, every trial of its scenarios, scenario by scenario.",
           type: "array",
           items: {
             $ref: "#/definitions/RunCall",
           },
+        },
+        scenarios: {
+          description: "rows=scenarios: the page's scenarios.",
+          type: "array",
+          items: {
+            $ref: "#/definitions/RunScenarioRow",
+          },
+        },
+        result_counts: {
+          $ref: "#/definitions/ScenarioResultCounts",
         },
         groups: {
           type: "array",
@@ -107031,8 +108030,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         completed_calls: {
           title: "Completed calls",
-          description:
-            "Calls with status completed, counted like every other KPI here: soft-deleted calls included. The run-level add's 202 counts live calls only, so the two can differ for a run with a deleted call (TH-8057).",
+          description: "Number of non-deleted calls with status completed.",
           type: "integer",
           readOnly: true,
         },
@@ -122129,6 +123127,51 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WhyChangePointsRequest: {
+      required: ["points"],
+      type: "object",
+      properties: {
+        points: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyPoint",
+          },
+        },
+        min_effect: {
+          title: "Min effect",
+          type: "number",
+          default: 0,
+          minimum: 0,
+        },
+        max_breaks: {
+          title: "Max breaks",
+          type: "integer",
+          default: 3,
+          maximum: 3,
+          minimum: 1,
+        },
+        baseline: {
+          title: "Baseline",
+          type: "string",
+          enum: ["same_weekday_4w"],
+          default: "same_weekday_4w",
+        },
+      },
+    },
+    WhyChangePointsResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/WhyChangePointsResult",
+        },
+      },
+    },
     WhyEventsResponse: {
       required: ["result"],
       type: "object",
@@ -122140,6 +123183,50 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/WhyEventsResult",
+        },
+      },
+    },
+    WhySeriesRequest: {
+      required: ["project_id", "metric", "start", "end"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        metric: {
+          $ref: "#/definitions/WhyMetric",
+        },
+        start: {
+          title: "Start",
+          type: "string",
+          format: "date-time",
+        },
+        end: {
+          title: "End",
+          type: "string",
+          format: "date-time",
+        },
+        bucket: {
+          title: "Bucket",
+          type: "string",
+          enum: ["hour", "day"],
+          default: "hour",
+        },
+      },
+    },
+    WhySeriesResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/WhySeriesResult",
         },
       },
     },
@@ -126570,6 +127657,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "trials_inconclusive",
         "trials_excluded_not_comparable",
         "trial_pass_rate",
+        "scenarios_passed",
+        "scenarios_flaky",
+        "scenarios_failed",
+        "scenarios_running",
+        "scenarios_not_scored",
+        "scenario_pass_rate",
+        "previous_run_id",
+        "delta_scenario_pass_rate",
+        "delta_trial_pass_rate",
+        "delta_flaky",
         "kind",
         "test_execution_id",
         "run_test_id",
@@ -126640,6 +127737,63 @@ export const OPENAPI_CONTRACT = Object.freeze({
           description:
             "Trials passed over trials evaluated, as a percent; null when none was evaluated.",
           type: "number",
+          "x-nullable": true,
+        },
+        scenarios_passed: {
+          title: "Scenarios passed",
+          description: "Every trial passed.",
+          type: "integer",
+        },
+        scenarios_flaky: {
+          title: "Scenarios flaky",
+          description: "Some trials passed, others did not.",
+          type: "integer",
+        },
+        scenarios_failed: {
+          title: "Scenarios failed",
+          description: "No trial passed and one failed.",
+          type: "integer",
+        },
+        scenarios_running: {
+          title: "Scenarios running",
+          description: "A trial is still queued or in progress.",
+          type: "integer",
+        },
+        scenarios_not_scored: {
+          title: "Scenarios not scored",
+          description: "No trial was scored.",
+          type: "integer",
+        },
+        scenario_pass_rate: {
+          title: "Scenario pass rate",
+          description:
+            "Passed scenarios over the scored ones, in percent; null when none.",
+          type: "number",
+          "x-nullable": true,
+        },
+        previous_run_id: {
+          title: "Previous run id",
+          description: "The previous completed run; null for the first.",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        delta_scenario_pass_rate: {
+          title: "Delta scenario pass rate",
+          description: "Points since the previous run; null without one.",
+          type: "number",
+          "x-nullable": true,
+        },
+        delta_trial_pass_rate: {
+          title: "Delta trial pass rate",
+          description: "Points since the previous run; null without one.",
+          type: "number",
+          "x-nullable": true,
+        },
+        delta_flaky: {
+          title: "Delta flaky",
+          description: "Flaky scenarios since the previous run.",
+          type: "integer",
           "x-nullable": true,
         },
         kind: {
@@ -134763,6 +135917,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Error details",
           type: "object",
         },
+        ran_working_copy: {
+          title: "Ran working copy",
+          type: "boolean",
+        },
       },
     },
     EvalExplanationSummaryRefreshResult: {
@@ -135673,6 +136831,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "created_by_name",
         "version_count",
         "current_version",
+        "has_unsaved_changes",
         "tags",
         "check_internet",
         "error_localizer_enabled",
@@ -135782,6 +136941,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Current version",
           type: "string",
           minLength: 1,
+        },
+        has_unsaved_changes: {
+          title: "Has unsaved changes",
+          type: "boolean",
         },
         tags: {
           type: "array",
@@ -141529,6 +142692,304 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessCatalogueEntry: {
+      required: [
+        "id",
+        "entry_key",
+        "name",
+        "tagline",
+        "description",
+        "source_kind",
+        "source_label",
+        "source_host",
+        "source_url",
+        "agent_type",
+        "agent_type_label",
+        "task_type",
+        "task_type_label",
+        "category",
+        "category_label",
+        "support_status",
+        "support_label",
+        "support_note",
+        "can_run",
+        "tasks_count",
+        "splits",
+        "split_counts",
+        "rl_access",
+        "rl_access_label",
+        "release_version",
+        "release_status",
+        "release_status_label",
+        "usage_count",
+        "interest_count",
+        "user_requested",
+        "is_user_added",
+        "system",
+        "created_at",
+        "release",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        entry_key: {
+          title: "Entry key",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        tagline: {
+          title: "Tagline",
+          type: "string",
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        source_kind: {
+          title: "Source kind",
+          type: "string",
+          enum: ["futureagi", "public_benchmark", "open_environments"],
+        },
+        source_label: {
+          title: "Source label",
+          type: "string",
+          minLength: 1,
+        },
+        source_host: {
+          title: "Source host",
+          type: "string",
+          minLength: 1,
+        },
+        source_url: {
+          title: "Source url",
+          type: "string",
+          format: "uri",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        agent_type: {
+          title: "Agent type",
+          type: "string",
+          enum: ["voice", "chat", "coding", "browser", "mcp"],
+          "x-nullable": true,
+        },
+        agent_type_label: {
+          title: "Agent type label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        task_type: {
+          title: "Task type",
+          type: "string",
+          enum: [
+            "customer_support",
+            "scheduling",
+            "transactions_billing",
+            "knowledge_search",
+            "claims_intake",
+            "operations_logistics",
+            "coding_terminal",
+            "hr_it_ops",
+            "sales_crm",
+          ],
+          "x-nullable": true,
+        },
+        task_type_label: {
+          title: "Task type label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        category: {
+          title: "Category",
+          type: "string",
+          enum: [
+            "banking",
+            "healthcare",
+            "retail",
+            "travel",
+            "insurance",
+            "logistics",
+            "hr",
+            "it_ops",
+            "sales",
+            "software",
+            "saas",
+            "knowledge",
+            "legal",
+            "energy",
+            "safety",
+            "education",
+            "general",
+          ],
+          "x-nullable": true,
+        },
+        category_label: {
+          title: "Category label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        support_status: {
+          title: "Support status",
+          type: "string",
+          enum: ["ready_to_run", "checks_pending", "discovered_unsupported"],
+        },
+        support_label: {
+          title: "Support label",
+          type: "string",
+          minLength: 1,
+        },
+        support_note: {
+          title: "Support note",
+          type: "string",
+        },
+        can_run: {
+          title: "Can run",
+          type: "boolean",
+        },
+        tasks_count: {
+          title: "Tasks count",
+          type: "integer",
+          "x-nullable": true,
+        },
+        splits: {
+          type: "array",
+          items: {
+            type: "string",
+            enum: ["train", "validation", "test"],
+          },
+        },
+        split_counts: {
+          title: "Split counts",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+          },
+        },
+        rl_access: {
+          title: "Rl access",
+          type: "string",
+          enum: ["rl_ready", "eval_only", "not_runnable"],
+        },
+        rl_access_label: {
+          title: "Rl access label",
+          type: "string",
+          minLength: 1,
+        },
+        release_version: {
+          title: "Release version",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        release_status: {
+          title: "Release status",
+          type: "string",
+          enum: ["locked", "preview", "unreleased"],
+        },
+        release_status_label: {
+          title: "Release status label",
+          type: "string",
+          minLength: 1,
+        },
+        usage_count: {
+          title: "Usage count",
+          type: "integer",
+        },
+        interest_count: {
+          title: "Interest count",
+          type: "integer",
+        },
+        user_requested: {
+          title: "User requested",
+          type: "boolean",
+        },
+        is_user_added: {
+          title: "Is user added",
+          type: "boolean",
+        },
+        system: {
+          title: "System",
+          type: "boolean",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        release: {
+          $ref: "#/definitions/HarnessRelease",
+        },
+      },
+    },
+    HarnessCatalogueFacets: {
+      required: [
+        "agent_type",
+        "task_type",
+        "category",
+        "support",
+        "split",
+        "source",
+        "release",
+      ],
+      type: "object",
+      properties: {
+        agent_type: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessCatalogueFacetOption",
+          },
+        },
+        task_type: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessCatalogueFacetOption",
+          },
+        },
+        category: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessCatalogueFacetOption",
+          },
+        },
+        support: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessCatalogueFacetOption",
+          },
+        },
+        split: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessCatalogueFacetOption",
+          },
+        },
+        source: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessCatalogueFacetOption",
+          },
+        },
+        release: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessCatalogueFacetOption",
+          },
+        },
+      },
+    },
     HarnessCertifiedPairing: {
       required: [
         "bundle_id",
@@ -141621,7 +143082,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
     HarnessCompareRow: {
       required: [
         "row_id",
-        "trial_index",
         "scenario_key",
         "scenario",
         "use_case",
@@ -141629,8 +143089,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "persona_details",
         "situation",
         "ideal_outcome",
-        "calls",
+        "trials",
         "movement",
+        "results",
         "edited_run_ids",
         "unverified_run_ids",
       ],
@@ -141640,11 +143101,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Row id",
           type: "string",
           minLength: 1,
-        },
-        trial_index: {
-          title: "Trial index",
-          type: "integer",
-          "x-nullable": true,
         },
         scenario_key: {
           title: "Scenario key",
@@ -141682,22 +143138,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
           "x-nullable": true,
         },
-        calls: {
-          title: "Calls",
-          description:
-            "By run id, in trial order; empty when the run did not run it.",
-          type: "object",
-          additionalProperties: {
-            type: "array",
-            items: {
-              $ref: "#/definitions/HarnessCompareCall",
-            },
+        trials: {
+          description: "In trial order.",
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessCompareTrial",
           },
         },
         movement: {
           title: "Movement",
           type: "string",
           enum: ["regressed", "mixed", "improved", "inconclusive", "same"],
+        },
+        results: {
+          title: "Results",
+          description:
+            "By run id: the scenario over all of its trials in that run.",
+          type: "object",
+          additionalProperties: {
+            $ref: "#/definitions/HarnessCompareScenarioResult",
+          },
         },
         edited_run_ids: {
           description:
@@ -141727,6 +143187,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "summary",
         "status_counts",
         "histograms",
+        "scenario_pass_rate",
+        "scenario_result_counts",
       ],
       type: "object",
       properties: {
@@ -141757,6 +143219,49 @@ export const OPENAPI_CONTRACT = Object.freeze({
               type: "integer",
             },
           },
+        },
+        scenario_pass_rate: {
+          title: "Scenario pass rate",
+          description:
+            "The whole run's passed scenarios over its scored ones, in percent; null when none was scored.",
+          type: "number",
+          "x-nullable": true,
+        },
+        scenario_result_counts: {
+          $ref: "#/definitions/HarnessCompareScenarioCounts",
+        },
+      },
+    },
+    HarnessCompareStatusCounts: {
+      description:
+        "The matching scenarios by result, under every filter but scenario_result; a scenario counts under each result one of its runs has.",
+      required: ["all", "passed", "flaky", "failed", "running", "not_scored"],
+      type: "object",
+      properties: {
+        all: {
+          title: "All",
+          description: "Every matching scenario.",
+          type: "integer",
+        },
+        passed: {
+          title: "Passed",
+          type: "integer",
+        },
+        flaky: {
+          title: "Flaky",
+          type: "integer",
+        },
+        failed: {
+          title: "Failed",
+          type: "integer",
+        },
+        running: {
+          title: "Running",
+          type: "integer",
+        },
+        not_scored: {
+          title: "Not scored",
+          type: "integer",
         },
       },
     },
@@ -143366,6 +144871,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         agent: {
           $ref: "#/definitions/HarnessEnvironmentAgent",
         },
+        container_image: {
+          $ref: "#/definitions/HarnessReleaseContainerImage",
+        },
         connect: {
           $ref: "#/definitions/HarnessEnvironmentConnect",
         },
@@ -144029,6 +145537,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
       },
+    },
+    HarnessImageWorldRegistryAuth: {
+      description: "Optional ephemeral read-only registry credentials.",
+      required: ["token"],
+      type: "object",
+      properties: {
+        username: {
+          title: "Username",
+          type: "string",
+          default: "",
+          maxLength: 256,
+        },
+        token: {
+          title: "Token",
+          type: "string",
+          maxLength: 2048,
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
     },
     HarnessAgent: {
       description:
@@ -144841,6 +146369,33 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       "x-nullable": true,
     },
+    HarnessReadyRelease: {
+      required: ["id", "name", "train", "test"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        train: {
+          title: "Train",
+          type: "integer",
+          "x-nullable": true,
+        },
+        test: {
+          title: "Test",
+          type: "integer",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
     HarnessRefusal: {
       required: ["code", "message"],
       type: "object",
@@ -145313,6 +146868,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessReleaseSplitCoverage: {
+      required: ["train", "test"],
+      type: "object",
+      properties: {
+        train: {
+          $ref: "#/definitions/HarnessReleaseSplitCount",
+        },
+        test: {
+          $ref: "#/definitions/HarnessReleaseSplitCount",
+        },
+      },
+      "x-nullable": true,
+    },
     HarnessRelease: {
       required: [
         "id",
@@ -145377,6 +146945,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         derived_from: {
           $ref: "#/definitions/HarnessReleaseSource",
+        },
+        container_image: {
+          $ref: "#/definitions/HarnessReleaseContainerImage",
         },
         benchmark_release: {
           title: "Benchmark release",
@@ -147756,6 +149327,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "unlocked_by",
         "train",
         "test",
+        "ready_release",
+        "comparable_with_ready",
       ],
       type: "object",
       properties: {
@@ -147815,6 +149388,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
         test: {
           title: "Test",
           type: "integer",
+        },
+        ready_release: {
+          $ref: "#/definitions/HarnessReadyRelease",
+        },
+        comparable_with_ready: {
+          title: "Comparable with ready",
+          description:
+            "Whether this lock's scores are comparable with every other lock of the ready release: true when the unchanged environment covers its full Test set, false for a copy or an edit of them (a new comparison line). Null for any other lock.",
+          type: "boolean",
+          "x-nullable": true,
         },
       },
     },
@@ -149041,6 +150624,64 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/InviteLink",
           },
+        },
+      },
+    },
+    JudgeAgreementResult: {
+      required: [
+        "template_id",
+        "output_type",
+        "comparable",
+        "reason_if_not",
+        "n_feedback",
+        "n_pairs",
+        "n_skipped",
+        "truncated",
+        "overall",
+        "slices",
+      ],
+      type: "object",
+      properties: {
+        template_id: {
+          title: "Template id",
+          type: "string",
+          minLength: 1,
+        },
+        output_type: {
+          title: "Output type",
+          type: "string",
+          minLength: 1,
+        },
+        comparable: {
+          title: "Comparable",
+          type: "boolean",
+        },
+        reason_if_not: {
+          title: "Reason if not",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        n_feedback: {
+          title: "N feedback",
+          type: "integer",
+        },
+        n_pairs: {
+          title: "N pairs",
+          type: "integer",
+        },
+        n_skipped: {
+          $ref: "#/definitions/JudgeAgreementSkipped",
+        },
+        truncated: {
+          title: "Truncated",
+          type: "boolean",
+        },
+        overall: {
+          $ref: "#/definitions/JudgeAgreementOverall",
+        },
+        slices: {
+          $ref: "#/definitions/JudgeAgreementSlices",
         },
       },
     },
@@ -154468,7 +156109,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "evaluated",
         "pass_rate",
         "verdict",
-        "call_ids",
+        "trials",
       ],
       type: "object",
       properties: {
@@ -154529,14 +156170,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         verdict: {
           title: "Verdict",
+          description: "The scenario's result over all its trials.",
           type: "string",
-          enum: ["passed", "failed", "flaky", "not_evaluated"],
+          enum: ["passed", "flaky", "failed", "running", "not_scored"],
         },
-        call_ids: {
+        trials: {
+          description: "Every trial, in trial order.",
           type: "array",
           items: {
-            type: "string",
-            minLength: 1,
+            $ref: "#/definitions/SimulateRunV3Trial",
           },
         },
       },
@@ -155529,6 +157171,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     RunCall: {
+      description:
+        "The page's calls; with rows=scenarios, every trial of its scenarios, scenario by scenario.",
       required: [
         "id",
         "scenario",
@@ -155964,6 +157608,35 @@ export const OPENAPI_CONTRACT = Object.freeze({
         regrade_available: {
           $ref: "#/definitions/RunRegradeAvailable",
         },
+        scenarios_total: {
+          title: "Scenarios total",
+          type: "integer",
+        },
+        scenarios_passed: {
+          title: "Scenarios passed",
+          type: "integer",
+        },
+        scenarios_flaky: {
+          title: "Scenarios flaky",
+          type: "integer",
+        },
+        scenarios_failed: {
+          title: "Scenarios failed",
+          type: "integer",
+        },
+        scenarios_running: {
+          title: "Scenarios running",
+          type: "integer",
+        },
+        scenarios_not_scored: {
+          title: "Scenarios not scored",
+          type: "integer",
+        },
+        scenario_pass_rate: {
+          title: "Scenario pass rate",
+          type: "number",
+          "x-nullable": true,
+        },
         cost: {
           $ref: "#/definitions/RunCostSummary",
         },
@@ -156033,6 +157706,146 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         aggregates: {
           $ref: "#/definitions/GroupAggregates",
+        },
+        scenario_keys: {
+          description: "rows=scenarios: the page's scenarios in this group.",
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        result_counts: {
+          $ref: "#/definitions/ScenarioResultCounts",
+        },
+        matched_result_counts: {
+          $ref: "#/definitions/ScenarioResultCounts",
+        },
+      },
+    },
+    RunScenarioRow: {
+      description: "rows=scenarios: the page's scenarios.",
+      required: [
+        "scenario_key",
+        "scenario",
+        "goal",
+        "result",
+        "trials_passed",
+        "trials_scored",
+        "trials_total",
+        "trials",
+        "metrics",
+        "cause",
+        "csat",
+        "csat_status",
+        "csat_scored",
+        "evaluations",
+      ],
+      type: "object",
+      properties: {
+        scenario_key: {
+          title: "Scenario key",
+          type: "string",
+          minLength: 1,
+        },
+        scenario: {
+          title: "Scenario",
+          type: "string",
+        },
+        goal: {
+          title: "Goal",
+          type: "string",
+          "x-nullable": true,
+        },
+        result: {
+          title: "Result",
+          description:
+            "Over all of the scenario's trials in the run, never the filtered ones.",
+          type: "string",
+          enum: ["passed", "flaky", "failed", "running", "not_scored"],
+        },
+        trials_passed: {
+          title: "Trials passed",
+          type: "integer",
+        },
+        trials_scored: {
+          title: "Trials scored",
+          type: "integer",
+        },
+        trials_total: {
+          title: "Trials total",
+          type: "integer",
+        },
+        trials: {
+          description: "Every trial, in trial order; each call is in results.",
+          type: "array",
+          items: {
+            $ref: "#/definitions/SimulateRunV3Trial",
+          },
+        },
+        metrics: {
+          $ref: "#/definitions/ScenarioMetrics",
+        },
+        cause: {
+          title: "Cause",
+          description:
+            "Why the first failed trial failed, else the first trial that did not pass, in the reader's words; null when every trial passed.",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        csat: {
+          title: "Csat",
+          description: "The mean CSAT of the scored trials.",
+          type: "number",
+          "x-nullable": true,
+        },
+        csat_status: {
+          title: "Csat status",
+          description: "pending while any trial's CSAT is.",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        csat_scored: {
+          title: "Csat scored",
+          description: "Trials with a CSAT.",
+          type: "integer",
+        },
+        evaluations: {
+          description: "Each eval over the scenario's trials.",
+          type: "array",
+          items: {
+            $ref: "#/definitions/ScenarioEvaluation",
+          },
+        },
+      },
+    },
+    ScenarioResultCounts: {
+      description:
+        "rows=scenarios: the group's scenarios by result, under every filter but result, as the top-level result_counts.",
+      required: ["passed", "flaky", "failed", "running", "not_scored"],
+      type: "object",
+      properties: {
+        passed: {
+          title: "Passed",
+          type: "integer",
+        },
+        flaky: {
+          title: "Flaky",
+          type: "integer",
+        },
+        failed: {
+          title: "Failed",
+          type: "integer",
+        },
+        running: {
+          title: "Running",
+          type: "integer",
+        },
+        not_scored: {
+          title: "Not scored",
+          type: "integer",
         },
       },
     },
@@ -156202,6 +158015,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "trials_inconclusive",
         "trials_excluded_not_comparable",
         "trial_pass_rate",
+        "scenarios_passed",
+        "scenarios_flaky",
+        "scenarios_failed",
+        "scenarios_running",
+        "scenarios_not_scored",
+        "scenario_pass_rate",
+        "previous_run_id",
+        "delta_scenario_pass_rate",
+        "delta_trial_pass_rate",
+        "delta_flaky",
       ],
       type: "object",
       properties: {
@@ -156251,6 +158074,63 @@ export const OPENAPI_CONTRACT = Object.freeze({
           description:
             "Trials passed over trials evaluated, as a percent; null when none was evaluated.",
           type: "number",
+          "x-nullable": true,
+        },
+        scenarios_passed: {
+          title: "Scenarios passed",
+          description: "Every trial passed.",
+          type: "integer",
+        },
+        scenarios_flaky: {
+          title: "Scenarios flaky",
+          description: "Some trials passed, others did not.",
+          type: "integer",
+        },
+        scenarios_failed: {
+          title: "Scenarios failed",
+          description: "No trial passed and one failed.",
+          type: "integer",
+        },
+        scenarios_running: {
+          title: "Scenarios running",
+          description: "A trial is still queued or in progress.",
+          type: "integer",
+        },
+        scenarios_not_scored: {
+          title: "Scenarios not scored",
+          description: "No trial was scored.",
+          type: "integer",
+        },
+        scenario_pass_rate: {
+          title: "Scenario pass rate",
+          description:
+            "Passed scenarios over the scored ones, in percent; null when none.",
+          type: "number",
+          "x-nullable": true,
+        },
+        previous_run_id: {
+          title: "Previous run id",
+          description: "The previous completed run; null for the first.",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        delta_scenario_pass_rate: {
+          title: "Delta scenario pass rate",
+          description: "Points since the previous run; null without one.",
+          type: "number",
+          "x-nullable": true,
+        },
+        delta_trial_pass_rate: {
+          title: "Delta trial pass rate",
+          description: "Points since the previous run; null without one.",
+          type: "number",
+          "x-nullable": true,
+        },
+        delta_flaky: {
+          title: "Delta flaky",
+          description: "Flaky scenarios since the previous run.",
+          type: "integer",
           "x-nullable": true,
         },
         id: {
@@ -168357,8 +170237,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
         path_edges: {
           type: "array",
           items: {
-            $ref: "#/definitions/TraceAgentGraphEdge",
+            $ref: "#/definitions/TraceAgentGraphPathEdge",
           },
+        },
+        path_ordering_basis: {
+          title: "Path ordering basis",
+          description:
+            "How path_edges were ordered; set on every computed graph.",
+          type: "string",
+          enum: ["observed_start_order"],
         },
         graph_collapsed: {
           title: "Graph collapsed",
@@ -170359,6 +172246,50 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WhyPoint: {
+      required: ["t", "value", "n"],
+      type: "object",
+      properties: {
+        t: {
+          title: "T",
+          type: "string",
+          format: "date-time",
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          maximum: 1000000000000,
+          minimum: -1000000000000,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    WhyChangePointsResult: {
+      required: ["onset", "segments", "normal_band", "is_noise"],
+      type: "object",
+      properties: {
+        onset: {
+          $ref: "#/definitions/WhyOnset",
+        },
+        segments: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhySegment",
+          },
+        },
+        normal_band: {
+          $ref: "#/definitions/WhyBand",
+        },
+        is_noise: {
+          title: "Is noise",
+          type: "boolean",
+        },
+      },
+    },
     WhyEventsResult: {
       required: ["sources", "events"],
       type: "object",
@@ -170374,6 +172305,40 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/WhyEvent",
           },
+        },
+      },
+    },
+    WhyMetric: {
+      required: ["type", "id"],
+      type: "object",
+      properties: {
+        type: {
+          title: "Type",
+          type: "string",
+          enum: ["system_metric", "eval_metric"],
+        },
+        id: {
+          title: "Id",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+      },
+    },
+    WhySeriesResult: {
+      required: ["points", "unit"],
+      type: "object",
+      properties: {
+        points: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyPoint",
+          },
+        },
+        unit: {
+          title: "Unit",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -178967,291 +180932,94 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    HarnessCompareCall: {
+    HarnessCatalogueFacetOption: {
+      required: ["value", "label", "count"],
+      type: "object",
+      properties: {
+        value: {
+          title: "Value",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+      },
+    },
+    HarnessCompareScenarioResult: {
       required: [
-        "id",
-        "scenario",
-        "scenario_details",
-        "goal",
-        "ideal_outcome",
-        "conversation_branch",
-        "persona",
-        "persona_details",
-        "sub_goals",
-        "sub_goal_results",
-        "harness_outcome_status",
-        "source_scenario_key",
-        "trial_index",
-        "outcome",
-        "required_evals_failed",
-        "execution_status",
-        "modality",
-        "provider",
-        "started_at",
-        "completed_at",
-        "duration_seconds",
-        "latency_ms",
-        "avg_stop_time_after_interruption",
-        "ai_interruption_count",
-        "turn_count",
-        "tokens",
-        "cost_cents",
-        "cost_breakdown_cents",
-        "csat",
-        "ended_reason",
-        "error_message",
-        "evaluations",
-        "scoring_status",
-        "csat_status",
-        "csat_reason",
-        "failure_domain",
-        "failure_code",
-        "diff",
+        "result",
+        "trials_passed",
+        "trials_scored",
+        "trials_run",
+        "cause",
       ],
       type: "object",
       properties: {
-        id: {
-          title: "Id",
+        result: {
+          title: "Result",
+          description:
+            "Over all the scenario's trials in the run; not_run without one.",
           type: "string",
-          format: "uuid",
+          enum: [
+            "passed",
+            "flaky",
+            "failed",
+            "running",
+            "not_scored",
+            "not_run",
+          ],
         },
-        scenario: {
-          title: "Scenario",
-          type: "string",
-          minLength: 1,
+        trials_passed: {
+          title: "Trials passed",
+          type: "integer",
         },
-        scenario_details: {
-          title: "Scenario details",
-          type: "string",
-          minLength: 1,
-          "x-nullable": true,
+        trials_scored: {
+          title: "Trials scored",
+          type: "integer",
         },
-        goal: {
-          title: "Goal",
-          type: "string",
-          minLength: 1,
+        trials_run: {
+          title: "Trials run",
+          type: "integer",
         },
-        ideal_outcome: {
-          title: "Ideal outcome",
-          type: "string",
-          minLength: 1,
-          "x-nullable": true,
-        },
-        conversation_branch: {
-          title: "Conversation branch",
-          type: "string",
-          minLength: 1,
-          "x-nullable": true,
-        },
-        persona: {
-          title: "Persona",
+        cause: {
+          title: "Cause",
+          description:
+            "The first failed trial's failure code or reason, else the first trial's that did not pass; null when every trial passed.",
           type: "string",
           minLength: 1,
           "x-nullable": true,
         },
-        persona_details: {
-          $ref: "#/definitions/PersonaDetails",
-        },
-        sub_goals: {
-          type: "array",
-          items: {
-            type: "string",
-            minLength: 1,
-          },
-        },
-        sub_goal_results: {
-          type: "array",
-          items: {
-            $ref: "#/definitions/SubGoalResult",
-          },
-        },
-        harness_outcome_status: {
-          title: "Harness outcome status",
-          type: "string",
-          minLength: 1,
-          "x-nullable": true,
-        },
-        source_scenario_key: {
-          title: "Source scenario key",
-          type: "string",
-          minLength: 1,
-          "x-nullable": true,
-        },
+      },
+    },
+    HarnessCompareTrial: {
+      description: "In trial order.",
+      required: ["trial_index", "calls"],
+      type: "object",
+      properties: {
         trial_index: {
           title: "Trial index",
+          description: "Null for a call from before trials were numbered.",
           type: "integer",
           "x-nullable": true,
         },
-        outcome: {
-          title: "Outcome",
-          type: "string",
-          enum: [
-            "queued",
-            "in_progress",
-            "passed",
-            "failed",
-            "inconclusive",
-            "no_score",
-            "error",
-            "cancelled",
-          ],
-        },
-        required_evals_failed: {
+        calls: {
+          title: "Calls",
           description:
-            "Names of the required evaluations this call failed; any one fails the call.",
-          type: "array",
-          items: {
-            type: "string",
-            minLength: 1,
+            "By run id: that run's calls of this trial; empty when it has none.",
+          type: "object",
+          additionalProperties: {
+            type: "array",
+            items: {
+              $ref: "#/definitions/HarnessCompareCall",
+            },
           },
-        },
-        outcome_reason: {
-          title: "Outcome reason",
-          type: "string",
-          minLength: 1,
-          "x-nullable": true,
-        },
-        execution_status: {
-          title: "Execution status",
-          type: "string",
-          minLength: 1,
-        },
-        modality: {
-          title: "Modality",
-          type: "string",
-          minLength: 1,
-        },
-        provider: {
-          title: "Provider",
-          type: "string",
-          minLength: 1,
-          "x-nullable": true,
-        },
-        started_at: {
-          title: "Started at",
-          type: "string",
-          format: "date-time",
-          "x-nullable": true,
-        },
-        completed_at: {
-          title: "Completed at",
-          type: "string",
-          format: "date-time",
-          "x-nullable": true,
-        },
-        duration_seconds: {
-          title: "Duration seconds",
-          type: "number",
-          "x-nullable": true,
-        },
-        latency_ms: {
-          title: "Latency ms",
-          type: "number",
-          "x-nullable": true,
-        },
-        avg_stop_time_after_interruption: {
-          title: "Avg stop time after interruption",
-          description:
-            "Average stop time after caller interruption in milliseconds.",
-          type: "integer",
-          "x-nullable": true,
-        },
-        ai_interruption_count: {
-          title: "Ai interruption count",
-          type: "integer",
-          "x-nullable": true,
-        },
-        turn_count: {
-          title: "Turn count",
-          type: "integer",
-          "x-nullable": true,
-        },
-        tokens: {
-          title: "Tokens",
-          type: "integer",
-          "x-nullable": true,
-        },
-        cost_cents: {
-          title: "Cost cents",
-          type: "number",
-          "x-nullable": true,
-        },
-        cost_breakdown_cents: {
-          $ref: "#/definitions/CostBreakdown",
-        },
-        csat: {
-          title: "Csat",
-          type: "number",
-          "x-nullable": true,
-        },
-        ended_reason: {
-          title: "Ended reason",
-          type: "string",
-          "x-nullable": true,
-        },
-        error_message: {
-          title: "Error message",
-          type: "string",
-          "x-nullable": true,
-        },
-        evaluations: {
-          type: "array",
-          items: {
-            $ref: "#/definitions/SimulateRunV3EvaluationResult",
-          },
-        },
-        scoring_status: {
-          title: "Scoring status",
-          type: "string",
-          enum: [
-            "not_applicable",
-            "pending",
-            "succeeded",
-            "failed",
-            "timed_out",
-          ],
-        },
-        csat_status: {
-          title: "Csat status",
-          type: "string",
-          enum: [
-            "not_applicable",
-            "pending",
-            "succeeded",
-            "failed",
-            "timed_out",
-            "skipped",
-          ],
-        },
-        csat_reason: {
-          title: "Csat reason",
-          type: "string",
-          minLength: 1,
-          "x-nullable": true,
-        },
-        failure_domain: {
-          title: "Failure domain",
-          type: "string",
-          enum: [
-            "agent",
-            "simulator",
-            "environment",
-            "connectivity",
-            "infrastructure",
-            "grading",
-            "platform_sync",
-            "artifact",
-          ],
-          "x-nullable": true,
-        },
-        failure_code: {
-          title: "Failure code",
-          type: "string",
-          minLength: 1,
-          "x-nullable": true,
-        },
-        diff: {
-          $ref: "#/definitions/HarnessCompareCallDiff",
         },
       },
     },
@@ -179273,6 +181041,45 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             enum: ["different_versions", "different_split"],
           },
+        },
+      },
+    },
+    HarnessCompareScenarioCounts: {
+      description: "The whole run's scenarios by result over all their trials.",
+      required: [
+        "passed",
+        "flaky",
+        "failed",
+        "running",
+        "not_scored",
+        "scored",
+      ],
+      type: "object",
+      properties: {
+        passed: {
+          title: "Passed",
+          type: "integer",
+        },
+        flaky: {
+          title: "Flaky",
+          type: "integer",
+        },
+        failed: {
+          title: "Failed",
+          type: "integer",
+        },
+        running: {
+          title: "Running",
+          type: "integer",
+        },
+        not_scored: {
+          title: "Not scored",
+          type: "integer",
+        },
+        scored: {
+          title: "Scored",
+          description: "Passed, flaky and failed.",
+          type: "integer",
         },
       },
     },
@@ -180453,6 +182260,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           enum: [
             "checking",
+            "needs_input",
             "awaiting_approval",
             "building",
             "ready",
@@ -180493,6 +182301,42 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
       },
+    },
+    HarnessReleaseContainerImage: {
+      required: [
+        "image_ref",
+        "resolved_image_digest",
+        "runtime",
+        "inspected_at",
+      ],
+      type: "object",
+      properties: {
+        image_ref: {
+          title: "Image ref",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        resolved_image_digest: {
+          title: "Resolved image digest",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        runtime: {
+          title: "Runtime",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        inspected_at: {
+          title: "Inspected at",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
     },
     HarnessEnvironmentDoorProblem: {
       required: ["code", "message"],
@@ -181154,6 +182998,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       "x-nullable": true,
     },
+    HarnessReleaseSplitCount: {
+      required: ["runnable", "total"],
+      type: "object",
+      properties: {
+        runnable: {
+          title: "Runnable",
+          type: "integer",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+      },
+    },
     HarnessReleaseCatalogue: {
       description:
         "Null for a release sealed before catalogue metadata existed.",
@@ -181328,6 +183186,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "scenario_count",
         "origins",
         "policy_profile",
+        "lock",
       ],
       type: "object",
       properties: {
@@ -181356,6 +183215,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         policy_profile: {
           title: "Policy profile",
           type: "object",
+        },
+        lock: {
+          $ref: "#/definitions/HarnessReleaseLock",
         },
       },
     },
@@ -182969,6 +184831,89 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Invite link",
           type: "string",
           minLength: 1,
+        },
+      },
+    },
+    JudgeAgreementOverall: {
+      required: ["n", "accuracy", "cohens_kappa", "categories", "confusion"],
+      type: "object",
+      properties: {
+        n: {
+          title: "N",
+          type: "integer",
+        },
+        accuracy: {
+          title: "Accuracy",
+          type: "number",
+          "x-nullable": true,
+        },
+        cohens_kappa: {
+          title: "Cohens kappa",
+          type: "number",
+          "x-nullable": true,
+        },
+        categories: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        confusion: {
+          type: "array",
+          items: {
+            type: "array",
+            items: {
+              type: "integer",
+            },
+          },
+        },
+      },
+      "x-nullable": true,
+    },
+    JudgeAgreementSkipped: {
+      required: ["no_cell", "errored_cell", "unparseable", "post"],
+      type: "object",
+      properties: {
+        no_cell: {
+          title: "No cell",
+          type: "integer",
+        },
+        errored_cell: {
+          title: "Errored cell",
+          type: "integer",
+        },
+        unparseable: {
+          title: "Unparseable",
+          type: "integer",
+        },
+        post: {
+          title: "Post",
+          type: "integer",
+        },
+      },
+    },
+    JudgeAgreementSlices: {
+      required: ["by_metric", "by_source", "by_timing"],
+      type: "object",
+      properties: {
+        by_metric: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/JudgeAgreementSlice",
+          },
+        },
+        by_source: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/JudgeAgreementSlice",
+          },
+        },
+        by_timing: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/JudgeAgreementSlice",
+          },
         },
       },
     },
@@ -185660,6 +187605,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SimulateRunV3Trial: {
+      description: "Every trial, in trial order.",
+      required: ["trial_index", "outcome", "call_execution_id"],
+      type: "object",
+      properties: {
+        trial_index: {
+          title: "Trial index",
+          description:
+            "1-based; a call from before trials were numbered is trial 1.",
+          type: "integer",
+        },
+        outcome: {
+          title: "Outcome",
+          description:
+            "The trial's call outcome, as the run's calls report it.",
+          type: "string",
+          minLength: 1,
+        },
+        call_execution_id: {
+          title: "Call execution id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
     RlEpisodeGrading: {
       required: [
         "graded",
@@ -186933,6 +188903,123 @@ export const OPENAPI_CONTRACT = Object.freeze({
         evaluations: {
           title: "Evaluations",
           type: "object",
+        },
+      },
+    },
+    ScenarioEvaluation: {
+      description: "Each eval over the scenario's trials.",
+      required: [
+        "id",
+        "name",
+        "type",
+        "required",
+        "passed",
+        "failed",
+        "scored",
+        "total",
+        "score_mean",
+        "status",
+        "values",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        type: {
+          title: "Type",
+          type: "string",
+        },
+        required: {
+          title: "Required",
+          type: "boolean",
+        },
+        passed: {
+          title: "Passed",
+          description: "Trials that passed it.",
+          type: "integer",
+        },
+        failed: {
+          title: "Failed",
+          description: "Trials that failed it.",
+          type: "integer",
+        },
+        scored: {
+          title: "Scored",
+          description: "Trials it scored.",
+          type: "integer",
+        },
+        total: {
+          title: "Total",
+          description: "The scenario's trials.",
+          type: "integer",
+        },
+        score_mean: {
+          title: "Score mean",
+          description: "The mean score, 0-1, of the scored trials.",
+          type: "number",
+          "x-nullable": true,
+        },
+        status: {
+          title: "Status",
+          description: "pending while any trial's is.",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        values: {
+          title: "Values",
+          description:
+            "Trials by choice picked, for an eval with no pass or fail.",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+          },
+        },
+      },
+    },
+    ScenarioMetrics: {
+      description: "Averages over its trials.",
+      required: [
+        "duration_seconds",
+        "latency_ms",
+        "turn_count",
+        "tokens",
+        "cost_cents",
+      ],
+      type: "object",
+      properties: {
+        duration_seconds: {
+          title: "Duration seconds",
+          type: "number",
+          "x-nullable": true,
+        },
+        latency_ms: {
+          title: "Latency ms",
+          type: "number",
+          "x-nullable": true,
+        },
+        turn_count: {
+          title: "Turn count",
+          type: "number",
+          "x-nullable": true,
+        },
+        tokens: {
+          title: "Tokens",
+          type: "number",
+          "x-nullable": true,
+        },
+        cost_cents: {
+          title: "Cost cents",
+          type: "number",
+          "x-nullable": true,
         },
       },
     },
@@ -194050,6 +196137,57 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    TraceAgentGraphPathEdge: {
+      required: [
+        "source",
+        "target",
+        "transition_count",
+        "trace_count",
+        "is_self_loop",
+        "ordering_basis",
+      ],
+      type: "object",
+      properties: {
+        source: {
+          title: "Source",
+          type: "string",
+          minLength: 1,
+        },
+        target: {
+          title: "Target",
+          type: "string",
+          minLength: 1,
+        },
+        transition_count: {
+          title: "Transition count",
+          type: "integer",
+          minimum: 0,
+        },
+        trace_count: {
+          title: "Trace count",
+          type: "integer",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        trace_count_exact: {
+          title: "Trace count exact",
+          type: "boolean",
+        },
+        is_self_loop: {
+          title: "Is self loop",
+          type: "boolean",
+        },
+        is_aggregate: {
+          title: "Is aggregate",
+          type: "boolean",
+        },
+        ordering_basis: {
+          title: "Ordering basis",
+          type: "string",
+          enum: ["observed_start_order"],
+        },
+      },
+    },
     CaptureCoverage: {
       required: [
         "scope",
@@ -195584,6 +197722,80 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WhyBand: {
+      required: ["lo", "hi", "method"],
+      type: "object",
+      properties: {
+        lo: {
+          title: "Lo",
+          type: "number",
+          "x-nullable": true,
+        },
+        hi: {
+          title: "Hi",
+          type: "number",
+          "x-nullable": true,
+        },
+        method: {
+          title: "Method",
+          type: "string",
+          enum: ["same_weekday_4w", "before_change", "none"],
+        },
+      },
+    },
+    WhyOnset: {
+      required: ["t", "direction", "delta", "p"],
+      type: "object",
+      properties: {
+        t: {
+          title: "T",
+          type: "string",
+          format: "date-time",
+        },
+        direction: {
+          title: "Direction",
+          type: "string",
+          enum: ["up", "down"],
+        },
+        delta: {
+          title: "Delta",
+          type: "number",
+        },
+        p: {
+          title: "P",
+          type: "number",
+        },
+      },
+      "x-nullable": true,
+    },
+    WhySegment: {
+      required: ["start", "end", "mean", "ci_lo", "ci_hi"],
+      type: "object",
+      properties: {
+        start: {
+          title: "Start",
+          type: "string",
+          format: "date-time",
+        },
+        end: {
+          title: "End",
+          type: "string",
+          format: "date-time",
+        },
+        mean: {
+          title: "Mean",
+          type: "number",
+        },
+        ci_lo: {
+          title: "Ci lo",
+          type: "number",
+        },
+        ci_hi: {
+          title: "Ci hi",
+          type: "number",
+        },
+      },
+    },
     WhyEvent: {
       required: ["id", "kind", "at", "label", "ramp", "origin", "ref", "diff"],
       type: "object",
@@ -197024,6 +199236,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           "x-nullable": true,
         },
+        working_copy: {
+          title: "Working copy",
+          type: "boolean",
+        },
         children: {
           type: "array",
           items: {
@@ -197624,15 +199840,123 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       "x-nullable": true,
     },
-    HarnessCompareCallDiff: {
-      description:
-        "Null on the baseline's calls and when the baseline has none.",
-      required: ["was", "sub_goals", "measures", "evals"],
+    HarnessCompareCall: {
+      required: [
+        "id",
+        "scenario",
+        "scenario_details",
+        "goal",
+        "ideal_outcome",
+        "conversation_branch",
+        "persona",
+        "persona_details",
+        "sub_goals",
+        "sub_goal_results",
+        "harness_outcome_status",
+        "source_scenario_key",
+        "trial_index",
+        "outcome",
+        "required_evals_failed",
+        "execution_status",
+        "modality",
+        "provider",
+        "started_at",
+        "completed_at",
+        "duration_seconds",
+        "latency_ms",
+        "avg_stop_time_after_interruption",
+        "ai_interruption_count",
+        "turn_count",
+        "tokens",
+        "cost_cents",
+        "cost_breakdown_cents",
+        "csat",
+        "ended_reason",
+        "error_message",
+        "evaluations",
+        "scoring_status",
+        "csat_status",
+        "csat_reason",
+        "failure_domain",
+        "failure_code",
+        "diff",
+      ],
       type: "object",
       properties: {
-        was: {
-          title: "Was",
-          description: "The baseline call's outcome, when this call's differs.",
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        scenario: {
+          title: "Scenario",
+          type: "string",
+          minLength: 1,
+        },
+        scenario_details: {
+          title: "Scenario details",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        goal: {
+          title: "Goal",
+          type: "string",
+          minLength: 1,
+        },
+        ideal_outcome: {
+          title: "Ideal outcome",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        conversation_branch: {
+          title: "Conversation branch",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        persona: {
+          title: "Persona",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        persona_details: {
+          $ref: "#/definitions/PersonaDetails",
+        },
+        sub_goals: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        sub_goal_results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SubGoalResult",
+          },
+        },
+        harness_outcome_status: {
+          title: "Harness outcome status",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        source_scenario_key: {
+          title: "Source scenario key",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        trial_index: {
+          title: "Trial index",
+          type: "integer",
+          "x-nullable": true,
+        },
+        outcome: {
+          title: "Outcome",
           type: "string",
           enum: [
             "queued",
@@ -197644,31 +199968,165 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "error",
             "cancelled",
           ],
+        },
+        required_evals_failed: {
+          description:
+            "Names of the required evaluations this call failed; any one fails the call.",
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        outcome_reason: {
+          title: "Outcome reason",
+          type: "string",
+          minLength: 1,
           "x-nullable": true,
         },
-        sub_goals: {
-          $ref: "#/definitions/HarnessCompareChange",
+        execution_status: {
+          title: "Execution status",
+          type: "string",
+          minLength: 1,
         },
-        measures: {
-          title: "Measures",
+        modality: {
+          title: "Modality",
+          type: "string",
+          minLength: 1,
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        started_at: {
+          title: "Started at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        completed_at: {
+          title: "Completed at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        duration_seconds: {
+          title: "Duration seconds",
+          type: "number",
+          "x-nullable": true,
+        },
+        latency_ms: {
+          title: "Latency ms",
+          type: "number",
+          "x-nullable": true,
+        },
+        avg_stop_time_after_interruption: {
+          title: "Avg stop time after interruption",
           description:
-            "By measure: duration (ms), csat, turns, latency (ms), stop_latency (ms), ai_interruptions, tokens; null when unchanged or missing.",
-          type: "object",
-          additionalProperties: {
-            $ref: "#/definitions/HarnessCompareChange",
+            "Average stop time after caller interruption in milliseconds.",
+          type: "integer",
+          "x-nullable": true,
+        },
+        ai_interruption_count: {
+          title: "Ai interruption count",
+          type: "integer",
+          "x-nullable": true,
+        },
+        turn_count: {
+          title: "Turn count",
+          type: "integer",
+          "x-nullable": true,
+        },
+        tokens: {
+          title: "Tokens",
+          type: "integer",
+          "x-nullable": true,
+        },
+        cost_cents: {
+          title: "Cost cents",
+          type: "number",
+          "x-nullable": true,
+        },
+        cost_breakdown_cents: {
+          $ref: "#/definitions/CostBreakdown",
+        },
+        csat: {
+          title: "Csat",
+          type: "number",
+          "x-nullable": true,
+        },
+        ended_reason: {
+          title: "Ended reason",
+          type: "string",
+          "x-nullable": true,
+        },
+        error_message: {
+          title: "Error message",
+          type: "string",
+          "x-nullable": true,
+        },
+        evaluations: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SimulateRunV3EvaluationResult",
           },
         },
-        evals: {
-          title: "Evals",
-          description:
-            "By evaluation id, in percentage points; null when unchanged.",
-          type: "object",
-          additionalProperties: {
-            $ref: "#/definitions/HarnessCompareChange",
-          },
+        scoring_status: {
+          title: "Scoring status",
+          type: "string",
+          enum: [
+            "not_applicable",
+            "pending",
+            "succeeded",
+            "failed",
+            "timed_out",
+          ],
+        },
+        csat_status: {
+          title: "Csat status",
+          type: "string",
+          enum: [
+            "not_applicable",
+            "pending",
+            "succeeded",
+            "failed",
+            "timed_out",
+            "skipped",
+          ],
+        },
+        csat_reason: {
+          title: "Csat reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        failure_domain: {
+          title: "Failure domain",
+          type: "string",
+          enum: [
+            "agent",
+            "simulator",
+            "environment",
+            "connectivity",
+            "infrastructure",
+            "grading",
+            "platform_sync",
+            "artifact",
+          ],
+          "x-nullable": true,
+        },
+        failure_code: {
+          title: "Failure code",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        diff: {
+          $ref: "#/definitions/HarnessCompareCallDiff",
         },
       },
-      "x-nullable": true,
     },
     HarnessCompositionRule: {
       description:
@@ -198084,6 +200542,55 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessReleaseLock: {
+      required: [
+        "id",
+        "digest",
+        "locked_at",
+        "train",
+        "test",
+        "scorer_digest",
+        "rl_access",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        digest: {
+          title: "Digest",
+          type: "string",
+          minLength: 1,
+        },
+        locked_at: {
+          title: "Locked at",
+          type: "string",
+          format: "date-time",
+        },
+        train: {
+          title: "Train",
+          type: "integer",
+          minimum: 0,
+        },
+        test: {
+          title: "Test",
+          type: "integer",
+          minimum: 0,
+        },
+        scorer_digest: {
+          title: "Scorer digest",
+          type: "string",
+          minLength: 1,
+        },
+        rl_access: {
+          title: "Rl access",
+          type: "boolean",
+        },
+      },
+      "x-nullable": true,
+    },
     HarnessSuiteOrigins: {
       required: ["base", "specialized", "custom"],
       type: "object",
@@ -198255,6 +200762,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
         evidence_id: {
           title: "Evidence id",
           type: "string",
+        },
+      },
+    },
+    JudgeAgreementSlice: {
+      required: ["key", "n", "accuracy", "cohens_kappa"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+        },
+        accuracy: {
+          title: "Accuracy",
+          type: "number",
+          "x-nullable": true,
+        },
+        cohens_kappa: {
+          title: "Cohens kappa",
+          type: "number",
+          "x-nullable": true,
         },
       },
     },
@@ -201062,27 +203594,48 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    HarnessCompareChange: {
-      description: "Sub-goals met; null when neither has sub-goals.",
-      required: ["up", "better", "change"],
+    HarnessCompareCallDiff: {
+      description:
+        "Null on the baseline's calls and when the baseline has none.",
+      required: ["was", "sub_goals", "measures", "evals"],
       type: "object",
       properties: {
-        up: {
-          title: "Up",
-          type: "boolean",
-        },
-        better: {
-          title: "Better",
-          description:
-            "Null when the run isn't comparable with the baseline: the change shows, better or worse doesn't.",
-          type: "boolean",
+        was: {
+          title: "Was",
+          description: "The baseline call's outcome, when this call's differs.",
+          type: "string",
+          enum: [
+            "queued",
+            "in_progress",
+            "passed",
+            "failed",
+            "inconclusive",
+            "no_score",
+            "error",
+            "cancelled",
+          ],
           "x-nullable": true,
         },
-        change: {
-          title: "Change",
+        sub_goals: {
+          $ref: "#/definitions/HarnessCompareChange",
+        },
+        measures: {
+          title: "Measures",
           description:
-            "The absolute change: ms, a tenth of CSAT, points of a score.",
-          type: "number",
+            "By measure: duration (ms), csat, turns, latency (ms), stop_latency (ms), ai_interruptions, tokens; null when unchanged or missing.",
+          type: "object",
+          additionalProperties: {
+            $ref: "#/definitions/HarnessCompareChange",
+          },
+        },
+        evals: {
+          title: "Evals",
+          description:
+            "By evaluation id, in percentage points; null when unchanged.",
+          type: "object",
+          additionalProperties: {
+            $ref: "#/definitions/HarnessCompareChange",
+          },
         },
       },
       "x-nullable": true,
@@ -201604,6 +204157,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
         },
       },
+    },
+    HarnessCompareChange: {
+      description: "Sub-goals met; null when neither has sub-goals.",
+      required: ["up", "better", "change"],
+      type: "object",
+      properties: {
+        up: {
+          title: "Up",
+          type: "boolean",
+        },
+        better: {
+          title: "Better",
+          description:
+            "Null when the run isn't comparable with the baseline: the change shows, better or worse doesn't.",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        change: {
+          title: "Change",
+          description:
+            "The absolute change: ms, a tenth of CSAT, points of a score.",
+          type: "number",
+        },
+      },
+      "x-nullable": true,
     },
   },
 });

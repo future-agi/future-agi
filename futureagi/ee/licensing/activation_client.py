@@ -280,6 +280,33 @@ def _raise_for_managed_status(
         )
 
 
+def _raise_for_unmapped_status(response: httpx.Response) -> None:
+    """Raise for any other error status without the gateway URL in the message.
+
+    httpx names the request URL in its own message, and callers pass that text
+    on to users. The error keeps its type, request and response so retries and
+    diagnostics still read the status; the URL is logged here instead.
+    """
+    import httpx
+
+    try:
+        response.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        status_code = exc.response.status_code
+        logger.warning(
+            "managed_gateway_http_error",
+            status_code=status_code,
+            host=exc.request.url.host,
+            port=exc.request.url.port,
+            path=exc.request.url.path,
+        )
+        raise httpx.HTTPStatusError(
+            f"Managed AI gateway returned HTTP {status_code}",
+            request=exc.request,
+            response=exc.response,
+        ) from None
+
+
 def dispatch_managed_request(
     *,
     url: str,
@@ -354,7 +381,7 @@ async def dispatch_managed_stream(
                     on_unauthorized,
                     retry_after=response.headers.get("Retry-After"),
                 )
-                response.raise_for_status()
+                _raise_for_unmapped_status(response)
                 async for line in response.aiter_lines():
                     if not line.startswith("data:"):
                         continue

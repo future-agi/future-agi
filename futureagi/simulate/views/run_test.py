@@ -58,7 +58,11 @@ from simulate.selectors.debug_failures import (
     has_debug_failures_analysis,
 )
 from simulate.selectors.run_resume import unfinished_summaries
-from simulate.selectors.runs import planned_scenario_count, user_executions
+from simulate.selectors.runs import (
+    planned_scenario_count,
+    run_agent_version,
+    user_executions,
+)
 from simulate.serializers.harness_job import RunLimitRefusalSerializer
 from simulate.serializers.requests.call_execution import (
     CallExecutionFilterSerializer,
@@ -165,9 +169,12 @@ from simulate.services.eval_config_edit import (
 )
 from simulate.services.harness_cancel import stop_summaries
 from simulate.services.harness_evals import (
+    EvalSelectionRefused,
     effective_simulation_mapping,
+    harness_artifact_level,
     is_harness_run_test,
     is_regrading_a_finished_harness_run,
+    require_recording_if_mapped,
     runnable_eval_config_ids,
     with_hosted_call_context,
 )
@@ -192,7 +199,8 @@ from simulate.services.run_regrade import (
 )
 
 # Import Temporal activities (using @temporal_activity drop-in decorator)
-from simulate.services.run_reliability_v3 import trial_passes
+from simulate.services.run_reliability_v3 import scenario_summaries, trial_passes
+from simulate.services.run_results_v3_scoring import live_eval_specs_by_run_test
 from simulate.services.scoring_status import (
     summary_job_alive,
     summary_status_as_read,
@@ -2322,14 +2330,6 @@ class RunTestKPIsView(APIView):
                 # `connected_voice_calls` (`duration_seconds > 0`) -- a
                 # different filter. `total_calls` counts every status and is a
                 # different number too.
-                #
-                # Known limit: this query has no `deleted = false` clause, so
-                # this count, unlike every other KPI here, counts a
-                # soft-deleted call -- while the run-level add's own 202
-                # (`harness_run_evals.py::queue_eval_for_finished_calls`)
-                # selects through `CallExecution.objects`, which is filtered to
-                # live rows, so the two can disagree by exactly a run's
-                # soft-deleted calls.
                 "completed_calls": metrics.get("completed_calls", 0) or 0,
                 "avg_score": avg_score,
                 "avg_response": avg_response,
@@ -4693,13 +4693,41 @@ class TestExecutionBulkDeleteView(APIView):
                     f"Active IDs: {[str(id) for id in active_ids]}"
                 )
 
+            from simulate.models import HostedHarnessJob
+
+            finished = (
+                HostedHarnessJob.State.COMPLETED,
+                HostedHarnessJob.State.FAILED,
+                HostedHarnessJob.State.CANCELED,
+            )
+            # An environment's run can still be winding down after its calls ended.
+            # Deleted now, it would read as a run not begun yet once it finished.
+            unfinished = test_executions.filter(
+                hosted_harness_job__environment__isnull=False
+            ).exclude(hosted_harness_job__state__in=finished)
+            if unfinished.exists():
+                unfinished_ids = list(unfinished.values_list("id", flat=True))
+                return self._gm.bad_request(
+                    f"Cannot delete test executions whose run is still finishing. "
+                    f"Try again once it ends. "
+                    f"Unfinished IDs: {[str(id) for id in unfinished_ids]}"
+                )
+
             deleted_ids = [
                 str(id) for id in test_executions.values_list("id", flat=True)
             ]
             count = len(deleted_ids)
 
-            # Hard delete (cascades to call executions)
-            test_executions.delete()
+            with transaction.atomic():
+                # The delete leaves an environment's run without its execution, like
+                # a run not begun yet; hide each finished one with it.
+                HostedHarnessJob.no_workspace_objects.filter(
+                    test_execution_id__in=deleted_ids,
+                    environment__isnull=False,
+                    state__in=finished,
+                ).update(deleted=True, deleted_at=timezone.now())
+                # Hard delete (cascades to call executions)
+                test_executions.delete()
 
             logger.info(
                 f"Bulk deleted {count} test executions from run test {run_test_id}"
@@ -5628,6 +5656,17 @@ class UpdateEvalConfigView(APIView):
             )
 
             run = validated.get("run", False)
+            # On a harness run test that keeps no recordings, an eval reading
+            # one is neither saved nor graded, as the environments API refuses
+            # it. Asked before the save, so a refusal writes nothing.
+            artifact_level = harness_artifact_level(run_test.id)
+            eval_name = eval_config.name or "This evaluation"
+
+            def keeps_what_it_reads(edited):
+                if run or "mapping" in validated:
+                    require_recording_if_mapped(
+                        eval_name, edited.mapping, artifact_level
+                    )
 
             try:
                 update_eval_config(
@@ -5635,8 +5674,9 @@ class UpdateEvalConfigView(APIView):
                     validated,
                     organization=user_organization,
                     workspace=getattr(request, "workspace", None),
+                    before_save=keeps_what_it_reads,
                 )
-            except EvalConfigEditRefused as refused:
+            except (EvalConfigEditRefused, EvalSelectionRefused) as refused:
                 return self._gm.bad_request(str(refused))
 
             # If run is True, trigger rerun on the specified test execution
@@ -5993,7 +6033,11 @@ class RunTestExecutionsView(APIView):
             receipt_outcomes = hosted_receipt_outcomes(
                 execution_ids, organization_id=user_organization.id
             )
-            trials = trial_passes(result_page or [])
+            specs = live_eval_specs_by_run_test(
+                {one.run_test_id for one in result_page or []}
+            )
+            trials = trial_passes(result_page or [], specs)
+            scenario_rollups = scenario_summaries(result_page or [], trials, specs)
             # The pass rate the run's own page and compare show, so the list reads the same number.
             from simulate.services.run_results_v3_page import graded_passes
 
@@ -6137,12 +6181,8 @@ class RunTestExecutionsView(APIView):
                         )
                     elif agent_definition:
                         # Fallback - use agent_definition directly (legacy executions)
-                        agent_version_name = (
-                            agent_definition.latest_version.version_name
-                            if hasattr(agent_definition, "latest_version")
-                            and agent_definition.latest_version
-                            else "N/A"
-                        )
+                        named = run_agent_version(test_execution)
+                        agent_version_name = named.version_name if named else "N/A"
                         agent_definition_name = agent_definition.agent_name
                         agent_type = agent_definition.agent_type
                     else:
@@ -6227,6 +6267,7 @@ class RunTestExecutionsView(APIView):
                             },
                         ),
                         **trials[test_execution.id],
+                        **scenario_rollups[test_execution.id],
                         **graded[test_execution.id],
                         **_version_labels(version_labels, test_execution.id),
                         "stop": stops.get(str(test_execution.id)),
@@ -8571,10 +8612,17 @@ class RunNewEvalsOnTestExecutionView(APIView):
                     eval_config_ids,
                     harness_run=harness_run,
                     enable_tool_evaluation=enable_tool_evaluation,
+                    artifact_level=(
+                        harness_artifact_level(run_test.id) if harness_run else None
+                    ),
                 )
             except RegradeEvalNotFound:
                 return self._gm.bad_request(eval_config_not_found)
-            except (RegradeRefused, RegradeNoCompletedCall) as refused:
+            except (
+                RegradeRefused,
+                RegradeNoCompletedCall,
+                EvalSelectionRefused,
+            ) as refused:
                 return self._gm.bad_request(str(refused))
             except RegradeNoCalls:
                 return self._gm.bad_request(

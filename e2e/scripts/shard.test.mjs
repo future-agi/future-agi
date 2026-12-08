@@ -1447,7 +1447,7 @@ test("e2e-ci.yml runs each shard's share, proves parity, and gates the merge on 
   assert.ok(jobs.report.steps.every((entry) => !entry["continue-on-error"]));
   assert.equal(
     jobs.report.if,
-    "${{ !cancelled() && needs.changes.outputs.any == 'true' }}",
+    "${{ !cancelled() && needs.changes.outputs.any == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}",
   );
   assert.deepEqual(jobs["e2e-tests"].needs, [
     "changes",
@@ -1455,11 +1455,14 @@ test("e2e-ci.yml runs each shard's share, proves parity, and gates the merge on 
     "report",
     "skills-receipts",
     "error-feed",
+    "error-feed-db-control",
     "queue-pool",
   ]);
   // Edits and labels start no run: a run would become this workflow's newest
   // suite for the head commit and hide the required check (#4332). So the
   // check's name and condition are fixed, and no job reads such an event.
+  // ready_for_review does start one: a draft's runs skip the suite, and the
+  // gate runs and fails on them (e2e/scripts/draft-skip.test.mjs).
   assert.equal(jobs["e2e-tests"].name, "E2E Tests Pass");
   assert.equal(jobs["e2e-tests"].if, "${{ always() }}");
   // Only !cancelled(): queue-pool (the runner choice) is skipped on every run without the opt-in.
@@ -1468,6 +1471,7 @@ test("e2e-ci.yml runs each shard's share, proves parity, and gates the merge on 
     "opened",
     "synchronize",
     "reopened",
+    "ready_for_review",
   ]);
   const text = workflowText();
   for (const expression of [
@@ -1861,7 +1865,7 @@ test("the E2E gate also requires the Skills receipts, or nothing needed to run",
   const receipts = workflow().jobs["skills-receipts"];
   assert.equal(
     receipts.if,
-    "${{ !cancelled() && needs.changes.outputs.any == 'true' }}",
+    "${{ !cancelled() && needs.changes.outputs.any == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}",
   );
   assert.deepEqual(receipts.needs, [
     "changes",
@@ -2032,7 +2036,29 @@ test("the Error Feed gate requires the exact selected outcome", () => {
   assert.deepEqual(gate.env, {
     NEEDED: "${{ needs.changes.outputs.error_feed_needed }}",
     ERROR_FEED: "${{ needs.error-feed.result }}",
+    RESTORED:
+      "${{ needs.changes.outputs.error_feed_needed == 'true' && fromJSON(needs.changes.outputs.db || '{}')['error-feed'].restore == true }}",
+    CONTROL: "${{ needs.error-feed-db-control.result }}",
   });
+  // Legs that restored the saved dump pass only with their database control.
+  for (const [RESTORED, CONTROL, passes] of [
+    ["true", "success", true],
+    ["false", "skipped", true],
+    ["true", "skipped", false],
+    ["true", "failure", false],
+    ["false", "failure", false],
+  ]) {
+    const { status } = spawnSync("bash", ["-ec", gate.run], {
+      env: {
+        PATH: process.env.PATH,
+        NEEDED: "true",
+        ERROR_FEED: "success",
+        RESTORED,
+        CONTROL,
+      },
+    });
+    assert.equal(status === 0, passes, `${RESTORED}/${CONTROL}`);
+  }
   for (const NEEDED of ["true", "false", ""]) {
     for (const ERROR_FEED of [
       "success",
@@ -2042,7 +2068,13 @@ test("the Error Feed gate requires the exact selected outcome", () => {
       "",
     ]) {
       const { status } = spawnSync("bash", ["-ec", gate.run], {
-        env: { PATH: process.env.PATH, NEEDED, ERROR_FEED },
+        env: {
+          PATH: process.env.PATH,
+          NEEDED,
+          ERROR_FEED,
+          RESTORED: "false",
+          CONTROL: "skipped",
+        },
       });
       assert.equal(
         status === 0,

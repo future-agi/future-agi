@@ -8,7 +8,6 @@ import {
   useTheme,
 } from "@mui/material";
 import React, { useState, useRef, useEffect } from "react";
-import "react-quill/dist/quill.snow.css";
 import Iconify from "src/components/iconify";
 import "./PromptSection.css"; // Create this CSS file
 import PropTypes from "prop-types";
