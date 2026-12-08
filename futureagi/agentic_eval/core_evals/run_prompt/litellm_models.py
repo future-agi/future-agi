@@ -330,7 +330,7 @@ class LiteLLMModelManager:
         if not organization_id:
             return None
 
-        fallback_keys = ApiKey.objects
+        fallback_keys = ApiKey.objects.all()
         if workspace_id:
             workspace = get_current_workspace()
             if workspace is not None and (
