@@ -81,8 +81,9 @@ export const SESSION_REPLAY_URL_BLOCKLIST =
     matching: "regex",
   }));
 
-// Authentication page roots carry this class. It is the PostHog recorder's
-// default text-mask class, so replay masks text inside them wherever they render.
+// Authentication page roots, and toasts raised on pages replay must not show,
+// carry this class. It is the PostHog recorder's default text-mask class, so
+// replay masks text inside them wherever they render.
 export const AUTH_REPLAY_MASK_CLASS = "ph-mask";
 
 // The recorder calls maskInputFn only for the input types listed here. These

@@ -39,6 +39,7 @@ describe("toast masking in session replay", () => {
     "/auth/jwt/forget-password",
     "/auth/jwt/login",
     "/auth/jwt/register",
+    "/shared/example",
   ])("masks toast text raised on %s", (path) => {
     renderAt(path);
     expect(screen.getByTestId("toast")).toHaveClass(AUTH_REPLAY_MASK_CLASS);

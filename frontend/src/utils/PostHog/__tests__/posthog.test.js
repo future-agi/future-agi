@@ -116,6 +116,18 @@ describe("PostHog replay route policy", () => {
       expect(mocks.posthog.startSessionRecording).toHaveBeenCalledTimes(starts);
     },
   );
+
+  it("notes a one-time link page even when recording is off by config", async () => {
+    mocks.environment = "local";
+    const navigate = await initAt("/dashboard/develop");
+    navigate("/auth/jwt/verify/id/example");
+    // Same specifier as posthog.js, so this is the module instance it wrote.
+    const { hasVisitedTokenReplayPath } = await import(
+      "src/utils/saml-telemetry-urls"
+    );
+    expect(hasVisitedTokenReplayPath()).toBe(true);
+    expect(mocks.posthog.stopSessionRecording).not.toHaveBeenCalled();
+  });
 });
 
 describe("PostHog replay masking", () => {

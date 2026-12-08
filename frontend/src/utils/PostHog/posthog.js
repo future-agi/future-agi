@@ -28,11 +28,11 @@ let initialized = false;
 let replayBlocked = false;
 
 export const syncPostHogReplay = (pathname) => {
-  if (!initialized || !recordingEnabledByConfig()) return;
   // Once a one-time link page was shown, stay off until the next page load.
-  // Noting the path here (repeat calls are harmless) keeps this independent
-  // of the caller's order.
+  // The path is noted here too (repeat calls are harmless), before any early
+  // return, so the check does not depend on the caller's order.
   noteSentryReplayPath(pathname);
+  if (!initialized || !recordingEnabledByConfig()) return;
   const blocked =
     isSessionReplayBlockedPath(pathname) || hasVisitedTokenReplayPath();
   if (blocked === replayBlocked) return;
@@ -74,14 +74,17 @@ export const initPostHog = () => {
       session_recording: {
         maskAllInputs: false,
         // maskReplayInput decides per input value as it is recorded: passwords
-        // everywhere and all values on authentication pages are masked; other
-        // values are recorded as before.
+        // everywhere and all values on pages replay must not show
+        // (authentication and shared pages) are masked; other values are
+        // recorded as before.
         maskInputOptions: REPLAY_MASK_INPUT_TYPES,
         maskInputFn: maskReplayInput,
-        // Text inside authentication page roots is masked. This is the SDK
-        // default class, so a project-level text mask selector still applies.
+        // Text inside authentication page roots, and inside toasts raised on
+        // pages replay must not show, is masked. This is the SDK default
+        // class, so a project-level text mask selector still applies.
         maskTextClass: AUTH_REPLAY_MASK_CLASS,
-        // Do not record authentication pages or configured dashboard routes.
+        // Takes effect only when the PostHog project's replay settings set a
+        // URL blocklist; kept for that setting.
         urlBlocklist: SESSION_REPLAY_URL_BLOCKLIST,
       },
       // Capture performance / web vitals
