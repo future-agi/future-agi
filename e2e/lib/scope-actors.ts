@@ -128,6 +128,8 @@ export class ScopeActors {
     expect(preview.status).toBe(200);
     expect(preview.body).toMatchObject({ valid: true, email });
     // accounts/serializers/contracts.py:414; views/signup.py:724,806.
+    // Accepting checks the password against the invited account and refuses
+    // one that resembles its email, so it is random, not built from the email.
     const password = `H1!${randomUUID()}`;
     const accepted = await this.sendOn<Tokens>(req, 'POST', path,
       { new_password: password, repeat_password: password });
