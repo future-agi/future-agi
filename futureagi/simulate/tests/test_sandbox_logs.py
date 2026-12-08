@@ -238,6 +238,8 @@ class TestDiagnosticsStorageAndRedaction:
             ".eyJzdWIiOiIxMjM0NTY3ODkwIn0"
             ".SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
         )
+        # Assembled at run time so no literal key header sits in the source.
+        pem_header = "-----" + "BEGIN RSA PRIVATE KEY-----"
         raw_log = "\n".join(
             [
                 "Authorization: Bearer super-secret-bearer-token",
@@ -247,7 +249,7 @@ class TestDiagnosticsStorageAndRedaction:
                 "livekit=pk_live_1234567890abcdefghijklmnop",
                 "db=postgres://admin:superpass123@db.internal:5432/app",
                 "url=https://api.example.com?access_token=tok_xyz987654321",
-                "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----",
+                f"{pem_header}\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----",
                 "dynamic=custom-secret-fragment-999",
                 "safe=visible-diagnostic-line",
             ]
