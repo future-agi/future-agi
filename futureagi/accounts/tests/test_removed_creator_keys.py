@@ -12,7 +12,9 @@ A Workspace Admin's removal from one workspace turns that row off and keeps it,
 so Reactivate can turn it back on while the user stays in the organization. The
 organization removal deletes every row already off and turns the active ones
 off, in every workspace of the organization. Reactivate after it turns back on
-the rows it kept; a deleted row stays deleted, and none is made in its place.
+the rows it kept, and a deleted row stays deleted. When no kept row comes back,
+the member gets a new default-workspace membership only if they hold no row
+there at all, as their next sign-in would.
 """
 
 from datetime import timedelta
@@ -852,6 +854,38 @@ def test_reactivate_turns_back_on_the_kept_rows_and_not_the_deleted_ones(
         removed_from.id: (False, True),
     }
     assert kept_read.status_code == status.HTTP_200_OK, kept_read.data
+    assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.data
+    assert refused.data["detail"] == BOUND_KEY_WORKSPACE_UNAVAILABLE
+
+
+@pytest.mark.parametrize("removal", list(WORKSPACE_ROW_DELETES))
+def test_reactivate_adds_the_default_workspace_when_every_row_was_deleted(
+    organization, workspace, user, removal
+):
+    # The member holds one row, outside the default workspace, and it is
+    # deleted: Reactivate turns no row back on, and the member holds no row of
+    # the default workspace, so one is made there as at the next sign-in.
+    only = _workspace(organization, user, "Only workspace")
+    member = _member(organization, only, prefix="every-row-deleted")
+    only_key = _key(organization, member, only)
+    owner = _session(user, organization, workspace)
+    WORKSPACE_ROW_DELETES[removal](owner, member, only)
+    _remove_from_organization(owner, member)
+    as_removed = _workspace_rows(member, organization)
+
+    _reactivate_in_organization(owner, member)
+    default_row = WorkspaceMembership._base_manager.get(
+        user=member, workspace=workspace
+    )
+    refused = _send(_key_client(only_key), "get", LIST_DATASETS)
+
+    assert as_removed == {only.id: (False, True)}
+    assert _organization_row_active(member, organization) is True
+    assert _workspace_rows(member, organization) == {
+        only.id: (False, True),
+        workspace.id: (True, False),
+    }
+    assert default_row.level == Level.get_default_ws_level(Level.MEMBER)
     assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.data
     assert refused.data["detail"] == BOUND_KEY_WORKSPACE_UNAVAILABLE
 

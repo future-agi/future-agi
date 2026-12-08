@@ -3604,13 +3604,17 @@ def test_a_re_add_takes_the_level_of_the_role_given(tool_context):
 
     workspace = _another_workspace(tool_context)
     member = _member_in_the_organization(tool_context)
-    create_workspace_membership(
-        workspace=workspace,
-        user=member,
-        role=OrganizationRoles.WORKSPACE_ADMIN,
-        level=Level.WORKSPACE_ADMIN,
-        is_active=True,
-    )
+    # A second Workspace Admin keeps the workspace administered, so the member
+    # who held Workspace Admin there can be removed from it.
+    other_admin = _member_in_the_organization(tool_context)
+    for user in (member, other_admin):
+        create_workspace_membership(
+            workspace=workspace,
+            user=user,
+            role=OrganizationRoles.WORKSPACE_ADMIN,
+            level=Level.WORKSPACE_ADMIN,
+            is_active=True,
+        )
     _delete_workspace_member_as(tool_context.user, member, workspace)
 
     result = run_tool(
