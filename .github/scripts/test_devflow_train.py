@@ -4102,15 +4102,71 @@ class StuckQueue(unittest.TestCase):
     SLACK = {"DEVFLOW_HEARTBEAT": "live", "SLACK_WEBHOOK_URL": "https://hooks.example/x"}
 
     def plan(self, minutes, state="AWAITING_CHECKS"):
+        """An entry whose group's CI started `minutes` ago."""
         payload = data(now=self.NOW)
-        committed = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.NOW - minutes * 60))
         payload["repository"]["mergeQueue"]["entries"]["nodes"] = [
-            {"state": state, "headCommit": {"oid": sha(800), "committedDate": committed},
+            {"state": state, "headCommit": {"oid": sha(800), "committedDate": "2026-12-07T10:00:00Z"},
              "pullRequest": {"number": 6449}},
             # Not built yet: GitHub gives no group commit.
             {"state": "QUEUED", "headCommit": None, "pullRequest": {"number": 7262}},
         ]
+        payload["ci_started"] = {sha(800): self.NOW - minutes * 60}
         return train.plan(payload, REQUIRED, cfg())
+
+    def read(self, runs, committed_min_ago=120, entries=1):
+        """attach_ci_starts over a queue whose group commits are old, with the
+        runs API answering `runs` (created_at strings)."""
+        made = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.NOW - committed_min_ago * 60))
+        payload = data(now=self.NOW)
+        payload["repository"]["mergeQueue"]["entries"]["nodes"] = [
+            {"state": "AWAITING_CHECKS", "headCommit": {"oid": sha(800 + i), "committedDate": made},
+             "pullRequest": {"number": 6449 + i}}
+            for i in range(entries)
+        ] + [{"state": "QUEUED", "headCommit": None, "pullRequest": {"number": 9}}]
+        reader = train.GitHub("t", "o/r")
+        reader.call = mock.Mock(return_value={"workflow_runs": [{"created_at": t} for t in runs]})
+        reader.attach_ci_starts(payload, self.NOW)
+        return payload, reader
+
+    def alerts(self, payload):
+        return train.plan(payload, REQUIRED, cfg())["stuck"]
+
+    def ago(self, minutes):
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.NOW - minutes * 60))
+
+    def test_an_old_group_commit_whose_ci_started_50_min_ago_does_not_alert(self):
+        # 8 Dec 2026, #7433: commit made 2 h before, runs created 50 min before.
+        payload, _ = self.read([self.ago(50)])
+        self.assertEqual(self.alerts(payload), [])
+
+    def test_ci_started_95_min_ago_alerts_from_the_earliest_run(self):
+        payload, _ = self.read([self.ago(40), self.ago(95)], committed_min_ago=200)
+        self.assertEqual(self.alerts(payload), [{"pr": 6449, "oid": sha(800), "minutes": 95}])
+
+    def test_no_run_on_the_group_commit_does_not_alert(self):
+        payload, _ = self.read([])
+        self.assertEqual(payload["ci_started"], {sha(800): None})
+        self.assertEqual(self.alerts(payload), [])
+
+    def test_one_read_per_old_building_commit_and_none_for_a_young_one(self):
+        _, reader = self.read([], entries=3)
+        self.assertEqual(reader.call.call_count, 3)
+        _, reader = self.read([], committed_min_ago=30, entries=3)
+        reader.call.assert_not_called()
+        payload, reader = self.read([])
+        nodes = payload["repository"]["mergeQueue"]["entries"]["nodes"]
+        nodes.append(dict(nodes[0]))
+        reader.call.reset_mock()
+        reader.attach_ci_starts(payload, self.NOW)
+        self.assertEqual(reader.call.call_count, 1, "the same commit is read once")
+
+    def test_a_failed_read_never_alerts(self):
+        payload, reader = self.read([])
+        reader.call = mock.Mock(side_effect=RuntimeError("502"))
+        with mock.patch("builtins.print"):
+            reader.attach_ci_starts(payload, self.NOW)
+        self.assertEqual(payload["ci_started"], {sha(800): None})
+        self.assertEqual(self.alerts(payload), [])
 
     def test_95_min_alerts_once_and_30_min_does_not(self):
         out = self.plan(95)

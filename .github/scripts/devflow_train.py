@@ -44,7 +44,7 @@ One tick reads GitHub, plans, and (live mode only) acts:
    split. Closing a rollup cancels the unfinished workflow runs on its
    head. A rollup about to enqueue that holds a member whose new migration
    number dev now has is rebuilt without it. An entry the queue builds that
-   still waits for its checks STUCK_MINUTES after its group commit gets one
+   still waits for its checks STUCK_MINUTES after the first workflow run on its group commit started gets one
    Slack line (DEVFLOW_HEARTBEAT=live): alert only. A live tick first
    runs the base-health breaker (devflow_tick.py), so rollup-only traffic
    trips it too. It files and closes base-red issues
@@ -1704,19 +1704,28 @@ def plan(
         # Each goes to the queue on its own: auto-merge by the train App.
         "solo": [] if stopped else solo,
         "migration_clashes": clashes,
-        "stuck": stuck_entries(repo, now),
+        "stuck": stuck_entries(repo, now, data.get("ci_started")),
         "_members": live,
         "_rollups": {r["number"]: r for r in rollups},
     }
 
 
-def stuck_entries(repo: dict, now: float) -> list:
+def stuck_entries(repo: dict, now: float, ci_started: dict | None = None) -> list:
     """[{pr, oid, minutes}] of the queue entries GitHub builds
-    (AWAITING_CHECKS) whose group commit is more than STUCK_MINUTES old."""
+    (AWAITING_CHECKS) whose group's CI started more than STUCK_MINUTES ago.
+
+    `ci_started` maps a group commit to the epoch seconds of its earliest
+    workflow run (GitHub.attach_ci_starts). The commit date does not do: GitHub
+    rebuilds a group after an entry ahead leaves, and the commit keeps its
+    creation date while its CI starts much later (8 Dec 2026: a group made at
+    05:36Z ran from 07:08Z, healthy). A commit with no run yet never alerts;
+    "group created but CI never started" is a different condition and could
+    get its own alert one day."""
+    started = ci_started or {}
     out = []
     for entry in ((repo.get("mergeQueue") or {}).get("entries") or {}).get("nodes", []):
         commit = entry.get("headCommit") or {}
-        since = iso_seconds(commit.get("committedDate"))
+        since = started.get(commit.get("oid"))
         if entry.get("state") != "AWAITING_CHECKS" or since is None:
             continue
         minutes = int((now - since) // 60)
@@ -2342,6 +2351,31 @@ class GitHub:
                     r for r in runs["workflow_runs"] if r["head_sha"] == sha
                 ]
         return [r for r in runs["workflow_runs"] if r.get("conclusion") == "failure"]
+
+    def attach_ci_starts(self, data: dict, now: float):
+        """data["ci_started"]: group commit -> epoch seconds of its earliest
+        workflow run (None: no run yet). One read per commit and tick, only for
+        entries AWAITING_CHECKS whose commit is already older than
+        STUCK_MINUTES: a younger commit cannot be stuck. A failed read is
+        None, so it never alerts."""
+        started = data["ci_started"] = {}
+        nodes = ((data["repository"].get("mergeQueue") or {}).get("entries") or {}).get("nodes", [])
+        for entry in nodes:
+            commit = entry.get("headCommit") or {}
+            oid, made = commit.get("oid"), iso_seconds(commit.get("committedDate"))
+            if entry.get("state") != "AWAITING_CHECKS" or not oid or oid in started:
+                continue
+            if made is None or now - made <= STUCK_MINUTES * 60:
+                continue
+            try:
+                runs = self.call("GET", f"repos/{self.repo}/actions/runs?head_sha={oid}&per_page=100")
+            except WRITE_ERRORS as err:
+                print(f"::warning::CI start of group commit {oid[:12]} not read: {err}", flush=True)
+                started[oid] = None
+                continue
+            stamps = [iso_seconds(r.get("created_at")) for r in runs.get("workflow_runs", [])]
+            stamps = [t for t in stamps if t is not None]
+            started[oid] = min(stamps) if stamps else None
 
     def red_outside_required(self, sha: str) -> dict:
         """red_outside_required() for one rollup head, with each red job
@@ -3280,6 +3314,7 @@ def tick(
     data["base_red"] = sorted(set(reader.base_red()) | filed)
     attach(reader, data, required, cfg)
     reader.attach_dev_migrations(data)
+    reader.attach_ci_starts(data, data.get("now") or time.time())
     red_runs, failures, dev_red, on_dev = {}, {}, {}, {}
 
     def shared(jobs: list) -> list:
