@@ -16,7 +16,7 @@ import ConfigureProject from "src/sections/project-detail/ConfigureProject";
 import ErrorFeedFilters from "./components/ErrorFeedFilters";
 import ErrorFeedTable from "./components/ErrorFeedTable";
 import { deriveFeedPageState, FEED_PAGE_STATE } from "./feedPageState";
-import { deriveScanEmptyState } from "./scanStatus";
+import { deriveScanEmptyState } from "src/api/errorFeed/scanStatus";
 import {
   selectHasAttributeFilters,
   useErrorFeedApiParams,

@@ -33,7 +33,7 @@ import {
 } from "src/api/errorFeed/epochFromIssue";
 import EpochIssueIcon from "../epoch/EpochIssueIcon";
 import { FEED_PAGE_STATE } from "../feedPageState";
-import { SCAN_EMPTY_KIND } from "../scanStatus";
+import { SCAN_EMPTY_KIND } from "src/api/errorFeed/scanStatus";
 import { groupRowsByProject } from "../groupByProject";
 import ErrorFeedProjectGroupRow from "./ErrorFeedProjectGroupRow";
 import { selectHasAttributeFilters, useErrorFeedStore } from "../store";
@@ -301,7 +301,7 @@ function EmptyState({ filtered, scanEmptyState, onConfigureProject, onRetry }) {
                     variant="outlined"
                     size="small"
                     component="a"
-                    href="https://docs.futureagi.com/docs/error-feed/features/sampling"
+                    href="https://docs.futureagi.com/docs/error-feed/guides/turn-on-error-feed"
                     target="_blank"
                     rel="noreferrer"
                   >

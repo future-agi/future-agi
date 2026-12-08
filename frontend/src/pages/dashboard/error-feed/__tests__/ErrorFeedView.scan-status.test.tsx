@@ -2,7 +2,10 @@ import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "src/utils/test-utils";
-import { deriveScanEmptyState, SCAN_EMPTY_KIND } from "../scanStatus";
+import {
+  deriveScanEmptyState,
+  SCAN_EMPTY_KIND,
+} from "src/api/errorFeed/scanStatus";
 
 const { axiosGet, fetchAllObserveProjects } = vi.hoisted(() => ({
   axiosGet: vi.fn(),
@@ -294,6 +297,10 @@ describe("ErrorFeedView scanning status empty states", () => {
       await screen.findByTestId("error-feed-scanning-off"),
     ).toHaveTextContent(
       "2 projects with recent traces have 0% sampling. Turn on sampling to start detecting issues there.",
+    );
+    expect(screen.getByRole("link", { name: "Sampling docs" })).toHaveAttribute(
+      "href",
+      "https://docs.futureagi.com/docs/error-feed/guides/turn-on-error-feed",
     );
   });
 });
