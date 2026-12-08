@@ -16,8 +16,10 @@ from django.utils.dateparse import parse_datetime
 
 from simulate.models import HarnessAgentVersionRuntime, HostedHarnessJob
 from simulate.services.harness_design_contract import (
+    _normalize_untestable_rule,
     apply_edits_to_contract,
     build_proposal,
+    detect_untestable_rules,
 )
 from simulate.services.hosted_harness import BUILD_PIN_KEY, HostedHarnessError
 
@@ -734,11 +736,108 @@ def _with_ids(edits: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+def extract_runtime_untestable_rules(
+    job: HostedHarnessJob,
+    rules: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Collect untestable_rules emitted in ALK's stage_outputs artifacts."""
+    rule_list = rules or []
+    rules_by_id = {str(rule["id"]): rule for rule in rule_list if rule.get("id")}
+    rules_by_text = {
+        str(rule["text"]).strip().casefold(): rule
+        for rule in rule_list
+        if str(rule.get("text") or "").strip()
+    }
+    found: list[dict[str, Any]] = []
+    for output in job.stage_outputs or []:
+        if not isinstance(output, dict):
+            continue
+        data = output.get("data")
+        candidates = []
+        if isinstance(data, dict) and isinstance(data.get("untestable_rules"), list):
+            candidates.extend(data["untestable_rules"])
+        elif isinstance(output.get("untestable_rules"), list):
+            candidates.extend(output["untestable_rules"])
+        for raw in candidates:
+            entry = _normalize_untestable_rule(raw, rules_by_id, rules_by_text)
+            if entry is not None:
+                found.append(entry)
+    return found
+
+
+def _merge_untestable_rules(
+    view: dict[str, Any],
+    runtime_entries: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    all_rules = view.get("rules") or []
+    kept_rules = [rule for rule in all_rules if not rule.get("removed")]
+    removed_tools = {
+        tool["id"] for tool in view.get("tools") or [] if tool.get("removed")
+    }
+    removed_tables = {
+        table["id"] for table in view.get("tables") or [] if table.get("removed")
+    }
+    rules_by_id = {str(rule["id"]): rule for rule in all_rules if rule.get("id")}
+    rules_by_text = {
+        str(rule["text"]).strip().casefold(): rule
+        for rule in all_rules
+        if str(rule.get("text") or "").strip()
+    }
+    merged: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def _add(entry: dict[str, Any]) -> None:
+        rule_id = str(entry.get("id") or "")
+        text = str(entry.get("text") or "")
+        matched = rules_by_id.get(rule_id) or rules_by_text.get(text.strip().casefold())
+        is_removed = bool(matched and matched.get("removed"))
+        effective_text = matched["text"] if matched else text
+        effective_id = matched["id"] if matched else rule_id
+        reason = str(entry.get("reason") or "Cannot be tested automatically")
+        key = (effective_id, effective_text.strip().casefold())
+        existing = merged.get(key)
+        if existing is None:
+            merged[key] = {
+                "id": effective_id,
+                "text": effective_text,
+                "reason": reason,
+                "removed": is_removed,
+            }
+            return
+        reasons = [part.strip() for part in existing["reason"].split(";") if part.strip()]
+        if reason not in reasons:
+            existing["reason"] = "; ".join([*reasons, reason])
+
+    for entry in view.get("untestable_rules") or []:
+        if not isinstance(entry, dict):
+            continue
+        reason = str(entry.get("reason") or "")
+        if reason.startswith(("References unsupported tool ", "References removed ")):
+            continue
+        _add(entry)
+
+    for entry in detect_untestable_rules(
+        {},
+        kept_rules,
+        view.get("unsupported") or [],
+        removed_tools=removed_tools,
+        removed_tables=removed_tables,
+    ):
+        _add(entry)
+
+    for entry in runtime_entries:
+        _add(entry)
+
+    return list(merged.values())
+
+
 def design_document(job: HostedHarnessJob) -> dict[str, Any]:
     review = review_for(job)
     edits = review.get("edits") or []
     view = _effective(review.get("proposal") or {}, edits)
     removed_tools = {tool["id"] for tool in view.get("tools") or [] if tool["removed"]}
+    runtime_untestable = extract_runtime_untestable_rules(
+        job, view.get("rules") or []
+    )
     return {
         "environment_id": str(job.id),
         "status": review.get("status") or AWAITING_APPROVAL,
@@ -760,6 +859,7 @@ def design_document(job: HostedHarnessJob) -> dict[str, Any]:
             {**one, "removed": one["tool"] in removed_tools}
             for one in view.get("unsupported") or []
         ],
+        "untestable_rules": _merge_untestable_rules(view, runtime_untestable),
         "edits": _with_ids(edits),
         "revision": review_revision(review),
         "created_at": review.get("created_at"),

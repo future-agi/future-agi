@@ -118,6 +118,13 @@ class DesignUnsupportedSerializer(serializers.Serializer):
     removed = serializers.BooleanField()
 
 
+class DesignUntestableRuleSerializer(serializers.Serializer):
+    id = serializers.CharField(allow_blank=True, required=False, default="")
+    text = serializers.CharField()
+    reason = serializers.CharField(allow_blank=True)
+    removed = serializers.BooleanField(required=False, default=False)
+
+
 class DesignEditSerializer(serializers.Serializer):
     edit_id = serializers.CharField()
     op = serializers.ChoiceField(choices=OPS)
@@ -141,6 +148,9 @@ class DesignReviewSerializer(serializers.Serializer):
     brief = DesignBriefSerializer()
     actors = DesignActorSerializer(many=True)
     unsupported = DesignUnsupportedSerializer(many=True)
+    untestable_rules = DesignUntestableRuleSerializer(
+        many=True, required=False, default=list
+    )
     edits = DesignEditSerializer(many=True)
     revision = serializers.CharField()
     created_at = serializers.DateTimeField(allow_null=True)

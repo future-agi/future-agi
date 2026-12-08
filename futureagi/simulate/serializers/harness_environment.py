@@ -963,6 +963,9 @@ class HarnessEnvironmentContractSerializer(serializers.Serializer):
     hard_constraint_details = HarnessEnvironmentContractItemSerializer(
         many=True, required=False, allow_null=True
     )
+    untestable_rules = serializers.ListField(
+        child=serializers.JSONField(), required=False, allow_null=True
+    )
     runtime = serializers.JSONField(required=False, allow_null=True)
     dependencies = serializers.ListField(
         child=serializers.JSONField(), required=False, allow_null=True

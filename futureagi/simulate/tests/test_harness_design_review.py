@@ -735,3 +735,127 @@ def test_approve_checks_the_authoring_allowance(
     start.assert_not_called()
     waiting.refresh_from_db()
     assert waiting.state == HostedHarnessJob.State.RECEIVED
+
+
+def test_build_proposal_detects_untestable_rules_for_unsupported_tools_and_explicit_entries():
+    contract = {
+        **copy.deepcopy(CONTRACT),
+        "tools": [
+            *copy.deepcopy(CONTRACT["tools"]),
+            {"name": "charge_stripe", "args": ["amount"]},
+        ],
+        "dependencies": [
+            {
+                "name": "stripe",
+                "engine": "https",
+                "reached": {"url": "https://api.stripe.com"},
+                "used_by": ["charge_stripe"],
+            }
+        ],
+        "hard_constraints": [
+            "Run check_otp before any refund",
+            "Always call charge_stripe with idempotency key",
+            "Transfer to a human supervisor on escalation",
+        ],
+        "hard_constraint_details": [
+            {
+                "text": "Transfer to a human supervisor on escalation",
+                "untestable": True,
+                "untestable_reason": "Requires live human agent handoff",
+            }
+        ],
+    }
+    with patch(
+        "simulate.services.harness_versioning.versions.actors_enabled",
+        return_value=True,
+    ):
+        proposal = build_proposal(contract, 4)
+
+    untestable = proposal["untestable_rules"]
+    by_id = {one["id"]: one for one in untestable}
+    assert "rule-1" not in by_id
+    assert by_id["rule-2"]["reason"] == "References unsupported tool charge_stripe"
+    assert by_id["rule-3"]["reason"] == "Requires live human agent handoff"
+
+
+@pytest.mark.django_db
+def test_design_review_surfaces_untestable_rules_when_tool_removed_or_stage_output_present(
+    client, waiting, workspace
+):
+    response = _post(
+        client,
+        workspace,
+        URL.format(waiting.id) + "edits/",
+        {"op": "remove", "kind": "tool", "id": "check_otp"},
+    )
+    assert response.status_code == 200
+    untestable = response.json()["untestable_rules"]
+    assert any(
+        one["id"] == "rule-1" and one["reason"] == "References removed tool check_otp"
+        for one in untestable
+    )
+
+    waiting.refresh_from_db()
+    waiting.stage_outputs = [
+        {
+            "kind": "world",
+            "data": {
+                "untestable_rules": [
+                    {
+                        "id": "rule-2",
+                        "text": "Refunds over 25 need a manager",
+                        "reason": "No manager actor in test world",
+                    }
+                ]
+            },
+        }
+    ]
+    waiting.save(update_fields=["stage_outputs"])
+
+    doc = _get(client, workspace, URL.format(waiting.id)).json()
+    by_id = {one["id"]: one for one in doc["untestable_rules"]}
+    assert by_id["rule-1"]["reason"] == "References removed tool check_otp"
+    assert by_id["rule-2"]["reason"] == "No manager actor in test world"
+
+
+@pytest.mark.django_db
+def test_contract_section_surfaces_untestable_rules(waiting):
+    from simulate.services.harness_environment import _contract_untestable_rules
+
+    waiting.stage_outputs = [
+        {
+            "kind": "report",
+            "data": {
+                "untestable_rules": [
+                    {
+                        "text": "Refunds over 25 need a manager",
+                        "reason": "Channel cannot simulate manager approval",
+                    }
+                ]
+            },
+        }
+    ]
+    rules = _contract_untestable_rules(
+        waiting,
+        {
+            **copy.deepcopy(CONTRACT),
+            "untestable_rules": [
+                {
+                    "text": "Run check_otp before any refund",
+                    "reason": "OTP provider disabled",
+                }
+            ],
+        },
+    )
+    assert rules == [
+        {
+            "id": "rule-1",
+            "text": "Run check_otp before any refund",
+            "reason": "OTP provider disabled",
+        },
+        {
+            "id": "rule-2",
+            "text": "Refunds over 25 need a manager",
+            "reason": "Channel cannot simulate manager approval",
+        },
+    ]

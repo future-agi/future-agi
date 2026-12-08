@@ -83,6 +83,11 @@ export const REVIEW_COPY = {
       : "It reaches a system the test world has no copy of.",
   leaveOut: "Leave out",
   leftOut: (tool) => `${tool} can't be built here, left out`,
+  untestableRulesNotice: (count) =>
+    count === 1
+      ? "1 rule can't be tested automatically."
+      : `${count} rules can't be tested automatically.`,
+  untestableReasonFallback: "Cannot be tested automatically in this world.",
   recordsAndTools: "Records and tools",
   recordsAndToolsCount: (tables, tools) =>
     `${plural(tables, "table")} · ${plural(tools, "tool")}`,

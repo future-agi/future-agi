@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import copy
+import re
+from collections.abc import Mapping
 from typing import Any
 
 KINDS = ("table", "tool", "rule", "use_case")
@@ -95,6 +97,125 @@ def _unsupported(contract: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
+def _mentions(text: str, name: str) -> bool:
+    return (
+        bool(name)
+        and re.search(rf"\b{re.escape(name)}\b", text or "", re.I) is not None
+    )
+
+
+def _normalize_untestable_rule(
+    raw: Any,
+    rules_by_id: dict[str, dict[str, Any]],
+    rules_by_text: dict[str, dict[str, Any]],
+) -> dict[str, Any] | None:
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return None
+        matched = rules_by_text.get(text.casefold())
+        return {
+            "id": matched["id"] if matched else "",
+            "text": matched["text"] if matched else text,
+            "reason": "Cannot be tested automatically",
+        }
+    if not isinstance(raw, Mapping):
+        return None
+    rule_id = str(raw.get("id") or "").strip()
+    text = str(raw.get("text") or raw.get("rule") or "").strip()
+    if not text and rule_id and rule_id in rules_by_id:
+        text = rules_by_id[rule_id]["text"]
+    if not text:
+        return None
+    if not rule_id:
+        matched = rules_by_text.get(text.casefold())
+        if matched:
+            rule_id = matched["id"]
+    reason = (
+        str(raw.get("reason") or raw.get("untestable_reason") or "").strip()
+        or "Cannot be tested automatically"
+    )
+    return {"id": rule_id, "text": text, "reason": reason}
+
+
+def detect_untestable_rules(
+    contract: Mapping[str, Any],
+    rules: list[dict[str, Any]],
+    unsupported: list[dict[str, Any]],
+    *,
+    removed_tools: set[str] | None = None,
+    removed_tables: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Identify rules that cannot be tested automatically (explicitly flagged or referencing
+    unsupported/removed tools or removed tables)."""
+    rules_by_id = {str(rule["id"]): rule for rule in rules if rule.get("id")}
+    rules_by_text = {
+        str(rule["text"]).strip().casefold(): rule
+        for rule in rules
+        if str(rule.get("text") or "").strip()
+    }
+    collected: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def _record(rule_id: str, text: str, reason: str) -> None:
+        key = (rule_id, text.strip().casefold())
+        existing = collected.get(key)
+        if existing is None:
+            collected[key] = {"id": rule_id, "text": text, "reason": reason}
+            return
+        reasons = [part.strip() for part in existing["reason"].split(";") if part.strip()]
+        if reason not in reasons:
+            existing["reason"] = "; ".join([*reasons, reason])
+
+    for raw in contract.get("untestable_rules") or []:
+        entry = _normalize_untestable_rule(raw, rules_by_id, rules_by_text)
+        if entry is not None:
+            _record(entry["id"], entry["text"], entry["reason"])
+
+    for detail in contract.get("hard_constraint_details") or []:
+        if not isinstance(detail, Mapping):
+            continue
+        if (
+            detail.get("untestable") is True
+            or detail.get("testable") is False
+            or detail.get("untestable_reason")
+        ):
+            entry = _normalize_untestable_rule(detail, rules_by_id, rules_by_text)
+            if entry is not None:
+                _record(entry["id"], entry["text"], entry["reason"])
+
+    unsupported_names = [
+        str(one["tool"])
+        for one in unsupported
+        if isinstance(one, Mapping) and one.get("tool")
+    ]
+    removed_tool_set = removed_tools or set()
+    removed_table_set = removed_tables or set()
+
+    for rule in rules:
+        rule_id = str(rule.get("id") or "")
+        text = str(rule.get("text") or "")
+        if not text.strip():
+            continue
+        for tool in unsupported_names:
+            if any(_mentions(text, alias) for alias in (tool, tool.replace("_", " "))):
+                reason = (
+                    f"References removed tool {tool}"
+                    if tool in removed_tool_set
+                    else f"References unsupported tool {tool}"
+                )
+                _record(rule_id, text, reason)
+        for tool in sorted(removed_tool_set):
+            if tool in unsupported_names:
+                continue
+            if any(_mentions(text, alias) for alias in (tool, tool.replace("_", " "))):
+                _record(rule_id, text, f"References removed tool {tool}")
+        for table in sorted(removed_table_set):
+            if any(_mentions(text, alias) for alias in (table, table.replace("_", " "))):
+                _record(rule_id, text, f"References removed table {table}")
+
+    return list(collected.values())
+
+
 def build_proposal(
     contract: dict[str, Any],
     scenario_count: int,
@@ -107,6 +228,12 @@ def build_proposal(
     )
     schema = contract.get("data_schema") or {}
     statuses = {row["tool"]: row["status"] for row in tool_status(contract)}
+    unsupported = _unsupported(contract)
+    rules = [
+        {"id": item_id, "text": text, "source": "agent_prompt"}
+        for item_id, text in _numbered(contract.get("hard_constraints"), "rule")
+        if text.strip()
+    ]
     return {
         "scenario_count": max(int(scenario_count or 0), 0),
         "brief": {
@@ -114,7 +241,7 @@ def build_proposal(
             "channel": "voice" if contract.get("modality") == "voice" else "chat",
         },
         "actors": _actors(contract),
-        "unsupported": _unsupported(contract),
+        "unsupported": unsupported,
         "tables": [
             {
                 "id": str(name),
@@ -129,11 +256,8 @@ def build_proposal(
             for spec in contract.get("tools") or []
             if isinstance(spec, dict) and spec.get("name")
         ],
-        "rules": [
-            {"id": item_id, "text": text, "source": "agent_prompt"}
-            for item_id, text in _numbered(contract.get("hard_constraints"), "rule")
-            if text.strip()
-        ],
+        "rules": rules,
+        "untestable_rules": detect_untestable_rules(contract, rules, unsupported),
         "use_cases": [
             {"id": item_id, "text": text, "source": "agent_reading"}
             for item_id, text in _numbered(contract.get("real_use_cases"), "use-case")
