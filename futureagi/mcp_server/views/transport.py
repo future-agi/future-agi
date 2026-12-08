@@ -4,6 +4,7 @@ import json
 import time
 
 import structlog
+from django.db import transaction
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -55,14 +56,17 @@ class MCPToolCallView(APIView):
         session_id = request.validated_data.get("session_id")
 
         user = request.user
-        organization = getattr(request, "organization", None) or getattr(
-            user, "organization", None
-        )
+        organization = getattr(request, "organization", None)
         workspace = getattr(request, "workspace", None)
 
         if not organization:
             return Response(
                 build_error_envelope("No organization context", status_code=403),
+                status=403,
+            )
+        if workspace is None or workspace.organization_id != organization.id:
+            return Response(
+                build_error_envelope("No workspace context", status_code=403),
                 status=403,
             )
 
@@ -112,26 +116,28 @@ class MCPToolCallView(APIView):
             api_key=getattr(request, "org_api_key", None),
         )
 
-        start_time = time.time()
+        start_time = time.monotonic()
         try:
             data = executor.execute_sync(tool, params, context)
-            latency_ms = int((time.time() - start_time) * 1000)
-
-            # Update session counters
-            update_session_counters(session, is_error=False)
-
-            # Record usage
-            record_usage(
-                session=session,
-                tool_name=tool_name,
-                tool_group=tool.group,
-                params=params,
-                status="success",
-                error_msg="",
-                latency_ms=latency_ms,
+        except APIExecutionError as exc:
+            error_msg = exc.public_message
+            response = Response(
+                build_error_envelope(
+                    error_msg,
+                    status_code=exc.status_code,
+                    extra={"details": exc.data} if exc.status_code < 500 else None,
+                ),
+                status=exc.status_code,
             )
-
-            return Response(
+        except Exception:
+            logger.exception("mcp_tool_call_error", tool=tool_name)
+            error_msg = "Tool execution failed"
+            response = Response(
+                build_error_envelope(error_msg, status_code=500), status=500
+            )
+        else:
+            error_msg = ""
+            response = Response(
                 {
                     "status": True,
                     "result": {
@@ -143,44 +149,28 @@ class MCPToolCallView(APIView):
                     "session_id": str(session.id),
                 }
             )
-        except APIExecutionError as e:
-            latency_ms = int((time.time() - start_time) * 1000)
-            update_session_counters(session, is_error=True)
-            record_usage(
-                session=session,
-                tool_name=tool_name,
-                tool_group=tool.group,
-                params=params,
-                status="error",
-                error_msg=str(e),
-                latency_ms=latency_ms,
-            )
-            return Response(
-                build_error_envelope(
-                    str(e), status_code=e.status_code, extra={"details": e.data}
-                ),
-                status=e.status_code,
-            )
-        except Exception as e:
-            latency_ms = int((time.time() - start_time) * 1000)
-            logger.error("mcp_tool_call_error", tool=tool_name, error=str(e))
 
-            update_session_counters(session, is_error=True)
-
-            record_usage(
-                session=session,
-                tool_name=tool_name,
-                tool_group=tool.group,
-                params=params,
-                status="error",
-                error_msg=str(e),
-                latency_ms=latency_ms,
-            )
-
-            return Response(
-                build_error_envelope(str(e), status_code=500),
-                status=500,
-            )
+        latency_ms = int((time.monotonic() - start_time) * 1000)
+        is_error = response.status_code >= 400
+        try:
+            with transaction.atomic():
+                update_session_counters(session, is_error=is_error)
+        except Exception:
+            logger.exception("mcp_session_counter_update_failed", tool=tool_name)
+        try:
+            with transaction.atomic():
+                record_usage(
+                    session=session,
+                    tool_name=tool_name,
+                    tool_group=tool.group,
+                    params=params,
+                    status="error" if is_error else "success",
+                    error_msg=error_msg,
+                    latency_ms=latency_ms,
+                )
+        except Exception:
+            logger.exception("usage_recording_failed", tool=tool_name)
+        return response
 
 
 class MCPToolListView(APIView):

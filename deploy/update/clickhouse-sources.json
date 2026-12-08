@@ -380,7 +380,7 @@
     {
       "pattern": "fi-collector/pkg/auth/pii_settings_pg_test.go",
       "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): each subtest gets a disposable database on the loopback PostgreSQL named by OBS_TEST_PG_DSN. The ALTER TABLE ... DROP COLUMN and DROP TABLE statements run there through pgx to prove the PII setting read falls back when a link column or table is missing; they are never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
-      "sha256": "cf223922d2adee0986181592b24d9bc20c9330ad407775297949e729b1d265a7"
+      "sha256": "1433220333e203b5f56306923575850292ab86f097706c78f216d29f715242a1"
     },
     {
       "pattern": "fi-collector/pkg/auth/project_version_pg_test.go",
@@ -500,7 +500,7 @@
     {
       "pattern": ".github/scripts/test_devflow_approval.py",
       "reason": "Inspected PR approval risk scan: the DROP/RENAME/ALTER keywords are detection regexes (and, in the test, fixture strings) for spotting destructive migrations in a diff; the file never executes SQL and has no ClickHouse connection.",
-      "sha256": "2c07aeefe647d9f4ce6a53ced6d2ef2eda8234088943123a53e2fef7e788448f"
+      "sha256": "9807dedf9ba3f21e9952903e77119a256fcaea3ed84879573618527885a09220"
     }
   ]
 }

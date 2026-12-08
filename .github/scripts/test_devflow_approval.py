@@ -687,7 +687,15 @@ class WorkflowTests(unittest.TestCase):
         for path in sorted(WORKFLOWS.glob("*.y*ml")):
             if "DEVFLOW_APPROVER_PRIVATE_KEY" in path.read_text():
                 with self.subTest(path=path.name):
-                    self.assertIn(path.name, {"admin-pr-approval.yml", "devflow-approval-sweep.yml", "reviewer-assigner.yml"})
+                    self.assertIn(
+                        path.name,
+                        {"admin-pr-approval.yml", "devflow-approval-sweep.yml", "reviewer-assigner.yml", "devflow-train.yml"},
+                    )
+        # The batch train reads it only in its approve job: a dispatch on dev.
+        train = (WORKFLOWS / "devflow-train.yml").read_text()
+        before, approve = train.split("\n  approve:\n", 1)
+        self.assertNotIn("DEVFLOW_APPROVER_PRIVATE_KEY", before)
+        self.assertIn("github.ref == 'refs/heads/dev'", approve.split("runs-on:", 1)[0])
 
     def test_3a_the_default_mode_approves_admins_only(self):
         admin, devflow = job(APPROVAL, "admin"), job(APPROVAL, "devflow")

@@ -16,6 +16,11 @@ from temporalio.service import RPCError, RPCStatusCode
 from tfc.management.commands import start_temporal_worker as command
 from tfc.tests._temporal_worker_entry import ENTRY
 
+# Only a hang guard: a worker that never exits fails the test. The lifecycle
+# itself finishes in well under a second, but a loaded shared runner can take
+# several seconds, so the guard leaves plenty of room.
+WORKER_HANG_GUARD_SECONDS = 60
+
 
 @pytest.fixture
 def worker_command(monkeypatch):
@@ -42,7 +47,7 @@ def worker_command(monkeypatch):
     class BoundedRunner(asyncio.Runner):
         def run(self, coro, **kwargs):
             async def bounded():
-                async with asyncio.timeout(2):
+                async with asyncio.timeout(WORKER_HANG_GUARD_SECONDS):
                     return await coro
 
             return super().run(bounded(), **kwargs)
