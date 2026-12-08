@@ -1,0 +1,565 @@
+"""Log what coverage-based backend test selection would skip. Log mode only.
+
+The impact-log job of Backend CI executes this file's blob from the event's
+base, as the changes job does ci_scope.py. It runs after the shards and
+changes nothing they run: it reads the run's own plan timings, the main
+suite's inventory and the shard receipts, and writes, for each arm, the test
+files it would have skipped, the test-minutes it would have run, and the
+failing tests it would have skipped.
+
+    arm 0  changed test files + cheap core. No map: the control.
+    arm 1  arm 0 + the test files the map saw run, read or list a changed
+           path, the opaque test files, and the area of an unmapped source.
+    arm 2  arm 1 + for a declaration-level edit, the test files that ran a
+           function in a file that imports the changed file (one hop).
+
+An arm runs the whole main suite (it skips nothing) when the change reaches a
+global input, a migration or the ClickHouse schema; when the map is missing,
+stale or saw the path outside every test (arms 1 and 2); or when it would
+select FULL_SHARE or more of the main suite's time. Unknown inputs widen the
+plan, as in ci_scope.py: a test file the timings or the map do not know runs.
+
+Standard library only. Every path is relative to the repository root.
+"""
+
+import argparse
+import ast
+import datetime
+import fnmatch
+import hashlib
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+VERSION = 1
+BACKEND = "futureagi/"
+# A test file this fast runs in every arm: four in five test files cost
+# nothing, so selection only decides about the slow ones.
+CHEAP_SECONDS = 5.0
+# At or above this share of the main suite's time an arm runs all of it.
+FULL_SHARE = 0.6
+MAP_ARTIFACT = "test-impact-map"
+MAP_MEMBER = "impact-map.json"
+MAP_MAX_AGE = datetime.timedelta(hours=24)
+MAP_MAX_BYTES = 64 << 20
+# Newest map artifacts tried before giving up (two REST calls each).
+MAP_CANDIDATES = 3
+# What every backend test may read: a change here reaches every test. The
+# global half of METRICS_INPUTS on the Metrics-cut branch, plus this file.
+GLOBAL_INPUTS = (
+    "deploy/clickhouse/**",
+    "futureagi/conftest.py",
+    "futureagi/pytest.ini",
+    "futureagi/tfc/settings/**",
+    "futureagi/pyproject.toml",
+    "futureagi/uv.lock",
+    "futureagi/requirements*.txt",
+    "futureagi/docker-compose.test.yml",
+    "futureagi/.ci/**",
+    ".github/actions/backend-test-packages/**",
+    ".github/actions/checkout-ee/**",
+    ".github/workflows/backend-ci.yml",
+    ".github/scripts/ci_scope.py",
+    ".github/scripts/ci_impact.py",
+)
+# Files whose top-level statements register things other files look up by
+# name (routes, apps, admin, signal receivers). A change selects their area.
+REGISTRATION = re.compile(r"(urls|apps|admin|signals[^/]*)\.py")
+
+
+class MapError(ValueError):
+    """Why no map was used; safe to print in a public log."""
+
+
+def matches(pattern, path):
+    if pattern.endswith("/**"):
+        return path.startswith(pattern[:-2])
+    return fnmatch.fnmatchcase(path, pattern)
+
+
+def full_input(path):
+    """Why a change to this path reaches every backend test, or None."""
+    if any(matches(pattern, path) for pattern in GLOBAL_INPUTS):
+        return "global input"
+    if path.startswith(BACKEND) and "/migrations/" in path:
+        return "migration"
+    if path.startswith("futureagi/tracer/services/clickhouse/") and "/schema/" in path:
+        return "ClickHouse schema"
+    return None
+
+
+def area(path):
+    """futureagi/<app>/ (futureagi/ee/<app>/ inside ee), or None."""
+    parts = path.split("/")
+    if parts[0] != "futureagi" or len(parts) < 3:
+        return None
+    depth = 3 if parts[1] == "ee" and len(parts) > 3 else 2
+    return "/".join(parts[:depth]) + "/"
+
+
+def test_file(nodeid):
+    """The repository path of a pytest id (ids are relative to futureagi/)."""
+    return BACKEND + nodeid.split("::", 1)[0]
+
+
+def file_seconds(timings, files):
+    """Seconds per test file from a .test_durations object, for these files."""
+    seconds = {}
+    for nodeid, value in timings.items():
+        path = test_file(nodeid)
+        if path in files:
+            seconds[path] = seconds.get(path, 0.0) + float(value)
+    return seconds
+
+
+class Impact:
+    """The merged map of one dev push (futureagi/.ci/merge_impact_map.py)."""
+
+    def __init__(self, document):
+        if document.get("version") != VERSION:
+            raise MapError("map version mismatch")
+        tests = document["tests"]
+
+        def relation(name):
+            return {
+                path: {tests[index] for index in indices}
+                for path, indices in document[name].items()
+            }
+
+        self.sha = document["sha"]
+        self.built_at = document["built_at"]
+        self.tests = set(tests)
+        self.opaque = {tests[index] for index in document["opaque"]}
+        self.ran = relation("ran")
+        self.read = relation("read")
+        self.listed = relation("listed")
+        session = document["session"]
+        self.session = set(session["ran"]) | set(session["read"])
+        self.session_listed = set(session["listed"])
+        self.importers = {
+            path: set(found) for path, found in document["importers"].items()
+        }
+
+    def global_reason(self, path):
+        if path in self.session:
+            return f"session input: {path}"
+        for directory in self.session_listed:
+            if path.startswith(directory + "/"):
+                return f"session listing: {directory}"
+        return None
+
+    def readers(self, path):
+        found = set(self.read.get(path, ()))
+        for directory, tests in self.listed.items():
+            if path.startswith(directory + "/"):
+                found |= tests
+        return found
+
+
+def declarations(source):
+    """What a file declares outside function bodies, for comparing two versions.
+
+    Imports and docstrings are left out. A function or class is keyed by its
+    scope and name: its value is what is evaluated where it is defined (the
+    decorators and defaults, or the class header). Any other statement at
+    module or class level is kept whole.
+    """
+    found = {}
+    statements = []
+
+    def walk(body, scope):
+        for position, node in enumerate(body):
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                continue
+            if (
+                position == 0
+                and isinstance(node, ast.Expr)
+                and isinstance(node.value, ast.Constant)
+                and isinstance(node.value.value, str)
+            ):
+                continue
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                header = [*node.decorator_list, *node.args.defaults, *node.args.kw_defaults]
+                found[(scope, node.name)] = repr(
+                    [ast.dump(part) for part in header if part is not None]
+                )
+            elif isinstance(node, ast.ClassDef):
+                header = [*node.decorator_list, *node.bases, *node.keywords]
+                found[(scope, node.name)] = repr([ast.dump(part) for part in header])
+                walk(node.body, f"{scope}.{node.name}")
+            else:
+                statements.append((scope, ast.dump(node)))
+
+    walk(ast.parse(source).body, "")
+    return found, sorted(statements)
+
+
+def declaration_changed(before, after):
+    """True when the edit changes more than function bodies, imports and docstrings.
+
+    A file the head adds declares only new things (False); a deleted file or
+    one either side cannot parse counts as changed.
+    """
+    if before is None:
+        return False
+    if after is None:
+        return True
+    try:
+        old_names, old_statements = declarations(before)
+        new_names, new_statements = declarations(after)
+    except (SyntaxError, ValueError):
+        return True
+    if old_statements != new_statements:
+        return True
+    # A new definition is not a change to an existing declaration.
+    return any(new_names.get(key) != value for key, value in old_names.items())
+
+
+def full_run(arm, reason, total):
+    return {
+        "arm": arm,
+        "full": reason,
+        "selected_seconds": round(total, 1),
+        "main_seconds": round(total, 1),
+        "skipped": [],
+        "rules": {},
+        "why": {},
+    }
+
+
+def select(arm, paths, main, seconds, impact=None, on_base=None, changed_declaration=None):
+    """One arm's selection over the main suite's test files.
+
+    paths: the changed paths. main: every main-suite test file. seconds: the
+    plan's seconds per test file (absent means unknown). impact: the map, for
+    arms 1 and 2. on_base(path): the path exists on the policy base.
+    changed_declaration(path): declaration_changed for that file's edit.
+    """
+    total = sum(seconds.get(path, 0.0) for path in main)
+
+    def full(reason):
+        return full_run(arm, reason, total)
+
+    for path in sorted(paths):
+        if reason := full_input(path):
+            return full(f"{reason}: {path}")
+    if arm > 0:
+        if impact is None:
+            return full("no usable map")
+        for path in sorted(paths):
+            if reason := impact.global_reason(path):
+                return full(reason)
+
+    why = {}
+
+    def add(files, rule):
+        for path in files:
+            if path in main and path not in why:
+                why[path] = rule
+
+    add((path for path in main if path not in seconds), "untimed")
+    add(
+        (path for path in main if seconds.get(path, 0.0) <= CHEAP_SECONDS),
+        "cheap",
+    )
+    if arm > 0:
+        add((path for path in main if path not in impact.tests), "unmapped test")
+    for path in sorted(paths):
+        add([path], "changed test")
+        if path.endswith("/conftest.py") and path.startswith(BACKEND):
+            directory = path[: -len("conftest.py")]
+            add((test for test in main if test.startswith(directory)), "conftest")
+
+    if arm > 0:
+        backend_python = sorted(
+            path for path in paths if path.startswith(BACKEND) and path.endswith(".py")
+        )
+        for path in sorted(paths):
+            name = path.rsplit("/", 1)[-1]
+            directory = area(path)
+            if path.endswith(".py"):
+                if tests := impact.ran.get(path):
+                    add(sorted(tests), "executed")
+                elif directory and path not in main:
+                    if on_base(path):
+                        add((test for test in main if test.startswith(directory)), "unmapped source")
+                    elif REGISTRATION.fullmatch(name):
+                        add((test for test in main if test.startswith(directory)), "registration")
+            else:
+                readers = impact.readers(path)
+                add(sorted(readers), "read")
+                if path.startswith(BACKEND):
+                    areas = {area(test) for test in readers} - {None}
+                    add((test for test in main if area(test) in areas), "read area")
+        if backend_python:
+            add(sorted(impact.opaque), "opaque")
+        if arm > 1:
+            for path in backend_python:
+                if not changed_declaration(path):
+                    continue
+                for importer in sorted(impact.importers.get(path, ())):
+                    add(sorted(impact.ran.get(importer, ())), "importer")
+                directory = area(path)
+                if directory and REGISTRATION.fullmatch(path.rsplit("/", 1)[-1]):
+                    add((test for test in main if test.startswith(directory)), "registration")
+
+    chosen = sum(seconds.get(path, 0.0) for path in why)
+    if total and chosen >= FULL_SHARE * total:
+        return full(f"selected {chosen / total:.0%} of the main suite")
+    rules = {}
+    for rule in why.values():
+        rules[rule] = rules.get(rule, 0) + 1
+    return {
+        "arm": arm,
+        "full": None,
+        "selected_seconds": round(chosen, 1),
+        "main_seconds": round(total, 1),
+        "skipped": sorted(main - why.keys()),
+        "rules": rules,
+        # Cheap and untimed files are counted, not listed.
+        "why": {
+            path: rule
+            for path, rule in sorted(why.items())
+            if rule not in ("cheap", "untimed", "unmapped test")
+        },
+    }
+
+
+# --- Inputs from the run ----------------------------------------------------
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args])
+
+
+def changed_paths(scope):
+    """The changed paths exactly as ci_scope.py read them, or None if unknown."""
+    start, head = scope.get("diff_base"), scope.get("diff_head")
+    base, tested = scope.get("policy_base"), scope.get("tested_commit")
+    if not all(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}", value) for value in (start, head, base, tested)):
+        return None
+    paths = set()
+    for old, new in ((start, head), (base, tested)):
+        data = git("diff", "--no-ext-diff", "--no-renames", "--ignore-submodules=none", "--name-only", "-z", old, new, "--")
+        if data and not data.endswith(b"\0"):
+            raise ValueError("incomplete path list")
+        paths |= {os.fsdecode(path) for path in data.split(b"\0")[:-1]}
+    return paths
+
+
+def blob(revision, path):
+    """The file's bytes at a revision, or None when it does not exist there."""
+    result = subprocess.run(["git", "cat-file", "blob", f"{revision}:{path}"], capture_output=True)
+    return result.stdout if result.returncode == 0 else None
+
+
+def rows(path):
+    if not path.is_file():
+        return None
+    with open(path, encoding="utf-8") as handle:
+        return [json.loads(line) for line in handle if line.strip()]
+
+
+def main_inventory(receipts):
+    """The main suite's test files, from its group 1 inventory (eligible.json)."""
+    path = receipts / "collected-ids-main-1" / "eligible.json"
+    with open(path, encoding="utf-8") as handle:
+        return {test_file(label) for _key, label, _expected in json.load(handle)}
+
+
+def failures(receipts):
+    """Every main-suite test with a failed phase in its shard's first pass.
+
+    retry is what the shard's one re-run did with it: failed, passed, missing
+    (the re-run has no row for it) or null (no re-run: more than 10 failures,
+    or a process that never finished). Whether that confirms a failure is
+    left to the analysis.
+    """
+    found = []
+    for directory in sorted(receipts.glob("collected-ids-main-*")):
+        group = int(directory.name.rsplit("-", 1)[1])
+        retried = rows(directory / "terminal-retry.jsonl")
+        again = None
+        if retried is not None:
+            again = {key: any(phase[1] == "failed" for phase in phases) for key, _label, phases in retried}
+        for key, label, phases in rows(directory / "terminal.jsonl") or []:
+            if not any(phase[1] == "failed" for phase in phases):
+                continue
+            retry = None
+            if again is not None:
+                retry = "missing" if key not in again else "failed" if again[key] else "passed"
+            found.append({"group": group, "id": label, "file": test_file(label), "retry": retry})
+    return found
+
+
+def gh_api(endpoint):
+    return subprocess.run(["gh", "api", endpoint], capture_output=True, check=True, timeout=30).stdout
+
+
+def fetch_map(api, repository, tested, now, is_ancestor):
+    """The newest dev push map that is an ancestor of the tested commit and fresh.
+
+    Only an artifact of this repository's own Backend CI push run on dev: a
+    pull request's run can upload an artifact of the same name.
+    """
+    root = f"repos/{repository}/actions"
+    listing = json.loads(api(f"{root}/artifacts?name={MAP_ARTIFACT}&per_page=20"))["artifacts"]
+    candidates = sorted(
+        (a for a in listing if a["name"] == MAP_ARTIFACT and not a["expired"]),
+        key=lambda a: (a["created_at"], a["id"]),
+        reverse=True,
+    )
+    reasons = []
+    for artifact in candidates[:MAP_CANDIDATES]:
+        run_id = int(artifact["workflow_run"]["id"])
+        run = json.loads(api(f"{root}/runs/{run_id}"))
+        if not (
+            run["event"] == "push"
+            and run["head_branch"] == "dev"
+            and run["path"].split("@", 1)[0] == ".github/workflows/backend-ci.yml"
+            and (run.get("repository") or {}).get("full_name") == repository
+            and (run.get("head_repository") or {}).get("full_name") == repository
+        ):
+            reasons.append(f"run {run_id} is not a Backend CI dev push")
+            continue
+        if artifact["size_in_bytes"] > MAP_MAX_BYTES:
+            raise MapError(f"map of run {run_id} too large")
+        raw = api(f"{root}/artifacts/{int(artifact['id'])}/zip")
+        impact = Impact(verified_map(raw, artifact["digest"]))
+        if impact.sha != run["head_sha"]:
+            raise MapError(f"map of run {run_id} names another commit")
+        built = datetime.datetime.fromisoformat(impact.built_at)
+        if now - built > MAP_MAX_AGE:
+            raise MapError(f"newest map ({impact.sha[:10]}, run {run_id}) is older than 24 h")
+        if not is_ancestor(impact.sha, tested):
+            reasons.append(f"map {impact.sha[:10]} is not an ancestor of the tested commit")
+            continue
+        return impact, run_id
+    raise MapError("; ".join(reasons) or "no current map")
+
+
+def verified_map(raw, digest):
+    if digest != "sha256:" + hashlib.sha256(raw).hexdigest():
+        raise MapError("map digest mismatch")
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        if archive.namelist() != [MAP_MEMBER]:
+            raise MapError(f"expected only {MAP_MEMBER} in the archive")
+        member = archive.getinfo(MAP_MEMBER)
+        if member.file_size > MAP_MAX_BYTES:
+            raise MapError("map file too large")
+        return json.loads(archive.read(member).decode("utf-8"))
+
+
+def is_ancestor(ancestor, commit):
+    return subprocess.call(["git", "merge-base", "--is-ancestor", ancestor, commit]) == 0
+
+
+def log(scope, timings, receipts, context, *, api=gh_api, ancestor=is_ancestor, now=None):
+    """The full record of one run: inputs, each arm, and what each would miss."""
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    main = main_inventory(receipts)
+    seconds = file_seconds(timings, main)
+    paths = changed_paths(scope)
+    record = {
+        "version": VERSION,
+        "context": context,
+        "scope": {key: scope.get(key) for key in ("diff_base", "diff_head", "policy_base", "tested_commit")},
+        "paths": None if paths is None else sorted(paths),
+        "seconds": {path: round(value, 3) for path, value in sorted(seconds.items())},
+        "main_files": len(main),
+        "failures": failures(receipts),
+    }
+    impact = None
+    try:
+        impact, run_id = fetch_map(api, context["repository"], scope["tested_commit"], now, ancestor)
+        record["map"] = {"sha": impact.sha, "built_at": impact.built_at, "run": run_id}
+    except Exception as exc:  # noqa: BLE001 - arms 1 and 2 then log a full run
+        record["map"] = {"error": str(exc) if isinstance(exc, MapError) else type(exc).__name__}
+    arms = []
+    for arm in (0, 1, 2):
+        if paths is None:
+            arms.append(full_run(arm, "impact unknown", sum(seconds.values())))
+            arms[-1]["would_skip_failures"] = []
+            continue
+        result = select(
+            arm,
+            paths,
+            main,
+            seconds,
+            impact,
+            on_base=lambda path: blob(scope["policy_base"], path) is not None,
+            changed_declaration=lambda path: declaration_changed(
+                blob(scope["diff_base"], path), blob(scope["diff_head"], path)
+            ),
+        )
+        skipped = set(result["skipped"])
+        result["would_skip_failures"] = [f for f in record["failures"] if f["file"] in skipped]
+        arms.append(result)
+    record["arms"] = arms
+    return record
+
+
+def summary(record):
+    lines = [
+        "### Impact log (log mode: every test ran)",
+        "",
+        f"Map: {record['map'].get('sha', '')[:10] or record['map'].get('error')}. "
+        f"First-pass failures in the main suite: {len(record['failures'])}.",
+        "",
+        "| Arm | Plan | Test-min | Skipped files | Failing tests it skips (failed again on retry) |",
+        "|---|---|---|---|---|",
+    ]
+    for arm in record["arms"]:
+        missed = arm.get("would_skip_failures", [])
+        again = sum(f["retry"] in ("failed", None) for f in missed)
+        plan = f"full: {arm['full']}" if arm["full"] else "selected"
+        lines.append(
+            f"| {arm['arm']} | {plan} | {arm['selected_seconds'] / 60:.1f} of {arm['main_seconds'] / 60:.1f}"
+            f" | {len(arm['skipped'])} | {len(missed)} ({again}) |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    parser.add_argument("--timings", type=Path, required=True)
+    parser.add_argument("--receipts", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args(argv)
+    # Log mode: no outcome here may change a check, so every error is a warning.
+    try:
+        context = {
+            "repository": os.environ["GITHUB_REPOSITORY"],
+            "run": os.environ.get("GITHUB_RUN_ID"),
+            "attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
+            "pull_request": os.environ.get("PR_NUMBER"),
+            "head_ref": os.environ.get("HEAD_REF"),
+            "ci_full_label": os.environ.get("CI_FULL_LABEL"),
+            "full_on_pull_requests": os.environ.get("BACKEND_FULL_ON_PULL_REQUESTS"),
+        }
+        with open(args.timings, encoding="utf-8") as handle:
+            timings = json.load(handle)
+        record = log(json.loads(os.environ["SCOPE"]), timings, args.receipts, context)
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(json.dumps(record, sort_keys=True), encoding="utf-8")
+        text = summary(record)
+        sys.stdout.write(text)
+        for arm in record["arms"]:
+            sys.stdout.write(f"::group::Arm {arm['arm']} skip list ({len(arm['skipped'])} files)\n")
+            sys.stdout.write("".join(f"{path}\n" for path in arm["skipped"]))
+            sys.stdout.write("::endgroup::\n")
+        if path := os.environ.get("GITHUB_STEP_SUMMARY"):
+            with open(path, "a", encoding="utf-8") as handle:
+                handle.write(text)
+    except Exception as exc:  # noqa: BLE001 - log mode never fails the run
+        sys.stdout.write(f"::warning title=Impact log::no record: {type(exc).__name__}: {exc}\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
