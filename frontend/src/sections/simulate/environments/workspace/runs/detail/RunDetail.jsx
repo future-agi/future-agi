@@ -333,12 +333,15 @@ export default function RunDetail({
   const envLabel = identity?.environmentVersion?.label
     ? `env ${identity.environmentVersion.label}`
     : null;
-  // The sub-line keeps agent, env and when; the rest of what the run was
-  // pinned to is in its hover card.
+  const suiteLabel = identity?.suiteVersion?.label
+    ? `scenarios ${identity.suiteVersion.label}`
+    : null;
+  // The sub-line keeps agent, env, scenarios and when; the rest of what the
+  // run was pinned to is in its hover card.
   const runDetails = [
     env.name,
     `${stats.total} tasks`,
-    identity?.suiteVersion?.label && `scenarios ${identity.suiteVersion.label}`,
+    suiteLabel,
     lockedVersionSplitInline(identity?.lockedVersion, identity?.split),
     identity?.seed != null && `seed ${identity.seed}`,
     startedLabel && `started ${startedLabel}`,
@@ -554,6 +557,7 @@ export default function RunDetail({
                 {/* No summary yet: name the environment, not 'agent -'. */}
                 {identity ? `agent ${agentLabel}` : env.name}
                 {envLabel ? ` · ${envLabel}` : ""}
+                {suiteLabel ? ` · ${suiteLabel}` : ""}
                 {/* Before the time, so a narrow header cuts the time, not this. */}
                 {resumeState?.resumable
                   ? ` · ${resumeState.unfinished} not finished`
