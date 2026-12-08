@@ -176,4 +176,151 @@ describe("transcriptSanitize", () => {
     expect(detail?.turns[0].thinking).toBe("Verify policy");
     expect(detail?.turns[1].thinking).toBe("Thinking only");
   });
+
+  it("unwraps hosted-chat wrapper arrays containing stringified LangChain AIMessage reprs and Anthropic blocks", () => {
+    const rawHostedChatPayload = {
+      id: "call-hosted-chat-repr",
+      simulation_call_type: "text",
+      transcript: [
+        {
+          id: "t-user",
+          speaker_role: "user",
+          content: [{ role: "user", content: "Can I get a refund?" }],
+        },
+        {
+          id: "t-assistant",
+          speaker_role: "assistant",
+          content: [
+            {
+              role: "assistant",
+              content: `[AIMessage(content=[{'type': 'thinking', 'thinking': 'Check the 30-day return window.', 'signature': '${FAKE_SIGNATURE}'}, {'type': 'text', 'text': 'Yes, your order qualifies for a full refund.'}], additional_kwargs={}, response_metadata={'model': 'claude-sonnet'})]`,
+            },
+          ],
+        },
+        {
+          id: "t-multi",
+          speaker_role: "assistant",
+          content: [
+            {
+              role: "assistant",
+              content:
+                `[HumanMessage(content='Check order #42'), ` +
+                `AIMessage(content=[{'type': 'thinking', 'thinking': 'Call lookup tool.', 'signature': '${FAKE_SIGNATURE}'}, {'type': 'tool_use', 'id': 'tu_42', 'name': 'lookup_order', 'input': {'order_id': '42'}}]), ` +
+                `ToolMessage(content='{"status": "delivered"}', name='lookup_order'), ` +
+                `AIMessage(content=[{'type': 'text', 'text': 'Order #42 was delivered yesterday.'}])]`,
+            },
+          ],
+        },
+        {
+          id: "t-redacted",
+          speaker_role: "assistant",
+          content: [
+            {
+              role: "assistant",
+              content: `[AIMessage(content=[{'type': 'redacted_thinking', 'data': '${FAKE_SIGNATURE}'}])]`,
+            },
+          ],
+        },
+        {
+          id: "t-tool-json",
+          speaker_role: "tool",
+          content: [
+            {
+              role: "tool",
+              content: '{"type": "text", "label": "Email"}',
+            },
+          ],
+        },
+        {
+          id: "t-prose",
+          speaker_role: "assistant",
+          content: [
+            {
+              role: "assistant",
+              content:
+                "Use HumanMessage(content='hello') to pass a user prompt.",
+            },
+          ],
+        },
+      ],
+    };
+
+    const detail = mapCallDetail(rawHostedChatPayload);
+    expect(detail).not.toBeNull();
+    const serialized = JSON.stringify(detail?.turns);
+    expect(serialized).not.toContain("AIMessage(");
+    expect(serialized).not.toContain("ToolMessage(");
+    expect(serialized).not.toContain("response_metadata");
+    expect(serialized).not.toContain(FAKE_SIGNATURE.slice(0, 40));
+
+    // User + single assistant + 4 expanded multi-message turns + tool JSON + prose (redacted dropped) = 8 turns
+    expect(detail?.turns).toHaveLength(8);
+    expect(detail?.turns[0]).toMatchObject({
+      role: "customer",
+      text: "Can I get a refund?",
+    });
+    expect(detail?.turns[1]).toMatchObject({
+      role: "agent",
+      text: "Yes, your order qualifies for a full refund.",
+      thinking: "Check the 30-day return window.",
+    });
+    expect(detail?.turns[2]).toMatchObject({
+      role: "customer",
+      text: "Check order #42",
+    });
+    expect(detail?.turns[3]).toMatchObject({
+      role: "agent",
+      thinking: "Call lookup tool.",
+      toolCalls: [{ name: "lookup_order", arguments: { order_id: "42" } }],
+    });
+    expect(detail?.turns[4]).toMatchObject({
+      role: "tool",
+      toolLabel: "Tool result · lookup_order",
+    });
+    expect(detail?.turns[4].text).toContain('"status":"delivered"');
+    expect(detail?.turns[5]).toMatchObject({
+      role: "agent",
+      text: "Order #42 was delivered yesterday.",
+    });
+    expect(detail?.turns[6]).toMatchObject({
+      role: "tool",
+    });
+    expect(detail?.turns[6].text).toContain('"label":"Email"');
+    expect(detail?.turns[6].text).toContain('"type":"text"');
+    expect(detail?.turns[7]).toMatchObject({
+      role: "agent",
+      text: "Use HumanMessage(content='hello') to pass a user prompt.",
+    });
+
+    // Single wrapper object and Anthropic text block wrapper unwrap cleanly too.
+    expect(
+      sanitizeTranscriptDetailed({
+        role: "assistant",
+        content: `AIMessage(content=[{'type': 'thinking', 'thinking': 'Verify', 'signature': '${FAKE_SIGNATURE}'}, {'type': 'text', 'text': 'Verified.'}])`,
+      }),
+    ).toEqual({
+      handled: true,
+      messages: [{ role: "agent", text: "Verified.", thinking: "Verify" }],
+    });
+    expect(
+      sanitizeTranscriptDetailed([
+        {
+          type: "text",
+          text: `[AIMessage(content=[{'type': 'text', 'text': 'From text block.'}])]`,
+        },
+      ]),
+    ).toEqual({
+      handled: true,
+      messages: [{ role: "agent", text: "From text block." }],
+    });
+
+    // Voice callTranscript also strips AIMessage repr inside hosted-chat wrappers.
+    const voiceRows = callTranscript(rawHostedChatPayload);
+    const voiceSerialized = JSON.stringify(voiceRows);
+    expect(voiceSerialized).not.toContain("AIMessage(");
+    expect(voiceSerialized).not.toContain(FAKE_SIGNATURE.slice(0, 40));
+    expect(voiceRows[1].content).toBe(
+      "Yes, your order qualifies for a full refund.",
+    );
+  });
 });

@@ -727,6 +727,178 @@ function sanitizeTruncatedMessageReprs(
   return out;
 }
 
+function hasVisibleContent(msg: SanitizedTranscriptMessage): boolean {
+  return Boolean(
+    msg.text.trim() ||
+      msg.thinking?.trim() ||
+      (msg.toolCalls && msg.toolCalls.length > 0),
+  );
+}
+
+function isWrapperRecord(item: Record<string, unknown>): boolean {
+  const blockType = typeof item.type === "string" ? item.type : "";
+  if (
+    blockType === "thinking" ||
+    blockType === "redacted_thinking" ||
+    blockType === "tool_use" ||
+    typeof item.thinking === "string"
+  ) {
+    return false;
+  }
+  return (
+    "content" in item ||
+    (typeof item.text === "string" && (blockType === "text" || !blockType))
+  );
+}
+
+function sanitizeStructuredValue(
+  value: unknown,
+  depth: number,
+): SanitizedTranscriptResult {
+  if (value == null || depth > MAX_PARSE_DEPTH) {
+    return { handled: false, messages: [] };
+  }
+
+  if (Array.isArray(value)) {
+    if (value.length === 0) return { handled: false, messages: [] };
+
+    const out: SanitizedTranscriptMessage[] = [];
+    const textParts: string[] = [];
+    const thinkingParts: string[] = [];
+    const toolCalls: SanitizedToolCall[] = [];
+
+    const flushParts = (): void => {
+      const text = textParts.join("\n").trim();
+      const thinking = thinkingParts.join("\n\n").trim() || undefined;
+      if (text || thinking || toolCalls.length > 0) {
+        out.push({
+          text,
+          ...(thinking ? { thinking } : {}),
+          ...(toolCalls.length ? { toolCalls: [...toolCalls] } : {}),
+        });
+      }
+      textParts.length = 0;
+      thinkingParts.length = 0;
+      toolCalls.length = 0;
+    };
+
+    const appendMessages = (msgs: SanitizedTranscriptMessage[]): void => {
+      for (const msg of msgs) {
+        if (!hasVisibleContent(msg)) continue;
+        if (msg.role || msg.toolName) {
+          flushParts();
+          out.push(msg);
+        } else {
+          const trimmedText = msg.text.trim();
+          if (trimmedText) textParts.push(trimmedText);
+          const trimmedThinking = msg.thinking?.trim();
+          if (trimmedThinking) thinkingParts.push(trimmedThinking);
+          if (msg.toolCalls?.length) toolCalls.push(...msg.toolCalls);
+        }
+      }
+    };
+
+    for (const child of value) {
+      if (child == null) continue;
+      if (isPyCall(child)) {
+        const msg = messageFromPyCall(child);
+        if (msg && hasVisibleContent(msg)) {
+          flushParts();
+          out.push(msg);
+        }
+        continue;
+      }
+      if (typeof child === "string") {
+        const res = sanitizeTranscriptDetailed(child, depth + 1);
+        appendMessages(res.messages);
+        continue;
+      }
+      if (Array.isArray(child) || isPlainRecord(child)) {
+        const res = sanitizeStructuredValue(child, depth + 1);
+        appendMessages(res.messages);
+        continue;
+      }
+      const str = String(child).trim();
+      if (str) textParts.push(str);
+    }
+
+    flushParts();
+    return { handled: true, messages: out };
+  }
+
+  if (isPyCall(value)) {
+    const msg = messageFromPyCall(value);
+    if (!msg) return { handled: false, messages: [] };
+    return {
+      handled: true,
+      messages: hasVisibleContent(msg) ? [msg] : [],
+    };
+  }
+
+  if (isPlainRecord(value) && isWrapperRecord(value)) {
+    const inner = "content" in value ? value.content : value.text;
+    const extraTools = extractToolCalls(value.tool_calls);
+
+    // Preserve plain JSON tool payloads inside `{ role: "tool", content: "..." }`
+    // unless the inner string is a LangChain repr or Anthropic block list.
+    if (value.role === "tool" && typeof inner === "string") {
+      const innerParsed = tryParseStructured(inner);
+      if (
+        innerParsed.ok &&
+        isPlainRecord(innerParsed.value) &&
+        !(
+          typeof innerParsed.value.type === "string" &&
+          ["thinking", "redacted_thinking", "tool_use"].includes(
+            innerParsed.value.type,
+          )
+        )
+      ) {
+        const serialized = JSON.stringify(stripSecretsDeep(innerParsed.value));
+        const messages: SanitizedTranscriptMessage[] = [];
+        if (serialized || extraTools.length) {
+          messages.push({
+            text: serialized || "",
+            ...(extraTools.length ? { toolCalls: extraTools } : {}),
+          });
+        }
+        return { handled: true, messages };
+      }
+    }
+
+    const innerRes = sanitizeTranscriptDetailed(inner, depth + 1);
+    const msgs = innerRes.messages.filter(hasVisibleContent);
+    if (extraTools.length > 0) {
+      if (msgs.length > 0) {
+        const lastIdx = msgs.length - 1;
+        msgs[lastIdx] = {
+          ...msgs[lastIdx],
+          toolCalls: [...(msgs[lastIdx].toolCalls || []), ...extraTools],
+        };
+      } else {
+        msgs.push({ text: "", toolCalls: extraTools });
+      }
+    }
+    return { handled: true, messages: msgs };
+  }
+
+  const { textParts, thinkingParts, toolCalls } = extractBlocks(value);
+  const text = textParts.join("\n").trim();
+  const thinking = thinkingParts.join("\n\n").trim() || undefined;
+  if (!text && !thinking && !toolCalls.length) {
+    return { handled: true, messages: [] };
+  }
+  return {
+    handled: true,
+    messages: [
+      {
+        text,
+        ...(thinking ? { thinking } : {}),
+        ...(toolCalls.length ? { toolCalls } : {}),
+      },
+    ],
+  };
+}
+
 /**
  * Sanitizes raw transcript `content` and reports whether structured Python repr
  * or Anthropic content blocks were recognized (`handled: true`), so callers
@@ -734,30 +906,16 @@ function sanitizeTruncatedMessageReprs(
  */
 export function sanitizeTranscriptDetailed(
   content: unknown,
+  depth = 0,
 ): SanitizedTranscriptResult {
-  if (content == null) return { handled: false, messages: [] };
+  if (content == null || depth > MAX_PARSE_DEPTH) {
+    return { handled: false, messages: [] };
+  }
 
-  // 1. Already structured JS array/object (e.g. OpenAI / Anthropic content blocks)
+  // 1. Already structured JS array/object (e.g. hosted-chat wrappers,
+  //    OpenAI / Anthropic content blocks, or primitives)
   if (typeof content !== "string") {
-    if (Array.isArray(content) && content.length === 0) {
-      return { handled: false, messages: [] };
-    }
-    const { textParts, thinkingParts, toolCalls } = extractBlocks(content);
-    const text = textParts.join("\n").trim();
-    const thinking = thinkingParts.join("\n\n").trim() || undefined;
-    if (!text && !thinking && !toolCalls.length) {
-      return { handled: true, messages: [] };
-    }
-    return {
-      handled: true,
-      messages: [
-        {
-          text,
-          ...(thinking ? { thinking } : {}),
-          ...(toolCalls.length ? { toolCalls } : {}),
-        },
-      ],
-    };
+    return sanitizeStructuredValue(content, depth);
   }
 
   // Fast path for normal human-readable strings without repr or signature noise.
@@ -768,66 +926,16 @@ export function sanitizeTranscriptDetailed(
   const parsed = tryParseStructured(content);
   if (parsed.ok) {
     const val = parsed.value;
-    // Single LangChain message repr: `AIMessage(...)` / `ToolMessage(...)`
     if (isPyCall(val)) {
       const msg = messageFromPyCall(val);
       if (msg) {
-        const hasVisible =
-          Boolean(msg.text) ||
-          Boolean(msg.thinking) ||
-          Boolean(msg.toolCalls && msg.toolCalls.length > 0);
-        return { handled: true, messages: hasVisible ? [msg] : [] };
-      }
-    }
-    // List of LangChain messages or Anthropic content blocks
-    if (Array.isArray(val)) {
-      const pyMessages = val
-        .filter(isPyCall)
-        .map(messageFromPyCall)
-        .filter((m): m is SanitizedTranscriptMessage => m !== null);
-      if (pyMessages.length > 0) {
         return {
           handled: true,
-          messages: pyMessages.filter(
-            (m) =>
-              m.text || m.thinking || (m.toolCalls && m.toolCalls.length > 0),
-          ),
+          messages: hasVisibleContent(msg) ? [msg] : [],
         };
       }
-      const { textParts, thinkingParts, toolCalls } = extractBlocks(val);
-      const text = textParts.join("\n").trim();
-      const thinking = thinkingParts.join("\n\n").trim() || undefined;
-      if (!text && !thinking && !toolCalls.length) {
-        return { handled: true, messages: [] };
-      }
-      return {
-        handled: true,
-        messages: [
-          {
-            text,
-            ...(thinking ? { thinking } : {}),
-            ...(toolCalls.length ? { toolCalls } : {}),
-          },
-        ],
-      };
-    }
-    if (isPlainRecord(val)) {
-      const { textParts, thinkingParts, toolCalls } = extractBlocks(val);
-      const text = textParts.join("\n").trim();
-      const thinking = thinkingParts.join("\n\n").trim() || undefined;
-      if (!text && !thinking && !toolCalls.length) {
-        return { handled: true, messages: [] };
-      }
-      return {
-        handled: true,
-        messages: [
-          {
-            text,
-            ...(thinking ? { thinking } : {}),
-            ...(toolCalls.length ? { toolCalls } : {}),
-          },
-        ],
-      };
+    } else if (Array.isArray(val) || isPlainRecord(val)) {
+      return sanitizeStructuredValue(val, depth + 1);
     }
   }
 

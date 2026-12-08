@@ -13,6 +13,7 @@ import {
 import SideDrawer from "src/sections/simulate/environments/components/SideDrawer";
 import BuilderConsole from "src/sections/simulate/environments/buildEnvironment/console/BuilderConsole";
 import ChatTranscriptPane from "../ChatTranscriptPane";
+import { mapCallDetail } from "src/api/simulate-environments/runDetail";
 import { isChatRun } from "../trace/traceTable.constants";
 import { useActiveLink } from "src/routes/hooks/use-active-link";
 import { dismissOpenTooltips } from "src/utils/dismissOpenTooltips";
@@ -118,6 +119,41 @@ describe("Epoch & workspace UX regressions", () => {
     expect(screen.queryByText("Compare return dates.")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Show reasoning" }));
     expect(screen.getByText("Compare return dates.")).toBeInTheDocument();
+  });
+
+  it("renders hosted-chat wrapper AIMessage reprs cleanly via mapCallDetail into ChatTranscriptPane", () => {
+    const sig = "EqoBCkYICxgCKkB" + "Q".repeat(1600);
+    const detail = mapCallDetail({
+      id: "call-hosted-1",
+      simulation_call_type: "text",
+      transcript: [
+        {
+          id: "t-1",
+          speaker_role: "assistant",
+          content: [
+            {
+              role: "assistant",
+              content: `[AIMessage(content=[{'type': 'thinking', 'thinking': 'Verify eligibility against policy.', 'signature': '${sig}'}, {'type': 'text', 'text': 'Your booking has been updated.'}], additional_kwargs={}, response_metadata={'model': 'claude-sonnet'})]`,
+            },
+          ],
+        },
+      ],
+    });
+    expect(detail).not.toBeNull();
+    render(
+      <ChatTranscriptPane participants={[]} turns={detail?.turns || []} />,
+    );
+    expect(
+      screen.getByText("Your booking has been updated."),
+    ).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("AIMessage(");
+    expect(document.body.textContent).not.toContain("response_metadata");
+    expect(document.body.textContent).not.toContain(sig.slice(0, 40));
+    expect(screen.queryByText("Verify eligibility against policy.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show reasoning" }));
+    expect(
+      screen.getByText("Verify eligibility against policy."),
+    ).toBeInTheDocument();
   });
 
   it("supports predicate paths in useActiveLink so Epoch detail routes highlight Epochs, not Environment", () => {
