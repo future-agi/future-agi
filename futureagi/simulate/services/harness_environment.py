@@ -1955,9 +1955,7 @@ def _contract_untestable_rules(
         for item_id, text in numbered_items(contract.get("hard_constraints"), "rule")
         if text.strip()
     ]
-    pre = detect_untestable_rules(
-        contract, contract_rules, unsupported_tools(contract)
-    )
+    pre = detect_untestable_rules(contract, contract_rules, unsupported_tools(contract))
     runtime = extract_runtime_untestable_rules(job, contract_rules)
     return merge_untestable_rules([*pre, *runtime])
 

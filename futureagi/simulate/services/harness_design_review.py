@@ -819,9 +819,7 @@ def design_document(job: HostedHarnessJob) -> dict[str, Any]:
     edits = review.get("edits") or []
     view = _effective(review.get("proposal") or {}, edits)
     removed_tools = {tool["id"] for tool in view.get("tools") or [] if tool["removed"]}
-    runtime_untestable = extract_runtime_untestable_rules(
-        job, view.get("rules") or []
-    )
+    runtime_untestable = extract_runtime_untestable_rules(job, view.get("rules") or [])
     return {
         "environment_id": str(job.id),
         "status": review.get("status") or AWAITING_APPROVAL,

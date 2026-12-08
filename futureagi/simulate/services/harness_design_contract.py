@@ -155,7 +155,9 @@ def merge_untestable_rules(
         matched = by_id.get(rule_id) or by_text.get(text.strip().casefold())
         effective_id = str(matched["id"]) if matched else rule_id
         effective_text = str(matched["text"]) if matched else text
-        reason = str(entry.get("reason") or "").strip() or "Cannot be tested automatically"
+        reason = (
+            str(entry.get("reason") or "").strip() or "Cannot be tested automatically"
+        )
         key = (effective_id, effective_text.strip().casefold())
         existing = merged.get(key)
         if existing is None:
@@ -168,7 +170,9 @@ def merge_untestable_rules(
                 record["removed"] = bool(matched and matched.get("removed"))
             merged[key] = record
             continue
-        reasons = [part.strip() for part in existing["reason"].split(";") if part.strip()]
+        reasons = [
+            part.strip() for part in existing["reason"].split(";") if part.strip()
+        ]
         for part in reason.split(";"):
             cleaned = part.strip()
             if cleaned and cleaned not in reasons:
@@ -238,12 +242,22 @@ def detect_untestable_rules(
                 continue
             if any(_mentions(text, alias) for alias in (tool, tool.replace("_", " "))):
                 collected.append(
-                    {"id": rule_id, "text": text, "reason": f"References removed tool {tool}"}
+                    {
+                        "id": rule_id,
+                        "text": text,
+                        "reason": f"References removed tool {tool}",
+                    }
                 )
         for table in sorted(removed_table_set):
-            if any(_mentions(text, alias) for alias in (table, table.replace("_", " "))):
+            if any(
+                _mentions(text, alias) for alias in (table, table.replace("_", " "))
+            ):
                 collected.append(
-                    {"id": rule_id, "text": text, "reason": f"References removed table {table}"}
+                    {
+                        "id": rule_id,
+                        "text": text,
+                        "reason": f"References removed table {table}",
+                    }
                 )
 
     return merge_untestable_rules(collected)
@@ -293,7 +307,9 @@ def build_proposal(
         "untestable_rules": detect_untestable_rules(contract, rules, unsupported),
         "use_cases": [
             {"id": item_id, "text": text, "source": "agent_reading"}
-            for item_id, text in numbered_items(contract.get("real_use_cases"), "use-case")
+            for item_id, text in numbered_items(
+                contract.get("real_use_cases"), "use-case"
+            )
             if text.strip()
         ],
     }
