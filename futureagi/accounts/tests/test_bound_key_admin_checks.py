@@ -1,4 +1,9 @@
-"""Workspace admin checks for a workspace-bound API key use the key's own workspace."""
+"""Workspace admin checks for a workspace-bound API key use the key's own workspace.
+
+No API key changes members, invitations or roles: such a change asks for a
+person's own sign-in before any workspace is checked. Reads, and the shared
+admin check, keep a bound key to its own workspace.
+"""
 
 from unittest.mock import MagicMock
 
@@ -9,8 +14,9 @@ from rest_framework.test import APIClient
 
 from accounts.authentication import APIKeyAuthentication
 from accounts.models.organization_invite import OrganizationInvite
-from accounts.models.user import OrgApiKey
+from accounts.models.user import OrgApiKey, User
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.permissions import RefuseOrgApiKeyChanges
 from accounts.services.workspace_membership import create_workspace_membership
 from accounts.tests._api_key_tenant import add_user, make_key, make_organization
 from tfc.constants.levels import Level
@@ -190,9 +196,19 @@ def _owner_setup():
     return organization, key, member, other, client
 
 
+SIGN_IN_CODE = "api_key_session"
+
+
 def _refused(response):
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.data
     assert BOUND_KEY_OTHER_WORKSPACE in str(response.data)
+
+
+def _asks_for_sign_in(response):
+    """A change made with an API key is refused before any workspace check."""
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.data
+    assert response.data["code"] == SIGN_IN_CODE, response.data
+    assert RefuseOrgApiKeyChanges.message in str(response.data)
 
 
 @pytest.mark.parametrize("own_too", [False, True], ids=["other", "own-and-other"])
@@ -213,8 +229,9 @@ def test_invite_naming_another_workspace_is_refused(own_too):
         format="json",
     )
 
-    _refused(response)
+    _asks_for_sign_in(response)
     assert not OrganizationInvite.objects.filter(organization=organization).exists()
+    assert not User.objects.filter(email="invitee@example.invalid").exists()
 
 
 @pytest.mark.parametrize(
@@ -235,9 +252,9 @@ def test_role_update_naming_another_workspace_is_refused(named_by):
 
     response = client.post(f"/accounts/user/role/update/{query}", body, format="json")
 
-    _refused(response)
+    _asks_for_sign_in(response)
     assert not WorkspaceMembership.no_workspace_objects.filter(
-        user=member, workspace=other, level=Level.WORKSPACE_ADMIN
+        user=member, level=Level.WORKSPACE_ADMIN
     ).exists()
 
 
@@ -249,11 +266,13 @@ def test_team_read_and_removal_naming_another_workspace_are_refused():
         f"/accounts/team/users/{member.id}/?workspace_id={other.id}"
     )
 
+    # A key may read the team, in its own workspace only.
     _refused(listed)
-    _refused(removed)
+    _asks_for_sign_in(removed)
     assert WorkspaceMembership.no_workspace_objects.filter(
         user=member, workspace=other, is_active=True
     ).exists()
+    assert User.objects.filter(pk=member.pk, is_active=True).exists()
 
 
 def _not_refused(response):
@@ -261,11 +280,16 @@ def _not_refused(response):
     assert BOUND_KEY_OTHER_WORKSPACE not in str(response.data)
 
 
-def test_admin_endpoints_naming_the_keys_own_workspace_are_not_refused(monkeypatch):
-    monkeypatch.setattr(
-        "accounts.views.rbac_views.send_invite_email", lambda *args, **kwargs: None
-    )
-    _, key, member, _, client = _owner_setup()
+def test_team_read_naming_the_keys_own_workspace_is_not_refused():
+    _, key, _, _, client = _owner_setup()
+
+    listed = client.get(f"/accounts/team/users/?workspace_id={key.workspace_id}")
+
+    _not_refused(listed)
+
+
+def test_member_changes_naming_the_keys_own_workspace_ask_for_sign_in():
+    organization, key, member, _, client = _owner_setup()
     own = str(key.workspace_id)
     _grant(member, key.workspace, Level.WORKSPACE_MEMBER)
 
@@ -289,11 +313,19 @@ def test_admin_endpoints_naming_the_keys_own_workspace_are_not_refused(monkeypat
         },
         format="json",
     )
-    listed = client.get(f"/accounts/team/users/?workspace_id={own}")
     removed = client.delete(f"/accounts/team/users/{member.id}/?workspace_id={own}")
 
-    for response in (invited, updated, listed, removed):
-        _not_refused(response)
+    for response in (invited, updated, removed):
+        _asks_for_sign_in(response)
+    assert not OrganizationInvite.objects.filter(organization=organization).exists()
+    assert not User.objects.filter(email="own-invitee@example.invalid").exists()
+    assert not WorkspaceMembership.no_workspace_objects.filter(
+        user=member, level=Level.WORKSPACE_ADMIN
+    ).exists()
+    assert WorkspaceMembership.no_workspace_objects.filter(
+        user=member, workspace=key.workspace, is_active=True
+    ).exists()
+    assert User.objects.filter(pk=member.pk, is_active=True).exists()
 
 
 def test_system_key_may_name_another_workspace_for_the_admin_check():
