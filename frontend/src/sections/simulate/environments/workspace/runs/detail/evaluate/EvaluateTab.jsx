@@ -68,16 +68,22 @@ export default function EvaluateTab({
   const detail = useRunAsk(executionId, openId);
   const open = detail.data?.id === openId ? detail.data : null;
 
+  // Calls ticked in the run's table and handed over open a fresh composer on
+  // them, once: leaving that composer any way (Cancel, a saved result, Ask
+  // again, a launch) lets them go, so coming back to the tab shows the results.
+  const letHandOffGo = () => {
+    if (askFor) onAskCallsUsed?.();
+  };
   const openAsk = (id) => {
+    letHandOffGo();
     setPicked(id);
     setComposing(false);
   };
   const compose = (from = null) => {
+    if (from) letHandOffGo();
     setSeed(from);
     setComposing(true);
   };
-  // Calls ticked in the run's table and handed over: a fresh composer on them,
-  // in the mode the tab is in.
   useEffect(() => {
     if (askFor?.callIds?.length) {
       setSeed(null);
@@ -247,7 +253,14 @@ export default function EvaluateTab({
               calls={calls}
               initial={seed}
               disabledReason={disabledReason}
-              onCancel={asks.length ? () => setComposing(false) : undefined}
+              onCancel={
+                asks.length
+                  ? () => {
+                      letHandOffGo();
+                      setComposing(false);
+                    }
+                  : undefined
+              }
               selectedIds={selectedIds}
               onSelectionUsed={onAskCallsUsed}
               onLaunched={launched}

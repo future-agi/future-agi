@@ -668,10 +668,11 @@ export default function RunTraceTable({
   // The ticked calls' ids, for a question about them. A scenario row is every
   // trial it ran, as a re-run in this run makes them all again. "All matching"
   // reads the rows the table never loaded. Past the ask's limit it is held
-  // back: before reading when the ticked rows already pass it, after reading
+  // back: before reading when the ticked rows already pass it (for "all
+  // matching", the scenarios alone do: each ran at least once), after reading
   // when their trials do.
-  const askLimitText = (calls) =>
-    `A question reads up to ${MAX_ASK_CALLS} calls; ${calls.toLocaleString()} are selected.`;
+  const askLimitText = (calls, what = "") =>
+    `A question reads up to ${MAX_ASK_CALLS} calls; ${calls.toLocaleString()} ${what}are selected.`;
   const tickedCalls = allMatching
     ? selection.count
     : selection.idList.reduce(
@@ -679,14 +680,31 @@ export default function RunTraceTable({
         0,
       );
   const askLimitReason =
-    tickedCalls > MAX_ASK_CALLS ? askLimitText(tickedCalls) : null;
+    tickedCalls > MAX_ASK_CALLS
+      ? askLimitText(tickedCalls, allMatching ? "scenarios " : "")
+      : null;
+  // Which selection a read is for: a read that ends after the selection
+  // changed, or after the table went away, hands nothing over.
+  const selectionKey = `${selection.mode}:${selection.count}:${selection.idList.join(",")}`;
+  const selectionReadRef = useRef(0);
+  useEffect(() => {
+    selectionReadRef.current += 1;
+  }, [selectionKey]);
+  useEffect(
+    () => () => {
+      selectionReadRef.current += 1;
+    },
+    [],
+  );
   const askCalls = async () => {
+    const read = selectionReadRef.current;
     const rows = allMatching
       ? await listMatchingCalls(executionId, serverFilters, selection.idList)
       : selection.idList.map((id) => ({
           id,
           trialIds: trialIdsByIdRef.current.get(id),
         }));
+    if (read !== selectionReadRef.current) return;
     const callIds = trialCallIds(rows);
     if (callIds.length > MAX_ASK_CALLS)
       throw Object.assign(new Error("over the ask limit"), {
@@ -1037,6 +1055,7 @@ export default function RunTraceTable({
           }
           onAsk={onAskCalls ? askCalls : null}
           askDisabledReason={askDisabledReason || askLimitReason}
+          selectionKey={selectionKey}
           onClear={selection.clear}
         />
       )}

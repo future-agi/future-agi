@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Box,
   Button,
@@ -96,6 +96,7 @@ export default function RerunSelectionBar({
   onRerunInRun = null,
   onAsk = null,
   askDisabledReason = null,
+  selectionKey = null,
   onClear,
 }) {
   const [anchor, setAnchor] = useState(null);
@@ -109,6 +110,8 @@ export default function RerunSelectionBar({
   // calls pass the ask's limit once read, is said here.
   const [asking, setAsking] = useState(false);
   const [askFailed, setAskFailed] = useState(null);
+  // A new selection is a new question: the last one's message no longer holds.
+  useEffect(() => setAskFailed(null), [selectionKey]);
   const ask = async () => {
     setAsking(true);
     setAskFailed(null);
@@ -379,5 +382,7 @@ RerunSelectionBar.propTypes = {
   // Given, the bar offers "Ask a question" about the ticked calls.
   onAsk: PropTypes.func,
   askDisabledReason: PropTypes.string,
+  // Changes whenever the ticked calls do.
+  selectionKey: PropTypes.string,
   onClear: PropTypes.func.isRequired,
 };

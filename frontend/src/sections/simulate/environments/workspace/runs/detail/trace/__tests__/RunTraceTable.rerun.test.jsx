@@ -898,6 +898,233 @@ describe("RunTraceTable — asking a question about ticked calls", () => {
     expect(onAskCalls).not.toHaveBeenCalled();
   });
 
+  // The reason the Ask button gives, read from its tooltip.
+  const askReason = async (user) => {
+    await user.hover(askButton().parentElement);
+    return (await screen.findByRole("tooltip")).textContent;
+  };
+  // One scenario row on the page, run `n` times.
+  const rowWithTrials = (n) =>
+    mockGroups([
+      {
+        label: "Refunds",
+        rows: [
+          {
+            ...task("t0", "refund", 1),
+            trials: Array.from({ length: n }, (_, i) => ({ callId: `t${i}` })),
+          },
+        ],
+      },
+    ]);
+  // "All matching" read as `rows` scenario rows, each run `trials` times, the
+  // last one `extra` more.
+  const matchingWithTrials = (rows, trials, extra = 0) =>
+    Array.from({ length: rows }, (_, i) => ({
+      id: `m${i}`,
+      sourceScenarioKey: `k${i}`,
+      trialIds: Array.from(
+        { length: trials + (i === rows - 1 ? extra : 0) },
+        (_, t) => `m${i}-${t}`,
+      ),
+    }));
+  // A read the test finishes when it chooses.
+  const deferred = () => {
+    let resolve;
+    const promise = new Promise((r) => {
+      resolve = r;
+    });
+    return { promise, resolve };
+  };
+
+  // A10
+  it("asks about a ticked row's 500 trials, the limit itself", async () => {
+    const user = userEvent.setup();
+    rowWithTrials(500);
+    const onAskCalls = vi.fn();
+    renderTable({ onAskCalls });
+    await openRows(user);
+    await user.click(rowBox("refund · Trial 1"));
+
+    expect(askButton()).toBeEnabled();
+    await user.click(askButton());
+
+    await waitFor(() => expect(onAskCalls).toHaveBeenCalledTimes(1));
+    expect(onAskCalls.mock.calls[0][0]).toHaveLength(500);
+  });
+
+  // A11
+  it("holds the question back when a ticked row's trials pass 500, before reading", async () => {
+    const user = userEvent.setup();
+    rowWithTrials(501);
+    renderTable({ onAskCalls: vi.fn() });
+    await openRows(user);
+    await user.click(rowBox("refund · Trial 1"));
+
+    expect(askButton()).toBeDisabled();
+    expect(await askReason(user)).toBe(
+      "A question reads up to 500 calls; 501 are selected.",
+    );
+  });
+
+  // A12
+  it("says scenarios, not calls, when all matching passes 500 before reading", async () => {
+    const user = userEvent.setup();
+    total = 600;
+    renderTable({ onAskCalls: vi.fn() });
+    await openRows(user);
+    await user.click(pageBox());
+    await user.click(
+      screen.getByRole("button", { name: "Select all 600 matching scenarios" }),
+    );
+
+    expect(await askReason(user)).toBe(
+      "A question reads up to 500 calls; 600 scenarios are selected.",
+    );
+  });
+
+  // A13
+  it("hands over every trial all matching reads, up to exactly 500", async () => {
+    const user = userEvent.setup();
+    total = 250;
+    listMatchingCalls.mockResolvedValue(matchingWithTrials(250, 2));
+    const onAskCalls = vi.fn();
+    renderTable({ onAskCalls });
+    await openRows(user);
+    await user.click(pageBox());
+    await user.click(
+      screen.getByRole("button", { name: "Select all 250 matching scenarios" }),
+    );
+
+    await user.click(askButton());
+
+    await waitFor(() => expect(onAskCalls).toHaveBeenCalledTimes(1));
+    const sent = onAskCalls.mock.calls[0][0];
+    expect(sent).toHaveLength(500);
+    expect(sent.slice(0, 4)).toEqual(["m0-0", "m0-1", "m1-0", "m1-1"]);
+  });
+
+  // A14
+  it("holds the question back when all matching reads 501 calls", async () => {
+    const user = userEvent.setup();
+    total = 250;
+    listMatchingCalls.mockResolvedValue(matchingWithTrials(250, 2, 1));
+    const onAskCalls = vi.fn();
+    renderTable({ onAskCalls });
+    await openRows(user);
+    await user.click(pageBox());
+    await user.click(
+      screen.getByRole("button", { name: "Select all 250 matching scenarios" }),
+    );
+
+    await user.click(askButton());
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "A question reads up to 500 calls; 501 are selected.",
+    );
+    expect(onAskCalls).not.toHaveBeenCalled();
+  });
+
+  // A15
+  it("drops the limit's message once the selection changes", async () => {
+    const user = userEvent.setup();
+    total = 250;
+    listMatchingCalls.mockResolvedValue(matchingWithTrials(250, 2, 1));
+    renderTable({ onAskCalls: vi.fn() });
+    await openRows(user);
+    await user.click(pageBox());
+    await user.click(
+      screen.getByRole("button", { name: "Select all 250 matching scenarios" }),
+    );
+    await user.click(askButton());
+    await screen.findByRole("alert");
+
+    await user.click(rowBox("refund · Trial 1"));
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  // A16
+  it("hands nothing over when the selection is cleared during the read", async () => {
+    const user = userEvent.setup();
+    total = 120;
+    const read = deferred();
+    listMatchingCalls.mockReturnValue(read.promise);
+    const onAskCalls = vi.fn();
+    renderTable({ onAskCalls });
+    await openRows(user);
+    await user.click(pageBox());
+    await user.click(
+      screen.getByRole("button", { name: "Select all 120 matching scenarios" }),
+    );
+    await user.click(askButton());
+
+    await user.click(screen.getByRole("button", { name: "Clear" }));
+    read.resolve(matching("refund", "escalate"));
+
+    await waitFor(() => expect(listMatchingCalls).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(onAskCalls).not.toHaveBeenCalled();
+  });
+
+  // A17
+  it("hands nothing over when the table goes away during the read", async () => {
+    const user = userEvent.setup();
+    total = 120;
+    const read = deferred();
+    listMatchingCalls.mockReturnValue(read.promise);
+    const onAskCalls = vi.fn();
+    const { unmount } = renderTable({ onAskCalls });
+    await openRows(user);
+    await user.click(pageBox());
+    await user.click(
+      screen.getByRole("button", { name: "Select all 120 matching scenarios" }),
+    );
+    await user.click(askButton());
+
+    unmount();
+    read.resolve(matching("refund", "escalate"));
+
+    await new Promise((r) => setTimeout(r, 0));
+    expect(onAskCalls).not.toHaveBeenCalled();
+  });
+
+  // A18
+  it("asks about rows ticked on two pages", async () => {
+    const user = userEvent.setup();
+    useRunCalls.mockImplementation((_id, opts = {}) => {
+      const tasks =
+        opts.page === 2 ? [task("p1", "late", 1)] : TASKS.slice(0, 3);
+      return {
+        tasks,
+        columns: [],
+        groups: [
+          {
+            label: "Refunds",
+            rows: tasks,
+            count: tasks.length,
+            measured: tasks.length,
+            passed: 0,
+            agg: { evals: {} },
+          },
+        ],
+        facets: {},
+        count: 4,
+        totalPages: 2,
+        isLoading: false,
+      };
+    });
+    const onAskCalls = vi.fn();
+    renderTable({ onAskCalls });
+    await openRows(user);
+    await user.click(rowBox("refund · Trial 1"));
+    await user.click(screen.getByRole("button", { name: "Go to page 2" }));
+    await user.click(rowBox("late · Trial 1"));
+
+    await user.click(askButton());
+
+    await waitFor(() => expect(onAskCalls).toHaveBeenCalledWith(["r1", "p1"]));
+  });
+
   // A5
   it("keeps its own reason, apart from re-run's", async () => {
     const user = userEvent.setup();

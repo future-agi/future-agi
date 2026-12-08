@@ -250,6 +250,7 @@ function RunTraceTableStub({
   onRerunScenarios,
   onRerunInRun,
   onAskCalls,
+  askDisabledReason,
 }) {
   useEffect(() => {
     onQueryChange?.(TABLE_QUERY);
@@ -289,6 +290,7 @@ function RunTraceTableStub({
           ask ticked
         </button>
       )}
+      <span>{`ask-off:${askDisabledReason ?? "-"}`}</span>
       {onRerunInRun && <span>rerun-in-run</span>}
       <button
         type="button"
@@ -312,6 +314,7 @@ RunTraceTableStub.propTypes = {
   onRerunScenarios: PropTypes.func,
   onRerunInRun: PropTypes.func,
   onAskCalls: PropTypes.func,
+  askDisabledReason: PropTypes.string,
 };
 vi.mock("../trace/RunTraceTable", () => ({ default: RunTraceTableStub }));
 vi.mock("../CallDrawer", () => ({
@@ -2718,5 +2721,20 @@ describe("RunDetail — asking about ticked calls", () => {
     renderDetail({ backed: false });
 
     expect(screen.queryByRole("button", { name: "ask ticked" })).toBeNull();
+  });
+
+  // C5
+  it("gives the table's question the Evaluate tab's reason, not re-run's", () => {
+    useRunDetail.mockReturnValue({
+      identity: { ...IDENTITY, status: "running" },
+      stats: STATS,
+    });
+    renderDetail();
+
+    expect(
+      screen.getByText(
+        "ask-off:Wait for this run to finish before asking about its trials.",
+      ),
+    ).toBeInTheDocument();
   });
 });

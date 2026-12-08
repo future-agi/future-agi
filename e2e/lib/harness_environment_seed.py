@@ -522,6 +522,9 @@ def seed_environment(
     case is proved, so a flow about something else is not held back for validation. A key the
     dict leaves out has no proof. ``archived`` keys are archived with their content kept.
     """
+    # Refused before anything is written, so a refused call leaves no Environment behind.
+    if chat_calls is not None and not chat_calls:
+        raise ValueError("chat_calls needs at least one call; leave it out for no run")
     from simulate.models import (
         AgentDefinition,
         AgentVersion,
@@ -664,8 +667,6 @@ def seed_environment(
         else {}
     )
     if chat_calls is not None:
-        if not chat_calls:
-            raise ValueError("chat_calls needs at least one call; leave it out for no run")
         if trial:
             raise ValueError("chat_calls and trial each make the run; pick one")
         if len(chat_calls) > len(documents):

@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import { useState } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
 
@@ -8,18 +9,22 @@ vi.mock("@tanstack/react-query", async (orig) => ({
   ...(await orig()),
   useQueryClient: () => ({ invalidateQueries: vi.fn(), setQueryData: vi.fn() }),
 }));
+// The run's saved results; none by default, so the tab opens on a composer.
+let savedAsks = [];
 vi.mock("src/api/simulate-environments/runAsks", async (orig) => ({
   ...(await orig()),
-  // No saved results yet, so the tab opens on a composer.
   useRunAsks: () => ({
-    data: { pages: [{ results: [] }] },
+    data: { pages: [{ results: savedAsks }] },
     isLoading: false,
     error: null,
     hasNextPage: false,
     fetchNextPage: vi.fn(),
     isFetchingNextPage: false,
   }),
-  useRunAsk: () => ({ data: null, error: null }),
+  useRunAsk: (_executionId, id) => ({
+    data: savedAsks.find((ask) => ask.id === id) ?? null,
+    error: null,
+  }),
 }));
 vi.mock("../useRunCallIndex", () => ({
   default: () => ({
@@ -29,26 +34,83 @@ vi.mock("../useRunCallIndex", () => ({
     passedIds: ["c2", "c3"],
   }),
 }));
-vi.mock("../TrialAnswersView", () => ({ default: () => null }));
-// The composer shows the ids it was given, and offers a way to say they were used.
-vi.mock("../AskTrialsComposer", () => ({
-  default: ({ selectedIds, onSelectionUsed }) => (
+// A result shows its id, and offers Ask again.
+vi.mock("../TrialAnswersView", () => ({
+  default: ({ ask, onAskAgain }) => (
     <div>
-      {`ask composer:${selectedIds ? selectedIds.join(",") : "-"}`}
-      {onSelectionUsed && (
-        <button type="button" onClick={onSelectionUsed}>
-          ask used
-        </button>
-      )}
+      {`answers:${ask.id}`}
+      <button type="button" onClick={onAskAgain}>
+        ask again
+      </button>
     </div>
   ),
 }));
+// The composer shows the ids it was mounted with (a new hand-off must mount a
+// new one), and offers its ways out: used, cancel, launch on another scope.
+vi.mock("../AskTrialsComposer", async () => {
+  const { useState: useMountState } = await import("react");
+  const { default: PropTypes } = await import("prop-types");
+  const Composer = ({ selectedIds, onSelectionUsed, onCancel, onLaunched }) => {
+    const [ids] = useMountState(selectedIds);
+    return (
+      <div>
+        {`ask composer:${ids ? ids.join(",") : "-"}`}
+        {onSelectionUsed && (
+          <button type="button" onClick={onSelectionUsed}>
+            ask used
+          </button>
+        )}
+        {onCancel && (
+          <button type="button" onClick={onCancel}>
+            cancel
+          </button>
+        )}
+        <button type="button" onClick={() => onLaunched("a2")}>
+          launch on all
+        </button>
+      </div>
+    );
+  };
+  Composer.propTypes = {
+    selectedIds: PropTypes.arrayOf(PropTypes.string),
+    onSelectionUsed: PropTypes.func,
+    onCancel: PropTypes.func,
+    onLaunched: PropTypes.func,
+  };
+  return { default: Composer };
+});
 
 const { default: EvaluateTab } = await import("../EvaluateTab");
 
 const HANDED = { callIds: ["c2", "c3"], seq: 1 };
+const SAVED = { id: "a1", question: "Why did it fail?" };
+beforeEach(() => {
+  savedAsks = [];
+});
 const renderTab = (props = {}) =>
   render(<EvaluateTab executionId="ex1" runLabel="Run 2" {...props} />);
+
+// The run page as it holds a hand-off: the tab is mounted only while open, and
+// the held calls clear when the tab says they were used.
+function RunPage() {
+  const [askFor, setAskFor] = useState(HANDED);
+  const [open, setOpen] = useState(true);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen((was) => !was)}>
+        switch tab
+      </button>
+      {open && (
+        <EvaluateTab
+          executionId="ex1"
+          runLabel="Run 2"
+          askFor={askFor}
+          onAskCallsUsed={() => setAskFor(null)}
+        />
+      )}
+    </>
+  );
+}
 
 describe("EvaluateTab — calls handed over from the run's table", () => {
   // D1
@@ -88,6 +150,52 @@ describe("EvaluateTab — calls handed over from the run's table", () => {
   // D5 (guard: passes on the base)
   it("gives the composer no calls when none were handed over", () => {
     renderTab();
+
+    expect(screen.getByText("ask composer:-")).toBeInTheDocument();
+  });
+
+  // D6
+  it("opens on the hand-off even when the run has saved results", () => {
+    savedAsks = [SAVED];
+    renderTab({ askFor: HANDED, onAskCallsUsed: vi.fn() });
+
+    expect(screen.getByText("ask composer:c2,c3")).toBeInTheDocument();
+  });
+
+  // D7
+  it("a cancelled hand-off isn't opened again when the tab comes back", async () => {
+    savedAsks = [SAVED];
+    const user = userEvent.setup();
+    render(<RunPage />);
+    expect(screen.getByText("ask composer:c2,c3")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "cancel" }));
+    await user.click(screen.getByRole("button", { name: "switch tab" }));
+    await user.click(screen.getByRole("button", { name: "switch tab" }));
+
+    expect(screen.getByText("answers:a1")).toBeInTheDocument();
+    expect(screen.queryByText(/ask composer/)).not.toBeInTheDocument();
+  });
+
+  // D8
+  it("a launch on another scope lets the hand-off go", async () => {
+    const user = userEvent.setup();
+    const onAskCallsUsed = vi.fn();
+    renderTab({ askFor: HANDED, onAskCallsUsed });
+
+    await user.click(screen.getByRole("button", { name: "launch on all" }));
+
+    expect(onAskCallsUsed).toHaveBeenCalled();
+  });
+
+  // D9
+  it("Ask again never gets the handed-over calls", async () => {
+    savedAsks = [SAVED];
+    const user = userEvent.setup();
+    renderTab({ askFor: HANDED, onAskCallsUsed: vi.fn() });
+    await user.click(screen.getByRole("button", { name: "cancel" }));
+
+    await user.click(screen.getByRole("button", { name: "ask again" }));
 
     expect(screen.getByText("ask composer:-")).toBeInTheDocument();
   });

@@ -152,8 +152,8 @@ export default function RunDetail({
     setTab("tasks");
   };
   // Calls ticked in the table and handed to the Evaluate tab. Each hand-off gets
-  // a new seq, so it opens a fresh composer. Cleared once an ask on them
-  // launches, or when the run changes.
+  // a new seq, so it opens a fresh composer. Cleared once the person leaves that
+  // composer; another run is another page (the page is keyed by the run).
   const [askFor, setAskFor] = useState(null);
   const askSeq = useRef(0);
   const askCalls = (callIds) => {
@@ -161,7 +161,6 @@ export default function RunDetail({
     setAskFor({ callIds, seq: askSeq.current });
     setTab("evaluate");
   };
-  useEffect(() => setAskFor(null), [executionId]);
   const [addingEvals, setAddingEvals] = useState(false);
   // The calls table's failed load. On "Test runs" the table feeds the header,
   // so the header's own read is off and can't fail.
