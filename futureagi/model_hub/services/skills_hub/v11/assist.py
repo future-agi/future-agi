@@ -1109,6 +1109,7 @@ def create_assist_proposal(
             },
         )
         resolved = snapshot["resolved"]
+        source_cap = resolved.get("source_payload_expires_at")
         proposal = HubSkillAssistProposal.objects.create(
             job=job,
             skill=skill,
@@ -1116,6 +1117,7 @@ def create_assist_proposal(
             base_revision=resolved["base_revision"],
             base_digest=resolved["base_digest"],
             input=snapshot,
+            payload_expires_at=parse_datetime(source_cap) if source_cap else None,
             input_fingerprint=plan["input_fingerprint"],
             prompt_version=snapshot["prompt_version"],
             model_config=configuration["model"],
@@ -1404,7 +1406,10 @@ async def generate_assist_proposal(*, scope: SkillScope, proposal_id: UUID) -> d
         mark_in_flight,
         settle_call,
     )
-    from model_hub.services.skills_hub.v11.model_calls import complete_skill_turn
+    from model_hub.services.skills_hub.v11.model_calls import (
+        EvidenceExpiredBeforeSendError,
+        complete_skill_turn,
+    )
 
     prepared = await sync_to_async(_prepare_generation)(
         scope=scope, proposal_id=proposal_id
@@ -1412,6 +1417,7 @@ async def generate_assist_proposal(*, scope: SkillScope, proposal_id: UUID) -> d
     if prepared is None:
         return {"id": str(proposal_id), "already_claimed": True}
     proposal, call, connection, expires_at = prepared
+    expired_before_send = False
     result = None
     error: dict | None = None
     try:
@@ -1454,6 +1460,7 @@ async def generate_assist_proposal(*, scope: SkillScope, proposal_id: UUID) -> d
             output=output,
         )
     except SkillsHubError as exc:
+        expired_before_send = isinstance(exc, EvidenceExpiredBeforeSendError)
         # Domain messages are sanitized; raw provider exceptions never enter evidence.
         error = {
             "code": exc.code,
@@ -1475,7 +1482,11 @@ async def generate_assist_proposal(*, scope: SkillScope, proposal_id: UUID) -> d
         )
         raise
     await sync_to_async(settle_call)(
-        call_id=call.pk, generation=call.claim_generation, result=result, error=error
+        call_id=call.pk,
+        generation=call.claim_generation,
+        result=result,
+        error=error,
+        expired_before_send=expired_before_send,
     )
     return await sync_to_async(finish_job)(
         scope=scope, job_id=proposal_id, failure_code=error["code"] if error else None

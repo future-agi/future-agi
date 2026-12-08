@@ -477,6 +477,7 @@ def settle_call(
     generation: int,
     result: CompletionResult | None,
     error: dict | None,
+    expired_before_send: bool = False,
 ) -> None:
     parent = HubSkillModelCall.objects.select_related("job").get(id=call_id)
     with transaction.atomic():
@@ -494,16 +495,18 @@ def settle_call(
             ).exists()
         scope = SkillScope(job.organization_id, job.workspace_id)
         reservation_id = spend_policy.text_call_reservation_id(call=call)
+        unsent = call.started_at is None or (expired_before_send and result is None)
         if call.started_at is not None:
+            actual_usd = (
+                result.estimated_cost_usd
+                if result is not None and result.usage is not None
+                else None
+            )
             spend_policy.settle_paid_call(
                 scope=scope,
                 reservation_id=reservation_id,
                 generation=generation,
-                actual_usd=(
-                    result.estimated_cost_usd
-                    if result is not None and result.usage is not None
-                    else None
-                ),
+                actual_usd=Decimal(0) if unsent else actual_usd,
                 sender_stopped=True,
             )
         else:
@@ -512,13 +515,7 @@ def settle_call(
             )
         # Local transport has settled. Unknown usage still retains its entire spend reservation.
         call.finished_at = timezone.now()
-        call.state = (
-            "completed"
-            if result
-            else "unknown"
-            if call.started_at is not None
-            else "failed"
-        )
+        call.state = "completed" if result else "failed" if unsent else "unknown"
         if result:
             call.provider_request_id, call.returned_model = (
                 result.provider_request_id,
@@ -548,7 +545,7 @@ def settle_call(
             job.known_input_tokens += result.usage["input_tokens"]
             job.known_output_tokens += result.usage["output_tokens"]
             job.known_estimate_usd += result.estimated_cost_usd
-        elif call.started_at is None:
+        elif unsent:
             job.reserved_tokens = max(0, job.reserved_tokens - call.reserved_tokens)
             job.reserved_estimate_usd = max(
                 Decimal(0), job.reserved_estimate_usd - call.reserved_estimate_usd
@@ -913,7 +910,9 @@ def finish_job(
                         resolved.get("source_payload_expires_at"),
                     )
                     HubSkillAssistProposal.objects.filter(
-                        job=job, payload_expires_at__isnull=True
+                        Q(payload_expires_at__isnull=True)
+                        | Q(payload_expires_at__gt=expires_at),
+                        job=job,
                     ).update(payload_expires_at=expires_at)
         if job.status in TERMINAL_JOB_STATUSES:
             from model_hub.models.skills_hub_r3 import HubSkillSpendReservation

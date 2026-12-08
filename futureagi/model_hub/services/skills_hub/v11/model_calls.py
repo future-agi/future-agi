@@ -265,9 +265,13 @@ def _normal_message(raw: dict) -> dict:
     return message
 
 
+class EvidenceExpiredBeforeSendError(SkillsHubError):
+    """The local expiry check stopped the request before provider transport."""
+
+
 def require_live_evidence(expires_at: datetime | None) -> None:
     if expires_at is not None and timezone.now() >= expires_at:
-        raise SkillsHubError(
+        raise EvidenceExpiredBeforeSendError(
             "evidence_expired", "Detailed evidence expired.", status=410
         )
 

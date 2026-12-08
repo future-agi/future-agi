@@ -635,16 +635,16 @@ def run_checks(
     if strict_paths:
         # A generated change must not introduce secrets (including in a name)
         # or executable content. Match file identities before display redaction.
+        flagged = {item["path"] for item in items if item["code"] == "secret_suspected"}
         for path in sorted(strict_paths):
+            content = texts.get(path, "")
             if _secret_matches(path) or any(secret in path for secret in secrets):
-                items.append(
-                    _item(
-                        "secret_suspected",
-                        "error",
-                        "Remove the credential from the file name.",
-                        path=path,
-                    )
-                )
+                message = "Remove the credential from the file name."
+            elif path not in flagged and any(secret in content for secret in secrets):
+                message = "Remove the credential from the file content."
+            else:
+                continue
+            items.append(_item("secret_suspected", "error", message, path=path))
         for item in items:
             if item.get("path") in strict_paths and item["code"] in {
                 "secret_suspected",

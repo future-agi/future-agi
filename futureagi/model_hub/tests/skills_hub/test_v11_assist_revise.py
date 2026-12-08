@@ -138,6 +138,20 @@ def test_existing_overlap_in_an_unchanged_file_does_not_block(base_files):
     assert output["proposal"]["changed_paths"] == ["references/refunds.md"]
 
 
+def test_revision_checks_known_credentials_only_on_changed_paths(base_files):
+    value = "fixture-0123456789abcdef"
+    base_files[1]["content"] += f"token: {value}\n"
+    args = {"kind": "revise", "name": "help-desk", "files": base_files}
+
+    allowed = validate_assist_output(content=revision([NEW_FILE]), **args)
+    assert allowed["proposal"]["changed_paths"] == [NEW_FILE["path"]]
+
+    copied = {**NEW_FILE, "content": f"Reference value: {value}\n"}
+    with pytest.raises(SkillsHubError) as error:
+        validate_assist_output(content=revision([copied]), **args)
+    assert error.value.code == "assist_output_invalid"
+
+
 def test_changed_file_with_a_prior_overlap_cannot_copy_another_answer(base_files):
     base_files[1]["content"] += PROMPT
     policy = base_files[1]
@@ -739,6 +753,7 @@ def test_expired_failure_evidence_is_never_sent(
     provider_stub,
     while_queued,
 ):
+    from model_hub.services.skills_hub.r3.spend_policy import spend_summary
     from model_hub.services.skills_hub.v11 import jobs
 
     now = timezone.now()
@@ -762,7 +777,30 @@ def test_expired_failure_evidence_is_never_sent(
         assert generate(revise_principal, proposal)["status"] == "failed"
         proposal.job.refresh_from_db()
         assert proposal.job.failure_code == "evidence_expired"
+        summary = spend_summary(principal=revise_principal)
+        assert Decimal(summary["remaining_usd"]) == Decimal(summary["period_limit_usd"])
+        assert Decimal(summary["unknown_reserved_usd"]) == 0
     provider_stub.assert_not_called()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_purge_clears_queued_revision_at_source_expiry(
+    monkeypatch, make_source_run, revise_request, accept_revision
+):
+    from model_hub.services.skills_hub.v11.jobs import purge_expired_payloads
+
+    run, failing, _ = make_source_run()
+    proposal, _, _ = accept_revision(revise_request(run, [failing["id"]]))
+    proposal.refresh_from_db()
+    assert proposal.payload_expires_at == run.payload_expires_at
+    assert proposal.input["messages"]
+
+    monkeypatch.setattr(timezone, "now", lambda: run.payload_expires_at)
+    purge_expired_payloads()
+    proposal.refresh_from_db()
+    assert proposal.job.status == "queued"
+    assert proposal.input is None
+    assert proposal.payload_purged_at == run.payload_expires_at
 
 
 @pytest.mark.django_db(transaction=True)
