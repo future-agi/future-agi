@@ -1385,6 +1385,36 @@ def on_red(manifest: dict, failure: str, signal: str = "checks") -> dict:
     }
 
 
+# A rollup with a required check missing and every workflow run on its head
+# finished this long ago is rebuilt (GitHub.stalled_checks): the check will
+# never come. Long enough for a run GitHub is slow to create.
+STALL_MINUTES = 30
+
+
+def stalled_candidate(rollup: dict) -> bool:
+    """A required check is missing and none is still running: only then are
+    the head's runs read (one call), to see whether any can still report."""
+    states = set(rollup["checks"].values())
+    return "missing" in states and "pending" not in states
+
+
+def stalled(runs: list, now: float) -> str | None:
+    """Why the head's missing required check never comes, or None: every run
+    on the head finished (startup_failure ones make no check run) over
+    STALL_MINUTES ago. No run at all is not stalled: GitHub may not have
+    created them yet."""
+    if not runs or any(r.get("status") != "completed" for r in runs):
+        return None
+    done = max((iso_seconds(r.get("updated_at")) or 0 for r in runs), default=0)
+    if now - done < STALL_MINUTES * 60:
+        return None
+    names = sorted({str(r.get("name")) for r in runs if r.get("conclusion") == "startup_failure"})
+    return (
+        f"a required check never reported ({', '.join(names) or 'no run made it'} "
+        f"{'ended startup_failure' if names else ''}); every run on the head ended {STALL_MINUTES}+ min ago"
+    )
+
+
 def red_signal(rollup: dict, now: float | None = None) -> str | None:
     """Where a rollup went red: 'queue' (removed), 'checks' (a required check
     of its own PR run) or None. A red check that is not required blames no
@@ -2125,6 +2155,11 @@ def rollup_action(
                 "drop": [],
                 "why": f"the queue removed it ({rollup['last_removal_reason']}), not a person",
             }
+    if rollup.get("stalled"):
+        # A required check that can never come (a startup_failure run makes
+        # no check run): red_signal would wait for it forever and the rollup
+        # would hold its slot. A new head starts every workflow again.
+        return {"action": "rebuild", "drop": [], "why": rollup["stalled"]}
     signal = red_signal(rollup, now)
     held = manifest.get("held")
     if paused and (signal or held):
@@ -2344,6 +2379,7 @@ def plan(
     for rollup in rollups:
         # The loop's memory (track_unmergeable): read only with the check on.
         rollup["unmergeable_since"] = (data.get("unmergeable_since") or {}).get(rollup["number"])
+        rollup["stalled"] = (data.get("stalled") or {}).get(rollup["number"])
 
     actions, reserved, evicted, held, solo = [], {}, {}, {}, []
     on_dev = dev_claims(data)
@@ -3555,6 +3591,15 @@ class GitHub:
             stamps = [iso_seconds(r.get("created_at")) for r in runs.get("workflow_runs", [])]
             stamps = [t for t in stamps if t is not None]
             started[oid] = min(stamps) if stamps else None
+
+    def stalled_checks(self, sha: str, now: float) -> str | None:
+        """stalled() for one rollup head; an unread listing is not stalled."""
+        try:
+            out = self.call("GET", f"repos/{self.repo}/actions/runs?head_sha={sha}&per_page=100")
+        except WRITE_ERRORS as err:
+            print(f"::warning title=train stalled check::{sha[:12]} not read: {err}", flush=True)
+            return None
+        return stalled([r for r in (out or {}).get("workflow_runs") or [] if not own_run(r)], now)
 
     def red_outside_required(self, sha: str) -> dict:
         """red_outside_required() for one rollup head, with each red job
@@ -4815,8 +4860,13 @@ def tick(
         return [j for j in jobs if j["job"] in then_dev[(j["workflow"], at)]]
 
     data["nonrequired_red"] = {}
+    data["stalled"] = {}
     for node in data["repository"]["rollups"]["nodes"]:
         rollup = rollup_view(node, cfg, required)
+        if rollup and not rollup["in_queue"] and stalled_candidate(rollup):
+            why = reader.stalled_checks(rollup["head_sha"], data.get("now") or time.time())
+            if why:
+                data["stalled"][rollup["number"]] = why
         if (
             rollup
             and not rollup["in_queue"]

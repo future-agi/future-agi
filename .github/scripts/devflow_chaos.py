@@ -1226,6 +1226,7 @@ def run_json(w: World, r: Run) -> dict:
         "id": r.id, "name": r.name, "path": f".github/workflows/{r.file}", "head_sha": r.head,
         "head_branch": r.branch, "event": r.event, "status": r.status, "conclusion": r.conclusion,
         "created_at": iso(r.created), "run_started_at": iso(r.started or r.created), "run_attempt": r.attempt,
+        "updated_at": iso(r.completed or r.started or r.created),
         "html_url": f"https://github.com/{REPO}/actions/runs/{r.id}", "workflow_id": hash(r.file) % 10**6,
         "display_title": r.display or "",
     }
