@@ -106,8 +106,10 @@ class GitHubInstallView(APIView):
     def post(self, request):
         organization = getattr(request, "organization", None)
         workspace = getattr(request, "workspace", None)
-        if not can_manage_org_github(request.user, organization) or (
-            workspace is not None and workspace.organization_id != organization.id
+        if (
+            organization is None
+            or not can_manage_org_github(request.user, organization)
+            or (workspace is not None and workspace.organization_id != organization.id)
         ):
             return _error(
                 "Organization admin access is required to connect GitHub.", 403

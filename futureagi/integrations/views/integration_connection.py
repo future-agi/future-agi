@@ -39,7 +39,10 @@ from integrations.serializers.integration_connection import (
 )
 from integrations.services.base import get_integration_service
 from integrations.services.credentials import CredentialManager
-from integrations.services.github_app import can_manage_org_github
+from integrations.services.github_app import (
+    can_manage_org_github,
+    disconnect_org_github_connections,
+)
 from integrations.services.registry import ensure_services_loaded
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
@@ -578,13 +581,15 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
     def destroy(self, request, *args, **kwargs):
         try:
             instance = self.get_object()
-            if instance.platform in ORG_SCOPED_PLATFORMS and not can_manage_org_github(
-                request.user, instance.organization
-            ):
-                return _error_response(
-                    "Organization admin access is required to disconnect GitHub.",
-                    status.HTTP_403_FORBIDDEN,
-                )
+            if instance.platform in ORG_SCOPED_PLATFORMS:
+                if not can_manage_org_github(request.user, instance.organization):
+                    return _error_response(
+                        "Organization admin access is required to disconnect GitHub.",
+                        status.HTTP_403_FORBIDDEN,
+                    )
+                if instance.platform == IntegrationPlatform.GITHUB:
+                    disconnect_org_github_connections(instance.organization)
+                    return _success_response({"deleted": True})
             if instance.platform == IntegrationPlatform.SLACK:
                 instance.encrypted_credentials = CredentialManager.encrypt({})
                 instance.save(update_fields=["encrypted_credentials"])

@@ -891,6 +891,85 @@ class TestSourceListing:
         github_connection.refresh_from_db()
         assert github_connection.status == ConnectionStatus.ACTIVE
 
+    def test_disconnecting_github_removes_all_preexisting_workspace_connections_in_org(
+        self, auth_client, organization, workspace, user
+    ):
+        from simulate.services.harness_github import _workspace_installation
+
+        other_workspace = Workspace.objects.create(
+            name="Legacy second workspace",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        c1 = IntegrationConnection.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            created_by=user,
+            platform=IntegrationPlatform.GITHUB,
+            display_name="legacy-org-one",
+            host_url=github_app.HOST_URL,
+            encrypted_credentials=CredentialManager.encrypt({"installation_id": "111"}),
+            external_project_name="111",
+            status=ConnectionStatus.ACTIVE,
+            backfill_completed=True,
+        )
+        c2 = IntegrationConnection.no_workspace_objects.create(
+            organization=organization,
+            workspace=other_workspace,
+            created_by=user,
+            platform=IntegrationPlatform.GITHUB,
+            display_name="legacy-org-two",
+            host_url=github_app.HOST_URL,
+            encrypted_credentials=CredentialManager.encrypt({"installation_id": "222"}),
+            external_project_name="222",
+            status=ConnectionStatus.ACTIVE,
+            backfill_completed=True,
+        )
+
+        response = auth_client.delete(f"/integrations/connections/{c2.id}/")
+
+        assert response.status_code == 200
+        assert not IntegrationConnection.no_workspace_objects.filter(
+            id__in=[c1.id, c2.id]
+        ).exists()
+        assert _workspace_installation(organization.id, other_workspace.id) is None
+        assert not github_app.installation_connected(
+            organization_id=organization.id,
+            workspace_id=workspace.id,
+            installation_id="111",
+        )
+        assert not github_app.installation_connected(
+            organization_id=organization.id,
+            workspace_id=other_workspace.id,
+            installation_id="222",
+        )
+
+    def test_complete_falls_back_to_default_workspace_if_initiating_workspace_deactivated(
+        self, api_client, auth_client, organization, workspace, user, github
+    ):
+        other_workspace = Workspace.objects.create(
+            name="Ephemeral workspace",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        state = _state(organization, other_workspace, user)
+        other_workspace.is_active = False
+        other_workspace.save(update_fields=["is_active"])
+
+        outcome = _callback(
+            api_client, state, client=auth_client, code="code", installation_id="42"
+        )
+
+        assert outcome == "connected"
+        connection = IntegrationConnection.no_workspace_objects.get(
+            organization=organization, platform=IntegrationPlatform.GITHUB
+        )
+        assert connection.workspace_id == workspace.id
+
 
 def _without_request_organization(request, user, workspace, url):
     """Call the view behind ``url`` with a workspace but no request organization,

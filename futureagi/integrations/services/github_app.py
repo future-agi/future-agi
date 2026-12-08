@@ -256,7 +256,7 @@ def can_manage_org_github(user: Any, organization: Organization | None) -> bool:
 
     GitHub App connections are shared across every workspace in the
     organization, so connecting or disconnecting one requires organization-wide
-    admin/owner access (``has_global_workspace_access``) — preventing a user
+    admin/owner access (``has_global_workspace_access``), preventing a user
     confined to a single workspace from claiming or breaking GitHub access for
     other workspaces.
     """
@@ -570,21 +570,20 @@ def complete_github_install(
     try:
         user = user_model.objects.get(pk=user_id)
         organization = Organization.objects.get(pk=organization_id)
-        workspace = (
-            Workspace.objects.get(
-                pk=workspace_id, organization=organization, is_active=True
-            )
-            if workspace_id is not None
-            else None
-        )
     except (
         user_model.DoesNotExist,
         Organization.DoesNotExist,
-        Workspace.DoesNotExist,
     ) as exc:
         raise ValueError(
             "The GitHub installation no longer matches an organization."
         ) from exc
+    workspace = (
+        Workspace.objects.filter(
+            pk=workspace_id, organization=organization, is_active=True
+        ).first()
+        if workspace_id is not None
+        else None
+    )
     if not can_manage_org_github(user, organization):
         raise ValueError("The user can no longer connect GitHub in this organization.")
     if setup_action == "request":
@@ -603,6 +602,33 @@ def complete_github_install(
         account=account,
         suspended=suspended,
     )
+
+
+def disconnect_org_github_connections(organization: Organization) -> int:
+    """Soft-delete all live GitHub connections for ``organization``.
+
+    Clears every pre-existing per-workspace GitHub connection in the
+    organization inside one transaction so disconnecting GitHub never falls
+    back silently to an older workspace's installation, and drops any cached
+    repository lists for the disconnected installations.
+    """
+    now = timezone.now()
+    with transaction.atomic():
+        Organization.objects.select_for_update().get(pk=organization.pk)
+        connections = (
+            IntegrationConnection.no_workspace_objects.select_for_update().filter(
+                organization=organization,
+                platform=IntegrationPlatform.GITHUB,
+            )
+        )
+        installation_ids = list(
+            connections.values_list("external_project_name", flat=True)
+        )
+        changed = connections.update(deleted=True, deleted_at=now, updated_at=now)
+    for installation_id in installation_ids:
+        if installation_id:
+            forget_repositories(str(installation_id))
+    return changed
 
 
 def installation_connected(
