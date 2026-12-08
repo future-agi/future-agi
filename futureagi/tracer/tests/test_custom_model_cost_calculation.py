@@ -63,6 +63,7 @@ class TestCustomModelCostCalculation:
             model="my-custom-llm",
             organization_id=str(self.organization.id),
             project_type="observe",
+            workspace=self.workspace,
         )
         assert cost == pytest.approx(2.50)
 
@@ -73,6 +74,7 @@ class TestCustomModelCostCalculation:
             model="my-custom-llm",
             organization_id=str(self.organization.id),
             project_type="observe",
+            workspace=self.workspace,
         )
         assert cost == pytest.approx(2.50 + 10.00)
 
@@ -84,6 +86,7 @@ class TestCustomModelCostCalculation:
             model="my-custom-llm",
             organization_id=str(self.organization.id),
             project_type="observe",
+            workspace=self.workspace,
         )
         assert cost == pytest.approx(2.50 * 1_000 / 1_000_000)
 
@@ -98,8 +101,28 @@ class TestCustomModelCostCalculation:
             completion_tokens=0,
             model=self.custom_model.user_model_id,
             organization_id=str(self.organization.pk),
+            workspace=self.workspace,
             **kwargs,
         ) == pytest.approx(expected)
+
+    def test_custom_rate_needs_the_spans_workspace(self):
+        """Without a workspace in the organization no custom rate applies."""
+        other = Organization.objects.create(name="Other Cost Org")
+        foreign = Workspace.objects.create(
+            name="Other Cost Workspace", organization=other, created_by=self.user
+        )
+        for workspace in (None, foreign):
+            assert (
+                calculate_cost_from_tokens(
+                    prompt_tokens=1_000_000,
+                    completion_tokens=0,
+                    model="my-custom-llm",
+                    organization_id=str(self.organization.id),
+                    project_type="observe",
+                    workspace=workspace,
+                )
+                == 0
+            )
 
 
 @pytest.mark.parametrize(
@@ -170,6 +193,201 @@ def test_observe_bulk_create_estimates_only_missing_cost(
     assert (
         ObservationSpan.objects.get(trace=trace, name="experiment control").cost == 2500
     )
+
+
+@pytest.mark.django_db
+def test_observe_bulk_prices_dotted_claude(
+    auth_client, observe_project, session_trace, custom_rate, monkeypatch
+):
+    from tracer.utils import otel
+
+    # Only the dashed Claude key is listed. A second key is also priced by the org.
+    rates = {"claude-sonnet-5-5": (2e-6, 1e-5), custom_rate.user_model_id: (1e-6, 0)}
+    monkeypatch.setattr(otel, "model_cost", rates)
+
+    def token_cost(*, model, prompt_tokens, completion_tokens):
+        input_rate, output_rate = rates[model]
+        return prompt_tokens * input_rate, completion_tokens * output_rate
+
+    monkeypatch.setattr(otel, "cost_per_token", token_cost)
+    span = {
+        "name": "dotted estimate",
+        "project": str(observe_project.pk),
+        "trace": str(session_trace.pk),
+        "observation_type": "llm",
+        "model": "claude-sonnet-5.5",
+        "prompt_tokens": 1000,
+        "completion_tokens": 500,
+    }
+    custom_span = {**span, "name": "org estimate", "model": custom_rate.user_model_id}
+    response = auth_client.post(
+        "/tracer/observation-span/bulk_create/",
+        {"spans": [span, custom_span]},
+        format="json",
+    )
+    assert response.status_code == 200
+    stored = ObservationSpan.objects.get(trace=session_trace, name=span["name"])
+    assert stored.model == span["model"]
+    assert stored.cost == pytest.approx(0.007)
+    custom = ObservationSpan.objects.get(trace=session_trace, name=custom_span["name"])
+    assert custom.cost == pytest.approx(0.0075)
+
+
+def _catalogue(monkeypatch, rates):
+    from tracer.utils import otel
+
+    monkeypatch.setattr(otel, "model_cost", rates)
+
+    def token_cost(*, model, prompt_tokens, completion_tokens):
+        rate = rates[model]
+        return (
+            prompt_tokens * rate["input_cost_per_token"],
+            completion_tokens * rate.get("output_cost_per_token", 0),
+        )
+
+    monkeypatch.setattr(otel, "cost_per_token", token_cost)
+
+
+@pytest.mark.django_db
+def test_observe_bulk_prices_provider_prefixed_claude(
+    auth_client, observe_project, session_trace, monkeypatch
+):
+    # Only Anthropic's bare dashed key is listed.
+    _catalogue(
+        monkeypatch,
+        {
+            "claude-sonnet-5-5": {
+                "input_cost_per_token": 2e-6,
+                "output_cost_per_token": 1e-5,
+                "litellm_provider": "anthropic",
+            },
+        },
+    )
+    expected = {
+        "anthropic/claude-sonnet-5.5": 0.007,
+        "anthropic/claude-sonnet-5-5": 0.007,
+        "other/claude-sonnet-5.5": 0,
+    }
+    span = {
+        "project": str(observe_project.pk),
+        "trace": str(session_trace.pk),
+        "observation_type": "llm",
+        "prompt_tokens": 1000,
+        "completion_tokens": 500,
+    }
+    response = auth_client.post(
+        "/tracer/observation-span/bulk_create/",
+        {"spans": [{**span, "name": model, "model": model} for model in expected]},
+        format="json",
+    )
+    assert response.status_code == 200
+    stored = ObservationSpan.objects.filter(trace=session_trace)
+    assert {row.name: (row.model, row.cost) for row in stored} == {
+        model: (model, pytest.approx(cost)) for model, cost in expected.items()
+    }
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("first", ["rated", "sibling"])
+def test_custom_rate_cache_is_scoped_to_workspace(
+    organization, user, monkeypatch, first
+):
+    """A rate in workspace A never prices B, and B's miss never hides A's rate."""
+    _catalogue(monkeypatch, {"catalogued-model": {"input_cost_per_token": 1e-6}})
+    rated, sibling = (
+        Workspace.objects.create(
+            name=f"Pricing {name}", organization=organization, created_by=user
+        )
+        for name in ("A", "B")
+    )
+    CustomAIModel.objects.create(
+        organization=organization,
+        workspace=rated,
+        user=user,
+        user_model_id="catalogued-model",
+        provider="openai",
+        input_token_cost=100,
+        output_token_cost=0,
+    )
+    order = [rated, sibling] if first == "rated" else [sibling, rated]
+    costs = {
+        workspace.pk: calculate_cost_from_tokens(
+            prompt_tokens=1_000,
+            completion_tokens=0,
+            model="catalogued-model",
+            organization_id=str(organization.pk),
+            project_type="observe",
+            workspace=workspace,
+        )
+        for workspace in order
+    }
+    assert costs == pytest.approx({rated.pk: 0.1, sibling.pk: 0.001})
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("project_type", ["observe", "experiment"])
+def test_catalogue_override_uses_configured_units(
+    organization, workspace, user, monkeypatch, project_type
+):
+    """A rate overriding a catalogue key is per million in every project type."""
+    _catalogue(monkeypatch, {"catalogued-model": {"input_cost_per_token": 1e-6}})
+    CustomAIModel.objects.create(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        user_model_id="catalogued-model",
+        provider="openai",
+        input_token_cost=2.5,
+        output_token_cost=0,
+    )
+    cost = calculate_cost_from_tokens(
+        prompt_tokens=1_000,
+        completion_tokens=0,
+        model="catalogued-model",
+        organization_id=str(organization.pk),
+        project_type=project_type,
+        workspace=workspace,
+    )
+    assert cost == pytest.approx(0.0025)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("failing", ["get", "set"])
+def test_observe_bulk_prices_through_cache_failure(
+    auth_client, observe_project, session_trace, custom_rate, monkeypatch, failing
+):
+    from tracer.utils import otel
+
+    stored = {}
+
+    class FailingCache:
+        def get(self, key):
+            if failing == "get":
+                raise ConnectionError("cache unavailable")
+            return stored.get(key)
+
+        def set(self, key, value, timeout):
+            if failing == "set":
+                raise ConnectionError("cache unavailable")
+            stored[key] = value
+
+    monkeypatch.setattr(otel, "cache", FailingCache())
+    span = {
+        "project": str(observe_project.pk),
+        "trace": str(session_trace.pk),
+        "observation_type": "llm",
+        "model": custom_rate.user_model_id,
+        "prompt_tokens": 1_000_000,
+    }
+    response = auth_client.post(
+        "/tracer/observation-span/bulk_create/",
+        {"spans": [{**span, "name": "first"}, {**span, "name": "second"}]},
+        format="json",
+    )
+    assert response.status_code == 200
+    assert dict(
+        ObservationSpan.objects.filter(trace=session_trace).values_list("name", "cost")
+    ) == {"first": 2.5, "second": 2.5}
 
 
 @pytest.mark.django_db(transaction=True)
