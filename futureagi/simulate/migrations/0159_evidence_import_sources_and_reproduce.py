@@ -6,7 +6,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("simulate", "0157_merge_ready_locks_and_image_world_inspection"),
+        ("simulate", "0158_harness_catalogue_entries_and_interest"),
     ]
 
     operations = [

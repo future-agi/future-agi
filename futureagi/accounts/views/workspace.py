@@ -15,6 +15,7 @@ from rest_framework.views import APIView
 from accounts.models import User
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.permissions import RefuseOrgApiKeyChanges, refuse_org_api_key_change
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     WorkspaceCreateRequestSerializer,
@@ -173,6 +174,9 @@ class WorkspaceManagementView(APIView):
         # Validate emails and role
         emails = request.validated_data.get("emails", [])
         role = request.validated_data.get("role", "")
+        if emails:
+            # Inviting members with the new workspace is a member change.
+            refuse_org_api_key_change(request)
 
         if not isinstance(emails, list):
             return self._gm.bad_request("Emails must be a list")
@@ -534,6 +538,8 @@ class WorkspaceManagementView(APIView):
     )
     def delete(self, request, workspace_id=None, *args, **kwargs):
         """Delete a workspace"""
+        # Deleting a workspace ends every membership in it.
+        refuse_org_api_key_change(request)
         if not workspace_id:
             return self._gm.bad_request("workspace_id is required")
 
@@ -574,7 +580,7 @@ class WorkspaceManagementView(APIView):
 
 
 class WorkspaceMembershipView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefuseOrgApiKeyChanges]
     _gm = GeneralMethods()
 
     @validated_request(
