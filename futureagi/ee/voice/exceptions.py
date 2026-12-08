@@ -1,6 +1,10 @@
 import json
 
 
+class VapiCallDataFetchError(Exception):
+    """The final call read failed before any provider data was stored."""
+
+
 class VapiApiError(Exception):
     """Raised when a VAPI API call returns a non-success status code."""
 

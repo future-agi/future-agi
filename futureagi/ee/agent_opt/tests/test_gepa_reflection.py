@@ -1,9 +1,12 @@
 """Unit tests for GEPAOptimizer reflection LM key plumbing."""
 
+import re
+
 import litellm
 import pytest
 
 from ee.agent_opt.optimizers.gepa import GEPAOptimizer
+from model_hub.utils.custom_model_credentials import PROVIDER_UNKNOWN
 
 
 class FakeResponse:
@@ -103,3 +106,103 @@ def test_transient_preflight_error_does_not_block(optimizer, monkeypatch):
 
     lm = optimizer._build_reflection_lm()
     assert lm("prompt") == "ok"
+
+
+def test_string_key_without_provider_is_forwarded_unchanged(optimizer, monkeypatch):
+    calls = []
+
+    def fake_completion(**kwargs):
+        calls.append(kwargs)
+        return FakeResponse("ok")
+
+    monkeypatch.setattr(litellm, "completion", fake_completion)
+    optimizer.api_key = "sk-org-key"
+    assert optimizer.api_key_provider is None
+
+    lm = optimizer._build_reflection_lm()
+    lm("prompt")
+    for call in calls:
+        assert call["model"] == "gemini/gemini-2.5-flash"
+        assert call["api_key"] == "sk-org-key"
+        assert "api_base" not in call
+        assert "custom_llm_provider" not in call
+
+
+def test_dict_credential_is_unpacked_for_reflection(monkeypatch):
+    calls = []
+
+    def fake_completion(**kwargs):
+        calls.append(kwargs)
+        return FakeResponse("improved")
+
+    monkeypatch.setattr(litellm, "completion", fake_completion)
+    optimizer = GEPAOptimizer(reflection_model="my-hosted-model")
+    optimizer.api_key = {
+        "api_key": "sk-synthetic-not-a-real-key",
+        "api_base": "https://llm.example.test/v1",
+    }
+    optimizer.api_key_provider = "openai"
+
+    lm = optimizer._build_reflection_lm()
+    assert lm("rewrite this prompt") == "improved"
+
+    assert len(calls) == 2  # auth pre-flight + reflection call
+    for call in calls:
+        assert isinstance(call["api_key"], str)
+        assert call["api_key"] == "sk-synthetic-not-a-real-key"
+        assert call["api_base"] == "https://llm.example.test/v1"
+        assert call["model"] == "openai/my-hosted-model"
+        assert not any(isinstance(value, dict) for value in call.values())
+
+
+def test_optimize_forwards_provider_from_kwargs(monkeypatch):
+    from ee.agent_opt.optimizers import gepa as gepa_module
+
+    calls = []
+
+    def fake_completion(**kwargs):
+        calls.append(kwargs)
+        return FakeResponse("ok")
+
+    class FakeGepaResult:
+        best_candidate = "seed prompt"
+        val_aggregate_scores = [0.5]
+        best_idx = 0
+
+    monkeypatch.setattr(litellm, "completion", fake_completion)
+    monkeypatch.setattr(
+        gepa_module, "optimize_anything", lambda **_kwargs: FakeGepaResult()
+    )
+    optimizer = GEPAOptimizer(reflection_model="my-hosted-model")
+
+    optimizer.optimize(
+        evaluator=None,
+        data_mapper=None,
+        dataset=[{"id": "row-1"}],
+        initial_prompts=["seed prompt"],
+        api_key={
+            "api_key": "sk-synthetic-not-a-real-key",
+            "api_base": "https://llm.example.test/v1",
+        },
+        api_key_provider="openai",
+    )
+
+    assert optimizer.api_key_provider == "openai"
+    assert calls, "auth pre-flight did not run"
+    assert calls[0]["api_key"] == "sk-synthetic-not-a-real-key"
+    assert calls[0]["model"] == "openai/my-hosted-model"
+
+
+def test_dict_credential_without_provider_raises_before_any_call(
+    optimizer, monkeypatch
+):
+    calls = []
+    monkeypatch.setattr(litellm, "completion", lambda **kw: calls.append(kw))
+    optimizer.api_key = {
+        "api_key": "sk-synthetic-not-a-real-key",
+        "api_base": "https://llm.example.test/v1",
+    }
+
+    with pytest.raises(ValueError, match=re.escape(PROVIDER_UNKNOWN)):
+        optimizer._build_reflection_lm()
+    assert calls == []

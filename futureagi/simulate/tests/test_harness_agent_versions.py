@@ -992,6 +992,7 @@ class TestPreflight:
         scan = {
             "api_keys": [],
             "detected_connectors": ["livekit"],
+            "optional_api_keys": [],
             "required_files": [],
             "scanned_files": 7,
         }

@@ -303,7 +303,7 @@ class ReleaseCredentialIsolationTests(unittest.TestCase):
                 self.assertNotIn(TOKEN, stdout.getvalue())
                 get.assert_not_called()
 
-    def test_workflow_token_is_only_on_two_acceptance_steps_with_unchanged_read_permissions(self):
+    def test_workflow_token_is_only_on_acceptance_steps_with_unchanged_read_permissions(self):
         from deploy.tests.test_update_release_static import load
         workflow = load(ROOT/'.github/workflows/update-ci.yml')
         self.assertEqual(workflow['permissions'], {'contents': 'read'})
@@ -322,7 +322,8 @@ class ReleaseCredentialIsolationTests(unittest.TestCase):
                     self.assertEqual(job['permissions'], {'contents': 'read'})
                 if step.get('uses', '').startswith('actions/upload-artifact@'):
                     self.assertNotIn(TOKEN_ENV, json.dumps(step))
-        self.assertEqual(sorted(found), ['automatic-a-b-c', 'automatic-upgrade'])
+        # The Distributed trials resolve their source with acceptance.py too.
+        self.assertEqual(sorted(found), ['automatic-a-b-c', 'automatic-upgrade', 'distributed-trials-upgrade'])
         unit = '\n'.join(step.get('run', '') for step in workflow['jobs']['unit']['steps'])
         self.assertIn("-p 'test_release_metadata.py' -v", unit)
 

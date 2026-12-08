@@ -81,6 +81,22 @@ EXPECTED_OUTCOME_LOGGERS = frozenset(
     }
 )
 
+# The PostHog SDK logs a batch it drops after its own retries on its "posthog"
+# logger at ERROR ("error uploading: %s"), from a background consumer thread.
+# The client's on_error callback (analytics.posthog_util) logs each drop as a
+# structured warning, so before_send drops only this record and backoff's
+# give-up record for the same batch (below); both stay breadcrumbs. Other records on the "posthog" logger (e.g. feature-flag errors,
+# should flags be adopted) and its child loggers remain issues.
+_POSTHOG_SDK_LOGGER = "posthog"
+_POSTHOG_UPLOAD_MESSAGE = "error uploading"
+# The SDK sends each batch through a backoff-wrapped "send_request" function.
+# When backoff gives up (retries exhausted or a fatal 4xx) it logs "Giving up
+# send_request(...)" at ERROR on the "backoff" logger, just before the record
+# above. Only that target is dropped; other libraries' give-ups stay issues.
+_BACKOFF_LOGGER = "backoff"
+_BACKOFF_GIVEUP_MESSAGE = "Giving up "
+_POSTHOG_SEND_TARGET = "send_request"
+
 # Exact logger names handed to sentry_sdk.integrations.logging.ignore_logger.
 # Children are covered by the before_send prefix check as a backstop.
 IGNORED_LOGGERS = (
@@ -1287,7 +1303,8 @@ def _get_before_send() -> Callable:
 
     Responsibilities, in order:
     1. Drop pure-infrastructure logger noise (OTel exporter, etc.) and records
-       of the third-party loggers in EXPECTED_OUTCOME_LOGGERS.
+       of the third-party loggers in EXPECTED_OUTCOME_LOGGERS, plus the PostHog
+       SDK's dropped-batch records (its own and backoff's give-up).
     2. Drop typed feature refusals and explicitly classified log-only outcomes.
     3. Scrub secrets/PII from whatever remains.
     """
@@ -1314,6 +1331,21 @@ def _get_before_send() -> Callable:
             and record_name in EXPECTED_OUTCOME_LOGGERS
         ):
             return None
+        if record_name == _POSTHOG_SDK_LOGGER:
+            msg = getattr(record, "msg", None)
+            if isinstance(msg, str) and msg.startswith(_POSTHOG_UPLOAD_MESSAGE):
+                return None
+        if record_name == _BACKOFF_LOGGER:
+            msg = getattr(record, "msg", None)
+            args = getattr(record, "args", None)
+            if (
+                isinstance(msg, str)
+                and msg.startswith(_BACKOFF_GIVEUP_MESSAGE)
+                and isinstance(args, tuple)
+                and args
+                and args[0] == _POSTHOG_SEND_TARGET
+            ):
+                return None
         # VertexBase.get_access_token logs and re-raises *all* load_auth
         # failures. Only malformed credentials and known refusals are expected.
         if record_name == "LiteLLM":

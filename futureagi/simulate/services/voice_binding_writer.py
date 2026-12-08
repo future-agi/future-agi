@@ -346,13 +346,37 @@ def plan_write(
     moved_provider = provider != old_provider
     bound_move = moved_provider and proven and has_secrets
     # The destination a save of unstamped history keeps. A LiveKit row dispatches
-    # by its own agent name, which may differ from a stale snapshot's.
+    # by its own agent name, which may differ from a stale snapshot's. A Vapi,
+    # Bland or Retell row keeps its destination in its own assistant ID.
     kept_targets = {source.assistant}
     if lk:
         kept_targets.add(_value(source.snapshot.get("livekit_agent_name")))
         if row is not None and row.provider_type == "livekit":
             kept_targets.add(row.agent_name or "")
+    elif (
+        row is not None
+        and row.provider_type == STORAGE.get(provider)
+        # A masked copy can keep a definition-linked row. An in-place edit
+        # never takes one already owned by a different version.
+        and (
+            copying
+            or row.agent_version_id is None
+            or (source.version and row.agent_version_id == source.version.pk)
+        )
+    ):
+        kept_targets.add(_value(row.assistant_id))
     kept_targets.discard("")
+    # Either LiveKit name is the same destination. Any other stored key is kept
+    # only for the one assistant its row and snapshot agree on; a sent blank is
+    # a change too, so the key never outlives the assistant it was saved for.
+    target_moved = bool(
+        kept_targets
+        and (
+            bool(new_target) and new_target not in kept_targets
+            if lk
+            else "assistant_id" in authored and kept_targets != {new_target}
+        )
+    )
     if provider not in STORAGE:
         # Non-voice providers keep their compatibility fields on the definition;
         # they do not have a version-owned binding to authenticate. A provider
@@ -408,7 +432,7 @@ def plan_write(
         and not reentry_enforced()
         and not (explicit_pair and data.provider_was_provided)
         and not moved_provider
-        and not (new_target and kept_targets and new_target not in kept_targets)
+        and not target_moved
         # A row stored for another provider (say a LiveKit row under a Vapi
         # snapshot and definition) is not a same-destination save: rewriting it
         # would drop its secret and server.

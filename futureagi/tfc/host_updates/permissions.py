@@ -15,7 +15,6 @@ from accounts.models import User
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from tfc.constants.levels import Level
-from tfc.constants.roles import OrganizationRoles
 from tfc.ee_loader import is_cloud_env
 from tfc.middleware.workspace_context import set_workspace_context
 from tfc.utils.install_setup import current_setup
@@ -134,9 +133,9 @@ class CanReadHostUpdateStatus(BasePermission):
         ).first()
         if membership is None:
             return False
-        if membership.level is not None:
-            return membership.level in (Level.ADMIN, Level.OWNER)
-        return membership.role in (OrganizationRoles.OWNER, OrganizationRoles.ADMIN)
+        # Read as every organization-scope check reads it, so a legacy
+        # ("workspace_admin", 8) row is not Admin here either.
+        return membership.level_or_legacy in (Level.ADMIN, Level.OWNER)
 
 
 def supported_installation():

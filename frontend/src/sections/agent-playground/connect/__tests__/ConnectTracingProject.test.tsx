@@ -19,12 +19,12 @@ const mockNavigate = vi.fn();
 const mockProjects = vi.hoisted(() => ({ current: [] as unknown[] }));
 
 vi.mock("react-router-dom", async (importOriginal) => {
-  const actual = await importOriginal();
+  const actual = await importOriginal<typeof import("react-router-dom")>();
   return { ...actual, useNavigate: () => mockNavigate };
 });
 
 vi.mock("src/utils/axios", async (importOriginal) => {
-  const actual = await importOriginal();
+  const actual = await importOriginal<typeof import("src/utils/axios")>();
   return {
     ...actual,
     default: {

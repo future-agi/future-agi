@@ -264,12 +264,15 @@ func (m *Mirror) ExecuteAsyncChecked(req *models.ChatCompletionRequest, sourcePr
 		elapsed := time.Since(start)
 
 		if err != nil {
+			// The error is logged and posted with the shadow results, so it
+			// carries no credential the upstream quoted back.
+			errText := models.RedactSecrets(err.Error())
 			slog.Debug("mirror request failed",
 				"target_provider", rule.TargetProvider,
 				"target_model", mirrorReq.Model,
 				"source_provider", sourceProvider,
 				"source_model", sourceModel,
-				"error", err,
+				"error", errText,
 				"elapsed_ms", elapsed.Milliseconds(),
 			)
 
@@ -288,7 +291,7 @@ func (m *Mirror) ExecuteAsyncChecked(req *models.ChatCompletionRequest, sourcePr
 					ShadowTokens:    0,
 					SourceStatus:    prod.StatusCode,
 					ShadowStatus:    0,
-					ShadowError:     err.Error(),
+					ShadowError:     errText,
 					PromptHash:      promptHash,
 					CreatedAt:       time.Now(),
 				})
