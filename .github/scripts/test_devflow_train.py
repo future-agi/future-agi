@@ -2609,6 +2609,146 @@ class FakeGitHub:
         self.calls.append(("FORGET", sha, None))
 
 
+
+class LiveStatus(unittest.TestCase):
+    """TH-13800 (8 Dec 2026): the loop's job log is not readable while it
+    runs, so each tick rewrites ONE status record (an issue body)."""
+
+    def live(self, routes=None):
+        actions = FakeGitHub(routes or {})
+        return train.Live("o/r", FakeGitHub({}), actions, cfg()), actions
+
+    def test_the_body_says_when_what_and_when_next_and_links_no_pull_request(self):
+        result = train.plan(data([pr_node(1)], queue=[{"number": 70}]), REQUIRED, cfg())
+        text = train.summary({**result, "mode": "live"})
+        with mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "77"}):
+            body = train.status_body(text, 1_765_190_000, 1_765_190_090)
+        head, fenced = body.split("```text\n", 1)
+        self.assertIn("Updated 2025-12-08T10:33:20Z (16:03 IST) by https://github.com/o/r/actions/runs/77", head)
+        self.assertIn("Next tick due by 2025-12-08T10:34:50Z", head)
+        self.assertNotRegex(head, r"#\d", "a number outside the code block links its pull request")
+        self.assertTrue(fenced.endswith("\n```\n"))
+        self.assertIn("Queue entries (position, pull request, state): [[None, 70, None]]", fenced)
+        self.assertIn("free train slots: 4", fenced)
+        self.assertIn("- Why: DEVFLOW_TRAIN_MAX_ROLLUPS 4", fenced)
+
+    def test_the_body_keeps_its_code_block_and_its_size(self):
+        body = train.status_body("a ```fence``` and more\n" + "x" * 70_000, 0)
+        self.assertEqual(body.count("```"), 2)
+        self.assertLessEqual(len(body), train.STATUS_LIMIT)
+        self.assertIn("cut: an issue body has a size limit", body)
+
+    def test_one_issue_is_found_once_then_one_write_a_tick(self):
+        listing = [{"number": 9, "pull_request": {}}, {"number": 41}, {"number": 40}]
+        live, actions = self.live({("GET", "repos/o/r/issues?labels="): (200, listing)})
+        self.assertTrue(live.publish_status("tick 1"))
+        self.assertTrue(live.publish_status("tick 2"))
+        self.assertEqual(
+            actions.calls,
+            [
+                ("GET", "repos/o/r/issues?labels=devflow%3Atrain-status&state=all&per_page=20", None),
+                ("PATCH", "repos/o/r/issues/40", {"body": "tick 1"}),
+                ("PATCH", "repos/o/r/issues/40", {"body": "tick 2"}),
+            ],
+        )
+        self.assertEqual(live.app.calls, [], "GITHUB_TOKEN writes it, not the train App")
+
+    def test_no_issue_files_one_with_its_label(self):
+        live, actions = self.live({
+            ("GET", "repos/o/r/issues?labels="): (200, []),
+            ("POST", "repos/o/r/labels"): (422, {"message": "already_exists"}),
+            ("POST", "repos/o/r/issues"): (201, {"number": 55}),
+        })
+        self.assertTrue(live.publish_status("first"))
+        self.assertEqual(live.status_issue, 55)
+        filed = [c for c in actions.calls if c[:2] == ("POST", "repos/o/r/issues")]
+        self.assertEqual(filed, [("POST", "repos/o/r/issues",
+                                  {"title": train.STATUS_TITLE, "labels": [train.STATUS_LABEL], "body": "first"})])
+
+    def test_a_failed_write_only_warns(self):
+        live, actions = self.live({("GET", "repos/o/r/issues?labels="): (500, "down")})
+        with mock.patch("sys.stdout"):
+            self.assertFalse(live.publish_status("x"))
+        self.assertIsNone(live.status_issue, "found again on the next tick")
+
+    def test_the_live_loop_publishes_at_start_after_each_tick_and_on_a_failure(self):
+        clock, bodies, outcomes = [0.0], [], [None, RuntimeError("GitHub 502"), None]
+
+        class Reader(RedReader):
+            def __init__(self, token, repo):
+                super().__init__(data([pr_node(1)]), [])
+
+            def file_text(self, path):
+                return None
+
+            def required_checks(self):
+                return REQUIRED
+
+        class Token:
+            minted = 1
+
+            def __init__(self, *args):
+                pass
+
+            def get(self):
+                return "ghs"
+
+            def revoke(self):
+                pass
+
+        def tick(*args):
+            outcome = outcomes.pop(0) if outcomes else None
+            if outcome:
+                raise outcome
+            return train.plan(data([pr_node(1)]), REQUIRED, cfg())
+
+        def sleep(seconds):
+            clock[0] += seconds
+
+        env = {"REPO": "o/r", "GH_TOKEN": "t", "TRAIN_APP_ID": "1", "TRAIN_APP_PRIVATE_KEY": "k"}
+        with (
+            mock.patch.dict("os.environ", env, clear=True),
+            mock.patch.object(train, "GitHub", Reader),
+            mock.patch.object(train, "AppToken", Token),
+            mock.patch.object(train, "devflow_tick", None),
+            mock.patch.object(train, "tick", tick),
+            mock.patch.object(train.Live, "publish_status", lambda self, body: bodies.append(body)),
+            mock.patch.object(train.time, "monotonic", lambda: clock[0]),
+            mock.patch.object(train.time, "sleep", sleep),
+            mock.patch("sys.stdout"),
+        ):
+            rc = train.run_cmd(train.parse_args(["tick", "--mode", "live", "--loop-minutes", "4"]))
+        self.assertEqual(rc, 0)
+        self.assertIn("The loop started; its first tick is running.", bodies[0])
+        self.assertIn("Batch train (live)", bodies[1])
+        self.assertIn("Next tick due by", bodies[1])
+        self.assertIn("Tick failed (1 in a row; the loop stops at 3): GitHub 502", bodies[2])
+        self.assertIn("Batch train (live)", bodies[3])
+        self.assertEqual(len(bodies), 1 + 3, "one write at the start, then one a tick")
+
+    def test_a_dark_run_publishes_nothing(self):
+        clock = [0.0]
+
+        class Reader(RedReader):
+            def __init__(self, token, repo):
+                super().__init__(data([pr_node(1)]), [])
+
+            def file_text(self, path):
+                return None
+
+            def required_checks(self):
+                return REQUIRED
+
+        with (
+            mock.patch.dict("os.environ", {"REPO": "o/r", "GH_TOKEN": "t"}, clear=True),
+            mock.patch.object(train, "GitHub", Reader),
+            mock.patch.object(train.Live, "publish_status", side_effect=AssertionError("published")),
+            mock.patch.object(train.time, "monotonic", lambda: clock[0]),
+            mock.patch("sys.stdout"),
+        ):
+            self.assertEqual(train.run_cmd(train.parse_args(["tick"])), 0)
+
+
 class Liveness(unittest.TestCase):
     def test_the_loop_runs_to_its_deadline_busy_or_idle(self):
         keep = train.keep_looping

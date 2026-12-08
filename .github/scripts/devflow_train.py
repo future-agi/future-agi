@@ -114,7 +114,12 @@ runs here: the checkout is dev's.
     python3 -I .github/scripts/devflow_train.py parity --candidate SHA --landed SHA
 
 State lives only in GitHub (labels, the rollup's merge commits, counters in
-the rollup body, marker comments), so every tick rebuilds it and a crash loses nothing. A live run
+the rollup body, marker comments), so every tick rebuilds it and a crash loses nothing.
+A live loop's job log is not readable until the run ends, so after each tick
+it rewrites one status record: the body of the issue labelled
+devflow:train-status (filed once), with the tick's time, when the next tick
+is due, the queue entries, the free slots and why, and each rollup's action
+and reason. One write a tick; a failed write only warns. A live run
 that exits on an error posts one Slack line when DEVFLOW_HEARTBEAT=live.
 """
 
@@ -299,6 +304,13 @@ REFUSED_MERGE = (403, 422)
 # What a GitHub call raises: an error answer, a network failure or timeout
 # (OSError), or a broken HTTP answer.
 WRITE_ERRORS = (RuntimeError, OSError, http.client.HTTPException)
+# The live loop's status record: the body of ONE issue with this label,
+# edited once a tick (Live.publish_status). The job log is not readable while
+# the loop runs, so this is where "slow or stuck?" is answered.
+STATUS_LABEL = "devflow:train-status"
+STATUS_TITLE = "Batch train: live status"
+# An issue body holds 65,536 characters.
+STATUS_LIMIT = 60_000
 
 
 def env_int(name: str, default: int) -> int:
@@ -1773,6 +1785,7 @@ def plan(
         "queue_method": method,
         "dev_sha": dev_sha,
         "queue_entries": len(queue),
+        "queue_states": queue_states(repo),
         "rollup_actions": actions,
         "label_changes": labels,
         "excluded": excluded,
@@ -1818,6 +1831,15 @@ def stuck_entries(repo: dict, now: float, ci_started: dict | None = None) -> lis
                 {"pr": entry["pullRequest"]["number"], "oid": commit.get("oid"), "minutes": minutes}
             )
     return out
+
+
+def queue_states(repo: dict) -> list:
+    """[[position, pull request, state]] of every queue entry, in order."""
+    entries = ((repo.get("mergeQueue") or {}).get("entries") or {}).get("nodes", [])
+    return [
+        [e.get("position"), e["pullRequest"]["number"], e.get("state")]
+        for e in sorted(entries, key=lambda e: e.get("position") or 0)
+    ]
 
 
 def solo_entry(m: dict, why: str) -> dict:
@@ -2847,6 +2869,8 @@ class Live:
         # (pr, group commit) of each stuck queue entry already posted to
         # Slack (alert_stuck). A new loop run may post one once more.
         self.stuck_alerted: set = set()
+        # The status issue's number, found or filed once per loop run.
+        self.status_issue: int | None = None
 
     def adoption_paused(self) -> str | None:
         if self.adopt_refused and time.monotonic() - self.adopt_refused[0] < ADOPT_PAUSE_SECONDS:
@@ -3374,6 +3398,49 @@ class Live:
             except (*WRITE_ERRORS, ValueError) as err:
                 print(f"::warning::stuck alert #{entry['pr']} not posted: {err}", flush=True)
 
+    def publish_status(self, body: str) -> bool:
+        """Write the loop's status record: one write (the issue body) per
+        call, with GITHUB_TOKEN (the live job's issues: write). The issue is
+        found by STATUS_LABEL, open or closed, once per loop run, and filed
+        only if there is none. A failure only warns: the train goes on."""
+        try:
+            if self.status_issue is None:
+                self.status_issue = self.find_status_issue(body)
+            else:
+                self.actions.call(
+                    "PATCH", f"repos/{self.repo}/issues/{self.status_issue}", {"body": body}
+                )
+            return True
+        except (*WRITE_ERRORS, KeyError, TypeError) as err:
+            print(f"::warning title=train status::not published: {err}", flush=True)
+            return False
+
+    def find_status_issue(self, body: str) -> int:
+        """The status issue's number, its body now `body`; files it (and its
+        label, as the breaker does) if there is none."""
+        found = self.actions.call(
+            "GET",
+            f"repos/{self.repo}/issues?labels={urllib.parse.quote(STATUS_LABEL)}&state=all&per_page=20",
+        )
+        issues = sorted(i["number"] for i in found or () if "pull_request" not in i)
+        if issues:
+            self.actions.call("PATCH", f"repos/{self.repo}/issues/{issues[0]}", {"body": body})
+            return issues[0]
+        try:
+            self.actions.call(
+                "POST",
+                f"repos/{self.repo}/labels",
+                {"name": STATUS_LABEL, "color": "0e8a16", "description": "The batch train's live status"},
+            )
+        except WRITE_ERRORS:
+            pass  # the label exists
+        made = self.actions.call(
+            "POST",
+            f"repos/{self.repo}/issues",
+            {"title": STATUS_TITLE, "labels": [STATUS_LABEL], "body": body},
+        )
+        return made["number"]
+
     def label(self, pr: int, name: str):
         self.app.call(
             "POST", f"repos/{self.repo}/issues/{pr}/labels", {"labels": [name]}
@@ -3507,6 +3574,7 @@ def summary(result: dict) -> str:
         f"- Queue entries: {result['queue_entries']}; free train slots: {result['train_slots']}"
         f" (rollups building: {result.get('rollups_building')}, in the queue: {result.get('rollups_queued')})",
         f"- Why: {result.get('slots_why')}",
+        f"- Queue entries (position, pull request, state): {result.get('queue_states') or 'none'}",
         f"- Eligible in order: {result['eligible'] or 'none'}",
         f"- Planned batches: {result['batches'] or 'none'}",
         f"- Adoption from the merge queue: {result.get('adoption')}",
@@ -3538,6 +3606,38 @@ def summary(result: dict) -> str:
         f"- #{pr} excluded: {why}" for pr, why in sorted(result["excluded"].items())
     ]
     return "\n".join(lines) + "\n"
+
+
+def run_url() -> str:
+    return "{}/{}/actions/runs/{}".format(
+        os.environ.get("GITHUB_SERVER_URL", "https://github.com"),
+        os.environ.get("GITHUB_REPOSITORY", ""),
+        os.environ.get("GITHUB_RUN_ID", ""),
+    )
+
+
+def stamp(epoch: float) -> str:
+    """UTC, and IST for the people who read it."""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch)) + time.strftime(
+        " (%H:%M IST)", time.gmtime(epoch + 5.5 * 3600)
+    )
+
+
+def status_body(text: str, now: float, next_by: float | None = None) -> str:
+    """The status issue's body: when, which run, when the next tick is due,
+    then `text` in a code block. In a code block a pull request number is no
+    link, so the edits add no cross-reference to each pull request named."""
+    head = [f"Updated {stamp(now)} by {run_url()}"]
+    if next_by is not None:
+        head.append(
+            f"Next tick due by {stamp(next_by)}. No update by then: the loop is slow,"
+            " stuck or stopped."
+        )
+    body = text.replace("```", "'" * 3)
+    room = STATUS_LIMIT - sum(len(h) for h in head) - 100
+    if len(body) > room:
+        body = body[:room] + "\n... (cut: an issue body has a size limit)"
+    return "\n\n".join(head) + "\n\n```text\n" + body + "\n```\n"
 
 
 def backoff_seconds(limits: dict, now: float, floor: int) -> float:
@@ -3834,11 +3934,7 @@ def alert_crash(err: Exception) -> None:
     url = os.environ.get("SLACK_WEBHOOK_URL")
     if os.environ.get("DEVFLOW_HEARTBEAT") != "live" or not url:
         return
-    run = "{}/{}/actions/runs/{}".format(
-        os.environ.get("GITHUB_SERVER_URL", "https://github.com"),
-        os.environ.get("GITHUB_REPOSITORY", ""),
-        os.environ.get("GITHUB_RUN_ID", ""),
-    )
+    run = run_url()
     detail = " ".join(f"{type(err).__name__}: {err}".split())[:300]
     try:
         post_slack(url, f":rotating_light: batch train stopped: {detail} {run}")
@@ -3923,6 +4019,9 @@ def run_cmd(args: argparse.Namespace) -> int:
     start = time.monotonic()
     deadline = start + args.loop_minutes * 60
     failed = 0
+    if live:
+        # The first tick can take minutes and prints nothing until it ends.
+        live.publish_status(status_body("The loop started; its first tick is running.", time.time()))
     try:
         while True:
             if time.monotonic() - loaded > CONFIG_SECONDS:
@@ -3931,6 +4030,7 @@ def run_cmd(args: argparse.Namespace) -> int:
                     live.cfg = cfg
             if minter:
                 live.app.token = minter.get()
+            began = time.time()
             try:
                 result = tick(reader, required, cfg, live, breaker, file_trips)
                 failed = 0
@@ -3939,10 +4039,25 @@ def run_cmd(args: argparse.Namespace) -> int:
                 # run of failures is not transient: stop and show it.
                 failed += 1
                 print(f"::error title=train tick failed ({failed})::{err}", flush=True)
-                if failed >= MAX_FAILED_TICKS or not args.loop_minutes:
+                stops = failed >= MAX_FAILED_TICKS or not args.loop_minutes
+                if live:
+                    live.publish_status(status_body(
+                        f"Tick failed ({failed} in a row; the loop stops at {MAX_FAILED_TICKS})"
+                        f"{': stopped' if stops else ''}: {err}",
+                        time.time(),
+                        None if stops else time.time() + args.interval,
+                    ))
+                if stops:
                     raise
                 time.sleep(args.interval)
                 continue
+            if live:
+                more = keep_looping(time.monotonic(), deadline, args.interval)
+                live.publish_status(status_body(
+                    f"Tick took {time.time() - began:.0f} s.\n" + summary({**result, "mode": args.mode}),
+                    time.time(),
+                    time.time() + args.interval if more else None,
+                ))
             result["mode"] = args.mode
             result["loop"] = {
                 "minutes": round((time.monotonic() - start) / 60, 1),
