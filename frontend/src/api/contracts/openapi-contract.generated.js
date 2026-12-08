@@ -60959,6 +60959,40 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/tracer/why/compare/": {
+      post: {
+        operationId: "tracer_why_compare_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/WhyCompareRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WhyCompareResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/tracer/why/events/": {
       get: {
         operationId: "tracer_why_events_list",
@@ -123185,6 +123219,61 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WhyCompareRequest: {
+      required: ["project_id", "metric", "start", "end", "candidate"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        metric: {
+          $ref: "#/definitions/WhyMetric",
+        },
+        unit: {
+          title: "Unit",
+          type: "string",
+          enum: ["trace"],
+          default: "trace",
+        },
+        start: {
+          title: "Start",
+          type: "string",
+          format: "date-time",
+        },
+        end: {
+          title: "End",
+          type: "string",
+          format: "date-time",
+        },
+        candidate: {
+          $ref: "#/definitions/WhyCandidate",
+        },
+        balance_on: {
+          type: "array",
+          items: {
+            type: "string",
+            enum: ["day", "model", "prompt"],
+          },
+          maxItems: 3,
+        },
+      },
+    },
+    WhyCompareResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/WhyCompareResult",
+        },
+      },
+    },
     WhyEventsResponse: {
       required: ["result"],
       type: "object",
@@ -172376,21 +172465,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    WhyEventsResult: {
-      required: ["sources", "events"],
+    WhyCandidate: {
+      required: ["kind", "value"],
       type: "object",
       properties: {
-        sources: {
-          type: "array",
-          items: {
-            $ref: "#/definitions/WhySource",
-          },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["prompt", "model"],
         },
-        events: {
-          type: "array",
-          items: {
-            $ref: "#/definitions/WhyEvent",
-          },
+        value: {
+          title: "Value",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
         },
       },
     },
@@ -172408,6 +172496,92 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           maxLength: 64,
           minLength: 1,
+        },
+      },
+    },
+    WhyCompareResult: {
+      required: [
+        "without",
+        "effect",
+        "p",
+        "share",
+        "balance",
+        "reweighted_effect",
+        "also_moved",
+        "days",
+        "unit",
+        "skipped_session_rows",
+        "with",
+      ],
+      type: "object",
+      properties: {
+        without: {
+          $ref: "#/definitions/WhyCompareSide",
+        },
+        effect: {
+          title: "Effect",
+          type: "number",
+          "x-nullable": true,
+        },
+        p: {
+          title: "P",
+          type: "number",
+          "x-nullable": true,
+        },
+        share: {
+          title: "Share",
+          type: "number",
+          "x-nullable": true,
+        },
+        balance: {
+          $ref: "#/definitions/WhyBalance",
+        },
+        reweighted_effect: {
+          title: "Reweighted effect",
+          type: "number",
+          "x-nullable": true,
+        },
+        also_moved: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyAlsoMoved",
+          },
+        },
+        days: {
+          title: "Days",
+          type: "integer",
+          minimum: 0,
+        },
+        unit: {
+          title: "Unit",
+          type: "string",
+          minLength: 1,
+        },
+        skipped_session_rows: {
+          title: "Skipped session rows",
+          type: "integer",
+          minimum: 0,
+        },
+        with: {
+          $ref: "#/definitions/WhyCompareSide",
+        },
+      },
+    },
+    WhyEventsResult: {
+      required: ["sources", "events"],
+      type: "object",
+      properties: {
+        sources: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhySource",
+          },
+        },
+        events: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyEvent",
+          },
         },
       },
     },
@@ -197882,6 +198056,80 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WhyAlsoMoved: {
+      required: ["metric", "label", "without", "unit", "with"],
+      type: "object",
+      properties: {
+        metric: {
+          title: "Metric",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        without: {
+          title: "Without",
+          type: "number",
+          "x-nullable": true,
+        },
+        unit: {
+          title: "Unit",
+          type: "string",
+          minLength: 1,
+        },
+        with: {
+          title: "With",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
+    WhyBalance: {
+      required: ["dimension", "balanced"],
+      type: "object",
+      properties: {
+        dimension: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyBalanceDimension",
+          },
+        },
+        balanced: {
+          title: "Balanced",
+          type: "boolean",
+          "x-nullable": true,
+        },
+      },
+    },
+    WhyCompareSide: {
+      required: ["value", "n", "items", "ci"],
+      type: "object",
+      properties: {
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+          minimum: 0,
+        },
+        items: {
+          title: "Items",
+          type: "integer",
+          minimum: 0,
+        },
+        ci: {
+          title: "Ci",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
     WhyEvent: {
       required: ["id", "kind", "at", "label", "ramp", "origin", "ref", "diff"],
       type: "object",
@@ -203251,6 +203499,35 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Count",
           type: "integer",
           minimum: 0,
+        },
+      },
+    },
+    WhyBalanceDimension: {
+      required: ["name", "with_dist", "without_dist", "smd"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          enum: ["day", "model", "prompt"],
+        },
+        with_dist: {
+          title: "With dist",
+          type: "object",
+          additionalProperties: {
+            type: "number",
+          },
+        },
+        without_dist: {
+          title: "Without dist",
+          type: "object",
+          additionalProperties: {
+            type: "number",
+          },
+        },
+        smd: {
+          title: "Smd",
+          type: "number",
         },
       },
     },
