@@ -86,6 +86,16 @@ One tick reads GitHub, plans, and (live mode only) acts:
    with no label. A failed dequeue pauses adoption for ADOPT_PAUSE_SECONDS,
    gives back the batch's dequeued ones and closes the rollup (it stays
    open if one cannot be enqueued again).
+5. Conflict check (DEVFLOW_TRAIN_CONFLICT_CHECK: off, log or on). Before a
+   rollup is built, git merge-tree in a bare, blobless clone of dev replays
+   the queue: the last merge group GitHub built (else dev's tip), the QUEUED
+   heads behind it, the open rollups not yet queued, this tick's splits and
+   solos, then each batch member in order. A member that conflicts leaves
+   its batch and waits until dev or its head moves; a batch left below
+   MIN_BATCH waits a tick. An own rollup UNMERGEABLE in the queue for
+   UNMERGEABLE_SECONDS is rebuilt. "log" only prints what it would do. Any
+   git failure leaves the plan as it was. Nothing is pushed: rollups are
+   still built by GitHub's merges API.
 
 Dark mode (the default) only prints the plan. Live mode needs the train App
 (TRAIN_APP_ID, TRAIN_APP_PRIVATE_KEY: branch, merges, pull request, labels,
@@ -322,6 +332,13 @@ class Config:
         # until the pilot.
         self.adopt_queued = os.environ.get("DEVFLOW_TRAIN_ADOPT_QUEUED", "") == "true"
         self.max_adopt = env_int("DEVFLOW_TRAIN_MAX_ADOPT_PER_TICK", 12)
+        # Test each batch with git merge-tree against the queue and the open
+        # rollups (defer_conflicts): "log" only prints what it would defer,
+        # "on" defers. Anything else is off.
+        mode = os.environ.get("DEVFLOW_TRAIN_CONFLICT_CHECK", "").strip()
+        self.conflict_check = mode if mode in ("log", "on") else "off"
+        # The bare, blobless clone of dev that the workflow makes for it.
+        self.git_dir = os.environ.get("DEVFLOW_TRAIN_GIT_DIR", "")
         self.high_globs = tuple(high_globs or ())
         self.signatures: list = []
         self.codeowners = ""  # CODEOWNERS text on dev
@@ -1340,6 +1357,15 @@ def rollup_action(
     if stale:
         return {"action": "rebuild", "drop": stale}
     if rollup["in_queue"]:
+        # GitHub could not merge it onto the entries ahead (a pull request
+        # that entered after it was built): rebuild now, and the conflict
+        # check keeps the clashing member out of the new rollup.
+        since = rollup.get("unmergeable_since")
+        if cfg.conflict_check != "off" and since is not None and now - since >= UNMERGEABLE_SECONDS:
+            why = f"unmergeable in the merge queue for {int(now - since) // 60} min"
+            if cfg.conflict_check == "on":
+                return {"action": "rebuild", "drop": [], "why": why}
+            return {"action": "wait", "why": f"would rebuild (conflict check in log mode): {why}"}
         if manifest.get("nonrequired_red"):
             return {
                 "action": "wait",
@@ -1552,6 +1578,9 @@ def plan(
         for r in (rollup_view(n, cfg, required) for n in repo["rollups"]["nodes"])
         if r
     ]
+    for rollup in rollups:
+        # The loop's memory (track_unmergeable): read only with the check on.
+        rollup["unmergeable_since"] = (data.get("unmergeable_since") or {}).get(rollup["number"])
 
     actions, reserved, evicted, held, solo = [], {}, {}, {}, []
     on_dev = dev_claims(data)
@@ -1625,6 +1654,9 @@ def plan(
                     "comment": m["clash_sha"] != m["head_sha"],
                 }
             )
+        unit = deferred_conflict(data, m, dev_sha)
+        if reason is None and unit:
+            reason = f"conflicts with {unit} (git merge-tree): waits until dev or its head moves"
         if reason is None:
             eligible.append(m)
             continue
@@ -1648,7 +1680,7 @@ def plan(
             break
         if m is None or m["adopted_sha"] == m["head_sha"] or number in held:
             continue
-        if adopt_conflicted(data, number, m["head_sha"], dev_sha):
+        if adopt_conflicted(data, number, m["head_sha"], dev_sha) or deferred_conflict(data, m, dev_sha):
             continue
         if exclusion(m, cfg, reserved, dev_sha, adopt=True) is None and not migration_clash(m, claims):
             adopted.append(m)
@@ -1744,6 +1776,247 @@ def tree_parity(candidate: dict, landed: dict) -> bool:
     """A landing is valid only if dev got exactly the tree the queue tested."""
     tree = (candidate.get("tree") or {}).get("sha")
     return bool(tree) and tree == (landed.get("tree") or {}).get("sha")
+
+
+# --- Conflict check (DEVFLOW_TRAIN_CONFLICT_CHECK) ------------------------------
+
+# An own rollup UNMERGEABLE in the queue this long is rebuilt: GitHub skips
+# it and removes it with merge_conflict only later.
+UNMERGEABLE_SECONDS = 180
+# Rollups that stay open after this tick's actions.
+OPEN_ACTIONS = ("wait", "enqueue", "retry", "requeue", "hold")
+
+
+def track_unmergeable(prev: dict, entries: list, now: float) -> dict:
+    """pr -> when the loop first saw its queue entry UNMERGEABLE, for the
+    entries that still are."""
+    return {
+        e["pullRequest"]["number"]: prev.get(e["pullRequest"]["number"], now)
+        for e in entries
+        if e.get("state") == "UNMERGEABLE"
+    }
+
+
+def units_key(repo: dict) -> tuple:
+    """The queue's entries and the open rollups, by number and head: a
+    deferral made against other units is tested again (tick)."""
+    entries = ((repo.get("mergeQueue") or {}).get("entries") or {}).get("nodes", [])
+    return (
+        tuple(sorted((e["pullRequest"]["number"], e["pullRequest"].get("headRefOid") or "") for e in entries)),
+        tuple(sorted((n["number"], n.get("headRefOid") or "") for n in repo["rollups"]["nodes"])),
+    )
+
+
+def deferred_conflict(data: dict, m: dict, dev_sha: str | None) -> str | None:
+    """The unit a pull request conflicted with when the loop last deferred
+    it, while its head and dev are the ones it was deferred on (tick also
+    forgets it once the queue or the open rollups change)."""
+    seen = (data.get("conflict_deferred") or {}).get(m["number"])
+    if seen and seen[:2] == (m["head_sha"], dev_sha):
+        return seen[2]
+    return None
+
+
+def queue_units(repo: dict, result: dict) -> tuple:
+    """What a new rollup lands behind, as git sees it: (tip, ahead).
+
+    tip is (label, commit): the merge group commit of the last entry GitHub
+    built (it holds dev and every built entry before it), else dev's tip.
+    ahead is [(label, commit)] in landing order: the heads of the QUEUED
+    entries behind it, then the open rollups not in the queue, then the
+    members of this tick's split halves and this tick's solos. This tick's
+    batch members are left out (an adoptee is also a QUEUED entry), and so
+    are rollups this tick closes. An entry with no head read raises: the
+    check then fails open instead of testing against less than the queue."""
+    batched = {pr for batch in result["batches"] for pr in batch}
+    closing = {a["rollup"] for a in result["rollup_actions"] if a["action"] not in OPEN_ACTIONS}
+    entries = sorted(
+        ((repo.get("mergeQueue") or {}).get("entries") or {}).get("nodes", []),
+        key=lambda e: e.get("position") or 0,
+    )
+    built = [e for e in entries if (e.get("headCommit") or {}).get("oid")]
+    if built:
+        last = built[-1]
+        tip = (f"the queue's built groups (through #{last['pullRequest']['number']})",
+               last["headCommit"]["oid"])
+        floor = last.get("position") or 0
+    else:
+        tip, floor = ("dev", result["dev_sha"]), 0
+    ahead = [
+        (f"queued #{e['pullRequest']['number']}", e["pullRequest"]["headRefOid"])
+        for e in entries
+        if e.get("state") == "QUEUED"
+        and (e.get("position") or 0) > floor
+        and e["pullRequest"]["number"] not in batched | closing
+    ]
+    rollups = result["_rollups"]
+    for act in result["rollup_actions"]:
+        rollup = rollups[act["rollup"]]
+        if act["action"] in OPEN_ACTIONS and not rollup["in_queue"]:
+            ahead.append((f"open rollup #{rollup['number']}", rollup["head_sha"]))
+    for act in result["rollup_actions"]:
+        if act["action"] == "split":
+            heads = {m["pr"]: m["head_sha"] for m in rollups[act["rollup"]]["manifest"]["members"]}
+            ahead += [
+                (f"#{pr} (split from rollup #{act['rollup']})", heads[pr])
+                for half in act["halves"]
+                for pr in half
+                if pr in heads
+            ]
+    ahead += [(f"solo #{e['pr']}", e["head_sha"]) for e in result["solo"]]
+    return tip, ahead
+
+
+def defer_conflicts(tip: tuple, ahead: list, batches: list, merge, min_batch: int = 1) -> dict:
+    """Simulate the queue with `merge` and take out each batch member that
+    would conflict. Pure: `merge(base, head)` returns the merged commit, or
+    None for a conflict, and raises on any other failure.
+
+    Start from `tip`, merge each unit `ahead` in order (one that conflicts
+    is skipped, as the queue skips it), then each batch member in order. A
+    member that conflicts leaves its batch and is charged to the first unit
+    whose merged state it conflicts with. A batch left with fewer than
+    `min_batch` members is dropped and its members wait a tick (they would
+    not pay for a rollup's run: Live.open_rollup). Returns {"batches": [[pr]],
+    "deferred": {pr: unit}, "dropped": [pr]}."""
+    sim = tip[1]
+    steps = [(tip[0], sim)]  # (unit, the simulated state after it)
+    for label, head in ahead:
+        merged = merge(sim, head)
+        if merged is not None:
+            sim = merged
+            steps.append((label, sim))
+
+    def culprit(head: str, trail: list) -> str:
+        for label, state in trail:
+            if merge(state, head) is None:
+                return label
+        return trail[-1][0]
+
+    kept, deferred, dropped = [], {}, []
+    for batch in batches:
+        trial, chosen, trail = sim, [], list(steps)
+        for pr, head in batch:
+            merged = merge(trial, head)
+            if merged is None:
+                deferred[pr] = culprit(head, trail)
+                continue
+            trial = merged
+            chosen.append(pr)
+            trail.append((f"#{pr} (this tick's batch)", trial))
+        if chosen and len(chosen) >= min_batch:
+            kept.append(chosen)
+            sim, steps = trial, trail
+        else:
+            dropped += chosen
+    return {"batches": kept, "deferred": deferred, "dropped": dropped}
+
+
+class GitError(RuntimeError):
+    pass
+
+
+class GitMerger:
+    """git merge-tree in the workflow's bare, blobless clone of dev. Nothing
+    is pushed: a merged state is a local commit only, so the next merge can
+    build on it. git runs with an environment of its own: no token, no App
+    key, no prompt, no user or system config. Blobs come on demand from the
+    public repository, without credentials."""
+
+    # One tick's check, all git calls together: past it the check fails open.
+    BUDGET_SECONDS = 60
+
+    def __init__(self, git_dir: str, budget: float = BUDGET_SECONDS):
+        if not git_dir or not os.path.isdir(git_dir):
+            raise GitError(f"no clone at {git_dir or '(DEVFLOW_TRAIN_GIT_DIR unset)'}")
+        self.git_dir = git_dir
+        self.deadline = time.monotonic() + budget
+
+    def env(self) -> dict:
+        who = "devflow-train-probe"
+        return {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "HOME": self.git_dir,
+            "LC_ALL": "C",
+            "GIT_DIR": self.git_dir,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_TERMINAL_PROMPT": "0",
+            "GIT_AUTHOR_NAME": who,
+            "GIT_AUTHOR_EMAIL": f"{who}@invalid",
+            "GIT_COMMITTER_NAME": who,
+            "GIT_COMMITTER_EMAIL": f"{who}@invalid",
+        }
+
+    def git(self, *args: str, ok=(0,)) -> subprocess.CompletedProcess:
+        left = self.deadline - time.monotonic()
+        if left <= 0:
+            raise GitError(f"over the {self.BUDGET_SECONDS} s budget before git {args[0]}")
+        try:
+            out = subprocess.run(
+                ["git", *args], env=self.env(), capture_output=True, text=True,
+                timeout=left, check=False,
+            )
+        except (OSError, subprocess.SubprocessError) as err:
+            raise GitError(f"git {args[0]}: {err}") from err
+        if out.returncode not in ok:
+            raise GitError(f"git {args[0]} exited {out.returncode}: {out.stderr.strip()[:300]}")
+        return out
+
+    def fetch(self, commits: list):
+        """The commits by id, without blobs; one that is already here costs
+        nothing."""
+        want = sorted({c for c in commits if c})
+        if want:
+            self.git("fetch", "--quiet", "--no-tags", "--filter=blob:none", "origin", *want)
+
+    def merge(self, base: str, head: str) -> str | None:
+        """The commit merging `head` into `base`, or None on a conflict.
+        merge-tree exits 1 on a conflict, but also on an object it cannot
+        find; only a conflict prints the tree it wrote. Any other failure
+        raises."""
+        out = self.git("merge-tree", "--write-tree", "--no-messages", base, head, ok=(0, 1))
+        tree = out.stdout.split("\n", 1)[0].strip()
+        if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", tree):
+            raise GitError(f"git merge-tree exited {out.returncode}: {out.stderr.strip()[:300]}")
+        if out.returncode == 1:
+            return None
+        commit = self.git("commit-tree", tree, "-p", base, "-p", head, "-m", "devflow-train probe")
+        return commit.stdout.strip()
+
+
+def check_conflicts(result: dict, repo: dict, cfg: Config, merger=None) -> dict | None:
+    """Run defer_conflicts on this tick's batches (DEVFLOW_TRAIN_CONFLICT_CHECK
+    is log or on). In "on" the batches lose the deferred members, and they
+    and the members of a dropped batch go to `excluded`; "log" only prints.
+    Any git failure logs a warning and changes nothing (fail open). Returns
+    what was found, or None if nothing ran."""
+    members = result["_members"]
+    try:
+        merger = merger or GitMerger(cfg.git_dir)
+        tip, ahead = queue_units(repo, result)
+        batches = [[(pr, members[pr]["head_sha"]) for pr in batch] for batch in result["batches"]]
+        merger.fetch([tip[1]] + [c for _, c in ahead] + [c for b in batches for _, c in b])
+        # plan_batches and Live.open_rollup clamp the minimum the same way.
+        least = max(1, min(cfg.min_batch, cfg.max_batch))
+        found = defer_conflicts(tip, ahead, batches, merger.merge, least)
+    except Exception as err:  # noqa: BLE001 - fail open: the plan stays as it was
+        print(f"::warning title=train conflict check::not run, batches unchanged: {err}", flush=True)
+        return None
+    verb = "would defer" if cfg.conflict_check == "log" else "deferred"
+    for pr, unit in found["deferred"].items():
+        print(f"train conflict check: {verb} #{pr}: conflicts with {unit}", flush=True)
+    for pr in found["dropped"]:
+        print(f"train conflict check: {verb} #{pr}: its batch fell below {least}", flush=True)
+    if cfg.conflict_check == "on":
+        result["batches"] = found["batches"]
+        batched = {pr for batch in found["batches"] for pr in batch}
+        result["adopt"] = [e for e in result.get("adopt") or () if e["pr"] in batched]
+        for pr, unit in found["deferred"].items():
+            result["excluded"][pr] = f"conflicts with {unit} (git merge-tree): waits until dev or its head moves"
+        for pr in found["dropped"]:
+            result["excluded"][pr] = f"its batch fell below {least} after a conflict: waits a tick"
+    return {"mode": cfg.conflict_check, **found}
 
 
 # --- GitHub ------------------------------------------------------------------
@@ -2514,6 +2787,11 @@ class Live:
         # pr -> (head, dev commit) of an adopted pull request whose merge
         # into a rollup conflicted (adopt_conflicted).
         self.adopt_conflicts: dict = {}
+        # pr -> (head, dev commit, unit) of a member the conflict check
+        # deferred (deferred_conflict), and pr -> epoch seconds since its
+        # queue entry has been UNMERGEABLE (track_unmergeable).
+        self.conflict_deferred: dict = {}
+        self.unmergeable: dict = {}
         # (pr, group commit) of each stuck queue entry already posted to
         # Slack (alert_stuck). A new loop run may post one once more.
         self.stuck_alerted: set = set()
@@ -3356,8 +3634,30 @@ def tick(
             dev_red[number] = shared(
                 [{"workflow": j["workflow"], "job": j["name"]} for j in jobs]
             )
+    if live and cfg.conflict_check != "off":
+        entries = ((data["repository"].get("mergeQueue") or {}).get("entries") or {}).get("nodes", [])
+        live.unmergeable = track_unmergeable(live.unmergeable, entries, time.time())
+        data["unmergeable_since"] = dict(live.unmergeable)
+        dev_sha = ((data["repository"].get("dev") or {}).get("target") or {}).get("oid")
+        # A deferral holds only on the dev, the queue and the open rollups
+        # it was made against: the unit it conflicted with may leave
+        # without landing.
+        key = (dev_sha, units_key(data["repository"]))
+        live.conflict_deferred = {
+            pr: seen for pr, seen in live.conflict_deferred.items() if (seen[1], seen[3]) == key
+        }
+        data["conflict_deferred"] = dict(live.conflict_deferred) if cfg.conflict_check == "on" else {}
     result = plan(data, required, cfg, failures, dev_red)
     result["failures"] = failures
+    if cfg.conflict_check != "off" and result["batches"]:
+        found = check_conflicts(result, data["repository"], cfg)
+        if found:
+            result["conflict_check"] = {k: found[k] for k in ("mode", "deferred", "dropped")}
+            if live and cfg.conflict_check == "on":
+                units = units_key(data["repository"])
+                for pr, unit in found["deferred"].items():
+                    head = result["_members"][pr]["head_sha"]
+                    live.conflict_deferred[pr] = (head, result["dev_sha"], unit, units)
     if live:
         execute(result, live, red_runs)
     result["api"] = {
