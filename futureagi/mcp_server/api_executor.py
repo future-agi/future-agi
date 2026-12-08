@@ -371,13 +371,22 @@ class DjangoAPIExecutor:
         if unwrap and isinstance(data, dict) and unwrap in data:
             data = data[unwrap]
         for dotted in tool.response.get("omit", []):
-            *parents, leaf = dotted.split(".")
-            target = data
-            for key in parents:
-                target = target.get(key) if isinstance(target, dict) else None
-            if isinstance(target, dict):
-                target.pop(leaf, None)
+            _omit_path(data, dotted.split("."))
         return data
+
+
+def _omit_path(target: Any, parts: list[str]) -> None:
+    if isinstance(target, list):
+        for item in target:
+            _omit_path(item, parts)
+        return
+    if not isinstance(target, dict) or not parts:
+        return
+    head, *rest = parts
+    if not rest:
+        target.pop(head, None)
+    elif head in target:
+        _omit_path(target[head], rest)
 
 
 executor = DjangoAPIExecutor()

@@ -173,9 +173,10 @@ def _response_policy(
         schema = root
         unwrap = [response["unwrap"]] if response["unwrap"] else []
         for key in unwrap + dotted.split("."):
-            properties = _dereference_root_schema(schema, contract).get(
-                "properties", {}
-            )
+            deref = _dereference_root_schema(schema, contract)
+            if deref.get("type") == "array" and isinstance(deref.get("items"), dict):
+                deref = _dereference_root_schema(deref["items"], contract)
+            properties = deref.get("properties", {})
             if key not in properties:
                 raise ToolGenerationError(
                     f"Response field to omit not found for {entry['name']}: {dotted}"

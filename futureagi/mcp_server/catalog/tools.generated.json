@@ -18446,7 +18446,7 @@
     },
     {
       "name": "list_rl_run_episodes",
-      "description": "Return an RL run's episodes and state.",
+      "description": "Return an RL run's episodes and state; episode transcripts are omitted from the MCP response.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
@@ -18478,7 +18478,10 @@
         }
       },
       "response": {
-        "unwrap": "result"
+        "unwrap": null,
+        "omit": [
+          "episodes.transcript"
+        ]
       },
       "source": {
         "operationId": "simulate_api_rl_v1_runs_episodes_list"

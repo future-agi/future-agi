@@ -268,3 +268,30 @@ def test_trainer_view_refuses_authenticated_caller_without_org_api_key(user):
     force_authenticate(request, user=user)
     response = RunEpisodesView.as_view()(request, run_id=str(uuid4()))
     assert response.status_code == 403
+
+
+def test_list_rl_run_episodes_omits_episode_transcripts(registry):
+    from rest_framework.response import Response
+
+    from mcp_server.api_executor import DjangoAPIExecutor
+
+    tool = registry.get("list_rl_run_episodes")
+    assert tool.response == {"unwrap": None, "omit": ["episodes.transcript"]}
+
+    payload = {
+        "run_id": str(uuid4()),
+        "state": "finished",
+        "episodes": [
+            {
+                "episode_id": str(uuid4()),
+                "task_spec": "t1",
+                "trial_index": 0,
+                "finished": True,
+                "reward": 1.0,
+                "transcript": [{"role": "user", "content": "huge transcript"}],
+            }
+        ],
+    }
+    normalized = DjangoAPIExecutor._normalize_response(tool, Response(payload))
+    assert "transcript" not in normalized["episodes"][0]
+    assert normalized["episodes"][0]["reward"] == 1.0

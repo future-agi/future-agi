@@ -1039,10 +1039,11 @@ tools:
     required: [env_name]
   - name: list_rl_run_episodes
     group: simulation
-    description: Return an RL run's episodes and state.
+    description: Return an RL run's episodes and state; episode transcripts are omitted from the MCP response.
     operation: {method: GET, path: "/simulate/api/rl/v1/runs/{run_id}/episodes/"}
     access: read
     requires_api_key: true
+    response: {unwrap: null, omit: [episodes.transcript]}
   # epoch: Debug failures, evidence imports and Epoch, the loop from a failing run
   # to a shipped change. `entitlement` hides a tool from organizations whose plan
   # lacks the feature its REST view checks.
