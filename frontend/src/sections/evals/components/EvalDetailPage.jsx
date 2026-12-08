@@ -1867,6 +1867,7 @@ const EvalDetailPage = () => {
                           : instructions
                     }
                     evalType={evalType}
+                    evalTypeId={evalData?.config?.eval_type_id || null}
                     code={code}
                     codeLanguage={codeLanguage}
                     isSystemEval={isSystemEval}

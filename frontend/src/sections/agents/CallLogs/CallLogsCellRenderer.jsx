@@ -5,6 +5,8 @@ import React from "react";
 import Iconify from "src/components/iconify";
 import { CallLogsStatus } from "./CallLogsStatus";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
+import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
+import { knownUnavailableSides } from "src/components/traceDetailDrawer/contentUnavailable";
 
 const CallLogsCellRenderer = (props) => {
   const value = props?.value ?? "";
@@ -36,11 +38,26 @@ const CallLogsCellRenderer = (props) => {
   let content;
 
   if (columnId === "call_summary") {
-    content = (
+    const date = (
       <Typography variant="caption" color="text.primary">
         {formattedDate}
       </Typography>
     );
+    // The list marks a call whose root input/output could not be read in
+    // full: that promoted attribute is absent from the row, not complete.
+    content =
+      knownUnavailableSides(rowData?.content_unavailable).length > 0 ? (
+        <Box display="flex" flexDirection="row" alignItems="center" gap={0.5}>
+          {date}
+          <ContentUnavailableChip
+            sides={rowData.content_unavailable}
+            subject="call"
+            compact
+          />
+        </Box>
+      ) : (
+        date
+      );
   } else if (columnId === "customer_name") {
     content = (
       <Typography variant="body2" fontWeight="500" noWrap>

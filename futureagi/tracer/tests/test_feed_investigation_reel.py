@@ -109,6 +109,65 @@ def test_omega_reel_uses_finding_and_supported_attribution_only():
     assert not any("Unrelated" in str(step) for step in reel)
 
 
+def test_omega_reel_never_shows_an_unavailable_side_as_recorded_io():
+    """A recorded span side whose full content could not be read holds only
+    its stored preview: the step shows no preview for it and lists it under
+    ``content_unavailable``. A typed attribute is still shown, and an
+    unflagged side is unchanged."""
+    finding = SimpleNamespace(
+        statement="Failure",
+        attributions=_RelatedRows(
+            [
+                SimpleNamespace(
+                    deleted=False,
+                    role="decisive",
+                    status="supported",
+                    span_id="span-1",
+                    explanation="Decisive",
+                ),
+                SimpleNamespace(
+                    deleted=False,
+                    role="symptom",
+                    status="supported",
+                    span_id="span-2",
+                    explanation="Symptom",
+                ),
+            ]
+        ),
+    )
+    report = SimpleNamespace(trace_id="trace-1")
+
+    reel = _investigation_reel(
+        report,
+        selected_findings=[(finding, {})],
+        span_context={
+            ("trace-1", "span-1"): {
+                "name": "op",
+                "attrs_string": {},
+                "input": "stored preview",
+                "output": "full answer",
+                "content_unavailable": ["input"],
+            },
+            ("trace-1", "span-2"): {
+                "name": "op",
+                "attrs_string": {"input.value": "exact attribute"},
+                "input": "stored preview",
+                "output": "stored output preview",
+                "content_unavailable": ["input", "output"],
+            },
+        },
+    )
+
+    decisive, symptom = reel[1], reel[2]
+    assert decisive["input_preview"] is None
+    assert decisive["output_preview"] == "full answer"
+    assert decisive["content_unavailable"] == ["input"]
+    assert symptom["input_preview"] == "exact attribute"
+    assert symptom["output_preview"] is None
+    assert symptom["content_unavailable"] == ["output"]
+    assert "stored preview" not in str(reel)
+
+
 def test_omega_attribution_without_receipt_is_not_treated_as_false():
     finding = SimpleNamespace(
         statement="A failed handoff",

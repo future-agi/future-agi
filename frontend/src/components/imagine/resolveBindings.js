@@ -8,6 +8,12 @@
  * This makes saved views work across any trace.
  */
 
+import {
+  CONTENT_UNAVAILABLE_VALUE,
+  isSideUnavailable,
+  unavailableSideForKey,
+} from "src/components/traceDetailDrawer/contentUnavailable";
+
 // ---------------------------------------------------------------------------
 // Context builder — flattens trace data into a queryable shape
 // ---------------------------------------------------------------------------
@@ -49,12 +55,33 @@ function buildContext(traceData) {
 // Path resolver — "summary.totalDurationMs" → value
 // ---------------------------------------------------------------------------
 
-function getPath(obj, path) {
+// A span (or trace header) lists under `content_unavailable` each side whose
+// full content could not be read; its value there is only the stored
+// preview. A path that reads such a side, directly or through the span's
+// attribute bag, binds CONTENT_UNAVAILABLE_VALUE instead and reports the side.
+const ATTRIBUTE_BAGS = new Set(["span_attributes", "eval_attributes"]);
+
+function unavailableSideAt(node, restParts) {
+  if (!node || typeof node !== "object") return null;
+  const sides = node.content_unavailable ?? node.contentUnavailable;
+  if (!sides) return null;
+  const keys = restParts.map(toSnakeCase);
+  const tail = ATTRIBUTE_BAGS.has(keys[0]) ? keys.slice(1) : keys;
+  return unavailableSideForKey(sides, tail.join("."));
+}
+
+function getPath(obj, path, onUnavailable) {
   if (!obj || !path) return undefined;
   const parts = path.split(".");
   let current = obj;
-  for (const part of parts) {
+  for (let i = 0; i < parts.length; i += 1) {
     if (current == null) return undefined;
+    const side = unavailableSideAt(current, parts.slice(i));
+    if (side) {
+      onUnavailable?.(side);
+      return CONTENT_UNAVAILABLE_VALUE;
+    }
+    const part = parts[i];
     // Support both camelCase and snake_case
     current =
       current[part] ?? current[toSnakeCase(part)] ?? current[toCamelCase(part)];
@@ -106,20 +133,20 @@ function formatValue(value, format) {
 //          "summary.totalDurationMs - max(spans.latency_ms, observation_type=llm)"
 // ---------------------------------------------------------------------------
 
-function filterSpans(spans, filterExpr) {
+function filterSpans(spans, filterExpr, read = getPath) {
   if (!filterExpr) return spans;
   // Parse "field=value" filter
   const [field, value] = filterExpr.split("=").map((s) => s.trim());
   return spans.filter((s) => {
-    const v = getPath(s, field);
+    const v = read(s, field);
     return String(v).toLowerCase() === value.toLowerCase();
   });
 }
 
-function evalAggregate(funcName, spans, fieldPath, filterExpr) {
-  const filtered = filterSpans(spans, filterExpr);
+function evalAggregate(funcName, spans, fieldPath, filterExpr, read = getPath) {
+  const filtered = filterSpans(spans, filterExpr, read);
   const values = filtered.map((s) => {
-    const v = getPath(s, fieldPath);
+    const v = read(s, fieldPath);
     return typeof v === "number" ? v : parseFloat(v) || 0;
   });
   if (!values.length) return 0;
@@ -141,19 +168,20 @@ function evalAggregate(funcName, spans, fieldPath, filterExpr) {
 
 function evaluateCompute(expr, ctx) {
   if (!expr) return undefined;
+  const read = ctx.read || getPath;
 
   // Replace aggregate functions: max(spans.field, filter) → number
   let resolved = expr.replace(
     /(max|min|sum|avg|count)\(spans\.(\w+)(?:\s*,\s*([^)]+))?\)/g,
     (_, func, field, filter) =>
-      String(evalAggregate(func, ctx.spans, field, filter)),
+      String(evalAggregate(func, ctx.spans, field, filter, read)),
   );
 
   // Replace path references: summary.totalDurationMs → number
   resolved = resolved.replace(/([a-zA-Z][\w.]+)/g, (match) => {
     // Skip if it's already a number
     if (/^\d+(\.\d+)?$/.test(match)) return match;
-    const val = getPath(ctx, match);
+    const val = read(ctx, match);
     return val != null ? String(val) : match;
   });
 
@@ -193,13 +221,14 @@ function evaluateCompute(expr, ctx) {
 
 function resolveChartBinding(binding, ctx) {
   const { seriesFromSpans, seriesFrom, categoryPath, labelFormat } = binding;
+  const read = ctx.read || getPath;
 
   // Determine the source array: spans (default) or a named context path (e.g. "transcript")
   let sourceItems;
   if (seriesFromSpans) {
     sourceItems = ctx.spans;
   } else if (seriesFrom) {
-    const resolved = getPath(ctx, seriesFrom);
+    const resolved = read(ctx, seriesFrom);
     sourceItems = Array.isArray(resolved) ? resolved : [];
   }
 
@@ -216,7 +245,7 @@ function resolveChartBinding(binding, ctx) {
   const series = seriesConfigs.map((s) => ({
     name: s.name || "Value",
     data: sourceItems.map((item) => {
-      const val = getPath(item, s.valuePath);
+      const val = read(item, s.valuePath);
       return typeof val === "number" ? val : parseFloat(val) || 0;
     }),
   }));
@@ -225,10 +254,10 @@ function resolveChartBinding(binding, ctx) {
     if (labelFormat) {
       return labelFormat.replace(
         /\{(\w+)\}/g,
-        (_, key) => getPath(item, key) ?? key,
+        (_, key) => read(item, key) ?? key,
       );
     }
-    return getPath(item, categoryPath || "name") || "unknown";
+    return read(item, categoryPath || "name") || "unknown";
   });
 
   return { series, categories, ...(binding.stacked && { stacked: true }) };
@@ -237,11 +266,12 @@ function resolveChartBinding(binding, ctx) {
 function resolvePieBinding(binding, ctx) {
   const { groupBy, groupFrom, aggregate } = binding;
   if (!groupBy) return {};
+  const read = ctx.read || getPath;
 
   // Determine source items: spans (default) or a named context path
   let sourceItems;
   if (groupFrom) {
-    const resolved = getPath(ctx, groupFrom);
+    const resolved = read(ctx, groupFrom);
     sourceItems = Array.isArray(resolved) ? resolved : [];
   } else {
     sourceItems = ctx.spans;
@@ -249,13 +279,13 @@ function resolvePieBinding(binding, ctx) {
 
   const groups = {};
   for (const item of sourceItems) {
-    const key = getPath(item, groupBy) || item[groupBy] || "unknown";
+    const key = read(item, groupBy) || item[groupBy] || "unknown";
     if (!groups[key]) groups[key] = { count: 0, sum: 0 };
     groups[key].count += 1;
 
     if (aggregate?.startsWith("sum:")) {
       const sumField = aggregate.slice(4);
-      const val = getPath(item, sumField);
+      const val = read(item, sumField);
       groups[key].sum += typeof val === "number" ? val : parseFloat(val) || 0;
     }
   }
@@ -273,12 +303,13 @@ function resolvePieBinding(binding, ctx) {
 }
 
 function resolveMetricBinding(binding, ctx) {
+  const read = ctx.read || getPath;
   // Support both simple path and computed expressions
   let rawValue;
   if (binding.compute) {
     rawValue = evaluateCompute(binding.compute, ctx);
   } else {
-    rawValue = getPath(ctx, binding.valuePath);
+    rawValue = read(ctx, binding.valuePath);
   }
   const value = formatValue(rawValue, binding.valueFormat);
 
@@ -290,7 +321,7 @@ function resolveMetricBinding(binding, ctx) {
       binding.subtitleFormat,
     );
   } else if (binding.subtitlePath) {
-    const rawSub = getPath(ctx, binding.subtitlePath);
+    const rawSub = read(ctx, binding.subtitlePath);
     result.subtitle = formatValue(rawSub, binding.subtitleFormat);
   }
   if (binding.icon) result.icon = binding.icon;
@@ -300,8 +331,9 @@ function resolveMetricBinding(binding, ctx) {
 }
 
 function resolveKeyValueBinding(binding, ctx) {
+  const read = ctx.read || getPath;
   const items = (binding.items || []).map((item) => {
-    const rawValue = getPath(ctx, item.valuePath);
+    const rawValue = read(ctx, item.valuePath);
     return {
       key: item.key,
       value: formatValue(rawValue, item.format),
@@ -313,13 +345,14 @@ function resolveKeyValueBinding(binding, ctx) {
 
 function resolveTableBinding(binding, ctx) {
   const columns = binding.columns || [];
+  const read = ctx.read || getPath;
 
   // Determine the source array: spans (default) or a named context path (e.g. "transcript")
   let sourceItems;
   if (binding.rowsFromSpans) {
     sourceItems = ctx.spans;
   } else if (binding.rowsFrom) {
-    const resolved = getPath(ctx, binding.rowsFrom);
+    const resolved = read(ctx, binding.rowsFrom);
     sourceItems = Array.isArray(resolved) ? resolved : [];
   }
 
@@ -328,7 +361,7 @@ function resolveTableBinding(binding, ctx) {
         const row = {};
         for (const col of columns) {
           const field = typeof col === "string" ? col : col.field;
-          row[field] = getPath(item, field) ?? item[field] ?? "—";
+          row[field] = read(item, field) ?? item[field] ?? "—";
         }
         return row;
       })
@@ -340,15 +373,16 @@ function resolveTableBinding(binding, ctx) {
 function resolveScreenshotBinding(binding, ctx) {
   const { screenshotUrlPath, clicksFromSpans, imageWidth, imageHeight } =
     binding;
+  const read = ctx.read || getPath;
 
   // Get screenshot URL from a specific span or trace attribute
   let screenshotUrl = null;
   if (screenshotUrlPath) {
-    screenshotUrl = getPath(ctx, screenshotUrlPath);
+    screenshotUrl = read(ctx, screenshotUrlPath);
     // If path points to a span field, check each span for the first screenshot
     if (!screenshotUrl) {
       for (const span of ctx.spans) {
-        const url = getPath(span, screenshotUrlPath);
+        const url = read(span, screenshotUrlPath);
         if (
           url &&
           typeof url === "string" &&
@@ -379,12 +413,21 @@ function resolveScreenshotBinding(binding, ctx) {
 
       // Direct path extraction
       if (xPath && yPath) {
-        x = getPath(span, xPath);
-        y = getPath(span, yPath);
+        x = read(span, xPath);
+        y = read(span, yPath);
+        // A coordinate read from a preview-only side is no coordinate.
+        if (x === CONTENT_UNAVAILABLE_VALUE) x = undefined;
+        if (y === CONTENT_UNAVAILABLE_VALUE) y = undefined;
+      }
+
+      // A preview-only input has no reliable coordinates; never parse it.
+      const inputUnavailable = isSideUnavailable(span, "input");
+      if (inputUnavailable && (x == null || y == null)) {
+        ctx.onUnavailable?.("input");
       }
 
       // Try parsing input JSON for coordinates
-      if (x == null || y == null) {
+      if (!inputUnavailable && (x == null || y == null)) {
         try {
           const input =
             typeof span.input === "string"
@@ -402,8 +445,8 @@ function resolveScreenshotBinding(binding, ctx) {
 
       if (x != null && y != null) {
         step++;
-        label = labelPath ? getPath(span, labelPath) : span.name;
-        action = action || (actionPath ? getPath(span, actionPath) : undefined);
+        label = labelPath ? read(span, labelPath) : span.name;
+        action = action || (actionPath ? read(span, actionPath) : undefined);
         clicks.push({
           x: Number(x),
           y: Number(y),
@@ -437,7 +480,7 @@ function resolveScreenshotBinding(binding, ctx) {
 export function resolveBindings(widgets, traceData, getAnalysisCache) {
   if (!widgets?.length) return widgets;
 
-  const ctx = buildContext(traceData);
+  const baseCtx = buildContext(traceData);
 
   return widgets.map((widget) => {
     // No binding and no dynamic analysis — return as-is
@@ -462,6 +505,17 @@ export function resolveBindings(widgets, traceData, getAnalysisCache) {
     }
 
     if (!binding) return resolved;
+
+    // Record each preview-only side this widget's binding reads; the bound
+    // value is CONTENT_UNAVAILABLE_VALUE and the canvas shows the marker.
+    // Only the resolved copy carries it, never the saved widget.
+    const unavailable = new Set();
+    const onUnavailable = (side) => unavailable.add(side);
+    const ctx = {
+      ...baseCtx,
+      onUnavailable,
+      read: (obj, path) => getPath(obj, path, onUnavailable),
+    };
 
     switch (widget.type) {
       case "screenshot_annotated":
@@ -519,6 +573,7 @@ export function resolveBindings(widgets, traceData, getAnalysisCache) {
         break;
     }
 
+    if (unavailable.size) resolved.contentUnavailable = [...unavailable];
     return resolved;
   });
 }

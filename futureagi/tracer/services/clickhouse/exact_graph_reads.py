@@ -2997,10 +2997,50 @@ def _session_filters_need_message_aggregates(filters: list[dict[str, Any]]) -> b
     )
 
 
+def _session_message_content_filtered(filters: list[dict[str, Any]]) -> bool:
+    """Whether a first/last-message filter compares the message's text (any
+    operator but the emptiness checks, which a preview answers exactly)."""
+
+    for item in filters:
+        if _is_raw_attribute_filter(item):
+            continue
+        column_id = item.get("column_id") or item.get("columnId")
+        if column_id not in _SESSION_MESSAGE_FILTER_COLUMNS:
+            continue
+        config = item.get("filter_config") or item.get("filterConfig") or {}
+        filter_op = config.get("filter_op") or config.get("filterOp")
+        if filter_op not in ("is_null", "is_not_null"):
+            return True
+    return False
+
+
+def _session_message_value_sql(state: Any) -> str:
+    """The root value the first/last-message aggregates read.
+
+    The stored input. While the pointer columns exist (READY or KILLED) a
+    message text filter reaches the aggregates only in a scope the item gate
+    found without items (``_session_having_clause`` refuses the others), and
+    each root the aggregates read then carries the inline-scope guard: a
+    compacted root the gate could not see fails the statement
+    (``LOGICAL_CONTENT_UNAVAILABLE``) instead of supplying its preview.
+    NOT_READY keeps the dev SQL, as does ``state`` None (no message text
+    filter: emptiness checks read a preview exactly).
+    """
+
+    if state is None or not state.projects_pointers:
+        return "rs.input"
+    from tracer.services.clickhouse.v2 import trajectory_sql
+
+    return trajectory_sql.inline_scope_guard_text_sql(trajectory_sql.INPUT_SIDE, "rs")
+
+
 def _session_having_clause(
-    filters: list[dict[str, Any]], params: dict[str, Any]
+    filters: list[dict[str, Any]], params: dict[str, Any], *, state: Any = None
 ) -> str:
-    """Compile the aggregate/message filters accepted by the session list API."""
+    """Compile the aggregate/message filters accepted by the session list API.
+
+    ``state`` is the trajectory read state the caller decided its message
+    aggregates with (read here when None)."""
 
     clauses: list[str] = []
     counter = 0
@@ -3038,7 +3078,9 @@ def _session_having_clause(
             # argMin/argMax of a root's stored input is a preview on a
             # compacted side; no logical rewrite yet, so refuse while READY
             # in a project scope that holds compacted rows.
-            if trajectory_sql.require_logical_reads_for(params.get("project_id")):
+            if trajectory_sql.require_logical_reads_for(
+                params.get("project_id"), state
+            ):
                 raise TrajectoryHydrationUnavailable(
                     "logical_session_message_unsupported"
                 )
@@ -3808,7 +3850,16 @@ def _session_aggregate_source_sql(
     if session_id_clause:
         source_where_clauses.append(session_id_clause)
     session_id_fragment = "WHERE " + " AND ".join(source_where_clauses)
-    having_clause = _session_having_clause(filters, params)
+    # One read-state decision for the message refusal and the aggregates,
+    # taken only when a message text filter reads them.
+    message_state = None
+    if _session_message_content_filtered(filters):
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            trajectory_read_state,
+        )
+
+        message_state = trajectory_read_state()
+    having_clause = _session_having_clause(filters, params, state=message_state)
     having_clauses: list[str] = []
     if anchor_by_session_start:
         having_clauses.append(
@@ -3818,9 +3869,10 @@ def _session_aggregate_source_sql(
         having_clauses.append(having_clause)
     having_fragment = "HAVING " + " AND ".join(having_clauses) if having_clauses else ""
     needs_message_aggregates = _session_filters_need_message_aggregates(filters)
+    message_value = _session_message_value_sql(message_state)
     message_aggregate_select = (
-        ",\n        argMin(rs.input, rs.start_time) AS first_message,"
-        "\n        argMax(rs.input, rs.start_time) AS last_message"
+        f",\n        argMin({message_value}, rs.start_time) AS first_message,"
+        f"\n        argMax({message_value}, rs.start_time) AS last_message"
         if needs_message_aggregates
         else ""
     )

@@ -18,6 +18,16 @@ _SYSTEM = (
 )
 
 
+def _readable_units(loaded: dict) -> dict:
+    """The units whose content could be read: one whose full content is
+    unavailable is never shown to a model as an example."""
+    return {
+        key: text
+        for key, text in loaded.items()
+        if not getattr(text, "content_unavailable", False)
+    }
+
+
 def draft_config(
     *,
     project_id: str,
@@ -28,7 +38,7 @@ def draft_config(
     sample_ids: list[str],
 ) -> dict:
     lens = lens_for(lens_key)
-    loaded = load_units(unit, project_id, sample_ids[:5])
+    loaded = _readable_units(load_units(unit, project_id, sample_ids[:5]))
     examples = "\n\n---\n\n".join(t.content[:2500] for t in list(loaded.values())[:4])
     spend = Spend()
     prompt = (
@@ -81,7 +91,7 @@ def preview(
     unit_ids: list[str],
     spend: Spend | None = None,
 ) -> list[dict]:
-    loaded = load_units(unit, project_id, unit_ids[:3])
+    loaded = _readable_units(load_units(unit, project_id, unit_ids[:3]))
     attributes = clean_attributes(attributes)
     spend = spend if spend is not None else Spend()
     if insight_agent.enabled():

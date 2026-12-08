@@ -485,6 +485,24 @@ def test_same_version_items_v1_and_inline_twins_resolve_consistently(ch):
         assert by_id[span_id]["input"] == CASE["input"], span_id
         assert content_unavailable_sides(by_id[span_id]) == []
 
+    # The dataset export reads content, pointers and attributes from one row
+    # version too, in its main read and in its sentinel follow-up.
+    twin_ids = ["twin-pointer-first", "twin-inline-first"]
+    exported = reader.export_fields_by_ids(
+        twin_ids, {"input", "output"}, project_id=project_id
+    )
+    for span_id in twin_ids:
+        assert exported[span_id]["input"] == CASE["input"], span_id
+        assert content_unavailable_sides(exported[span_id]) == []
+    attributes = reader.export_fields_by_ids(
+        twin_ids, {"span_attributes"}, project_id=project_id
+    )
+    for span_id in twin_ids:
+        raw = attributes[span_id]["attributes_extra"]
+        extra = json.loads(raw) if isinstance(raw, str) else dict(raw or {})
+        assert not any(key.startswith("__fi_promoted_") for key in extra), span_id
+        assert content_unavailable_sides(attributes[span_id]) == []
+
     class _EvidenceReader:
         def rows(self, statement, *, max_rows):
             query, params = statement
@@ -564,6 +582,73 @@ def test_child_tree_and_evidence_read_one_packed_argmax(settings):
             "latest_output",
             "latest_attributes_extra",
         )
+
+
+class _QueuedClient:
+    """Answers each query with the next scripted rows (then none), recording
+    every statement."""
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.sent: list[str] = []
+
+    def query(self, sql, parameters=None, settings=None):
+        self.sent.append(sql)
+        rows = self.answers.pop(0) if self.answers else []
+        return SimpleNamespace(result_rows=rows)
+
+
+@pytest.mark.unit
+def test_export_fields_read_one_packed_argmax():
+    """SQL shape of the equal-_version fix in ``export_fields_by_ids``: with
+    pointers, one argMax over a tuple and no per-column argMax of content or
+    pointers; flag-off SQL is the per-column dev SQL."""
+    client = _QueuedClient()
+    reader = span_reader.CHSpanReader.__new__(span_reader.CHSpanReader)
+    reader._client = client
+    for state in (TrajectoryReadState.NOT_READY, TrajectoryReadState.READY):
+        with pinned_read_state(state):
+            reader.export_fields_by_ids(["s"], {"input", "output"}, project_id="p")
+    off, on = client.sent
+    assert off == (
+        "SELECT id, argMax(input, _version) AS input, "
+        "argMax(output, _version) AS output FROM spans "
+        "PREWHERE id IN %(ids)s AND project_id = %(pid)s "
+        "GROUP BY id HAVING argMax(is_deleted, _version) = 0"
+    )
+    assert "AS latest_export_row" in on
+    for col in ("input", "output", "payload_encoding", "created_at"):
+        assert f"argMax({col}, _version)" not in on
+    assert "PREWHERE id IN %(ids)s AND project_id = %(pid)s" in on
+    assert "AS project_id_str" in on
+    assert "AS project_id," not in on and "AS project_id " not in on
+
+
+@pytest.mark.unit
+def test_export_sentinel_row_missing_from_the_follow_up_read_raises():
+    """A sentinel row that is gone by the follow-up read is not handed out
+    raw (its sentinels as attributes, no content state): the export raises
+    a retryable hydration error and is retried whole."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        SENTINEL_PROMOTED_INPUT_KEY,
+    )
+
+    sentinel_row = (
+        "s",
+        json.dumps({SENTINEL_PROMOTED_INPUT_KEY: "input.value"}),
+        {},
+        {},
+        {},
+    )
+    client = _QueuedClient([sentinel_row], [])
+    reader = span_reader.CHSpanReader.__new__(span_reader.CHSpanReader)
+    reader._client = client
+    with pinned_read_state(TrajectoryReadState.READY):
+        with pytest.raises(TrajectoryHydrationUnavailable) as caught:
+            reader.export_fields_by_ids(["s"], {"span_attributes"}, project_id="p")
+    assert caught.value.code == "export_sentinel_row_not_visible"
+    assert caught.value.retryable
+    assert len(client.sent) == 2
 
 
 @pytest.mark.unit
