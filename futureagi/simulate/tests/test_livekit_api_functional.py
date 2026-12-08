@@ -4,34 +4,42 @@ import io
 import json
 import socket
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from typing import Any
+from unittest.mock import MagicMock, Mock, patch
 
 import jwt
 import pytest
 import urllib3
 from django.test import override_settings
-from requests.adapters import HTTPAdapter
 
 from model_hub.models.choices import StatusType
 from simulate.models import AgentDefinition, RunTest, Scenarios
 from simulate.models.test_execution import CallExecution
 from simulate.models.test_execution import TestExecution as SimulationTestExecution
-from simulate.services.harness_credential_probes import LIVEKIT_MAX_RESPONSE_BYTES
-from simulate.views.livekit_api import (
+from simulate.services.harness_credential_probes import (
     LIVEKIT_CHECK_FAILED_MESSAGE,
+    LIVEKIT_MAX_RESPONSE_BYTES,
     LIVEKIT_URL_REFUSED_MESSAGE,
 )
+from simulate.views.livekit_api import (
+    LIVEKIT_CLEANUP_RESERVE_SECONDS,
+    LIVEKIT_VALIDATION_SECONDS,
+)
+from tfc.utils import ssrf_guard
 from tracer.models.observability_provider import ProviderChoices
 
 _real_getaddrinfo = socket.getaddrinfo
 _FAKE_ADDRESSES = {
     "customer.example.livekit.cloud": "93.184.215.14",
     "rebind.example.com": "10.0.0.5",
+    "metadata.google.internal.": "93.184.215.14",
     "localhost": "127.0.0.1",
 }
 
 
 def _resolve(host, *args, **kwargs):
+    if host == "missing.example.invalid":
+        raise socket.gaierror(socket.EAI_NONAME, "no such host")
     address = _FAKE_ADDRESSES.get(host)
     if address is None:
         return _real_getaddrinfo(host, *args, **kwargs)
@@ -45,31 +53,38 @@ def fake_dns():
 
 
 @pytest.fixture
-def livekit_server():
-    """A LiveKit server faked under requests' transport.
+def livekit_server(monkeypatch):
+    """Record requests at the pinned HTTPS pool and supply Twirp answers."""
+    monkeypatch.setenv("no_proxy", "*")
+    server = SimpleNamespace(sent=[], answers={}, bodies={}, on_send=Mock())
 
-    Every request that would go on the wire is recorded in ``sent``. A Twirp
-    method answers 200 with ``{}`` unless ``answers`` names a status and
-    headers for it, or ``bodies`` a body; redirect handling stays with
-    requests itself.
-    """
-    server = SimpleNamespace(sent=[], answers={}, bodies={})
-
-    def send(adapter, request, **kwargs):
-        server.sent.append(request)
-        method = request.url.rsplit("/", 1)[-1]
+    def send(
+        pool: urllib3.HTTPConnectionPool, verb: str, path: str, **kwargs: Any
+    ) -> urllib3.HTTPResponse:
+        assert verb == "POST"
+        headers = kwargs["headers"]
+        server.sent.append(
+            SimpleNamespace(
+                url=f"{pool.scheme}://{headers['Host']}{path}",
+                headers=headers,
+                pool=pool,
+                body=kwargs["body"],
+                deadline=pool.conn_kw["deadline"],
+            )
+        )
+        method = path.rsplit("/", 1)[-1]
+        server.on_send(method)
         status, headers = server.answers.get(
             method, (200, {"Content-Type": "application/json"})
         )
-        raw = urllib3.HTTPResponse(
+        return urllib3.HTTPResponse(
             status=status,
             headers=headers,
             body=server.bodies.get(method) or io.BytesIO(b"{}"),
             preload_content=False,
         )
-        return adapter.build_response(request, raw)
 
-    with patch.object(HTTPAdapter, "send", send):
+    with patch.object(urllib3.HTTPConnectionPool, "request", send):
         yield server
 
 
@@ -401,10 +416,44 @@ class TestValidateCredentials:
         # The same temporary room is deleted so no session is left behind.
         assert json.loads(delete.body) == {"room": room_name}
 
-    def test_validate_credentials_invalid_returns_error(
-        self, auth_client, fake_dns, livekit_server
+    @pytest.mark.parametrize("direct", [False, True])
+    @pytest.mark.parametrize("suffix", ["", "."])
+    def test_international_hostname_has_one_identity_on_either_route(
+        self, auth_client, livekit_server, monkeypatch, direct, suffix
     ):
-        livekit_server.answers["CreateRoom"] = (401, {})
+        tls_name = "xn--bcher-kva.example.invalid"
+        name = tls_name + suffix
+        address = "1.1.1.1"
+        monkeypatch.setenv("https_proxy", "http://proxy.example.invalid:3128")
+        monkeypatch.setenv("no_proxy", name if direct else "other.example.invalid")
+        answers = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 0))]
+        with patch.object(socket, "getaddrinfo", return_value=answers) as lookup:
+            response = auth_client.post(
+                self.URL,
+                self._payload(livekit_url=f"wss://bücher.example.invalid{suffix}"),
+                format="json",
+            )
+
+        assert self._result(response) == {"valid": True}
+        assert _sent_methods(livekit_server) == ["CreateRoom", "DeleteRoom"]
+        assert [call.args for call in lookup.call_args_list] == [(name, None)] * 2
+        for request in livekit_server.sent:
+            pool = request.pool
+            assert (pool.host, pool.port) == (address, 443)
+            assert request.headers["Host"] == name
+            assert pool.conn_kw["server_hostname"] == pool.assert_hostname == tls_name
+            assert pool.cert_reqs == "CERT_REQUIRED"
+            if direct:
+                assert pool.proxy is None
+            else:
+                assert pool.proxy.host == "proxy.example.invalid"
+                assert pool.proxy.port == 3128
+
+    @pytest.mark.parametrize("status", [401, 403, 429, 502])
+    def test_validate_credentials_invalid_returns_error(
+        self, auth_client, fake_dns, livekit_server, status
+    ):
+        livekit_server.answers["CreateRoom"] = (status, {})
 
         response = auth_client.post(self.URL, self._payload(), format="json")
 
@@ -413,6 +462,64 @@ class TestValidateCredentials:
         # The client gets fixed text, not the text of the raised error.
         assert result["error"] == LIVEKIT_CHECK_FAILED_MESSAGE
         assert _sent_methods(livekit_server) == ["CreateRoom"]
+
+    @pytest.mark.parametrize(
+        "error",
+        [TimeoutError(), urllib3.exceptions.ProtocolError("connection refused")],
+    )
+    def test_validate_credentials_network_failure(
+        self, auth_client, fake_dns, livekit_server, error
+    ):
+        livekit_server.on_send.side_effect = error
+
+        response = auth_client.post(self.URL, self._payload(), format="json")
+
+        assert self._result(response) == {
+            "valid": False,
+            "error": LIVEKIT_CHECK_FAILED_MESSAGE,
+        }
+        assert _sent_methods(livekit_server) == ["CreateRoom"]
+
+    @pytest.mark.parametrize("past_deadline", [False, True])
+    @pytest.mark.parametrize("proxied", [False, True])
+    def test_room_cleanup_uses_only_the_remaining_budget(
+        self, auth_client, fake_dns, livekit_server, monkeypatch, past_deadline, proxied
+    ):
+        if proxied:
+            monkeypatch.setenv("no_proxy", "other.example.invalid")
+            monkeypatch.setenv("https_proxy", "https://proxy.example.invalid:8443")
+        clock = Mock(return_value=100.0)
+        end = clock.return_value + LIVEKIT_VALIDATION_SECONDS
+        work_end = end - LIVEKIT_CLEANUP_RESERVE_SECONDS
+        assert clock.return_value < work_end < end <= clock.return_value + 12
+
+        def spend_budget(method: str) -> None:
+            if method == "CreateDispatch":
+                clock.return_value = end if past_deadline else work_end
+
+        livekit_server.on_send.side_effect = spend_budget
+        with (
+            patch.object(
+                ssrf_guard,
+                "_resolve_before_deadline",
+                wraps=ssrf_guard._resolve_before_deadline,
+            ) as lookup,
+            patch("simulate.views.livekit_api.time", monotonic=clock),
+            patch("tfc.utils.ssrf_guard._monotonic", clock),
+        ):
+            response = auth_client.post(
+                self.URL, self._payload(agent_name="support-agent"), format="json"
+            )
+
+        assert self._result(response) == {"valid": True}
+        methods = ["CreateRoom", "CreateDispatch"]
+        deadlines = [work_end, work_end]
+        if not past_deadline:
+            methods.append("DeleteRoom")
+            deadlines.append(end)
+        assert _sent_methods(livekit_server) == methods
+        assert [request.deadline for request in livekit_server.sent] == deadlines
+        assert [call.args[1] for call in lookup.call_args_list] == deadlines
 
     @pytest.mark.parametrize(
         ("status", "location"),
@@ -494,6 +601,8 @@ class TestValidateCredentials:
             "wss://localhost",
             "https://user:pw@customer.example.livekit.cloud",
             "wss://rebind.example.com",
+            "wss://missing.example.invalid",
+            "wss://metadata.google.internal.",
         ],
     )
     def test_validate_credentials_refuses_url_without_contacting_it(
@@ -507,6 +616,43 @@ class TestValidateCredentials:
             "valid": False,
             "error": LIVEKIT_URL_REFUSED_MESSAGE,
         }
+        assert livekit_server.sent == []
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "\twss://voice.example.invalid",
+            "wss://voice.example.invalid\n",
+            "wss://\N{SNOWMAN}.example.invalid",
+            "wss://\N{FULLWIDTH LATIN SMALL LETTER M}etadata.",
+        ],
+    )
+    def test_url_refused_before_lookup(self, auth_client, livekit_server, url):
+        with patch.object(socket, "getaddrinfo") as lookup:
+            response = auth_client.post(
+                self.URL, self._payload(livekit_url=url), format="json"
+            )
+
+        assert self._result(response) == {
+            "valid": False,
+            "error": LIVEKIT_URL_REFUSED_MESSAGE,
+        }
+        lookup.assert_not_called()
+        assert livekit_server.sent == []
+
+    def test_dns_encoding_error_is_a_url_refusal(self, auth_client, livekit_server):
+        with patch.object(socket, "getaddrinfo", side_effect=UnicodeError) as lookup:
+            response = auth_client.post(
+                self.URL,
+                self._payload(livekit_url="wss://voice.example.invalid"),
+                format="json",
+            )
+
+        assert self._result(response) == {
+            "valid": False,
+            "error": LIVEKIT_URL_REFUSED_MESSAGE,
+        }
+        lookup.assert_called_once_with("voice.example.invalid", None)
         assert livekit_server.sent == []
 
     @pytest.mark.parametrize("status", [302, 307])

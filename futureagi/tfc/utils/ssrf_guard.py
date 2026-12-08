@@ -12,13 +12,22 @@ import os
 import socket
 import threading
 import time
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any
+from functools import partial
+from typing import Any, cast
 from urllib.parse import urljoin, urlparse, urlsplit
 
 import certifi
 import urllib3
+from requests.utils import (
+    DEFAULT_CA_BUNDLE_PATH,
+    extract_zipped_paths,
+    get_auth_from_url,
+    get_environ_proxies,
+    prepend_scheme_if_needed,
+    select_proxy,
+)
 
 _MAX_REDIRECTS = 5
 # Redirects are only followed for these, without a body. Other methods must
@@ -187,6 +196,8 @@ def _resolve_pinned_ip(host: str, allow_private: bool = False) -> str:
     ``allow_private`` also lets private/LAN addresses through, never the others."""
     try:
         infos = socket.getaddrinfo(host, None)
+    except UnicodeError:
+        raise SsrfBlocked("Cannot encode the URL host for lookup.") from None
     except socket.gaierror as e:
         raise HostNotResolved(f"Cannot resolve URL host '{host}': {e}") from None
 
@@ -359,6 +370,28 @@ class _DeadlineHTTPSConnection(
 ):
     """Keep urllib3's TLS verification/SNI, sharing only the deadline hooks."""
 
+    def _tunnel(self) -> None:
+        # Budget the CONNECT response reads and the following origin handshake.
+        sock = self.sock
+        assert sock is not None
+        self.sock = cast(socket.socket, _DeadlineSocket(sock, self._deadline))
+        super()._tunnel()
+        self.sock = sock
+        remaining = _remaining(self._deadline)
+        timeout = sock.gettimeout()
+        sock.settimeout(remaining if timeout is None else min(timeout, remaining))
+
+
+def _deadline_connection(scheme: str, *, socks: bool) -> type[_DeadlineHTTPConnection]:
+    if socks:
+        from urllib3.contrib.socks import SOCKSHTTPSConnection
+
+        class TimedSOCKSConnection(_DeadlineHTTPConnection, SOCKSHTTPSConnection):
+            """Apply the deadline hooks around the SOCKS socket and origin TLS."""
+
+        return TimedSOCKSConnection
+    return _DeadlineHTTPSConnection if scheme == "https" else _DeadlineHTTPConnection
+
 
 def configured_ca_locations() -> tuple[str | None, str | None]:
     """The (CA file, CA directory) pinned HTTPS pools trust, in the order the
@@ -372,28 +405,133 @@ def configured_ca_locations() -> tuple[str | None, str | None]:
     return certifi.where(), None
 
 
-def _open_pinned_pool(scheme, pinned_ip, host, port, timeout, ca_cert_data=None):
+def _open_pinned_pool(
+    scheme,
+    pinned_ip,
+    host,
+    port,
+    timeout,
+    ca_cert_data=None,
+    https_proxy=None,
+    ca_bundle=None,
+):
     if scheme == "https":
         # A caller's own CA bundle (PEM) replaces the configured trust store.
         trust: dict[str, Any]
         if ca_cert_data:
             trust = {"ca_cert_data": ca_cert_data}
+        elif ca_bundle:
+            location = "ca_cert_dir" if os.path.isdir(ca_bundle) else "ca_certs"
+            trust = {location: ca_bundle}
         else:
             ca_certs, ca_cert_dir = configured_ca_locations()
             trust = {"ca_certs": ca_certs, "ca_cert_dir": ca_cert_dir}
-        return urllib3.HTTPSConnectionPool(
-            pinned_ip,
-            port=port,
-            timeout=timeout,
-            retries=False,
-            assert_hostname=host,
-            server_hostname=host,
-            cert_reqs="CERT_REQUIRED",
+        tls_host = host.rstrip(".")
+        options: dict[str, Any] = {
+            "timeout": timeout,
+            "retries": False,
+            "assert_hostname": tls_host,
+            "server_hostname": tls_host,
+            "cert_reqs": "CERT_REQUIRED",
             **trust,
-        )
+        }
+        if https_proxy:
+            username, password = get_auth_from_url(https_proxy)
+            manager: urllib3.PoolManager
+            if urlsplit(https_proxy).scheme.startswith("socks"):
+                try:
+                    from urllib3.contrib.socks import SOCKSProxyManager
+                except ImportError as exc:
+                    raise ValueError("SOCKS proxy support is not installed.") from exc
+                manager = SOCKSProxyManager(
+                    https_proxy,
+                    username=username,
+                    password=password,
+                )
+            else:
+                proxy_headers = (
+                    urllib3.make_headers(proxy_basic_auth=f"{username}:{password}")
+                    if username
+                    else None
+                )
+                manager = urllib3.ProxyManager(https_proxy, proxy_headers=proxy_headers)
+            address = f"[{pinned_ip}]" if ":" in pinned_ip else pinned_ip
+            return manager.connection_from_host(address, port, "https", options)
+        return urllib3.HTTPSConnectionPool(pinned_ip, port=port, **options)
     return urllib3.HTTPConnectionPool(
         pinned_ip, port=port, timeout=timeout, retries=False
     )
+
+
+# Proxy negotiation can include a separate lookup and TLS handshake. Bound both
+# the caller's wait and the number of exchanges still finishing at the proxy.
+_PROXY_WORKERS = ThreadPoolExecutor(max_workers=4, thread_name_prefix="url-proxy")
+_PROXY_SLOTS = threading.BoundedSemaphore(4)
+
+
+def _exchange(
+    open_pool: Callable[[], Any],
+    scheme: str,
+    url: str,
+    method: str,
+    path: str,
+    headers: dict,
+    body: bytes | None,
+    max_bytes: int,
+    allowed_content_encodings: Collection[str] | None,
+    deadline: float | None,
+) -> SsrfResponse:
+    pool = open_pool()
+    response = None
+    try:
+        if deadline is not None:
+            _remaining(deadline)
+            pool.ConnectionCls = _deadline_connection(
+                scheme,
+                socks="_socks_options" in pool.conn_kw,
+            )
+            pool.conn_kw["deadline"] = deadline
+        body_kwargs: dict[str, Any] = {} if body is None else {"body": body}
+        response = pool.request(
+            method,
+            path,
+            headers=headers,
+            redirect=False,
+            preload_content=False,
+            **body_kwargs,
+        )
+        if deadline is not None:
+            _remaining(deadline)
+        encoding = response.headers.get("Content-Encoding", "").strip().lower()
+        if (
+            allowed_content_encodings is not None
+            and encoding not in allowed_content_encodings
+        ):
+            raise SsrfBlocked("URL content encoding is not allowed.")
+
+        content = b""
+        if method != "HEAD" and 200 <= response.status < 300:
+            buffer = bytearray()
+            for chunk in response.stream(64 * 1024):
+                if deadline is not None:
+                    _remaining(deadline)
+                buffer.extend(chunk)
+                if len(buffer) > max_bytes:
+                    raise ValueError(f"URL body exceeds {max_bytes} byte limit.")
+            content = bytes(buffer)
+
+        if deadline is not None:
+            _remaining(deadline)
+        return SsrfResponse(response.status, response.headers, content, url)
+    except urllib3.exceptions.HTTPError as e:
+        if deadline is not None:
+            _remaining(deadline)
+        raise ValueError(f"Cannot access URL: {e}") from None
+    finally:
+        if response is not None:
+            response.close()
+            response.release_conn()
+        pool.close()
 
 
 def safe_fetch(
@@ -414,6 +552,7 @@ def safe_fetch(
     allow_private: bool = False,
     body: bytes | None = None,
     ca_cert_data: str | None = None,
+    use_https_proxy: bool = False,
 ) -> SsrfResponse:
     """Fetch `url` with SSRF protection.
 
@@ -426,6 +565,9 @@ def safe_fetch(
     address that was checked, never to a second lookup. `allow_private` also
     allows private/LAN addresses (an operator's opt-in), never the others.
     `ca_cert_data` (PEM) replaces the default CA bundle for HTTPS hops.
+    `use_https_proxy` permits only HTTPS hops. It applies Requests' proxy settings
+    to the URL name and trusts REQUESTS_CA_BUNDLE, CURL_CA_BUNDLE or Requests'
+    default bundle, in that order. Both CONNECT and SOCKS target the checked address.
     Raises ValueError when the URL or response is rejected. Optional total_timeout
     bounds DNS waiting, connection setup, headers and body across all hops;
     None preserves the existing per-operation inactivity timeout. A deadline
@@ -463,6 +605,8 @@ def safe_fetch(
         parsed = urlparse(current_url)
         if parsed.username is not None or parsed.password is not None:
             raise SsrfBlocked("URL credentials are not allowed.")
+        if use_https_proxy and parsed.scheme != "https":
+            raise SsrfBlocked("HTTPS is required for this request.")
         if allowed_schemes is not None and parsed.scheme not in allowed_schemes:
             raise SsrfBlocked("URL scheme is not allowed.")
         if parsed.scheme not in ("http", "https"):
@@ -502,81 +646,49 @@ def safe_fetch(
                 hop_headers.pop(sensitive, None)
                 hop_headers.pop(sensitive.lower(), None)
 
-        # The CA bundle is passed only when there is one, so fakes of
-        # _open_pinned_pool that predate it keep working.
+        options = {"ca_cert_data": ca_cert_data} if ca_cert_data else {}
+        if use_https_proxy:
+            options["ca_bundle"] = (
+                os.getenv("REQUESTS_CA_BUNDLE")
+                or os.getenv("CURL_CA_BUNDLE")
+                or extract_zipped_paths(DEFAULT_CA_BUNDLE_PATH)
+            )
+            proxies = (
+                get_environ_proxies(current_url)
+                if deadline is None
+                else run_before_deadline(get_environ_proxies, (current_url,), deadline)
+            )
+            proxy = select_proxy(current_url, proxies)
+            if proxy:
+                options["https_proxy"] = prepend_scheme_if_needed(proxy, "http")
         pool_args = (parsed.scheme, pinned_ip, host, port, timeout)
-        pool = (
-            _open_pinned_pool(*pool_args, ca_cert_data=ca_cert_data)
-            if ca_cert_data
-            else _open_pinned_pool(*pool_args)
+        exchange = partial(
+            _exchange,
+            partial(_open_pinned_pool, *pool_args, **options),
+            parsed.scheme,
+            current_url,
+            method,
+            path,
+            {"Host": host_header, **hop_headers},
+            body,
+            max_bytes,
+            allowed_content_encodings,
+            deadline,
         )
-        if deadline is not None:
-            pool.ConnectionCls = (
-                _DeadlineHTTPSConnection
-                if parsed.scheme == "https"
-                else _DeadlineHTTPConnection
+        if "https_proxy" in options and deadline is not None:
+            answer: SsrfResponse = run_before_deadline(
+                exchange, (), deadline, _PROXY_WORKERS, _PROXY_SLOTS
             )
-            pool.conn_kw["deadline"] = deadline
-        response = None
-        # The body is passed only when there is one, so callers and fakes of
-        # pool.request that predate it keep working.
-        body_kwargs: dict[str, Any] = {} if body is None else {"body": body}
-        try:
-            response = pool.request(
-                method,
-                path,
-                headers={"Host": host_header, **hop_headers},
-                redirect=False,
-                preload_content=False,
-                **body_kwargs,
-            )
-
-            if deadline is not None:
-                _remaining(deadline)
-            encoding = response.headers.get("Content-Encoding", "").strip().lower()
-            if (
-                allowed_content_encodings is not None
-                and encoding not in allowed_content_encodings
-            ):
-                raise SsrfBlocked("URL content encoding is not allowed.")
-
-            if response.status in (301, 302, 303, 307, 308) and follow_redirects:
-                location = response.headers.get("Location")
-                if not location:
-                    raise ValueError("Redirect with no Location header.")
-                current_url = urljoin(current_url, location)
-                if not is_valid_url(current_url):
-                    raise SsrfBlocked("Redirect target is not a valid URL.")
-                continue
-
-            content = b""
-            if method != "HEAD" and 200 <= response.status < 300:
-                buffer = bytearray()
-                for chunk in response.stream(64 * 1024):
-                    if deadline is not None:
-                        # Second guard after the raw reader's per-read budget.
-                        _remaining(deadline)
-                    buffer.extend(chunk)
-                    if len(buffer) > max_bytes:
-                        raise ValueError(f"URL body exceeds {max_bytes} byte limit.")
-                content = bytes(buffer)
-
-            if deadline is not None:
-                _remaining(deadline)
-            return SsrfResponse(
-                status_code=response.status,
-                headers=response.headers,
-                content=content,
-                final_url=current_url,
-            )
-        except urllib3.exceptions.HTTPError as e:
-            if deadline is not None:
-                _remaining(deadline)
-            raise ValueError(f"Cannot access URL: {e}") from None
-        finally:
-            if response is not None:
-                response.close()
-                response.release_conn()
-            pool.close()
+        else:
+            answer = exchange()
+        if answer.status_code in (301, 302, 303, 307, 308) and follow_redirects:
+            location = answer.headers.get("Location")
+            if not location:
+                raise ValueError("Redirect with no Location header.")
+            current_url = urljoin(current_url, location)
+            if not is_valid_url(current_url):
+                raise SsrfBlocked("Redirect target is not a valid URL.")
+            continue
+        return answer
 
     raise ValueError("Too many redirects.")

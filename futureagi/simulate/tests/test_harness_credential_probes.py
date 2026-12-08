@@ -17,7 +17,10 @@ from simulate.services.agent_version_steps import check_failure
 from simulate.services.harness_agent_versions import _report, rejected_value_names
 from simulate.services.harness_credential_probes import (
     LIVEKIT_AGENT_JOIN_TIMEOUT_SECONDS,
+    LIVEKIT_CHECK_FAILED_MESSAGE,
+    LIVEKIT_KEYS_REJECTED_MESSAGE,
     LIVEKIT_MAX_RESPONSE_BYTES,
+    LIVEKIT_URL_REFUSED_MESSAGE,
     ProbeResult,
     _cloud_phone_numbers,
     _livekit_call,
@@ -280,9 +283,7 @@ def test_livekit_target_probe_reports_rejected_credentials(status):
         result = probe_provider_target("livekit", "returns-agent", LIVEKIT_VALUES)
 
     assert result is not None and result.ok is False
-    assert result.message == (
-        f"LiveKit rejected LIVEKIT_API_KEY + LIVEKIT_API_SECRET (HTTP {status})"
-    )
+    assert result.message == LIVEKIT_KEYS_REJECTED_MESSAGE
     assert result.retryable is False
     assert "retryable" not in result.as_dict()
     assert [method for method, _ in calls] == ["CreateRoom"]
@@ -295,9 +296,8 @@ def test_livekit_target_probe_reports_other_http_errors():
         result = probe_provider_target("livekit", "returns-agent", LIVEKIT_VALUES)
 
     assert result is not None and result.ok is False
-    assert result.message == (
-        "LiveKit returned HTTP 500 while checking agent 'returns-agent'"
-    )
+    assert result.message == LIVEKIT_CHECK_FAILED_MESSAGE
+    assert result.reason_code == "provider_error"
     assert result.retryable is True
 
 
@@ -308,7 +308,7 @@ def test_livekit_target_probe_reports_an_unreachable_server():
         result = probe_provider_target("livekit", "returns-agent", LIVEKIT_VALUES)
 
     assert result is not None and result.ok is False
-    assert result.message == "Couldn't reach LiveKit (ConnectionError); try again"
+    assert result.message == LIVEKIT_CHECK_FAILED_MESSAGE
     assert result.as_dict()["retryable"] is True
 
 
@@ -328,9 +328,8 @@ def test_livekit_credential_probe_reports_a_network_error_as_retryable(request, 
 
     assert result.ok is False
     assert result.retryable is True
-    assert result.message == (
-        f"Couldn't reach LiveKit ({type(error).__name__}); try again"
-    )
+    assert result.message == LIVEKIT_CHECK_FAILED_MESSAGE
+    assert result.reason_code == "unreachable"
     assert "LIVEKIT_API_KEY" not in result.message
 
 
@@ -343,7 +342,43 @@ def test_livekit_credential_probe_reports_a_server_error_as_retryable(request, s
 
     assert result.ok is False
     assert result.retryable is True
-    assert result.message == f"LiveKit returned HTTP {status}; try again"
+    assert result.message == LIVEKIT_CHECK_FAILED_MESSAGE
+    assert result.rejected is False
+    assert result.reason_code == "provider_error"
+
+
+@pytest.mark.parametrize("status", [302, 400, 404])
+@patch("simulate.services.harness_credential_probes.requests.request")
+def test_livekit_credential_probe_reports_a_permanent_provider_error(request, status):
+    request.return_value = Mock(status_code=status)
+
+    result = probe("livekit", LIVEKIT_VALUES)
+
+    assert result.ok is False
+    assert result.message == LIVEKIT_CHECK_FAILED_MESSAGE
+    assert result.reason_code == "provider_error"
+    assert not result.retryable and not result.rejected
+
+
+def test_livekit_batch_deadline_reports_a_retryable_check_failure():
+    release = threading.Event()
+
+    def wait_for_release(provider: str, values: dict[str, str]) -> ProbeResult:
+        release.wait(timeout=5)
+        return ProbeResult(provider, "LiveKit", tuple(values), True, "ok")
+
+    module = "simulate.services.harness_credential_probes"
+    try:
+        with (
+            patch(f"{module}.probe", wait_for_release),
+            patch(f"{module}.PROBE_ALL_BUDGET_SECONDS", 0),
+        ):
+            (result,) = probe_all(LIVEKIT_VALUES)
+    finally:
+        release.set()
+
+    assert result.message == LIVEKIT_CHECK_FAILED_MESSAGE
+    assert result.retryable and not result.ok and not result.rejected
 
 
 @pytest.mark.parametrize("status", [401, 403])
@@ -357,10 +392,9 @@ def test_livekit_credential_probe_reports_rejected_keys_as_not_retryable(
 
     assert result.ok is False
     assert result.retryable is False
-    assert result.message == (
-        "LiveKit rejected LIVEKIT_URL + LIVEKIT_API_KEY + LIVEKIT_API_SECRET "
-        f"(HTTP {status})"
-    )
+    assert result.message == LIVEKIT_KEYS_REJECTED_MESSAGE
+    assert result.rejected is True
+    assert result.reason_code == "auth_rejected"
 
 
 @patch("simulate.services.harness_credential_probes.time.sleep")
@@ -394,7 +428,7 @@ def test_livekit_target_probe_reports_a_missing_voice_extra(post, _load_extra):
     result = probe_provider_target("livekit", "returns-agent", LIVEKIT_VALUES)
 
     assert result is not None and result.ok is False
-    assert result.message == "install the voice extra"
+    assert result.message == "Install the voice extra to check LiveKit."
     post.assert_not_called()
 
 
@@ -995,9 +1029,7 @@ def test_routing_probe_reports_rejected_credentials(status):
     assert result is not None and result.ok is False
     assert result.rejected is True
     assert result.aliases == ("LIVEKIT_API_KEY", "LIVEKIT_API_SECRET")
-    assert result.message == (
-        f"LiveKit rejected LIVEKIT_API_KEY + LIVEKIT_API_SECRET (HTTP {status})"
-    )
+    assert result.message == LIVEKIT_KEYS_REJECTED_MESSAGE
     assert calls == ["ListSIPInboundTrunk"]
 
 
@@ -1008,7 +1040,8 @@ def test_routing_probe_reports_other_http_errors():
         result = probe_livekit_phone_routing(NUMBER, ROUTING_VALUES, CALLER)
 
     assert result is not None and result.ok is False
-    assert result.message == f"LiveKit returned HTTP 500 while checking {NUMBER}"
+    assert result.message == LIVEKIT_CHECK_FAILED_MESSAGE
+    assert result.retryable is True
 
 
 def test_routing_probe_reports_an_unreadable_response():
@@ -1025,9 +1058,8 @@ def test_routing_probe_reports_an_unreadable_response():
         result = probe_livekit_phone_routing(NUMBER, ROUTING_VALUES, CALLER)
 
     assert result is not None and result.ok is False
-    assert result.message == (
-        "LiveKit returned an unreadable response (JSONDecodeError); retry Preflight"
-    )
+    assert result.message == LIVEKIT_CHECK_FAILED_MESSAGE
+    assert result.retryable is True
 
 
 @pytest.mark.parametrize(
@@ -1055,9 +1087,8 @@ def test_routing_probe_treats_a_list_or_oversized_reply_as_unreadable(body):
         result = probe_livekit_phone_routing(NUMBER, ROUTING_VALUES, CALLER)
 
     assert result is not None and result.ok is False
-    assert result.message == (
-        "LiveKit returned an unreadable response (LiveKitUnreadable); retry Preflight"
-    )
+    assert result.message == LIVEKIT_CHECK_FAILED_MESSAGE
+    assert result.retryable is True
 
 
 def test_livekit_requests_never_follow_redirects_and_read_a_capped_body():
@@ -1161,7 +1192,8 @@ def test_a_livekit_redirect_is_a_failure_not_followed(status):
         result = probe_livekit_phone_routing(NUMBER, ROUTING_VALUES, CALLER)
 
     assert result is not None and result.ok is False
-    assert result.message == f"LiveKit returned HTTP {status} while checking {NUMBER}"
+    assert result.message == LIVEKIT_CHECK_FAILED_MESSAGE
+    assert result.retryable is False
     assert calls == ["ListSIPInboundTrunk"]
 
 
@@ -1171,6 +1203,9 @@ def test_a_livekit_redirect_is_a_failure_not_followed(status):
         "http://demo.livekit.cloud",
         "ws://demo.livekit.cloud",
         "https://user:pw@demo.livekit.cloud",
+        "https://metadata.google.internal.",
+        "wss://voice.example.invalid/path\\segment",
+        "wss://voice.example.invalid/path\tsegment",
         "wss://[::1",
         "demo.livekit.cloud",
     ],
@@ -1187,27 +1222,44 @@ def test_every_livekit_probe_refuses_a_url_that_is_not_https_or_wss(request, pos
     ]
 
     assert [one.ok for one in results] == [False, False, False]
-    assert all("URL refused" in one.message for one in results)
+    assert {one.message for one in results} == {LIVEKIT_URL_REFUSED_MESSAGE}
     request.assert_not_called()
     post.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "address",
+    [
+        socket.gaierror(socket.EAI_NONAME, "no such host"),
+        UnicodeError(),
+        "10.0.0.5",
+        "127.0.0.1",
+    ],
+)
 @patch("simulate.services.harness_credential_probes.requests.post")
 @patch("simulate.services.harness_credential_probes._request")
-def test_every_livekit_probe_refuses_an_internal_host(request, post, public_hosts):
+def test_every_livekit_probe_reports_the_same_refusal(
+    request, post, public_hosts, address
+):
     from tfc.utils.ssrf_guard import assert_url_host_public
 
     public_hosts.side_effect = assert_url_host_public
-    values = {**ROUTING_VALUES, "LIVEKIT_URL": "wss://127.0.0.1:7880"}
+    values = {**ROUTING_VALUES, "LIVEKIT_URL": "wss://voice.example.invalid"}
 
-    results = [
-        probe("livekit", values),
-        probe_provider_target("livekit", "returns-agent", values),
-        probe_livekit_phone_routing(NUMBER, values, CALLER),
-    ]
+    with patch("tfc.utils.ssrf_guard.socket.getaddrinfo") as resolve:
+        if isinstance(address, Exception):
+            resolve.side_effect = address
+        else:
+            resolve.return_value = [(socket.AF_INET, 1, 6, "", (address, 0))]
+        results = [
+            probe("livekit", values),
+            probe_provider_target("livekit", "returns-agent", values),
+            probe_livekit_phone_routing(NUMBER, values, CALLER),
+        ]
 
     assert [one.ok for one in results] == [False, False, False]
-    assert all("private/internal address" in one.message for one in results)
+    assert {one.message for one in results} == {LIVEKIT_URL_REFUSED_MESSAGE}
+    assert not any(one.rejected or one.retryable for one in results)
     request.assert_not_called()
     post.assert_not_called()
 
@@ -1247,7 +1299,7 @@ def test_routing_probe_reports_an_unreachable_server():
         result = probe_livekit_phone_routing(NUMBER, ROUTING_VALUES, CALLER)
 
     assert result is not None and result.ok is False
-    assert result.message == "Couldn't reach LiveKit (ConnectionError); try again"
+    assert result.message == LIVEKIT_CHECK_FAILED_MESSAGE
     assert result.retryable is True
 
 
@@ -1260,7 +1312,7 @@ def test_routing_probe_reports_a_missing_voice_extra(post, _load_extra):
     result = probe_livekit_phone_routing(NUMBER, ROUTING_VALUES, CALLER)
 
     assert result is not None and result.ok is False
-    assert result.message == "install the voice extra"
+    assert result.message == "Install the voice extra to check LiveKit."
     post.assert_not_called()
 
 

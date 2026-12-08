@@ -1,9 +1,7 @@
-import io
 from unittest.mock import Mock, patch
 
 import jwt
 import pytest
-import urllib3
 
 from accounts.tests.test_rbac_regressions import _member_client, _viewer_client
 from simulate.models import AgentDefinition, AgentVersion
@@ -119,17 +117,6 @@ def test_saving_the_masked_values_back_keeps_the_stored_ones(
     assert socket_agent.websocket_headers == {**HEADERS, "X-New": "new-value"}
 
 
-def _fake_livekit_post():
-    def answer(*args, **kwargs):
-        response = Mock(status_code=200)
-        response.raw = urllib3.HTTPResponse(
-            body=io.BytesIO(b"{}"), preload_content=False
-        )
-        return response
-
-    return Mock(side_effect=answer)
-
-
 def _first_request(livekit_post):
     """The URL and the API key of the first request sent to LiveKit."""
     call = livekit_post.call_args_list[0]
@@ -139,12 +126,10 @@ def _first_request(livekit_post):
 
 
 def _check_masked_credentials(organization, workspace, livekit_agent, url):
-    post = _fake_livekit_post()
-    with (
-        patch("simulate.services.harness_credential_probes.requests.post", post),
-        # The .example hosts do not resolve; address checks are tested elsewhere.
-        patch("simulate.services.harness_credential_probes.assert_url_host_public"),
-    ):
+    with patch(
+        "simulate.views.livekit_api.safe_fetch",
+        return_value=Mock(status_code=200, content=b"{}"),
+    ) as post:
         response = _member_client(organization, workspace).post(
             VALIDATE,
             {
