@@ -15,6 +15,7 @@ The two result sets are merged in Python.
 
 import math
 import re
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -5228,18 +5229,40 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             f"          AND {column} < %(end_date)s + INTERVAL 1 DAY"
         )
 
+    @staticmethod
+    def _selected_trace_ids_fragment(
+        selected_trace_ids: Sequence[str], params: dict[str, Any]
+    ) -> str:
+        """Restrict root rows to a non-empty caller selection of trace ids."""
+        selected = tuple(
+            dict.fromkeys(str(value) for value in selected_trace_ids or () if value)
+        )
+        if not selected:
+            return ""
+        params["selected_trace_ids"] = selected
+        return "AND trace_id IN %(selected_trace_ids)s"
+
     # ------------------------------------------------------------------
     # Phase 1: Paginated trace list
     # ------------------------------------------------------------------
 
     def build(
-        self, *, include_root_identity: bool = False
+        self,
+        *,
+        include_root_identity: bool = False,
+        root_row_metrics: bool = False,
+        selected_trace_ids: Sequence[str] = (),
     ) -> tuple[str, dict[str, Any]]:
         """Build the Phase-1 query for paginated root-span trace data.
 
         Args:
             include_root_identity: Also select ``_root_replay_projection``,
-                the root identity a content replay needs.
+                the root identity a content replay needs, and the exact
+                ``start_time`` it is keyed on.
+            root_row_metrics: Compare root-only metric filters on the page
+                row itself, in the requested project version, rather than on
+                any root of the same trace id.
+            selected_trace_ids: When non-empty, only these trace ids.
 
         Returns:
             A ``(query_string, params)`` tuple.  The query returns one row
@@ -5268,6 +5291,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             # span history. Safe here: this builder always binds
             # %(start_date)s before translate(). See filters.py.
             span_date_scope=True,
+            **({"root_row_metrics": True} if root_row_metrics else {}),
         )
         extra_where, extra_params = fb.translate(self.filters)
         self.params.update(extra_params)
@@ -5324,6 +5348,10 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         if self.project_version_id:
             pv_fragment = "AND project_version_id = %(project_version_id)s"
             self.params["project_version_id"] = self.project_version_id
+        if selection_fragment := self._selected_trace_ids_fragment(
+            selected_trace_ids, self.params
+        ):
+            pv_fragment = f"{pv_fragment} {selection_fragment}".strip()
 
         # Search filter on trace_name
         search_fragment = ""
@@ -5333,8 +5361,10 @@ class TraceListQueryBuilder(BaseQueryBuilder):
 
         # Configurable columns — only SELECT requested columns.
         # trace_id is always included.
+        custom_columns: list[str] = []
         if self.columns:
             valid = [c for c in self.columns if c in self.AVAILABLE_COLUMNS]
+            custom_columns = valid
             if "trace_id" not in valid:
                 valid.insert(0, "trace_id")
             if self.project_ids is not None and "project_id" not in valid:
@@ -5365,9 +5395,11 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             trace_session_id,
             project_id"""
         if include_root_identity and self._root_replay_projection:
-            select_clause = (
-                f"{select_clause},\n            {self._root_replay_projection}"
-            )
+            identity_columns = [self._root_replay_projection]
+            if self.columns and "start_time" not in custom_columns:
+                # The replay identity is keyed on the exact root start time.
+                identity_columns.insert(0, "start_time")
+            select_clause = ",\n            ".join([select_clause, *identity_columns])
 
         # Phase 1: light columns only (no input/output/attrs/metadata).
         # Heavy columns are fetched in build_content_query() for just the
@@ -5656,8 +5688,21 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         """
         return query, params
 
-    def build_count_query(self) -> tuple[str, dict[str, Any]]:
+    def build_count_query(
+        self,
+        *,
+        root_row_metrics: bool = False,
+        selected_trace_ids: Sequence[str] = (),
+        exact: bool = False,
+    ) -> tuple[str, dict[str, Any]]:
         """Build a query to count total matching traces (for pagination).
+
+        Args:
+            root_row_metrics: Count with the same root-row metric predicates
+                as ``build(root_row_metrics=True)``.
+            selected_trace_ids: When non-empty, count only these trace ids.
+            exact: Count distinct traces exactly (``uniqExact``) instead of
+                with the approximate ``uniq``.
 
         Returns:
             A ``(query_string, params)`` tuple returning a single count.
@@ -5682,6 +5727,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             # span history. Safe here: this builder always binds
             # %(start_date)s before translate(). See filters.py.
             span_date_scope=True,
+            **({"root_row_metrics": True} if root_row_metrics else {}),
         )
         extra_where, extra_params = fb.translate(self.filters)
         # Counts can be requested before a page has populated self.params.
@@ -5717,6 +5763,10 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         if self.project_version_id:
             pv_fragment = "AND project_version_id = %(project_version_id)s"
             params["project_version_id"] = self.project_version_id
+        if selection_fragment := self._selected_trace_ids_fragment(
+            selected_trace_ids, params
+        ):
+            pv_fragment = f"{pv_fragment} {selection_fragment}".strip()
 
         # Search filter (reuse from build())
         search_fragment = ""
@@ -5724,10 +5774,11 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             search_fragment = "AND trace_name ILIKE %(search)s"
             params["search"] = f"%{self.search}%"
 
+        count_function = "uniqExact" if exact else "uniq"
         count_identity = (
-            "uniq(project_id, trace_id)"
+            f"{count_function}(project_id, trace_id)"
             if self.project_ids is not None
-            else "uniq(trace_id)"
+            else f"{count_function}(trace_id)"
         )
         query = f"""
         SELECT {count_identity} AS total

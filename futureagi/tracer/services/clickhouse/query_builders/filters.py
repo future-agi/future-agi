@@ -1333,10 +1333,17 @@ class ClickHouseFilterBuilder:
         metric_candidates=None,
         metric_outer_column: str | None = None,
         eval_relation_root_window: tuple[datetime, datetime] | None = None,
+        root_row_metrics: bool = False,
     ) -> None:
         # Observe lists opt into newest-completed tiles. Session/user/dashboard
         # consumers retain matching across all live attempts by default.
         self.eval_count_mode = eval_count_mode
+        # Trace mode only. When the outer statement already reads exactly one
+        # root row per result row, compare root-only metric leaves on that row
+        # instead of through a ``trace_id IN (...)`` subquery. The row then
+        # matches in its own project version, and every such leaf holds on the
+        # same root. Default off keeps the subquery SQL byte-identical.
+        self.root_row_metrics = bool(root_row_metrics)
         self.skill_window = skill_window
         # Native planners opt in only after capturing pins on one committed
         # manifest and canonical pre-page candidates. No fallback to the head
@@ -3404,6 +3411,8 @@ class ClickHouseFilterBuilder:
             and mapped_col is not None
             and mapped_col in self.ROOT_ONLY_SYSTEM_METRICS
         )
+        if is_root_only and self.root_row_metrics:
+            return inner
 
         # TODO: make sure parent_span_id is not empty string in the data and remove the `OR parent_span_id = ''` check
         root_clause = (

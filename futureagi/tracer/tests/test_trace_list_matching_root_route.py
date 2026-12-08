@@ -2,20 +2,25 @@
 
 ``tokens`` / ``avg_latency`` with ``col_type`` NORMAL are not latest-state
 filters, so the view reads the page with ``build()``. That page carries the
-root identity the content replay is keyed on.
+root identity the content replay is keyed on, compares root-only metric leaves
+on the page row itself and counts the same rows exactly.
 """
 
+import json
 import re
+import threading
 import uuid
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from inspect import unwrap
 from types import SimpleNamespace
 from unittest import mock
 
 import pytest
+from clickhouse_driver.util.escape import escape_params
 
 from tracer.services.clickhouse.query_builders.trace_list import TraceListQueryBuilder
 from tracer.services.clickhouse.query_service import QueryResult
+from tracer.services.clickhouse.server_readonly import without_query_settings
 from tracer.services.clickhouse.v2.query_builders.trace_list import (
     TraceListQueryBuilderV2,
 )
@@ -25,13 +30,16 @@ from tracer.tests.test_trace_root_physical_replay import (
     execute,
     make_builder,
     physical_row,
+    values_where,
 )
 
 pytestmark = pytest.mark.unit
 VERSION = "22222222-2222-4222-8222-222222222222"
+OTHER_VERSION = "33333333-3333-4333-8333-333333333333"
 _PAGE_ORDER = "ORDER BY start_time DESC, trace_id DESC"
 _SELECT_ITEM = re.compile(r"(?P<expression>.+?)(?:\s+AS\s+(?P<alias>\w+))?")
 _HOUR_EXPRESSION = re.compile(r"toStartOfHour\((?P<column>\w+)\)")
+_COUNT_STATEMENT = re.compile(r"\bAS total\b")
 
 
 @pytest.fixture(autouse=True, scope="session")
@@ -78,16 +86,21 @@ NORMAL_FILTERS = [
     pytest.param(_normal_filter("tokens", 10), "total_tokens", id="tokens"),
     pytest.param(_normal_filter("avg_latency", 100), "latency_ms", id="avg_latency"),
 ]
+# Each NORMAL leaf id, its span column and a threshold to filter with.
+NORMAL_THRESHOLDS = [
+    pytest.param("tokens", "total_tokens", 10, id="tokens"),
+    pytest.param("avg_latency", "latency_ms", 100, id="avg_latency"),
+]
 
 
-def _root(trace_id, start_time):
+def _root(trace_id, start_time, *, span_id=None):
     """One live root span, keyed by its CH25 ``spans`` column names."""
     return {
         "project_id": uuid.UUID(PROJECT),
         "observation_type": "chain",
         "service_name": "svc",
         "trace_id": trace_id,
-        "id": f"root-{trace_id}",
+        "id": span_id or f"root-{trace_id}",
         "parent_span_id": "",
         "name": "root",
         "trace_name": f"name-{trace_id}",
@@ -104,8 +117,8 @@ def _root(trace_id, start_time):
         "trace_session_id": None,
         "_version": 3,
         "is_deleted": 0,
-        "input": f"input-{trace_id}",
-        "output": f"output-{trace_id}",
+        "input": f"input-{span_id or trace_id}",
+        "output": f"output-{span_id or trace_id}",
     }
 
 
@@ -139,7 +152,8 @@ class _SpansStore:
 
     A page row holds exactly what the statement's select list projects, so a
     column the statement does not select is missing from the row. Content
-    rows are replayed from the same roots by their physical keys.
+    rows are replayed from the same roots by their physical keys. Filter
+    predicates are not evaluated here; the chdb tests below execute them.
     """
 
     def __init__(self, roots):
@@ -155,7 +169,7 @@ class _SpansStore:
             self.page_queries.append(query)
             rows = self._page(query, params["limit"])
         elif "AS total" in query:
-            rows = [{"total": len(self.roots)}]
+            rows = [{"total": len({row["trace_id"] for row in self.roots})}]
         else:
             raise AssertionError(f"unexpected read: {query}")
         return QueryResult(
@@ -212,7 +226,128 @@ class _SpansStore:
         return rows
 
 
-def _list_traces(store, filters, *, page_number=0, page_size=25):
+# Span columns the chdb fixture stores per row; every other column the
+# statements read is a constant below.
+_CHDB_SPAN_COLUMNS = {
+    "project_id": "UUID",
+    "observation_type": "String",
+    "service_name": "String",
+    "trace_id": "String",
+    "id": "String",
+    "start_time": "DateTime64(6, 'UTC')",
+    "_version": "UInt64",
+    "is_deleted": "UInt8",
+    "parent_span_id": "String",
+    "project_version_id": "Nullable(UUID)",
+    "name": "String",
+    "total_tokens": "Int32",
+    "latency_ms": "Int32",
+    "input": "Nullable(String)",
+    "output": "Nullable(String)",
+}
+
+
+def _span(trace_id, span_id, minutes_ago, *, version=VERSION, **changes):
+    """One live root span row for the chdb fixture."""
+    return {
+        "project_id": PROJECT,
+        "observation_type": "chain",
+        "service_name": "svc",
+        "trace_id": trace_id,
+        "id": span_id,
+        "start_time": NOW - timedelta(minutes=minutes_ago),
+        "_version": 1,
+        "is_deleted": 0,
+        "parent_span_id": "",
+        "project_version_id": version,
+        "name": "root",
+        "total_tokens": 20,
+        "latency_ms": 500,
+        "input": f"input-{span_id}",
+        "output": f"output-{span_id}",
+        **changes,
+    }
+
+
+def _execute_spans(engine, spans, query, params):
+    """Execute one generated statement on inline span values (UTC storage)."""
+    context = SimpleNamespace(server_info=SimpleNamespace(get_timezone=lambda: "UTC"))
+    values = escape_params(
+        {
+            "columns": ", ".join(
+                f"{key} {kind}" for key, kind in _CHDB_SPAN_COLUMNS.items()
+            ),
+            "rows": tuple(
+                tuple(
+                    span[key].astimezone(UTC).replace(tzinfo=None).isoformat(sep=" ")
+                    if isinstance(span[key], datetime)
+                    else span[key]
+                    for key in _CHDB_SPAN_COLUMNS
+                )
+                for span in spans
+            ),
+        },
+        context,
+    )
+    sql = values_where(without_query_settings(query)) % escape_params(params, context)
+    statement = f"""WITH spans AS (
+        SELECT *, 'trace-name' AS trace_name, 'ok' AS status,
+            CAST(NULL AS Nullable(DateTime64(6, 'UTC'))) AS end_time,
+            0.25 AS cost, 3 AS prompt_tokens, 5 AS completion_tokens,
+            'model' AS model, 'provider' AS provider,
+            CAST(NULL, 'Nullable(UUID)') AS trace_session_id,
+            map('company_id', 'company') AS attrs_string,
+            map('duration', 2.0) AS attrs_number, map('flag', toUInt8(1)) AS attrs_bool,
+            '{{}}' AS attributes_extra, map('source', 'fixture') AS metadata
+        FROM values({values["columns"]}, {values["rows"][1:-1]})
+    ), traces AS (
+        SELECT toUUID('{PROJECT}') AS project_id, 'trace' AS id, '[]' AS tags,
+            toUInt64(1) AS _version, toUInt8(0) AS is_deleted
+    )
+    {sql} SETTINGS max_threads=1, max_memory_usage=536870912
+    """
+    rows = [
+        json.loads(line)
+        for line in str(engine.query(statement, "JSONEachRow")).splitlines()
+        if line
+    ]
+    for row in rows:
+        for key in ("start_time", "_root_start_hour"):
+            if isinstance(row.get(key), str):
+                row[key] = datetime.fromisoformat(row[key]).replace(tzinfo=UTC)
+        for key in ("_root_version", "total"):
+            if key in row:
+                row[key] = int(row[key])
+    return rows
+
+
+class _ChdbSpans:
+    """Answer the route's page, count and content reads by executing them."""
+
+    _lock = threading.Lock()
+
+    def __init__(self, engine, spans):
+        self.engine = engine
+        self.spans = list(spans)
+        self.count_queries = []
+
+    def execute_ch_query(self, query, params, timeout_ms=None, settings=None):
+        if "user_trace_identities" in params:
+            rows = []  # This fixture has no end users.
+        else:
+            if _COUNT_STATEMENT.search(query):
+                self.count_queries.append(query)
+            with self._lock:
+                rows = _execute_spans(self.engine, self.spans, query, params)
+        return QueryResult(
+            data=rows,
+            row_count=len(rows),
+            backend_used="clickhouse",
+            query_time_ms=1.0,
+        )
+
+
+def _list_traces(store, filters, *, page_number=0, page_size=25, trace_ids=()):
     from tracer.views.trace import TraceView
 
     view = TraceView.__new__(TraceView)
@@ -247,6 +382,7 @@ def _list_traces(store, filters, *, page_number=0, page_size=25):
                 "sort_params": [],
                 "page_number": page_number,
                 "page_size": page_size,
+                "trace_ids": list(trace_ids),
             },
         )
 
@@ -318,6 +454,127 @@ def test_normal_filter_pages_return_each_trace_once_in_page_order():
     assert pages == [["trace-a", "trace-b"], ["trace-d", "trace-c"], ["trace-e"]]
 
 
+def test_normal_filter_pages_complete_the_prefix_past_a_multi_root_trace():
+    leaf = _normal_filter("tokens", 10)
+    store = _SpansStore(
+        [
+            *(
+                _root("trace-a", NOW - timedelta(minutes=i), span_id=f"root-a{i}")
+                for i in range(1, 5)
+            ),
+            _root("trace-b", NOW - timedelta(minutes=5)),
+            _root("trace-c", NOW - timedelta(minutes=6)),
+        ]
+    )
+
+    pages = []
+    for page_number in range(2):
+        result = _list_traces(store, [leaf], page_number=page_number, page_size=2)
+        assert result[0] == "ok", result
+        assert result[1]["metadata"]["total_rows"] == 3
+        pages.append(result[1]["table"])
+
+    assert [[row["trace_id"] for row in page] for page in pages] == [
+        ["trace-a", "trace-b"],
+        ["trace-c"],
+    ]
+    # The newest root of trace-a supplies its row and its content.
+    assert pages[0][0]["input"] == "input-root-a1"
+
+
+def test_incomplete_distinct_prefix_is_unavailable_not_a_short_page(monkeypatch):
+    from tracer.views import trace as trace_view
+
+    monkeypatch.setattr(trace_view, "MAX_NUMBERED_PAGE_WORK_ROWS", 4)
+    store = _SpansStore(
+        [
+            *(
+                _root("trace-a", NOW - timedelta(minutes=i), span_id=f"root-a{i}")
+                for i in range(1, 6)
+            ),
+            _root("trace-b", NOW - timedelta(minutes=6)),
+        ]
+    )
+
+    result = _list_traces(store, [_normal_filter("tokens", 10)], page_size=2)
+
+    assert result[0] == "error", result
+    assert result[1][0] == 503
+
+
+@pytest.mark.parametrize(("leaf_id", "column", "threshold"), NORMAL_THRESHOLDS)
+def test_normal_filter_matches_only_roots_of_the_requested_version_on_chdb(
+    engine, leaf_id, column, threshold
+):
+    _assert_legacy_page_route([_normal_filter(leaf_id, threshold)])
+    store = _ChdbSpans(
+        engine,
+        [
+            _span("trace-match", "root-match", 1, **{column: threshold * 5}),
+            _span("trace-low", "root-low", 2, **{column: threshold // 2}),
+            # The same trace id in another project version: only that
+            # version's root passes, so this version's root is not listed.
+            _span("trace-shared", "root-shared", 3, **{column: threshold // 2}),
+            _span(
+                "trace-shared",
+                "root-shared-other",
+                4,
+                version=OTHER_VERSION,
+                **{column: threshold * 5},
+            ),
+        ],
+    )
+
+    result = _list_traces(store, [_normal_filter(leaf_id, threshold)])
+
+    assert result[0] == "ok", result
+    assert [row["trace_id"] for row in result[1]["table"]] == ["trace-match"]
+    assert result[1]["table"][0]["input"] == "input-root-match"
+    assert result[1]["metadata"]["total_rows"] == 1
+
+    raised = _list_traces(store, [_normal_filter(leaf_id, threshold * 10)])
+
+    assert raised[0] == "ok", raised
+    assert raised[1]["table"] == []
+    assert raised[1]["metadata"]["total_rows"] == 0
+    assert len(store.count_queries) == 2
+    assert all("uniqExact(trace_id) AS total" in q for q in store.count_queries)
+
+
+def test_root_metric_filters_must_hold_on_one_root_on_chdb(engine):
+    filters = [_normal_filter("tokens", 10), _normal_filter("avg_latency", 100)]
+    _assert_legacy_page_route(filters)
+    store = _ChdbSpans(
+        engine,
+        [
+            _span("trace-both", "root-both", 1, total_tokens=20, latency_ms=500),
+            # Each root of this trace passes only one of the two filters.
+            _span("trace-split", "root-tokens", 2, total_tokens=20, latency_ms=5),
+            _span("trace-split", "root-latency", 3, total_tokens=2, latency_ms=500),
+        ],
+    )
+
+    result = _list_traces(store, filters)
+
+    assert result[0] == "ok", result
+    assert [row["trace_id"] for row in result[1]["table"]] == ["trace-both"]
+    assert result[1]["metadata"]["total_rows"] == 1
+
+
+def test_selected_trace_ids_limit_the_page_and_the_total_on_chdb(engine):
+    store = _ChdbSpans(
+        engine,
+        [_span("trace-a", "root-a", 1), _span("trace-b", "root-b", 2)],
+    )
+
+    result = _list_traces(store, [_normal_filter("tokens", 10)], trace_ids=["trace-b"])
+
+    assert result[0] == "ok", result
+    assert [row["trace_id"] for row in result[1]["table"]] == ["trace-b"]
+    assert result[1]["table"][0]["input"] == "input-root-b"
+    assert result[1]["metadata"]["total_rows"] == 1
+
+
 def test_unsupported_filter_still_returns_400_before_any_read(monkeypatch):
     from tracer.views import trace as trace_view
 
@@ -373,6 +630,103 @@ def test_unsupported_filter_still_returns_400_before_any_read(monkeypatch):
     analytics_service.return_value.execute_ch_query.assert_not_called()
 
 
+def test_member_without_a_workspace_gets_no_trace_read(monkeypatch):
+    from tracer.views import trace as trace_view
+
+    versions = mock.MagicMock()
+    # An organization-only scope would find the version; the gate must not.
+    org_scope = versions.no_workspace_objects.filter.return_value
+    org_scope.filter.return_value.first.return_value = SimpleNamespace(
+        project_id=PROJECT
+    )
+    denied_scope = versions.no_workspace_objects.none.return_value
+    denied_scope.filter.return_value.first.return_value = None
+    versions.objects.get.return_value = SimpleNamespace(project_id=PROJECT)
+    monkeypatch.setattr(trace_view, "ProjectVersion", versions)
+    analytics_service = mock.MagicMock()
+    monkeypatch.setattr(trace_view, "V2AnalyticsQueryService", analytics_service)
+    organization = SimpleNamespace(id="org-a")
+    request = SimpleNamespace(
+        organization=organization,
+        workspace=None,
+        user=SimpleNamespace(
+            organization=organization,
+            has_global_workspace_access=lambda _organization: False,
+        ),
+        validated_query_data={
+            "project_version_id": VERSION,
+            "trace_ids": [],
+            "filters": [_time_filter(), _normal_filter("tokens", 10)],
+            "sort_params": [],
+            "page_number": 0,
+            "page_size": 25,
+        },
+    )
+    view = trace_view.TraceView.__new__(trace_view.TraceView)
+    view.request = request
+    with (
+        mock.patch("tracer.views.trace.CustomEvalConfig") as configs,
+        mock.patch(
+            "tracer.views.trace.get_annotation_labels_for_project", return_value=[]
+        ),
+    ):
+        configs.objects.filter.return_value.select_related.return_value = []
+        response = unwrap(trace_view.TraceView.list_traces)(view, request)
+
+    assert response.status_code == 400
+    analytics_service.return_value.execute_ch_query.assert_not_called()
+
+
+def test_workspace_less_gate_keeps_the_org_scope_for_org_wide_roles(monkeypatch):
+    from tracer.views import trace as trace_view
+
+    versions = mock.MagicMock()
+    monkeypatch.setattr(trace_view, "ProjectVersion", versions)
+    organization = SimpleNamespace(id="org-a")
+    checked = []
+    request = SimpleNamespace(
+        organization=organization,
+        workspace=None,
+        user=SimpleNamespace(
+            has_global_workspace_access=lambda org: checked.append(org) or True,
+        ),
+    )
+
+    scope = trace_view._project_version_queryset_for_request(request)
+
+    assert scope is versions.no_workspace_objects.filter.return_value
+    versions.no_workspace_objects.none.assert_not_called()
+    assert checked == [organization]
+
+
+def test_version_scoped_user_enrichment_reads_only_that_version():
+    identities = [(PROJECT, "trace-a"), (PROJECT, "trace-b")]
+    scoped = TraceListQueryBuilderV2(
+        project_id=PROJECT, page_size=2, project_version_id=VERSION
+    )
+
+    query, params = scoped.build_user_id_query(
+        ["trace-a", "trace-b"], trace_identities=identities
+    )
+
+    assert params["project_version_id"] == VERSION
+    assert re.search(
+        r"argMax\(tuple\(sp\.project_version_id\), sp\._version\)\.1"
+        r"\s+AS latest_project_version_id",
+        query,
+    )
+    assert re.search(
+        r"WHERE latest_is_deleted = 0"
+        r"\s+AND latest_project_version_id = %\(project_version_id\)s",
+        query,
+    )
+    unscoped = TraceListQueryBuilderV2(project_id=PROJECT, page_size=2)
+    query, _ = unscoped.build_user_id_query(
+        ["trace-a", "trace-b"], trace_identities=identities
+    )
+    assert "project_version_id" not in query
+
+
 @pytest.mark.parametrize(
     ("builder_cls", "adds_identity"),
     [(TraceListQueryBuilder, False), (TraceListQueryBuilderV2, True)],
@@ -404,6 +758,28 @@ def test_root_identity_page_keys_the_content_replay_on_chdb(engine):
         physical_row(),
         physical_row(trace_id="trace-b", id="root-b", start_time=earlier),
         physical_row(id="child", parent_span_id="root"),
+    ]
+
+    page = execute(engine, builder, rows, builder.build(include_root_identity=True))
+
+    assert [row["trace_id"] for row in page] == ["trace", "trace-b"]
+    identities = builder.content_root_identities_for_rows(page)
+    content = execute(
+        engine,
+        builder,
+        rows,
+        builder.build_content_query(["trace", "trace-b"], root_identities=identities),
+    )
+    assert builder.content_root_rows_match(page, content)
+
+
+def test_narrow_projection_root_identity_keys_the_content_replay_on_chdb(engine):
+    builder = make_builder(columns=["trace_id"])
+    rows = [
+        physical_row(),
+        physical_row(
+            trace_id="trace-b", id="root-b", start_time=NOW - timedelta(minutes=2)
+        ),
     ]
 
     page = execute(engine, builder, rows, builder.build(include_root_identity=True))
