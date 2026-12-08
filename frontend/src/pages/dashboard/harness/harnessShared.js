@@ -319,7 +319,7 @@ export const agentTypeIcon = (item) => {
   return { src: "/assets/icons/ic_bot.svg", label: "Not detected" };
 };
 
-export const errorMessage = (error) => {
+export const errorMessage = (error, fallback = "Something went wrong") => {
   if (typeof error === "string" && error.trim()) return error;
   // Axios keeps the actionable API payload under response.data. Contract
   // validation errors instead expose their explanation directly on the Error.
@@ -338,5 +338,5 @@ export const errorMessage = (error) => {
     return payload.error;
   if (typeof error?.message === "string" && error.message.trim())
     return error.message;
-  return "Something went wrong";
+  return fallback;
 };
