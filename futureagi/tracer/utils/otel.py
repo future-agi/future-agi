@@ -21,6 +21,11 @@ from tracer.utils.normalization import (
     requires_immutable_admission,
 )
 from tracer.utils.normalization.details import store_details
+from tracer.utils.skill_attributes import (
+    LANGFUSE_SKILLS,
+    NATIVE_AVAILABILITY,
+    READ_NAME,
+)
 
 logger = structlog.get_logger(__name__)
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
@@ -729,6 +734,22 @@ class AttributeDecoder:
             return data
 
     @classmethod
+    def parse_span_attributes(cls, attributes: dict) -> dict:
+        """Decode legacy JSON fields without interpreting opaque identifiers."""
+        parsed = {}
+        for key, value in attributes.items():
+            if key == READ_NAME:
+                parsed[key] = value
+            elif key == LANGFUSE_SKILLS and isinstance(value, dict):
+                parsed[key] = {
+                    k: v if k == NATIVE_AVAILABILITY else cls.parse_nested_json(v)
+                    for k, v in value.items()
+                }
+            else:
+                parsed[key] = cls.parse_nested_json(value)
+        return parsed
+
+    @classmethod
     def decode_messages(
         cls, attributes: dict[str, Any], prefix: str
     ) -> list[dict[str, Any]]:
@@ -960,7 +981,7 @@ def convert_otel_span_to_observation_span(
         resource_attributes = otel_span.get("resource", {}).get("attributes", {})
 
         # Parse attributes once for both fields (backward compatibility)
-        parsed_attributes = decoder.parse_nested_json(attributes)
+        parsed_attributes = decoder.parse_span_attributes(attributes)
 
         observation_span = {
             "id": span_id,
@@ -1624,7 +1645,7 @@ def _convert_single_span(otel_span, projects, project_versions, organization_id)
     resource_attributes = otel_span.get("resource", {}).get("attributes", {})
 
     # Parse attributes once for both fields (backward compatibility)
-    parsed_attributes = DECODER.parse_nested_json(attributes)
+    parsed_attributes = DECODER.parse_span_attributes(attributes)
 
     observation_span_dict = {
         "id": otel_span.get("span_id"),

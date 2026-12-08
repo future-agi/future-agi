@@ -13,7 +13,9 @@ from typing import Any
 
 import structlog
 
+from tracer.utils.adapters.langfuse_skills import normalize_langfuse_skills
 from tracer.utils.normalization import normalize_span
+from tracer.utils.skill_attributes import MARKER_PREFIX, NATIVE_AVAILABILITY
 
 logger = structlog.get_logger(__name__)
 
@@ -88,7 +90,7 @@ def parse_json_attr(value: Any) -> Any:
     if isinstance(value, str):
         try:
             return json.loads(value)
-        except (json.JSONDecodeError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             return value
     return value
 
@@ -300,6 +302,25 @@ def normalize_span_attributes(otel_data_list: list[dict[str, Any]]) -> None:
         if not span_data.get("attributes"):
             continue
         attributes = normalize_span(span_data)
+        # COPY removes NULs in jsonb keys. Reserve the stored spelling too.
+        for key in list(attributes):
+            if key.replace("\x00", "").startswith(MARKER_PREFIX):
+                del attributes[key]
+
+        # Availability can decorate an OTel execution without making it a
+        # Langfuse observation. Keep the metadata but dispatch on the execution.
+        if (
+            NATIVE_AVAILABILITY in attributes
+            and "gen_ai.tool.name" in attributes
+            and not any(
+                k.startswith("langfuse.") and k != NATIVE_AVAILABILITY
+                for k in attributes
+            )
+        ):
+            native = attributes.pop(NATIVE_AVAILABILITY)
+            attributes.update(
+                normalize_langfuse_skills({NATIVE_AVAILABILITY: native})
+            )
 
         adapter = _detect_adapter(attributes)
         if adapter is not None:

@@ -25,9 +25,8 @@ from tracer.utils.adapters.base import (
     parse_json_attr,
     register_adapter,
     set_io_value,
-    strip_keys,
 )
-from tracer.utils.adapters.skill_reads import MARKER_PREFIX, otel_genai_skill_read
+from tracer.utils.adapters.skill_reads import otel_genai_skill_read
 from tracer.utils.content_attributes import has_io_alias
 from tracer.utils.normalization import uses_content_presence
 from tracer.utils.otel import SpanAttributes
@@ -230,7 +229,6 @@ class OtelGenAIAdapter(BaseTraceAdapter):
         read = otel_genai_skill_read(
             attributes, span_name=span_data.get("name"), status=span_data.get("status")
         )
-        strip_keys(attributes, MARKER_PREFIX)
         attributes.update(read)
         return attributes
 

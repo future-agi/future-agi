@@ -83,6 +83,32 @@ def _attribute_value(value: dict[str, Any], int_values: bool) -> Any:
     return raw
 
 
+def _tool_arguments(value: dict[str, Any]) -> Any:
+    """Unwrap a wire KeyValueList, not a JSON object that happens to hold values."""
+    field = next(iter(value))
+    if field not in {"kvlist_value", "kvlistValue"}:
+        return _attribute_value(value, False)
+    raw = value[field]
+    entries = raw.get("values", []) if isinstance(raw, dict) else None
+    if not isinstance(entries, list):
+        return None
+    arguments = {}
+    for entry in entries:
+        if not isinstance(entry, dict) or not isinstance(entry.get("key"), str):
+            return None
+        child = entry.get("value", {})
+        if not isinstance(child, dict):
+            return None
+        if not child:
+            arguments[entry["key"]] = None
+        elif next(iter(child)) in {"bytes_value", "bytesValue"}:
+            # Preserve the type: base64 in protobuf JSON is not a tool string.
+            arguments[entry["key"]] = child
+        else:
+            arguments[entry["key"]] = _attribute_value(child, True)
+    return arguments
+
+
 def _convert_span_attributes(attributes: list[dict[str, Any]]) -> dict[str, Any]:
     """Convert span attributes, keeping an int ``session.id`` of 0 as an int.
 
@@ -91,23 +117,24 @@ def _convert_span_attributes(attributes: list[dict[str, Any]]) -> dict[str, Any]
     is a real session id. The shared no-session rule
     (``tracer.utils.otel.is_no_session``) treats the number 0 as no session,
     as the collector does for an int attribute, so the int 0 is put back.
-    Every other value keeps the form ``_convert_attributes`` gives it.
+    Tool argument maps expose their named entries. All other attributes keep
+    the form ``_convert_attributes`` gives them; the last usable entry wins.
     """
-    converted = _convert_attributes(attributes)
-    # The dict comprehension keeps the last usable entry for a repeated key.
-    for item in reversed(attributes or []):
-        if item.get("key") != SpanAttributes.SESSION_ID or not item.get("value"):
+    converted = {}
+    for item in attributes or []:
+        if "key" not in item or not item.get("value"):
             continue
-        value = item["value"]
-        type_key = next(iter(value))
-        if type_key in _INT_VALUE_FIELDS:
+        key, value = item["key"], item["value"]
+        if key in {"gen_ai.tool.call.arguments", "langfuse.observation.input"}:
+            converted[key] = _tool_arguments(value)
+            continue
+        converted[key] = _attribute_value(value, False)
+        if key == SpanAttributes.SESSION_ID and next(iter(value)) in _INT_VALUE_FIELDS:
             try:
-                is_zero = int(value[type_key]) == 0
+                if int(converted[key]) == 0:
+                    converted[key] = 0
             except (TypeError, ValueError):
-                is_zero = False
-            if is_zero:
-                converted[SpanAttributes.SESSION_ID] = 0
-        break
+                pass
     return converted
 
 

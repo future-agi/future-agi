@@ -7,6 +7,7 @@ key, so no reader of verified loads counts it.
 """
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -20,6 +21,12 @@ from tracer.services.clickhouse.v2.adapter import adapt
 from tracer.utils.adapters import normalize_span_attributes, skill_reads
 from tracer.utils.adapters.base import _ADAPTER_REGISTRY, BaseTraceAdapter
 from tracer.utils.otel import _convert_single_span
+from tracer.utils.skill_attributes import (
+    LANGFUSE_SKILLS,
+    NATIVE_AVAILABILITY,
+    READ_NAME,
+)
+from tracer.utils.trace_ingestion import _serialize_json_field_value
 
 PROJECT_ID = "44444444-4444-4444-8444-444444444444"
 SKILL_PATH = "/home/u/.claude/skills/refund-policy/SKILL.md"
@@ -98,6 +105,16 @@ def _span(name, status, attributes):
     }
 
 
+def _row(span, project=None, org="org"):
+    if project is None:
+        project = SimpleNamespace(id="project", trace_type="observe")
+    with patch("tracer.utils.otel.calculate_cost_from_tokens", return_value=0):
+        converted = _convert_single_span(
+            span, {("test", org, "observe"): project}, {}, org
+        )
+    return converted["observation_span"]
+
+
 def _read_arguments(padding):
     return json.dumps({"file_path": SKILL_PATH, "padding": padding})
 
@@ -127,6 +144,8 @@ def _evidence_filter(value):
         ("./skills/refund/SKILL.md", "refund"),
         ("C:\\Users\\u\\.claude\\skills\\refund\\SKILL.md", "refund"),
         ("/a/skills/refund/assets/skills/x.md", "refund"),
+        (".agents/skills/refund/references/skills/rates/table.md", "refund"),
+        (".claude/skills/refund/references/skills/rates/table.md", "refund"),
     ],
 )
 def test_a_file_under_a_skill_directory_names_the_skill(path, name):
@@ -145,6 +164,9 @@ def test_a_file_under_a_skill_directory_names_the_skill(path, name):
         "/repo/Skills/refund/SKILL.md",
         "/repo/skills/README.md",
         "/repo/skills/refund/",
+        "/repo/skills/refund/references/",
+        "/repo/skills/refund/references/.",
+        "/repo/skills/refund/references/skills/rates/table.md",
     ],
 )
 def test_a_path_outside_a_skill_directory_does_not_match(path):
@@ -166,8 +188,6 @@ def test_a_path_outside_a_skill_directory_does_not_match(path):
         "skills/555-123-4567/SKILL.md",
         "skills/-refund/SKILL.md",
         "skills/refund--policy/SKILL.md",
-        "skills/true/SKILL.md",
-        "skills/1e5/SKILL.md",
         "skills/" + "a" * 65 + "/SKILL.md",
         "skills/refund\x00/SKILL.md",
         "skills/refund/SKILL.md\x00",
@@ -253,7 +273,7 @@ def test_skill_tools_name_the_skill(tool, arguments):
         ("Skill", {"skill": "Refund"}),
         ("Skill", {"skill": "refund policy"}),
         ("Skill", {"skill": "plugin:refund"}),
-        ("Skill", {"skill": "null"}),
+        ("Skill", {"skill": "123-456-7890"}),
         ("Skill", {"skill": 7}),
         ("Skill", {"command": "refund"}),
         ("loadSkill", {"name": "/repo/refund/SKILL.md"}),
@@ -444,6 +464,8 @@ def test_otel_genai_span_that_is_not_a_successful_read_is_not_marked(
 @pytest.mark.parametrize(
     "name,attributes",
     [
+        pytest.param("ordinary", {"fi.span.kind": "CHAIN"}, id="fi-native"),
+        pytest.param("ordinary", {"other.attribute": "value"}, id="unmatched"),
         pytest.param("Write", _langfuse_attributes(), id="langfuse"),
         pytest.param(
             "execute_tool Write",
@@ -453,11 +475,11 @@ def test_otel_genai_span_that_is_not_a_successful_read_is_not_marked(
     ],
 )
 def test_a_marker_the_span_arrived_with_is_dropped(name, attributes):
-    span = _span(name, "UNSET", {**attributes, **MARKER})
-
+    incoming = {**attributes, **MARKER, "fi.external.skill_\x00read.extra": "value"}
+    span = _span(name, "UNSET", incoming)
     normalize_span_attributes([span])
-
-    assert _marker(span["attributes"]) == {}
+    stored = _serialize_json_field_value(_row(span)["span_attributes"])
+    assert _marker(json.loads(stored)) == {}
 
 
 @pytest.mark.unit
@@ -481,11 +503,7 @@ def test_only_the_langfuse_and_otel_genai_adapters_override_span_dispatch():
 def test_unverified_read_reaches_clickhouse_as_a_plain_span(name, attributes):
     span = _span(name, "UNSET", attributes)
     normalize_span_attributes([span])
-    project = SimpleNamespace(id="project", trace_type="observe")
-    with patch("tracer.utils.otel.calculate_cost_from_tokens", return_value=0):
-        row = _convert_single_span(
-            span, {("test", "org", "observe"): project}, {}, "org"
-        )["observation_span"]
+    row = _row(span)
     assert row["name"] == name
 
     ch = adapt(
@@ -514,3 +532,159 @@ def test_unverified_evidence_is_not_a_skill_evidence_filter_value():
     validate_skill_filter_item(_evidence_filter("agent_read"))
     with pytest.raises(ValueError):
         validate_skill_filter_item(_evidence_filter("agent_read_unverified"))
+
+
+@pytest.mark.unit
+def test_read_markers_match_collector_vectors():
+    fixture = (
+        Path(__file__).resolve().parents[4]
+        / "fi-collector/exporter/clickhouse25exporter/testdata/skill_reads.json"
+    )
+    for case in json.loads(fixture.read_text(encoding="utf-8")):
+        span = _span(case["name"], case["status"], case["attributes"])
+        normalize_span_attributes([span])
+        expected = _expected(case["skill"], case["tool"]) if "skill" in case else {}
+        row = _row(span)
+        assert row["name"] == case["name"]
+        assert _marker(row["span_attributes"]) == expected, case["name"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", ["true", "null", "1e5"])
+def test_read_name_is_a_string_in_storage(name):
+    args = {"file_path": f"skills/{name}/SKILL.md"}
+    span = _span("Read", "OK", _langfuse_attributes({LF_INPUT: json.dumps(args)}))
+    normalize_span_attributes([span])
+    assert _row(span)["span_attributes"][READ_NAME] == name
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("with_availability", [True, False])
+def test_otel_read_with_optional_langfuse_availability(with_availability):
+    native = '[{"name": "true"}]'
+    changes = {NATIVE_AVAILABILITY: native} if with_availability else {}
+    span = _span("execute_tool Read", "OK", _otel_attributes(changes))
+    normalize_span_attributes([span])
+    attrs = _row(span)["span_attributes"]
+    assert _marker(attrs) == MARKER
+    if with_availability:
+        assert attrs[LANGFUSE_SKILLS][NATIVE_AVAILABILITY] == native
+
+
+@pytest.mark.unit
+def test_deep_langfuse_input_does_not_interrupt_batch_normalization():
+    bad = _span("Read", "OK", _langfuse_attributes({LF_INPUT: "[" * 60000}))
+    good = _span("Read", "OK", _langfuse_attributes())
+    normalize_span_attributes([bad, good])
+    assert not _marker(bad["attributes"])
+    assert _marker(good["attributes"]) == MARKER
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("enabled", [True, False])
+@pytest.mark.parametrize("as_json", [True, False])
+def test_availability_redaction_and_types_on_the_stored_row(enabled, as_json):
+    from tracer.utils import pii_scrubber
+
+    email = "demo@example.test"
+    entries = [{"name": "true", "version": "1", "contact": email}]
+    native = json.dumps(entries, indent=2) if as_json else entries
+    span = _span("Read", "OK", _langfuse_attributes({NATIVE_AVAILABILITY: native}))
+    normalize_span_attributes([span])
+
+    def scrub(text, *, strict):
+        assert strict
+        return text.replace(email, "<EMAIL_ADDRESS>")
+
+    with (
+        patch.object(pii_scrubber, "_ensure_engines", return_value=True),
+        patch.object(pii_scrubber, "scrub_pii_in_string", side_effect=scrub),
+    ):
+        pii_scrubber.scrub_pii_in_span_batch([span], {"test": enabled})
+    row = _row(span)
+    if enabled:
+        assert email not in json.dumps(row, default=str)
+    for column in ("span_attributes", "eval_attributes"):
+        retained = row[column][LANGFUSE_SKILLS]
+        assert retained["langfuse.trace.id"] == "trace-a"
+        value = retained[NATIVE_AVAILABILITY]
+        if not enabled:
+            assert value == native
+        decoded = json.loads(value) if as_json else value
+        assert decoded == [
+            {
+                "name": "true",
+                "version": "1",
+                "contact": "<EMAIL_ADDRESS>" if enabled else email,
+            }
+        ]
+
+
+@pytest.mark.unit
+def test_oversized_native_availability_does_not_evict_source_ids():
+    ids = {
+        "langfuse.project.id": "project-a",
+        "langfuse.trace.id": "trace-a",
+        "langfuse.observation.id": "span-a",
+    }
+    plain = _span("Read", "OK", _langfuse_attributes(ids))
+    large_attrs = {**plain["attributes"], NATIVE_AVAILABILITY: "x" * 65536}
+    large = _span("Read", "OK", large_attrs)
+    normalize_span_attributes([plain, large])
+    assert _row(plain)["span_attributes"][LANGFUSE_SKILLS] == ids
+    attrs = _row(large)["span_attributes"]
+    assert attrs[LANGFUSE_SKILLS] == ids
+    assert attrs["fi.external.langfuse.skills_status"] == "too_large"
+
+
+@pytest.mark.django_db
+def test_invalid_availability_does_not_discard_valid_sibling(observe_project):
+    from tracer.models.observation_span import ObservationSpan
+    from tracer.utils.trace_ingestion import _bulk_insert_observation_spans
+
+    spans = []
+    for i, native in enumerate((r'[{"name":"\ud800"}]', r'{"\udfff":1}', '["true"]')):
+        span = _span("Read", "OK", _langfuse_attributes({NATIVE_AVAILABILITY: native}))
+        span["span_id"] = f"{i + 1:016x}"
+        spans.append(span)
+    normalize_span_attributes(spans)
+    org = observe_project.organization_id
+    rows = [_row(span, observe_project, org) for span in spans]
+    _bulk_insert_observation_spans([ObservationSpan(**row) for row in rows])
+    for span in spans[:2]:
+        attrs = ObservationSpan.objects.get(pk=span["span_id"]).span_attributes
+        assert attrs["fi.external.langfuse.skills_status"] == "invalid"
+        assert attrs[LANGFUSE_SKILLS] == {"langfuse.trace.id": "trace-a"}
+    attrs = ObservationSpan.objects.get(pk=spans[2]["span_id"]).span_attributes
+    assert attrs[LANGFUSE_SKILLS][NATIVE_AVAILABILITY] == '["true"]'
+    assert _marker(attrs) == MARKER
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("as_map", [False, True])
+@pytest.mark.parametrize(
+    "tool,key", [("Read", "file_path"), ("Skill", "skill"), ("loadSkill", "name")]
+)
+def test_wire_tool_arguments_classified_in_both_encodings(tool, key, as_map):
+    from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
+        ExportTraceServiceRequest,
+    )
+
+    from tracer.utils.parsers import deserialize_trace_payload
+    from tracer.utils.trace_ingestion import _parse_otel_request
+
+    request = ExportTraceServiceRequest()
+    span = request.resource_spans.add().scope_spans.add().spans.add()
+    span.name = "execute_tool " + tool
+    span.attributes.add(key="gen_ai.operation.name").value.string_value = "execute_tool"
+    span.attributes.add(key="gen_ai.tool.name").value.string_value = tool
+    args = span.attributes.add(key="gen_ai.tool.call.arguments").value
+    value = SKILL_PATH if tool == "Read" else "refund-policy"
+    if as_map:
+        args.kvlist_value.values.add(key=key).value.string_value = value
+    else:
+        args.string_value = json.dumps({key: value})
+    raw = deserialize_trace_payload(request.SerializeToString(), "protobuf")
+    parsed = _parse_otel_request(raw)
+    normalize_span_attributes(parsed)
+    assert _marker(parsed[0]["attributes"]) == _expected("refund-policy", tool)

@@ -20,6 +20,12 @@ from typing import Any
 
 import structlog
 
+from tracer.utils.skill_attributes import (
+    LANGFUSE_SKILLS,
+    NATIVE_AVAILABILITY,
+    READ_NAME,
+)
+
 logger = structlog.get_logger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -207,7 +213,7 @@ _CONTENT_KEYS_EXACT = frozenset(
         "gen_ai.guardrail.result",
         "gen_ai.guardrail.modified_output",
         # A skill name taken from a tool call's arguments, which are content.
-        "fi.external.skill_read.name",
+        READ_NAME,
         # Names other conventions use for the attributes above.
         "llm.tools",
         "audio.transcript",
@@ -782,6 +788,17 @@ def _scrub_attributes(
             and value
         ):
             scrubbed[key] = _TOKEN_NAMES["PHONE_NUMBER"]
+        elif (
+            key == LANGFUSE_SKILLS
+            and isinstance(value, dict)
+            and NATIVE_AVAILABILITY in value
+        ):
+            scrubbed[key] = {
+                **value,
+                NATIVE_AVAILABILITY: _scrub_value(
+                    value[NATIVE_AVAILABILITY], strict, cache
+                ),
+            }
         elif _is_content_key(key):
             scrubbed[key] = _scrub_value(value, strict, cache)
         else:

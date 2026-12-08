@@ -21,11 +21,12 @@ import json
 import re
 from typing import Any
 
+from tracer.utils.skill_attributes import MARKER_PREFIX, READ_NAME
+
 UNVERIFIED_EVIDENCE = "agent_read_unverified"
-MARKER_PREFIX = "fi.external.skill_read."
-EVIDENCE_KEY = "fi.external.skill_read.evidence"
-NAME_KEY = "fi.external.skill_read.name"
-TOOL_KEY = "fi.external.skill_read.tool"
+EVIDENCE_KEY = MARKER_PREFIX + "evidence"
+NAME_KEY = READ_NAME
+TOOL_KEY = MARKER_PREFIX + "tool"
 
 # The Hub's skill-name grammar and length (NAME_RE and MAX_NAME in the skills
 # Hub limits module), copied because that module reads Django settings at
@@ -57,9 +58,8 @@ def _within(value: Any, limit: int) -> bool:
 def _skill_name(value: str) -> str | None:
     """``value`` when it is a Hub-style skill name, else None.
 
-    The name must also hold a letter, so an all-digit value such as a phone
-    number is never kept, and must not be a JSON literal (``true``, ``null``,
-    ``1e5``), which stored span attributes would decode to another type.
+    Require a letter so digit-only names (including phone numbers with
+    hyphens) are never kept. Names are stored as strings, not parsed as JSON.
     """
     if (
         len(value) > MAX_SKILL_NAME
@@ -67,31 +67,22 @@ def _skill_name(value: str) -> str | None:
         or not any("a" <= char <= "z" for char in value)
     ):
         return None
-    try:
-        json.loads(value)
-    except ValueError:
-        return value
-    return None
+    return value
 
 
 def skill_name_from_path(path: Any) -> str | None:
-    """The skill name in a path under ``skills/<name>/``, or None.
-
-    ``/`` and ``\\`` both separate segments. Empty and ``.`` segments are
-    dropped, and any ``..`` segment rejects the whole path. The name is the
-    segment after the last ``skills`` segment that is followed by a name and at
-    least one more segment, so ``skills/<name>/`` alone, with no file, is not a
-    read.
-    """
+    """A file below an installation root, or one unambiguous generic root."""
     if not _within(path, MAX_PATH_BYTES):
         return None
-    segments = [part for part in _SEPARATOR_RE.split(path) if part not in {"", "."}]
-    if ".." in segments:
+    parts = _SEPARATOR_RE.split(path)
+    if parts[-1] in {"", "."} or ".." in parts:
         return None
-    for index in range(len(segments) - 3, -1, -1):
-        if segments[index] == "skills":
-            return _skill_name(segments[index + 1])
-    return None
+    segments = [part for part in parts if part not in {"", "."}]
+    roots = [i for i in range(len(segments) - 2) if segments[i] == "skills"]
+    for i in roots:
+        if i and segments[i - 1] in {".agents", ".claude"}:
+            return _skill_name(segments[i + 1])
+    return _skill_name(segments[roots[0] + 1]) if len(roots) == 1 else None
 
 
 def _arguments(value: Any) -> dict | None:
@@ -171,6 +162,8 @@ def langfuse_skill_read(
     load. The tool arguments are the observation's input.
     """
     if span_name == _LOAD_SPAN_NAME or not _markable_status(status):
+        return {}
+    if "error.type" in attributes:
         return {}
     observation_type = attributes.get("langfuse.observation.type")
     if not isinstance(observation_type, str) or observation_type.lower() != "tool":
