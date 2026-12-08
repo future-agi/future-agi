@@ -36,6 +36,24 @@ def receipt_nodeid(nodeid, full_nodeids):
     return nodeid if full_nodeids else nodeid[:SHOWN_ID_LENGTH]
 
 
+# tfc/settings/xdist_isolation.py gives pytest-xdist worker gwN the ClickHouse
+# database <base>_gwN and records <base> in this variable.
+XDIST_BASE_CH_DATABASE = "FI_XDIST_BASE_CH_DATABASE"
+
+
+def worker_neutral_reason(reason, environ=os.environ):
+    """A skip reason as one process words it: <base>, not the worker's <base>_gwN.
+
+    A runtime-skip rule (runtime-skips.json) then matches the same exact text in
+    both modes. Outside xdist no base is recorded and the reason is unchanged.
+    """
+    base = environ.get(XDIST_BASE_CH_DATABASE)
+    database = environ.get("CH25_DATABASE")
+    if base and database and database != base:
+        return reason.replace(database, base)
+    return reason
+
+
 def record(nodeids, path, *, full_nodeids=False):
     """One line per collected test, in collection order; no line for no test."""
     with open(path, "w", encoding="utf-8", errors="surrogateescape") as out:
@@ -343,6 +361,13 @@ class TerminalRecorder:
                 else "runtime-skip"
             )
         report.ci_terminal_status = status
+        if status == "runtime-skip":
+            # Worded here, in the process that ran the test: under xdist the
+            # controller does not know the worker's database.
+            reason = report.longrepr
+            report.ci_skip_reason = worker_neutral_reason(
+                str(reason[-1] if isinstance(reason, tuple) else reason)
+            )
 
     def pytest_sessionstart(self, session):
         # Under pytest-xdist the controller receives every worker's reports,
@@ -357,8 +382,7 @@ class TerminalRecorder:
         phases = self.phases.setdefault(report.nodeid, [])
         phase = [report.when, report.ci_terminal_status]
         if report.ci_terminal_status == "runtime-skip":
-            reason = report.longrepr
-            phase.append(str(reason[-1] if isinstance(reason, tuple) else reason))
+            phase.append(report.ci_skip_reason)
         if isinstance(report, SubtestReport):
             if report.ci_terminal_status != "passed":
                 phase[0] = "subtest"

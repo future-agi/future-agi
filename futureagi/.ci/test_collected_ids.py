@@ -892,6 +892,49 @@ class RuntimeSkipRulesTest(unittest.TestCase):
             self.assertTrue(checker.malformed_inventory(bad), bad)
 
 
+@unittest.skipUnless(plugin, "the plugin needs pytest")
+class WorkerNeutralReasonTest(unittest.TestCase):
+    """Under pytest-xdist a skip reason must match the rule one process matches."""
+
+    REASON = (
+        "Skipped: refusing to run outside the ch_rehearsal harness "
+        "(CH25_DATABASE={!r}); set CH25_DATABASE=ch_rehearsal"
+    )
+    WORKER = {"FI_XDIST_BASE_CH_DATABASE": "test_tfc", "CH25_DATABASE": "test_tfc_gw2"}
+
+    def rehearsal_rule(self):
+        (rule,) = [
+            rule
+            for rule in checker.read_runtime_skip_rules(
+                today=datetime.date(2026, 12, 9)
+            )
+            if "tracer/tests/test_ch25_session_trace_ids_sliceD.py" in rule["files"]
+        ]
+        return rule["pattern"]
+
+    def test_a_worker_s_database_reads_as_the_one_process_database(self):
+        raw = self.REASON.format("test_tfc_gw2")
+        neutral = plugin.worker_neutral_reason(raw, self.WORKER)
+        self.assertEqual(neutral, self.REASON.format("test_tfc"))
+        # The committed rule stays exact: it matches the one-process words only.
+        self.assertTrue(self.rehearsal_rule().search(neutral))
+        self.assertFalse(self.rehearsal_rule().search(raw))
+
+    def test_one_process_reasons_are_unchanged(self):
+        for environ in (
+            {},
+            {"CH25_DATABASE": "test_tfc"},
+            {"FI_XDIST_BASE_CH_DATABASE": "test_tfc", "CH25_DATABASE": "test_tfc"},
+        ):
+            with self.subTest(environ=environ):
+                reason = self.REASON.format("test_tfc_gw2")
+                self.assertEqual(plugin.worker_neutral_reason(reason, environ), reason)
+
+    def test_another_worker_s_database_is_not_rewritten(self):
+        reason = self.REASON.format("test_tfc_gw1")
+        self.assertEqual(plugin.worker_neutral_reason(reason, self.WORKER), reason)
+
+
 class JobPrefixTest(unittest.TestCase):
     """The shard job names a run's receipts are looked up under."""
 
@@ -2584,8 +2627,22 @@ class PluginProtocolTest(unittest.TestCase):
             root = pathlib.Path(temp)
             (root / "test_cases.py").write_text(
                 textwrap.dedent("""\
+                    import os
                     import pytest
                     import unittest
+
+                    # As tfc/settings/xdist_isolation.py names each worker's
+                    # ClickHouse database.
+                    worker = os.environ.get("PYTEST_XDIST_WORKER")
+                    os.environ["CH25_DATABASE"] = (
+                        f"test_tfc_{worker}" if worker else "test_tfc"
+                    )
+                    if worker:
+                        os.environ["FI_XDIST_BASE_CH_DATABASE"] = "test_tfc"
+
+                    def test_names_its_database():
+                        database = os.environ["CH25_DATABASE"]
+                        pytest.skip(f"outside the harness (CH25_DATABASE={database!r})")
 
                     @pytest.mark.parametrize("value", range(6))
                     def test_value(value): pass
@@ -2632,6 +2689,10 @@ class PluginProtocolTest(unittest.TestCase):
                     sorted(map(json.dumps, rows)),
                 )
             self.assertEqual(len(receipts["3"][1]), len(expected))
+            # A skip that names the worker's database reads as in one process.
+            terminal = "".join(receipts["3"][1])
+            self.assertIn("CH25_DATABASE='test_tfc')", terminal)
+            self.assertNotIn("test_tfc_gw", terminal)
             self.assertEqual(receipts["3"], receipts["0"])
 
     def test_only_the_excluded_examples_may_take_their_declared_collection_skip(self):
