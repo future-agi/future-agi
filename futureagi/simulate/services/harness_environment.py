@@ -2380,14 +2380,20 @@ def _agent(job: HostedHarnessJob) -> dict[str, Any] | None:
         if candidate is not None and not candidate.deleted:
             definition = candidate
     if definition is None and job.run_test_id is None:
+        workspace_id = job.workspace_id
         meta_version_id = _metadata_agent_version_id(job)
         if meta_version_id is not None:
+            version_workspace_filter = (
+                Q(agent_definition__workspace_id=workspace_id)
+                if workspace_id is not None
+                else Q(agent_definition__workspace__isnull=True)
+            )
             metadata_version = (
                 AgentVersion._base_manager.select_related("agent_definition")
                 .filter(
+                    version_workspace_filter,
                     id=meta_version_id,
                     agent_definition__organization_id=job.organization_id,
-                    agent_definition__workspace_id=job.workspace_id,
                     agent_definition__deleted=False,
                 )
                 .first()
@@ -2397,10 +2403,15 @@ def _agent(job: HostedHarnessJob) -> dict[str, Any] | None:
         if definition is None:
             meta_definition_id = _metadata_agent_definition_id(job)
             if meta_definition_id is not None:
+                definition_workspace_filter = (
+                    Q(workspace_id=workspace_id)
+                    if workspace_id is not None
+                    else Q(workspace__isnull=True)
+                )
                 definition = AgentDefinition.no_workspace_objects.filter(
+                    definition_workspace_filter,
                     id=meta_definition_id,
                     organization_id=job.organization_id,
-                    workspace_id=job.workspace_id,
                     deleted=False,
                 ).first()
     if definition is None:

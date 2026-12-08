@@ -370,9 +370,11 @@ def test_building_environment_scenario_count_matches_target_despite_partial_inde
     assert rows[str(build.id)]["scenario_count"] == 30
     assert detail["overview"]["scenario_count"] == 30
 
-    # Retry wait between attempts also keeps the target count instead of stale partial rows.
-    _set(build, state=State.RETRY_WAIT, current_stage="retry_wait")
+    # Retry wait during authoring keeps the target count; during a run, registered count wins.
+    _set(build, state=State.RETRY_WAIT, current_stage="validating_scenarios")
     assert scenario_count(build) == 30
+    _set(build, state=State.RETRY_WAIT, current_stage="running")
+    assert scenario_count(build) == 12
 
     # Once completed (e.g. capped by yield) or failed, registered count becomes the truth.
     _set(build, state=State.COMPLETED, current_stage="completed")
