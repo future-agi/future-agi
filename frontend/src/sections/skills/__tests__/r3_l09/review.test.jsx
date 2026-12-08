@@ -820,7 +820,7 @@ describe("publication and explicit spending", () => {
         onSave={vi.fn()}
       />,
     );
-    // Unsettled spend stays visible in the summary; exact decimals are one click away.
+    // Unsettled spend stays visible in the summary; formatted details are one click away.
     expect(
       screen.getByText(
         /\$1\.00 is held by runs whose final cost isn.t settled yet/,
@@ -829,7 +829,13 @@ describe("publication and explicit spending", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "How usage is counted" }),
     );
-    expect(screen.getByText("0.50000000")).toBeVisible();
+    expect(screen.getByText("Nov 1, 2026 → Dec 1, 2026 UTC")).toBeVisible();
+    expect(screen.getByText("$2.12")).toBeVisible();
+    expect(screen.getByText("$3.12")).toBeVisible();
+    expect(screen.getByText("$1.00")).toBeVisible();
+    expect(screen.getByText("$0.50")).toBeVisible();
+    expect(screen.queryByText("0.50000000")).not.toBeInTheDocument();
+    expect(screen.queryByText(/2026-11-01T00:00:00Z/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     expect(
       screen.getByRole("textbox", { name: "Monthly allowance (USD)" }),
