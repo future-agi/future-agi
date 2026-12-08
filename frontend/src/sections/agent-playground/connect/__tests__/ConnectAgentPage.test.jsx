@@ -165,10 +165,11 @@ describe("ConnectAgentPage", () => {
 
     expect(
       screen.getByText(
-        "Upload your agent folder with @future-agi/cli or futureagi, or connect any agent via GitHub or folder upload.",
+        "Upload your agent folder with @future-agi/cli or the futureagi Python SDK, or connect any agent via GitHub or folder upload.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/No repository access needed\./)).toBeNull();
+    expect(screen.queryByText("Build from code")).toBeNull();
 
     const toggleGroup = screen.getByRole("group", { name: "SDK or CLI" });
     expect(
@@ -177,6 +178,7 @@ describe("ConnectAgentPage", () => {
     expect(
       screen.getByText("npm install -g @future-agi/cli && fagi auth login"),
     ).toBeInTheDocument();
+    expect(screen.getByText(/Node\.js 22\.15\+/)).toBeInTheDocument();
     expect(
       screen.getByText(
         "fagi sim env create --repo . --name my-environment --count 10 --yes --wait",
@@ -185,6 +187,11 @@ describe("ConnectAgentPage", () => {
     expect(
       screen.getByText(/Nothing runs on your machine\./),
     ).toBeInTheDocument();
+    expect(screen.getByText(/--dry-run/)).toBeInTheDocument();
+    expect(screen.getByText(/My environments/)).toBeInTheDocument();
+    expect(screen.getByText(/billed to your workspace/)).toBeInTheDocument();
+    expect(screen.getByText(/Owner or Admin/)).toBeInTheDocument();
+    expect(screen.getByText(/FI_BASE_URL/)).toBeInTheDocument();
 
     fireEvent.click(
       within(toggleGroup).getByRole("button", { name: "Python SDK" }),
@@ -193,10 +200,16 @@ describe("ConnectAgentPage", () => {
       within(toggleGroup).getByRole("button", { name: "Python SDK" }),
     ).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText(/from fi import Client/)).toBeInTheDocument();
+    expect(screen.getByText(/pyproject\.toml/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/built\["status"\]\["state"\] != "completed"/),
+    ).toBeInTheDocument();
     expect(
       screen.getByText(/client\.simulation\.jobs\.upload_sources/),
     ).toBeInTheDocument();
+    expect(screen.getByText(/charged to your workspace/)).toBeInTheDocument();
     expect(screen.getByText(/Build → Keys/)).toBeInTheDocument();
+    expect(screen.getByText(/secret_refs/)).toBeInTheDocument();
 
     const supportedGroup = screen.getByRole("group", {
       name: "Supported now · connect via GitHub or folder upload",
@@ -361,22 +374,31 @@ describe("ConnectAgentPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("disables live frameworks in grid and search when agent reading is off while keeping snippets copyable", () => {
+  it("disables code connections in grid and search when agent reading is off while keeping snippets copyable", () => {
     mockAvailability.mockReturnValue({
       data: { readingEnabled: false },
       isPending: false,
       isError: false,
     });
-    renderPage();
+    const { container } = renderPage();
 
     const offNote =
       "Code connections are unavailable because agent reading is turned off.";
+    const gridNote = `${offNote} SDK and CLI builds above still work.`;
     expect(screen.getByRole("tab", { name: "Code 21" })).toBeInTheDocument();
-    expect(screen.getByText(offNote)).toBeInTheDocument();
+    expect(screen.getByText(gridNote)).toBeInTheDocument();
+    expect(row("GitHub")).toBeDisabled();
+    expect(within(row("GitHub")).getByText(offNote)).toBeInTheDocument();
+    expect(
+      container.querySelector('input[type="file"][webkitdirectory]'),
+    ).toBeNull();
 
     const supportedGroup = screen.getByRole("group", {
       name: "Supported now · connect via GitHub or folder upload",
     });
+    const describedById = supportedGroup.getAttribute("aria-describedby");
+    expect(describedById).toBeTruthy();
+    expect(document.getElementById(describedById)).toHaveTextContent(gridNote);
     for (const item of LIVE_FRAMEWORKS) {
       expect(
         within(supportedGroup).getByRole("button", {
@@ -396,6 +418,10 @@ describe("ConnectAgentPage", () => {
     const search = screen.getByRole("textbox", {
       name: "Search ways to connect",
     });
+    fireEvent.change(search, { target: { value: "GitHub" } });
+    expect(row("GitHub")).toBeDisabled();
+    expect(within(row("GitHub")).getByText(offNote)).toBeInTheDocument();
+
     fireEvent.change(search, { target: { value: "LangGraph" } });
     const searchBtn = row("LangGraph");
     expect(searchBtn).toBeDisabled();
@@ -420,17 +446,27 @@ describe("ConnectAgentPage", () => {
       "Code connections are unavailable because agent reading could not be verified.",
     ],
   ])(
-    "keeps Code 21 stable and disables live frameworks while availability is %s",
+    "keeps Code 21 stable and disables code connections in grid and search while availability is %s",
     (_label, availabilityState, expectedNote) => {
       mockAvailability.mockReturnValue(availabilityState);
-      renderPage();
+      const { container } = renderPage();
 
+      const gridNote = `${expectedNote} SDK and CLI builds above still work.`;
       expect(screen.getByRole("tab", { name: "Code 21" })).toBeInTheDocument();
-      expect(screen.getByText(expectedNote)).toBeInTheDocument();
+      expect(screen.getByText(gridNote)).toBeInTheDocument();
+      expect(row("GitHub")).toBeDisabled();
+      expect(
+        container.querySelector('input[type="file"][webkitdirectory]'),
+      ).toBeNull();
 
       const supportedGroup = screen.getByRole("group", {
         name: "Supported now · connect via GitHub or folder upload",
       });
+      const describedById = supportedGroup.getAttribute("aria-describedby");
+      expect(describedById).toBeTruthy();
+      expect(document.getElementById(describedById)).toHaveTextContent(
+        gridNote,
+      );
       for (const item of LIVE_FRAMEWORKS) {
         expect(
           within(supportedGroup).getByRole("button", {
@@ -438,6 +474,19 @@ describe("ConnectAgentPage", () => {
           }),
         ).toBeDisabled();
       }
+
+      const search = screen.getByRole("textbox", {
+        name: "Search ways to connect",
+      });
+      fireEvent.change(search, { target: { value: "GitHub" } });
+      expect(row("GitHub")).toBeDisabled();
+      expect(within(row("GitHub")).getByText(expectedNote)).toBeInTheDocument();
+
+      fireEvent.change(search, { target: { value: "LangGraph" } });
+      const searchBtn = row("LangGraph");
+      expect(searchBtn).toBeDisabled();
+      expect(within(searchBtn).getByText(expectedNote)).toBeInTheDocument();
+      expect(within(searchBtn).queryByText("Coming soon")).toBeNull();
     },
   );
 

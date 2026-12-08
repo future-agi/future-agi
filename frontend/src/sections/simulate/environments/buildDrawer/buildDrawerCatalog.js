@@ -26,7 +26,7 @@ export const CODE_SECTIONS = [
   {
     id: "sdk",
     title: "Through our SDK",
-    line: "Upload your agent folder with @future-agi/cli or futureagi, or connect any agent via GitHub or folder upload.",
+    line: "Upload your agent folder with @future-agi/cli or the futureagi Python SDK, or connect any agent via GitHub or folder upload.",
   },
   {
     id: "upload",

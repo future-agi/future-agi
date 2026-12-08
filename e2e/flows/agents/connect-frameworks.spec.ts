@@ -12,16 +12,16 @@ const AVAILABILITY_PATH = '/simulate/agents/connect/availability/';
 // frontend/src/sections/agent-playground/connect/SdkFrameworks.jsx headings.
 const SUPPORTED_HEADING = 'Supported now · connect via GitHub or folder upload';
 const COMING_SOON_HEADING = 'Coming soon';
-// frontend/src/sections/agent-playground/connect/ConnectAgentPage.jsx (mirrors useConnectWays.js).
+// frontend/src/sections/simulate/environments/buildDrawer/useConnectWays.js:18.
 const READING_OFF_NOTE = 'Code connections are unavailable because agent reading is turned off.';
 // frontend/src/sections/simulate/environments/buildDrawer/starts/fromCode.js snippets.
 const CLI_CREATE_SNIPPET = 'fagi sim env create --repo . --name my-environment --count 10 --yes --wait';
 const PYTHON_IMPORT_SNIPPET = 'from fi import Client';
 const UI_READY = 60_000;
 
+// futureagi/simulate/views/agent_connect.py (AgentConnectAvailabilityView).
 interface AvailabilityPayload {
-  reading_enabled?: boolean;
-  result?: { reading_enabled?: boolean };
+  reading_enabled: boolean;
 }
 
 test(
@@ -36,7 +36,7 @@ test(
       steps: [
         'open Agents › New agent and wait for connect availability',
         'see Supported now and Coming soon framework groups plus the CLI snippet, then toggle to Python SDK',
-        'on Distributed, click Connect LangGraph to open the GitHub drawer and close it; on Standalone, see the reading-off note and Connect LangGraph disabled in grid and search',
+        'on Distributed, click Connect LangGraph to open the GitHub drawer and close it; on Standalone, see the reading-off note with Connect GitHub and Connect LangGraph disabled',
         'search Mastra and see Coming soon with no Connect Mastra button',
       ],
       backendChecks: [
@@ -45,6 +45,10 @@ test(
     }),
   },
   async ({ page }, testInfo) => {
+    // Four UI_READY (60s) steps plus fixture setup can outrun the 120s default
+    // on a loaded stack; raise the test ceiling so a stuck step reports itself.
+    test.setTimeout(300_000);
+
     await test.step('open New agent and verify connect availability', async () => {
       const availabilityPromise = page.waitForResponse(
         (r) =>
@@ -61,11 +65,7 @@ test(
       });
       expect(response.status(), body).toBe(200);
       const parsed = JSON.parse(body) as AvailabilityPayload;
-      const readingEnabled =
-        parsed.result !== undefined
-          ? parsed.result.reading_enabled
-          : parsed.reading_enabled;
-      expect(readingEnabled, body).toBe(!STANDALONE);
+      expect(parsed.reading_enabled, body).toBe(!STANDALONE);
     }, { timeout: UI_READY });
 
     const supportedGroup = page.getByRole('group', { name: SUPPORTED_HEADING });
@@ -103,10 +103,18 @@ test(
         await expect(drawer).toBeHidden({ timeout: UI_READY });
       }, { timeout: UI_READY });
     } else {
-      await test.step('with agent reading off, Connect LangGraph is disabled in grid and search', async () => {
-        await expect(page.getByText(READING_OFF_NOTE, { exact: true })).toBeVisible({
-          timeout: UI_READY,
+      await test.step('with agent reading off, code connections are disabled in grid and search', async () => {
+        await expect(
+          page.getByText(`${READING_OFF_NOTE} SDK and CLI builds above still work.`),
+        ).toBeVisible({ timeout: UI_READY });
+        const githubButton = page.getByRole('button', {
+          name: 'Connect GitHub',
+          exact: true,
         });
+        await expect(githubButton).toBeDisabled({ timeout: UI_READY });
+        await expect(
+          githubButton.getByText(READING_OFF_NOTE, { exact: true }),
+        ).toBeVisible({ timeout: UI_READY });
         await expect(langGraphButton).toBeDisabled({ timeout: UI_READY });
         await searchInput.fill('LangGraph');
         const searchLangGraph = page.getByRole('button', {

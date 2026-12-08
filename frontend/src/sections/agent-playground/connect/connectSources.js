@@ -29,19 +29,19 @@ const LIVE_FRAMEWORK_ORDER = [
 
 export const LIVE_FRAMEWORK_IDS = new Set(LIVE_FRAMEWORK_ORDER);
 
-const LIVE_FRAMEWORK_NEXT = "Connect via GitHub";
-
 const frameworkById = new Map(FRAMEWORK_ITEMS.map((item) => [item.id, item]));
 
-export const LIVE_FRAMEWORKS = LIVE_FRAMEWORK_ORDER.map((id) =>
-  frameworkById.get(id),
-)
-  .filter(Boolean)
-  .map((item) => ({
+export const LIVE_FRAMEWORKS = LIVE_FRAMEWORK_ORDER.map((id) => {
+  const item = frameworkById.get(id);
+  if (!item) {
+    throw new Error(`Unknown live framework id: ${id}`);
+  }
+  return {
     ...item,
     setup: { panel: "repo" },
-    next: LIVE_FRAMEWORK_NEXT,
-  }));
+    next: "Connect via GitHub",
+  };
+});
 
 export const COMING_SOON_FRAMEWORKS = FRAMEWORK_ITEMS.filter(
   (item) => !LIVE_FRAMEWORK_IDS.has(item.id),

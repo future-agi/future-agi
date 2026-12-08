@@ -11,8 +11,10 @@ import { SegmentedToggle } from "src/sections/simulate/environments/buildDrawer/
 import CodeSnippet from "src/sections/simulate/environments/buildDrawer/forms/shared/CodeSnippet";
 import {
   BUILD_FROM_CODE_NEEDS,
+  CLI_ENV_LOCATION,
   CLI_STEPS,
   PYTHON_BUILD_AND_RUN,
+  PYTHON_BUILD_HELPER,
 } from "src/sections/simulate/environments/buildDrawer/starts/fromCode";
 
 const MODE_OPTIONS = [
@@ -20,8 +22,7 @@ const MODE_OPTIONS = [
   { value: "python", label: "Python SDK" },
 ];
 
-const PYTHON_HELPER =
-  "Uploads your local agent files and builds and runs in Future AGI. Create an API key pair under Build → Keys.";
+const CLI_ENV_NOTE = `${CLI_ENV_LOCATION} Builds and runs are billed to your workspace (create keys in Build → Keys as Owner or Admin; set FI_BASE_URL for self-hosted installs).`;
 
 const GRID_SX = (t) => ({
   display: "grid",
@@ -43,70 +44,62 @@ const ROW_SX = {
   "&.Mui-disabled": { opacity: 0.6 },
 };
 
-function LiveRow({ item, onPick, disabled }) {
+function FrameworkRow({ item, onPick, disabled = false, soon = false }) {
+  const inactive = soon || disabled;
   return (
     <ButtonBase
-      disabled={disabled}
-      aria-label={`Connect ${item.name}`}
-      onClick={() => onPick(item)}
+      disabled={inactive}
+      aria-label={soon ? undefined : `Connect ${item.name}`}
+      onClick={soon ? undefined : () => onPick(item)}
       sx={{
         ...ROW_SX,
-        "&:hover": { bgcolor: "action.hover" },
-        "&.Mui-focusVisible": focusRing,
+        ...(!soon && {
+          "&:hover": { bgcolor: "action.hover" },
+          "&.Mui-focusVisible": focusRing,
+        }),
       }}
     >
-      <LogoTile logo={item.logo} icon={item.icon} muted={disabled} />
+      {soon ? (
+        <Box sx={{ display: "flex", filter: "grayscale(1)", opacity: 0.7 }}>
+          <LogoTile logo={item.logo} icon={item.icon} muted />
+        </Box>
+      ) : (
+        <LogoTile logo={item.logo} icon={item.icon} muted={disabled} />
+      )}
       <Box sx={{ flex: 1, minWidth: 0 }}>
         <Typography
           noWrap
           sx={{
             typography: "s1",
             fontWeight: 500,
-            color: disabled ? "text.secondary" : "text.primary",
+            color: inactive ? "text.secondary" : "text.primary",
           }}
         >
           {item.name}
         </Typography>
       </Box>
+      {soon && <ComingSoonChip compact />}
     </ButtonBase>
   );
 }
-LiveRow.propTypes = {
+FrameworkRow.propTypes = {
   item: PropTypes.object.isRequired,
-  onPick: PropTypes.func.isRequired,
+  onPick: PropTypes.func,
   disabled: PropTypes.bool,
+  soon: PropTypes.bool,
 };
-
-function SoonRow({ item }) {
-  return (
-    <ButtonBase disabled sx={ROW_SX}>
-      <Box sx={{ display: "flex", filter: "grayscale(1)", opacity: 0.7 }}>
-        <LogoTile logo={item.logo} icon={item.icon} muted />
-      </Box>
-      <Box sx={{ flex: 1, minWidth: 0 }}>
-        <Typography
-          noWrap
-          sx={{ typography: "s1", fontWeight: 500, color: "text.secondary" }}
-        >
-          {item.name}
-        </Typography>
-      </Box>
-      <ComingSoonChip compact />
-    </ButtonBase>
-  );
-}
-SoonRow.propTypes = { item: PropTypes.object.isRequired };
 
 export default function SdkFrameworks({
   liveItems,
   comingSoonItems,
   onPick,
-  readingAvailable = true,
   readingNote = null,
 }) {
   const [mode, setMode] = useState("cli");
   const supportedId = useId();
+  const noteId = useId();
   const soonId = useId();
+  const readingAvailable = !readingNote;
 
   return (
     <Box>
@@ -120,23 +113,12 @@ export default function SdkFrameworks({
           borderColor: "divider",
         }}
       >
-        <Stack
-          direction="row"
-          alignItems="center"
-          justifyContent="space-between"
-          flexWrap="wrap"
-          gap={1}
-        >
-          <Typography sx={{ ...T12, fontWeight: 600, color: "text.secondary" }}>
-            Build from code
-          </Typography>
-          <SegmentedToggle
-            label="SDK or CLI"
-            value={mode}
-            onChange={setMode}
-            options={MODE_OPTIONS}
-          />
-        </Stack>
+        <SegmentedToggle
+          label="SDK or CLI"
+          value={mode}
+          onChange={setMode}
+          options={MODE_OPTIONS}
+        />
         {mode === "cli" ? (
           <>
             <Typography sx={{ ...T12, color: "text.secondary" }}>
@@ -147,13 +129,19 @@ export default function SdkFrameworks({
               code={CLI_STEPS[0].cmd}
               copyLabel="Copy install and login command"
             />
+            <Typography sx={{ ...T12, color: "text.secondary" }}>
+              {CLI_STEPS[0].hint}
+            </Typography>
             <CodeSnippet
               key="cli-create"
               code={CLI_STEPS[1].cmd}
               copyLabel="Copy environment create command"
             />
             <Typography sx={{ ...T12, color: "text.secondary" }}>
-              {CLI_STEPS[1].body}
+              {CLI_STEPS[1].body} {CLI_STEPS[1].hint}
+            </Typography>
+            <Typography sx={{ ...T12, color: "text.secondary" }}>
+              {CLI_ENV_NOTE}
             </Typography>
           </>
         ) : (
@@ -167,7 +155,7 @@ export default function SdkFrameworks({
               copyLabel="Copy Python SDK snippet"
             />
             <Typography sx={{ ...T12, color: "text.secondary" }}>
-              {PYTHON_HELPER}
+              {PYTHON_BUILD_HELPER}
             </Typography>
           </>
         )}
@@ -186,14 +174,22 @@ export default function SdkFrameworks({
         >
           Supported now · connect via GitHub or folder upload
         </Typography>
-        {!readingAvailable && readingNote && (
-          <Typography sx={{ px: 1, pb: 0.75, ...T12, color: "text.secondary" }}>
-            {readingNote}
+        {readingNote && (
+          <Typography
+            id={noteId}
+            sx={{ px: 1, pb: 0.75, ...T12, color: "text.secondary" }}
+          >
+            {`${readingNote} SDK and CLI builds above still work.`}
           </Typography>
         )}
-        <Box role="group" aria-labelledby={supportedId} sx={GRID_SX}>
+        <Box
+          role="group"
+          aria-labelledby={supportedId}
+          aria-describedby={readingNote ? noteId : undefined}
+          sx={GRID_SX}
+        >
           {liveItems.map((item) => (
-            <LiveRow
+            <FrameworkRow
               key={item.id}
               item={item}
               onPick={onPick}
@@ -226,7 +222,7 @@ export default function SdkFrameworks({
         </Typography>
         <Box role="group" aria-labelledby={soonId} sx={GRID_SX}>
           {comingSoonItems.map((item) => (
-            <SoonRow key={item.id} item={item} />
+            <FrameworkRow key={item.id} item={item} soon />
           ))}
         </Box>
       </Box>
@@ -237,6 +233,5 @@ SdkFrameworks.propTypes = {
   liveItems: PropTypes.array.isRequired,
   comingSoonItems: PropTypes.array.isRequired,
   onPick: PropTypes.func.isRequired,
-  readingAvailable: PropTypes.bool,
   readingNote: PropTypes.string,
 };
