@@ -54,12 +54,26 @@ export default function NavList({ data, depth, slotProps }) {
               sx={{
                 display: "flex",
                 alignItems: "center",
+                minWidth: 0,
+                width: "100%",
                 fontSize: "12px",
                 color: active ? "primary.main" : "text.secondary",
                 fontWeight: active ? 600 : 500,
               }}
             >
-              {data.title}
+              <Box
+                component="span"
+                title={typeof data.title === "string" ? data.title : undefined}
+                sx={{
+                  display: "block",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                  minWidth: 0,
+                }}
+              >
+                {data.title}
+              </Box>
               {data?.labelText && (
                 <Box>
                   <Label color="primary">
