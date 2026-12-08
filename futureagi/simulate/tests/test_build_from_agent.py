@@ -997,20 +997,23 @@ def test_a_chat_agent_with_sites_is_not_refused(
     assert job.agent_version_id == production.id
 
 
-def test_preflight_leaves_a_version_it_cannot_look_up_to_the_build(
+def test_preflight_refuses_an_unreadable_version_instead_of_falling_back_to_production(
     client,
     workspace,
     gates,
     agent,
     production,  # noqa: F811
 ):
-    # A version id that is not one can't be looked up, so the pair check has no version to read.
+    # A version id that is not one can't be looked up: preflight refuses it as
+    # version_not_readable (409) rather than falling back to production's browser reading (422).
     body = _creation(agent, agent_version_id="not-a-version")
 
     with _reads_as_browser(production):
         response = _preflight_report(client, workspace, body)
 
-    assert response.status_code == 200, response.content
+    assert response.status_code == status.HTTP_409_CONFLICT, response.content
+    assert response.json()["error"] == "version_not_readable"
+    assert response.json()["agent_version_id"] == "not-a-version"
 
 
 @pytest.fixture
