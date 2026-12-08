@@ -15,8 +15,10 @@ export function createSentryReplay() {
     block: [INSIGHTS_REPLAY_BLOCK_SELECTOR],
     // Replay 9.28.1 index.js:6228–6234,6290: null skips buffering a Custom event.
     // rrweb Meta and DOM snapshots do not pass through this hook, so Replay is
-    // stopped on Insights and sign-in pages (sentry-replay-routes.js); this
-    // drops the Custom events made there before it stops.
+    // stopped on Insights and sign-in pages (sentry-replay-routes.js), and a
+    // segment that saw one of those pages is dropped whole before it is sent
+    // (insights-telemetry.js and saml-telemetry-urls.js event processors);
+    // this drops the Custom events made there before Replay stops.
     beforeAddRecordingEvent: (event) => {
       if (dropOnExcludedPage(event) === null) return null;
       const kept = filterReplayRecordingEvent(event);

@@ -1,5 +1,3 @@
-import { useEffect } from "react";
-import { useLocation } from "react-router-dom";
 import * as Sentry from "@sentry/react";
 import { isInsightsPage } from "./insights-telemetry";
 import { isSamlCallbackPath } from "./saml-telemetry-urls";
@@ -40,39 +38,37 @@ function replayIntegration() {
 }
 
 let stoppedHere = false;
+let stopping = Promise.resolve();
 
 /**
  * Stops Replay when an excluded page opens, and starts it again in buffer mode
  * (kept only when an error happens) once the page is left. Only a replay this
- * rule stopped is started again.
+ * rule stopped is started again, and only after its stop has finished and the
+ * page open by then is still not excluded. Returns a promise that settles
+ * when that restart, if any, has been decided.
  */
 export function applyReplayRouteRule(location, replay = replayIntegration()) {
-  if (!replay) return;
+  if (!replay) return Promise.resolve();
   try {
     if (isReplayExcludedPath(location)) {
       if (!stoppedHere) {
         stoppedHere = true;
-        Promise.resolve(replay.stop()).catch(() => {});
+        stopping = Promise.resolve(replay.stop()).catch(() => {});
       }
     } else if (stoppedHere) {
       stoppedHere = false;
-      replay.startBuffering();
+      return stopping.then(() => {
+        if (!stoppedHere) replay.startBuffering();
+      });
     }
   } catch {
     // Leave Replay as it is; the recording filter still drops excluded pages.
   }
+  return Promise.resolve();
 }
 
 /** Test hook: forget which replay this rule stopped. */
 export function resetReplayRouteRule() {
   stoppedHere = false;
-}
-
-/** Applies the rule on every route change. Render inside the router. */
-export function ReplayRouteGuard({ getReplay = replayIntegration }) {
-  const { pathname } = useLocation();
-  useEffect(() => {
-    applyReplayRouteRule(pathname, getReplay());
-  }, [pathname, getReplay]);
-  return null;
+  stopping = Promise.resolve();
 }

@@ -310,3 +310,47 @@ describe("Replay after the committed frame", () => {
     expect(init).not.toContain("replayIntegration(");
   });
 });
+
+// The route component main.jsx mounts inside the router, run as shipped.
+const routeStart = main.indexOf("function ReplayRoute()");
+const routeEnd = main.indexOf("// Schedule from a committed React tree", routeStart);
+const routeComponent = main.slice(routeStart, routeEnd);
+
+describe("the shipped Replay route hook", () => {
+  function mountAt(pathname: string) {
+    const calls: string[] = [];
+    let effect!: () => void;
+    const record =
+      (name: string) =>
+      (...args: unknown[]) =>
+        calls.push(`${name}:${String(args[0])}`);
+    const ReplayRoute = runInNewContext(`${routeComponent}; ReplayRoute;`, {
+      React: {
+        useLayoutEffect: (callback: () => void, deps: unknown[]) => {
+          effect = callback;
+          expect(deps).toEqual([pathname]);
+        },
+      },
+      useLocation: () => ({ pathname }),
+      noteSentryReplayPath: record("note"),
+      syncPostHogReplay: record("posthog"),
+      applyReplayRouteRule: record("rule"),
+    });
+    expect(ReplayRoute()).toBe(null);
+    effect();
+    return calls;
+  }
+
+  it.each([
+    "/dashboard/insights/p1/ask",
+    "/saml2_auth/acs/",
+    "/dashboard/projects",
+  ])("applies the route rule with the new path on %s", (pathname) => {
+    const calls = mountAt(pathname);
+    expect(calls).toContain(`rule:${pathname}`);
+    // Token pages are noted before any recording decision.
+    expect(calls.indexOf(`note:${pathname}`)).toBeLessThan(
+      calls.indexOf(`rule:${pathname}`),
+    );
+  });
+});

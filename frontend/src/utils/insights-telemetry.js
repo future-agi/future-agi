@@ -634,9 +634,35 @@ const scrubInsightsReplayEvent = failClosed((event) => {
   return result;
 });
 
+// rrweb Meta and DOM snapshot frames never pass through beforeAddRecordingEvent,
+// so a segment recorded while an Insights page was open (for example in the
+// moment before the route rule stops Replay on a first load) is dropped whole
+// here. This check sits outside failClosed, which would turn null into {}.
+function isInsightsReplaySegment(event) {
+  if (!isObject(event) || event.type !== "replay_event") return false;
+  try {
+    if (onInsightsPage()) return true;
+    if (
+      Array.isArray(event.urls) &&
+      event.urls.some((url) => typeof url === "string" && isInsightsPage(url))
+    ) {
+      return true;
+    }
+    const url = event.request?.url;
+    return typeof url === "string" && isInsightsPage(url);
+  } catch {
+    return true;
+  }
+}
+
+export function processInsightsReplayEvent(event, hint) {
+  if (isInsightsReplaySegment(event)) return null;
+  return scrubInsightsReplayEvent(event, hint);
+}
+
 export function insightsUrlPrivacyIntegration() {
   return {
     name: "InsightsUrlPrivacy",
-    processEvent: scrubInsightsReplayEvent,
+    processEvent: processInsightsReplayEvent,
   };
 }

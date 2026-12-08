@@ -8,6 +8,7 @@ import InsightsReplayScope from "src/components/insights-replay-scope";
 import {
   INSIGHTS_REPLAY_BLOCK_PROPS,
   INSIGHTS_REPLAY_BLOCK_SELECTOR,
+  isInsightsContext,
 } from "../insights-telemetry";
 import { createSentryReplay } from "../sentry-replay";
 
@@ -147,8 +148,24 @@ describe("Replay blocking on Insights pages", () => {
     );
   });
 
-  it("chains the Insights recording scrubber after the SAML one", () => {
+  it("drops every recording frame while an Insights page is open", () => {
     window.history.replaceState(null, "", "/dashboard/insights/p1/reports");
+    const { beforeAddRecordingEvent } = replayOptions();
+    expect(
+      beforeAddRecordingEvent({
+        type: 5,
+        timestamp: 1,
+        data: { tag: "breadcrumb", payload: { category: "ui.click" } },
+      }),
+    ).toBe(null);
+  });
+
+  it("chains the Insights recording scrubber after the SAML one", () => {
+    // A click recorded on an Insights page reaches the hook after the user
+    // has moved on; the frame's time ties it to the Insights page.
+    window.history.replaceState(null, "", "/dashboard/insights/p1/reports");
+    isInsightsContext();
+    window.history.replaceState(null, "", "/dashboard/projects");
     const { beforeAddRecordingEvent } = replayOptions();
     const result = beforeAddRecordingEvent({
       type: 5,

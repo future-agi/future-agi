@@ -1,11 +1,8 @@
-import React from "react";
-import { act, render } from "@testing-library/react";
-import { BrowserRouter, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { replayIntegration } from "@sentry-internal/replay";
 import { createSentryReplay } from "../sentry-replay";
+import { processInsightsReplayEvent } from "../insights-telemetry";
 import {
-  ReplayRouteGuard,
   applyReplayRouteRule,
   dropOnExcludedPage,
   isReplayExcludedPath,
@@ -80,6 +77,8 @@ describe("pages Sentry Replay does not record", () => {
 });
 
 describe("the recording filter", () => {
+  // rrweb snapshot and meta frames (types 2 and 4) do not normally reach this
+  // hook; those rows are defensive. The segment drop below covers them.
   it.each(FRAMES)("drops a type $type frame on an Insights page", (frame) => {
     expect(dropOnExcludedPage(frame, () => "/dashboard/insights/p1/ask")).toBe(
       null,
@@ -103,20 +102,51 @@ describe("the recording filter", () => {
   });
 });
 
+function deferred() {
+  let resolve;
+  const promise = new Promise((done) => (resolve = done));
+  return { promise, resolve };
+}
+
 describe("the route rule", () => {
-  it("stops Replay on an excluded page and buffers again once it is left", () => {
+  it("stops Replay on an excluded page and buffers again once it is left", async () => {
     const replay = fakeReplay();
-    applyReplayRouteRule("/dashboard/insights/p1", replay);
-    applyReplayRouteRule("/dashboard/insights/p1/ask", replay);
+    await applyReplayRouteRule("/dashboard/insights/p1", replay);
+    await applyReplayRouteRule("/dashboard/insights/p1/ask", replay);
     expect(replay.stop).toHaveBeenCalledOnce();
     expect(replay.startBuffering).not.toHaveBeenCalled();
-    applyReplayRouteRule("/dashboard/projects", replay);
+    await applyReplayRouteRule("/dashboard/projects", replay);
     expect(replay.startBuffering).toHaveBeenCalledOnce();
   });
 
-  it("never starts a replay it did not stop", () => {
+  it("buffers again only after the stop has finished", async () => {
     const replay = fakeReplay();
-    applyReplayRouteRule("/dashboard/projects", replay);
+    const stop = deferred();
+    replay.stop.mockReturnValueOnce(stop.promise);
+    applyReplayRouteRule("/dashboard/insights/p1", replay);
+    const leaving = applyReplayRouteRule("/dashboard/projects", replay);
+    await Promise.resolve();
+    expect(replay.startBuffering).not.toHaveBeenCalled();
+    stop.resolve();
+    await leaving;
+    expect(replay.startBuffering).toHaveBeenCalledOnce();
+  });
+
+  it("does not buffer if an excluded page opens again while stopping", async () => {
+    const replay = fakeReplay();
+    const stop = deferred();
+    replay.stop.mockReturnValueOnce(stop.promise);
+    applyReplayRouteRule("/dashboard/insights/p1", replay);
+    const leaving = applyReplayRouteRule("/dashboard/projects", replay);
+    applyReplayRouteRule("/saml2_auth/acs/", replay);
+    stop.resolve();
+    await leaving;
+    expect(replay.startBuffering).not.toHaveBeenCalled();
+  });
+
+  it("never starts a replay it did not stop", async () => {
+    const replay = fakeReplay();
+    await applyReplayRouteRule("/dashboard/projects", replay);
     expect(replay.stop).not.toHaveBeenCalled();
     expect(replay.startBuffering).not.toHaveBeenCalled();
   });
@@ -138,46 +168,76 @@ describe("the route rule", () => {
   });
 });
 
-function Navigate({ to }) {
-  const navigate = useNavigate();
-  React.useEffect(() => {
-    if (to) navigate(to);
-  }, [navigate, to]);
-  return null;
+// A Replay stand-in that flushes what it recorded when it is stopped, the way
+// a session-mode replay can. Each segment goes through the event processor
+// Sentry runs before sending a replay_event.
+function flushingReplay() {
+  const sent = [];
+  const visited = [];
+  const flush = () => {
+    if (!visited.length) return;
+    const segment = {
+      type: "replay_event",
+      urls: [...visited],
+      request: { url: visited[visited.length - 1] },
+    };
+    visited.length = 0;
+    const result = processInsightsReplayEvent(segment, {});
+    if (result) sent.push(result);
+  };
+  return {
+    sent,
+    record: (path) => visited.push(`https://app.invalid${path}`),
+    replay: {
+      stop: vi.fn(() => Promise.resolve(flush())),
+      startBuffering: vi.fn(),
+      flush,
+    },
+  };
 }
 
-describe("a session crossing onto excluded routes", () => {
-  it("records no frames on Insights and sign-in pages, and buffers again after", () => {
-    const replay = fakeReplay();
-    const getReplay = () => replay;
-    const { beforeAddRecordingEvent } = replayOptions();
-    const page = (to) => (
-      <BrowserRouter>
-        <ReplayRouteGuard getReplay={getReplay} />
-        <Navigate to={to} />
-      </BrowserRouter>
-    );
-
-    const view = render(page(null));
-    expect(replay.stop).not.toHaveBeenCalled();
-    const before = beforeAddRecordingEvent(FRAMES[1]);
-    expect(before).not.toBe(null);
-
-    act(() => view.rerender(page("/dashboard/insights/p1/ask?split=a")));
-    expect(window.location.pathname).toBe("/dashboard/insights/p1/ask");
+describe("a session on excluded routes", () => {
+  it("sends no segment from a first load straight onto an Insights page", async () => {
+    // Replay is added first and records the page (meta href with the query)
+    // before the route rule stops it, as AfterFirstPaint does.
+    const path = "/dashboard/insights/p1/ask?split=a";
+    window.history.replaceState(null, "", path);
+    const { sent, record, replay } = flushingReplay();
+    record(path);
+    await applyReplayRouteRule(window.location.pathname, replay);
     expect(replay.stop).toHaveBeenCalledOnce();
-    for (const frame of FRAMES) {
-      expect(beforeAddRecordingEvent(frame)).toBe(null);
-    }
+    expect(sent).toEqual([]);
+  });
 
-    act(() => view.rerender(page("/saml2_auth/acs/")));
-    expect(replay.stop).toHaveBeenCalledOnce();
-    for (const frame of FRAMES) {
-      expect(beforeAddRecordingEvent(frame)).toBe(null);
-    }
+  it("drops a segment that visited an Insights page after the page is left", async () => {
+    const { sent, record, replay } = flushingReplay();
+    record("/dashboard/projects");
+    record("/dashboard/insights/p1/reports?topic=a");
+    window.history.replaceState(null, "", "/dashboard/projects");
+    replay.flush();
+    expect(sent).toEqual([]);
+  });
 
-    act(() => view.rerender(page("/dashboard/projects")));
+  it("keeps a segment from other pages, and buffers again after leaving", async () => {
+    const { sent, record, replay } = flushingReplay();
+    await applyReplayRouteRule("/dashboard/insights/p1", replay);
+    window.history.replaceState(null, "", "/dashboard/projects");
+    await applyReplayRouteRule("/dashboard/projects", replay);
     expect(replay.startBuffering).toHaveBeenCalledOnce();
+    record("/dashboard/projects");
+    replay.flush();
+    expect(sent).toHaveLength(1);
+    expect(sent[0].urls).toEqual(["https://app.invalid/dashboard/projects"]);
+  });
+
+  it("drops every frame through the recording hook while an excluded page is open", () => {
+    const { beforeAddRecordingEvent } = replayOptions();
+    window.history.replaceState(null, "", "/dashboard/projects");
     expect(beforeAddRecordingEvent(FRAMES[1])).not.toBe(null);
+    for (const path of ["/dashboard/insights/p1/ask", "/saml2_auth/acs/"]) {
+      window.history.replaceState(null, "", path);
+      expect(beforeAddRecordingEvent(FRAMES[1])).toBe(null);
+      expect(beforeAddRecordingEvent(FRAMES[3])).toBe(null);
+    }
   });
 });
