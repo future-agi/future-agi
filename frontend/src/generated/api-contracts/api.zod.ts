@@ -68482,6 +68482,10 @@ export const SimulateApiHarnessEnvironmentsReadQueryParams = zod.object({
     ),
 });
 
+export const simulateApiHarnessEnvironmentsReadResponseContractUntestableRulesItemIdDefault = ``;
+export const simulateApiHarnessEnvironmentsReadResponseContractUntestableRulesItemRemovedDefault =
+  false;
+
 export const simulateApiHarnessEnvironmentsReadResponseEvaluationsSelectedItemPassThresholdMin = 0;
 export const simulateApiHarnessEnvironmentsReadResponseEvaluationsSelectedItemPassThresholdMax = 1;
 
@@ -68633,7 +68637,24 @@ export const SimulateApiHarnessEnvironmentsReadResponse = zod.object({
         }),
       )
       .optional(),
-    untestable_rules: zod.array(zod.object({}).passthrough()).optional(),
+    untestable_rules: zod
+      .array(
+        zod.object({
+          id: zod
+            .string()
+            .default(
+              simulateApiHarnessEnvironmentsReadResponseContractUntestableRulesItemIdDefault,
+            ),
+          text: zod.string().min(1),
+          reason: zod.string(),
+          removed: zod
+            .boolean()
+            .default(
+              simulateApiHarnessEnvironmentsReadResponseContractUntestableRulesItemRemovedDefault,
+            ),
+        }),
+      )
+      .optional(),
     runtime: zod.object({}).passthrough().optional(),
     dependencies: zod.array(zod.object({}).passthrough()).optional(),
     runtime_dependencies: zod
@@ -69445,6 +69466,10 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateBody = zod.object({
     .max(simulateApiHarnessEnvironmentsPartialUpdateBodyNameMax),
 });
 
+export const simulateApiHarnessEnvironmentsPartialUpdateResponseContractUntestableRulesItemIdDefault = ``;
+export const simulateApiHarnessEnvironmentsPartialUpdateResponseContractUntestableRulesItemRemovedDefault =
+  false;
+
 export const simulateApiHarnessEnvironmentsPartialUpdateResponseEvaluationsSelectedItemPassThresholdMin = 0;
 export const simulateApiHarnessEnvironmentsPartialUpdateResponseEvaluationsSelectedItemPassThresholdMax = 1;
 
@@ -69596,7 +69621,24 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateResponse = zod.object({
         }),
       )
       .optional(),
-    untestable_rules: zod.array(zod.object({}).passthrough()).optional(),
+    untestable_rules: zod
+      .array(
+        zod.object({
+          id: zod
+            .string()
+            .default(
+              simulateApiHarnessEnvironmentsPartialUpdateResponseContractUntestableRulesItemIdDefault,
+            ),
+          text: zod.string().min(1),
+          reason: zod.string(),
+          removed: zod
+            .boolean()
+            .default(
+              simulateApiHarnessEnvironmentsPartialUpdateResponseContractUntestableRulesItemRemovedDefault,
+            ),
+        }),
+      )
+      .optional(),
     runtime: zod.object({}).passthrough().optional(),
     dependencies: zod.array(zod.object({}).passthrough()).optional(),
     runtime_dependencies: zod
@@ -81300,6 +81342,10 @@ export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationBody 
     enable_tool_evaluation: zod.boolean(),
   });
 
+export const simulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationResponseContractUntestableRulesItemIdDefault = ``;
+export const simulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationResponseContractUntestableRulesItemRemovedDefault =
+  false;
+
 export const simulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationResponseEvaluationsSelectedItemPassThresholdMin = 0;
 export const simulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationResponseEvaluationsSelectedItemPassThresholdMax = 1;
 
@@ -81452,7 +81498,24 @@ export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationRespo
           }),
         )
         .optional(),
-      untestable_rules: zod.array(zod.object({}).passthrough()).optional(),
+      untestable_rules: zod
+        .array(
+          zod.object({
+            id: zod
+              .string()
+              .default(
+                simulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationResponseContractUntestableRulesItemIdDefault,
+              ),
+            text: zod.string().min(1),
+            reason: zod.string(),
+            removed: zod
+              .boolean()
+              .default(
+                simulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationResponseContractUntestableRulesItemRemovedDefault,
+              ),
+          }),
+        )
+        .optional(),
       runtime: zod.object({}).passthrough().optional(),
       dependencies: zod.array(zod.object({}).passthrough()).optional(),
       runtime_dependencies: zod
@@ -82506,6 +82569,10 @@ export const SimulateApiHarnessEnvironmentsEvaluationsEvalRequirementBody =
       .optional(),
   });
 
+export const simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponseContractUntestableRulesItemIdDefault = ``;
+export const simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponseContractUntestableRulesItemRemovedDefault =
+  false;
+
 export const simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponseEvaluationsSelectedItemPassThresholdMin = 0;
 export const simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponseEvaluationsSelectedItemPassThresholdMax = 1;
 
@@ -82658,7 +82725,24 @@ export const SimulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponse =
           }),
         )
         .optional(),
-      untestable_rules: zod.array(zod.object({}).passthrough()).optional(),
+      untestable_rules: zod
+        .array(
+          zod.object({
+            id: zod
+              .string()
+              .default(
+                simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponseContractUntestableRulesItemIdDefault,
+              ),
+            text: zod.string().min(1),
+            reason: zod.string(),
+            removed: zod
+              .boolean()
+              .default(
+                simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponseContractUntestableRulesItemRemovedDefault,
+              ),
+          }),
+        )
+        .optional(),
       runtime: zod.object({}).passthrough().optional(),
       dependencies: zod.array(zod.object({}).passthrough()).optional(),
       runtime_dependencies: zod

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import copy
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 KINDS = ("table", "tool", "rule", "use_case")
@@ -61,7 +61,7 @@ def _texts(value: Any) -> list[str]:
     )
 
 
-def _numbered(texts: Any, prefix: str) -> list[tuple[str, str]]:
+def numbered_items(texts: Any, prefix: str) -> list[tuple[str, str]]:
     return [
         (f"{prefix}-{index}", str(text))
         for index, text in enumerate(texts if isinstance(texts, list) else [], 1)
@@ -81,7 +81,7 @@ def _actors(contract: dict[str, Any]) -> list[dict[str, str]]:
     ]
 
 
-def _unsupported(contract: dict[str, Any]) -> list[dict[str, Any]]:
+def unsupported_tools(contract: Mapping[str, Any]) -> list[dict[str, Any]]:
     from simulate.services.harness_tool_reach import tool_status
 
     reaches: dict[str, list[str]] = {}
@@ -92,7 +92,7 @@ def _unsupported(contract: dict[str, Any]) -> list[dict[str, Any]]:
             reaches.setdefault(tool, []).append(str(dependency["name"]))
     return [
         {"tool": row["tool"], "reaches": reaches.get(row["tool"], [])}
-        for row in tool_status(contract)
+        for row in tool_status(dict(contract))
         if row["status"] == "unsupported"
     ]
 
@@ -104,10 +104,10 @@ def _mentions(text: str, name: str) -> bool:
     )
 
 
-def _normalize_untestable_rule(
+def normalize_untestable_rule(
     raw: Any,
-    rules_by_id: dict[str, dict[str, Any]],
-    rules_by_text: dict[str, dict[str, Any]],
+    rules_by_id: Mapping[str, Mapping[str, Any]],
+    rules_by_text: Mapping[str, Mapping[str, Any]],
 ) -> dict[str, Any] | None:
     if isinstance(raw, str):
         text = raw.strip()
@@ -115,27 +115,66 @@ def _normalize_untestable_rule(
             return None
         matched = rules_by_text.get(text.casefold())
         return {
-            "id": matched["id"] if matched else "",
-            "text": matched["text"] if matched else text,
+            "id": str(matched["id"]) if matched else "",
+            "text": str(matched["text"]) if matched else text,
             "reason": "Cannot be tested automatically",
         }
     if not isinstance(raw, Mapping):
         return None
-    rule_id = str(raw.get("id") or "").strip()
+    rule_id = str(raw.get("id") or raw.get("rule_id") or "").strip()
     text = str(raw.get("text") or raw.get("rule") or "").strip()
     if not text and rule_id and rule_id in rules_by_id:
-        text = rules_by_id[rule_id]["text"]
+        text = str(rules_by_id[rule_id]["text"])
     if not text:
         return None
     if not rule_id:
         matched = rules_by_text.get(text.casefold())
         if matched:
-            rule_id = matched["id"]
+            rule_id = str(matched["id"])
     reason = (
         str(raw.get("reason") or raw.get("untestable_reason") or "").strip()
         or "Cannot be tested automatically"
     )
     return {"id": rule_id, "text": text, "reason": reason}
+
+
+def merge_untestable_rules(
+    entries: Iterable[Mapping[str, Any]],
+    *,
+    rules_by_id: Mapping[str, Mapping[str, Any]] | None = None,
+    rules_by_text: Mapping[str, Mapping[str, Any]] | None = None,
+    include_removed: bool = False,
+) -> list[dict[str, Any]]:
+    """Deduplicate untestable-rule entries by (id, casefolded text) and merge distinct reasons."""
+    by_id = rules_by_id or {}
+    by_text = rules_by_text or {}
+    merged: dict[tuple[str, str], dict[str, Any]] = {}
+    for entry in entries:
+        rule_id = str(entry.get("id") or entry.get("rule_id") or "").strip()
+        text = str(entry.get("text") or entry.get("rule") or "")
+        matched = by_id.get(rule_id) or by_text.get(text.strip().casefold())
+        effective_id = str(matched["id"]) if matched else rule_id
+        effective_text = str(matched["text"]) if matched else text
+        reason = str(entry.get("reason") or "").strip() or "Cannot be tested automatically"
+        key = (effective_id, effective_text.strip().casefold())
+        existing = merged.get(key)
+        if existing is None:
+            record: dict[str, Any] = {
+                "id": effective_id,
+                "text": effective_text,
+                "reason": reason,
+            }
+            if include_removed:
+                record["removed"] = bool(matched and matched.get("removed"))
+            merged[key] = record
+            continue
+        reasons = [part.strip() for part in existing["reason"].split(";") if part.strip()]
+        for part in reason.split(";"):
+            cleaned = part.strip()
+            if cleaned and cleaned not in reasons:
+                reasons.append(cleaned)
+        existing["reason"] = "; ".join(reasons)
+    return list(merged.values())
 
 
 def detect_untestable_rules(
@@ -154,22 +193,12 @@ def detect_untestable_rules(
         for rule in rules
         if str(rule.get("text") or "").strip()
     }
-    collected: dict[tuple[str, str], dict[str, Any]] = {}
-
-    def _record(rule_id: str, text: str, reason: str) -> None:
-        key = (rule_id, text.strip().casefold())
-        existing = collected.get(key)
-        if existing is None:
-            collected[key] = {"id": rule_id, "text": text, "reason": reason}
-            return
-        reasons = [part.strip() for part in existing["reason"].split(";") if part.strip()]
-        if reason not in reasons:
-            existing["reason"] = "; ".join([*reasons, reason])
+    collected: list[dict[str, Any]] = []
 
     for raw in contract.get("untestable_rules") or []:
-        entry = _normalize_untestable_rule(raw, rules_by_id, rules_by_text)
+        entry = normalize_untestable_rule(raw, rules_by_id, rules_by_text)
         if entry is not None:
-            _record(entry["id"], entry["text"], entry["reason"])
+            collected.append(entry)
 
     for detail in contract.get("hard_constraint_details") or []:
         if not isinstance(detail, Mapping):
@@ -179,9 +208,9 @@ def detect_untestable_rules(
             or detail.get("testable") is False
             or detail.get("untestable_reason")
         ):
-            entry = _normalize_untestable_rule(detail, rules_by_id, rules_by_text)
+            entry = normalize_untestable_rule(detail, rules_by_id, rules_by_text)
             if entry is not None:
-                _record(entry["id"], entry["text"], entry["reason"])
+                collected.append(entry)
 
     unsupported_names = [
         str(one["tool"])
@@ -203,17 +232,21 @@ def detect_untestable_rules(
                     if tool in removed_tool_set
                     else f"References unsupported tool {tool}"
                 )
-                _record(rule_id, text, reason)
+                collected.append({"id": rule_id, "text": text, "reason": reason})
         for tool in sorted(removed_tool_set):
             if tool in unsupported_names:
                 continue
             if any(_mentions(text, alias) for alias in (tool, tool.replace("_", " "))):
-                _record(rule_id, text, f"References removed tool {tool}")
+                collected.append(
+                    {"id": rule_id, "text": text, "reason": f"References removed tool {tool}"}
+                )
         for table in sorted(removed_table_set):
             if any(_mentions(text, alias) for alias in (table, table.replace("_", " "))):
-                _record(rule_id, text, f"References removed table {table}")
+                collected.append(
+                    {"id": rule_id, "text": text, "reason": f"References removed table {table}"}
+                )
 
-    return list(collected.values())
+    return merge_untestable_rules(collected)
 
 
 def build_proposal(
@@ -228,10 +261,10 @@ def build_proposal(
     )
     schema = contract.get("data_schema") or {}
     statuses = {row["tool"]: row["status"] for row in tool_status(contract)}
-    unsupported = _unsupported(contract)
+    unsupported = unsupported_tools(contract)
     rules = [
         {"id": item_id, "text": text, "source": "agent_prompt"}
-        for item_id, text in _numbered(contract.get("hard_constraints"), "rule")
+        for item_id, text in numbered_items(contract.get("hard_constraints"), "rule")
         if text.strip()
     ]
     return {
@@ -260,7 +293,7 @@ def build_proposal(
         "untestable_rules": detect_untestable_rules(contract, rules, unsupported),
         "use_cases": [
             {"id": item_id, "text": text, "source": "agent_reading"}
-            for item_id, text in _numbered(contract.get("real_use_cases"), "use-case")
+            for item_id, text in numbered_items(contract.get("real_use_cases"), "use-case")
             if text.strip()
         ],
     }
@@ -373,8 +406,8 @@ def apply_edits_to_contract(
 ) -> dict[str, Any]:
     """The contract with every change of a review applied wherever it is named."""
     edited = copy.deepcopy(contract)
-    rules = _numbered(edited.get("hard_constraints"), "rule")
-    cases = _numbered(edited.get("real_use_cases"), "use-case")
+    rules = numbered_items(edited.get("hard_constraints"), "rule")
+    cases = numbered_items(edited.get("real_use_cases"), "use-case")
     removed: dict[str, set[str]] = {kind: set() for kind in KINDS}
     rewording: dict[str, str] = {}
     for edit in edits:

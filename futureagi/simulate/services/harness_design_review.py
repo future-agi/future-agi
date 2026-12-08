@@ -16,10 +16,11 @@ from django.utils.dateparse import parse_datetime
 
 from simulate.models import HarnessAgentVersionRuntime, HostedHarnessJob
 from simulate.services.harness_design_contract import (
-    _normalize_untestable_rule,
     apply_edits_to_contract,
     build_proposal,
     detect_untestable_rules,
+    merge_untestable_rules,
+    normalize_untestable_rule,
 )
 from simulate.services.hosted_harness import BUILD_PIN_KEY, HostedHarnessError
 
@@ -749,7 +750,7 @@ def extract_runtime_untestable_rules(
         if str(rule.get("text") or "").strip()
     }
     found: list[dict[str, Any]] = []
-    for output in job.stage_outputs or []:
+    for output in getattr(job, "stage_outputs", None) or []:
         if not isinstance(output, dict):
             continue
         data = output.get("data")
@@ -759,7 +760,7 @@ def extract_runtime_untestable_rules(
         elif isinstance(output.get("untestable_rules"), list):
             candidates.extend(output["untestable_rules"])
         for raw in candidates:
-            entry = _normalize_untestable_rule(raw, rules_by_id, rules_by_text)
+            entry = normalize_untestable_rule(raw, rules_by_id, rules_by_text)
             if entry is not None:
                 found.append(entry)
     return found
@@ -783,51 +784,34 @@ def _merge_untestable_rules(
         for rule in all_rules
         if str(rule.get("text") or "").strip()
     }
-    merged: dict[tuple[str, str], dict[str, Any]] = {}
-
-    def _add(entry: dict[str, Any]) -> None:
-        rule_id = str(entry.get("id") or "")
-        text = str(entry.get("text") or "")
-        matched = rules_by_id.get(rule_id) or rules_by_text.get(text.strip().casefold())
-        is_removed = bool(matched and matched.get("removed"))
-        effective_text = matched["text"] if matched else text
-        effective_id = matched["id"] if matched else rule_id
-        reason = str(entry.get("reason") or "Cannot be tested automatically")
-        key = (effective_id, effective_text.strip().casefold())
-        existing = merged.get(key)
-        if existing is None:
-            merged[key] = {
-                "id": effective_id,
-                "text": effective_text,
-                "reason": reason,
-                "removed": is_removed,
-            }
-            return
-        reasons = [part.strip() for part in existing["reason"].split(";") if part.strip()]
-        if reason not in reasons:
-            existing["reason"] = "; ".join([*reasons, reason])
-
+    explicit_entries: list[dict[str, Any]] = []
     for entry in view.get("untestable_rules") or []:
         if not isinstance(entry, dict):
             continue
-        reason = str(entry.get("reason") or "")
-        if reason.startswith(("References unsupported tool ", "References removed ")):
-            continue
-        _add(entry)
+        kept_reasons = [
+            part.strip()
+            for part in str(entry.get("reason") or "").split(";")
+            if part.strip()
+            and not part.strip().startswith(
+                ("References unsupported tool ", "References removed ")
+            )
+        ]
+        if kept_reasons:
+            explicit_entries.append({**entry, "reason": "; ".join(kept_reasons)})
 
-    for entry in detect_untestable_rules(
+    dynamic_entries = detect_untestable_rules(
         {},
         kept_rules,
         view.get("unsupported") or [],
         removed_tools=removed_tools,
         removed_tables=removed_tables,
-    ):
-        _add(entry)
-
-    for entry in runtime_entries:
-        _add(entry)
-
-    return list(merged.values())
+    )
+    return merge_untestable_rules(
+        [*explicit_entries, *dynamic_entries, *runtime_entries],
+        rules_by_id=rules_by_id,
+        rules_by_text=rules_by_text,
+        include_removed=True,
+    )
 
 
 def design_document(job: HostedHarnessJob) -> dict[str, Any]:

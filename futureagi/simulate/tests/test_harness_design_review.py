@@ -859,3 +859,86 @@ def test_contract_section_surfaces_untestable_rules(waiting):
             "reason": "Channel cannot simulate manager approval",
         },
     ]
+
+
+def test_extract_runtime_untestable_rules_handles_missing_stage_outputs():
+    from simulate.services.harness_design_review import extract_runtime_untestable_rules
+
+    assert extract_runtime_untestable_rules(SimpleNamespace()) == []
+
+
+def test_normalize_untestable_rule_honors_rule_id():
+    from simulate.services.harness_design_contract import normalize_untestable_rule
+
+    entry = normalize_untestable_rule(
+        {"rule_id": "rule-1", "reason": "No channel support"},
+        {"rule-1": {"id": "rule-1", "text": "Greet the caller."}},
+        {},
+    )
+    assert entry == {
+        "id": "rule-1",
+        "text": "Greet the caller.",
+        "reason": "No channel support",
+    }
+
+
+def test_merge_untestable_rules_preserves_explicit_reason_and_drops_stale_tool_reason():
+    from simulate.services.harness_design_review import _merge_untestable_rules
+
+    proposal = {
+        "rules": [
+            {"id": "rule-1", "text": "Call charge_stripe and escalate to human"},
+        ],
+        "tools": [{"id": "charge_stripe", "name": "charge_stripe", "removed": False}],
+        "tables": [],
+        "unsupported": [{"tool": "charge_stripe", "reaches": ["stripe"]}],
+        "untestable_rules": [
+            {
+                "id": "rule-1",
+                "text": "Call charge_stripe and escalate to human",
+                "reason": (
+                    "References unsupported tool charge_stripe; "
+                    "Requires live human agent handoff"
+                ),
+            }
+        ],
+    }
+
+    # Rewording the rule to remove the tool mention drops the stale tool reason
+    # while keeping the explicit reason.
+    reworded_view = _effective(
+        proposal,
+        [
+            {
+                "op": "edit",
+                "kind": "rule",
+                "id": "rule-1",
+                "text": "Never share passwords",
+            }
+        ],
+    )
+    merged_reworded = _merge_untestable_rules(reworded_view, [])
+    assert merged_reworded == [
+        {
+            "id": "rule-1",
+            "text": "Never share passwords",
+            "reason": "Requires live human agent handoff",
+            "removed": False,
+        }
+    ]
+
+    # Removing the unsupported tool replaces "unsupported" with "removed"
+    # without duplicating the old "unsupported" reason.
+    removed_tool_view = _effective(
+        proposal,
+        [{"op": "remove", "kind": "tool", "id": "charge_stripe"}],
+    )
+    merged_removed = _merge_untestable_rules(removed_tool_view, [])
+    assert merged_removed == [
+        {
+            "id": "rule-1",
+            "text": "Call charge_stripe and escalate to human",
+            "reason": "Requires live human agent handoff; References removed tool charge_stripe",
+            "removed": False,
+        }
+    ]

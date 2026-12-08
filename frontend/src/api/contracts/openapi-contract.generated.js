@@ -135579,6 +135579,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           default: false,
         },
       },
+      "x-nullable": true,
     },
     DesignUseCase: {
       required: ["id", "text", "source", "removed", "planned_scenarios"],
@@ -144532,7 +144533,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         untestable_rules: {
           type: "array",
           items: {
-            type: "object",
+            $ref: "#/definitions/DesignUntestableRule",
           },
           "x-nullable": true,
         },

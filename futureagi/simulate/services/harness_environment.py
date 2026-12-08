@@ -1943,37 +1943,23 @@ def _contract_untestable_rules(
     job: HostedHarnessJob, contract: Mapping[str, Any]
 ) -> list[dict[str, Any]]:
     from simulate.services.harness_design_contract import (
-        _numbered,
-        _unsupported,
         detect_untestable_rules,
+        merge_untestable_rules,
+        numbered_items,
+        unsupported_tools,
     )
     from simulate.services.harness_design_review import extract_runtime_untestable_rules
 
     contract_rules = [
         {"id": item_id, "text": text}
-        for item_id, text in _numbered(contract.get("hard_constraints"), "rule")
+        for item_id, text in numbered_items(contract.get("hard_constraints"), "rule")
         if text.strip()
     ]
     pre = detect_untestable_rules(
-        contract, contract_rules, _unsupported(dict(contract))
+        contract, contract_rules, unsupported_tools(contract)
     )
     runtime = extract_runtime_untestable_rules(job, contract_rules)
-    merged: dict[tuple[str, str], dict[str, Any]] = {}
-    for entry in [*pre, *runtime]:
-        key = (str(entry.get("id") or ""), str(entry.get("text") or "").strip().casefold())
-        existing = merged.get(key)
-        if existing is None:
-            merged[key] = {
-                "id": str(entry.get("id") or ""),
-                "text": str(entry.get("text") or ""),
-                "reason": str(entry.get("reason") or "Cannot be tested automatically"),
-            }
-            continue
-        reason = str(entry.get("reason") or "").strip()
-        reasons = [part.strip() for part in existing["reason"].split(";") if part.strip()]
-        if reason and reason not in reasons:
-            existing["reason"] = "; ".join([*reasons, reason])
-    return list(merged.values())
+    return merge_untestable_rules([*pre, *runtime])
 
 
 def _catalogue_entries(catalogue: Any) -> list[dict[str, Any]]:

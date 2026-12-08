@@ -1,5 +1,6 @@
 from rest_framework import serializers
 
+from simulate.serializers.harness_environment import DesignUntestableRuleSerializer
 from simulate.serializers.harness_source_review import (
     HarnessSourceReviewAcceptSerializer,
 )
@@ -116,13 +117,6 @@ class DesignUnsupportedSerializer(serializers.Serializer):
     tool = serializers.CharField()
     reaches = serializers.ListField(child=serializers.CharField())
     removed = serializers.BooleanField()
-
-
-class DesignUntestableRuleSerializer(serializers.Serializer):
-    id = serializers.CharField(allow_blank=True, required=False, default="")
-    text = serializers.CharField()
-    reason = serializers.CharField(allow_blank=True)
-    removed = serializers.BooleanField(required=False, default=False)
 
 
 class DesignEditSerializer(serializers.Serializer):

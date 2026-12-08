@@ -203538,6 +203538,35 @@
             },
             "x-nullable": true
         },
+        "DesignUntestableRule": {
+            "required": [
+                "text",
+                "reason"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "default": ""
+                },
+                "text": {
+                    "title": "Text",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string"
+                },
+                "removed": {
+                    "title": "Removed",
+                    "type": "boolean",
+                    "default": false
+                }
+            },
+            "x-nullable": true
+        },
         "HarnessEnvironmentSchemaColumn": {
             "required": [
                 "name",
@@ -204485,7 +204514,7 @@
                 "untestable_rules": {
                     "type": "array",
                     "items": {
-                        "type": "object"
+                        "$ref": "#/definitions/DesignUntestableRule"
                     },
                     "x-nullable": true
                 },
@@ -206406,7 +206435,7 @@
                 "untestable_rules": {
                     "type": "array",
                     "items": {
-                        "type": "object"
+                        "$ref": "#/definitions/DesignUntestableRule"
                     },
                     "x-nullable": true
                 },
@@ -214212,34 +214241,6 @@
                 "removed": {
                     "title": "Removed",
                     "type": "boolean"
-                }
-            }
-        },
-        "DesignUntestableRule": {
-            "required": [
-                "text",
-                "reason"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "default": ""
-                },
-                "text": {
-                    "title": "Text",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "reason": {
-                    "title": "Reason",
-                    "type": "string"
-                },
-                "removed": {
-                    "title": "Removed",
-                    "type": "boolean",
-                    "default": false
                 }
             }
         },
