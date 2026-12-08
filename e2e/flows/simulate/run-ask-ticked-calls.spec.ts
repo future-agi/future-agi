@@ -25,8 +25,9 @@ import { seedHarnessEnvironment } from '../../lib/simulate-seed';
 //   (frontend build);
 // - check 3: futureagi/simulate/services/run_asks.py:60 stores note ""; the simulate_ask row's toEqual goes red on
 //   note (backend build);
-// - check 4: a's seeded reply also holds e2e-decision:refuse (e2e/stack/mock-llm/server.mjs decisions()); the ask
-//   still finishes, and the detail's states toEqual goes red on a (no build).
+// - check 4: a's seeded reply also holds e2e-decision:refuse (e2e/stack/mock-llm/server.mjs decisions()). The
+//   decisions client raises DECISION_REFUSED, which ask_engine stores as a grading_error, and the ask still finishes
+//   (no pending row left), so the detail's states toEqual goes red on a (no build).
 // Run evidence: none yet beyond the static checks (typecheck, journey-check). Until the managed run and these four
 // perturbations are recorded in the PR, this flow is a draft.
 
@@ -174,14 +175,11 @@ test(
     const callIds = seed.callIds!;
     const [a, b, c] = [aKey, bKey, cKey].map(key => callIds[key]);
     const runId = seed.testExecutionId!;
-    // The seed returns no name; the list is found by the name the environment's detail gives.
-    const envName = (await actor.api.get<EnvironmentDetail>(environmentDetail(seed.environmentId))).overview.name;
     await testInfo.attach('seeded', { contentType: 'application/json', body: JSON.stringify({
-      suffix, question, organizationId: actor.organizationId, environmentId: seed.environmentId, envName,
+      suffix, question, organizationId: actor.organizationId, environmentId: seed.environmentId,
       runTestId: seed.runTestId, runId, calls: { a: [aKey, a], b: [bKey, b], c: [cKey, c] },
     }) });
     expect(sorted(Object.keys(callIds))).toEqual(sorted([aKey, bKey, cKey]));
-    expect(envName).toMatch(/^e2e-harness-/);
 
     // Step 2.
     await ensureTypesafeKey(actor);
@@ -202,7 +200,11 @@ test(
          FROM simulate_eval_result WHERE call_execution_id = ANY($1::uuid[])`, [[a, b, c]]))
       .sort((x, y) => (x.call < y.call ? -1 : 1));
 
-    // Step 3: nothing asked about this run yet.
+    // Step 3. The seed returns no name; the list is searched by the name the environment's detail gives.
+    const envName = (await actor.api.get<EnvironmentDetail>(environmentDetail(seed.environmentId))).overview.name;
+    await testInfo.attach('environment-name', { contentType: 'text/plain', body: envName });
+    expect(envName).toMatch(/^e2e-harness-/);
+    // Nothing asked about this run yet.
     expect((await actor.api.get<Listed>(asks(runId))).count).toBe(0);
     expect(await resultsOfRun()).toEqual([]);
 
