@@ -29,11 +29,13 @@ from pathlib import Path
 
 import pytest
 
+from tfc.settings.xdist_isolation import worker_scoped_name
+
 # ---------------------------------------------------------------------------
 # Session-scoped fixtures
 # ---------------------------------------------------------------------------
 
-_TEST_DATABASE = "test_futureagi"
+_TEST_DATABASE = worker_scoped_name("test_futureagi")
 _EVAL_TABLE = f"{_TEST_DATABASE}.usage_apicalllog"
 _EVAL_TRACE_TABLE = f"{_TEST_DATABASE}.eval_score_test_traces"
 
