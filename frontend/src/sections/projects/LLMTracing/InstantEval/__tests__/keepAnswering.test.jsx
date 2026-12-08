@@ -21,6 +21,7 @@ vi.mock("src/utils/axios", () => ({
 import KeepAnswering from "../results/KeepAnswering";
 
 const ok = (result) => ({ data: { status: true, result } });
+const PROJECT = "a0123456-b789-40ab-8cde-123456789abc";
 const QUESTION = "Did the user get help?";
 const EXISTING_ID = "11111111-1111-4111-8111-111111111111";
 const NEW_ID = "22222222-2222-4222-8222-222222222222";
@@ -56,7 +57,7 @@ const LIVE_ROW = {
   status: "running",
   run_type: "continuous",
   row_type: "traces",
-  filters_applied: { project_id: "p1" },
+  filters_applied: { project_id: PROJECT },
   created_at: "2026-10-15T10:00:00Z",
   evals_applied: [QUESTION],
   sampling_rate: 100,
@@ -64,12 +65,15 @@ const LIVE_ROW = {
 };
 
 const serve = ({ tasks = [], configs = [CONFIG] } = {}) => {
-  http.get.mockImplementation((url) => {
+  http.get.mockImplementation((url, { params }) => {
     if (url === "/configs") return Promise.resolve(ok(configs));
-    if (url === "/tasks")
-      return Promise.resolve(
-        ok({ metadata: { total_rows: tasks.length }, table: tasks }),
-      );
+    if (url === "/tasks") {
+      const offset = params.page_number * params.page_size;
+      return Promise.resolve(ok({
+        metadata: { total_rows: tasks.length },
+        table: tasks.slice(offset, offset + params.page_size),
+      }));
+    }
     return Promise.reject(new Error(`unexpected GET ${url}`));
   });
   http.post.mockResolvedValue(ok({ id: NEW_ID }));
@@ -83,21 +87,20 @@ const start = async ({
 } = {}) => {
   render(
     <KeepAnswering
-      projectId="p1"
+      projectId={PROJECT}
       run={{ items: ITEMS, scopeFilters }}
       navigate={navigate}
       billed={billed}
       {...props}
     />,
   );
-  fireEvent.click(
-    screen.getByRole("button", { name: "Keep answering new traces" }),
-  );
-  // What the confirm said, before it gives way to the outcome.
-  const confirm = screen.getByText(/Jev will answer this question/).textContent;
   await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    fireEvent.click(screen.getByRole("button", { name: "Keep answering new traces" }));
   });
+  const confirm = screen.queryByText(/^Jev will/)?.textContent;
+  const action = screen.queryByRole("button", { name: /^(Start|Resume)$/ });
+  expect(http.post).not.toHaveBeenCalled();
+  if (action) await act(async () => fireEvent.click(action));
   return confirm;
 };
 
@@ -126,7 +129,9 @@ describe("Keep answering", () => {
     serve({ tasks: [{ ...LIVE_ROW, status: "paused" }] });
     const onSaved = vi.fn();
     const navigate = vi.fn();
-    await start({ navigate, onSaved, resumeStopped: true });
+    const confirm = await start({ navigate, onSaved, resumeStopped: true });
+    expect(confirm).toMatch(/pending work.*traces that arrived while paused/);
+    expect(confirm).toMatch(/every answer is billed as one eval run/i);
     expect(http.post).toHaveBeenCalledTimes(1);
     expect(http.post).toHaveBeenCalledWith(`/tasks/${EXISTING_ID}/resume`, {});
     expect(onSaved).toHaveBeenCalledExactlyOnceWith(EXISTING_ID);
@@ -146,6 +151,71 @@ describe("Keep answering", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       "A matching task is already saved.",
     );
+  });
+
+  it.each(["running", "pending"])("opens the later %s match instead of resuming", async (status) => {
+    const paused = { ...LIVE_ROW, status: "paused" };
+    serve({ tasks: [...Array(50).fill(paused), { ...LIVE_ROW, id: NEW_ID, status }] });
+    const navigate = vi.fn();
+    await start({ navigate, resumeStopped: true });
+    fireEvent.click(screen.getByRole("button", { name: "View task" }));
+    expect(navigate).toHaveBeenCalledWith(`/dashboard/tasks/${NEW_ID}`);
+    expect(http.post).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("opens the default-rate active task (paused first: %s)", async (pausedFirst) => {
+    const paused = { ...LIVE_ROW, status: "paused" };
+    const active = { ...LIVE_ROW, id: NEW_ID, sampling_rate: null };
+    serve({ tasks: [...(pausedFirst ? Array(50).fill(paused) : []), active] });
+    const navigate = vi.fn();
+    await start({ projectId: PROJECT.toUpperCase(), navigate, resumeStopped: true });
+    fireEvent.click(screen.getByRole("button", { name: "View task" }));
+    expect(navigate).toHaveBeenCalledExactlyOnceWith(`/dashboard/tasks/${NEW_ID}`);
+    expect(http.post).not.toHaveBeenCalled();
+  });
+
+  it("rechecks the match when Resume is confirmed", async () => {
+    const tasks = [{ ...LIVE_ROW, status: "paused" }];
+    serve({ tasks });
+    const navigate = vi.fn();
+    render(<KeepAnswering projectId={PROJECT} run={{ items: ITEMS }} navigate={navigate} resumeStopped />);
+    fireEvent.click(screen.getByRole("button", { name: "Keep answering new traces" }));
+    const resume = await screen.findByRole("button", { name: "Resume" });
+    tasks.push({ ...LIVE_ROW, id: NEW_ID, sampling_rate: null });
+    await act(async () => fireEvent.click(resume));
+    expect(http.post).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "View task" }));
+    expect(navigate).toHaveBeenCalledWith(`/dashboard/tasks/${NEW_ID}`);
+  });
+
+  it("leaves the task paused when more matches remain unchecked", async () => {
+    serve({ tasks: Array(1001).fill({ ...LIVE_ROW, status: "paused" }) });
+    await start({ resumeStopped: true });
+    expect(screen.getByRole("alert")).toHaveTextContent(/nothing was started/);
+    expect(http.post).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { name: `Copy of ${LIVE_ROW.name}` },
+    { sampling_rate: 25 },
+    { sampling_policy: { default: { target_n: 2 } } },
+    { filters_applied: { project_id: NEW_ID } },
+    { filters_applied: { project_id: PROJECT, ids: ["r1"] } },
+  ])("starts a separate task when the stopped task has different settings %#", async (settings) => {
+    serve({ tasks: [{ ...LIVE_ROW, status: "paused", ...settings }] });
+    const confirm = await start({ resumeStopped: true });
+    expect(confirm).toMatch(/every new trace/);
+    expect(http.post).toHaveBeenCalledTimes(1);
+    expect(http.post).toHaveBeenCalledWith("/task", expect.objectContaining({ sampling_rate: 100 }));
+  });
+
+  it.each([undefined, "100"])("leaves tasks unchanged for an unreadable sampling rate %#", async (rate) => {
+    const task = { ...LIVE_ROW, id: NEW_ID, sampling_rate: rate };
+    if (rate === undefined) delete task.sampling_rate;
+    serve({ tasks: [{ ...LIVE_ROW, status: "paused" }, task] });
+    await start({ resumeStopped: true });
+    expect(screen.getByRole("alert")).toHaveTextContent(/nothing was started/);
+    expect(http.post).not.toHaveBeenCalled();
   });
 
   it("says a resume failed, and creates none", async () => {
@@ -270,7 +340,7 @@ describe("Keep answering", () => {
     serve();
     render(
       <KeepAnswering
-        projectId="p1"
+        projectId={PROJECT}
         run={{ items: ITEMS, scopeFilters: [] }}
         navigate={vi.fn()}
         disabled
@@ -295,7 +365,7 @@ describe("Keep answering", () => {
     serve({ tasks: [LIVE_ROW] });
     render(
       <KeepAnswering
-        projectId="p1"
+        projectId={PROJECT}
         run={{ items: ITEMS, scopeFilters: [] }}
         navigate={vi.fn()}
         unit="sessions"
@@ -326,7 +396,7 @@ describe("Keep answering", () => {
     serve({ tasks: [{ ...LIVE_ROW, row_type: "sessions" }] });
     render(
       <KeepAnswering
-        projectId="p1"
+        projectId={PROJECT}
         run={{ items: ITEMS, scopeFilters: [] }}
         navigate={vi.fn()}
         unit="sessions"

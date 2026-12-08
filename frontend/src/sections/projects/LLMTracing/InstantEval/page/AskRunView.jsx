@@ -45,7 +45,6 @@ import {
   AskRefused,
   askError,
   deleteAskRun,
-  stopLiveTask,
 } from "../useInstantEval";
 import KeepAnswering from "../results/KeepAnswering";
 import { AskCrossTab, AskHeatmap, AskPatterns, AskTimeline } from "./viz";
@@ -823,6 +822,31 @@ SelectionBar.propTypes = {
   onClear: PropTypes.func.isRequired,
 };
 
+export function AskRunReadError({ run }) {
+  if (isNotFound(run.error))
+    return (
+      <Alert severity="error">
+        This run can&apos;t be opened. It or its project was deleted, or it
+        belongs to another organization.
+      </Alert>
+    );
+  return (
+    <Alert
+      severity="error"
+      action={
+        <Button size="small" onClick={run.refetch}>
+          Retry
+        </Button>
+      }
+    >
+      This run couldn&apos;t be loaded. It may have been deleted, or the
+      connection dropped.
+    </Alert>
+  );
+}
+
+AskRunReadError.propTypes = { run: PropTypes.object.isRequired };
+
 /**
  * One Instant eval run, full page: the question, where Jev is (with pause,
  * resume, cancel and retry), what a sample estimates for the whole view, the
@@ -1180,20 +1204,12 @@ export default function AskRunView({
     setDeleting(true);
     setActionError(null);
     try {
-      try {
-        await deleteAskRun(run.taskId);
-      } catch (refused) {
-        if (run.status !== "stalled") throw refused;
-        // Its task can still read as running, which the server won't delete:
-        // pause it, then delete again. A pause can fail after it took effect,
-        // so the second delete is what says whether it worked.
-        await stopLiveTask(run.taskId).catch(() => {});
-        await deleteAskRun(run.taskId);
-      }
+      await deleteAskRun(run.taskId);
       setConfirmDelete(false);
-      onDeleted?.(run.taskId);
+      await onDeleted?.(run.taskId);
     } catch (error) {
       setConfirmDelete(false);
+      run.refetch();
       setActionError(
         getSafeActionErrorMessage(error, "The run couldn't be deleted."),
       );
@@ -1724,24 +1740,8 @@ export default function AskRunView({
           />
         )}
 
-        {run.status === "error" && isNotFound(run.error) ? (
-          // Deleted (or another organization's): a retry won't bring it back.
-          <Alert severity="error">
-            This run can&apos;t be opened. It or its project was deleted, or it
-            belongs to another organization.
-          </Alert>
-        ) : run.status === "error" ? (
-          <Alert
-            severity="error"
-            action={
-              <Button size="small" onClick={run.refetch}>
-                Retry
-              </Button>
-            }
-          >
-            This run couldn&apos;t be loaded. It may have been deleted, or the
-            connection dropped.
-          </Alert>
+        {run.status === "error" ? (
+          <AskRunReadError run={run} />
         ) : (
           <>
             <AskChartBoundary name="Timeline" resetKey={summary}>

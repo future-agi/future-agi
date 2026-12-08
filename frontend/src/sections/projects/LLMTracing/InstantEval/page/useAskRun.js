@@ -54,6 +54,7 @@ export const retryServerErrors = (failureCount, error) => {
  * another organization's): retrying won't bring it back.
  */
 export const isNotFound = (error) => statusOf(error) === 404;
+const isUnavailable = (error) => [401, 403, 404].includes(statusOf(error));
 export const SQUARES_MAX = 1500;
 const TICK_MS = 1000;
 const LIVE = new Set(["pending", "running"]);
@@ -299,6 +300,13 @@ export function useAskRun({
         }
         etag.current = read.etag;
         return read.summary;
+      } catch (error) {
+        if (!signal.aborted && isUnavailable(error)) {
+          etag.current = null;
+          if (queryClient.getQueryData(summaryKey) != null)
+            queryClient.setQueryData(summaryKey, null);
+        }
+        throw error;
       } finally {
         pollMs.current = Date.now() - started;
       }
@@ -308,7 +316,8 @@ export function useAskRun({
     retry: retryServerErrors,
     meta: { errorHandled: true },
   });
-  const summary = summaryQuery.data || null;
+  const unavailable = isUnavailable(summaryQuery.error);
+  const summary = unavailable ? null : summaryQuery.data || null;
   const status = summary
     ? runStatus(summary)
     : summaryQuery.isError
@@ -372,16 +381,17 @@ export function useAskRun({
   const records = wantRecords ? recordsQuery.data || null : null;
 
   const questions = useMemo(
-    () =>
-      summary
-        ? summaryQuestions(summary, configsById)
-        : (pendingQuestions || []).map((item) => ({
-            configId: item.configId || "",
-            question: item.question,
-            answerType: item.answerType,
-            labels: item.labels || [],
-          })),
-    [summary, configsById, pendingQuestions],
+    () => {
+      if (unavailable) return [];
+      if (summary) return summaryQuestions(summary, configsById);
+      return (pendingQuestions || []).map((item) => ({
+        configId: item.configId || "",
+        question: item.question,
+        answerType: item.answerType,
+        labels: item.labels || [],
+      }));
+    },
+    [unavailable, summary, configsById, pendingQuestions],
   );
 
   const startedAt = launchedAt || summary?.started_at || null;
@@ -421,6 +431,7 @@ export function useAskRun({
 
   return {
     taskId: taskId || null,
+    unavailable,
     status,
     summary,
     records,

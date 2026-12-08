@@ -29,8 +29,10 @@ export default function KeepAnswering({
   const noun = unitMeta(unit);
   const { user } = useSafeAuthContext();
   const [state, setState] = useState({ step: "idle" });
-  const start = async () => {
-    setState({ step: "working" });
+  const subject = run.items.length > 1 ? `these ${run.items.length} questions` : "this question";
+  const start = async (review = false) => {
+    if (disabled) return;
+    setState({ ...state, step: review ? "checking" : "working" });
     let createAttempted = false;
     let resumeAttempted = false;
     const creationUnconfirmed =
@@ -42,7 +44,15 @@ export default function KeepAnswering({
         scopeFilters: run.scopeFilters || [],
         unit,
         userId: user?.id,
+        resumeStopped,
       });
+      if (resumeStopped && (!existing || existing.status === "paused")) {
+        const resumeId = existing?.id;
+        if (review || resumeId !== state.resumeId) {
+          setState({ step: "confirm", resumeId });
+          return;
+        }
+      }
       if (existing) {
         // A stopped matching task is started again rather than left stopped.
         if (resumeStopped && existing.status === "paused") {
@@ -124,20 +134,18 @@ export default function KeepAnswering({
               size="small"
               variant="contained"
               color="primary"
-              disabled={state.step === "working"}
-              onClick={start}
+              disabled={disabled || state.step === "working"}
+              onClick={() => start()}
             >
-              Start
+              {state.resumeId ? "Resume" : "Start"}
             </Button>
           </Stack>
         }
       >
-        Jev will answer{" "}
-        {run.items.length > 1
-          ? `these ${run.items.length} questions`
-          : "this question"}{" "}
-        for every new {noun.noun} that matches this view&apos;s filters.
-        {unit === "sessions"
+        {state.resumeId
+          ? `Jev will finish pending work and answer matching ${noun.plural} that arrived while paused, as well as new arrivals.`
+          : `Jev will answer ${subject} for every new ${noun.noun} that matches this view's filters.`}
+        {!state.resumeId && unit === "sessions"
           ? " Each session is answered once, soon after it starts."
           : ""}
         {billed ? " Every answer is billed as one eval run;" : ""} TypeSafe
@@ -159,10 +167,15 @@ export default function KeepAnswering({
         variant="outlined"
         size="small"
         startIcon={<Iconify icon="solar:refresh-circle-linear" width={16} />}
-        disabled={disabled}
-        onClick={() => setState({ step: "confirm" })}
+        disabled={disabled || state.step === "checking"}
+        onClick={() => {
+          if (resumeStopped) start(true);
+          else setState({ step: "confirm" });
+        }}
       >
-        Keep answering new {noun.plural}
+        {state.step === "checking"
+          ? "Checking saved tasks…"
+          : `Keep answering new ${noun.plural}`}
       </Button>
     </>
   );
