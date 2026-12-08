@@ -209,159 +209,198 @@ function PickFromGitHub({
   onInstall,
 }) {
   const [query, setQuery] = useState("");
-  const [changingBranch, setChangingBranch] = useState(false);
   const search = useDebounce(repository ? "" : query.trim(), 300);
   const repositories = useSourceRepositories(connection.id, search);
   const branches = useSourceBranches(connection.id, repository?.id);
+  const branchOptions = branches.data || [];
+  const hasSelectedBranch = branchOptions.some((item) => item.name === branch);
+  const displayedBranches =
+    repository && branch && !hasSelectedBranch
+      ? [{ name: branch, is_default: true }, ...branchOptions]
+      : branchOptions;
 
   return (
-    <Stack spacing={1.5}>
-      <Box>
+    <Stack spacing={1}>
+      <Stack
+        direction={{ xs: "column", sm: "row" }}
+        spacing={1.5}
+        alignItems="flex-start"
+      >
+        <Box sx={{ flex: 1, minWidth: 0, width: "100%" }}>
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={0.75}
+            sx={{ minHeight: 20, mb: 0.5 }}
+          >
+            <Typography sx={{ typography: "s3", fontWeight: 600 }}>
+              Repository
+            </Typography>
+            <Typography noWrap sx={{ typography: "s3", color: "text.secondary" }}>
+              {`· from GitHub (${connection.display_name})`}
+            </Typography>
+          </Stack>
+          <Autocomplete
+            size="small"
+            options={repositories.data || []}
+            value={repository}
+            onChange={(_event, picked) => {
+              onRepository(picked);
+            }}
+            inputValue={query}
+            onInputChange={(_event, next) => setQuery(next)}
+            filterOptions={keepAll}
+            getOptionLabel={(option) => option.full_name}
+            isOptionEqualToValue={(option, value) => option.id === value.id}
+            loading={repositories.isFetching}
+            noOptionsText={
+              repositories.isError
+                ? "Couldn't load repositories from GitHub. Try again."
+                : "No repository the GitHub App can read matches."
+            }
+            renderOption={(props, option) => (
+              <Box component="li" {...props} key={option.id} sx={{ gap: 1 }}>
+                <Box
+                  component="span"
+                  sx={{
+                    fontFamily: MONO,
+                    typography: "s1",
+                    flex: 1,
+                    minWidth: 0,
+                  }}
+                >
+                  {option.full_name}
+                </Box>
+                <Box
+                  component="span"
+                  sx={{ typography: "s3", color: "text.secondary" }}
+                >
+                  {option.private ? "Private" : "Public"}
+                </Box>
+              </Box>
+            )}
+            renderInput={(params) => (
+              <TextField
+                {...params}
+                // The row above names the field.
+                inputProps={{ ...params.inputProps, "aria-label": "Repository" }}
+                placeholder="Choose a repository"
+                sx={{
+                  "& .MuiInputBase-root": { height: 40, py: 0 },
+                  "& .MuiInputBase-input": { typography: "s1", fontFamily: MONO },
+                }}
+              />
+            )}
+          />
+        </Box>
+        <Box sx={{ width: { xs: "100%", sm: 220 }, flexShrink: 0 }}>
+          <Stack
+            direction="row"
+            alignItems="center"
+            sx={{ minHeight: 20, mb: 0.5 }}
+          >
+            <Typography sx={{ typography: "s3", fontWeight: 600 }}>
+              Branch
+            </Typography>
+          </Stack>
+          <Select
+            size="small"
+            fullWidth
+            displayEmpty
+            disabled={!repository}
+            SelectDisplayProps={{ "aria-label": "Branch" }}
+            inputProps={{ "aria-label": "Branch" }}
+            value={repository ? branch || "" : ""}
+            onChange={(event) => onBranch(event.target.value)}
+            renderValue={(value) =>
+              value ? (
+                <Box
+                  component="span"
+                  sx={{
+                    fontFamily: MONO,
+                    display: "block",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                  }}
+                >
+                  {value}
+                </Box>
+              ) : (
+                <Box component="span" sx={{ color: "text.disabled" }}>
+                  Default branch
+                </Box>
+              )
+            }
+            sx={{
+              typography: "s1",
+              height: 40,
+              "& .MuiSelect-select": {
+                py: 0,
+                height: "100%",
+                display: "flex",
+                alignItems: "center",
+              },
+            }}
+          >
+            {branches.isFetching && (
+              <MenuItem disabled value="__loading__">
+                <CircularProgress size={14} sx={{ mr: 1 }} />
+                Loading branches
+              </MenuItem>
+            )}
+            {displayedBranches.map((item) => (
+              <MenuItem
+                key={item.name}
+                value={item.name}
+                sx={{ typography: "s1", gap: 1 }}
+              >
+                <Box component="span" sx={{ fontFamily: MONO, flex: 1 }}>
+                  {item.name}
+                </Box>
+                {item.is_default && (
+                  <Box
+                    component="span"
+                    sx={{ typography: "s3", color: "text.secondary" }}
+                  >
+                    default
+                  </Box>
+                )}
+              </MenuItem>
+            ))}
+          </Select>
+          {repository && branches.isError && !branches.isFetching && (
+            <Typography
+              component="div"
+              sx={{ typography: "s3", color: "status.danger.fg", mt: 0.5 }}
+            >
+              {"Couldn't load the branches from GitHub. "}
+              <TextLink onClick={() => branches.refetch()}>Try again</TextLink>
+            </Typography>
+          )}
+        </Box>
+      </Stack>
+      {(repository || onInstall) && (
         <Stack
-          direction="row"
-          alignItems="center"
+          direction={{ xs: "column", sm: "row" }}
+          alignItems={{ sm: "center" }}
           spacing={0.75}
-          sx={{ mb: 0.5 }}
         >
-          <Typography sx={{ typography: "s3", fontWeight: 600 }}>
-            Repository
-          </Typography>
-          <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-            {`· from GitHub (${connection.display_name})`}
-          </Typography>
-          <Box flex={1} />
+          {repository && (
+            <Typography
+              component="div"
+              sx={{ typography: "s3", color: "text.secondary" }}
+            >
+              A fix merged to this branch counts as released.
+            </Typography>
+          )}
+          <Box sx={{ flex: 1, display: { xs: "none", sm: "block" } }} />
           {onInstall && (
             <TextLink onClick={onInstall}>
               Missing a repository or an account? Add it on GitHub
             </TextLink>
           )}
         </Stack>
-        <Autocomplete
-          size="small"
-          options={repositories.data || []}
-          value={repository}
-          onChange={(_event, picked) => {
-            onRepository(picked);
-            setChangingBranch(false);
-          }}
-          inputValue={query}
-          onInputChange={(_event, next) => setQuery(next)}
-          filterOptions={keepAll}
-          getOptionLabel={(option) => option.full_name}
-          isOptionEqualToValue={(option, value) => option.id === value.id}
-          loading={repositories.isFetching}
-          noOptionsText={
-            repositories.isError
-              ? "Couldn't load repositories from GitHub. Try again."
-              : "No repository the GitHub App can read matches."
-          }
-          renderOption={(props, option) => (
-            <Box component="li" {...props} key={option.id} sx={{ gap: 1 }}>
-              <Box
-                component="span"
-                sx={{
-                  fontFamily: MONO,
-                  typography: "s1",
-                  flex: 1,
-                  minWidth: 0,
-                }}
-              >
-                {option.full_name}
-              </Box>
-              <Box
-                component="span"
-                sx={{ typography: "s3", color: "text.secondary" }}
-              >
-                {option.private ? "Private" : "Public"}
-              </Box>
-            </Box>
-          )}
-          renderInput={(params) => (
-            <TextField
-              {...params}
-              // The row above names the field.
-              inputProps={{ ...params.inputProps, "aria-label": "Repository" }}
-              placeholder="Choose a repository"
-              sx={{
-                "& .MuiInputBase-input": { typography: "s1", fontFamily: MONO },
-              }}
-            />
-          )}
-        />
-      </Box>
-      {repository &&
-        (changingBranch ? (
-          <Box sx={{ maxWidth: 320 }}>
-            <Select
-              size="small"
-              fullWidth
-              inputProps={{ "aria-label": "Branch" }}
-              value={branch}
-              onChange={(event) => {
-                onBranch(event.target.value);
-                setChangingBranch(false);
-              }}
-              renderValue={(value) => (
-                <Box component="span" sx={{ fontFamily: MONO }}>
-                  {value}
-                </Box>
-              )}
-              sx={{ typography: "s1" }}
-            >
-              {branches.isFetching && (
-                <MenuItem disabled value="">
-                  <CircularProgress size={14} sx={{ mr: 1 }} />
-                  Loading branches
-                </MenuItem>
-              )}
-              {(branches.data || []).map((item) => (
-                <MenuItem
-                  key={item.name}
-                  value={item.name}
-                  sx={{ typography: "s1", gap: 1 }}
-                >
-                  <Box component="span" sx={{ fontFamily: MONO, flex: 1 }}>
-                    {item.name}
-                  </Box>
-                  {item.is_default && (
-                    <Box
-                      component="span"
-                      sx={{ typography: "s3", color: "text.secondary" }}
-                    >
-                      default
-                    </Box>
-                  )}
-                </MenuItem>
-              ))}
-            </Select>
-            {branches.isError && !branches.isFetching && (
-              <Typography
-                component="div"
-                sx={{ typography: "s3", color: "error.main", mt: 0.5 }}
-              >
-                {"Couldn't load the branches from GitHub. "}
-                <TextLink onClick={() => branches.refetch()}>
-                  Try again
-                </TextLink>
-              </Typography>
-            )}
-          </Box>
-        ) : (
-          <Typography
-            component="div"
-            sx={{ typography: "s3", color: "text.secondary" }}
-          >
-            {"Reads "}
-            <Box
-              component="span"
-              sx={{ fontFamily: MONO, color: "text.primary" }}
-            >
-              {branch}
-            </Box>
-            {". A fix merged there counts as released. "}
-            <TextLink onClick={() => setChangingBranch(true)}>Change</TextLink>
-          </Typography>
-        ))}
+      )}
     </Stack>
   );
 }
@@ -398,31 +437,39 @@ function PasteLink({ link, onLink, branch, onBranch, onCommit, onPick }) {
   });
   return (
     <Stack spacing={1.5}>
-      <Field
-        label="Repository link"
-        required
-        mono
-        placeholder="https://github.com/owner/repo"
-        value={link}
-        onChange={typed("link", onLink)}
-        inputProps={commitOn("link", link)}
-        error={
-          link.trim() && !parseGitHubInput(link)
-            ? "Enter a GitHub link or owner/repo."
-            : ""
-        }
-        helper="Public repositories only. Private ones need the GitHub App. Paste the link or press Enter to find its agents."
-      />
-      <Box sx={{ maxWidth: 320 }}>
-        <Field
-          label="Branch or tag"
-          mono
-          placeholder="Default branch"
-          value={branch}
-          onChange={typed("branch", onBranch)}
-          inputProps={commitOn("branch", branch)}
-        />
-      </Box>
+      <Stack
+        direction={{ xs: "column", sm: "row" }}
+        spacing={1.5}
+        alignItems="flex-start"
+      >
+        <Box sx={{ flex: 1, minWidth: 0, width: "100%" }}>
+          <Field
+            label="Repository link"
+            required
+            mono
+            placeholder="https://github.com/owner/repo"
+            value={link}
+            onChange={typed("link", onLink)}
+            inputProps={commitOn("link", link)}
+            error={
+              link.trim() && !parseGitHubInput(link)
+                ? "Enter a GitHub link or owner/repo."
+                : ""
+            }
+            helper="Public repositories only. Private ones need the GitHub App. Paste the link or press Enter to find its agents."
+          />
+        </Box>
+        <Box sx={{ width: { xs: "100%", sm: 220 }, flexShrink: 0 }}>
+          <Field
+            label="Branch or tag"
+            mono
+            placeholder="Default branch"
+            value={branch}
+            onChange={typed("branch", onBranch)}
+            inputProps={commitOn("branch", branch)}
+          />
+        </Box>
+      </Stack>
       <TextLink onClick={onPick}>Pick from GitHub instead</TextLink>
     </Stack>
   );
