@@ -1062,8 +1062,9 @@ func (h *Handlers) servingProvider(rc *models.RequestContext) (providers.Provide
 
 // pinPriceTable records the price-table name of p, the instance that served rc.
 // Chat pins it where the successful instance is known, since retries and
-// failover can switch instances. Other handlers leave it unset and
-// servedPriceTableName derives it.
+// failover can switch instances; embeddings pin it when the call succeeds, so
+// an org cache eviction before costing cannot move it to the operator's
+// instance. Other handlers leave it unset and servedPriceTableName derives it.
 func pinPriceTable(rc *models.RequestContext, p providers.Provider) {
 	name := providers.PriceTableName(p)
 	rc.ServedPriceTable = &name

@@ -259,6 +259,14 @@ func (p *Provider) ListModels(ctx context.Context) ([]models.ModelObject, error)
 	return nil, nil
 }
 
+// EmbeddingModelName is the model CreateEmbedding sends upstream for model:
+// translateEmbeddingRequest drops everything up to the first "/".
+func (p *Provider) EmbeddingModelName(model string) string { return resolveModelName(model) }
+
+// EmbeddingPriceTableName qualifies the wire model for provenance, even when
+// the gateway registers this adapter under another name.
+func (p *Provider) EmbeddingPriceTableName() string { return "cohere" }
+
 // CreateEmbedding sends an embedding request to Cohere.
 func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingRequest) (*models.EmbeddingResponse, error) {
 	if err := p.acquireSemaphore(ctx); err != nil {
