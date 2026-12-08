@@ -16881,6 +16881,45 @@
             },
             "parameters": []
         },
+        "/health/auth/": {
+            "get": {
+                "operationId": "health_auth_list",
+                "summary": "``GET /health/auth/``: whether sign-in and sign-up can work, for uptime\nchecks.",
+                "description": "The request passes through the same middleware and the same default\nauthentication classes as the sign-up POST. It checks that the cache\nreturns this request's freshly written marker, that the database answers\nand is neither a standby in recovery nor read-only, and that token\nencryption works. No credentials, no reCAPTCHA, no user lookup and no\ndatabase writes.\n\nReturns 200 with the ``auth-stack-ok`` marker when every probe passes,\nand 503 with a fixed body when any fails. Which probe failed is logged,\nnever returned. The path does not end in ``login/``, ``token/`` or\n``signup/``, so the sign-in IP limits never count or block it.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HealthCheckResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "health"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/integrations/connections/": {
             "get": {
                 "operationId": "integrations_connections_list",
