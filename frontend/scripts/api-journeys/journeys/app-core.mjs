@@ -4951,6 +4951,9 @@ export const appCoreJourneys = [
         "Workspace usage summary did not isolate the seeded calendar month.",
       );
 
+      // The boundary workspace is not the client's context workspace, and the
+      // backend refuses a request whose workspace header and workspace_id
+      // query disagree, so the header names the boundary workspace too.
       const boundaryEvalSummary = await client.get(
         apiPath("/usage/workspace-eval-summary/"),
         {
@@ -4959,6 +4962,7 @@ export const appCoreJourneys = [
             month: boundary.target_month,
             year: boundary.target_year,
           },
+          headers: { "X-Workspace-Id": boundary.workspace_id },
         },
       );
       assertEvalSummaryPayload(

@@ -5,6 +5,13 @@ const PROJECTS = '/tracer/project/list_projects/';
 const PROJECT_QUERY = { project_type: 'observe', page_number: 0, page_size: 25 };
 interface ProjectList { result: { table: { id: string; name: string }[] } }
 interface WorkspaceList { result: { workspaces: { id: string }[] } }
+// accounts/services/scope_selection.py:selection_denied, rendered by
+// accounts/authentication.py:custom_exception_handler (tfc/utils/api_errors.py
+// build_error_envelope). The whole body is the refusal message; nothing else.
+const FOREIGN_ORGANIZATION = 'Access denied to this organization';
+const FOREIGN_ORGANIZATION_REFUSAL = { status: false, type: 'permission_error', code: 'tenant_selection_unavailable',
+  detail: FOREIGN_ORGANIZATION, message: FOREIGN_ORGANIZATION, error: FOREIGN_ORGANIZATION, result: FOREIGN_ORGANIZATION,
+  details: { detail: [FOREIGN_ORGANIZATION] } };
 const UI_READY = 60_000;
 
 test('H1 API: public scopes, roles, empty workspace and membership revocation',
@@ -81,10 +88,8 @@ test('H1 API: public scopes, roles, empty workspace and membership revocation',
       refusals.push({ label, userInfo: [info.status, info.body.code], projects: [projects.status, projects.body.code] });
       for (const refused of [info, projects]) {
         expect(refused.status).toBe(403);
-        // tfc/utils/api_errors.py envelope: the refusal message is the whole result,
-        // so neither A's identity nor any project row is in the body.
-        expect(refused.body).toMatchObject({ code: 'tenant_selection_unavailable',
-          result: 'Access denied to this organization' });
+        // An exact match: neither A's identity nor any project row is in the body.
+        expect(refused.body).toEqual(FOREIGN_ORGANIZATION_REFUSAL);
       }
     }
     await testInfo.attach('foreign-header-refusals', { contentType: 'application/json', body: JSON.stringify({

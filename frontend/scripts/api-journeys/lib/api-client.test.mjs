@@ -2,9 +2,45 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { loadTokensForApiJourney } from "./api-client.mjs";
+import { createApiClient, loadTokensForApiJourney } from "./api-client.mjs";
 
 const API_BASE = "http://localhost:8003";
+
+describe("createApiClient request headers", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  // Journeys that read another workspace's data (app-core's usage boundary
+  // read) name it in the request's own headers; the backend refuses a request
+  // whose workspace header and workspace_id query disagree.
+  it("lets a request's own workspace header win over the context workspace", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({ status: true, result: {} }),
+    );
+    vi.stubGlobal("fetch", fetchImpl);
+    const client = createApiClient({
+      apiBase: API_BASE,
+      accessToken: "synthetic-access",
+      organizationId: "org-context",
+      workspaceId: "ws-context",
+    });
+
+    await client.get("/usage/workspace-eval-summary/", {
+      query: { workspace_id: "ws-other" },
+      headers: { "X-Workspace-Id": "ws-other" },
+    });
+
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchImpl.mock.calls[0];
+    expect(new URL(url).searchParams.get("workspace_id")).toBe("ws-other");
+    expect(init.headers).toEqual({
+      Authorization: "Bearer synthetic-access",
+      "X-Organization-Id": "org-context",
+      "X-Workspace-Id": "ws-other",
+    });
+  });
+});
 
 describe("loadTokensForApiJourney", () => {
   const tempDirs = [];
