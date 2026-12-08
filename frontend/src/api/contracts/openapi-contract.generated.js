@@ -9595,6 +9595,29 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/health/auth/": {
+      get: {
+        operationId: "health_auth_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HealthCheckResponse",
+          },
+          500: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/integrations/connections/": {
       get: {
         operationId: "integrations_connections_list",
@@ -37199,7 +37222,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/SDKEvaluationDenialResponse",
           },
           500: {
-            $ref: "#/definitions/SDKErrorResponse",
+            $ref: "#/definitions/SDKEvaluationServerErrorResponse",
           },
           503: {
             $ref: "#/definitions/SDKErrorResponse",
@@ -108796,6 +108819,52 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     SDKEvaluationFailedResponse: {
+      required: ["status"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          title: "Result",
+          type: "string",
+          "x-nullable": true,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          "x-nullable": true,
+        },
+        errors: {
+          title: "Errors",
+          type: "object",
+          additionalProperties: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+        },
+        code: {
+          title: "Code",
+          type: "string",
+        },
+        completed_results: {
+          type: "array",
+          items: {
+            type: "object",
+          },
+        },
+        failed_index: {
+          title: "Failed index",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    SDKEvaluationServerErrorResponse: {
       required: ["status"],
       type: "object",
       properties: {
