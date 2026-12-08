@@ -334,7 +334,8 @@ unavailable settings. Both rules also detect a positive first sample.
   becomes `user-<PHONE_NUMBER>`, while `order_4155550100x` is kept.
   An attribute set keeps no end-user ID when a structured ID would need a map
   of more than 4,096 keys rebuilt, when a project key is configured and a
-  structured ID is refused as a whole for another reason, or when repeated
+  structured ID is refused as a whole or has a key or leaf replaced by the
+  content marker, or when repeated
   `user.id.type` values disagree; the drop is counted in
   `dropped_identities_total`.
 - Content attributes on resources and spans, including `user.metadata`, as
