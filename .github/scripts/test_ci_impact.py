@@ -576,6 +576,39 @@ class BacktestTest(unittest.TestCase):
         self.assertLessEqual(len(calls), 6)
         self.assertLess(record["replayed"], 3)
 
+    def test_a_failed_call_is_retried_once_and_a_cached_one_is_free(self):
+        answers = [subprocess.CalledProcessError(1, "gh"), b"ok", subprocess.CalledProcessError(1, "gh"),
+                   subprocess.CalledProcessError(1, "gh")]
+
+        def api(endpoint):
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        with tempfile.TemporaryDirectory() as cache:
+            budget = impact["Budget"](api, 10, cache)
+            self.assertEqual(budget("a"), b"ok")
+            self.assertEqual(budget("a"), b"ok")
+            self.assertEqual(budget.calls, 2)
+            with self.assertRaises(subprocess.CalledProcessError):
+                budget("b")
+            self.assertEqual(budget.calls, 4)
+        with self.assertRaises(impact["BudgetSpent"]):
+            impact["Budget"](lambda endpoint: b"", 0)("c")
+
+    def test_an_api_error_drops_one_run_and_the_replay_goes_on(self):
+        api, calls = self.fake()
+
+        def flaky(endpoint):
+            if endpoint.endswith("/runs/1/jobs?filter=latest&per_page=100"):
+                raise subprocess.CalledProcessError(1, "gh")
+            return api(endpoint)
+
+        record = impact["backtest"](flaky, self.REPO, self.SINCE, self.UNTIL, MAIN, SECONDS)
+        self.assertEqual(record["dropped"]["API error"], 1)
+        self.assertEqual(sorted(run["run"] for run in record["qualifying"]), [2, 6])
+
     def test_with_a_map_arm_one_catches_the_escape(self):
         api, _calls = self.fake()
         document = a_map(ran={LOGIC: [OTHER]})

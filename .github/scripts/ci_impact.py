@@ -578,20 +578,44 @@ def base_red(runs, window=BASE_RED_WINDOW):
     return red
 
 
-class Budget:
-    """Counts REST calls and refuses one past the cap."""
+class BudgetSpent(RuntimeError):
+    pass
 
-    def __init__(self, api, cap):
-        self.api, self.cap, self.calls = api, cap, 0
+
+class Budget:
+    """Counts REST calls, retries a failed one once, and refuses one past the cap.
+
+    With a cache directory, a response read before is served from it and
+    costs no call: a replay that stopped, or a later one with a map, reads
+    the same runs again for free.
+    """
+
+    def __init__(self, api, cap, cache=None):
+        self.api, self.cap, self.calls, self.cache = api, cap, 0, cache
 
     def left(self):
         return self.cap - self.calls
 
     def __call__(self, endpoint):
-        if self.calls >= self.cap:
-            raise RuntimeError("REST budget spent")
-        self.calls += 1
-        return self.api(endpoint)
+        saved = None
+        if self.cache:
+            saved = Path(self.cache) / hashlib.sha256(endpoint.encode()).hexdigest()
+            if saved.is_file():
+                return saved.read_bytes()
+        for attempt in (1, 2):
+            if self.calls >= self.cap:
+                raise BudgetSpent("REST budget spent")
+            self.calls += 1
+            try:
+                found = self.api(endpoint)
+                break
+            except subprocess.CalledProcessError:
+                if attempt == 2:
+                    raise
+        if saved:
+            saved.parent.mkdir(parents=True, exist_ok=True)
+            saved.write_bytes(found)
+        return found
 
 
 def candidate_runs(api, repository, since, until):
@@ -665,7 +689,7 @@ def fetched_blob(revision, path, fetched=set()):  # noqa: B006 - one cache per p
     return found
 
 
-def backtest(api, repository, since, until, main, seconds, impact=None, *, budget=800, seed=0, read_blob=None):
+def backtest(api, repository, since, until, main, seconds, impact=None, *, budget=800, seed=0, read_blob=None, cache=None):
     """Replay the arms on past pull request runs with confirmed test failures.
 
     The runs are taken in a seeded random order until the REST budget is
@@ -673,7 +697,7 @@ def backtest(api, repository, since, until, main, seconds, impact=None, *, budge
     inventory and timings (and the given map), not each run's own.
     """
     read_blob = read_blob or fetched_blob
-    api = Budget(api, budget)
+    api = Budget(api, budget, cache)
     candidates = candidate_runs(api, repository, since, until)
     order = list(candidates)
     random.Random(seed).shuffle(order)
@@ -681,7 +705,12 @@ def backtest(api, repository, since, until, main, seconds, impact=None, *, budge
     for run in order:
         if api.left() < 3:
             break
-        result = replay_run(api, repository, run)
+        try:
+            result = replay_run(api, repository, run)
+        except BudgetSpent:
+            break
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError, KeyError):
+            result = {"dropped": "API error"}
         if result is None:
             break
         if "dropped" in result:
@@ -787,7 +816,7 @@ def newest_artifact(api, repository, name, member, *, branch=None):
 
 def backtest_main(args):
     repository = args.repository
-    api = Budget(local_gh_api, args.budget)
+    api = Budget(local_gh_api, args.budget, args.cache)
     if args.inventory:
         inventory = json.loads(args.inventory.read_text(encoding="utf-8"))
     else:
@@ -801,7 +830,7 @@ def backtest_main(args):
     until = args.until or datetime.datetime.now(datetime.timezone.utc)
     record = backtest(
         local_gh_api, repository, args.since, until, main, file_seconds(timings, main), impact,
-        budget=args.budget - api.calls, seed=args.seed,
+        budget=args.budget - api.calls, seed=args.seed, cache=args.cache,
     )
     record["rest_calls"] += api.calls
     record["budget"] = args.budget
@@ -851,6 +880,7 @@ def main(argv=None):
     replay.add_argument("--timings", type=Path, help="default: the newest dev test-durations-saved")
     replay.add_argument("--budget", type=int, default=800, help="REST calls at most")
     replay.add_argument("--seed", type=int, default=0)
+    replay.add_argument("--cache", type=Path, help="keep responses here; a cached one costs no call")
     replay.add_argument("--repository", default="future-agi/future-agi")
     replay.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
