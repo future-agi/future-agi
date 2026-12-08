@@ -1315,6 +1315,11 @@ def test_the_end_user_id_and_metadata_are_tokens_only_when_redacting(
     assert span.span_attributes["user.id"] == user_id
     assert span.span_attributes["user.metadata"] == metadata
     assert span.eval_attributes["user.id"] == user_id
+    if redaction and not secret:
+        # Every user's id becomes the same plain token: no end user is kept.
+        curated.assert_not_called()
+        assert span.end_user_id is None
+        return
     row = curated.call_args.kwargs
     assert row["user_id"] == user_id
     assert row["metadata"] == metadata
@@ -1323,6 +1328,134 @@ def test_the_end_user_id_and_metadata_are_tokens_only_when_redacting(
     )
     assert row["end_user_id"] == end_user_id
     assert str(span.end_user_id) == str(end_user_id)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("secret", ["", TEST_ID_TOKEN_SECRET], ids=["plain", "keyed"])
+def test_redacted_user_ids_keep_end_users_only_with_a_key(
+    organization, user, workspace, engines, secret
+):
+    """Two users whose ids redaction changes. Without a key both become the same
+    plain token, so neither span keeps an end user and no end user row is
+    written; with a key each span keeps its own end user."""
+    project = _project(organization, workspace, redaction=True)
+    args = _args(organization, user, workspace)
+
+    with (
+        override_settings(ID_TOKEN_SECRET=secret),
+        mock.patch.object(
+            otel_span_module, "CuratedEndUser", wraps=CuratedEndUser
+        ) as curated,
+        capture_logs() as logs,
+    ):
+        spans = [
+            create_single_otel_span(_with_end_user(project, email), *args)
+            for email in (EMAIL, EMAIL_2)
+        ]
+
+    drops = [entry for entry in logs if entry["event"] == "span_end_user_dropped"]
+    if not secret:
+        curated.assert_not_called()
+        for span in spans:
+            span.refresh_from_db()
+            assert span.end_user_id is None
+            assert span.span_attributes["user.id"] == TOKEN
+        assert drops == [
+            {
+                "event": "span_end_user_dropped",
+                "log_level": "warning",
+                "project_id": str(project.pk),
+                "reason": "end_user_id_redacted",
+            }
+        ] * 2
+        return
+    identities = [
+        deterministic_end_user_id(
+            project.id, str(organization.id), expected_id_token(project, email), None
+        )
+        for email in (EMAIL, EMAIL_2)
+    ]
+    assert identities[0] != identities[1]
+    assert [call.kwargs["end_user_id"] for call in curated.call_args_list] == (
+        identities
+    )
+    assert [str(span.end_user_id) for span in spans] == [
+        str(identity) for identity in identities
+    ]
+    assert drops == []
+
+
+@pytest.mark.django_db
+@override_settings(ID_TOKEN_SECRET="")
+def test_a_plain_user_id_left_as_sent_keeps_its_end_user(
+    organization, user, workspace, engines
+):
+    project = _project(organization, workspace, redaction=True)
+
+    with (
+        mock.patch.object(
+            otel_span_module, "CuratedEndUser", wraps=CuratedEndUser
+        ) as curated,
+        capture_logs() as logs,
+    ):
+        span = create_single_otel_span(
+            _with_end_user(project, "customer-42"),
+            *_args(organization, user, workspace),
+        )
+
+    end_user_id = deterministic_end_user_id(
+        project.id, str(organization.id), "customer-42", None
+    )
+    assert curated.call_args.kwargs["end_user_id"] == end_user_id
+    assert str(span.end_user_id) == str(end_user_id)
+    assert not [e for e in logs if e["event"] == "span_end_user_dropped"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("key", ["user.id.hash", "langfuse.user.id"])
+@pytest.mark.parametrize("secret", ["", TEST_ID_TOKEN_SECRET], ids=["plain", "keyed"])
+def test_a_redacted_hash_or_alias_keeps_the_end_user_only_with_a_key(
+    organization, user, workspace, engines, key, secret
+):
+    """The hash and the Langfuse alias are end user ids too. A span whose
+    user.id is left as sent, but whose *key* redaction changed, keeps no end
+    user without a key; with a key it keeps the one its user.id names."""
+    project = _project(organization, workspace, redaction=True)
+    data = _with_end_user(project, "customer-42")
+    data["attributes"][key] = f"id:{EMAIL}"
+
+    with (
+        override_settings(ID_TOKEN_SECRET=secret),
+        mock.patch.object(
+            otel_span_module, "CuratedEndUser", wraps=CuratedEndUser
+        ) as curated,
+        capture_logs() as logs,
+    ):
+        span = create_single_otel_span(data, *_args(organization, user, workspace))
+    span.refresh_from_db()
+
+    token = expected_id_token(project, EMAIL) if secret else TOKEN
+    assert span.span_attributes["user.id"] == "customer-42"
+    assert span.span_attributes[key] == f"id:{token}"
+    drops = [entry for entry in logs if entry["event"] == "span_end_user_dropped"]
+    if not secret:
+        curated.assert_not_called()
+        assert span.end_user_id is None
+        assert drops == [
+            {
+                "event": "span_end_user_dropped",
+                "log_level": "warning",
+                "project_id": str(project.pk),
+                "reason": "end_user_id_redacted",
+            }
+        ]
+        return
+    end_user_id = deterministic_end_user_id(
+        project.id, str(organization.id), "customer-42", None
+    )
+    assert curated.call_args.kwargs["end_user_id"] == end_user_id
+    assert str(span.end_user_id) == str(end_user_id)
+    assert drops == []
 
 
 @pytest.mark.django_db

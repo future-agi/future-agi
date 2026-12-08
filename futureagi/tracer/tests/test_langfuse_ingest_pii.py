@@ -798,19 +798,148 @@ def test_the_user_id_matches_the_otlp_paths(
     assert response.status_code == 207, response.content
     token = expected_id_token(project, EMAIL) if secret else TOKEN
     user_id = f"user-{token if redact else EMAIL}"
+    _traces, spans = _stored(organization)
+    assert {s.id for s in spans} == {"obs-1", "root-trace-1"}
+    obs = next(s for s in spans if s.id == "obs-1")
+    assert obs.span_attributes["user.id"] == user_id
+    assert obs.eval_attributes["user.id"] == user_id
+    if redact and not secret:
+        # Every user's id becomes the same plain token: no end user is kept.
+        curated.assert_not_called()
+        assert [s.end_user_id for s in spans] == [None, None]
+        return
     row = curated.call_args.kwargs
     assert row["user_id"] == user_id
     end_user_id = deterministic_end_user_id(
         str(project.id), organization.id, user_id, "custom"
     )
     assert row["end_user_id"] == end_user_id
-    _traces, spans = _stored(organization)
-    assert {s.id for s in spans} == {"obs-1", "root-trace-1"}
     for span in spans:
         assert str(span.end_user_id) == str(end_user_id)
-    obs = next(s for s in spans if s.id == "obs-1")
-    assert obs.span_attributes["user.id"] == user_id
-    assert obs.eval_attributes["user.id"] == user_id
+
+
+# A second user's email, recognised by ``_find_users`` alone.
+OTHER_EMAIL = "sam.poe@example.org"
+
+
+def _find_users(*, text, **_kwargs):
+    """Each ``EMAIL`` and ``OTHER_EMAIL`` in *text* as a hit with its place."""
+    return [
+        SimpleNamespace(
+            entity_type="EMAIL_ADDRESS", start=hit.start(), end=hit.end(), score=1
+        )
+        for email in (EMAIL, OTHER_EMAIL)
+        for hit in re.finditer(re.escape(email), text)
+    ]
+
+
+def _end_user_drops(logs) -> list[dict]:
+    return [entry for entry in logs if entry["event"] == "span_end_user_dropped"]
+
+
+@pytest.mark.parametrize("secret", [TEST_ID_TOKEN_SECRET, ""], ids=["keyed", "plain"])
+def test_two_redacted_users_keep_end_users_only_with_a_key(
+    monkeypatch, api_client, organization, workspace, secret
+):
+    """Two traces of two users whose ids redaction changes. Without a key both
+    ids become the same plain token, so no span of either trace keeps an end
+    user and no end user row is written; with a key each keeps its own."""
+    analyzer = _engines(monkeypatch)
+    analyzer.analyze.side_effect = _find_users
+    project = _project(organization, workspace, redact=True)
+    client = _client(api_client, organization, workspace)
+    first = _trace_events("trace-1", "obs-1")
+    second = _trace_events("trace-2", "obs-2")
+    first[0]["body"]["userId"] = EMAIL
+    second[0]["body"]["userId"] = OTHER_EMAIL
+
+    with (
+        override_settings(ID_TOKEN_SECRET=secret),
+        mock.patch.object(
+            langfuse_upsert, "CuratedEndUser", wraps=CuratedEndUser
+        ) as curated,
+        capture_logs() as logs,
+    ):
+        response = _post(client, first + second)
+
+    assert response.status_code == 207, response.content
+    _traces, spans = _stored(organization)
+    assert {s.id for s in spans} == {"obs-1", "obs-2", "root-trace-1", "root-trace-2"}
+    if not secret:
+        curated.assert_not_called()
+        assert [s.end_user_id for s in spans] == [None] * 4
+        for obs in (s for s in spans if s.id.startswith("obs-")):
+            assert obs.span_attributes["user.id"] == TOKEN
+        assert _end_user_drops(logs) == [
+            {
+                "event": "span_end_user_dropped",
+                "log_level": "warning",
+                "project_id": str(project.pk),
+                "reason": "end_user_id_redacted",
+            }
+        ] * 4
+        return
+    identities = {
+        str(
+            deterministic_end_user_id(
+                str(project.id),
+                organization.id,
+                expected_id_token(project, email),
+                "custom",
+            )
+        )
+        for email in (EMAIL, OTHER_EMAIL)
+    }
+    assert len(identities) == 2
+    rows = {str(call.kwargs["end_user_id"]) for call in curated.call_args_list}
+    assert rows == identities
+    assert {str(s.end_user_id) for s in spans} == identities
+    assert _end_user_drops(logs) == []
+
+
+@override_settings(ID_TOKEN_SECRET="")
+def test_a_plain_user_id_left_as_sent_keeps_its_end_user(
+    monkeypatch, api_client, organization, workspace
+):
+    analyzer = _engines(monkeypatch)
+    analyzer.analyze.side_effect = _find_users
+    project = _project(organization, workspace, redact=True)
+    client = _client(api_client, organization, workspace)
+    events = _trace_events("trace-1", "obs-1")
+    events[0]["body"]["userId"] = "customer-42"
+
+    with (
+        mock.patch.object(
+            langfuse_upsert, "CuratedEndUser", wraps=CuratedEndUser
+        ) as curated,
+        capture_logs() as logs,
+    ):
+        response = _post(client, events)
+
+    assert response.status_code == 207, response.content
+    end_user_id = deterministic_end_user_id(
+        str(project.id), organization.id, "customer-42", "custom"
+    )
+    assert curated.call_args.kwargs["end_user_id"] == end_user_id
+    _traces, spans = _stored(organization)
+    assert {str(s.end_user_id) for s in spans} == {str(end_user_id)}
+    assert _end_user_drops(logs) == []
+
+
+@pytest.mark.parametrize("redact", [True, False])
+@override_settings(ID_TOKEN_SECRET=TEST_ID_TOKEN_SECRET)
+def test_a_sent_end_user_drop_mark_is_not_kept(monkeypatch, redact):
+    """Only redaction marks a trace that keeps no end user: a trace that arrives
+    with the mark loses it."""
+    analyzer = _engines(monkeypatch)
+    analyzer.analyze.side_effect = _find_users
+    mark = langfuse_upsert._END_USER_DROPPED
+    trace = {"id": "trace-1", "userId": "customer-42", mark: True}
+
+    (stored,) = langfuse_upsert.redact_langfuse_traces([trace], "p", redact=redact)
+
+    assert mark not in stored
+    assert stored["userId"] == "customer-42"
 
 
 # ---------------------------------------------------------------------------

@@ -349,7 +349,8 @@ def scrub_pii_in_otel_spans(
 #   project_version(_id)           | kept: version reference (uuid)
 #   trace, trace_id                | kept: trace reference (uuid)
 #   custom_eval_config(_id)        | kept: eval config reference (uuid)
-#   end_user(_id)                  | kept: end user reference (uuid)
+#   end_user(_id)                  | kept: end user reference (uuid), unless the
+#                                  | row keeps no end user (``drops_end_user``)
 #   prompt_version(_id)            | kept: prompt version reference (uuid)
 #   prompt_label(_id)              | kept: prompt label reference (uuid)
 #   org_id, org_user_id            | kept: uuid columns
@@ -609,6 +610,31 @@ def log_span_id_collision(project_pk: object) -> None:
     )
 
 
+def drops_end_user(pairs: Iterable[tuple[object, object]]) -> bool:
+    """Whether a span keeps no end user, given each of its end user's ids as a
+    pair of the value sent and the value stored.
+
+    Without a key, an id redaction changed holds plain entity tokens that
+    distinct users share, so such a span keeps no end user; an id redaction
+    did not change keeps its end user. With a key, per-value digests keep
+    distinct users distinct, and every span keeps its end user. Decided from
+    the request alone, as span ids are (``rejected_id_groups``).
+    """
+    if settings.ID_TOKEN_SECRET:
+        return False
+    return any(sent != stored for sent, stored in pairs)
+
+
+def log_end_user_dropped(project_pk: object) -> None:
+    """Count a span stored without its end user (``drops_end_user``), without
+    any span or end user values."""
+    logger.warning(
+        "span_end_user_dropped",
+        project_id=str(project_pk),
+        reason="end_user_id_redacted",
+    )
+
+
 def admitted_otel_spans(parsed: list) -> list:
     """Check only eligible spans together. Keep identity snapshots request-local."""
     rejected = rejected_id_groups([result.pop("id_pairs") for result in parsed])
@@ -730,6 +756,52 @@ def _scrub_end_user_ids(attributes: dict, sign: IdSigner | None) -> dict:
         if scrubbed.get(key) is not None:
             scrubbed[key] = _scrub_end_user_id(key, scrubbed[key], sign)
     return scrubbed
+
+
+def _end_user_id_pairs(sent: dict, stored: dict) -> list[tuple[object, object]]:
+    """Each of the end user's id attributes (``_END_USER_ID_ATTRIBUTES``) of
+    *sent*, paired with its value in *stored*."""
+    return [
+        (sent[key], stored.get(key))
+        for key in _END_USER_ID_ATTRIBUTES
+        if sent.get(key) is not None
+    ]
+
+
+# The attribute dicts of a span row that hold the end user's id attributes.
+_END_USER_ID_ROW_FIELDS = ("span_attributes", "eval_attributes")
+# The fields of a span row that link it to an end user.
+_END_USER_LINK_FIELDS = ("end_user", "end_user_id")
+
+
+def _sent_end_user_ids(row: dict) -> dict[tuple[str, str], object]:
+    """The end user's id attributes of *row* as sent, by field and key."""
+    sent: dict[tuple[str, str], object] = {}
+    for field in _END_USER_ID_ROW_FIELDS:
+        attributes = row.get(field)
+        if not isinstance(attributes, dict):
+            continue
+        for key in _END_USER_ID_ATTRIBUTES:
+            if attributes.get(key) is not None:
+                sent[(field, key)] = attributes[key]
+    return sent
+
+
+def _drop_changed_end_user(row: dict, sent: dict[tuple[str, str], object]) -> None:
+    """Unlink *row* from its end user when it keeps none (``drops_end_user``):
+    *sent* holds its end user's id attributes before redaction
+    (``_sent_end_user_ids``). A drop is counted only for a row that named one."""
+    pairs: list[tuple[object, object]] = []
+    for (field, key), value in sent.items():
+        attributes = row.get(field)
+        stored = attributes.get(key) if isinstance(attributes, dict) else None
+        pairs.append((value, stored))
+    linked = [field for field in _END_USER_LINK_FIELDS if row.get(field) is not None]
+    if not linked or not drops_end_user(pairs):
+        return
+    for field in linked:
+        row[field] = None
+    log_end_user_dropped(row["project"].pk)
 
 
 # The attribute conversion stores a span's links under (``store_details``): a
@@ -872,7 +944,9 @@ def scrub_pii_in_span_rows(rows: list[dict], *, partial: bool = False) -> set[st
       as the OTLP path scrubs them;
     * ``eval_attributes``, the legacy copy reads fall back to, by both rules;
     * the end user's ids and each ``fi.otel.links`` span id by the same token
-      rules as the OTLP paths. A link's trace id is kept, as a span's trace id is;
+      rules as the OTLP paths. A link's trace id is kept, as a span's trace id is.
+      A row that keeps no end user (``drops_end_user``) is unlinked from the one
+      it names, and the drop is counted;
     * the ids (``_SPAN_ROW_ID_FIELDS``) with ``<ENTITY:digest>`` tokens when
       signing is configured or ``<ENTITY>`` otherwise. A redacted id longer than
       its column becomes a LONG_ID token instead of being cut. An id or parent
@@ -894,6 +968,7 @@ def scrub_pii_in_span_rows(rows: list[dict], *, partial: bool = False) -> set[st
     for row in targets:
         _check_choice_fields(row)
     sent = [_row_ids(row) for row in rows]
+    sent_users = [_sent_end_user_ids(row) for row in rows]
     original_pks = [str(row.get("pk", row.get("id"))) for row in rows]
     try:
         # The batch scrubber groups by project name; the project id stands in for
@@ -934,8 +1009,11 @@ def scrub_pii_in_span_rows(rows: list[dict], *, partial: bool = False) -> set[st
         raise SpanIdCollisionError(ID_REFUSAL)
     changed = set()
     for i, row in enumerate(rows):
+        if i in refused:
+            continue
+        _drop_changed_end_user(row, sent_users[i])
         pk = str(row.get("pk", row.get("id")))
-        if i not in refused and pk != original_pks[i]:
+        if pk != original_pks[i]:
             changed.add(pk)
     if refused:
         rows[:] = [row for i, row in enumerate(rows) if i not in refused]
@@ -969,23 +1047,36 @@ def _scrub_converted_keyed_ids(parsed: dict, sign: IdSigner | None) -> None:
     the span id of each link conversion stored in those attributes
     (``_scrub_keyed_ids``), so a link names a span whose own id holds a token by
     that token. The end user's metadata was scrubbed before conversion
-    (``user.metadata``)."""
+    (``user.metadata``).
+
+    A span that keeps no end user (``drops_end_user``: without a key, one of
+    its end user's ids changed) gets no end user built (``parsed["end_user"]``
+    becomes None), so none is derived, stored or linked for it; the drop is
+    counted (``log_end_user_dropped``). Its attributes keep their tokens."""
     row = parsed["observation_span"]
+    pairs: list[tuple[object, object]] = []
     attributes = row.get("span_attributes")
     if isinstance(attributes, dict):
         scrubbed = _scrub_keyed_ids(attributes, sign)
+        pairs.extend(_end_user_id_pairs(attributes, scrubbed))
         legacy = row.get("eval_attributes")
         row["span_attributes"] = scrubbed
         if legacy is attributes:
             row["eval_attributes"] = scrubbed
         elif isinstance(legacy, dict):
             row["eval_attributes"] = _scrub_keyed_ids(legacy, sign)
+            pairs.extend(_end_user_id_pairs(legacy, row["eval_attributes"]))
     end_user = parsed.get("end_user")
     if not isinstance(end_user, dict):
         return
     for field, key in _END_USER_ID_FIELDS:
         if end_user.get(field) is not None:
-            end_user[field] = _scrub_end_user_id(key, end_user[field], sign)
+            sent = end_user[field]
+            end_user[field] = _scrub_end_user_id(key, sent, sign)
+            pairs.append((sent, end_user[field]))
+    if drops_end_user(pairs):
+        parsed["end_user"] = None
+        log_end_user_dropped(row["project"].pk)
 
 
 # A span or trace id as OTel writes it: 16 or 32 hex digits and nothing else.

@@ -587,10 +587,125 @@ def test_batch_user_id_uses_the_configured_token(
     stored = ObservationSpan.all_objects.get(project=project)
     assert stored.span_attributes["user.id"] == token
     assert stored.eval_attributes["user.id"] == token
+    if not secret:
+        # Every user's id becomes the same plain token: no end user is kept.
+        curated.assert_not_called()
+        assert stored.end_user_id is None
+        return
     row = curated.call_args.kwargs
     assert row["user_id"] == token
     identity = deterministic_end_user_id(project.pk, organization.pk, token, None)
     assert stored.end_user_id == row["end_user_id"] == identity
+
+
+def _end_user_drops(logs, project, count):
+    """Assert the log holds *count* end user drops of *project*, each naming
+    only the project and the reason."""
+    drops = [entry for entry in logs if entry["event"] == "span_end_user_dropped"]
+    assert drops == [
+        {
+            "event": "span_end_user_dropped",
+            "log_level": "warning",
+            "project_id": str(project.pk),
+            "reason": "end_user_id_redacted",
+        }
+    ] * count
+
+
+@pytest.mark.parametrize("secret", ["", TEST_ID_TOKEN_SECRET], ids=["plain", "keyed"])
+def test_batch_redacted_user_ids_keep_end_users_only_with_a_key(
+    organization, workspace, send_id_batch, secret
+):
+    """Two users whose ids redaction changes. Without a key both become the same
+    plain token, so neither span keeps an end user and no end user row is
+    written; with a key each span keeps its own end user."""
+    project = _project(organization, workspace, redaction=True)
+    first, second = "abcdef0000000001", "abcdef0000000002"
+    with (
+        override_settings(ID_TOKEN_SECRET=secret),
+        mock.patch.object(
+            trace_ingestion, "CuratedEndUser", wraps=trace_ingestion.CuratedEndUser
+        ) as curated,
+        capture_logs() as logs,
+    ):
+        send_id_batch(
+            (project, first),
+            (project, second),
+            users={first: EMAIL, second: EMAIL_2},
+        )
+
+    stored = list(ObservationSpan.all_objects.filter(project=project))
+    assert len(stored) == 2
+    if not secret:
+        curated.assert_not_called()
+        assert [span.end_user_id for span in stored] == [None, None]
+        assert [span.span_attributes["user.id"] for span in stored] == [TOKEN] * 2
+        _end_user_drops(logs, project, 2)
+        return
+    identities = {
+        deterministic_end_user_id(
+            project.pk, organization.pk, expected_id_token(project, email), None
+        )
+        for email in (EMAIL, EMAIL_2)
+    }
+    assert len(identities) == 2
+    assert {span.end_user_id for span in stored} == identities
+    assert {call.kwargs["end_user_id"] for call in curated.call_args_list} == (
+        identities
+    )
+    _end_user_drops(logs, project, 0)
+
+
+@override_settings(ID_TOKEN_SECRET="")
+def test_batch_plain_user_id_left_as_sent_keeps_its_end_user(
+    organization, workspace, send_id_batch
+):
+    project = _project(organization, workspace, redaction=True)
+    ordinary = "abcdef0000000001"
+    with (
+        mock.patch.object(
+            trace_ingestion, "CuratedEndUser", wraps=trace_ingestion.CuratedEndUser
+        ) as curated,
+        capture_logs() as logs,
+    ):
+        send_id_batch((project, ordinary), users={ordinary: "customer-42"})
+
+    stored = ObservationSpan.all_objects.get(project=project)
+    assert stored.span_attributes["user.id"] == "customer-42"
+    identity = deterministic_end_user_id(
+        project.pk, organization.pk, "customer-42", None
+    )
+    assert stored.end_user_id == curated.call_args.kwargs["end_user_id"] == identity
+    _end_user_drops(logs, project, 0)
+
+
+@override_settings(ID_TOKEN_SECRET="")
+def test_batch_plain_redacted_user_id_hash_keeps_no_end_user(
+    organization, workspace, send_id_batch
+):
+    """The hash is an end user id too: a span whose user.id is left as sent, but
+    whose hash redaction changed, keeps no end user without a key."""
+    project = _project(organization, workspace, redaction=True)
+    ordinary = "abcdef0000000001"
+    users = {ordinary: "customer-42"}
+
+    def amend(span):
+        span.attributes.add(key="user.id.hash").value.string_value = f"hash:{EMAIL}"
+
+    with (
+        mock.patch.object(
+            trace_ingestion, "CuratedEndUser", wraps=trace_ingestion.CuratedEndUser
+        ) as curated,
+        capture_logs() as logs,
+    ):
+        send_id_batch((project, ordinary), users=users, amend=amend)
+
+    stored = ObservationSpan.all_objects.get(project=project)
+    assert stored.span_attributes["user.id"] == "customer-42"
+    assert stored.span_attributes["user.id.hash"] == f"hash:{TOKEN}"
+    assert stored.end_user_id is None
+    curated.assert_not_called()
+    _end_user_drops(logs, project, 1)
 
 
 def test_end_users_stay_one_per_user_when_redacting(organization, workspace):

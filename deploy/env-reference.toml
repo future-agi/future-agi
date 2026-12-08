@@ -2025,7 +2025,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     keys = ["ID_TOKEN_SECRET"]
     default = "empty"
     setups = ["S", "D", "H"]
-    text = "Span-row id redaction key, shared by the backend and the collector; set the same value on both. The installer does not generate it. Empty uses plain entity tokens, and span identities that would change are not stored. Changing it changes the tokens of data stored afterwards; tokens already stored keep their old form."
+    text = "Span-row id redaction key, shared by the backend and the collector; set the same value on both. The installer does not generate it. Empty uses plain entity tokens, and span identities that would change are not stored. In plain mode, a span whose end-user id redaction changes keeps no end-user identity. Changing it changes the tokens of data stored afterwards; tokens already stored keep their old form."
 
     [[part.section.row]]
     keys = ["FI_REQUIRE_ID_TOKEN_SECRET"]

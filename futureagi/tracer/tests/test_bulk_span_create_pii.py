@@ -1720,6 +1720,49 @@ def test_metadata_and_end_user_attributes_are_redacted_only_when_redacting(
     assert span.eval_attributes == expected
 
 
+@pytest.mark.parametrize(
+    "secret,user_id,kept",
+    [
+        ("", EMAIL, False),
+        ("", EMAIL_2, False),
+        (TEST_ID_TOKEN_SECRET, EMAIL, True),
+        ("", "customer-42", True),
+    ],
+    ids=["plain-changed", "plain-changed-other", "keyed-changed", "plain-unchanged"],
+)
+def test_a_bulk_span_keeps_its_end_user_unless_a_plain_token_replaced_its_id(
+    auth_client, project, trace, end_user, secret, user_id, kept
+):
+    """Without a key, distinct users' ids become the same plain token, so a span
+    whose end user id redaction changed is stored unlinked from the end user it
+    names. With a key, or for an id redaction left as sent, the link is kept."""
+    _redaction(project, True)
+    row = _span(project, trace, "bulk-end-user")
+    row["span_attributes"]["user.id"] = user_id
+    row["end_user_id"] = str(end_user.pk)
+
+    with override_settings(ID_TOKEN_SECRET=secret), capture_logs() as logs:
+        response = _post(auth_client, [row])
+
+    assert response.status_code == 200, response.content
+    stored = _stored("bulk-end-user")
+    drops = [entry for entry in logs if entry["event"] == "span_end_user_dropped"]
+    if kept:
+        assert stored.end_user_id == end_user.pk
+        assert drops == []
+        return
+    assert stored.end_user_id is None
+    assert stored.span_attributes["user.id"] == EMAIL_TOKEN
+    assert drops == [
+        {
+            "event": "span_end_user_dropped",
+            "log_level": "warning",
+            "project_id": str(project.pk),
+            "reason": "end_user_id_redacted",
+        }
+    ]
+
+
 # Each column the OTLP paths fill from an attribute, that attribute, and the
 # value sent in both.
 COLUMN_SOURCES = [

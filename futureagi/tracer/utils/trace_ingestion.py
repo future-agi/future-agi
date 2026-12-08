@@ -1149,7 +1149,8 @@ def bulk_create_observation_span_task(
                 return
             # The fields conversion fills from other attributes, the ids, the
             # end user's ids and the span ids of the links it stores, before the
-            # end user's id is derived from them.
+            # end user's id is derived from them. A span that keeps no end user
+            # (``drops_end_user``) has none left to derive.
             scrub_converted_otel_spans(
                 otel_data_list, parsed_data_list, pii_settings, pii_caches
             )

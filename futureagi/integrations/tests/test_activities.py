@@ -32,8 +32,11 @@ from integrations.temporal.activities import (
 )
 from integrations.transformers.langfuse_transformer import LangfuseTransformer
 from model_hub.models.ai_model import AIModel
+from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
+from tracer.services.clickhouse.v2.curated_writer import CuratedEndUser
+from tracer.services.clickhouse.v2.deterministic_id import deterministic_end_user_id
 from tracer.tests.id_tokens import (
     TEST_ID_TOKEN_SECRET,
     assert_collision_logged,
@@ -724,6 +727,8 @@ class TestSyncIntegrationConnection:
 # ---------------------------------------------------------------------------
 
 PII_EMAIL = "jane.roe@example.com"
+# A second user's email, recognised only where a test passes it to ``_pii_hits``.
+PII_EMAIL_2 = "sam.poe@example.org"
 PII_TOKEN = "<EMAIL_ADDRESS>"
 # A value the stand-in analyzer fails on, as a broken engine would.
 PII_FAIL_MARKER = "zq7-scrub-fails"
@@ -965,6 +970,78 @@ class TestSyncPIIRedaction:
         assert "would change without a key; 1 trace(s) not stored" in log.error_message
         assert "PII redaction failed" not in log.error_message
         assert_collision_logged(logs, int_project, PII_EMAIL, PII_TOKEN)
+
+    @override_settings(ID_TOKEN_SECRET="")
+    def test_plain_sync_keeps_no_end_user_for_redacted_user_ids(
+        self, monkeypatch, sync_env, integration_connection, int_project
+    ):
+        """Two traces of two users whose ids redaction changes, and one whose id
+        it leaves as sent. Without a key both changed ids become the same plain
+        token, so no span of those traces keeps an end user and no end user row
+        is built for them; the id left as sent keeps its end user."""
+        analyzer = _pii_engines(monkeypatch)
+
+        def find(**kwargs):
+            return _pii_hits(emails=(PII_EMAIL, PII_EMAIL_2), **kwargs)
+
+        analyzer.analyze.side_effect = find
+        self._set_redaction(int_project, True)
+        users = {
+            "lf-user-1": PII_EMAIL,
+            "lf-user-2": PII_EMAIL_2,
+            "lf-user-3": "customer-42",
+        }
+        self._serve(
+            sync_env.svc,
+            {
+                trace_id: {**_pii_trace(trace_id), "userId": user_id}
+                for trace_id, user_id in users.items()
+            },
+        )
+        sync_env.upsert.side_effect = langfuse_upsert.upsert_langfuse_trace
+
+        with (
+            patch.object(
+                langfuse_upsert, "CuratedEndUser", wraps=CuratedEndUser
+            ) as curated,
+            capture_logs() as logs,
+        ):
+            sync_integration_connection(str(integration_connection.id))
+
+        assert sync_env.upsert.call_count == 3
+        kept = deterministic_end_user_id(
+            str(int_project.id),
+            integration_connection.organization_id,
+            "customer-42",
+            "custom",
+        )
+        stored = ObservationSpan.no_workspace_objects.filter(project=int_project)
+        links: dict[str, set[str | None]] = {}
+        for external_id, end_user_id in stored.values_list(
+            "trace__external_id", "end_user_id"
+        ):
+            link = None if end_user_id is None else str(end_user_id)
+            links.setdefault(external_id, set()).add(link)
+        assert links == {
+            "lf-user-1": {None},
+            "lf-user-2": {None},
+            "lf-user-3": {str(kept)},
+        }
+        for trace_id in ("lf-user-1", "lf-user-2"):
+            obs = stored.get(id=f"{trace_id}-obs")
+            assert obs.span_attributes["user.id"] == PII_TOKEN
+        built = [call.kwargs["end_user_id"] for call in curated.call_args_list]
+        assert built == [kept]
+        drops = [e for e in logs if e["event"] == "span_end_user_dropped"]
+        # One for each span of the two traces: its generation and its root.
+        assert drops == [
+            {
+                "event": "span_end_user_dropped",
+                "log_level": "warning",
+                "project_id": str(int_project.pk),
+                "reason": "end_user_id_redacted",
+            }
+        ] * 4
 
     @pytest.mark.parametrize("stage", ["sync", "retry", "backfill"])
     @override_settings(ID_TOKEN_SECRET=TEST_ID_TOKEN_SECRET)

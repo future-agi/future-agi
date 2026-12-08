@@ -23,6 +23,8 @@ from tracer.services.clickhouse.v2.deterministic_id import (
 )
 from tracer.utils import pii_scrubber
 from tracer.utils.create_otel_span import (
+    drops_end_user,
+    log_end_user_dropped,
     log_span_id_collision,
     redact_end_user_id,
     redact_span_id,
@@ -62,6 +64,11 @@ _FIELD_COLUMNS: dict[str, tuple[tuple[type[models.Model], str], ...]] = {
 # A score's free-text fields, stored on its eval log. ``value`` is listed for a
 # client that sends text there: a string is redacted, a number passes unchanged.
 _SCORE_PII_FIELDS = ("comment", "stringValue", "value")
+# Set by ``redact_langfuse_traces`` on a trace that keeps no end user
+# (``drops_end_user``). The trace keeps its redacted userId, which its spans'
+# user.id attribute is filled from, but ``upsert_langfuse_trace`` derives no end
+# user from it. A value sent under this key is removed.
+_END_USER_DROPPED = "_fi_end_user_dropped"
 
 
 def parse_langfuse_timestamp(ts):
@@ -157,6 +164,13 @@ def _observation_refs(trace):
                         yield item, field
 
 
+def _unmarked(trace: dict) -> dict:
+    """*trace*, or a copy of it without a value sent under ``_END_USER_DROPPED``."""
+    if _END_USER_DROPPED not in trace:
+        return trace
+    return {key: value for key, value in trace.items() if key != _END_USER_DROPPED}
+
+
 def redact_langfuse_traces(
     assembled_traces: list[dict],
     project_pk: object,
@@ -172,7 +186,9 @@ def redact_langfuse_traces(
     scrubber (strict), whole; a redacted name or model is cut to its columns. The
     provider is guessed from the redacted model. A trace's ``userId``, which the
     end user and its id are derived from, gets the token the OTLP paths give an
-    end user id of project *project_pk* (``redact_end_user_id``).
+    end user id of project *project_pk* (``redact_end_user_id``). A trace whose
+    ``userId`` redaction changed without a signer keeps no end user
+    (``drops_end_user``): its copy is marked so the upsert derives none.
 
     Without a signer, even the first observation is refused if redaction
     changes its id or a reference. Literal tokens are reserved in either mode.
@@ -189,11 +205,15 @@ def redact_langfuse_traces(
                 groups.append(
                     [(str(i[k]), str(i[k])) for i, k in _observation_refs(trace)]
                 )
-                redacted.append(trace)
+                redacted.append(_unmarked(trace))
                 continue
             scrubbed = _redacted_fields(trace, _TRACE_PII_FIELDS)
-            if scrubbed.get("userId") is not None:
-                scrubbed["userId"] = redact_end_user_id(scrubbed["userId"], project_pk)
+            scrubbed.pop(_END_USER_DROPPED, None)
+            user_id = scrubbed.get("userId")
+            if user_id is not None:
+                scrubbed["userId"] = redact_end_user_id(user_id, project_pk)
+                if drops_end_user([(user_id, scrubbed["userId"])]):
+                    scrubbed[_END_USER_DROPPED] = True
             scrubbed["observations"] = [
                 (
                     _redacted_fields(obs, _OBSERVATION_PII_FIELDS)
@@ -355,11 +375,15 @@ def upsert_langfuse_trace(
         # ``user_id_type="custom"`` (and ``user_id_hash=""``) — that EXACT hardcode
         # must feed the deterministic id so a net-new Langfuse user matches the
         # historical remap (§11.1). The id is stamped onto every span below; the
-        # curated row goes to CH only.
+        # curated row goes to CH only. A trace that keeps no end user
+        # (``redact_langfuse_traces``) gets none, and its spans are unlinked.
         user_id_str = assembled_trace.get("userId")
+        end_user_dropped = bool(user_id_str) and bool(
+            assembled_trace.get(_END_USER_DROPPED)
+        )
         end_user_id = None
         ch_end_user = None
-        if user_id_str:
+        if user_id_str and not end_user_dropped:
             end_user_id = deterministic_end_user_id(
                 project_id, org_id, user_id_str, "custom"
             )
@@ -444,8 +468,10 @@ def upsert_langfuse_trace(
             obs_data.pop("trace_id", None)
             obs_data.pop("project_id", None)
 
-            if end_user_id is not None:
+            if end_user_id is not None or end_user_dropped:
                 obs_data["end_user_id"] = end_user_id
+            if end_user_dropped:
+                log_end_user_dropped(project_id)
 
             # The lookup is scoped to the project: if a row with this id
             # appears under another project after the check above, the
@@ -516,7 +542,7 @@ def upsert_langfuse_trace(
                 "metadata": trace_data.get("metadata", {}),
             },
         }
-        if end_user_id is not None:
+        if end_user_id is not None or end_user_dropped:
             root_defaults["end_user_id"] = end_user_id
 
         if write_root_span:
@@ -525,6 +551,8 @@ def upsert_langfuse_trace(
                 project_id=project_id,
                 defaults=root_defaults,
             )
+            if end_user_dropped:
+                log_end_user_dropped(project_id)
 
         # Scores
         score_dicts = transformer.transform_scores(assembled_trace, trace_id)
