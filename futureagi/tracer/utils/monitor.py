@@ -31,6 +31,9 @@ from tracer.models.monitor import (
     UserAlertMonitorLog,
 )
 from tracer.services.clickhouse.query_service import AnalyticsQueryService
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryHydrationUnavailable,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -358,6 +361,18 @@ def process_monitor_task(monitor_id: str, now_iso: str) -> None:
         # Permanent misconfiguration — log and don't retry.
         logger.warning(
             "monitor_misconfigured", monitor_id=str(monitor.id), error=str(e)
+        )
+        return
+    except TrajectoryHydrationUnavailable as e:
+        if e.retryable:
+            raise
+        # The monitor filters on content that cannot be read exactly in a
+        # scope with stored trajectory items: retrying cannot help.
+        logger.warning(
+            "monitor_content_filter_unavailable",
+            monitor_id=str(monitor.id),
+            metric_type=monitor.metric_type,
+            error_code=e.code,
         )
         return
     except Exception as e:

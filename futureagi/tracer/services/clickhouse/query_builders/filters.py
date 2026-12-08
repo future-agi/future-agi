@@ -3948,7 +3948,7 @@ class ClickHouseFilterBuilder:
     ) -> None:
         if filter_op in ("is_null", "is_not_null"):
             return
-        if column in self._TRAJECTORY_RAW_ATTRIBUTE_COLUMNS:
+        if column.rsplit(".", 1)[-1] in self._TRAJECTORY_RAW_ATTRIBUTE_COLUMNS:
             code = "logical_attribute_unsupported:raw_attributes_filter"
         elif (
             self._TRAJECTORY_LOGICAL_CONTENT

@@ -268,6 +268,40 @@ def test_failure_raises_for_temporal_retry(user_alert_monitor) -> None:
             task_fn(str(user_alert_monitor.id), timezone.now().isoformat())
 
 
+def test_content_filter_that_cannot_be_read_returns_without_retry(
+    user_alert_monitor,
+) -> None:
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+    )
+
+    task_fn = process_monitor_task._original_func
+    refusal = TrajectoryHydrationUnavailable("logical_v1_content_filter_unsupported")
+    assert not refusal.retryable
+    with mock.patch.object(monitor_mod, "_process_monitor", side_effect=refusal):
+        with capture_logs() as logs:
+            # A refusal that cannot succeed later is not retried.
+            task_fn(str(user_alert_monitor.id), timezone.now().isoformat())
+    assert any(
+        entry["event"] == "monitor_content_filter_unavailable" for entry in logs
+    )
+
+
+def test_retryable_content_refusal_raises_for_temporal_retry(
+    user_alert_monitor,
+) -> None:
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+    )
+
+    task_fn = process_monitor_task._original_func
+    refusal = TrajectoryHydrationUnavailable("items_not_yet_visible")
+    assert refusal.retryable
+    with mock.patch.object(monitor_mod, "_process_monitor", side_effect=refusal):
+        with pytest.raises(TrajectoryHydrationUnavailable):
+            task_fn(str(user_alert_monitor.id), timezone.now().isoformat())
+
+
 def test_missing_eval_config_returns_without_retry(
     user_alert_monitor,
 ) -> None:

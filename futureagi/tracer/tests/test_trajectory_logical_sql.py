@@ -1154,8 +1154,8 @@ def test_v1_content_filter_not_ready_is_the_dev_sql_without_a_state_read(
 @pytest.mark.parametrize("state", [READY, KILLED])
 @pytest.mark.parametrize(("column", "op", "value", "kind"), _V1_CONTENT_FILTERS)
 def test_v1_content_filter_in_a_compacted_scope_refuses(state, column, op, value, kind):
-    """ "input contains X" through a v1 compiler (RCA cluster filters, the
-    voice id and count queries) would match the stored preview, the last
+    """ "input contains X" through a v1 compiler (RCA cluster filters, the v1
+    voice builder's id and count queries) would match the stored preview, the last
     turn of a long conversation: it refuses instead, deterministically."""
     with pytest.raises(TrajectoryHydrationUnavailable) as caught:
         _translate_v1(state, _filter(column, op, value, kind=kind))
