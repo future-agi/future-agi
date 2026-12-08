@@ -90,21 +90,31 @@ const BASE_COLUMNS = [
  *             exists for traces and "Users affected" not for users
  *   attributes the report's attributes, one column each
  *   hasChanges whether the run has a previous run to compare with
+ *   changeNeedsRun without a previous run, list Change as disabled (with why)
+ *             rather than leave it out
  */
 export function availableColumns({
   unit,
   attributes = [],
   hasChanges = false,
+  changeNeedsRun = false,
 } = {}) {
   const plural = (UNITS[unit] || UNITS.traces).title;
   const columns = BASE_COLUMNS.filter((column) => {
     if (column.key === "sessions") return unit === "traces";
     if (column.key === "users") return unit !== "users";
-    if (column.key === "change") return hasChanges;
+    if (column.key === "change") return hasChanges || changeNeedsRun;
     return true;
-  }).map((column) =>
-    column.key === "count" ? { ...column, label: plural } : column,
-  );
+  }).map((column) => {
+    if (column.key === "count") return { ...column, label: plural };
+    if (column.key === "change" && !hasChanges)
+      return {
+        ...column,
+        disabled: true,
+        disabledReason: "Needs a second run",
+      };
+    return column;
+  });
   (attributes || []).forEach((attribute) => {
     if (!attribute?.key) return;
     columns.push({
@@ -121,7 +131,9 @@ export function availableColumns({
 }
 
 export const defaultColumnKeys = (columns) =>
-  columns.filter((column) => column.defaultOn).map((column) => column.key);
+  columns
+    .filter((column) => column.defaultOn && !column.disabled)
+    .map((column) => column.key);
 
 // A saved choice is {on: [...], off: [...]}: what the user switched on or
 // off. Anything they never touched follows its default, so a column that
@@ -160,13 +172,14 @@ const isOn = (column, prefs) => {
   return Boolean(column.defaultOn);
 };
 
-/** The columns to render, in the menu's order. */
+/** The columns to render, in the menu's order. A disabled one never shows. */
 export const visibleColumns = (columns, prefs) =>
-  columns.filter((column) => isOn(column, prefs));
+  columns.filter((column) => !column.disabled && isOn(column, prefs));
 
-/** The choice after switching one column. */
+/** The choice after switching one column; a disabled one can't be switched. */
 export function toggleColumn(columns, prefs, key) {
   const column = columns.find((c) => c.key === key);
+  if (column?.disabled) return prefs;
   const on = new Set(prefs?.on || []);
   const off = new Set(prefs?.off || []);
   if (column && isOn(column, prefs)) {

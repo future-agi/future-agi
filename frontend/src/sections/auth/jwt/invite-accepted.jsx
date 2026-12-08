@@ -20,6 +20,7 @@ import { useNavigate, useLocation } from "react-router-dom";
 import { useParams } from "src/routes/hooks";
 import { useAuthContext } from "src/auth/hooks";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
+import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 import RightSectionAuth from "./RightSectionAuth";
 import { redirectToLoginWithNotice } from "./password-success-notice";
 
@@ -385,7 +386,11 @@ export default function InviteAcceptedPage() {
   };
 
   return (
-    <Box sx={{ width: "100%", height: "100vh", display: "flex" }}>
+    // Session replay masks text and input values inside this root.
+    <Box
+      className={AUTH_REPLAY_MASK_CLASS}
+      sx={{ width: "100%", height: "100vh", display: "flex" }}
+    >
       <Box
         sx={{
           width: "50%",

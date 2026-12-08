@@ -960,9 +960,8 @@ function CustomizeTab({ world }) {
           sx={INPUT_SX}
         />
         <Typography sx={{ ...T12, color: "text.secondary" }}>
-          {
-            "The builder starts from this world's records, tools and rules, adds your change, and shows the design for you to approve before it builds. The copy is your organization's; use it with any agent once it's saved."
-          }
+          You approve the design before it builds, then use the copy with any
+          agent.
         </Typography>
         {error && <Alert severity="error">{error}</Alert>}
       </Stack>
