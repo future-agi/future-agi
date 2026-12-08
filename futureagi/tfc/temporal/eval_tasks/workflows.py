@@ -213,8 +213,11 @@ _MAX_CLAIM_OUTCOME_UNKNOWN_WAITS = 12
 # read kill switch, a failed items query or schema probe) ends the reconcile
 # activity with this retryable type (``activities.SELECTION_DEFERRED_TYPE``)
 # once its own retries are spent. A continuous task defers it to its next poll
-# like exhausted read pressure. A historical task waits and selects again, for
-# as long as the task stays active, instead of failing: the first wait is
+# like exhausted read pressure, behind its own marker
+# (``_CONTINUOUS_SELECTION_DEFERRAL_PATCH``): a history that recorded the
+# read-budget marker before this type existed failed the task on it, and
+# replays that way. A historical task waits and selects again, for as long as
+# the task stays active, instead of failing: the first wait is
 # ``_SELECTION_DEFER_INITIAL_SECONDS``, each later one twice the last, up to
 # ``_SELECTION_DEFER_MAX_SECONDS``. Histories without the marker keep failing.
 #
@@ -225,6 +228,7 @@ _MAX_CLAIM_OUTCOME_UNKNOWN_WAITS = 12
 # unchanged. The historical marker covers both the wait and the stop.
 _SELECTION_DEFERRED_TYPE = "EvalTaskSelectionDeferred"
 _HISTORICAL_UNREADABLE_SELECTION_PATCH = "historical-eval-unreadable-selection-v1"
+_CONTINUOUS_SELECTION_DEFERRAL_PATCH = "continuous-eval-selection-deferral-v1"
 _CONTINUOUS_SELECTION_PAUSE_PATCH = "continuous-eval-unreadable-selection-pause-v1"
 _SELECTION_DEFER_INITIAL_SECONDS = 30
 _SELECTION_DEFER_MAX_SECONDS = 300
@@ -384,6 +388,11 @@ async def _reconcile_continuous(task_id: str) -> bool:
     ``EvalTaskDatabaseUnavailable``, and anything else reaches the workflow's
     terminal fail path.
 
+    A deferred row selection consults its own marker, never the read-budget
+    one: a history that recorded the read-budget marker and later failed the
+    task on a deferred selection (an older workflow worker) replays that
+    failure unchanged.
+
     A reconcile that paused the task (its row selection can never be read
     exactly) returns an ``inactive_status`` and proves no row set, so it also
     returns False: nothing is claimed, and the next state check ends the run.
@@ -394,13 +403,17 @@ async def _reconcile_continuous(task_id: str) -> bool:
     try:
         reconciled = await _reconcile(task_id)
     except Exception as exc:
-        if not _is_retryable_reconcile_budget_error(exc):
+        if _is_selection_deferred_error(exc):
+            marker = _CONTINUOUS_SELECTION_DEFERRAL_PATCH
+        elif _is_retryable_reconcile_budget_error(exc):
+            marker = _CONTINUOUS_RECONCILE_BUDGET_DEFERRAL_PATCH
+        else:
             raise
         # Old histories that already observed the terminal activity failure
         # must retain the pre-fix fail-task command sequence during replay.
         # New/open executions record this marker at the first divergent failure
         # and may safely enter the durable defer/retry loop.
-        if not workflow.patched(_CONTINUOUS_RECONCILE_BUDGET_DEFERRAL_PATCH):
+        if not workflow.patched(marker):
             raise
         return False
     if reconciled.get("inactive_status") is not None and workflow.patched(

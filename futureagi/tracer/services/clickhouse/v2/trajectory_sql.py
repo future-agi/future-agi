@@ -54,12 +54,17 @@ Scope gate
     attribute reads keep it (also under the kill switch) instead of
     rebuilding or refusing. A content filter there still carries a row-local
     guard (``inline_scope_guard_sql``): a compacted row the gate could not
-    see (a project's very first compacted span on a replica that does not
-    have its items yet, or items lost outright) fails the statement rather
-    than match its preview. Session first/last messages read there (the
+    see fails the statement rather than match its preview, with
+    ``LOGICAL_CONTENT_NOT_YET_VISIBLE`` when it can be replica lag (a
+    project's very first compacted span, written within
+    ``FRESH_MISSING_WINDOW``, on a replica that does not have its items yet)
+    and ``LOGICAL_CONTENT_UNAVAILABLE`` otherwise (items lost outright, an
+    unreadable envelope). Session first/last messages read there (the
     message filter-value picker, the session list's message filters and
-    sorts, the session graph's message filters) carry the same guard on the
-    stored input they aggregate (``inline_scope_guard_text_sql``). Span
+    sorts, the session graph's message filters) carry a guard on the stored
+    input they aggregate (``inline_scope_guard_text_sql``), which always
+    fails with ``LOGICAL_CONTENT_UNAVAILABLE``: not every one of those
+    readers' rows carries the span's write time. Span
     content sorts and attribute reads have no such guard. Positive answers
     are cached; a probe error counts as compacted.
 
@@ -668,15 +673,45 @@ def logical_text_join_sql(
     return join, text
 
 
+def _compacted_row_may_be_lagging_sql(side: LogicalSide, alias: str = "") -> str:
+    """Whether a compacted row can still be waiting for its items on this
+    replica: its envelope is a v2 template for ``side`` (the relation's
+    ``lc_v2``) and the row was written within ``FRESH_MISSING_WINDOW`` (the
+    relation's ``lc_fresh``). Never NULL (a NULL write time is not fresh), so
+    a marker on this value and one on its negation cover every compacted
+    row."""
+    a = _q(alias)
+    s = side.envelope_key
+    return (
+        f"ifNull(toUInt8(isValidJSON({a}payload_envelope) "
+        f"AND JSONType({a}payload_envelope) = 'Object' "
+        f"AND JSONExtractInt({a}payload_envelope, 'v') = {ENVELOPE_VERSION} "
+        f"AND JSONType({a}payload_envelope, '{s}') = 'Object' "
+        f"AND JSONType({a}payload_envelope, '{s}', 'g') = 'Array' "
+        f"AND {a}created_at >= now64(6, 'UTC') - INTERVAL {_FRESH_SECONDS} SECOND"
+        "), 0)"
+    )
+
+
 def inline_scope_guard_sql(side: LogicalSide, predicate: str, alias: str = "") -> str:
     """``predicate`` (the dev SQL) for a scope the gate found without items,
-    failing a row that is compacted all the same (its items gone, or not yet
-    visible on this replica) with ``LOGICAL_CONTENT_UNAVAILABLE`` instead of
-    matching its preview. Row-local and added arithmetically, like the
-    logical predicate's own markers."""
+    failing a row that is compacted all the same instead of matching its
+    preview. Row-local and added arithmetically, like the logical predicate's
+    own markers.
+
+    The markers follow ``trajectory_hydration``: a row with a v2 template
+    written within ``FRESH_MISSING_WINDOW`` (its items can still be on their
+    way to this replica) fails with ``LOGICAL_CONTENT_NOT_YET_VISIBLE``,
+    which is retried; any other compacted row (items gone, an unreadable or
+    non-v2 envelope) with ``LOGICAL_CONTENT_UNAVAILABLE``, which is not. The
+    rows ``alias`` names must carry the span's ``created_at``."""
+    compacted = f"(NOT {side_is_inline_sql(side, alias)})"
+    lagging = _compacted_row_may_be_lagging_sql(side, alias)
     return (
-        f"((({predicate}) + throwIf(NOT {side_is_inline_sql(side, alias)}, "
-        f"'{LOGICAL_CONTENT_UNAVAILABLE}')) != 0)"
+        f"((({predicate})"
+        f" + throwIf({compacted} AND {lagging}, '{LOGICAL_CONTENT_NOT_YET_VISIBLE}')"
+        f" + throwIf({compacted} AND NOT {lagging}, '{LOGICAL_CONTENT_UNAVAILABLE}'))"
+        " != 0)"
     )
 
 
@@ -687,7 +722,9 @@ def inline_scope_guard_text_sql(side: LogicalSide, alias: str = "") -> str:
 
     The value form of ``inline_scope_guard_sql``, for readers that select or
     aggregate the text itself (session first/last messages). Row-local: only
-    a row whose value the statement computes can fail it."""
+    a row whose value the statement computes can fail it. Unlike the
+    predicate form it does not tell replica lag apart: not every reader's
+    rows carry the span's write time."""
     a = _q(alias)
     return (
         f"if(throwIf(NOT {side_is_inline_sql(side, alias)}, "

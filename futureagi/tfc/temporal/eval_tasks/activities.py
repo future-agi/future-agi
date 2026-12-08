@@ -195,13 +195,18 @@ def _selection_refusal(exc: BaseException) -> Exception | None:
     return logical_content_error(exc)
 
 
-def _selection_refusal_retryable(refusal: Exception) -> bool:
+def _selection_refusal_retryable(refusal: Exception, read_state=None) -> bool:
     """Whether selecting again later can succeed.
 
     A ``TrajectoryHydrationUnavailable`` says so itself (``retryable``: lag,
     the read kill switch, a failed items query or schema probe). Content
     reported gone while the kill switch is on comes back when the switch is
-    lifted, so it is retryable then; otherwise it is not."""
+    lifted, so it is retryable then; otherwise it is not.
+
+    ``read_state`` is the state the refused selection read its content
+    under. It decides, so a switch lifted after the refusal still defers
+    (the next selection reads the content). Only a selection that read no
+    state (None) is decided by the state read now."""
     from tracer.services.clickhouse.v2.trajectory_hydration import (
         TrajectoryHydrationUnavailable,
         TrajectoryReadState,
@@ -210,6 +215,8 @@ def _selection_refusal_retryable(refusal: Exception) -> bool:
 
     if isinstance(refusal, TrajectoryHydrationUnavailable):
         return refusal.retryable
+    if read_state is not None:
+        return read_state is TrajectoryReadState.KILLED
     try:
         return trajectory_read_state() is TrajectoryReadState.KILLED
     except TrajectoryHydrationUnavailable:
@@ -276,7 +283,9 @@ def _pause_unreadable_selection_sync(task_id: str, code: str) -> dict:
         close_old_connections()
 
 
-def _unreadable_selection_sync(task_id: str, refusal: Exception) -> dict:
+def _unreadable_selection_sync(
+    task_id: str, refusal: Exception, read_state=None
+) -> dict:
     """Answer a row selection that span content refused.
 
     A refusal that can clear raises the retryable ``EvalTaskSelectionDeferred``
@@ -284,10 +293,12 @@ def _unreadable_selection_sync(task_id: str, refusal: Exception) -> dict:
     retry policy selects again with backoff, then the workflow waits and
     selects again, and the task is never failed for it. A refusal that cannot
     clear pauses the task with its reason (``_pause_unreadable_selection_sync``)
-    and returns that result.
+    and returns that result. ``read_state`` is the trajectory read state the
+    refused selection used (None when it read none), see
+    ``_selection_refusal_retryable``.
     """
     code = str(getattr(refusal, "code", "") or _CONTENT_UNAVAILABLE_CODE)
-    if _selection_refusal_retryable(refusal):
+    if _selection_refusal_retryable(refusal, read_state):
         logger.warning("eval_task_selection_deferred", task_id=str(task_id), code=code)
         raise ApplicationError(
             _SELECTION_DEFERRED_MESSAGE.format(code=code),
@@ -825,9 +836,17 @@ async def reconcile_eval_task_activity(
         EvalTaskReadBudgetExceeded,
         EvalTaskSelectionRejected,
     )
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        ReadStateSnapshot,
+        lazy_read_state_snapshot,
+    )
     from tracer.services.eval_tasks.sampling.errors import SamplingReconcileBusy
     from tracer.services.eval_tasks.sampling.service import reconcile_lease_duration
 
+    # The trajectory read state the last selection used: its first read is
+    # kept for the rest of that selection, so a refusal is classified by the
+    # state it was read under (``_unreadable_selection_sync``).
+    selection_read_state = ReadStateSnapshot()
     try:
         async with Heartbeater():
             # A reconcile that was killed or cancelled (deploy, pause + rerun)
@@ -847,10 +866,12 @@ async def reconcile_eval_task_activity(
                 else {}
             )
             while True:
+                selection_read_state = ReadStateSnapshot()
                 try:
-                    result = await otel_sync_to_async(
-                        _reconcile_sync, thread_sensitive=False
-                    )(input.task_id, **guard)
+                    with lazy_read_state_snapshot(selection_read_state):
+                        result = await otel_sync_to_async(
+                            _reconcile_sync, thread_sensitive=False
+                        )(input.task_id, **guard)
                     break
                 except SamplingReconcileBusy:
                     if _busy_clock() >= busy_deadline:
@@ -891,7 +912,7 @@ async def reconcile_eval_task_activity(
             raise
         result = await otel_sync_to_async(
             _unreadable_selection_sync, thread_sensitive=False
-        )(input.task_id, refusal)
+        )(input.task_id, refusal, selection_read_state.state)
     return ReconcileActivityOutput(
         task_id=result["task_id"],
         created=result["created"],

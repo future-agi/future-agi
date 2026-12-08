@@ -2022,19 +2022,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.bad_request("Span filter configuration is invalid")
         except FilterPrincipalContextError as exc:
             return self._gm.bad_request(str(exc))
+        except _TRAJECTORY_READ_ERRORS:
+            raise  # 503 (Retry-After when retryable) from the global handler
         except Exception as exc:
-            from tracer.services.clickhouse.v2.trajectory_hydration import (
-                TrajectoryHydrationUnavailable,
-            )
-
-            # Trajectory content that cannot be read right now (items not yet
-            # visible, an items query failure, a refused logical read) is
-            # answered here with a 503.
-            if (
-                is_read_budget_error(exc)
-                or is_clickhouse_query_error(exc)
-                or isinstance(exc, TrajectoryHydrationUnavailable)
-            ):
+            if is_read_budget_error(exc) or is_clickhouse_query_error(exc):
                 logger.warning(
                     "span_list_query_unavailable",
                     project_version_id=str(project_version_id),

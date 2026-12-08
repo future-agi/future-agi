@@ -270,19 +270,34 @@ def test_logical_content_missing_item_raises_not_empty_match(
     assert typed.code == trajectory_sql.LOGICAL_CONTENT_ERROR_CODES[marker]
 
 
+@pytest.mark.parametrize(
+    ("created_at", "code"),
+    [
+        (OLD, "logical_content_unavailable"),
+        (None, "logical_content_not_yet_visible"),
+    ],
+    ids=["old_span_gone", "fresh_span_lag"],
+)
 @pytest.mark.parametrize("op", ["contains", "not_contains"])
-def test_compacted_row_in_scope_without_items_fails_not_preview_match(ch, op):
+def test_compacted_row_in_scope_without_items_fails_not_preview_match(
+    ch, op, created_at, code
+):
     """The scope gate finds no item for a project whose compacted span lost
     them all (or whose first items this replica does not have yet); the
     dev predicate it keeps still fails on that row instead of matching the
-    preview, and passes on the project's inline rows."""
+    preview, and passes on the project's inline rows. A span written within
+    the fresh window can be replica lag, so it fails with the retryable
+    marker; an older one with the marker for content that is gone."""
     _database, http, native = ch
     project_id = str(uuid.uuid4())
     payload = next(
         p for p in PAYLOADS if p["case"] == "long_history_over_preview_limit"
     )
+    compacted = _compact_copy(payload, project_id)
+    if created_at is None:
+        compacted.pop("created_at")
     inline = {**_inline_copy(payload, project_id), "id": "i" + payload["span_id"][1:]}
-    _insert(http, "spans", [_compact_copy(payload, project_id), inline])
+    _insert(http, "spans", [compacted, inline])
     with (
         pinned_read_state(TrajectoryReadState.READY),
         trajectory_sql.pinned_compacted_scope(False),
@@ -305,7 +320,8 @@ def test_compacted_row_in_scope_without_items_fails_not_preview_match(ch, op):
         )
     typed = trajectory_sql.logical_content_error(caught.value)
     assert typed is not None, str(caught.value)[:500]
-    assert typed.code == "logical_content_unavailable"
+    assert typed.code == code
+    assert typed.retryable is (created_at is None)
 
 
 def _broken_copy(payload: dict, project_id: str, how: str) -> dict:
@@ -362,6 +378,36 @@ def test_unrebuildable_row_fails_only_statements_that_read_it(ch, how, op):
         native.execute(
             f"SELECT id FROM spans WHERE project_id = %(project_id)s AND {where}",
             bound,
+        )
+    typed = trajectory_sql.logical_content_error(caught.value)
+    assert typed is not None, str(caught.value)[:500]
+    assert typed.code == "logical_content_unavailable"
+    assert not typed.retryable
+
+
+def test_fresh_unreadable_row_the_gate_missed_is_not_lag(ch):
+    """In a scope the gate found without items, a compacted span written
+    moments ago whose envelope this reader cannot read is not waiting for its
+    items: the inline-scope guard fails it with the non-retryable marker at
+    once, not with the replica-lag one."""
+    _database, http, native = ch
+    project_id = str(uuid.uuid4())
+    payload = next(
+        p for p in PAYLOADS if p["case"] == "long_history_over_preview_limit"
+    )
+    _insert(http, "spans", [_broken_copy(payload, project_id, "envelope_v3")])
+    with (
+        pinned_read_state(TrajectoryReadState.READY),
+        trajectory_sql.pinned_compacted_scope(False),
+    ):
+        where, params = ClickHouseFilterBuilderV2(
+            project_id=project_id, query_mode=ClickHouseFilterBuilderV2.QUERY_MODE_SPAN
+        ).translate([_content_filter("input", "contains", PREVIEW)])
+    assert "trajectory_items" not in where
+    with pytest.raises(Exception) as caught:
+        native.execute(
+            f"SELECT id FROM spans WHERE project_id = %(project_id)s AND {where}",
+            {**params, "project_id": project_id},
         )
     typed = trajectory_sql.logical_content_error(caught.value)
     assert typed is not None, str(caught.value)[:500]
@@ -638,6 +684,84 @@ def test_trace_list_builder_content_filter_items_v1_equals_inline(ch):
 
     assert trace_ids(INLINE) == expected
     assert trace_ids(COMPACT) == expected
+
+
+# --------------------------------------------------------------------------- #
+# A scope the gate found without items: the list builders keep the dev
+# predicate under the inline-scope guard, which reads each row's write time.
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("op", ["contains", "not_contains"])
+def test_span_list_builder_runs_the_inline_scope_guard(ch, op):
+    from tracer.services.clickhouse.v2.query_builders.span_list import (
+        SpanListQueryBuilderV2,
+    )
+
+    _database, _http, native = ch
+    payload = next(
+        p for p in PAYLOADS if p["case"] == "long_history_over_preview_limit"
+    )
+    text = payload["input"]
+    item = _content_filter("input", op, text[len(text) // 2 : len(text) // 2 + 10])
+    expected = _matching_ids(native, INLINE, item)
+    with (
+        pinned_read_state(TrajectoryReadState.READY),
+        trajectory_sql.pinned_compacted_scope(False),
+    ):
+        builder = SpanListQueryBuilderV2(
+            project_id=INLINE,
+            page_number=0,
+            page_size=50,
+            filters=[_WINDOW, item],
+            sort_params=[],
+            eval_config_ids=[],
+            annotation_label_ids=[],
+        )
+        sql, params = builder.build()
+        count_sql, count_params = builder.build_count_query()
+    for statement in (sql, count_sql):
+        assert trajectory_sql.LOGICAL_CONTENT_NOT_YET_VISIBLE in statement
+        assert "trajectory_items" not in statement
+    rows, columns = native.execute(sql, params, with_column_types=True)
+    names = [name for name, _type in columns]
+    position = names.index("span_id") if "span_id" in names else names.index("id")
+    assert {row[position] for row in rows} == expected
+    assert native.execute(count_sql, count_params)[0][0] == len(expected)
+
+
+def test_trace_list_builder_runs_the_inline_scope_guard(ch):
+    from tracer.services.clickhouse.v2.query_builders.trace_list import (
+        TraceListQueryBuilderV2,
+    )
+
+    _database, _http, native = ch
+    payload = next(
+        p for p in PAYLOADS if p["case"] == "long_history_over_preview_limit"
+    )
+    text = payload["input"]
+    item = _content_filter(
+        "input", "contains", text[len(text) // 2 : len(text) // 2 + 10]
+    )
+    trace_of = {p["span_id"]: p["trace_id"] for p in PAYLOADS}
+    expected = {trace_of[s] for s in _matching_ids(native, INLINE, item)}
+    assert payload["trace_id"] in expected
+    with (
+        pinned_read_state(TrajectoryReadState.READY),
+        trajectory_sql.pinned_compacted_scope(False),
+    ):
+        sql, params = TraceListQueryBuilderV2(
+            project_id=INLINE,
+            page_number=0,
+            page_size=50,
+            filters=[_WINDOW, item],
+            sort_params=[],
+            eval_config_ids=[],
+            annotation_label_ids=[],
+        ).build()
+    assert trajectory_sql.LOGICAL_CONTENT_NOT_YET_VISIBLE in sql
+    assert "trajectory_items" not in sql
+    rows, columns = native.execute(sql, params, with_column_types=True)
+    position = [name for name, _type in columns].index("trace_id")
+    assert {row[position] for row in rows} == expected
 
 
 # --------------------------------------------------------------------------- #

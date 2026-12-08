@@ -1132,31 +1132,6 @@ def test_session_eval_logs_returns_sanitized_500_for_query_defects(monkeypatch, 
     _assert_sanitized_500(response)
 
 
-@pytest.mark.unit
-@pytest.mark.parametrize(
-    "code",
-    [
-        "items_not_yet_visible",
-        "items_query_failed",
-        "logical_content_not_yet_visible",
-    ],
-)
-def test_version_span_list_answers_trajectory_unavailable_with_503(monkeypatch, code):
-    """A page whose trajectory content cannot be read right now is the same
-    retryable 503 the observe span list and the trace list answer, not the
-    generic "could not be loaded" 400."""
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        TrajectoryHydrationUnavailable,
-    )
-
-    response = _span_version_list_call(
-        monkeypatch, TrajectoryHydrationUnavailable(code)
-    )
-
-    _assert_sanitized_503(response)
-    assert _result(response) == "Span data is temporarily unavailable. Please retry."
-
-
 # Trajectory reads that cannot be answered exactly: a retryable hydration
 # refusal, the kill switch, a refusal that will not change, and content that
 # is gone. Only the retryable ones are answered with Retry-After.
@@ -1210,6 +1185,21 @@ def test_observe_span_list_leaves_trajectory_errors_to_the_global_handler(
 
     def call(error):
         return _span_list_call(monkeypatch, error)
+
+    _assert_global_trajectory_503(call, code, retry_after)
+
+
+@pytest.mark.unit
+@_TRAJECTORY_REFUSALS
+def test_version_span_list_leaves_trajectory_errors_to_the_global_handler(
+    monkeypatch, code, retry_after
+):
+    """The version span list answers a trajectory refusal like the observe
+    span list: a refusal that will not change is never told to retry, and
+    content that is gone is not the generic "could not be loaded" 400."""
+
+    def call(error):
+        return _span_version_list_call(monkeypatch, error)
 
     _assert_global_trajectory_503(call, code, retry_after)
 

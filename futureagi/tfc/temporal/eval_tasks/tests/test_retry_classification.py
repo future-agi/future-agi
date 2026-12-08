@@ -8,6 +8,7 @@ from temporalio.exceptions import ActivityError, ApplicationError
 from tfc.temporal.eval_tasks.types import ContinuousDrainState, EvalTaskWorkflowInput
 from tfc.temporal.eval_tasks.workflows import (
     _CONTINUOUS_RECONCILE_BUDGET_DEFERRAL_PATCH,
+    _CONTINUOUS_SELECTION_DEFERRAL_PATCH,
     _CONTINUOUS_SELECTION_PAUSE_PATCH,
     _HISTORICAL_UNREADABLE_SELECTION_PATCH,
     ContinuousEvalTaskWorkflow,
@@ -338,6 +339,55 @@ async def test_new_continuous_history_defers_a_deferred_selection(monkeypatch) -
     monkeypatch.setattr(workflows.workflow, "patched", patched)
 
     assert await _reconcile_continuous("task-id") is False
+    assert patch_ids == [_CONTINUOUS_SELECTION_DEFERRAL_PATCH]
+
+
+@pytest.mark.asyncio
+async def test_a_deferred_selection_never_consults_the_read_budget_marker(
+    monkeypatch,
+) -> None:
+    """A history recorded by an older workflow worker failed the task on a
+    deferred selection, even with the read-budget marker recorded earlier in
+    the run. Only the selection marker decides, so that history (which does
+    not hold it) replays its failure."""
+    import tfc.temporal.eval_tasks.workflows as workflows
+
+    failure = _deferred_selection()
+    patch_ids: list[str] = []
+
+    async def fail_reconcile(_task_id: str) -> None:
+        raise failure
+
+    def patched(patch_id: str) -> bool:
+        patch_ids.append(patch_id)
+        return patch_id == _CONTINUOUS_RECONCILE_BUDGET_DEFERRAL_PATCH
+
+    monkeypatch.setattr(workflows, "_reconcile", fail_reconcile)
+    monkeypatch.setattr(workflows.workflow, "patched", patched)
+
+    with pytest.raises(ActivityError) as captured:
+        await _reconcile_continuous("task-id")
+    assert captured.value is failure
+    assert patch_ids == [_CONTINUOUS_SELECTION_DEFERRAL_PATCH]
+
+
+@pytest.mark.asyncio
+async def test_read_pressure_never_consults_the_selection_marker(monkeypatch) -> None:
+    import tfc.temporal.eval_tasks.workflows as workflows
+
+    patch_ids: list[str] = []
+
+    async def fail_reconcile(_task_id: str) -> None:
+        raise _budget_error()
+
+    def patched(patch_id: str) -> bool:
+        patch_ids.append(patch_id)
+        return True
+
+    monkeypatch.setattr(workflows, "_reconcile", fail_reconcile)
+    monkeypatch.setattr(workflows.workflow, "patched", patched)
+
+    assert await _reconcile_continuous("task-id") is False
     assert patch_ids == [_CONTINUOUS_RECONCILE_BUDGET_DEFERRAL_PATCH]
 
 
@@ -625,3 +675,19 @@ def test_unreadable_selection_markers_are_pinned() -> None:
         _CONTINUOUS_SELECTION_PAUSE_PATCH
         == "continuous-eval-unreadable-selection-pause-v1"
     )
+    assert (
+        _CONTINUOUS_SELECTION_DEFERRAL_PATCH == "continuous-eval-selection-deferral-v1"
+    )
+    # The read-budget marker predates the selection deferral and keeps its
+    # name; the deferral never reuses it.
+    assert (
+        _CONTINUOUS_RECONCILE_BUDGET_DEFERRAL_PATCH
+        == "continuous-eval-reconcile-budget-deferral-v1"
+    )
+    markers = {
+        _CONTINUOUS_RECONCILE_BUDGET_DEFERRAL_PATCH,
+        _CONTINUOUS_SELECTION_DEFERRAL_PATCH,
+        _CONTINUOUS_SELECTION_PAUSE_PATCH,
+        _HISTORICAL_UNREADABLE_SELECTION_PATCH,
+    }
+    assert len(markers) == 4

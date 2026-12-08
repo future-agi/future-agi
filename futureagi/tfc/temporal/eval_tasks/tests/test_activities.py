@@ -328,6 +328,116 @@ async def test_content_gone_pauses_unless_the_kill_switch_hides_it(
 
 
 @pytest.mark.asyncio
+async def test_content_hidden_by_a_kill_switch_lifted_since_still_waits(monkeypatch):
+    """The selection read its content while the kill switch was on and was
+    refused; the switch is lifted before the refusal is classified. The state
+    the selection used decides, so the task waits (the next selection reads
+    the content) instead of pausing until someone resumes it."""
+    from temporalio.exceptions import ApplicationError
+
+    import tracer.services.clickhouse.v2.trajectory_hydration as hydration
+    from tfc.temporal.eval_tasks.types import ReconcileActivityInput
+
+    switch = {"on": True}
+    ready = hydration.TrajectoryReadState.READY
+    monkeypatch.setattr(hydration, "_base_read_state", lambda _probe: ready)
+    monkeypatch.setattr(hydration, "_kill_switch", lambda: switch["on"])
+
+    def refuse_under_the_switch(_task_id):
+        killed = hydration.TrajectoryReadState.KILLED
+        assert hydration.trajectory_read_state() is killed
+        switch["on"] = False
+        # The rest of the selection keeps the state it started with.
+        assert hydration.trajectory_read_state() is killed
+        raise hydration.TrajectoryContentUnavailable(surface="span_activity")
+
+    activities, paused = _refused_selection(monkeypatch, RuntimeError("unused"))
+    monkeypatch.setattr(activities, "_reconcile_sync", refuse_under_the_switch)
+
+    with pytest.raises(ApplicationError) as captured:
+        await activities.reconcile_eval_task_activity(
+            ReconcileActivityInput(task_id="task-id")
+        )
+
+    assert captured.value.type == "EvalTaskSelectionDeferred"
+    assert captured.value.non_retryable is False
+    assert paused == []
+    # A state read now is READY: deciding by it would have paused the task.
+    assert hydration.trajectory_read_state() is hydration.TrajectoryReadState.READY
+
+
+@pytest.mark.asyncio
+async def test_the_selection_state_is_kept_across_the_selection_thread(monkeypatch):
+    """The selection runs in a worker thread (``otel_sync_to_async``), not in
+    the activity's own: the state it reads there is still the state its
+    refusal is classified by."""
+    import threading
+
+    from temporalio.exceptions import ApplicationError
+
+    import tfc.temporal.eval_tasks.activities as activities
+    import tracer.services.clickhouse.v2.trajectory_hydration as hydration
+    from tfc.temporal.eval_tasks.types import ReconcileActivityInput
+
+    real_sync_to_async = activities.otel_sync_to_async
+    switch = {"on": True}
+    threads = []
+    ready = hydration.TrajectoryReadState.READY
+    monkeypatch.setattr(hydration, "_base_read_state", lambda _probe: ready)
+    monkeypatch.setattr(hydration, "_kill_switch", lambda: switch["on"])
+
+    def refuse_under_the_switch(_task_id):
+        threads.append(threading.get_ident())
+        killed = hydration.TrajectoryReadState.KILLED
+        assert hydration.trajectory_read_state() is killed
+        switch["on"] = False
+        raise hydration.TrajectoryContentUnavailable(surface="span_activity")
+
+    activities, paused = _refused_selection(monkeypatch, RuntimeError("unused"))
+    monkeypatch.setattr(activities, "otel_sync_to_async", real_sync_to_async)
+    monkeypatch.setattr(activities, "_reconcile_sync", refuse_under_the_switch)
+
+    with pytest.raises(ApplicationError) as captured:
+        await activities.reconcile_eval_task_activity(
+            ReconcileActivityInput(task_id="task-id")
+        )
+
+    assert threads and threads[0] != threading.get_ident()
+    assert captured.value.type == "EvalTaskSelectionDeferred"
+    assert paused == []
+
+
+@pytest.mark.parametrize(
+    ("selection_state", "current_state", "retryable"),
+    [
+        ("killed", "ready", True),
+        ("ready", "killed", False),
+        (None, "killed", True),
+        (None, "ready", False),
+    ],
+)
+def test_content_gone_is_classified_by_the_state_its_selection_used(
+    selection_state, current_state, retryable
+):
+    """Only a selection that read no state is decided by the state now."""
+    import tfc.temporal.eval_tasks.activities as activities
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryContentUnavailable,
+        TrajectoryReadState,
+        pinned_read_state,
+    )
+
+    used = None if selection_state is None else TrajectoryReadState(selection_state)
+    with pinned_read_state(TrajectoryReadState(current_state)):
+        assert (
+            activities._selection_refusal_retryable(
+                TrajectoryContentUnavailable(surface="span_activity"), used
+            )
+            is retryable
+        )
+
+
+@pytest.mark.asyncio
 async def test_an_untyped_logical_content_marker_is_classified(monkeypatch):
     """A ClickHouse statement failed by a logical-content marker that reached
     the activity untyped is read by its marker: not yet visible waits."""

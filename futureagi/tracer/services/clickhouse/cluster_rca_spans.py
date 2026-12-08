@@ -350,8 +350,9 @@ def _rca_dev_text_preds(include_traj: bool) -> tuple[str, str]:
     While pointers are projected (READY or KILLED) these run only in a scope
     the item gate found without items, so the stored column is the content;
     each carries ``inline_scope_guard_sql`` so a compacted row the gate could
-    not see fails the statement (``LOGICAL_CONTENT_UNAVAILABLE``) rather than
-    match its preview. NOT_READY keeps the dev SQL byte for byte."""
+    not see fails the statement rather than match its preview (not yet
+    visible, which is retryable, when it can be replica lag; unavailable
+    otherwise). NOT_READY keeps the dev SQL byte for byte."""
     preds = (
         "positionCaseInsensitive(input, %(q)s) > 0",
         "positionCaseInsensitive(output, %(q)s) > 0",

@@ -842,11 +842,11 @@ def test_inline_only_scope_keeps_dev_sql_in_every_state(state):
         where, params = _translate(state, _filter("input", "contains", "abc"))
         # The dev predicate, plus a row-local guard that fails a compacted row
         # the gate could not see instead of matching its preview.
-        assert where == (
-            "(((positionUTF8(toString(input), toString(%(col_1)s)) > 0) + "
-            f"throwIf(NOT {trajectory_sql.side_is_inline_sql(trajectory_sql.INPUT_SIDE)}, "
-            f"'{trajectory_sql.LOGICAL_CONTENT_UNAVAILABLE}')) != 0)"
+        dev = "positionUTF8(toString(input), toString(%(col_1)s)) > 0"
+        assert where == trajectory_sql.inline_scope_guard_sql(
+            trajectory_sql.INPUT_SIDE, dev
         )
+        assert where.startswith(f"((({dev}) + throwIf(")
         assert "trajectory_items" not in where
         assert params == {"col_1": "abc"}
         where, _params = _translate(state, _filter("first_message", "contains", "a"))
@@ -857,6 +857,49 @@ def test_inline_only_scope_keeps_dev_sql_in_every_state(state):
         trajectory_sql.refuse_promoted_attribute_sql(
             "input.value", surface="t", state=state, project_ids=[PROJECT_ID]
         )
+
+
+def test_inline_scope_guard_tells_replica_lag_from_content_that_is_gone():
+    """A compacted row in a scope the gate found without items fails the
+    statement either way. One with a v2 template written within the fresh
+    window (the relation's own lag test) can still be waiting for its items
+    on this replica: not yet visible, which is retried. Any other is
+    unavailable, which is not. A NULL write time is not fresh, so every
+    compacted row meets exactly one of the two markers."""
+    side = trajectory_sql.INPUT_SIDE
+    window = int(trajectory_sql.FRESH_MISSING_WINDOW.total_seconds())
+    compacted = f"(NOT {trajectory_sql.side_is_inline_sql(side, 's')})"
+    lagging = (
+        "ifNull(toUInt8(isValidJSON(s.payload_envelope) "
+        "AND JSONType(s.payload_envelope) = 'Object' "
+        "AND JSONExtractInt(s.payload_envelope, 'v') = 2 "
+        "AND JSONType(s.payload_envelope, 'in') = 'Object' "
+        "AND JSONType(s.payload_envelope, 'in', 'g') = 'Array' "
+        f"AND s.created_at >= now64(6, 'UTC') - INTERVAL {window} SECOND), 0)"
+    )
+    nyv = trajectory_sql.LOGICAL_CONTENT_NOT_YET_VISIBLE
+    unavailable = trajectory_sql.LOGICAL_CONTENT_UNAVAILABLE
+
+    guard = trajectory_sql.inline_scope_guard_sql(side, "s.input = %(q)s", "s")
+
+    assert guard == (
+        "(((s.input = %(q)s)"
+        f" + throwIf({compacted} AND {lagging}, '{nyv}')"
+        f" + throwIf({compacted} AND NOT {lagging}, '{unavailable}')) != 0)"
+    )
+    # The window is the one the logical relation uses for lag.
+    relation = trajectory_sql.logical_content_relation_sql(
+        side, project_sql="project_id = %(project_id)s"
+    )
+    assert f"INTERVAL {window} SECOND" in relation
+    # The guard names only CH25 columns, so the v2 rewrite leaves it alone.
+    assert rewrite_v1_sql_to_v2(guard) == guard
+    # The value form reads rows that need not carry the write time: it keeps
+    # the single non-retryable marker.
+    text = trajectory_sql.inline_scope_guard_text_sql(side, "s")
+    assert nyv not in text
+    assert "created_at" not in text
+    assert f"'{unavailable}'" in text
 
 
 def test_killed_compacted_scope_still_refuses_content():
@@ -879,7 +922,7 @@ def test_filter_builder_gates_on_its_own_project_ids(monkeypatch):
             query_mode=ClickHouseFilterBuilderV2.QUERY_MODE_SPAN,
         )
         where, _params = builder.translate([_filter("output", "equals", "x")])
-    assert where.startswith("(((output = %(col_1)s) + throwIf(NOT ")
+    assert where.startswith("(((output = %(col_1)s) + throwIf((NOT ")
     assert "trajectory_items" not in where
     assert asked == [frozenset({PROJECT_ID, "22222222-2222-4222-8222-222222222222"})]
 
