@@ -17,6 +17,7 @@ from django.db.models import Q
 from django.http import Http404
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
+from jinja2.runtime import Context
 from jinja2.sandbox import SandboxedEnvironment
 from rest_framework import viewsets
 from rest_framework.generics import CreateAPIView
@@ -576,8 +577,30 @@ TEMPLATE_FORMAT_MUSTACHE = "mustache"
 TEMPLATE_FORMAT_JINJA2 = "jinja2"
 DEFAULT_TEMPLATE_FORMAT = TEMPLATE_FORMAT_JINJA2
 
-# Jinja2 environment (reusable, sandboxed for security)
-_jinja2_env = SandboxedEnvironment()
+_MAX_JINJA_RENDER_CHARS = 1_000_000
+
+
+class PromptRenderLimitError(ValueError):
+    def __init__(self) -> None:
+        super().__init__(f"Prompt exceeds {_MAX_JINJA_RENDER_CHARS} characters.")
+
+
+class _PromptSandbox(SandboxedEnvironment):
+    intercepted_binops = frozenset({"*"})
+
+    def call_binop(self, context: Context, operator: str, left: Any, right: Any) -> Any:
+        if operator == "*":
+            text, count = (right, left) if isinstance(right, str) else (left, right)
+            if (
+                isinstance(text, str)
+                and isinstance(count, int)
+                and len(text) * count > _MAX_JINJA_RENDER_CHARS
+            ):
+                raise PromptRenderLimitError()
+        return super().call_binop(context, operator, left, right)
+
+
+_jinja2_env = _PromptSandbox()
 
 
 def render_template(
@@ -623,7 +646,15 @@ def render_template(
                 processed = processed.replace(
                     "{{ " + stripped + " }}", str(context.get(stripped, ""))
                 )
-        return _jinja2_env.from_string(processed).render(**safe_ctx)
+        remaining = _MAX_JINJA_RENDER_CHARS
+        chunks = []
+        for chunk in _jinja2_env.from_string(processed).generate(**safe_ctx):
+            if len(chunk) > remaining:
+                raise PromptRenderLimitError()
+            if chunk:
+                remaining -= len(chunk)
+                chunks.append(chunk)
+        return "".join(chunks)
 
     else:
         raise ValueError(
@@ -964,6 +995,8 @@ def process_text_with_media(
             processed_text = render_template(
                 text, context, template_format=effective_format
             )
+        except PromptRenderLimitError:
+            raise
         except Exception as render_error:
             logger.exception(
                 f"Template rendering failed: {render_error}. Template: {text[:200]}..."
@@ -1005,6 +1038,8 @@ def process_text_with_media(
                 )
 
             return response
+    except PromptRenderLimitError:
+        raise
     except ValueError as e:
         logger.exception(f"Error VALUEERROR text with media: {e}")
         raise e
@@ -2082,6 +2117,7 @@ class PreviewRunPromptColumnView(APIView):
                 provider=provider,
             )
 
+            run_prompt_config = config.get("run_prompt_config", {})
             responses = []
             value_infos: dict[str, Any] = {"metadata": {"usage": {}, "cost": {}}}
             for row in rows:
@@ -2093,6 +2129,7 @@ class PreviewRunPromptColumnView(APIView):
                         row_id=row.id,
                         col_id=None,
                         model_name=config.get("model", ""),
+                        template_format=run_prompt_config.get("template_format"),
                     )
                     if output_format != "audio":
                         messages = remove_empty_text_from_messages(messages)
@@ -2110,13 +2147,12 @@ class PreviewRunPromptColumnView(APIView):
                         tool_choice=config.get("tool_choice"),
                         tools=tools_config,
                         output_format=config.get("output_format", "string"),
-                        run_prompt_config=config.get("run_prompt_config"),
+                        run_prompt_config=run_prompt_config,
                         workspace_id=workspace_id,
                     )
                     response, value_infos = run_prompt.litellm_response()
 
                     # Check if showReasoningProcess is enabled to include thinking content
-                    run_prompt_config = config.get("run_prompt_config", {})
                     reasoning_config = run_prompt_config.get("reasoning", {})
                     show_reasoning = reasoning_config.get(
                         "showReasoningProcess"

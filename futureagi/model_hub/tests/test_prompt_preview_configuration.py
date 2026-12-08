@@ -14,6 +14,7 @@ from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManage
 from model_hub.models.api_key import ApiKey
 from model_hub.models.custom_models import CustomAIModel
 from model_hub.models.develop_dataset import Dataset, Row
+from model_hub.views import run_prompt
 
 pytestmark = pytest.mark.django_db
 
@@ -140,6 +141,40 @@ def test_supported_model_preserves_generated_rows(
     assert provider.call_count == rows
     for call in provider.call_args_list:
         assert call.kwargs["api_key"] == PROVIDER_KEY
+    assert_no_error_logs(logs)
+
+
+@pytest.mark.parametrize(
+    "template_format,expected",
+    [
+        ("mustache", COMPLETED),
+        ("f-string", COMPLETED),
+        ("jinja2", "Prompt exceeds 8 characters."),
+    ],
+)
+def test_preview_applies_character_limit_only_to_jinja(
+    auth_client,
+    preview_dataset,
+    provider_key,
+    provider,
+    monkeypatch,
+    template_format,
+    expected,
+) -> None:
+    monkeypatch.setattr(run_prompt, "_MAX_JINJA_RENDER_CHARS", 8)
+    body = payload(preview_dataset)
+    body["config"]["run_prompt_config"] = {"template_format": template_format}
+    body["config"]["messages"][0]["content"][0]["text"] = "abcdefghi"
+
+    with capture_logs() as logs:
+        response = auth_client.post(URL, body, format="json")
+
+    assert response.status_code == 200, response.json()
+    assert response.json()["result"]["responses"] == [expected]
+    if template_format == "jinja2":
+        provider.assert_not_called()
+    else:
+        provider.assert_called_once()
     assert_no_error_logs(logs)
 
 
