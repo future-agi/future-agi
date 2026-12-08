@@ -673,6 +673,7 @@ const TestPlayground = React.forwardRef(
       codeLanguage = "python",
       isSystemEval = false,
       onReadyChange,
+      useWorkingCopy = false,
     },
     ref,
   ) => {
@@ -998,6 +999,7 @@ const TestPlayground = React.forwardRef(
           {
             template_id: tid,
             ...(evalType !== "code" && model ? { model } : {}),
+            ...(useWorkingCopy ? { use_working_copy: true } : {}),
             error_localizer: errorLocalizerEnabled,
             config: {
               ...(runConfig ? { run_config: runConfig } : {}),
@@ -1056,6 +1058,7 @@ const TestPlayground = React.forwardRef(
       compositeAdhocConfig,
       executeCompositeAdhoc,
       handleCreditError,
+      useWorkingCopy,
     ]);
 
     // Expose runTest and switchToVersion to parent via ref
@@ -1401,6 +1404,7 @@ const TestPlayground = React.forwardRef(
                   onReadyChange={handleDatasetReady}
                   isComposite={isComposite}
                   compositeAdhocConfig={compositeAdhocConfig}
+                  useWorkingCopy={useWorkingCopy}
                 />
               )}
 
@@ -1419,6 +1423,7 @@ const TestPlayground = React.forwardRef(
                   onReadyChange={handleTracingReady}
                   isComposite={isComposite}
                   compositeAdhocConfig={compositeAdhocConfig}
+                  useWorkingCopy={useWorkingCopy}
                   hostsFilter
                 />
               )}
@@ -1438,6 +1443,7 @@ const TestPlayground = React.forwardRef(
                   onReadyChange={handleSimulationReady}
                   isComposite={isComposite}
                   compositeAdhocConfig={compositeAdhocConfig}
+                  useWorkingCopy={useWorkingCopy}
                 />
               )}
 
@@ -1864,6 +1870,7 @@ TestPlayground.propTypes = {
   codeLanguage: PropTypes.string,
   onReadyChange: PropTypes.func,
   isSystemEval: PropTypes.bool,
+  useWorkingCopy: PropTypes.bool,
 };
 
 export default TestPlayground;

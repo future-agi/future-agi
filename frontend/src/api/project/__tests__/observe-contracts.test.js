@@ -116,6 +116,53 @@ describe("Observe API response contracts", () => {
     expect(parseTraceGraphResponse(body)).toEqual(body.result);
   });
 
+  it("drops only a blank-timestamp point from a skill-version cohort", () => {
+    const bucket = "2026-11-01T00:00:00+00:00";
+    const point = (timestamp, value) => ({
+      timestamp,
+      value,
+      primary_traffic: 2,
+      traces: 2,
+      incomplete: 0,
+    });
+    const cohort = (version, data) => ({
+      version_id: `00000000-0000-4000-8000-00000000000${version}`,
+      label: `Help v${version}`,
+      data,
+    });
+    const body = {
+      status: true,
+      result: {
+        metric_name: "Latency",
+        metric_statistic: "mean",
+        split_by: "skill_version",
+        data: [],
+        series: [
+          cohort(1, [point("", 999), point(bucket, 12)]),
+          cohort(2, [point(bucket, 30)]),
+        ],
+        query_complete: true,
+        query_status: "complete",
+        query_sampled: false,
+      },
+    };
+
+    expect(parseTraceGraphResponse(body).series).toEqual([
+      cohort(1, [point(bucket, 12)]),
+      cohort(2, [point(bucket, 30)]),
+    ]);
+    // A blank-timestamp point is still validated before it is dropped.
+    expect(() =>
+      parseTraceGraphResponse({
+        ...body,
+        result: {
+          ...body.result,
+          series: [cohort(1, [{ ...point("", 999), traces: "2" }])],
+        },
+      }),
+    ).toThrow();
+  });
+
   it("keeps voice-call list as the declared direct-body exception", () => {
     const body = {
       count: 0,

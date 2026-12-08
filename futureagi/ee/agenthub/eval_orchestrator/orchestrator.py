@@ -772,11 +772,18 @@ class EvalOrchestrator:
             elif any(seg in lower for seg in ("/documents/", ".pdf")):
                 self._collect_media("document", url)
 
-    def _tool_search_data(self, keyword: str, scope: str = "all") -> dict:
+    def _tool_search_data(self, keyword: str = "", scope: str = "all") -> dict:
         """
         Search across input data for a keyword.
         Mirrors JudgeAgent._tool_search_spans() but scope-aware.
         """
+        if not isinstance(keyword, str) or not keyword.strip():
+            return {
+                "error": "Provide a non-blank string for keyword.",
+                "matches": [],
+                "count": 0,
+            }
+
         from tracer.models.observation_span import ObservationSpan
 
         results = []
@@ -1312,6 +1319,7 @@ Respond with ONLY the JSON object, no markdown fences."""
         else:
             eval_turing_client = None
             eval_llm = LLM(
+                is_judge=True,
                 provider=model_config.provider,
                 model_name=model_config.model_name,
                 temperature=0.1,

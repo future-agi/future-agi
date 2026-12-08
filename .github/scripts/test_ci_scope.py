@@ -1,6 +1,8 @@
 """Exercise complete Git object diffs and the immutable policy loader offline."""
 
 import ast
+import hashlib
+import io
 import json
 import os
 import re
@@ -10,6 +12,7 @@ import subprocess
 import tempfile
 import textwrap
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -470,6 +473,45 @@ def collector_filter():
     step = text.split("      - name: Select collector checks\n", 1)[1]
     step = step.split("\n\n", 1)[0]
     return textwrap.dedent(step.split("        run: |\n", 1)[1])
+
+
+class MergeQueueOnlyE2E(unittest.TestCase):
+    def check(self, event, base_ref, opt_in="", standalone=False):
+        flags = {"any": True, "backend": True}
+        moved = scope["merge_queue_only_e2e"](
+            flags, event, base_ref, opt_in, standalone
+        )
+        return moved, flags
+
+    def test_a_pull_request_into_dev_leaves_e2e_to_the_queue(self):
+        moved, flags = self.check("pull_request", "dev")
+        self.assertTrue(moved)
+        self.assertFalse(flags["any"])
+        self.assertTrue(flags["backend"])  # only E2E moves
+
+    def test_everything_else_keeps_e2e(self):
+        for args in (
+            ("merge_group", "dev"),
+            ("push", ""),
+            ("schedule", ""),
+            ("workflow_dispatch", ""),
+            ("pull_request", "main"),
+            ("pull_request", "release/1.2"),
+            ("pull_request", "feature/x"),
+            ("pull_request", "dev", "on"),
+            ("pull_request", "dev", "", True),
+        ):
+            with self.subTest(args=args):
+                moved, flags = self.check(*args)
+                self.assertFalse(moved)
+                self.assertTrue(flags["any"])
+
+    def test_the_workflow_passes_the_switch_and_explains_the_skip(self):
+        text = (ROOT / ".github/workflows/e2e-ci.yml").read_text()
+        self.assertIn(
+            "E2E_ON_PULL_REQUESTS: ${{ vars.E2E_ON_PULL_REQUESTS }}", text
+        )
+        self.assertIn("the merge queue runs E2E for every entry", text)
 
 
 class CandidateScope(unittest.TestCase):
@@ -1726,6 +1768,463 @@ class CandidateScope(unittest.TestCase):
         self.assertIsNone(run(unrelated, head))
 
 
+def receipt_script():
+    """The candidate-receipt step's script from backend-ci.yml."""
+    workflow = (SCRIPTS.parent / "workflows/backend-ci.yml").read_text()
+    job = workflow_job(workflow, "candidate-receipt")
+    script = job.split("        run: |\n", 1)[1].split("\n      - uses:", 1)[0]
+    return textwrap.dedent(script)
+
+
+class BackendCarry(unittest.TestCase):
+    """A push that only merges dev keeps the previous head's green verdict."""
+
+    setUp = CandidateScope.setUp
+    git = CandidateScope.git
+    write = CandidateScope.write
+    commit = CandidateScope.commit
+    LINES = "".join(f"line {n}\n" for n in range(20))
+
+    def candidate(self, tip, head):
+        """The event merge GitHub tests: head merged onto the base tip."""
+        self.git("checkout", "-qB", "candidate", tip)
+        self.git("merge", "-q", "--no-ff", head, "-m", "event merge")
+        return self.git("rev-parse", "HEAD")
+
+    def first_run(self, *paths):
+        """The previous head, and its plan and receipt as Backend CI records them."""
+        self.write("futureagi/app/views.py", self.LINES)
+        self.git("checkout", "-q", "dev")
+        self.base = self.commit()
+        self.git("checkout", "-qB", "work", self.base)
+        self.write("futureagi/app/views.py", "changed\n" + self.LINES[7:])
+        for path in paths:
+            self.write(path, "pr")
+        before = self.commit()
+        tested = self.candidate(self.base, before)
+        first = plan("pull_request", tested, self.base, before, "", backend_to_queue=True)
+        return before, self.record(first, tested, before)
+
+    def record(self, first, tested, before, metrics="true"):
+        """Run the workflow's receipt step against a fake gh; return the receipt."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            gh = tmp / "gh"
+            gh.write_text('#!/bin/sh\nprintf "%s\\n" "$FAKE_COMMIT"\n')
+            gh.chmod(0o755)
+            commit = {
+                "parents": [{"sha": self.base}, {"sha": before}],
+                "commit": {"tree": {"sha": "tree"}},
+            }
+            env = {
+                "PATH": f"{tmp}:{os.environ['PATH']}",
+                "FAKE_COMMIT": json.dumps(commit),
+                "RUNNER_TEMP": str(tmp),
+                "GITHUB_REPOSITORY": "o/r",
+                "GITHUB_SHA": tested,
+                "GITHUB_RUN_ID": "11",
+                "GITHUB_RUN_ATTEMPT": "1",
+                "KIND": "backend",
+                "SCOPE": "internal",
+                "PR": "7",
+                "HEAD_SHA": before,
+                "BASE_REF": "dev",
+                "PLAN": json.dumps(first),
+                "METRICS": metrics,
+            }
+            subprocess.run(
+                ["bash", "-ec", receipt_script()], env=env, capture_output=True, check=True
+            )
+            return json.loads((tmp / "ci-candidate/receipt.json").read_text())
+
+    def merge_dev(self, before, dev_file="futureagi/other/models.py", dev_data="dev"):
+        """dev moves on; the author merges it. Returns (tip, new head, candidate)."""
+        self.git("checkout", "-q", "dev")
+        self.write(dev_file, dev_data)
+        tip = self.commit()
+        self.git("checkout", "-q", "work")
+        self.git("merge", "-q", "--no-ff", "dev", "-m", "Merge dev")
+        head = self.git("rev-parse", "HEAD")
+        return tip, head, self.candidate(tip, head)
+
+    @staticmethod
+    def previous(before, receipt, **change):
+        return {
+            "before": before,
+            "run_id": 11,
+            "run_attempt": 1,
+            "pr": 7,
+            "receipt": receipt,
+            **change,
+        }
+
+    def second_run(self, tip, head, tested, previous, **kwargs):
+        kwargs.setdefault("backend_to_queue", True)
+        return plan("pull_request", tested, tip, head, "", previous=previous, **kwargs)
+
+    def assert_full(self, result):
+        self.assertIsNone(result["backend_carried_from"])
+        self.assertTrue(result["flags"]["backend"])
+        self.assertTrue(result["flags"]["metrics"])
+
+    def test_a_pure_dev_merge_keeps_the_verdict_and_only_the_backend_suite(self):
+        before, receipt = self.first_run()
+        self.assertEqual(receipt["metrics"], True)
+        self.assertRegex(receipt["own_diff_sha256"], "^[0-9a-f]{64}$")
+        tip, head, tested = self.merge_dev(before)
+        carried = self.second_run(tip, head, tested, self.previous(before, receipt))
+        self.assertEqual(carried["backend_carried_from"], 11)
+        self.assertEqual(carried["own_diff_sha256"], receipt["own_diff_sha256"])
+        self.assertFalse(carried["flags"]["backend"])
+        self.assertFalse(carried["flags"]["metrics"])
+        full = self.second_run(tip, head, tested, None)
+        self.assert_full(full)
+        for key, value in full["flags"].items():
+            if key not in ("backend", "metrics"):
+                self.assertEqual(carried["flags"][key], value, key)
+
+    def test_any_doubt_about_the_receipt_runs_the_suite(self):
+        before, receipt = self.first_run()
+        tip, head, tested = self.merge_dev(before)
+        for change in (
+            {"own_diff_sha256": "0" * 64},
+            {"own_diff_sha256": None},
+            {"head_sha": tip},
+            {"scope": "oss"},
+            {"pr": 8},
+            {"base_ref": "main"},
+            {"run_id": 12},
+            {"run_attempt": 2},
+            {"kind": "e2e"},
+            {"schema": 2},
+            # A run that skipped the Metrics legs cannot excuse one that needs them.
+            {"metrics": False},
+            {"metrics": None},
+        ):
+            with self.subTest(change=change):
+                previous = self.previous(before, {**receipt, **change})
+                self.assert_full(self.second_run(tip, head, tested, previous))
+        for previous in (None, self.previous(before, "not a receipt")):
+            with self.subTest(previous=previous):
+                self.assert_full(self.second_run(tip, head, tested, previous))
+        with self.subTest(case="no backend_to_queue: ci:full, a switch or not dev"):
+            result = self.second_run(
+                tip, head, tested, self.previous(before, receipt), backend_to_queue=False
+            )
+            self.assert_full(result)
+
+    def test_a_change_to_the_pull_requests_own_patch_runs_the_suite(self):
+        before, receipt = self.first_run()
+        with self.subTest(case="dev edits a file the pull request changes"):
+            tip, head, tested = self.merge_dev(
+                before, "futureagi/app/views.py", self.LINES[:-7] + "dev line\n"
+            )
+            self.assertEqual(
+                self.git("show", f"{head}:futureagi/app/views.py").splitlines()[0],
+                "changed",
+            )
+            self.assert_full(
+                self.second_run(tip, head, tested, self.previous(before, receipt))
+            )
+
+    def test_a_merge_that_also_edits_or_a_later_commit_runs_the_suite(self):
+        before, receipt = self.first_run()
+        tip, head, tested = self.merge_dev(before)
+        previous = self.previous(before, receipt)
+        # The cases below keep the own patch byte-identical except the
+        # edited merge: only the shape of the push stops them.
+        with self.subTest(case="an empty commit after the merge"):
+            self.git("checkout", "-q", "work")
+            self.git("commit", "-q", "--allow-empty", "-m", "later")
+            later = self.git("rev-parse", "HEAD")
+            self.assert_full(
+                self.second_run(tip, later, self.candidate(tip, later), previous)
+            )
+        with self.subTest(case="a merge that also edits the patch"):
+            self.git("checkout", "-qB", "work", before)
+            self.git("merge", "-q", "--no-ff", "--no-commit", "dev")
+            self.write("futureagi/app/views.py", "edited in the merge\n")
+            evil = self.commit()
+            self.assert_full(
+                self.second_run(tip, evil, self.candidate(tip, evil), previous)
+            )
+        with self.subTest(case="a merge of a branch that is not dev"):
+            self.git("checkout", "-qB", "side", self.base)
+            self.git("commit", "-q", "--allow-empty", "-m", "not on dev")
+            self.git("checkout", "-qB", "work", before)
+            self.git("merge", "-q", "--no-ff", "side", "-m", "Merge side")
+            other = self.git("rev-parse", "HEAD")
+            self.assert_full(
+                self.second_run(tip, other, self.candidate(tip, other), previous)
+            )
+        with self.subTest(case="dev merged with the previous head as second parent"):
+            self.git("checkout", "-qB", "work", tip)
+            self.git("merge", "-q", "--no-ff", before, "-m", "Merge work into dev")
+            flipped = self.git("rev-parse", "HEAD")
+            self.assert_full(
+                self.second_run(tip, flipped, self.candidate(tip, flipped), previous)
+            )
+        with self.subTest(case="an amended head with dev merged in"):
+            self.git("checkout", "-qB", "work", before)
+            self.git("commit", "-q", "--amend", "-m", "amended")
+            self.git("merge", "-q", "--no-ff", "dev", "-m", "Merge dev")
+            amended = self.git("rev-parse", "HEAD")
+            self.assert_full(
+                self.second_run(tip, amended, self.candidate(tip, amended), previous)
+            )
+        with self.subTest(case="a rebase onto dev"):
+            self.git("checkout", "-qB", "work", tip)
+            self.write("futureagi/app/views.py", "changed\n" + self.LINES[7:])
+            rebased = self.commit()
+            self.assert_full(
+                self.second_run(tip, rebased, self.candidate(tip, rebased), previous)
+            )
+
+    def test_a_pull_request_with_a_migration_runs_the_suite(self):
+        before, receipt = self.first_run("futureagi/app/migrations/0002_x.py")
+        tip, head, tested = self.merge_dev(before)
+        self.assert_full(
+            self.second_run(tip, head, tested, self.previous(before, receipt))
+        )
+
+    def test_merge_groups_and_pushes_never_carry(self):
+        before, receipt = self.first_run()
+        tip, head, tested = self.merge_dev(before)
+        previous = self.previous(before, receipt)
+        self.git("checkout", "-q", "--detach", tested)
+        for event, base in (("merge_group", tip), ("push", tested)):
+            with self.subTest(event=event):
+                result = plan(
+                    event, tested, base, tested, "", backend_to_queue=True, previous=previous
+                )
+                self.assertIsNone(result["backend_carried_from"])
+                self.assertIsNone(result["own_diff_sha256"])
+                self.assertTrue(result["flags"]["backend"])
+
+    def test_the_workflow_wires_the_carry_and_reports_it(self):
+        workflow = (SCRIPTS.parent / "workflows/backend-ci.yml").read_text()
+        changes = workflow_job(workflow, "changes")
+        self.assertIn("\n      actions: read #", changes)
+        # A carried run records no receipt, so carries never chain.
+        receipt = workflow_job(workflow, "candidate-receipt")
+        self.assertIn(" && needs.changes.outputs.backend == 'true' }}\n", receipt)
+        self.assertIn(
+            "name: " + scope["BACKEND_RECEIPT"].format("${{ github.run_attempt }}"),
+            receipt,
+        )
+        step = changes.split("      - name: Plan from the event base", 1)[1]
+        step = step.split("\n      - ", 1)[0]
+        for line in (
+            "BACKEND_CARRY: ${{ vars.BACKEND_CARRY }}",
+            "BEFORE_SHA: ${{ github.event.before }}",
+            "PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}",
+            "PR_NUMBER: ${{ github.event.pull_request.number }}",
+            "GH_TOKEN: ${{ github.token }}",
+        ):
+            self.assertIn(f"          {line}\n", step)
+        script = workflow_job(workflow, "backend-tests").split("        run: |\n")[1]
+        summary = textwrap.dedent(script.split("          jq -e '\n", 1)[0])
+        for scope_json, expected in (
+            ('{"backend_carried_from": 11}', "passed the full suite in run 11"),
+            ('{"backend_carried_from": null}', "not selected"),
+        ):
+            with self.subTest(scope=scope_json), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "summary.md"
+                env = {"PATH": os.environ["PATH"], "SCOPE": scope_json, "BACKEND": "false"}
+                subprocess.run(
+                    ["bash", "-ec", summary],
+                    env={**env, "GITHUB_STEP_SUMMARY": str(out)},
+                    check=True,
+                )
+                self.assertIn(expected, out.read_text())
+
+    def test_an_unreadable_plan_records_a_receipt_no_push_can_match(self):
+        before, _ = self.first_run()
+        tested = self.git("rev-parse", "HEAD")
+        for plan_json in ({"reason": "legacy policy base"}, ""):
+            with self.subTest(plan=plan_json):
+                receipt = self.record(plan_json, tested, before, metrics="")
+                self.assertIsNone(receipt["own_diff_sha256"])
+                self.assertIs(receipt["metrics"], False)
+
+
+class CarryCandidate(unittest.TestCase):
+    """main() reads a receipt only for Backend CI's push to an internal PR into dev."""
+
+    ENV = {
+        "GITHUB_EVENT_NAME": "pull_request",
+        "GITHUB_WORKFLOW": "Backend CI",
+        "GITHUB_REPOSITORY": "o/r",
+        "PR_HEAD_REPO": "o/r",
+        "GITHUB_HEAD_REF": "feat/TH-1-x",
+        "PR_NUMBER": "7",
+        "BEFORE_SHA": "a" * 40,
+    }
+
+    def run_candidate(self, change, backend_to_queue=True, found=None, fails=False):
+        calls = []
+
+        def fake(api, repo, before):
+            calls.append((repo, before))
+            if fails:
+                raise RuntimeError("API down")
+            return found
+
+        env = {key: value for key, value in {**self.ENV, **change}.items() if value is not None}
+        with (
+            patch.dict(scope["carry_candidate"].__globals__, previous_receipt=fake),
+            patch("sys.stderr"),
+        ):
+            return scope["carry_candidate"](env, backend_to_queue), calls
+
+    def test_reads_only_for_an_internal_push_into_dev(self):
+        found = {"before": "a" * 40, "run_id": 1, "run_attempt": 1, "receipt": {}}
+        result, calls = self.run_candidate({}, found=found)
+        self.assertEqual(calls, [("o/r", "a" * 40)])
+        self.assertEqual(result, {**found, "pr": 7})
+        for change, backend_to_queue in (
+            ({}, False),
+            ({"GITHUB_EVENT_NAME": "merge_group"}, True),
+            ({"GITHUB_EVENT_NAME": "push"}, True),
+            # opened, reopened and ready_for_review payloads name no before.
+            ({"BEFORE_SHA": None}, True),
+            ({"GITHUB_WORKFLOW": "Retarget proof"}, True),
+            ({"GITHUB_WORKFLOW": "E2E CI"}, True),
+            ({"PR_HEAD_REPO": "fork/r"}, True),
+            ({"PR_HEAD_REPO": None}, True),
+            ({"GITHUB_HEAD_REF": "chore/devflow-train-20261208-1"}, True),
+            ({"GITHUB_HEAD_REF": None}, True),
+            ({"BACKEND_CARRY": "off"}, True),
+            ({"PR_NUMBER": ""}, True),
+            ({"BEFORE_SHA": "0" * 40}, True),
+            ({"BEFORE_SHA": ""}, True),
+        ):
+            with self.subTest(change=change, backend_to_queue=backend_to_queue):
+                result, calls = self.run_candidate(change, backend_to_queue, found)
+                self.assertIsNone(result)
+                self.assertEqual(calls, [])
+
+    def test_a_failed_or_empty_read_runs_the_suite(self):
+        self.assertIsNone(self.run_candidate({}, fails=True)[0])
+        self.assertIsNone(self.run_candidate({}, found=None)[0])
+
+    def test_main_hands_the_receipt_to_the_plan(self):
+        seen = []
+
+        def fake_plan(*args, **kwargs):
+            seen.append(kwargs["previous"])
+            return {"flags": {}}
+
+        env = {
+            **self.ENV,
+            "GITHUB_SHA": "1" * 40,
+            "BASE_SHA": "2" * 40,
+            "HEAD_SHA": "3" * 40,
+            "GITHUB_BASE_REF": "dev",
+            "CI_FULL_LABEL": "false",
+        }
+        with (
+            tempfile.NamedTemporaryFile() as output,
+            patch.dict(os.environ, {**env, "GITHUB_OUTPUT": output.name}, clear=True),
+            patch.dict(scope["main"].__globals__, plan=fake_plan),
+            patch.dict(
+                scope["carry_candidate"].__globals__,
+                previous_receipt=lambda *a: {"receipt": {}},
+            ),
+            patch("builtins.print"),
+        ):
+            scope["main"]()
+            os.environ["CI_FULL_LABEL"] = "true"
+            scope["main"]()
+        self.assertEqual(seen, [{"receipt": {}, "pr": 7}, None])
+
+
+class PreviousReceipt(unittest.TestCase):
+    HEAD = "b" * 40
+
+    def api(self, runs, artifacts=None, blob=None, digest=None):
+        receipt = {"schema": 1, "head_sha": self.HEAD}
+        if blob is None:
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, "w") as archive:
+                archive.writestr("receipt.json", json.dumps(receipt))
+            blob = buffer.getvalue()
+        if artifacts is None:
+            artifacts = [
+                {
+                    "id": 5,
+                    "name": "ci-candidate-backend-attempt-2",
+                    "expired": False,
+                    "digest": digest or "sha256:" + hashlib.sha256(blob).hexdigest(),
+                }
+            ]
+        calls = []
+
+        def api(endpoint):
+            calls.append(endpoint)
+            if "/workflows/backend-ci.yml/runs?" in endpoint:
+                return json.dumps({"workflow_runs": runs}).encode()
+            if endpoint.endswith("/artifacts?name=ci-candidate-backend-attempt-2"):
+                return json.dumps({"artifacts": artifacts}).encode()
+            if endpoint.endswith("/artifacts/5/zip"):
+                return blob
+            raise AssertionError(endpoint)
+
+        return api, calls, receipt
+
+    def run_(self, created, conclusion="success", status="completed", head=None, event="pull_request"):
+        return {
+            "id": int(created),
+            "head_sha": head or self.HEAD,
+            "event": event,
+            "created_at": f"2026-12-08T10:00:0{created}Z",
+            "status": status,
+            "conclusion": conclusion,
+            "run_attempt": 2,
+        }
+
+    def read(self, api):
+        return scope["previous_receipt"](api, "o/r", self.HEAD)
+
+    def test_the_newest_green_run_with_one_verified_receipt(self):
+        api, calls, receipt = self.api([self.run_(1, "failure"), self.run_(3)])
+        self.assertEqual(
+            self.read(api),
+            {"before": self.HEAD, "run_id": 3, "run_attempt": 2, "receipt": receipt},
+        )
+        self.assertIn(f"head_sha={self.HEAD}", calls[0])
+        self.assertIn("event=pull_request", calls[0])
+        self.assertIn("/runs/3/artifacts?", calls[1])
+
+    def test_anything_else_is_no_receipt(self):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("receipt.json", "{}")
+            archive.writestr("extra", "x")
+        two_files = buffer.getvalue()
+        for name, args in (
+            ("no run", ([],)),
+            ("the newest run failed", ([self.run_(3), self.run_(4, "failure")],)),
+            ("the newest run was cancelled", ([self.run_(4, "cancelled")],)),
+            ("the newest run is going", ([self.run_(4, None, "in_progress")],)),
+            ("another head", ([self.run_(4, head="c" * 40)],)),
+            ("another event", ([self.run_(4, event="push")],)),
+            ("no receipt", ([self.run_(4)], [])),
+            (
+                "an expired receipt",
+                (
+                    [self.run_(4)],
+                    [{"id": 5, "name": "ci-candidate-backend-attempt-2", "expired": True, "digest": ""}],
+                ),
+            ),
+            ("a digest mismatch", ([self.run_(4)], None, None, "sha256:" + "0" * 64)),
+            ("two files", ([self.run_(4)], None, two_files)),
+        ):
+            with self.subTest(name):
+                api, _, _ = self.api(*args)
+                self.assertIsNone(self.read(api))
+
+
 # Paths outside the backend that its sources name without reading them.
 NAMED_NOT_READ = {
     # .ci/test_e2e_db.py writes it into a temporary repository.
@@ -2054,7 +2553,7 @@ class FullLabelRerun(unittest.TestCase):
 
 
 class E2eConcurrency(unittest.TestCase):
-    """E2E CI cancels a superseded dev push run, and no merge-queue run."""
+    """E2E CI cancels a superseded dev push run and a stale queue run."""
 
     @staticmethod
     def expressions():
@@ -2066,11 +2565,18 @@ class E2eConcurrency(unittest.TestCase):
             found[key] = raw
         return found
 
-    def run_of(self, event, ref, sha="abc"):
+    def run_of(self, event, ref, sha="abc", run_attempt="1"):
         github = type(
             "Github",
             (),
-            dict(event_name=event, ref=ref, sha=sha, workflow="E2E CI", run_id=1),
+            dict(
+                event_name=event,
+                ref=ref,
+                sha=sha,
+                workflow="E2E CI",
+                run_id=1,
+                run_attempt=run_attempt,
+            ),
         )
         # Workflow expressions spell Python's and/or as && and ||.
         def render(match):
@@ -2088,12 +2594,20 @@ class E2eConcurrency(unittest.TestCase):
         self.assertEqual(first[0], second[0])
         self.assertIs(first[1], True)
 
-    def test_merge_group_never_cancels_and_never_shares(self):
+    def test_merge_group_first_attempt_supersedes_on_its_queue_ref(self):
         ref = "refs/heads/gh-readonly-queue/dev/pr-1-" + "0" * 40
+        # A rebuilt group keeps its queue ref but gets a new commit: same group,
+        # and its first attempt cancels the stale commit's run.
         first = self.run_of("merge_group", ref, sha="a")
-        second = self.run_of("merge_group", ref + "x", sha="b")
-        self.assertIs(first[1], False)
-        self.assertNotEqual(first[0], second[0])
+        rebuilt = self.run_of("merge_group", ref, sha="b")
+        self.assertEqual(first[0], rebuilt[0])
+        self.assertIs(rebuilt[1], True)
+        # A manual re-run never cancels.
+        rerun = self.run_of("merge_group", ref, sha="b", run_attempt="2")
+        self.assertIs(rerun[1], False)
+        # Two different queue refs never share a group.
+        other = self.run_of("merge_group", ref + "x", sha="b")
+        self.assertNotEqual(first[0], other[0])
 
     def test_main_push_keeps_a_run_per_commit(self):
         first = self.run_of("push", "refs/heads/main", sha="a")
