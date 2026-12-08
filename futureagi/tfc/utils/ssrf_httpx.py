@@ -3,8 +3,9 @@
 For callers that need a real HTTP client (sessions, JSON-RPC over HTTP, OAuth
 endpoints) to a URL someone else supplied. Each new TCP connection resolves the
 host, refuses it unless every A/AAAA record is allowed (see
-``tfc.utils.ssrf_guard.classify_ip``), and connects to that same address, so a
-second DNS answer cannot redirect it. TLS still verifies and sends SNI for the
+``tfc.utils.ssrf_guard.classify_ip``), and connects only to addresses validated
+from that one answer, so a second DNS answer cannot redirect it. TLS still
+verifies and sends SNI for the
 URL's hostname. Redirects are not followed unless the caller asks, and then
 every hop's connection goes through the same check. Proxies from the
 environment are ignored, because a proxy would make the checked address
@@ -14,6 +15,7 @@ irrelevant.
 import ipaddress
 import os
 import ssl
+import time
 from urllib.parse import urlparse
 
 import anyio
@@ -21,10 +23,12 @@ import httpcore
 import httpx
 
 from tfc.utils.ssrf_guard import (
+    MAX_CONNECT_CANDIDATES,
     METADATA_HOSTNAMES,
     SsrfBlocked,
     _reject_unsafe_ip,
     _resolve_pinned_ip,
+    checked_addresses,
 )
 
 # Names that only resolve inside a deployment: Kubernetes service names,
@@ -103,6 +107,21 @@ def check_outbound_url(
         raise
 
 
+def _dial_plan(address: str, timeout):
+    """``(address, connect timeout)`` for up to ``MAX_CONNECT_CANDIDATES`` of
+    the checked addresses, in turn. All attempts share the caller's one
+    connect budget; a later address is only dialled while some of it is left.
+    The host is never looked up again."""
+    deadline = None if timeout is None else time.monotonic() + timeout
+    candidates = checked_addresses(address)[:MAX_CONNECT_CANDIDATES]
+    for index, candidate in enumerate(candidates):
+        if index and deadline is not None:
+            timeout = deadline - time.monotonic()
+            if timeout <= 0:
+                return
+        yield candidate, timeout
+
+
 class _PinnedBackend(httpcore.NetworkBackend):
     def __init__(self, allow_private: bool):
         self._inner = httpcore.SyncBackend()
@@ -112,13 +131,19 @@ class _PinnedBackend(httpcore.NetworkBackend):
         self, host, port, timeout=None, local_address=None, socket_options=None
     ):
         address = pinned_address(host, allow_private=self._allow_private)
-        return self._inner.connect_tcp(
-            address,
-            port,
-            timeout=timeout,
-            local_address=local_address,
-            socket_options=socket_options,
-        )
+        for candidate, budget in _dial_plan(address, timeout):
+            try:
+                return self._inner.connect_tcp(
+                    candidate,
+                    port,
+                    timeout=budget,
+                    local_address=local_address,
+                    socket_options=socket_options,
+                )
+            except httpcore.ConnectError as exc:
+                # No TCP connection, so nothing was sent: try the next one.
+                error = exc
+        raise error
 
     def connect_unix_socket(self, path, timeout=None, socket_options=None):
         raise SsrfBlocked("Unix socket connections are not allowed.")
@@ -138,13 +163,18 @@ class _AsyncPinnedBackend(httpcore.AsyncNetworkBackend):
         address = await anyio.to_thread.run_sync(
             lambda: pinned_address(host, allow_private=self._allow_private)
         )
-        return await self._inner.connect_tcp(
-            address,
-            port,
-            timeout=timeout,
-            local_address=local_address,
-            socket_options=socket_options,
-        )
+        for candidate, budget in _dial_plan(address, timeout):
+            try:
+                return await self._inner.connect_tcp(
+                    candidate,
+                    port,
+                    timeout=budget,
+                    local_address=local_address,
+                    socket_options=socket_options,
+                )
+            except httpcore.ConnectError as exc:
+                error = exc
+        raise error
 
     async def connect_unix_socket(self, path, timeout=None, socket_options=None):
         raise SsrfBlocked("Unix socket connections are not allowed.")

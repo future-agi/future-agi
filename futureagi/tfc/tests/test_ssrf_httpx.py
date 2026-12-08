@@ -2,6 +2,7 @@
 is the one connected to."""
 
 import asyncio
+import itertools
 import socket
 import ssl
 
@@ -9,7 +10,7 @@ import httpcore
 import httpx
 import pytest
 
-from tfc.utils import ssrf_guard
+from tfc.utils import ssrf_guard, ssrf_httpx
 from tfc.utils.ssrf_guard import SsrfBlocked
 from tfc.utils.ssrf_httpx import (
     check_outbound_url,
@@ -258,6 +259,164 @@ def test_each_redirect_hop_is_checked(dns, monkeypatch):
     with pinned_client(follow_redirects=True) as client, pytest.raises(SsrfBlocked):
         client.get("http://public.example.com/")
     assert connected == [PUBLIC_IP]
+
+
+# A public IPv6 answer sorts before PUBLIC_IP, so it is dialled first.
+PUBLIC_IPV6 = "2606:2800:220:1:248:1893:25c8:1946"
+
+
+class _AsyncStream(httpcore.AsyncNetworkStream):
+    def __init__(self, stream):
+        self._stream = stream
+
+    async def read(self, max_bytes, timeout=None):
+        return self._stream.read(max_bytes)
+
+    async def write(self, buffer, timeout=None):
+        self._stream.write(buffer)
+
+    async def aclose(self):
+        self._stream.close()
+
+
+@pytest.mark.parametrize("use_async", [False, True])
+def test_an_unreachable_first_address_falls_back_to_the_next(
+    dns, monkeypatch, use_async
+):
+    # IPv4-only worker: the IPv6 answer has no route, the IPv4 one works.
+    dns.table["mcp.example"] = [PUBLIC_IPV6, PUBLIC_IP]
+    dialled, written = [], []
+
+    class Stream(_OneResponseStream):
+        def write(self, buffer, timeout=None):
+            written.append(bytes(buffer))
+
+    def connect_tcp(self, host, port, **kwargs):
+        dialled.append(host)
+        if ":" in host:
+            raise httpcore.ConnectError("[Errno 101] Network is unreachable")
+        return Stream(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+
+    async def async_connect_tcp(self, host, port, **kwargs):
+        return _AsyncStream(connect_tcp(self, host, port, **kwargs))
+
+    monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", connect_tcp)
+    monkeypatch.setattr(httpcore.AnyIOBackend, "connect_tcp", async_connect_tcp)
+
+    async def async_call():
+        async with pinned_async_client() as client:
+            return await client.get("http://mcp.example/mcp")
+
+    if use_async:
+        response = asyncio.run(async_call())
+    else:
+        with pinned_client() as client:
+            response = client.get("http://mcp.example/mcp")
+
+    assert response.status_code == 200
+    assert response.text == "ok"
+    assert dns.calls == ["mcp.example"]
+    assert dialled == [PUBLIC_IPV6, PUBLIC_IP]
+    assert b"".join(written).count(b"GET /mcp HTTP/1.1") == 1
+
+
+def test_a_connect_timeout_is_not_retried_on_another_address(dns, monkeypatch):
+    dns.table["mcp.example"] = [PUBLIC_IPV6, PUBLIC_IP]
+    dialled = []
+
+    def connect_tcp(self, host, port, **kwargs):
+        dialled.append(host)
+        raise httpcore.ConnectTimeout("timed out")
+
+    monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", connect_tcp)
+    with pinned_client() as client, pytest.raises(httpx.ConnectTimeout):
+        client.get("http://mcp.example/mcp")
+    assert dialled == [PUBLIC_IPV6]
+
+
+@pytest.fixture
+def refused(monkeypatch):
+    dialled = []
+
+    def connect_tcp(self, host, port, **kwargs):
+        dialled.append(host)
+        raise httpcore.ConnectError("[Errno 111] Connection refused")
+
+    monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", connect_tcp)
+    return dialled
+
+
+def test_at_most_four_checked_addresses_are_dialled(dns, refused):
+    addresses = [f"93.184.216.{n}" for n in range(30, 36)]
+    dns.table["mcp.example"] = addresses
+    with pinned_client() as client, pytest.raises(httpx.ConnectError):
+        client.get("http://mcp.example/mcp")
+    assert refused == sorted(addresses)[:4]
+
+
+def test_no_later_address_is_dialled_once_the_connect_budget_is_spent(
+    dns, refused, monkeypatch
+):
+    dns.table["mcp.example"] = [PUBLIC_IPV6, PUBLIC_IP]
+    # Each clock reading is 6 s on: the 5 s budget is gone after the first dial.
+    clock = itertools.count(100.0, 6.0)
+    monkeypatch.setattr(ssrf_httpx.time, "monotonic", lambda: next(clock))
+    with pytest.raises(httpcore.ConnectError):
+        ssrf_httpx._PinnedBackend(False).connect_tcp("mcp.example", 80, timeout=5.0)
+    assert refused == [PUBLIC_IPV6]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [ssl.SSLError("handshake failed"), httpcore.ReadError("connection reset")],
+)
+def test_only_a_connect_error_moves_on_to_the_next_address(dns, monkeypatch, error):
+    dns.table["mcp.example"] = [PUBLIC_IPV6, PUBLIC_IP]
+    dialled = []
+
+    def connect_tcp(self, host, port, **kwargs):
+        dialled.append(host)
+        raise error
+
+    monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", connect_tcp)
+    with pytest.raises(type(error)):
+        ssrf_httpx._PinnedBackend(False).connect_tcp("mcp.example", 80, timeout=5.0)
+    assert dialled == [PUBLIC_IPV6]
+
+
+def test_a_tls_failure_or_an_error_status_is_not_retried_elsewhere(dns, monkeypatch):
+    dns.table["mcp.example"] = [PUBLIC_IPV6, PUBLIC_IP]
+    dialled = []
+
+    class Stream(_OneResponseStream):
+        def start_tls(self, ssl_context, server_hostname=None, timeout=None):
+            raise ssl.SSLCertVerificationError("certificate verify failed")
+
+    def connect_tcp(self, host, port, **kwargs):
+        dialled.append(host)
+        return Stream(b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\n\r\n")
+
+    monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", connect_tcp)
+    with pinned_client() as client:
+        with pytest.raises(ssl.SSLError):
+            client.get("https://mcp.example/mcp")
+        assert dialled == [PUBLIC_IPV6]
+        assert client.get("http://mcp.example/mcp").status_code == 503
+    assert dialled == [PUBLIC_IPV6, PUBLIC_IPV6]
+
+
+@pytest.mark.parametrize(
+    ("records", "allow_private"),
+    [(["1.1.1.1", "10.0.0.5"], False), (["10.0.0.5", "127.0.0.1"], True)],
+)
+def test_one_refused_record_means_no_address_is_dialled(
+    dns, connects, records, allow_private
+):
+    dns.table["mixed.example.com"] = records
+    with pinned_client(allow_private=allow_private) as client:
+        with pytest.raises(SsrfBlocked, match="private/internal address"):
+            client.get("http://mixed.example.com/")
+    assert connects == []
 
 
 def test_unix_sockets_are_refused():
