@@ -233,6 +233,10 @@ export function WorkspaceProvider({ children }) {
             old_workspace_id: oldWorkspaceId || workspace.id,
             new_workspace_id: newWorkspaceId,
           },
+          // Sent as the destination, not the tab's current workspace: that one
+          // may have been retired since the tab opened, and the backend refuses
+          // a request that names an unavailable workspace. This header is for
+          // this request only; the default changes below once the switch lands.
           { headers: { "X-Workspace-Id": newWorkspaceId } },
         );
 

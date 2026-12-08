@@ -290,6 +290,8 @@ test('AUTH-E2E-002: workspace switching updates implicit scope without replacing
           && r.request().method() === 'POST', { timeout: UI_READY }),
         page.getByRole('tooltip').getByText(a2Label, { exact: true }).click(),
       ]);
+      // WorkspaceContext.jsx:switchWorkspace sends the destination as X-Workspace-Id, so a retired
+      // A1 cannot refuse the switch away from it. OBS-E2E-007 and OBS-E2E-009 pin the same header.
       await requestScope(response, a2);
       const body = response.request().postDataJSON();
       receipts.push({ switchRequest: body, status: response.status() });

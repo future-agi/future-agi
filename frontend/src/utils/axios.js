@@ -297,7 +297,9 @@ axiosInstance.interceptors.response.use(
 
     // Only logout for authentication-related errors
     // No need to check for 401 here as the above refresh block handles it
-    // a 403 (forbidden) error specifically from authentication endpoints
+    // a 403 (forbidden) error specifically from authentication endpoints.
+    // A refused tab selection is not a refused session: the start-up read
+    // (src/auth/bootstrap-current-user.js) drops the selection and asks again.
 
     const isAuthError =
       status === RESPONSE_CODES.FORBIDDEN &&

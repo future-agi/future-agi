@@ -86,6 +86,67 @@ describe("axios response shape", () => {
     }
   });
 
+  // tfc/utils/api_errors.py:build_error_envelope for a 403 from user-info.
+  const userInfoRefusal = (code) => {
+    const config = { url: "/accounts/user-info/", method: "get" };
+    const message = "Access denied to this organization";
+    return {
+      config,
+      response: {
+        status: 403,
+        config,
+        data: {
+          status: false,
+          type: "permission_error",
+          code,
+          detail: message,
+          message,
+          error: message,
+          result: message,
+        },
+      },
+    };
+  };
+
+  it("keeps the session when user-info refuses only the tab's selection", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    localStorage.setItem("accessToken", "synthetic-access");
+    localStorage.setItem("refreshToken", "synthetic-refresh");
+    const rejected = axiosInstance.interceptors.response.handlers.find(
+      (handler) => handler.rejected,
+    ).rejected;
+    try {
+      await expect(
+        rejected(userInfoRefusal("tenant_selection_unavailable")),
+      ).rejects.toMatchObject({
+        statusCode: 403,
+        code: "tenant_selection_unavailable",
+      });
+      expect(localStorage.getItem("accessToken")).toBe("synthetic-access");
+      expect(localStorage.getItem("refreshToken")).toBe("synthetic-refresh");
+    } finally {
+      localStorage.clear();
+    }
+  });
+
+  it("still signs out when user-info refuses the session for another reason", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    localStorage.setItem("accessToken", "synthetic-access");
+    localStorage.setItem("refreshToken", "synthetic-refresh");
+    const rejected = axiosInstance.interceptors.response.handlers.find(
+      (handler) => handler.rejected,
+    ).rejected;
+    try {
+      await expect(
+        rejected(userInfoRefusal("permission_denied")),
+      ).rejects.toMatchObject({ statusCode: 403, code: "permission_denied" });
+      expect(localStorage.getItem("accessToken")).toBeNull();
+      expect(localStorage.getItem("refreshToken")).toBeNull();
+    } finally {
+      localStorage.clear();
+    }
+  });
+
   it("keeps request bodies immutable and lets contract validation catch drift", () => {
     const fulfilled = axiosInstance.interceptors.request.handlers.find(
       (handler) => handler.fulfilled,

@@ -210,10 +210,12 @@ test('OBS-E2E-007: Users discovery selects only authorized user activity', {
   // WorkspaceContext.switchWorkspace can invalidate even an eager body read
   // (isolated 10999 receipt); only SWITCH uses metadata plus PG/destination UI.
   // Its receipt omits bodyJSON; every body-reading caller remains body-required.
+  // `scope` is the UI actor unless the request is sent for another one (SWITCH
+  // names its destination workspace).
   const responseAfter = async <Mode extends CaptureMode = 'required'>(matches: (r: Response) => boolean,
-    action: () => Promise<unknown>, mode?: Mode): Promise<CapturedResponse<Mode>> => {
-    const expected = { organizationId: uiActor.organizationId, workspaceId: uiActor.workspaceId,
-      authorization: `Bearer ${uiActor.tokens.access}` };
+    action: () => Promise<unknown>, mode?: Mode, scope: ScopeActor = uiActor): Promise<CapturedResponse<Mode>> => {
+    const expected = { organizationId: scope.organizationId, workspaceId: scope.workspaceId,
+      authorization: `Bearer ${scope.tokens.access}` };
     const responses: { outcome?: { receipt: CapturedResponse<Mode> } | { error: unknown } }[] = [];
     const listener = (r: Response) => {
       if (r.request().method() === 'OPTIONS' || !matches(r)) return;
@@ -1023,8 +1025,11 @@ test('OBS-E2E-007: Users discovery selects only authorized user activity', {
         await expect(trigger).toHaveCount(1, { timeout: UI_READY }); const displayed = (await trigger.textContent())!.trim();
         expect(await page.evaluate(() => sessionStorage.getItem('workspaceId'))).toBe(a1.workspaceId);
         await trigger.click(); await page.locator('.MuiPopover-root:visible').getByText(displayed, { exact: true }).hover();
+        // WorkspaceContext.jsx:switchWorkspace sends the destination as X-Workspace-Id: the
+        // workspace being left may no longer be available. AUTH-E2E-002 pins the same header.
         const response = await responseAfter(r => new URL(r.url()).pathname === SWITCH && r.request().method() === 'POST',
-          () => page.getByRole('tooltip').getByText(labels.find(l => l.id === a2.workspaceId)!.label, { exact: true }).click(), 'switch-metadata');
+          () => page.getByRole('tooltip').getByText(labels.find(l => l.id === a2.workspaceId)!.label, { exact: true }).click(),
+          'switch-metadata', memberA2);
         expect(response.status).toBe(200);
         expect(JSON.parse(response.requestJSON)).toEqual({ old_workspace_id: a1.workspaceId, new_workspace_id: a2.workspaceId });
         expect(await probe.pg("SELECT config->>'currentWorkspaceId' AS current_workspace FROM accounts_user WHERE id=$1", [scopes.member.userId]))
