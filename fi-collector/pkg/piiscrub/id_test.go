@@ -110,6 +110,9 @@ func TestEndUserIDPhoneBoundaries(t *testing.T) {
 	for _, tc := range []struct{ key, sent, want string }{
 		{"user.id", "00012345", "00012345"},
 		{"user.id", uuid, uuid},
+		{"user.id", "user_" + uuid, "user_" + uuid},
+		{"user.id", uuid + "_2", uuid + "_2"},
+		{"user.id", uuid + "_415-555-0100", uuid + "_<PHONE_NUMBER>"},
 		{"user.id", "(" + uuid + ")", "(" + uuid + ")"},
 		{"user.id", "(415) 555-0100", "<PHONE_NUMBER>"},
 		{"user.id", "01234567-1234-4321-8000-012345678901", "01234567-1234-4321-8000-012345678901"},
@@ -141,6 +144,28 @@ func TestEndUserIDPhoneBoundaries(t *testing.T) {
 	}
 }
 
+func TestStructuredIDNumericLeaves(t *testing.T) {
+	rs := ptrace.NewTraces().ResourceSpans().AppendEmpty()
+	attrs := rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty().Attributes()
+	list := attrs.PutEmptySlice("user.id")
+	for _, n := range []int64{12345678, 1_700_000_000, 1_700_000_000_000, 14155550100} {
+		list.AppendEmpty().SetInt(n)
+		list.AppendEmpty().SetDouble(float64(n))
+	}
+	if _, err := ScrubResourceSpans(rs, NewCache()); err != nil {
+		t.Fatal(err)
+	}
+	for i, n := range []int64{12345678, 1_700_000_000, 1_700_000_000_000} {
+		iv, dv := list.At(2*i), list.At(2*i+1)
+		if iv.Type() != pcommon.ValueTypeInt || iv.Int() != n || dv.Type() != pcommon.ValueTypeDouble || dv.Double() != float64(n) {
+			t.Errorf("structured ID did not retain both numeric encodings of %d", n)
+		}
+	}
+	if list.At(6).Str() != "<PHONE_NUMBER>" || list.At(7).Str() != "<PHONE_NUMBER>" {
+		t.Error("eligible phone digits must be scanned in either numeric encoding")
+	}
+}
+
 func TestContentPhoneLimitDoesNotMaskID(t *testing.T) {
 	text := strings.Repeat("member12345678,", 10_001)
 	rs := ptrace.NewTraces().ResourceSpans().AppendEmpty()
@@ -153,6 +178,29 @@ func TestContentPhoneLimitDoesNotMaskID(t *testing.T) {
 	id, _ := span.Get("user.id")
 	if err != nil || st.Unscannable != 1 || meta.Str() != UnscannableValue || id.Str() != text {
 		t.Fatal("a content phone refusal must not be reused for an ID scan")
+	}
+}
+
+func TestPlainUnscannableEndUserID(t *testing.T) {
+	rs := ptrace.NewTraces().ResourceSpans().AppendEmpty()
+	attrs := rs.Resource().Attributes()
+	attrs.PutEmptyBytes("user.id").FromRaw([]byte{0xff})
+	child := attrs.PutEmptySlice("user.id.hash").AppendEmpty()
+	for range valueMaxDepth {
+		child = child.SetEmptySlice().AppendEmpty()
+	}
+	attrs.PutEmptyBytes("user.metadata").FromRaw([]byte{0xff})
+	st, err := ScrubResourceSpansWithStats(rs, NewCache())
+	if err != nil || st.Unscannable != 3 {
+		t.Fatalf("unexpected refusal counts: %+v, %v", st, err)
+	}
+	for _, key := range []string{"user.id", "user.id.hash"} {
+		if v, _ := attrs.Get(key); v.Str() != "<UNSCANNABLE>" {
+			t.Errorf("%s: want the backend's plain ID token, got %q", key, v.Str())
+		}
+	}
+	if v, _ := attrs.Get("user.metadata"); v.Str() != UnscannableValue {
+		t.Error("ordinary content must keep the content marker")
 	}
 }
 

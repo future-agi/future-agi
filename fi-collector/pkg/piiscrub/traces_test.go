@@ -247,9 +247,12 @@ func TestScanDemandCountsWhatTheWalkScans(t *testing.T) {
 			rs.Resource().Attributes().PutInt("user.id", 12345678)
 			sp.Attributes().PutStr("user.id.type", "phone")
 			sp.Attributes().PutDouble("user.id", 12345678)
-			sp.Attributes().PutEmptySlice("user.id.hash").AppendEmpty().SetDouble(12345678)
+			leaves := sp.Attributes().PutEmptySlice("user.id.hash")
+			leaves.AppendEmpty().SetDouble(87654321) // too short inside a structured ID
+			leaves.AppendEmpty().SetInt(1_700_000_000_000)
+			leaves.AppendEmpty().SetDouble(14155550100)
 			sp.Attributes().PutStr("user.metadata.12345678", "")
-		}, 3 * len("12345678")},
+		}, 3*len("12345678") + len("14155550100")},
 		{"call number", func(_ ptrace.ResourceSpans, sp ptrace.Span) {
 			sp.Attributes().PutStr("gen_ai.voice.from_number", "+1 202 555 0142")
 		}, 0},

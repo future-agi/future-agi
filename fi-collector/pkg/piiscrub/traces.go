@@ -13,9 +13,12 @@ type ResourceStats struct {
 	// Spans is the number of spans walked.
 	Spans int
 	// Unscannable counts values (and map keys) replaced by an unscannable
-	// marker, including a signed marker in an ID. An unchanged value that
+	// marker, including plain or signed ID tokens. An unchanged value that
 	// already held the ordinary marker is not counted.
 	Unscannable int
+	// DroppedMetadata counts flattened attributes omitted instead of rebuilding
+	// an oversized attribute map to rename them.
+	DroppedMetadata int
 }
 
 // ScrubResourceSpans scrubs one ResourceSpans in place, for a project whose
@@ -93,8 +96,45 @@ func userIDMode(m pcommon.Map) scanMode {
 
 func (st *ResourceStats) scrubAttributes(m pcommon.Map, c *Cache, event bool) error {
 	idMode := userIDMode(m)
+	oversized := m.Len() > valueMaxRenamedMapKeys
 	var changed map[string]string
 	var scanErr error
+	// For a bounded map, collect renames in wire order alongside the value
+	// scans. For a larger map, remove only changed names in one linear pass.
+	scrubName := func(k string) (drop bool) {
+		suffix, flat := metadataSuffix(k)
+		if !flat || scanErr != nil {
+			return false
+		}
+		budget, cap := c.byBudget, c.byCap
+		w := valueWalk{scanner: c}
+		out, err := w.scan(suffix)
+		if err != nil {
+			scanErr = err
+			return false
+		}
+		if out == suffix {
+			return false
+		}
+		if oversized {
+			// Count the drop, not a stored mask. Scan work remains charged.
+			c.byBudget, c.byCap = budget, cap
+			st.DroppedMetadata++
+			return true
+		}
+		st.Unscannable += w.masked
+		if changed == nil {
+			changed = make(map[string]string)
+		}
+		changed[k] = k[:len(flatMetadataPrefix)] + out
+		return false
+	}
+	if oversized {
+		m.RemoveIf(func(k string, _ pcommon.Value) bool { return scrubName(k) })
+		if scanErr != nil {
+			return scanErr
+		}
+	}
 	m.Range(func(k string, v pcommon.Value) bool {
 		switch {
 		case !event && isEndUserID(k):
@@ -106,26 +146,10 @@ func (st *ResourceStats) scrubAttributes(m pcommon.Map, c *Cache, event bool) er
 		case event || IsContentKey(k):
 			st.Unscannable += valueScrubSelected(v, c, k)
 		}
-		if suffix, flat := metadataSuffix(k); flat {
-			w := valueWalk{scanner: c}
-			out, err := w.scan(suffix)
-			st.Unscannable += w.masked
-			if err != nil {
-				scanErr = err
-				return false
-			}
-			if out != suffix {
-				if m.Len() > valueMaxRenamedMapKeys {
-					scanErr = errValueTooManyKeys
-					return false
-				}
-				if changed == nil {
-					changed = make(map[string]string)
-				}
-				changed[k] = k[:len(flatMetadataPrefix)] + out
-			}
+		if !oversized {
+			scrubName(k)
 		}
-		return true
+		return scanErr == nil
 	})
 	if scanErr == nil && len(changed) != 0 {
 		renameMetadataKeys(m, changed)

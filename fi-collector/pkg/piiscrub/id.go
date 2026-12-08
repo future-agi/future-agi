@@ -67,6 +67,8 @@ func isEndUserID(key string) bool {
 // representation for the attributes and the identity derived from them.
 const endUserIDMaxRunes = 255
 
+const plainUnscannableID = "<UNSCANNABLE>"
+
 func idText(v pcommon.Value) (string, bool) {
 	switch v.Type() {
 	case pcommon.ValueTypeStr:
@@ -93,7 +95,12 @@ func scrubEndUserID(v pcommon.Value, c *Cache, mode scanMode) int {
 	text, scalar := idText(v)
 	if !scalar {
 		// Walk native containers as content, but sign the detected leaves.
-		return valueScrubSelected(v, idLeafScanner{c}, "")
+		masked := valueScrubSelected(v, idLeafScanner{c}, "")
+		if masked != 0 && c.sign == nil && v.Type() == pcommon.ValueTypeStr && v.Str() == UnscannableValue {
+			// The walk replaced the whole container, not just one of its leaves.
+			v.SetStr(plainUnscannableID)
+		}
+		return masked
 	}
 	out, err := c.scanText(text, true, mode)
 	if err != nil {
@@ -103,6 +110,7 @@ func scrubEndUserID(v pcommon.Value, c *Cache, mode scanMode) int {
 		return 0 // keep the original value and type
 	}
 	if out == UnscannableValue {
+		out = plainUnscannableID
 		if c.sign != nil {
 			out = "<UNSCANNABLE:" + c.sign(text) + ">"
 		}

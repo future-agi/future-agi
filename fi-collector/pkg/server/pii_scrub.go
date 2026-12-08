@@ -126,8 +126,9 @@ func piiActionFor(r auth.PIIReading, raceLimit, grace time.Duration) piiAction {
 // piiOutcome travels with the prepared attempt. Only an accepted request may
 // publish its deltas. Dropped spans are reported through OTLP partial success.
 type piiOutcome struct {
-	rejectedSpans int64
-	projects      map[string]*PIIScrubProjectStats
+	rejectedSpans   int64
+	droppedMetadata int
+	projects        map[string]*PIIScrubProjectStats
 }
 
 func (o *piiOutcome) project(id string) *PIIScrubProjectStats {
@@ -284,6 +285,7 @@ func (s *Server) applyPII(td ptrace.Traces, actions map[string]piiAction, out *p
 		if err != nil {
 			return rejectPIIScrub
 		}
+		out.droppedMetadata += st.DroppedMetadata
 		d := out.project(id)
 		d.ScrubbedSpans += int64(st.Spans)
 		d.UnscannableValues += int64(st.Unscannable)
@@ -417,6 +419,10 @@ func (s *Server) recordPIIOutcome(o piiOutcome) bool {
 		valueCap += d.ValueCapMasks
 	}
 	p.mu.Unlock()
+	const dropEvent = "pii_metadata_name_limit"
+	if o.droppedMetadata > 0 && s.log != nil && s.refusalLog.Allow(dropEvent, time.Now()) {
+		s.log.Warn("omitted metadata entries from large attribute maps", "event", dropEvent, "dropped_entries", o.droppedMetadata)
+	}
 	if budget == 0 && valueCap == 0 {
 		return false
 	}

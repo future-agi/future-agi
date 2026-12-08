@@ -563,11 +563,13 @@ func (w *valueWalk) scrubString(text string, depth int) (string, error) {
 	return pyDumps(*root), nil
 }
 
-// Only native integer and double leaves reach this helper. In an ID their
-// decimal representation is the same regardless of the producer's encoding.
+// Structured IDs also accept integral doubles, with the same length and
+// timestamp guards as integer leaves. Scalar IDs go directly through idText.
 func numericLeafText(v pcommon.Value, id bool) (string, bool) {
-	if id {
-		return idText(v)
+	if id && v.Type() == pcommon.ValueTypeDouble {
+		if text, ok := idText(v); ok && valueMayBePIILiteral(text) {
+			return text, true
+		}
 	}
 	if v.Type() == pcommon.ValueTypeInt {
 		if n := v.Int(); n >= 0 && valueMayBePIINumber(uint64(n)) {

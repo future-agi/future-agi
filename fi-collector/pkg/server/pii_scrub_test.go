@@ -1441,6 +1441,38 @@ func piiCheckBudgetExport(t *testing.T, s *Server, resp ptraceotlp.ExportRespons
 	}
 }
 
+func TestPIILargeAttributeMapDropsOnlyChangedMetadataNames(t *testing.T) {
+	var logs bytes.Buffer
+	s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce, WithLogger(slog.New(slog.NewTextHandler(&logs, nil))))
+	td := piiTraces("pii-on", "pii-second")
+	attrs := td.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
+	attrs.PutStr("user.metadata.first@example.org", "first-omitted-value")
+	attrs.PutStr("user.metadata.note", "reader@example.org")
+	for i := 0; attrs.Len() < 4096; i++ {
+		attrs.PutStr("label."+strconv.Itoa(i), "kept")
+	}
+	attrs.PutStr("user.metadata.last@example.org", "last-omitted-value")
+	const ct = "application/x-protobuf"
+	resp := piiDecodeResponse(t, ct, piiPost(s, ct, piiBody(t, ct, td)))
+	rows := piiRows(s)
+	if resp.PartialSuccess().RejectedSpans() != 0 || len(rows[piiOnProject]) != 1 || len(rows[piiSecondProject]) != 1 {
+		t.Fatal("a metadata rename must not reject either project's span")
+	}
+	stored, _ := rows[piiOnProject][0]["attrs_string"].(map[string]string)
+	if stored["label.0"] != "kept" || stored["user.metadata.note"] != "<EMAIL_ADDRESS>" {
+		t.Error("unchanged names must retain their scrubbed values")
+	}
+	for key, value := range stored {
+		if (strings.HasPrefix(key, "user.metadata.") && key != "user.metadata.note") || strings.Contains(value, "omitted-value") {
+			t.Fatal("stored an entry that needed a rename")
+		}
+	}
+	log := logs.String()
+	if !strings.Contains(log, "event=pii_metadata_name_limit dropped_entries=2") || strings.Contains(log, "@example.org") || strings.Contains(log, "omitted-value") {
+		t.Error("expected a counted metadata drop log without attribute names or values")
+	}
+}
+
 func TestPIIValueCapWarningAndSampledLog(t *testing.T) {
 	var logs bytes.Buffer
 	s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce, WithLogger(slog.New(slog.NewTextHandler(&logs, nil))))
