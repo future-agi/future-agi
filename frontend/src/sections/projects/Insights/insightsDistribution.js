@@ -334,11 +334,18 @@ export function buildAreaSeries(
   const completed = [...runs]
     .filter((run) => run.status === "completed" && run.distribution?.length)
     .sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
-  // Without saved categories, the oldest runs keep their named series even
-  // when the latest distribution leads the colour order.
+  // Without saved categories, every category that has a hue in the report
+  // keeps its named series and colour here too; the remaining identity slots
+  // go to the oldest runs first, so history stays named.
+  const hued = order.slice(0, CATEGORY_PALETTE.light.length);
   const identityOrder = taxonomy?.tops?.length
     ? order
-    : buildColorOrder({ runs: completed });
+    : [
+        ...hued,
+        ...buildColorOrder({ runs: completed }).filter(
+          (id) => !hued.includes(id),
+        ),
+      ];
   const names = new Map();
   const used = new Set();
   let otherUsed = false;
