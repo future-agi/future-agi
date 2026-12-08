@@ -630,6 +630,19 @@ describe("LogViewer", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(onRetry).toHaveBeenCalled();
 
+    rerender(
+      <LogViewer
+        log={null}
+        error={{ statusCode: 404 }}
+        emptyText="This run hasn't started a sandbox yet."
+        onRetry={onRetry}
+      />,
+    );
+    expect(
+      screen.getByText("This run hasn't started a sandbox yet."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+
     rerender(<LogViewer log={null} />);
     expect(screen.getByText("No log for this yet.")).toBeInTheDocument();
 

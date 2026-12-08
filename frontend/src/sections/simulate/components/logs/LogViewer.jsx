@@ -680,7 +680,9 @@ export default function LogViewer({
     }
   }, [lineCount, log?.live, filtering, lit]);
 
-  if (!skeleton && error && !log) {
+  // A 404 means there is no log to load: say so, with nothing to retry.
+  const loadFailed = Boolean(error) && error?.statusCode !== 404;
+  if (!skeleton && loadFailed && !log) {
     return (
       // Where the log would be, like the environments list's error.
       <Stack
@@ -723,9 +725,16 @@ export default function LogViewer({
       emptyText ||
       "No log for this yet.";
     return (
-      <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
-        {unavailableText}
-      </Typography>
+      // Centred where the log would be, like the load error above.
+      <Stack
+        alignItems="center"
+        justifyContent="center"
+        sx={{ py: 8, textAlign: "center", ...(fill && { flex: 1 }) }}
+      >
+        <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+          {unavailableText}
+        </Typography>
+      </Stack>
     );
   }
 
