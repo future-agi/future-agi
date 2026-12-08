@@ -125,6 +125,44 @@ def scrub_saml_event(logger, method_name: str, event_dict: dict) -> dict:
     return scrubbed
 
 
+# Loggers of the sign-up and auth-monitoring flows. Their events must not carry
+# who made the request: these flows see anonymous visitors, people who have not
+# agreed to anything yet, and every refused or throttled attempt.
+AUTH_FLOW_LOGGERS = frozenset(
+    {
+        "accounts.views.signup",
+        "tfc.middleware.auth_monitoring",
+    }
+)
+
+# Request context that names a person, bound for the whole request by
+# OTelContextMiddleware (client_ip, http_path, user_email), django-structlog's
+# RequestMiddleware (ip), and the auth layer and request signal (user_email).
+# http_path goes too: on these loggers it can be an emailed link carrying a
+# uid and a token (activation, password reset, invitation) or, for
+# auth_failure, any path that was refused. request_id, http_method, user_id,
+# organization_id and workspace_id stay, so events still correlate.
+REQUEST_IDENTITY_KEYS = ("client_ip", "ip", "user_email", "http_path")
+
+
+def scrub_auth_flow_request_identity(
+    logger, method_name: str, event_dict: dict
+) -> dict:
+    """Drop request-identity context from sign-up and auth-monitoring events.
+
+    Runs after ``merge_contextvars`` and ``add_logger_name``, so it removes
+    both a value merged in from the request context and one passed at the call
+    site. Every other logger keeps the request context unchanged.
+    """
+    del method_name
+    name = event_dict.get("logger") or getattr(logger, "name", None)
+    if name not in AUTH_FLOW_LOGGERS:
+        return event_dict
+    for key in REQUEST_IDENTITY_KEYS:
+        event_dict.pop(key, None)
+    return event_dict
+
+
 class SamlDependencyRedactFilter(logging.Filter):
     """Remove SAML dependency messages before a handler can render them."""
 
