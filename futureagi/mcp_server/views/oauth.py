@@ -35,6 +35,7 @@ from mcp_server.serializers.contracts import (
     MCPOAuthTokenResponseSerializer,
 )
 from mcp_server.throttles import (
+    AtomicRateThrottle,
     MCPOAuthTokenClientAuthFailureGlobalThrottle,
     MCPOAuthTokenClientAuthFailureThrottle,
     MCPOAuthTokenClientThrottle,
@@ -381,7 +382,9 @@ class MCPOAuthTokenView(APIView):
         # reserved before the secret check is already this failure's count
         # in the shared budget. Both are counted before either refusal is
         # raised.
-        failure_throttles = [MCPOAuthTokenClientAuthFailureThrottle()]
+        failure_throttles: list[AtomicRateThrottle] = [
+            MCPOAuthTokenClientAuthFailureThrottle()
+        ]
         if not failure_reserved:
             failure_throttles.insert(0, MCPOAuthTokenClientAuthFailureGlobalThrottle())
         refused = [

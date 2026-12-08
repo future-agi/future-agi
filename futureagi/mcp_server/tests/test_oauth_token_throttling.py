@@ -4,16 +4,16 @@ import os
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier
+from threading import Barrier, Event
 from unittest.mock import patch
 
 import pytest
 from django.conf import settings
 from django.core.cache import cache
-from django.db import DatabaseError
+from django.db import DatabaseError, connections
 from django.test import override_settings
 from redis.exceptions import RedisError
-from rest_framework.test import APIRequestFactory
+from rest_framework.test import APIClient, APIRequestFactory
 
 import mcp_server.throttles as throttles
 from mcp_server import rate_limiter
@@ -54,6 +54,16 @@ def oauth_client_app():
         name="Test OAuth Client",
         redirect_uris=["https://example.com/callback"],
     )
+
+
+@pytest.fixture
+def refresh_payload(oauth_client_app):
+    return {
+        "grant_type": "refresh_token",
+        "refresh_token": "bad-refresh-token",
+        "client_id": oauth_client_app.client_id,
+        "client_secret": CLIENT_SECRET,
+    }
 
 
 def _post_token(api_client, payload, *, remote_addr="203.0.113.10", **extra):
@@ -380,6 +390,106 @@ def test_wrong_secrets_across_addresses_share_one_client_failure_budget(
         assert verify.call_count == 10
 
 
+@override_settings(MCP_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_GLOBAL_THROTTLE_RATE="2/min")
+def test_failure_budget_and_known_address_are_scoped_to_client(
+    api_client, refresh_payload
+):
+    other = MCPOAuthClient.objects.create(
+        client_id="other-oauth-client",
+        client_secret_hash=hash_client_secret("other-secret"),
+        name="Other OAuth Client",
+    )
+    _use_up_client_failure_budget(api_client, refresh_payload, attempts=2)
+
+    address = "198.51.100.51"
+    response = _post_token(
+        api_client,
+        {
+            **refresh_payload,
+            "client_id": other.client_id,
+            "client_secret": "other-secret",
+        },
+        remote_addr=address,
+    )
+    assert response.status_code == 400
+    assert response.data["error"] == "invalid_grant"
+
+    with patch(
+        "mcp_server.views.oauth.verify_client_secret", wraps=verify_client_secret
+    ) as verify:
+        refused = _post_token(
+            api_client,
+            {**refresh_payload, "client_secret": "wrong-secret"},
+            remote_addr=address,
+        )
+    assert refused.status_code == 429
+    assert refused.data["error"] == "slow_down"
+    verify.assert_not_called()
+
+
+@override_settings(
+    MCP_OAUTH_TOKEN_IP_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_GLOBAL_THROTTLE_RATE="2/min",
+    MCP_OAUTH_TOKEN_INVALID_ATTEMPT_LIMIT=100,
+)
+def test_known_address_failures_use_shared_slots(api_client, refresh_payload):
+    known_address = "198.51.100.52"
+    signed_in = _post_token(api_client, refresh_payload, remote_addr=known_address)
+    assert signed_in.status_code == 400
+    assert signed_in.data["error"] == "invalid_grant"
+
+    for _ in range(2):
+        failed = _post_token(
+            api_client,
+            {**refresh_payload, "client_secret": "wrong-secret"},
+            remote_addr=known_address,
+        )
+        assert failed.status_code == 401
+        assert failed.data["error"] == "invalid_client"
+
+    with patch(
+        "mcp_server.views.oauth.verify_client_secret", wraps=verify_client_secret
+    ) as verify:
+        refused = _post_token(api_client, refresh_payload, remote_addr="198.51.100.53")
+    assert refused.status_code == 429
+    assert refused.data["error"] == "slow_down"
+    verify.assert_not_called()
+
+
+@override_settings(
+    MCP_OAUTH_TOKEN_CLIENT_KNOWN_SOURCE_TTL_SECONDS=2,
+    MCP_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_GLOBAL_THROTTLE_RATE="1/min",
+)
+def test_known_address_expires_within_failure_window(
+    api_client, refresh_payload, monkeypatch
+):
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
+    address = "198.51.100.54"
+    signed_in = _post_token(api_client, refresh_payload, remote_addr=address)
+    assert signed_in.status_code == 400
+    assert signed_in.data["error"] == "invalid_grant"
+    _use_up_client_failure_budget(api_client, refresh_payload, attempts=1)
+
+    now += 1
+    with patch(
+        "mcp_server.views.oauth.verify_client_secret", wraps=verify_client_secret
+    ) as verify:
+        recognized = _post_token(api_client, refresh_payload, remote_addr=address)
+        assert recognized.status_code == 400
+        assert recognized.data["error"] == "invalid_grant"
+        verify.assert_called_once()
+
+        # Successful authentication renewed the mark for two more seconds.
+        now += 3
+        verify.reset_mock()
+        expired = _post_token(api_client, refresh_payload, remote_addr=address)
+        assert expired.status_code == 429
+        assert expired.data["error"] == "slow_down"
+        verify.assert_not_called()
+
+
 @override_settings(
     MCP_OAUTH_TOKEN_IP_THROTTLE_RATE="100/min",
     MCP_OAUTH_TOKEN_CLIENT_THROTTLE_RATE="100/min",
@@ -427,10 +537,11 @@ def test_known_address_exchanges_code_while_client_failure_budget_is_used_up(
     MCP_OAUTH_TOKEN_IP_THROTTLE_RATE="100/min",
     MCP_OAUTH_TOKEN_CLIENT_THROTTLE_RATE="100/min",
     MCP_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_GLOBAL_THROTTLE_RATE="2/min",
     MCP_OAUTH_TOKEN_INVALID_ATTEMPT_LIMIT=100,
 )
 def test_new_address_is_refused_while_client_failure_budget_is_used_up(
-    api_client, oauth_client_app
+    api_client, refresh_payload
 ):
     """A new address waits for the window even with the correct secret.
 
@@ -439,21 +550,15 @@ def test_new_address_is_refused_while_client_failure_budget_is_used_up(
     authenticated this client before get their secret checked. Other
     addresses get a 429 with Retry-After until the window frees up.
     """
-    payload = {
-        "grant_type": "refresh_token",
-        "refresh_token": "bad-refresh-token",
-        "client_id": oauth_client_app.client_id,
-    }
-    _use_up_client_failure_budget(api_client, payload)
+    signed_in = _post_token(api_client, refresh_payload, remote_addr="198.51.100.49")
+    assert signed_in.status_code == 400
+    assert signed_in.data["error"] == "invalid_grant"
+    _use_up_client_failure_budget(api_client, refresh_payload, attempts=2)
 
     with patch(
         "mcp_server.views.oauth.verify_client_secret", wraps=verify_client_secret
     ) as verify:
-        response = _post_token(
-            api_client,
-            {**payload, "client_secret": CLIENT_SECRET},
-            remote_addr="198.51.100.50",
-        )
+        response = _post_token(api_client, refresh_payload, remote_addr="198.51.100.50")
 
     assert verify.call_count == 0
     assert response.status_code == 429
@@ -493,46 +598,48 @@ def test_client_failure_budget_reserves_only_ten_of_twelve_slots():
     )
 
 
-@override_settings(
-    MCP_OAUTH_TOKEN_IP_THROTTLE_RATE="100/min",
-    MCP_OAUTH_TOKEN_CLIENT_THROTTLE_RATE="100/min",
-    MCP_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_THROTTLE_RATE="100/min",
-    MCP_OAUTH_TOKEN_INVALID_ATTEMPT_LIMIT=100,
-)
-def test_parallel_wrong_secrets_get_at_most_ten_secret_checks(oauth_client_app):
-    """Twelve requests from new addresses all arrive before any check ends."""
-    factory = APIRequestFactory()
-    view = MCPOAuthTokenView.as_view()
-    payload = {
-        "grant_type": "refresh_token",
-        "refresh_token": "bad-refresh-token",
-        "client_id": oauth_client_app.client_id,
-        "client_secret": "wrong-secret",
-    }
-    pending = [f"203.0.113.{180 + index}" for index in range(12)]
-    statuses = []
+@pytest.mark.django_db(transaction=True)
+@override_settings(MCP_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_GLOBAL_THROTTLE_RATE="2/min")
+def test_parallel_requests_share_two_reservations(refresh_payload):
+    addresses = ["203.0.113.180", "203.0.113.181", "203.0.113.182"]
+    ready = Barrier(len(addresses), timeout=30)
+    refused = Event()
+    payload = {**refresh_payload, "client_secret": "wrong-secret"}
 
-    def send_next():
-        request = factory.post(
-            TOKEN_URL, payload, format="json", REMOTE_ADDR=pending.pop(0)
-        )
-        statuses.append(view(request).status_code)
+    def synchronized_lookup(request):
+        known = throttles.is_known_client_source(request)
+        ready.wait()  # All three requests are about to reserve.
+        return known
 
-    def verify_after_the_rest_arrive(secret, secret_hash):
-        # Every remaining request reaches the view while this check is still
-        # running, so all twelve reserve before any check finishes.
-        while pending:
-            send_next()
+    def verify_while_reserved(secret, secret_hash):
+        assert refused.wait(timeout=30), "Expected a refusal with both slots in use"
         return verify_client_secret(secret, secret_hash)
 
-    with patch(
-        "mcp_server.views.oauth.verify_client_secret",
-        side_effect=verify_after_the_rest_arrive,
-    ) as verify:
-        send_next()
+    def post(address):
+        try:
+            response = _post_token(APIClient(), payload, remote_addr=address)
+            if response.status_code == 429:
+                refused.set()
+                assert response.data["error"] == "slow_down"
+                assert response.data["error_description"] == "Too many token requests"
+            else:
+                assert response.data["error"] == "invalid_client"
+            return response.status_code
+        finally:
+            connections.close_all()
 
-    assert verify.call_count <= 10
-    assert sorted(statuses) == [401] * 10 + [429] * 2
+    with (
+        patch("mcp_server.views.oauth.is_known_client_source", new=synchronized_lookup),
+        patch(
+            "mcp_server.views.oauth.verify_client_secret",
+            side_effect=verify_while_reserved,
+        ) as verify,
+        ThreadPoolExecutor(max_workers=len(addresses)) as workers,
+    ):
+        statuses = list(workers.map(post, addresses))
+
+    assert sorted(statuses) == [401, 401, 429]
+    assert verify.call_count == 2
 
 
 @override_settings(
@@ -629,31 +736,31 @@ def test_correct_secret_from_new_address_gives_back_its_failure_slot(
     MCP_OAUTH_TOKEN_IP_THROTTLE_RATE="100/min",
     MCP_OAUTH_TOKEN_CLIENT_THROTTLE_RATE="100/min",
     MCP_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_GLOBAL_THROTTLE_RATE="2/min",
     MCP_OAUTH_TOKEN_INVALID_ATTEMPT_LIMIT=100,
 )
 def test_unavailable_client_registry_gives_back_its_failure_slot(
-    api_client, oauth_client_app
+    api_client, refresh_payload
 ):
-    payload = {
-        "grant_type": "refresh_token",
-        "refresh_token": "bad-refresh-token",
-        "client_id": oauth_client_app.client_id,
-        "client_secret": "wrong-secret",
-    }
-    # No secret is checked while the client registry is unavailable, so none
-    # of these requests keeps a slot in the shared failure budget.
+    payload = {**refresh_payload, "client_secret": "wrong-secret"}
+    first = _post_token(api_client, payload, remote_addr="203.0.113.100")
+    assert first.status_code == 401
+    assert first.data["error"] == "invalid_client"
+
     with patch.object(
         MCPOAuthClient.objects, "get", side_effect=DatabaseError("unavailable")
     ):
-        for index in range(10):
-            response = _post_token(
-                api_client, payload, remote_addr=f"203.0.113.{100 + index}"
-            )
-            assert response.status_code == 503
+        unavailable = _post_token(api_client, payload, remote_addr="203.0.113.101")
+        assert unavailable.status_code == 503
+        assert unavailable.data["error"] == "server_error"
 
-    failed = _post_token(api_client, payload, remote_addr="203.0.113.120")
-    assert failed.status_code == 401
-    assert failed.data["error"] == "invalid_client"
+    # The outage returned its slot; the first failure still holds the other.
+    second = _post_token(api_client, payload, remote_addr="203.0.113.102")
+    assert second.status_code == 401
+    assert second.data["error"] == "invalid_client"
+    refused = _post_token(api_client, payload, remote_addr="203.0.113.103")
+    assert refused.status_code == 429
+    assert refused.data["error"] == "slow_down"
 
 
 @override_settings(

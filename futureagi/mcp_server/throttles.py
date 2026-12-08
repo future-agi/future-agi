@@ -247,6 +247,8 @@ class AtomicRateThrottle(SimpleRateThrottle):
     cache_format = "mcp_oauth_token_throttle_v2_%(scope)s_%(ident)s"
     rate_setting: str = ""
     default_rate: str = ""
+    num_requests: int
+    duration: int
     _wait: int | None = None
     _reservation: str | None = None
 
@@ -312,7 +314,7 @@ class AtomicRateThrottle(SimpleRateThrottle):
         until it leaves the window, which only over-counts.
         """
         member, self._reservation = self._reservation, None
-        if member is None:
+        if member is None or self.key is None:
             return
         try:
             release_sliding_window(self.key, member, self.now, self.duration)
