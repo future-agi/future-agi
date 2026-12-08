@@ -58,15 +58,17 @@ class IPClass(enum.Enum):
 
 
 # Never reachable, beyond what ipaddress flags: "this network", broadcast,
-# and the metadata services outside link-local (Alibaba's inside CGNAT, AWS's
-# IPv6 instance services in fd00:ec2::/32 and the other cloud metadata
-# addresses inside fc00::/7, Azure's WireServer in public space).
+# and the metadata services outside link-local (Alibaba's inside CGNAT, OCI's
+# legacy one in 192.0.0.0/24, AWS's IPv6 instance services in fd00:ec2::/32
+# and the other cloud metadata addresses inside fc00::/7, Azure's WireServer
+# in public space).
 _NEVER_ALLOWED_NETWORKS = tuple(
     ipaddress.ip_network(n)
     for n in (
         "0.0.0.0/8",
         "255.255.255.255/32",
         "100.100.100.200/32",
+        "192.0.0.192/32",
         "fd00:ec2::/32",
         "fd00:c1::a9fe:a9fe/128",
         "fd20:ce::254/128",

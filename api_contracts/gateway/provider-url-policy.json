@@ -53,6 +53,7 @@
     { "url": "http://instance-data.ec2.internal", "class": "forbidden" },
     { "url": "http://rebind-to-metadata", "class": "forbidden" },
     { "url": "http://100.100.100.200", "class": "forbidden" },
+    { "url": "http://192.0.0.192", "class": "forbidden" },
     { "url": "http://[fd00:ec2::254]", "class": "forbidden" },
     { "url": "http://[fd00:ec2::23]", "class": "forbidden" },
     { "url": "http://[fd00:c1::a9fe:a9fe]", "class": "forbidden" },
