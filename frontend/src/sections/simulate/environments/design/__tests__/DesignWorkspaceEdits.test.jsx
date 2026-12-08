@@ -67,7 +67,10 @@ const proposal = {
   summary: "Guests book rooms.",
   records: ["hotels (hotel_id TEXT PK)", "bookings (booking_id TEXT PK)"],
   tools: ["search_hotels(city: string): lists hotels", "book_room(id)"],
-  rules: ["Only book listed hotels", "Refunds over 200 need a manager"],
+  rules: [
+    "Only book listed hotels",
+    "Refunds over 200 need a manager (system_invariant)",
+  ],
   people: ["Guest", "Manager"],
   use_cases: ["Book a room", "Cancel a booking"],
 };
@@ -173,10 +176,13 @@ describe("Inline edits on a scratch design", () => {
     );
   });
 
-  it("rewords a rule inline", () => {
+  it("rewords a rule inline, keeping the builder's kind tag", () => {
     renderPage();
 
     fireEvent.click(screen.getByRole("button", { name: "Edit rule 2" }));
+    expect(screen.getByRole("textbox", { name: "Rule" })).toHaveValue(
+      "Refunds over 200 need a manager",
+    );
     fireEvent.change(screen.getByRole("textbox", { name: "Rule" }), {
       target: { value: "Refunds over 500 need a manager" },
     });
@@ -190,7 +196,7 @@ describe("Inline edits on a scratch design", () => {
         op: "edit",
         section: "rules",
         index: 1,
-        text: "Refunds over 500 need a manager",
+        text: "Refunds over 500 need a manager (system_invariant)",
       },
       expect.any(Object),
     );
@@ -434,10 +440,12 @@ describe("Inline edit helpers", () => {
     expect(ruleParts("Speak briefly. (agent_policy)")).toEqual({
       text: "Speak briefly.",
       kind: "Agent rule",
+      tag: " (agent_policy)",
     });
     expect(ruleParts("Keep (this) text")).toEqual({
       text: "Keep (this) text",
       kind: null,
+      tag: "",
     });
   });
 });

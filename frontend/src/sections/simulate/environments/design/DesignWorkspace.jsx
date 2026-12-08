@@ -115,13 +115,14 @@ function ProposedPlan({
     }));
   const rules = texts(proposal?.rules, "rules").map((rule) => {
     const { index } = rule;
-    const { text, kind } = ruleParts(rule.text);
+    const { text, kind, tag } = ruleParts(rule.text);
     const withKind = (src) => [src, kind].filter(Boolean).join(" · ");
     const reworded = edits.ruleText(index);
     if (reworded !== undefined)
       return {
         ...rule,
-        text: reworded,
+        text: ruleParts(reworded).text,
+        tag,
         src: withKind(SOURCE_LABEL.your_change),
       };
     const locations = (proposal.rule_sources || []).filter(
@@ -138,6 +139,7 @@ function ProposedPlan({
     return {
       ...rule,
       text,
+      tag,
       sourceIds: locations.map((ref) => ref.source_id),
       src: withKind(
         locations
@@ -250,7 +252,7 @@ function ProposedPlan({
         rule={item}
         busy={edits.pending}
         onCancel={() => edits.setEditingRule(null)}
-        onSave={(text) => edits.saveRule(item.index, text)}
+        onSave={(text) => edits.saveRule(item.index, `${text}${item.tag}`)}
       />
     ) : null;
   return (

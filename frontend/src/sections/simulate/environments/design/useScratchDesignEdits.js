@@ -35,9 +35,10 @@ export function ruleParts(text) {
   const raw = String(text);
   const match = /\s*\(([a-z_]+)\)\s*$/.exec(raw);
   const kind = match && SCRATCH_COPY.ruleKind[match[1]];
+  // `tag` goes back on a reworded rule, so the builder still knows its kind.
   return kind
-    ? { text: raw.slice(0, match.index), kind }
-    : { text: raw, kind: null };
+    ? { text: raw.slice(0, match.index), kind, tag: match[0] }
+    : { text: raw, kind: null, tag: "" };
 }
 
 const IMPACT_SECTIONS = new Set(["records", "tools"]);
