@@ -58,6 +58,7 @@ from simulate.models import (
     TestExecution,
 )
 from simulate.models.hosted_harness import MAX_SCENARIOS_PER_JOB
+from simulate.services import harness_capacity
 from simulate.services import harness_reviewed_builds as reviewed_builds
 from simulate.services.agent_contracts import (
     approved_design_ignored,
@@ -4123,12 +4124,15 @@ class HostedHarnessGateway:
         }
 
         ttl_seconds = _authoring_ttl_seconds(self.client.name)
+        cpu_units, memory_mb, disk_gb = (
+            harness_capacity.resolve_fixed_runtime_resources(payload["runtime"])
+        )
         sandbox = None
         try:
             launch_spec = SandboxLaunchSpec(
-                cpu_units=payload["runtime"]["cpu_units"],
-                memory_mb=payload["runtime"]["memory_mb"],
-                disk_gb=10,
+                cpu_units=cpu_units,
+                memory_mb=memory_mb,
+                disk_gb=disk_gb,
                 ttl_seconds=ttl_seconds,
                 os_user=getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control"),
                 labels={
@@ -4511,11 +4515,18 @@ class HostedHarnessGateway:
             simulator_env,
             platform_host,
         )
-        if release is not None and isinstance(
-            (payload.get("metadata") or {}).get(CODE_AGENT), dict
+        if (
+            (payload.get("source") or {}).get("kind") in _CODE_SOURCE_KINDS
+            and not (payload.get("metadata") or {}).get("simulation_only")
+        ) or (
+            release is not None
+            and isinstance((payload.get("metadata") or {}).get(CODE_AGENT), dict)
         ):
-            # A code agent's run installs and starts its own code beside the world, so it
-            # reaches the package indexes and source hosts a build does.
+            # A build of a code agent's environment installs and starts the agent's own code to
+            # check what it builds, and a code agent's run starts it beside the world, so both
+            # reach the package indexes and source hosts authoring does.
+            # Existing simulation-only bundles keep their run policy. A cache miss adds
+            # certification's hosts separately, with its own domain-limit failure handling.
             allowed_domains = _normalize_egress_domains(
                 [
                     *allowed_domains,
@@ -4656,6 +4667,8 @@ class HostedHarnessGateway:
         dispatch_runtime["parallelism"] = capability.admitted_parallelism
         dispatch_runtime["cpu_units"] = capacity.cpu_units
         dispatch_runtime["memory_mb"] = capacity.memory_mb
+        if "disk_gb" in dispatch_runtime:
+            dispatch_runtime["disk_gb"] = capacity.disk_gb
         dispatch_payload["runtime"] = dispatch_runtime
         cache_attempt_redaction_values(
             attempt.id,
