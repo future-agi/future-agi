@@ -620,3 +620,114 @@ def test_a_trial_the_agent_itself_errored_reads_failed_in_the_row_the_scan_and_t
     assert _outcome("completed", "errored", None, None, None) == "error"
     # One pass and three stalls: 25%, never 100%.
     assert trial_pass_from({"passed": 1, "failed": 3}, 0)["trials_evaluated"] == 4
+
+
+def test_an_unproved_scenario_masks_unverified_worker_sub_goals_as_unmeasured():
+    from simulate.services.hosted_harness_ingestion import (
+        UNVERIFIED_REASON,
+        graded_receipt,
+    )
+
+    receipt = {
+        "scenario_key": "live-manager-negotiates-discount",
+        "status": "passed",
+        "sub_goals": [
+            {
+                "name": "crm_deal_lookup",
+                "held": True,
+                "reason": "looked up",
+                "judged": False,
+                "verdict": "pass",
+            },
+            {
+                "name": "crm_discount_applied",
+                "held": True,
+                "reason": "applied",
+                "judged": False,
+                "verdict": "pass",
+            },
+            {
+                "name": "worker_refund_checked",
+                "held": True,
+                "reason": "checked",
+                "judged": False,
+                "verdict": "pass",
+                "subject": "worker:refunds",
+            },
+        ],
+        "evaluations": [],
+    }
+    unverified = [
+        "crm_deal_lookup",
+        "crm_discount_applied",
+        "worker_refund_checked",
+    ]
+
+    graded = graded_receipt(receipt, unverified)
+
+    assert len(graded["sub_goals"]) == 3
+    assert all(goal["verdict"] == "unmeasured" for goal in graded["sub_goals"])
+    assert all(goal["held"] is None for goal in graded["sub_goals"])
+    assert all(goal["reason"] == UNVERIFIED_REASON for goal in graded["sub_goals"])
+    assert _receipt_evaluations(graded) == []
+    assert _receipt_evaluation_coverage(graded) == {
+        "expected": 3,
+        "executed": 0,
+        "failed": 0,
+        "unmeasured": 3,
+        "complete": True,
+    }
+    assert receipt_outcome_status(graded) == "no_score"
+
+
+def test_a_proved_scenario_keeps_a_passing_worker_sub_goal_as_pass():
+    from simulate.services.hosted_harness_ingestion import graded_receipt
+
+    receipt = {
+        "scenario_key": "live-manager-negotiates-discount",
+        "status": "passed",
+        "sub_goals": [
+            {
+                "name": "crm_deal_lookup",
+                "held": True,
+                "reason": "looked up",
+                "judged": False,
+                "verdict": "pass",
+            },
+            {
+                "name": "crm_discount_applied",
+                "held": True,
+                "reason": "applied",
+                "judged": False,
+                "verdict": "pass",
+            },
+            {
+                "name": "worker_refund_checked",
+                "held": True,
+                "reason": "checked",
+                "judged": False,
+                "verdict": "pass",
+                "subject": "worker:refunds",
+            },
+        ],
+        "evaluations": [],
+    }
+
+    graded = graded_receipt(receipt, [])
+
+    worker_goal = graded["sub_goals"][2]
+    assert (worker_goal["verdict"], worker_goal["held"]) == ("pass", True)
+    evals = _receipt_evaluations(graded)
+    assert [(one["name"], one["passed"], one.get("subject")) for one in evals] == [
+        ("crm_deal_lookup", True, None),
+        ("crm_discount_applied", True, None),
+        ("worker_refund_checked", True, "worker:refunds"),
+    ]
+    assert _receipt_evaluation_coverage(graded) == {
+        "expected": 3,
+        "executed": 3,
+        "failed": 0,
+        "unmeasured": 0,
+        "complete": True,
+    }
+

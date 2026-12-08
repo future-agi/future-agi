@@ -1524,7 +1524,6 @@ def graded_sub_goals(sub_goals: list[Any], unverified: list[str]) -> list[Any]:
             {**goal, "held": None, "verdict": "unmeasured", "reason": UNVERIFIED_REASON}
             if isinstance(goal, dict)
             and goal.get("name") in unverified
-            and not is_worker_subject(goal.get("subject"))
             and sub_goal_result(goal) in SUB_GOAL_PASSED
             else goal
         )
