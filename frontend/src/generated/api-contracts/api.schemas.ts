@@ -59163,6 +59163,7 @@ export interface TraceSkillApi {
   agent: string;
   agent_key: string[];
   evidence: string;
+  root_file: boolean;
   digest_status: TraceSkillApiDigestStatus;
   loads: number;
   span_ids: string[];
@@ -64292,6 +64293,7 @@ export const ModelHubSkillsFilterValuesListField = {
   skillservice: "skill.service",
   skillrequested_label: "skill.requested_label",
   skillcontext_id: "skill.context_id",
+  skillfile: "skill.file",
 } as const;
 
 export type ModelHubSkillsFilterValuesListLoadResult =
@@ -64515,6 +64517,7 @@ export const ModelHubSkillsRuntimeUsageListGroupBy = {
   version: "version",
   agent: "agent",
   context: "context",
+  file: "file",
 } as const;
 
 export type ModelHubSkillsRuntimeUsageListProjection =
