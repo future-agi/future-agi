@@ -3535,29 +3535,81 @@ class DashboardQueryBuilder:
                 params[param_key] = eval_template_id
                 ann_idx += 1
 
+                # A span with no matching eval row reads "(not set)". With
+                # join_use_nulls off, ClickHouse fills the eval side of an
+                # unmatched LEFT JOIN row with column defaults (id 0, score 0,
+                # empty text), not NULL, so the label checks the constant
+                # ``eval_matched`` marker each eval row carries: 1 on a match,
+                # 0 (or NULL with join_use_nulls on) otherwise.
+                not_matched = f"ifNull({alias}.eval_matched, 0) = 0"
                 # Use materialized columns for fast extraction
                 if output_type == "PASS_FAIL":
                     label_expr = eval_pass_fail_label_expr(
                         f"{alias}.eval_score", f"{alias}.eval_output_str"
                     )
-                    val_expr = f"if({alias}.id IS NULL, '(not set)', {label_expr})"
+                    val_expr = f"if({not_matched}, '(not set)', {label_expr})"
                 elif output_type in ("CHOICE", "CHOICES"):
                     val_expr = (
-                        f"if({alias}.id IS NULL, '(not set)', {alias}.eval_output_str)"
+                        f"if({not_matched}, '(not set)', {alias}.eval_output_str)"
                     )
                 else:
                     # SCORE: show as percentage
                     val_expr = (
-                        f"if({alias}.id IS NULL, '(not set)', "
+                        f"if({not_matched}, '(not set)', "
                         f"toString(round({alias}.eval_score * 100)))"
                     )
 
+                # Scope the eval rows to the workspace (or organization when no
+                # workspace is set) and skip deleted rows, like the other eval
+                # joins.
+                params["organization_id"] = self.organization_id
+                params["workspace_id"] = self.workspace_id
+                eval_scope = (
+                    f"{alias}.workspace_id = toUUID(%(workspace_id)s)"
+                    if self.workspace_id
+                    else f"{alias}.organization_id = toUUID(%(organization_id)s)"
+                )
+                # A span takes an eval label only from an eval row that ran on
+                # the span's own project and trace. The eval row's project is
+                # the ``project_id`` its config recorded when it ran, read with
+                # the same expression the eval usage page uses. A row that
+                # recorded no project yields the nil UUID, which matches no
+                # span. The trace table is not consulted: it maps a trace id to
+                # a project inside the requested projects only, so it cannot
+                # tell apart two projects that use the same trace id.
+                from model_hub.selectors.eval_usage import (
+                    _SOURCE_PROJECT_EXPR as eval_source_project_expr,
+                )
+
+                scan_alias = f"usage_{alias}_scan"
+                scan_scope = (
+                    f"{scan_alias}.workspace_id = toUUID(%(workspace_id)s)"
+                    if self.workspace_id
+                    else f"{scan_alias}.organization_id = toUUID(%(organization_id)s)"
+                )
+                # The tombstone predicate stays on the scan alias: the v2
+                # builder keeps ``_peerdb_is_deleted`` only on ``usage_*``
+                # aliases and on aliases written right after the table name.
+                eval_rows = (
+                    "(SELECT "
+                    f"{_usage_eval_latest_projection(scan_alias)}, "
+                    "toUInt8(1) AS eval_matched, "
+                    f"toUUIDOrZero({eval_source_project_expr}) AS eval_project_id "
+                    f"FROM usage_apicalllog AS {scan_alias} FINAL "
+                    f"WHERE {scan_scope} "
+                    f"AND {scan_alias}.source_id = %({param_key})s "
+                    f"AND {scan_alias}.status = 'success' "
+                    f"AND {scan_alias}._peerdb_is_deleted = 0 "
+                    f"AND {scan_alias}.deleted = 0)"
+                )
                 join_clause = (
-                    f"LEFT JOIN usage_apicalllog AS {alias} FINAL "
-                    f"ON {alias}.eval_trace_id = s.trace_id "
+                    f"LEFT JOIN {eval_rows} AS {alias} "
+                    f"ON {alias}.eval_project_id = s.project_id "
+                    f"AND {alias}.eval_trace_id = s.trace_id "
                     f"AND {alias}.source_id = %({param_key})s "
+                    f"AND {eval_scope} "
                     f"AND {alias}.status = 'success' "
-                    f"AND {alias}._peerdb_is_deleted = 0"
+                    f"AND {alias}.deleted = 0"
                 )
                 result.append(
                     {"type": "annotation", "expr": val_expr, "join": join_clause}
