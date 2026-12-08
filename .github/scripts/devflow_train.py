@@ -4040,6 +4040,16 @@ class Live:
         the rollup, unless conflicts leave a new batch below the minimum (a
         half of a split, `parent`, opens at any size). It never approves: a
         person or the approver App does, then execute enqueues."""
+        fresh = self.fresh_members([m["number"] for m in members])
+        if fresh is not None:
+            # A hold label added, or a head pushed, since the tick read them.
+            late = [m["number"] for m in members
+                    if m["number"] in fresh and fresh[m["number"]] != (m["head_sha"], False)]
+            if late:
+                print(f"train: {late} held or moved since the tick read them: left out of the rollup", flush=True)
+                members = [m for m in members if m["number"] not in late]
+            if not members:
+                return {"opened": None, "conflicts": [], "refused": []}
         base_sha = self.app.call("GET", f"repos/{self.repo}/branches/{BASE}")["commit"][
             "sha"
         ]
@@ -4176,6 +4186,28 @@ class Live:
             "conflicts": conflicts,
             "refused": sorted(refused),
             "included": [m["pr"] for m in included],
+        }
+
+    def fresh_members(self, numbers: list) -> dict | None:
+        """pr -> (head, has a hold label), read now: the tick's read can be
+        minutes old. None when it is not read (open_rollup then goes on as
+        before: the next tick's stale_members still drops a held member)."""
+        owner, name = self.repo.split("/")
+        fields = " ".join(
+            f"pr{n}: pullRequest(number: {n}) {{ headRefOid labels(first: 50) {{ nodes {{ name }} }} }}"
+            for n in numbers
+        )
+        try:
+            out = (self.actions.graphql(REPO_VARS.format("", fields), owner=owner, name=name) or {}).get("repository")
+        except WRITE_ERRORS as err:
+            print(f"::warning title=train members::not read again: {err}", flush=True)
+            return None
+        if not isinstance(out, dict):
+            return None
+        return {
+            n: (node.get("headRefOid"), bool(labels_of(node) & set(HOLD_LABELS)))
+            for n in numbers
+            if (node := out.get(f"pr{n}"))
         }
 
     def delete_branch(self, branch: str):
