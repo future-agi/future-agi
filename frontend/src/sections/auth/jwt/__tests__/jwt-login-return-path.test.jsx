@@ -1,6 +1,7 @@
 /* eslint-disable react/prop-types */
 import React from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, userEvent, waitFor } from "src/utils/test-utils";
 import JwtLoginView from "../jwt-login-view";
@@ -9,13 +10,14 @@ const DEFAULT_PATH = "/dashboard/falcon-ai";
 
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
+  get: vi.fn(),
   post: vi.fn(),
   login: vi.fn(),
 }));
 
-vi.mock("src/routes/hooks", () => ({
+vi.mock("src/routes/hooks", async () => ({
   useRouter: () => ({ push: mocks.push, replace: vi.fn() }),
-  useParams: () => ({}),
+  useParams: (await import("react-router-dom")).useParams,
 }));
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({ login: mocks.login }),
@@ -25,11 +27,11 @@ vi.mock("src/auth/context/jwt/utils", () => ({
   setRefreshToken: vi.fn(),
 }));
 vi.mock("src/utils/axios", () => ({
-  default: { get: vi.fn(), post: mocks.post },
+  default: { get: mocks.get, post: mocks.post },
   endpoints: {
     auth: { login: "/login", service: () => "" },
-    passkey: {},
-    invite: { accept_invitation: () => "" },
+    passkey: { authenticateOptions: "/options", authenticateVerify: "/verify" },
+    invite: { accept_invitation: () => "/invite" },
   },
 }));
 vi.mock("src/utils/recaptchaService", () => ({
@@ -51,8 +53,8 @@ vi.mock("src/components/snackbar", () => ({
   useSnackbar: () => ({ enqueueSnackbar: vi.fn() }),
 }));
 vi.mock("@simplewebauthn/browser", () => ({
-  browserSupportsWebAuthn: () => false,
-  startAuthentication: vi.fn(),
+  browserSupportsWebAuthn: () => true,
+  startAuthentication: vi.fn().mockResolvedValue({ id: "example" }),
 }));
 vi.mock("../RightSectionAuth", () => ({ default: () => null }));
 vi.mock("src/components/RegionSelect", () => ({ default: () => null }));
@@ -93,15 +95,25 @@ function renderLogin() {
   });
   render(
     <QueryClientProvider client={client}>
-      <JwtLoginView />
+      <Routes>
+        <Route path="/auth/jwt/login" element={<JwtLoginView />} />
+        <Route
+          path="/auth/jwt/invitation/accept/:uuid/:token"
+          element={<JwtLoginView />}
+        />
+      </Routes>
     </QueryClientProvider>,
   );
 }
 
-async function signIn() {
+async function signIn(method = "password") {
   renderLogin();
   const user = userEvent.setup();
-  await user.type(screen.getByLabelText("Email address"), "user@example.com");
+  if (method === "passkey") {
+    await user.click(await screen.findByRole("button", { name: "Sign in with Passkey" }));
+    return;
+  }
+  await user.type(await screen.findByLabelText("Email address"), "user@example.com");
   await user.type(screen.getByLabelText("Password"), "password");
   await user.click(
     screen.getByRole("button", { name: "Continue", exact: true }),
@@ -138,17 +150,30 @@ describe("login return path", () => {
     },
   );
 
-  it("returns to an in-app path after sign-in", async () => {
-    const returnTo = "/mcp/authorize?request_id=x";
-    window.history.replaceState(
-      {},
-      "",
-      `/auth/jwt/login?returnTo=${encodeURIComponent(returnTo)}`,
-    );
-    await signIn();
+  afterEach(() => vi.unstubAllGlobals());
 
-    await waitFor(() => expect(mocks.push).toHaveBeenCalledTimes(1));
-    expect(mocks.push).toHaveBeenCalledWith(returnTo);
+  it.each([
+    ["password", true],
+    ["password", false],
+    ["passkey", true],
+    ["passkey", false],
+  ])("returns after %s sign-in (invitation URL: %s)", async (method, invitation) => {
+    const returnTo = "/mcp/authorize?request_id=x";
+    const path = invitation ? "/auth/jwt/invitation/accept/id/example" : "/auth/jwt/login";
+    if (invitation) mocks.get.mockRejectedValueOnce(new Error("Invitation unavailable"));
+    window.history.replaceState({}, "", `${path}?returnTo=${encodeURIComponent(returnTo)}`);
+    const replace = vi.fn(() => localStorage.getItem("redirectUrl"));
+    vi.stubGlobal("location", { ...window.location, replace });
+    await signIn(method);
+
+    if (invitation) {
+      await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(returnTo));
+      expect(replace).toHaveReturnedWith(null);
+      expect(mocks.push).not.toHaveBeenCalled();
+    } else {
+      await waitFor(() => expect(mocks.push).toHaveBeenCalledExactlyOnceWith(returnTo));
+      expect(replace).not.toHaveBeenCalled();
+    }
     expect(localStorage.getItem("initial-render")).toBe("done");
     expect(localStorage.getItem("redirectUrl")).toBeNull();
   });

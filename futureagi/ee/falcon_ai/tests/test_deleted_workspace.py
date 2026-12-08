@@ -20,7 +20,7 @@ from accounts.models.workspace import Workspace, WorkspaceMembership
 from ai_tools.base import ToolContext
 from ai_tools.registry import registry
 from ee.falcon_ai.agent import AgentLoop
-from ee.falcon_ai.consumers import FalconAIConsumer
+from ee.falcon_ai.consumers import WORKSPACE_ACCESS_CLOSE_CODE, FalconAIConsumer
 from ee.falcon_ai.models import Conversation, Message
 from tfc.constants.levels import Level
 
@@ -123,7 +123,7 @@ def test_chat_in_a_deleted_workspace_closes_the_socket(user, organization, works
 
     _chat(consumer, earlier, "synthetic chat after the workspace was deleted")
 
-    consumer.close.assert_called_once_with(code=4003)
+    consumer.close.assert_called_once_with(code=WORKSPACE_ACCESS_CLOSE_CODE)
     consumer.send_json.assert_not_awaited()
     consumer._start_agent_run.assert_not_called()
     assert not consumer._agent_runs
@@ -429,7 +429,7 @@ def _assistant_messages(conversation):
 
 
 def test_socket_closes_after_a_refused_tool(user, organization, workspace):
-    """A tool call refused mid-reply closes the socket with 4003, as a chat
+    """A tool call refused mid-reply closes the socket with 4404, as a chat
     message in that workspace does, once the reply is saved and done.
 
     Both runs start through ``_start_agent_run`` on one loop: the waiting
@@ -456,7 +456,7 @@ def test_socket_closes_after_a_refused_tool(user, organization, workspace):
 
     _outcome, stream_buffer, usage = _with_refused_reply(start)
 
-    consumer.close.assert_awaited_once_with(code=4003)
+    consumer.close.assert_awaited_once_with(code=WORKSPACE_ACCESS_CLOSE_CODE)
     assert len(usage) == 1
     stream_buffer.cleanup_after_done.assert_called_once_with()
     statuses = [c.args[0] for c in stream_buffer.set_status.call_args_list]
@@ -469,7 +469,7 @@ def test_socket_closes_after_a_refused_tool(user, organization, workspace):
 def test_failed_close_after_a_refused_tool_keeps_the_turn_done(
     user, organization, workspace
 ):
-    """Runs outlive a client disconnect, so the 4003 close can fail. The turn
+    """Runs outlive a client disconnect, so the 4404 close can fail. The turn
     is already saved and done: a failed close must not mark it an error."""
     side = _side_workspace(organization, user)
     admin = _admin(organization)
@@ -482,7 +482,7 @@ def test_failed_close_after_a_refused_tool_keeps_the_turn_done(
 
     _outcome, stream_buffer, usage = _with_refused_reply(start)
 
-    consumer.close.assert_awaited_once_with(code=4003)
+    consumer.close.assert_awaited_once_with(code=WORKSPACE_ACCESS_CLOSE_CODE)
     stream_buffer.cleanup_after_done.assert_called_once_with()
     statuses = [c.args[0] for c in stream_buffer.set_status.call_args_list]
     assert statuses == ["running"], "the finished turn was marked an error"

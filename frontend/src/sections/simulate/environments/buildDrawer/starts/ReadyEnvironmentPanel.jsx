@@ -102,6 +102,22 @@ function WorldTab({ world, onUse }) {
     : null;
   return (
     <Stack spacing={2}>
+      {world.lock && (
+        <Alert
+          severity="info"
+          icon={<Iconify icon="solar:lock-keyhole-linear" width={18} />}
+        >
+          Locked release · Train {world.lock.train} · Test {world.lock.test}{" "}
+          tasks. The source tasks and scoring checks are fixed. Customize
+          creates an unlocked private copy.
+        </Alert>
+      )}
+      {world.copyOf && !world.lock && (
+        <Alert severity="info">
+          This is an unlocked private copy. Its scores have a separate baseline
+          from the source release.
+        </Alert>
+      )}
       <Box>
         {world.tagline && (
           <Typography sx={{ ...T13 }}>{world.tagline}</Typography>
@@ -924,6 +940,13 @@ function CustomizeTab({ world }) {
       subtitle="Your own editable copy. Its scores won't compare with this release."
     >
       <Stack sx={{ p: 2 }} spacing={1.5}>
+        {world.lock && (
+          <Alert severity="info">
+            You will create an unlocked private copy. The locked source stays
+            unchanged; validate and lock the resulting environment separately
+            for a new comparison baseline.
+          </Alert>
+        )}
         <TextField
           multiline
           minRows={3}
@@ -972,7 +995,7 @@ CustomizeTab.propTypes = { world: PropTypes.object.isRequired };
 
 /**
  * A ready environment, opened from its card: World, Use with my agent and Customize.
- * RL access comes with locked releases and splits (plan T30).
+ * Published locks expose verified splits; RL endpoints are a separate capability.
  */
 export default function ReadyEnvironmentPanel({
   item,

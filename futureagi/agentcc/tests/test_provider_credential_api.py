@@ -3673,6 +3673,7 @@ def test_a_rejected_org_config_carries_no_chained_contract_error():
     )
     with (
         patch("agentcc.services.config_push._load_guardrail_policies", return_value=[]),
+        patch("agentcc.services.config_push._load_routing_policies", return_value=[]),
         patch("agentcc.services.config_push._assemble_providers", return_value={}),
         pytest.raises(OrgConfigRejected) as rejected,
     ):

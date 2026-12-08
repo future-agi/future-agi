@@ -11458,6 +11458,7 @@ export interface EvalPlayGroundApi {
   session_id?: string;
   call_id?: string;
   run_test_id?: string;
+  use_working_copy?: boolean;
 }
 
 export type EvalExecutionResponseResultApiOutput = { [key: string]: unknown };
@@ -11485,6 +11486,7 @@ export interface EvalExecutionResponseResultApi {
   log_id?: string;
   error_localizer?: EvalExecutionResponseResultApiErrorLocalizer;
   error_details?: EvalExecutionResponseResultApiErrorDetails;
+  ran_working_copy?: boolean;
 }
 
 export interface EvalExecutionResponseApi {
@@ -12324,6 +12326,7 @@ export interface EvalTemplateDetailResponseResultApi {
   version_count: number;
   /** @minLength 1 */
   current_version: string;
+  has_unsaved_changes: boolean;
   tags: string[];
   check_internet: boolean;
   error_localizer_enabled: boolean;
@@ -12470,6 +12473,56 @@ export interface GroundTruthUploadResponseApi {
   result: GroundTruthUploadResponseResultApi;
 }
 
+export interface JudgeAgreementSkippedApi {
+  no_cell: number;
+  errored_cell: number;
+  unparseable: number;
+  post: number;
+}
+
+export interface JudgeAgreementOverallApi {
+  n: number;
+  accuracy: number;
+  cohens_kappa: number;
+  categories: string[];
+  confusion: number[][];
+}
+
+export interface JudgeAgreementSliceApi {
+  /** @minLength 1 */
+  key: string;
+  n: number;
+  accuracy: number;
+  cohens_kappa: number;
+}
+
+export interface JudgeAgreementSlicesApi {
+  by_metric: JudgeAgreementSliceApi[];
+  by_source: JudgeAgreementSliceApi[];
+  by_timing: JudgeAgreementSliceApi[];
+}
+
+export interface JudgeAgreementResultApi {
+  /** @minLength 1 */
+  template_id: string;
+  /** @minLength 1 */
+  output_type: string;
+  comparable: boolean;
+  /** @minLength 1 */
+  reason_if_not: string;
+  n_feedback: number;
+  n_pairs: number;
+  n_skipped: JudgeAgreementSkippedApi;
+  truncated: boolean;
+  overall: JudgeAgreementOverallApi;
+  slices: JudgeAgreementSlicesApi;
+}
+
+export interface JudgeAgreementResponseApi {
+  status: boolean;
+  result: JudgeAgreementResultApi;
+}
+
 export type EvalTemplateUpdateV2RequestApiJevMapping = {
   [key: string]: unknown;
 };
@@ -12550,7 +12603,6 @@ export interface EvalTemplateUpdateV2RequestApi {
    */
   name?: string;
   eval_type?: EvalTemplateUpdateV2RequestApiEvalType;
-  /** @minLength 1 */
   instructions?: string;
   /** @minLength 1 */
   model?: string;
@@ -12576,6 +12628,7 @@ export interface EvalTemplateUpdateV2RequestApi {
   summary?: EvalTemplateUpdateV2RequestApiSummary;
   error_localizer_enabled?: boolean;
   publish?: boolean;
+  is_draft?: boolean;
   template_format?: EvalTemplateUpdateV2RequestApiTemplateFormat;
 }
 
@@ -12671,6 +12724,7 @@ export interface EvalUsageLogItemDetailApi {
   /** @minLength 1 */
   version_id?: string;
   version_number?: number;
+  working_copy?: boolean;
   children?: string[];
   aggregation_function?: string;
   total_children?: number;
@@ -30339,18 +30393,22 @@ export type HarnessAdaptationDesignApiState =
 
 export const HarnessAdaptationDesignApiState = {
   checking: "checking",
+  needs_input: "needs_input",
   awaiting_approval: "awaiting_approval",
   building: "building",
   ready: "ready",
   failed: "failed",
 } as const;
 
-export type HarnessAdaptationDesignApiFailure = { [key: string]: unknown };
+export type HarnessAdaptationDesignApiFailure = {
+  [key: string]: unknown;
+} | null;
 
-/**
- * What checking the mapping on every case found, once it has: the approval's data.
- */
-export type HarnessAdaptationDesignApiCheck = { [key: string]: unknown };
+export type HarnessAdaptationDesignApiRecovery = {
+  [key: string]: unknown;
+} | null;
+
+export type HarnessAdaptationDesignApiCheck = { [key: string]: unknown } | null;
 
 export interface HarnessReleaseFitAgentApi {
   /** @minLength 1 */
@@ -30400,6 +30458,16 @@ export interface HarnessAdaptationCaseApi {
   title: string;
 }
 
+export interface HarnessReleaseSplitCountApi {
+  runnable: number;
+  total: number;
+}
+
+export interface HarnessReleaseSplitCoverageApi {
+  train: HarnessReleaseSplitCountApi;
+  test: HarnessReleaseSplitCountApi;
+}
+
 export type HarnessReleaseFitRowApiKind =
   (typeof HarnessReleaseFitRowApiKind)[keyof typeof HarnessReleaseFitRowApiKind];
 
@@ -30425,6 +30493,7 @@ export interface HarnessReleaseFitCaseApi {
 }
 
 export interface HarnessReleaseFitResponseApi {
+  split_coverage: HarnessReleaseSplitCoverageApi;
   agent: HarnessReleaseFitAgentApi;
   agent_tools: HarnessReleaseFitToolApi[];
   rows: HarnessReleaseFitRowApi[];
@@ -30458,7 +30527,10 @@ export interface HarnessAdaptationDesignApi {
   /** checking: the mapping is still being checked on every case; awaiting_approval: Approve and build may be pressed; building: approved; ready: the environment exists. */
   state: HarnessAdaptationDesignApiState;
   failure: HarnessAdaptationDesignApiFailure;
-  composition_id: string;
+  composition_id: string | null;
+  recovery?: HarnessAdaptationDesignApiRecovery;
+  /** Ready release to use for a fresh adaptation with a revised agent or pairing. */
+  ready_environment_id?: string;
   agent: HarnessReleaseFitAgentApi;
   world: HarnessAdaptationWorldApi;
   /** @minLength 1 */
@@ -30466,7 +30538,6 @@ export interface HarnessAdaptationDesignApi {
   scenarios: HarnessAdaptationCaseApi[];
   fit: HarnessReleaseFitResponseApi;
   conflicts: HarnessReleaseConflictsResponseApi;
-  /** What checking the mapping on every case found, once it has: the approval's data. */
   check: HarnessAdaptationDesignApiCheck;
 }
 
@@ -31391,6 +31462,7 @@ export type HarnessEnvironmentConnectApiState =
 
 export const HarnessEnvironmentConnectApiState = {
   checking: "checking",
+  needs_input: "needs_input",
   awaiting_approval: "awaiting_approval",
   building: "building",
   ready: "ready",
@@ -32740,7 +32812,7 @@ export interface HarnessEnvironmentRenameApi {
 
 export interface HarnessLockRefusalApi {
   /**
-   * lock_not_ready, version_already_locked, lock_too_few_test, lock_too_few_train, version_locked, version_conflict or rebuild_running.
+   * lock_not_ready, version_already_locked, lock_too_few_test, lock_too_few_ready_test, lock_too_few_train, version_locked, version_conflict or rebuild_running.
    * @minLength 1
    */
   error: string;
@@ -36398,6 +36470,14 @@ export type HarnessDraftSaveResponseApiNotActiveItem = {
   [key: string]: string;
 };
 
+export interface HarnessReadyReleaseApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  train: number;
+  test: number;
+}
+
 export interface HarnessLockedVersionApi {
   id: string;
   /** @minLength 1 */
@@ -36412,6 +36492,8 @@ export interface HarnessLockedVersionApi {
   unlocked_by: HarnessVersionPersonApi | null;
   train: number;
   test: number;
+  ready_release: HarnessReadyReleaseApi | null;
+  comparable_with_ready: boolean | null;
 }
 
 export type HarnessVersionsApiBenchmarkRelease = { [key: string]: string };
@@ -38927,6 +39009,8 @@ export interface HarnessLockPreviewApi {
   train: number | null;
   test: number | null;
   test_target: number | null;
+  ready_release: HarnessReadyReleaseApi | null;
+  comparable_with_ready: boolean | null;
 }
 
 export type HarnessSplitBoardTaskApiSplit =
@@ -40325,6 +40409,20 @@ export interface HarnessSuiteOriginsApi {
   custom: number;
 }
 
+export interface HarnessReleaseLockApi {
+  id: string;
+  /** @minLength 1 */
+  digest: string;
+  locked_at: string;
+  /** @minimum 0 */
+  train: number;
+  /** @minimum 0 */
+  test: number;
+  /** @minLength 1 */
+  scorer_digest: string;
+  rl_access: boolean;
+}
+
 export type HarnessSuiteSummaryApiPolicyProfile = { [key: string]: unknown };
 
 export interface HarnessSuiteSummaryApi {
@@ -40336,6 +40434,7 @@ export interface HarnessSuiteSummaryApi {
   scenario_count: number;
   origins: HarnessSuiteOriginsApi;
   policy_profile: HarnessSuiteSummaryApiPolicyProfile;
+  lock: HarnessReleaseLockApi;
 }
 
 export type HarnessReleaseCatalogueApiChannel =
@@ -40404,6 +40503,202 @@ export interface HarnessReleaseApi {
 
 export interface HarnessReleaseListResponseApi {
   results: HarnessReleaseApi[];
+}
+
+export type HarnessCatalogueEntryApiSourceKind =
+  (typeof HarnessCatalogueEntryApiSourceKind)[keyof typeof HarnessCatalogueEntryApiSourceKind];
+
+export const HarnessCatalogueEntryApiSourceKind = {
+  futureagi: "futureagi",
+  public_benchmark: "public_benchmark",
+  open_environments: "open_environments",
+} as const;
+
+export type HarnessCatalogueEntryApiAgentType =
+  (typeof HarnessCatalogueEntryApiAgentType)[keyof typeof HarnessCatalogueEntryApiAgentType];
+
+export const HarnessCatalogueEntryApiAgentType = {
+  voice: "voice",
+  chat: "chat",
+  coding: "coding",
+  browser: "browser",
+  mcp: "mcp",
+} as const;
+
+export type HarnessCatalogueEntryApiTaskType =
+  (typeof HarnessCatalogueEntryApiTaskType)[keyof typeof HarnessCatalogueEntryApiTaskType];
+
+export const HarnessCatalogueEntryApiTaskType = {
+  customer_support: "customer_support",
+  scheduling: "scheduling",
+  transactions_billing: "transactions_billing",
+  knowledge_search: "knowledge_search",
+  claims_intake: "claims_intake",
+  operations_logistics: "operations_logistics",
+  coding_terminal: "coding_terminal",
+  hr_it_ops: "hr_it_ops",
+  sales_crm: "sales_crm",
+} as const;
+
+export type HarnessCatalogueEntryApiCategory =
+  (typeof HarnessCatalogueEntryApiCategory)[keyof typeof HarnessCatalogueEntryApiCategory];
+
+export const HarnessCatalogueEntryApiCategory = {
+  banking: "banking",
+  healthcare: "healthcare",
+  retail: "retail",
+  travel: "travel",
+  insurance: "insurance",
+  logistics: "logistics",
+  hr: "hr",
+  it_ops: "it_ops",
+  sales: "sales",
+  software: "software",
+  saas: "saas",
+  knowledge: "knowledge",
+  legal: "legal",
+  energy: "energy",
+  safety: "safety",
+  education: "education",
+  general: "general",
+} as const;
+
+export type HarnessCatalogueEntryApiSupportStatus =
+  (typeof HarnessCatalogueEntryApiSupportStatus)[keyof typeof HarnessCatalogueEntryApiSupportStatus];
+
+export const HarnessCatalogueEntryApiSupportStatus = {
+  ready_to_run: "ready_to_run",
+  checks_pending: "checks_pending",
+  discovered_unsupported: "discovered_unsupported",
+} as const;
+
+export type HarnessCatalogueEntryApiSplitsItem =
+  (typeof HarnessCatalogueEntryApiSplitsItem)[keyof typeof HarnessCatalogueEntryApiSplitsItem];
+
+export const HarnessCatalogueEntryApiSplitsItem = {
+  train: "train",
+  validation: "validation",
+  test: "test",
+} as const;
+
+export type HarnessCatalogueEntryApiRlAccess =
+  (typeof HarnessCatalogueEntryApiRlAccess)[keyof typeof HarnessCatalogueEntryApiRlAccess];
+
+export const HarnessCatalogueEntryApiRlAccess = {
+  rl_ready: "rl_ready",
+  eval_only: "eval_only",
+  not_runnable: "not_runnable",
+} as const;
+
+export type HarnessCatalogueEntryApiReleaseStatus =
+  (typeof HarnessCatalogueEntryApiReleaseStatus)[keyof typeof HarnessCatalogueEntryApiReleaseStatus];
+
+export const HarnessCatalogueEntryApiReleaseStatus = {
+  locked: "locked",
+  preview: "preview",
+  unreleased: "unreleased",
+} as const;
+
+export type HarnessCatalogueEntryApiSplitCounts = { [key: string]: number };
+
+export interface HarnessCatalogueEntryApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  entry_key: string;
+  /** @minLength 1 */
+  name: string;
+  tagline: string;
+  description: string;
+  source_kind: HarnessCatalogueEntryApiSourceKind;
+  /** @minLength 1 */
+  source_label: string;
+  /** @minLength 1 */
+  source_host: string;
+  /** @minLength 1 */
+  source_url: string;
+  agent_type: HarnessCatalogueEntryApiAgentType;
+  /** @minLength 1 */
+  agent_type_label: string;
+  task_type: HarnessCatalogueEntryApiTaskType;
+  /** @minLength 1 */
+  task_type_label: string;
+  category: HarnessCatalogueEntryApiCategory;
+  /** @minLength 1 */
+  category_label: string;
+  support_status: HarnessCatalogueEntryApiSupportStatus;
+  /** @minLength 1 */
+  support_label: string;
+  support_note: string;
+  can_run: boolean;
+  tasks_count: number;
+  splits: HarnessCatalogueEntryApiSplitsItem[];
+  split_counts: HarnessCatalogueEntryApiSplitCounts;
+  rl_access: HarnessCatalogueEntryApiRlAccess;
+  /** @minLength 1 */
+  rl_access_label: string;
+  /** @minLength 1 */
+  release_version: string;
+  release_status: HarnessCatalogueEntryApiReleaseStatus;
+  /** @minLength 1 */
+  release_status_label: string;
+  usage_count: number;
+  interest_count: number;
+  user_requested: boolean;
+  is_user_added: boolean;
+  system: boolean;
+  created_at: string;
+  release: HarnessReleaseApi;
+}
+
+export interface HarnessCatalogueFacetOptionApi {
+  /** @minLength 1 */
+  value: string;
+  /** @minLength 1 */
+  label: string;
+  count: number;
+}
+
+export interface HarnessCatalogueFacetsApi {
+  agent_type: HarnessCatalogueFacetOptionApi[];
+  task_type: HarnessCatalogueFacetOptionApi[];
+  category: HarnessCatalogueFacetOptionApi[];
+  support: HarnessCatalogueFacetOptionApi[];
+  split: HarnessCatalogueFacetOptionApi[];
+  source: HarnessCatalogueFacetOptionApi[];
+  release: HarnessCatalogueFacetOptionApi[];
+}
+
+export interface HarnessCatalogueListResponseApi {
+  results: HarnessCatalogueEntryApi[];
+  total: number;
+  filtered_total: number;
+  facets: HarnessCatalogueFacetsApi;
+}
+
+export interface HarnessCatalogueInterestRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  entry_key: string;
+}
+
+export interface HarnessCatalogueInterestResponseApi {
+  /** @minLength 1 */
+  entry_key: string;
+  requested: boolean;
+  interest_count: number;
+}
+
+export interface HarnessCatalogueAddLinkRequestApi {
+  /** @maxLength 1024 */
+  url: string;
+}
+
+export interface HarnessCatalogueAddLinkResponseApi {
+  entry: HarnessCatalogueEntryApi;
+  created: boolean;
 }
 
 export interface HarnessReleaseCustomizeRequestApi {
@@ -41630,6 +41925,8 @@ export interface LiveKitPhoneResolutionResponseApi {
   provider_call_data: LiveKitPhoneResolutionResponseApiProviderCallData;
   /** @minLength 1 */
   status: string;
+  /** @minLength 1 */
+  call_token?: string;
 }
 
 export interface LiveKitTemporalSignalRequestApi {
@@ -44791,7 +45088,7 @@ export type RunTestKPIsResponseApiScenarioGraphs = {
 
 export interface RunTestKPIsResponseApi {
   readonly total_calls?: number;
-  /** Calls with status completed, counted like every other KPI here: soft-deleted calls included. The run-level add's 202 counts live calls only, so the two can differ for a run with a deleted call (TH-8057). */
+  /** Number of non-deleted calls with status completed. */
   readonly completed_calls?: number;
   /** Distinct scenarios a hosted environment's run covered (its calls' case keys). Null for a native run, whose scenarios are the run's own. */
   readonly scenario_count?: number;
@@ -58582,6 +58879,38 @@ export interface TraceAgentGraphEdgeApi {
   is_aggregate?: boolean;
 }
 
+export type TraceAgentGraphPathEdgeApiOrderingBasis =
+  (typeof TraceAgentGraphPathEdgeApiOrderingBasis)[keyof typeof TraceAgentGraphPathEdgeApiOrderingBasis];
+
+export const TraceAgentGraphPathEdgeApiOrderingBasis = {
+  observed_start_order: "observed_start_order",
+} as const;
+
+export interface TraceAgentGraphPathEdgeApi {
+  /** @minLength 1 */
+  source: string;
+  /** @minLength 1 */
+  target: string;
+  /** @minimum 0 */
+  transition_count: number;
+  /** @minimum 0 */
+  trace_count: number;
+  trace_count_exact?: boolean;
+  is_self_loop: boolean;
+  is_aggregate?: boolean;
+  ordering_basis: TraceAgentGraphPathEdgeApiOrderingBasis;
+}
+
+/**
+ * How path_edges were ordered; set on every computed graph.
+ */
+export type TraceAgentGraphResultApiPathOrderingBasis =
+  (typeof TraceAgentGraphResultApiPathOrderingBasis)[keyof typeof TraceAgentGraphResultApiPathOrderingBasis];
+
+export const TraceAgentGraphResultApiPathOrderingBasis = {
+  observed_start_order: "observed_start_order",
+} as const;
+
 export type TraceAgentGraphResultApiQueryStatus =
   (typeof TraceAgentGraphResultApiQueryStatus)[keyof typeof TraceAgentGraphResultApiQueryStatus];
 
@@ -58593,7 +58922,9 @@ export const TraceAgentGraphResultApiQueryStatus = {
 export interface TraceAgentGraphResultApi {
   nodes: TraceAgentGraphNodeApi[];
   edges: TraceAgentGraphEdgeApi[];
-  path_edges: TraceAgentGraphEdgeApi[];
+  path_edges: TraceAgentGraphPathEdgeApi[];
+  /** How path_edges were ordered; set on every computed graph. */
+  path_ordering_basis?: TraceAgentGraphResultApiPathOrderingBasis;
   graph_collapsed?: boolean;
   /** @minimum 1 */
   graph_node_limit?: number;
@@ -60031,6 +60362,86 @@ export interface OTLPHealthResponseApi {
   service: string;
 }
 
+export type WhyChangePointsRequestApiBaseline =
+  (typeof WhyChangePointsRequestApiBaseline)[keyof typeof WhyChangePointsRequestApiBaseline];
+
+export const WhyChangePointsRequestApiBaseline = {
+  same_weekday_4w: "same_weekday_4w",
+} as const;
+
+export interface WhyPointApi {
+  t: string;
+  /**
+   * @minimum -1000000000000
+   * @maximum 1000000000000
+   */
+  value: number;
+  /** @minimum 0 */
+  n: number;
+}
+
+export interface WhyChangePointsRequestApi {
+  points: WhyPointApi[];
+  /** @minimum 0 */
+  min_effect?: number;
+  /**
+   * @minimum 1
+   * @maximum 3
+   */
+  max_breaks?: number;
+  baseline?: WhyChangePointsRequestApiBaseline;
+}
+
+export type WhyOnsetApiDirection =
+  (typeof WhyOnsetApiDirection)[keyof typeof WhyOnsetApiDirection];
+
+export const WhyOnsetApiDirection = {
+  up: "up",
+  down: "down",
+} as const;
+
+export interface WhyOnsetApi {
+  t: string;
+  direction: WhyOnsetApiDirection;
+  delta: number;
+  p: number;
+}
+
+export interface WhySegmentApi {
+  start: string;
+  end: string;
+  mean: number;
+  ci_lo: number;
+  ci_hi: number;
+}
+
+export type WhyBandApiMethod =
+  (typeof WhyBandApiMethod)[keyof typeof WhyBandApiMethod];
+
+export const WhyBandApiMethod = {
+  same_weekday_4w: "same_weekday_4w",
+  before_change: "before_change",
+  none: "none",
+} as const;
+
+export interface WhyBandApi {
+  lo: number;
+  hi: number;
+  method: WhyBandApiMethod;
+}
+
+export interface WhyChangePointsResultApi {
+  onset: WhyOnsetApi;
+  segments: WhySegmentApi[];
+  normal_band: WhyBandApi;
+  is_noise: boolean;
+}
+
+export interface WhyChangePointsResponseApi {
+  status?: boolean;
+  result: WhyChangePointsResultApi;
+}
+
 export type WhySourceApiSource =
   (typeof WhySourceApiSource)[keyof typeof WhySourceApiSource];
 
@@ -60103,6 +60514,50 @@ export interface WhyEventsResultApi {
 export interface WhyEventsResponseApi {
   status?: boolean;
   result: WhyEventsResultApi;
+}
+
+export type WhySeriesRequestApiBucket =
+  (typeof WhySeriesRequestApiBucket)[keyof typeof WhySeriesRequestApiBucket];
+
+export const WhySeriesRequestApiBucket = {
+  hour: "hour",
+  day: "day",
+} as const;
+
+export type WhyMetricApiType =
+  (typeof WhyMetricApiType)[keyof typeof WhyMetricApiType];
+
+export const WhyMetricApiType = {
+  system_metric: "system_metric",
+  eval_metric: "eval_metric",
+} as const;
+
+export interface WhyMetricApi {
+  type: WhyMetricApiType;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  id: string;
+}
+
+export interface WhySeriesRequestApi {
+  project_id: string;
+  metric: WhyMetricApi;
+  start: string;
+  end: string;
+  bucket?: WhySeriesRequestApiBucket;
+}
+
+export interface WhySeriesResultApi {
+  points: WhyPointApi[];
+  /** @minLength 1 */
+  unit: string;
+}
+
+export interface WhySeriesResponseApi {
+  status?: boolean;
+  result: WhySeriesResultApi;
 }
 
 export type AdminCustomPlanResponseApiResult = { [key: string]: string };
@@ -62142,6 +62597,11 @@ export type AgentccProviderCredentialsList200 = {
 
 export type AgentccRequestLogsListParams = {
   /**
+   * Comma-separated HTTP status codes from 100 to 599.
+   * @minLength 1
+   */
+  status_code?: string;
+  /**
    * @minimum 1
    */
   page?: number;
@@ -62167,11 +62627,6 @@ export type AgentccRequestLogsListParams = {
    * @minLength 1
    */
   provider?: string;
-  /**
-   * Comma-separated HTTP status codes.
-   * @minLength 1
-   */
-  status_code?: string;
   min_status_code?: number;
   max_status_code?: number;
   is_error?: boolean;
@@ -62918,6 +63373,25 @@ export type ModelHubEvalGroupsList200 = {
 export type ModelHubEvalGroupsReadParams = {
   name?: string;
 };
+
+export type ModelHubEvalTemplatesJudgeAgreementListParams = {
+  user_eval_metric_id?: string;
+  source?: ModelHubEvalTemplatesJudgeAgreementListSource;
+  include_post?: boolean;
+  /**
+   * @minimum 1
+   * @maximum 5000
+   */
+  limit?: number;
+};
+
+export type ModelHubEvalTemplatesJudgeAgreementListSource =
+  (typeof ModelHubEvalTemplatesJudgeAgreementListSource)[keyof typeof ModelHubEvalTemplatesJudgeAgreementListSource];
+
+export const ModelHubEvalTemplatesJudgeAgreementListSource = {
+  dataset: "dataset",
+  experiment: "experiment",
+} as const;
 
 export type ModelHubEvalTemplatesUsageListParams = {
   /**
@@ -66195,6 +66669,116 @@ export const SimulateApiHarnessJobsScenariosQualityReviewItem = {
   looks_good: "looks_good",
   flagged: "flagged",
   set_aside: "set_aside",
+} as const;
+
+export type SimulateApiHarnessReleasesCatalogueParams = {
+  /**
+   * @maxLength 200
+   */
+  q?: string;
+  agent_type?: SimulateApiHarnessReleasesCatalogueAgentType;
+  task_type?: SimulateApiHarnessReleasesCatalogueTaskType;
+  category?: SimulateApiHarnessReleasesCatalogueCategory;
+  support?: SimulateApiHarnessReleasesCatalogueSupport;
+  split?: SimulateApiHarnessReleasesCatalogueSplit;
+  source?: SimulateApiHarnessReleasesCatalogueSource;
+  release?: SimulateApiHarnessReleasesCatalogueRelease;
+  sort?: SimulateApiHarnessReleasesCatalogueSort;
+};
+
+export type SimulateApiHarnessReleasesCatalogueAgentType =
+  (typeof SimulateApiHarnessReleasesCatalogueAgentType)[keyof typeof SimulateApiHarnessReleasesCatalogueAgentType];
+
+export const SimulateApiHarnessReleasesCatalogueAgentType = {
+  voice: "voice",
+  chat: "chat",
+  coding: "coding",
+  browser: "browser",
+  mcp: "mcp",
+} as const;
+
+export type SimulateApiHarnessReleasesCatalogueTaskType =
+  (typeof SimulateApiHarnessReleasesCatalogueTaskType)[keyof typeof SimulateApiHarnessReleasesCatalogueTaskType];
+
+export const SimulateApiHarnessReleasesCatalogueTaskType = {
+  customer_support: "customer_support",
+  scheduling: "scheduling",
+  transactions_billing: "transactions_billing",
+  knowledge_search: "knowledge_search",
+  claims_intake: "claims_intake",
+  operations_logistics: "operations_logistics",
+  coding_terminal: "coding_terminal",
+  hr_it_ops: "hr_it_ops",
+  sales_crm: "sales_crm",
+} as const;
+
+export type SimulateApiHarnessReleasesCatalogueCategory =
+  (typeof SimulateApiHarnessReleasesCatalogueCategory)[keyof typeof SimulateApiHarnessReleasesCatalogueCategory];
+
+export const SimulateApiHarnessReleasesCatalogueCategory = {
+  banking: "banking",
+  healthcare: "healthcare",
+  retail: "retail",
+  travel: "travel",
+  insurance: "insurance",
+  logistics: "logistics",
+  hr: "hr",
+  it_ops: "it_ops",
+  sales: "sales",
+  software: "software",
+  saas: "saas",
+  knowledge: "knowledge",
+  legal: "legal",
+  energy: "energy",
+  safety: "safety",
+  education: "education",
+  general: "general",
+} as const;
+
+export type SimulateApiHarnessReleasesCatalogueSupport =
+  (typeof SimulateApiHarnessReleasesCatalogueSupport)[keyof typeof SimulateApiHarnessReleasesCatalogueSupport];
+
+export const SimulateApiHarnessReleasesCatalogueSupport = {
+  ready_to_run: "ready_to_run",
+  checks_pending: "checks_pending",
+  discovered_unsupported: "discovered_unsupported",
+} as const;
+
+export type SimulateApiHarnessReleasesCatalogueSplit =
+  (typeof SimulateApiHarnessReleasesCatalogueSplit)[keyof typeof SimulateApiHarnessReleasesCatalogueSplit];
+
+export const SimulateApiHarnessReleasesCatalogueSplit = {
+  train: "train",
+  validation: "validation",
+  test: "test",
+} as const;
+
+export type SimulateApiHarnessReleasesCatalogueSource =
+  (typeof SimulateApiHarnessReleasesCatalogueSource)[keyof typeof SimulateApiHarnessReleasesCatalogueSource];
+
+export const SimulateApiHarnessReleasesCatalogueSource = {
+  futureagi: "futureagi",
+  public_benchmark: "public_benchmark",
+  open_environments: "open_environments",
+} as const;
+
+export type SimulateApiHarnessReleasesCatalogueRelease =
+  (typeof SimulateApiHarnessReleasesCatalogueRelease)[keyof typeof SimulateApiHarnessReleasesCatalogueRelease];
+
+export const SimulateApiHarnessReleasesCatalogueRelease = {
+  locked: "locked",
+  preview: "preview",
+  unreleased: "unreleased",
+} as const;
+
+export type SimulateApiHarnessReleasesCatalogueSort =
+  (typeof SimulateApiHarnessReleasesCatalogueSort)[keyof typeof SimulateApiHarnessReleasesCatalogueSort];
+
+export const SimulateApiHarnessReleasesCatalogueSort = {
+  most_used: "most_used",
+  name: "name",
+  tasks: "tasks",
+  recent: "recent",
 } as const;
 
 export type SimulateApiHarnessConversationsCommandsParams = {
