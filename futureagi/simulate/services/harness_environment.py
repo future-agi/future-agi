@@ -20,7 +20,6 @@ from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 import structlog
 from django.db.models import (
-    BooleanField,
     Case,
     Count,
     Exists,
@@ -37,7 +36,7 @@ from django.db.models import (
     When,
     prefetch_related_objects,
 )
-from django.db.models.fields.json import KT, KeyTransform
+from django.db.models.fields.json import KT, KeyTextTransform, KeyTransform
 from django.db.models.functions import Cast, Coalesce, Lower, NullIf, Trim
 from minio.error import S3Error
 from urllib3.exceptions import HTTPError
@@ -77,7 +76,12 @@ from simulate.selectors.environment_documents import (
     row_stage_output,
     version_contract,
 )
-from simulate.selectors.runs import user_environment_runs, user_executions, user_runs
+from simulate.selectors.runs import (
+    execution_not_deleted,
+    user_environment_runs,
+    user_executions,
+    user_runs,
+)
 from simulate.selectors.stage_outputs import stage_output
 from simulate.services.harness_environment_evidence import (
     EnvironmentEvidence,
@@ -172,7 +176,10 @@ def annotate_for_list(
     )
     runs = (
         HostedHarnessJob.no_workspace_objects.filter(
-            user_runs(), environment_id=OuterRef("pk"), deleted=False
+            user_runs(),
+            execution_not_deleted(),
+            environment_id=OuterRef("pk"),
+            deleted=False,
         )
         .order_by()
         .values("environment_id")
@@ -304,33 +311,49 @@ def filter_for_list(
     if status:
         queryset = queryset.filter(_status_q(status))
     if agent_type:
-        if "version_contract" not in queryset.query.annotations:
-            queryset = with_version_contract(queryset)
-        queryset = (
-            queryset.annotate(
-                list_connector=Coalesce(
-                    Lower(Trim(KT("payload__agent__connector"))),
-                    Value(""),
-                    output_field=TextField(),
-                ),
-                list_version_modality=Lower(Trim(KT("version_contract__modality"))),
-            )
-            .annotate(
-                list_is_voice=Case(
-                    When(_voice_q(), then=Value(True)),
-                    default=Value(False),
-                    output_field=BooleanField(),
-                )
-            )
-            .filter(list_is_voice=agent_type == AGENT_TYPE_VOICE)
-        )
-        if agent_type == AGENT_TYPE_CHAT:
-            # A design whose builder has not decided yet shows no type, so it is not chat.
-            queryset = queryset.filter(
-                Q(payload__metadata__design__isnull=True)
-                | Q(payload__metadata__design__modality=AGENT_TYPE_CHAT)
-            )
+        # ``list_agent_type`` is the annotation ``_with_agent_type`` adds; a Q, as for
+        # ``list_name`` above, since its declared return type does not carry it.
+        queryset = _with_agent_type(queryset).filter(Q(list_agent_type=agent_type))
     return queryset
+
+
+def _with_agent_type(
+    queryset: QuerySet[HostedHarnessJob],
+) -> QuerySet[HostedHarnessJob]:
+    """Project the same nullable type as ``agent_type`` without fetching documents."""
+    if "version_contract" not in queryset.query.annotations:
+        queryset = with_version_contract(queryset)
+    return queryset.alias(
+        list_design_modality=KT("payload__metadata__design__modality"),
+        list_connector=Coalesce(
+            Lower(Trim(KT("payload__agent__connector"))),
+            Value(""),
+            output_field=TextField(),
+        ),
+        list_version_modality=Lower(Trim(KT("version_contract__modality"))),
+        list_legacy_modality=Lower(
+            Func(
+                KeyTextTransform("modality", _live_output("contract")),
+                Value(r"^\s+|\s+$"),
+                Value(""),
+                Value("g"),
+                function="REGEXP_REPLACE",
+                output_field=TextField(),
+            )
+        ),
+    ).annotate(
+        list_agent_type=Case(
+            When(
+                list_design_modality__in=(AGENT_TYPE_CHAT, AGENT_TYPE_VOICE),
+                then=F("list_design_modality"),
+            ),
+            # Any design object, even an empty one, owns its modality.
+            When(payload__metadata__design__contains={}, then=Value(None)),
+            When(_voice_q(), then=Value(AGENT_TYPE_VOICE)),
+            default=Value(AGENT_TYPE_CHAT),
+            output_field=TextField(),
+        )
+    )
 
 
 def _blank_as_null(expression: Any) -> NullIf:
@@ -436,22 +459,15 @@ def _voice_q() -> Q:
     voice_contract = contracts.annotate(
         modality=Lower(Trim(KT("data__modality")))
     ).filter(modality=AGENT_TYPE_VOICE)
-    legacy_voice_contract = Q(
-        stage_outputs__contains=[
-            {"kind": "contract", "data": {"modality": AGENT_TYPE_VOICE}}
-        ]
-    )
     snapshot_says_voice = Exists(voice_contract) | (
-        ~Exists(contracts) & legacy_voice_contract
+        ~Exists(contracts) & Q(list_legacy_modality=AGENT_TYPE_VOICE)
     )
     has_version_contract = Q(version_contract__isnull=False) & ~Q(version_contract={})
     contract_says_voice = (
         has_version_contract & Q(list_version_modality=AGENT_TYPE_VOICE)
     ) | (~has_version_contract & snapshot_says_voice)
-    return (
-        Q(payload__metadata__design__modality=AGENT_TYPE_VOICE)
-        | Q(list_connector__in=_VOICE_CONNECTORS)
-        | (Q(list_connector__in=("", "auto")) & contract_says_voice)
+    return Q(list_connector__in=_VOICE_CONNECTORS) | (
+        Q(list_connector__in=("", "auto")) & contract_says_voice
     )
 
 
@@ -554,14 +570,34 @@ def _listed_documents(job: HostedHarnessJob) -> ListedDocuments:
     )
 
 
-def environment_ref(job: HostedHarnessJob) -> dict[str, Any]:
-    """What a menu of environments shows of ``job``: the list row's id, name and agent
-    type, from jobs ``with_version_contract`` annotated."""
-    return {
-        "id": str(job.id),
-        "name": environment_name(job),
-        "agent_type": agent_type(job, _listed_contract(job)),
-    }
+def environment_menu(queryset: QuerySet[HostedHarnessJob]) -> list[dict[str, Any]]:
+    """What a menu of environments shows of each job in ``queryset``, in its order: the
+    list row's id, name and agent type. One query of a few keys: a job's payload and
+    build snapshots can be large, and a menu lists every environment."""
+    rows = (
+        _with_agent_type(queryset)
+        .annotate(
+            ref_agent_name=KT("payload__metadata__agent_name"),
+            ref_name=KT("payload__metadata__name"),
+            ref_repository=KT("payload__source__repository"),
+        )
+        .values_list(
+            "id",
+            "name",
+            "ref_agent_name",
+            "ref_name",
+            "ref_repository",
+            "list_agent_type",
+        )
+    )
+    return [
+        {
+            "id": str(job_id),
+            "name": _environment_name(job_id, name, agent_name, meta_name, repository),
+            "agent_type": row_type,
+        }
+        for job_id, name, agent_name, meta_name, repository, row_type in rows
+    ]
 
 
 def environment_row(
@@ -636,6 +672,7 @@ def environment_rows(
     last_runs = run_summaries(list(executions))
     agents = _agents_by_run_test(jobs)
     build_agents = _agents_by_version(jobs)
+    metadata_agents = _agents_by_metadata_definition(jobs, build_agents)
     prefetch_related_objects(
         [job for job in jobs if job.agent_version_id is None and job.run_test_id],
         Prefetch(
@@ -691,11 +728,7 @@ def environment_rows(
                 agent_versions=agent_versions,
                 superseded_ids=superseded_ids,
             ),
-            "agent": (
-                agents.get(job.run_test_id)
-                if job.run_test_id
-                else build_agents.get(job.agent_version_id)
-            ),
+            "agent": _row_agent(job, agents, build_agents, metadata_agents),
             "last_run": last_runs.get(job.last_execution_id),
             "epoch_pickable": job.epoch_pickable,
         }
@@ -707,7 +740,7 @@ def environment_run_counts(ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, int]:
     """Visible child runs per environment on this page; absent groups have no runs."""
     return dict(
         HostedHarnessJob.no_workspace_objects.filter(
-            user_runs(), environment_id__in=ids, deleted=False
+            user_runs(), execution_not_deleted(), environment_id__in=ids, deleted=False
         )
         .order_by()
         .values("environment_id")
@@ -716,13 +749,51 @@ def environment_run_counts(ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, int]:
     )
 
 
+def _parse_uuid(value: Any) -> uuid.UUID | None:
+    if isinstance(value, uuid.UUID):
+        return value
+    if not value:
+        return None
+    try:
+        return uuid.UUID(str(value))
+    except (TypeError, ValueError):
+        return None
+
+
+def _metadata_agent_version_id(job: HostedHarnessJob) -> uuid.UUID | None:
+    metadata = (job.payload or {}).get("metadata") or {}
+    if not isinstance(metadata, dict):
+        return None
+    review = metadata.get("design_review")
+    adaptation = metadata.get("adaptation")
+    for raw in (
+        metadata.get("build_agent_version_id"),
+        metadata.get("agent_version_id"),
+        metadata.get("admitted_agent_version_id"),
+        review.get("agent_version_id") if isinstance(review, dict) else None,
+        adaptation.get("agent_version_id") if isinstance(adaptation, dict) else None,
+    ):
+        parsed = _parse_uuid(raw)
+        if parsed is not None:
+            return parsed
+    return None
+
+
+def _metadata_agent_definition_id(job: HostedHarnessJob) -> uuid.UUID | None:
+    metadata = (job.payload or {}).get("metadata") or {}
+    if not isinstance(metadata, dict):
+        return None
+    return _parse_uuid(metadata.get("agent_definition_id"))
+
+
 def _agents_by_run_test(
     jobs: Sequence[HostedHarnessJob],
 ) -> dict[Any, dict[str, Any]]:
-    run_tests = RunTest.objects.filter(
+    run_tests = RunTest.no_workspace_objects.filter(
         id__in=[job.run_test_id for job in jobs if job.run_test_id],
         deleted=False,
         agent_definition__isnull=False,
+        agent_definition__deleted=False,
     ).select_related("agent_definition")
     agents: dict[Any, dict[str, Any]] = {}
     for run_test in run_tests:
@@ -738,18 +809,97 @@ def _agents_by_run_test(
 def _agents_by_version(
     jobs: Sequence[HostedHarnessJob],
 ) -> dict[Any, dict[str, Any]]:
+    direct_ids: set[Any] = set()
+    meta_ids: set[uuid.UUID] = set()
+    for job in jobs:
+        if job.run_test_id is not None:
+            continue
+        if job.agent_version_id:
+            direct_ids.add(job.agent_version_id)
+        else:
+            meta_version_id = _metadata_agent_version_id(job)
+            if meta_version_id is not None:
+                meta_ids.add(meta_version_id)
+    version_ids = list(direct_ids | meta_ids)
+    if not version_ids:
+        return {}
     rows = AgentVersion._base_manager.filter(
-        id__in=[
-            job.agent_version_id
-            for job in jobs
-            if job.run_test_id is None and job.agent_version_id
-        ],
+        id__in=version_ids,
         agent_definition__deleted=False,
-    ).values_list("id", "agent_definition_id", "agent_definition__agent_name")
+    ).values_list(
+        "id",
+        "agent_definition_id",
+        "agent_definition__agent_name",
+        "agent_definition__organization_id",
+        "agent_definition__workspace_id",
+    )
+    agents: dict[Any, dict[str, Any]] = {}
+    for version_id, definition_id, name, org_id, workspace_id in rows:
+        entry = {"id": str(definition_id), "name": name or None}
+        if version_id in direct_ids:
+            agents[version_id] = entry
+        if version_id in meta_ids:
+            agents[(org_id, workspace_id, version_id)] = entry
+    return agents
+
+
+def _agents_by_metadata_definition(
+    jobs: Sequence[HostedHarnessJob],
+    build_agents: Mapping[Any, dict[str, Any]],
+) -> dict[tuple[Any, Any, uuid.UUID], dict[str, Any]]:
+    from simulate.models import AgentDefinition
+
+    definition_ids: set[uuid.UUID] = set()
+    for job in jobs:
+        if job.run_test_id is not None:
+            continue
+        if job.agent_version_id and job.agent_version_id in build_agents:
+            continue
+        meta_version_id = _metadata_agent_version_id(job)
+        if (
+            meta_version_id is not None
+            and (job.organization_id, job.workspace_id, meta_version_id) in build_agents
+        ):
+            continue
+        definition_id = _metadata_agent_definition_id(job)
+        if definition_id is not None and job.organization_id is not None:
+            definition_ids.add(definition_id)
+    if not definition_ids:
+        return {}
+    rows = AgentDefinition.no_workspace_objects.filter(
+        id__in=definition_ids,
+        deleted=False,
+    ).values_list("organization_id", "workspace_id", "id", "agent_name")
     return {
-        version_id: {"id": str(definition_id), "name": name or None}
-        for version_id, definition_id, name in rows
+        (org_id, workspace_id, definition_id): {
+            "id": str(definition_id),
+            "name": name or None,
+        }
+        for org_id, workspace_id, definition_id, name in rows
     }
+
+
+def _row_agent(
+    job: HostedHarnessJob,
+    agents: Mapping[Any, dict[str, Any]],
+    build_agents: Mapping[Any, dict[str, Any]],
+    metadata_agents: Mapping[tuple[Any, Any, uuid.UUID], dict[str, Any]],
+) -> dict[str, Any] | None:
+    if job.run_test_id:
+        return agents.get(job.run_test_id)
+    if job.agent_version_id and job.agent_version_id in build_agents:
+        return build_agents[job.agent_version_id]
+    meta_version_id = _metadata_agent_version_id(job)
+    if meta_version_id is not None:
+        key = (job.organization_id, job.workspace_id, meta_version_id)
+        if key in build_agents:
+            return build_agents[key]
+    definition_id = _metadata_agent_definition_id(job)
+    if definition_id is not None and job.organization_id is not None:
+        return metadata_agents.get(
+            (job.organization_id, job.workspace_id, definition_id)
+        )
+    return None
 
 
 def version_ref(
@@ -904,18 +1054,35 @@ def environment_name(job: HostedHarnessJob) -> str:
     """
     renamed = str(job.name or "").strip()
     if renamed:
+        # Before the payload, which a narrowed read of the job may have left out.
         return renamed[:255]
     payload = job.payload or {}
     metadata = payload.get("metadata") or {}
-    for key in ("agent_name", "name"):
-        value = str(metadata.get(key) or "").strip()
+    source = payload.get("source") or {}
+    return _environment_name(
+        job.id,
+        renamed,
+        metadata.get("agent_name"),
+        metadata.get("name"),
+        source.get("repository"),
+    )
+
+
+def _environment_name(
+    job_id: Any, renamed: Any, agent_name: Any, name: Any, repository: Any
+) -> str:
+    """``environment_name`` from the values it reads."""
+    shown = str(renamed or "").strip()
+    if shown:
+        return shown[:255]
+    for value in (agent_name, name):
+        value = str(value or "").strip()
         if value:
             return value[:255]
-    source = payload.get("source") or {}
-    repository = str(source.get("repository") or "").strip()
-    if repository:
-        return repository.rsplit("/", 1)[-1] or repository
-    return f"simulation-{str(job.id)[:8]}"
+    repo = str(repository or "").strip()
+    if repo:
+        return repo.rsplit("/", 1)[-1] or repo
+    return f"simulation-{str(job_id)[:8]}"
 
 
 def status_for(job: HostedHarnessJob, *, sources_reading: bool | None = None) -> str:
@@ -996,10 +1163,19 @@ def agent_type(
 def scenario_count(job: HostedHarnessJob, registered: int | None = None) -> int:
     """How many scenarios this environment has, not how many were asked for.
 
-    Before authoring registers them the only number available is the request, so
-    that is what is reported; afterwards the registrations are the truth, and
-    they can differ when a suite is extended.
+    While authoring is still in progress, incremental indexing writes partial
+    registrations (e.g. 1 or 12 of 30); report the target build count until
+    authoring finishes so the list, environment header, and builder chat agree.
+    Afterwards the registrations are the truth, and they can differ when a
+    suite is extended or capped by build yield.
     """
+    if (
+        job.state
+        not in _TERMINAL_FAILED | _RUN_STATES | {HostedHarnessJob.State.COMPLETED}
+        and job.current_stage in _AUTHORING_STAGES
+        and job.scenario_count
+    ):
+        return int(job.scenario_count)
     if registered is None:
         registered = getattr(job, "registered_scenarios", None)
     if registered is None:
@@ -1266,7 +1442,11 @@ def _composition_section(job: HostedHarnessJob) -> dict[str, Any] | None:
         HarnessEnvironmentRelease,
         HarnessSuiteRelease,
     )
-    from simulate.services.harness_releases import _visible, composition_of
+    from simulate.services.harness_releases import (
+        _visible,
+        composition_of,
+        scenario_origin,
+    )
 
     composition = composition_of(job)
     if composition is None:
@@ -1315,7 +1495,7 @@ def _composition_section(job: HostedHarnessJob) -> dict[str, Any] | None:
             "scenarios": [
                 {
                     "key": entry["key"],
-                    "origin": entry["origin"],
+                    "origin": scenario_origin(entry),
                     "derived_from": entry.get("derived_from"),
                 }
                 for entry in manifest.get("scenarios") or []
@@ -2180,26 +2360,68 @@ def _world_tables(
 
 def _agent(job: HostedHarnessJob) -> dict[str, Any] | None:
     """The agent under test, as the platform recorded it for this environment's run."""
-    from simulate.models import AgentVersion, RunTest
+    from simulate.models import AgentDefinition, AgentVersion, RunTest
     from simulate.services.harness_versioning.versions import default_agent_version_id
     from simulate.services.hosted_harness import unpinned_agent_version
 
     run_test = (
-        RunTest.objects.filter(id=job.run_test_id, deleted=False)
+        RunTest.no_workspace_objects.filter(id=job.run_test_id, deleted=False)
         .select_related("agent_definition")
         .first()
         if job.run_test_id
         else None
     )
     definition = getattr(run_test, "agent_definition", None)
+    if definition is not None and definition.deleted:
+        definition = None
+    metadata_version = None
     if definition is None and job.agent_version is not None:
-        definition = job.agent_version.agent_definition
+        candidate = job.agent_version.agent_definition
+        if candidate is not None and not candidate.deleted:
+            definition = candidate
+    if definition is None and job.run_test_id is None:
+        workspace_id = job.workspace_id
+        meta_version_id = _metadata_agent_version_id(job)
+        if meta_version_id is not None:
+            version_workspace_filter = (
+                Q(agent_definition__workspace_id=workspace_id)
+                if workspace_id is not None
+                else Q(agent_definition__workspace__isnull=True)
+            )
+            metadata_version = (
+                AgentVersion._base_manager.select_related("agent_definition")
+                .filter(
+                    version_workspace_filter,
+                    id=meta_version_id,
+                    agent_definition__organization_id=job.organization_id,
+                    agent_definition__deleted=False,
+                )
+                .first()
+            )
+            if metadata_version is not None:
+                definition = metadata_version.agent_definition
+        if definition is None:
+            meta_definition_id = _metadata_agent_definition_id(job)
+            if meta_definition_id is not None:
+                definition_workspace_filter = (
+                    Q(workspace_id=workspace_id)
+                    if workspace_id is not None
+                    else Q(workspace__isnull=True)
+                )
+                definition = AgentDefinition.no_workspace_objects.filter(
+                    definition_workspace_filter,
+                    id=meta_definition_id,
+                    organization_id=job.organization_id,
+                    deleted=False,
+                ).first()
     if definition is None:
         return None
     pinned = default_agent_version_id(job)
     version = (
-        AgentVersion._base_manager.filter(id=pinned).first() if pinned else None
-    ) or (unpinned_agent_version(job) if run_test is not None else None)
+        (AgentVersion._base_manager.filter(id=pinned).first() if pinned else None)
+        or metadata_version
+        or (unpinned_agent_version(job) if run_test is not None else None)
+    )
     if version is not None and version.agent_definition_id != definition.id:
         version = definition.active_version
     return {

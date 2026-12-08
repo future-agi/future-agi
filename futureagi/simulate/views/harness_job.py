@@ -364,7 +364,13 @@ class HarnessJobViewSet(viewsets.ViewSet):
             message = (
                 coding_agent_failure_message(failure)
                 if metadata.get("coding_agent_key_id")
-                else person_failure_message(failure)
+                else person_failure_message(
+                    failure,
+                    connectors=(response.data.get("credentials") or {}).get(
+                        "detected_connectors"
+                    )
+                    or (),
+                )
             )
             job_status["failure"] = {**failure, "person_message": message}
         return response
