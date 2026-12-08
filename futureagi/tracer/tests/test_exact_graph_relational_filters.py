@@ -607,3 +607,50 @@ def test_span_witness_keeps_relation_siblings_and_requires_value_proof(
     assert ("graph_filter_span_seed_" in sql) == proven
     assert "FROM tracer_eval_logger" in sql and "FROM model_hub_score" in sql
     assert all(f"graph_row_match_{i} = 1" in sql for i in range(3))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("observe_type", ["trace", "span"])
+@pytest.mark.parametrize("column_id", ["input", "output"])
+def test_content_text_filter_over_compacted_rows_is_a_typed_refusal(
+    observe_type, column_id
+):
+    """While the trajectory store is readable, an Input/Output text filter in
+    a project with compacted rows compiles to the logical-content predicate,
+    which needs a second spans read. The single-scan graph refuses it with a
+    non-retryable trajectory error, which the global handler answers with 503
+    and no Retry-After, not as an invalid filter configuration (400)."""
+    from accounts.authentication import custom_exception_handler
+    from tracer.services.clickhouse.v2 import trajectory_sql
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+        TrajectoryReadState,
+        pinned_read_state,
+    )
+
+    content_filter = {
+        "column_id": column_id,
+        "filter_config": {
+            "col_type": "NORMAL",
+            "filter_type": "text",
+            "filter_op": "contains",
+            "filter_value": "refund",
+        },
+    }
+    with (
+        pinned_read_state(TrajectoryReadState.READY),
+        trajectory_sql.pinned_compacted_scope(True),
+        pytest.raises(TrajectoryHydrationUnavailable) as caught,
+    ):
+        compile_exact_graph_row_predicates(
+            [_time_filter(), content_filter],
+            project_id=PROJECT_ID,
+            observe_type=observe_type,
+        )
+
+    assert caught.value.code == "logical_graph_filter_unsupported"
+    assert caught.value.retryable is False
+    response = custom_exception_handler(caught.value, context={})
+    assert response.status_code == 503
+    assert response.data["code"] == "trace_content_unsupported"
+    assert response.headers.get("Retry-After") is None

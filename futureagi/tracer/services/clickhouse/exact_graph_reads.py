@@ -3308,7 +3308,7 @@ def _session_membership_plan(
         or _is_raw_attribute_filter(item)
     ]
     scalar_plans, relational_filters = partition_span_filter_plans(
-        scalar_filters, group_attribute_nulls=True
+        scalar_filters, group_attribute_nulls=True, project_ids=project_id
     )
     scalar_aggregates = [
         rewrite_v1_sql_to_v2(aggregate)
@@ -4114,7 +4114,7 @@ def _user_filter_clauses(
     for index, item in structured_span_filters:
         try:
             clause, clause_params = compile_span_attribute_row_predicate(
-                item, index=index
+                item, index=index, project_ids=project_id
             )
         except (TypeError, ValueError):
             span_clauses.append("0 = 1")

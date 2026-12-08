@@ -101,8 +101,10 @@ READY_HANDLING: dict[str, str] = {
         "either compiler in a scope that can hold compacted rows"
     ),
     "tracer/services/clickhouse/query_builders/latest_filter_predicates.py": (
-        "JSON array/map filters on a promoted key or sentinel refuse (503); "
-        "scalar plans read typed maps, which are never compacted"
+        "JSON array/map filters on a promoted key or sentinel refuse (503) in "
+        "a scope that can hold compacted rows (the caller passes its project "
+        "scope; no scope counts as compacted); scalar plans read typed maps, "
+        "which are never compacted"
     ),
     "tracer/services/clickhouse/query_builders/session_list.py": LEGACY,
     "tracer/services/clickhouse/query_builders/span_list.py": LEGACY,

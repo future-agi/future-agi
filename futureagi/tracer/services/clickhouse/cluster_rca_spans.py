@@ -317,15 +317,22 @@ def _rca_logical_text_preds(project_id: str) -> list[str] | None:
 def _execute_logical_read(query: str, params: dict, *, surface: str) -> list:
     """The read of a statement over logical content: any failure is a
     typed ``TrajectoryHydrationUnavailable`` (a tool error), never an empty
-    result that reads as "no matches". A marker failure keeps its code; a
-    timeout or memory error is retryable."""
+    result that reads as "no matches". A marker failure keeps its code, so
+    content that is gone is not retryable and content not yet visible is.
+    The query service raises a marker failure already typed (and reports
+    it); that error is raised unchanged. One that arrives as a raw
+    ClickHouse error is typed and reported here. A timeout or memory error
+    is retryable."""
     from tracer.services.clickhouse.v2 import trajectory_sql
     from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryContentUnavailable,
         TrajectoryHydrationUnavailable,
     )
 
     try:
         return _execute_read_raising(query, params)
+    except (TrajectoryHydrationUnavailable, TrajectoryContentUnavailable):
+        raise
     except Exception as e:
         typed = trajectory_sql.logical_content_error(e)
         if typed is not None:
@@ -362,12 +369,21 @@ def _rca_dev_text_preds(include_traj: bool) -> tuple[str, str]:
 def _execute_guarded_read(query: str, params: dict, *, surface: str) -> list:
     """The read of a statement whose dev predicates carry the inline-scope
     guard: a guard failure is a typed ``TrajectoryHydrationUnavailable`` (a
-    tool error), never "no matches"; any other failure keeps the dev
-    read's behaviour (logged, empty result)."""
+    tool error), never "no matches". The query service raises a guard
+    failure already typed (and reports it); that error is raised unchanged.
+    One that arrives as a raw ClickHouse error is typed and reported here.
+    Any other failure keeps the dev read's behaviour (logged, empty
+    result)."""
     from tracer.services.clickhouse.v2 import trajectory_sql
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryContentUnavailable,
+        TrajectoryHydrationUnavailable,
+    )
 
     try:
         return _execute_read_raising(query, params)
+    except (TrajectoryHydrationUnavailable, TrajectoryContentUnavailable):
+        raise
     except Exception as e:
         typed = trajectory_sql.logical_content_error(e)
         if typed is not None:

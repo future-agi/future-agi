@@ -130,6 +130,22 @@ def _set_status(task_id, status):
 
 
 @sync_to_async
+def _failed_spans(task_id):
+    return EvalTask.objects.get(id=task_id).failed_spans
+
+
+async def _scheduled_activities(env, task_id):
+    """The activity types the task's workflow scheduled, in order."""
+    handle = env.client.get_workflow_handle(f"eval-task-{task_id}")
+    history = await handle.fetch_history()
+    return [
+        event.activity_task_scheduled_event_attributes.activity_type.name
+        for event in history.events
+        if event.HasField("activity_task_scheduled_event_attributes")
+    ]
+
+
+@sync_to_async
 def _make_running_stale(task_id):
     from datetime import timedelta
 
@@ -233,6 +249,94 @@ class TestHistoricalWorkflow:
         counts = await _status_counts(str(eval_task.id))
         assert counts["running"] == 0  # nothing left mid-flight
         assert counts["pending"] == 3  # paused before the first claim
+
+    async def test_selection_waits_for_unreadable_content_then_completes(
+        self, workflow_environment, eval_task, make_pending_entries, monkeypatch
+    ):
+        """Span content not readable yet (replica lag, the read kill switch)
+        during row selection: the run waits and selects again rather than
+        failing the task."""
+        from temporalio.common import RetryPolicy
+
+        import tfc.temporal.eval_tasks.workflows as wf
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryHydrationUnavailable,
+        )
+        from tracer.services.eval_tasks.reconciler import ReconcileResult
+
+        attempts = 0
+        attempts_lock = threading.Lock()
+
+        def _visible_on_the_second_selection(_task):
+            nonlocal attempts
+            with attempts_lock:
+                attempts += 1
+                first = attempts == 1
+            if first:
+                raise TrajectoryHydrationUnavailable("items_not_yet_visible")
+            return ReconcileResult()
+
+        monkeypatch.setattr(
+            "tracer.services.eval_tasks.reconciler.reconcile",
+            _visible_on_the_second_selection,
+        )
+        # One attempt per activity and a one-second wait, so the test does not
+        # sit through the production backoff.
+        monkeypatch.setattr(
+            wf, "RECONCILE_RETRY_POLICY", RetryPolicy(maximum_attempts=1)
+        )
+        monkeypatch.setattr(wf, "_SELECTION_DEFER_INITIAL_SECONDS", 1)
+        _patch_completing_run_entry(monkeypatch)
+        await sync_to_async(make_pending_entries)(eval_task, 2)
+
+        result = await _run_historical(
+            workflow_environment, str(eval_task.id), batch_size=2
+        )
+
+        assert result.status == "completed"
+        assert attempts == 2
+        counts = await _status_counts(str(eval_task.id))
+        assert counts["completed"] == 2
+        assert counts["pending"] == 0 and counts["running"] == 0
+        assert await _task_status(str(eval_task.id)) == EvalTaskStatus.COMPLETED
+
+    async def test_unanswerable_selection_pauses_instead_of_failing(
+        self, workflow_environment, eval_task, make_pending_entries, monkeypatch
+    ):
+        """A selection that can never be read exactly (here a sampling key whose
+        content lives in the trajectory store) pauses the task with its reason;
+        nothing is reaped or claimed."""
+        from temporalio.common import RetryPolicy
+
+        import tfc.temporal.eval_tasks.workflows as wf
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryHydrationUnavailable,
+        )
+
+        def _refused(_task):
+            raise TrajectoryHydrationUnavailable(
+                "logical_attribute_unsupported:sampling"
+            )
+
+        monkeypatch.setattr("tracer.services.eval_tasks.reconciler.reconcile", _refused)
+        monkeypatch.setattr(
+            wf, "RECONCILE_RETRY_POLICY", RetryPolicy(maximum_attempts=1)
+        )
+        _patch_completing_run_entry(monkeypatch)
+        await sync_to_async(make_pending_entries)(eval_task, 1)
+        task_id = str(eval_task.id)
+
+        result = await _run_historical(workflow_environment, task_id)
+
+        assert result.status == "paused"
+        assert await _task_status(task_id) == EvalTaskStatus.PAUSED
+        [reason] = await _failed_spans(task_id)
+        assert "logical_attribute_unsupported:sampling" in reason["error"]
+        counts = await _status_counts(task_id)
+        assert counts["pending"] == 1 and counts["completed"] == 0
+        scheduled = await _scheduled_activities(workflow_environment, task_id)
+        assert "reap_stale_running_activity" not in scheduled
+        assert "claim_eval_batch_activity" not in scheduled
 
     async def test_pause_signal_stops_launching_mid_batch(
         self, workflow_environment, eval_task, make_pending_entries, monkeypatch
@@ -739,6 +843,162 @@ class TestContinuousWorkflow:
         await asyncio.sleep(0.2)
         await sync_to_async(close_old_connections)()
         assert await _task_status(task_id) == EvalTaskStatus.RUNNING
+
+    async def test_unreadable_span_content_defers_selection_without_failing_task(
+        self,
+        workflow_environment,
+        eval_task,
+        make_pending_entries,
+        monkeypatch,
+    ):
+        """The read kill switch during row selection parks the task and selects
+        again at the next poll. The task stays running and nothing is claimed
+        before a selection succeeds."""
+        from temporalio.common import RetryPolicy
+
+        import tfc.temporal.eval_tasks.workflows as wf
+        from tfc.temporal.eval_tasks import get_activities, get_workflows
+        from tfc.temporal.eval_tasks.types import ContinuousDrainState
+        from tfc.temporal.eval_tasks.workflows import ContinuousEvalTaskWorkflow
+        from tracer.models.eval_task import RunType
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryHydrationUnavailable,
+        )
+
+        attempts = 0
+        attempts_lock = threading.Lock()
+
+        def _kill_switch(_task):
+            nonlocal attempts
+            with attempts_lock:
+                attempts += 1
+            raise TrajectoryHydrationUnavailable("kill_switch")
+
+        monkeypatch.setattr(
+            "tracer.services.eval_tasks.reconciler.reconcile", _kill_switch
+        )
+        monkeypatch.setattr(wf, "CONTROL_RETRY_POLICY", RetryPolicy(maximum_attempts=1))
+        monkeypatch.setattr(
+            wf, "RECONCILE_RETRY_POLICY", RetryPolicy(maximum_attempts=1)
+        )
+        await sync_to_async(make_pending_entries)(eval_task, 1)
+        await sync_to_async(EvalTask.objects.filter(id=eval_task.id).update)(
+            run_type=RunType.CONTINUOUS
+        )
+
+        env = workflow_environment
+        queue = f"eval-task-test-{uuid.uuid4().hex[:8]}"
+        task_id = str(eval_task.id)
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=get_workflows(),
+            activities=get_activities(),
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            handle = await env.client.start_workflow(
+                ContinuousEvalTaskWorkflow.run,
+                ContinuousDrainState(
+                    task_id=task_id,
+                    task_queue=queue,
+                    poll_interval_seconds=1,
+                ),
+                id=f"eval-task-{task_id}",
+                task_queue=queue,
+            )
+
+            selected_again = False
+            for _ in range(50):
+                with attempts_lock:
+                    selected_again = attempts >= 2
+                if selected_again:
+                    break
+                await asyncio.sleep(0.2)
+
+            assert selected_again is True
+            assert await _task_status(task_id) == EvalTaskStatus.RUNNING
+            counts = await _status_counts(task_id)
+            assert counts["pending"] == 1 and counts["running"] == 0
+            scheduled = await _scheduled_activities(env, task_id)
+            assert "claim_eval_batch_activity" not in scheduled
+
+            await handle.cancel()
+            try:
+                await handle.result()
+            except Exception:
+                pass
+
+        await asyncio.sleep(0.2)
+        await sync_to_async(close_old_connections)()
+        assert await _task_status(task_id) == EvalTaskStatus.RUNNING
+
+    async def test_unanswerable_selection_pauses_task_with_its_reason(
+        self,
+        workflow_environment,
+        eval_task,
+        make_pending_entries,
+        monkeypatch,
+    ):
+        """A selection that can never be read exactly (here a session message
+        filter in a project with compacted content) pauses the task with its
+        reason. The workflow ends cleanly; nothing is claimed."""
+        from temporalio.common import RetryPolicy
+
+        import tfc.temporal.eval_tasks.workflows as wf
+        from tfc.temporal.eval_tasks import get_activities, get_workflows
+        from tfc.temporal.eval_tasks.types import ContinuousDrainState
+        from tfc.temporal.eval_tasks.workflows import ContinuousEvalTaskWorkflow
+        from tracer.models.eval_task import RunType
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryHydrationUnavailable,
+        )
+
+        def _refused(_task):
+            raise TrajectoryHydrationUnavailable("logical_session_message_unsupported")
+
+        monkeypatch.setattr("tracer.services.eval_tasks.reconciler.reconcile", _refused)
+        monkeypatch.setattr(wf, "CONTROL_RETRY_POLICY", RetryPolicy(maximum_attempts=1))
+        monkeypatch.setattr(
+            wf, "RECONCILE_RETRY_POLICY", RetryPolicy(maximum_attempts=1)
+        )
+        await sync_to_async(make_pending_entries)(eval_task, 1)
+        await sync_to_async(EvalTask.objects.filter(id=eval_task.id).update)(
+            run_type=RunType.CONTINUOUS
+        )
+
+        env = workflow_environment
+        queue = f"eval-task-test-{uuid.uuid4().hex[:8]}"
+        task_id = str(eval_task.id)
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=get_workflows(),
+            activities=get_activities(),
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            handle = await env.client.start_workflow(
+                ContinuousEvalTaskWorkflow.run,
+                ContinuousDrainState(
+                    task_id=task_id,
+                    task_queue=queue,
+                    poll_interval_seconds=1,
+                ),
+                id=f"eval-task-{task_id}",
+                task_queue=queue,
+            )
+            # Ends on its own: a failed run would raise here.
+            await handle.result()
+
+        await asyncio.sleep(0.2)
+        await sync_to_async(close_old_connections)()
+        assert await _task_status(task_id) == EvalTaskStatus.PAUSED
+        [reason] = await _failed_spans(task_id)
+        assert "logical_session_message_unsupported" in reason["error"]
+        counts = await _status_counts(task_id)
+        assert counts["pending"] == 1 and counts["running"] == 0
+        scheduled = await _scheduled_activities(env, task_id)
+        assert "claim_eval_batch_activity" not in scheduled
+        assert "reap_stale_running_activity" not in scheduled
 
     async def test_drains_then_loops_without_finalizing(
         self, workflow_environment, eval_task, make_pending_entries, monkeypatch

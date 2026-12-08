@@ -355,29 +355,135 @@ def test_refuse_promoted_attribute_sql_only_for_promoted_or_sentinel_keys():
     trajectory_sql.refuse_promoted_attribute_sql("custom.key", surface="t", state=READY)
 
 
-@pytest.mark.parametrize("kind,value", [("array", ["a"]), ("map", {"k": "v"})])
-def test_json_attribute_filter_on_promoted_key_refuses_while_ready(kind, value):
-    item = {
+JSON_FILTER_REFUSAL = "logical_attribute_unsupported:json_attribute_filter"
+
+
+def _promoted_json_filter(kind="array", value=None):
+    return {
         "column_id": "input.value",
         "property_id": "custom_attribute:input.value",
         "filter_config": {
             "col_type": "SPAN_ATTRIBUTE",
             "filter_type": kind,
             "filter_op": "contains",
-            "filter_value": value,
+            "filter_value": ["a"] if value is None else value,
         },
     }
+
+
+def _inline_only_gate(monkeypatch):
+    """Answer the scope gate with "no stored items", recording each scope."""
+    asked = []
+
+    def _gate(project_ids, *, state=None, probe=None):
+        asked.append(trajectory_sql.scope_project_ids(project_ids))
+        return False
+
+    monkeypatch.setattr(trajectory_sql, "scope_has_compacted_content", _gate)
+    return asked
+
+
+@pytest.mark.parametrize("kind,value", [("array", ["a"]), ("map", {"k": "v"})])
+def test_json_attribute_filter_on_promoted_key_refuses_only_in_a_compacted_scope(
+    kind, value, monkeypatch
+):
+    """The refusal asks about the caller's own project scope: a scope that
+    can hold compacted rows refuses, a scope whose projects have no stored
+    items keeps the dev SQL, and a missing or empty scope still refuses."""
+    compile_row = latest_filter_predicates.compile_span_attribute_row_predicate
+    item = _promoted_json_filter(kind, value)
     with pinned_read_state(NOT_READY):
-        sql, _params = latest_filter_predicates.compile_span_attribute_row_predicate(
-            item
-        )
-        assert "JSON" in sql
-    with pinned_read_state(READY), pytest.raises(TrajectoryHydrationUnavailable):
-        latest_filter_predicates.compile_span_attribute_row_predicate(item)
+        dev = compile_row(item, project_ids=PROJECT_ID)
+    assert "JSON" in dev[0]
+
+    # The module fixture pins the scope gate to "compacted".
+    with (
+        pinned_read_state(READY),
+        pytest.raises(TrajectoryHydrationUnavailable) as caught,
+    ):
+        compile_row(item, project_ids=PROJECT_ID)
+    assert caught.value.code == JSON_FILTER_REFUSAL
+
+    asked = _inline_only_gate(monkeypatch)
+    with pinned_read_state(READY):
+        assert compile_row(item, project_ids=PROJECT_ID) == dev
+        assert compile_row(item, project_ids=[PROJECT_ID]) == dev
+        for missing in (None, [], ""):
+            with pytest.raises(TrajectoryHydrationUnavailable) as caught:
+                compile_row(item, project_ids=missing)
+            assert caught.value.code == JSON_FILTER_REFUSAL
+        with pytest.raises(TrajectoryHydrationUnavailable):
+            compile_row(item)
+    assert asked == [frozenset({PROJECT_ID}), frozenset({PROJECT_ID})]
+
     # Any other key compiles without consulting the read state.
     other = {**item, "column_id": "company_id"}
     with pinned_read_state(READY):
-        latest_filter_predicates.compile_span_attribute_row_predicate(other)
+        compile_row(other)
+
+
+def _json_filter_sites():
+    from tracer.selectors.eval_tasks.row_resolver import (
+        _trace_any_span_filter_descriptors,
+    )
+    from tracer.services.clickhouse.list_cursor import snapshot_cursor_supported
+    from tracer.services.clickhouse.v2.query_builders.span_list import (
+        SpanListQueryBuilderV2,
+    )
+    from tracer.services.clickhouse.v2.query_builders.trace_list import (
+        TraceListQueryBuilderV2,
+    )
+
+    compile_graph = latest_filter_predicates.compile_exact_graph_filter_predicates
+
+    def filters():
+        return [_promoted_json_filter()]
+
+    return {
+        "trace_list": lambda: TraceListQueryBuilderV2(
+            project_id=PROJECT_ID, filters=filters()
+        ).supports_bounded_filter_scan(),
+        "span_list": lambda: SpanListQueryBuilderV2(
+            project_id=PROJECT_ID, filters=filters()
+        ).supports_bounded_filter_scan(),
+        "eval_task_trace_witnesses": lambda: _trace_any_span_filter_descriptors(
+            filters(), project_id=PROJECT_ID
+        ),
+        "list_cursor": lambda: snapshot_cursor_supported(
+            filters(), resource="observe_spans", project_ids=PROJECT_ID
+        ),
+        "exact_graph": lambda: compile_graph(
+            filters(), project_id=PROJECT_ID, observe_type="span"
+        ),
+    }
+
+
+@pytest.mark.parametrize(
+    "site",
+    [
+        "trace_list",
+        "span_list",
+        "eval_task_trace_witnesses",
+        "list_cursor",
+        "exact_graph",
+    ],
+)
+def test_json_attribute_filter_sites_pass_their_project_scope(site, monkeypatch):
+    """Each compiler entry point hands its own project scope to the gate, so
+    a project without stored items is not refused because another project
+    has some."""
+    with (
+        pinned_read_state(READY),
+        pytest.raises(TrajectoryHydrationUnavailable) as caught,
+    ):
+        _json_filter_sites()[site]()
+    assert caught.value.code == JSON_FILTER_REFUSAL
+
+    asked = _inline_only_gate(monkeypatch)
+    with pinned_read_state(READY):
+        _json_filter_sites()[site]()
+    assert asked
+    assert set(asked) == {frozenset({PROJECT_ID})}
 
 
 def _compacted_extra():
@@ -1276,10 +1382,11 @@ def test_raw_attributes_filter_outside_a_compacted_scope_keeps_the_dev_sql(
 
 @pytest.mark.parametrize("column", ["attributes_extra", "span_attributes_raw"])
 def test_monitor_raw_attributes_filter_refuses_in_a_compacted_scope(column):
-    """Monitor span attribute filters compile through the v1 compiler under
-    either monitor builder. A NORMAL filter on the raw attributes text would
-    count rows by their sentinel keys; it refuses instead, and outside a
-    compacted scope it keeps its predicate."""
+    """The legacy monitor builder compiles its filters with the v1 compiler
+    and the CH25 builder with the v2 compiler; neither rebuilds the raw
+    attributes text. A NORMAL filter on it would count rows by their sentinel
+    keys; it refuses instead, and outside a compacted scope it keeps its
+    predicate."""
     from tracer.services.clickhouse.query_builders.monitor_metrics import (
         MonitorMetricsQueryBuilder,
     )
@@ -1298,3 +1405,94 @@ def test_monitor_raw_attributes_filter_refuses_in_a_compacted_scope(column):
         with pinned_read_state(READY), trajectory_sql.pinned_compacted_scope(False):
             builder = builder_cls(project_id=PROJECT_ID, filters=filters)
         assert column in builder._filter_clause
+
+
+# --------------------------------------------------------------------------- #
+# Monitors: the CH25 builder compiles with the v2 compiler
+# --------------------------------------------------------------------------- #
+_MONITOR_START = datetime(2026, 8, 1, tzinfo=UTC)
+_MONITOR_END = datetime(2026, 8, 2, tzinfo=UTC)
+
+
+def _v2_monitor(*filters):
+    from tracer.services.clickhouse.v2.query_builders.monitor_metrics import (
+        MonitorMetricsQueryBuilderV2,
+    )
+
+    return MonitorMetricsQueryBuilderV2(
+        project_id=PROJECT_ID, filters={"span_attributes_filters": list(filters)}
+    )
+
+
+def _monitor_statements(builder):
+    return (
+        builder.build_metric_value_query(
+            "count_of_errors", _MONITOR_START, _MONITOR_END
+        ),
+        builder.build_historical_stats_query(
+            "count_of_errors", _MONITOR_START, _MONITOR_END
+        ),
+        builder.build_time_series_query(
+            "count_of_errors", _MONITOR_START, _MONITOR_END, 3600
+        ),
+    )
+
+
+def test_v2_monitor_content_filter_reads_the_logical_text():
+    """A stored "input contains X" filter is answered on the logical text, as
+    in the span and trace lists, instead of being refused. The legacy builder
+    keeps the v1 compiler, which still refuses it."""
+    from tracer.services.clickhouse.query_builders.monitor_metrics import (
+        MonitorMetricsQueryBuilder,
+    )
+
+    item = _filter("input", "contains", "abc")
+    with pinned_read_state(READY):
+        builder = _v2_monitor(item)
+    for sql, params in _monitor_statements(builder):
+        assert "FROM trajectory_items" in sql
+        assert "positionUTF8(toString(lc_text), toString(%(col_2)s)) > 0" in sql
+        assert trajectory_sql.LOGICAL_CONTENT_UNAVAILABLE in sql
+        assert params["col_1"] == params["col_2"] == "abc"
+    with (
+        pinned_read_state(READY),
+        pytest.raises(TrajectoryHydrationUnavailable) as caught,
+    ):
+        MonitorMetricsQueryBuilder(
+            project_id=PROJECT_ID, filters={"span_attributes_filters": [item]}
+        )
+    assert caught.value.code == "logical_v1_content_filter_unsupported"
+
+
+@pytest.mark.parametrize("state", [READY, KILLED])
+def test_v2_monitor_length_filter_reads_the_envelope_length(state):
+    with pinned_read_state(state):
+        builder = _v2_monitor(_filter("input_length", "greater_than", 5, kind="number"))
+    assert "JSONExtractUInt(payload_envelope, 'in', 'il')" in builder._filter_clause
+
+
+def test_v2_monitor_statements_bind_every_placeholder_and_rewrite_once():
+    """The v2 compiler bounds score and span membership by both window ends,
+    so every monitor statement binds the end of the window too. Each
+    statement is rewritten to the CH25 schema once, at the builder boundary:
+    a second pass would alias a legacy column name twice."""
+    import re
+
+    annotator = {
+        "column_id": "annotator",
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "text",
+            "filter_op": "equals",
+            "filter_value": "22222222-2222-4222-8222-222222222222",
+        },
+    }
+    raw = _filter("span_attributes_raw", "contains", "abc")
+    with pinned_read_state(READY), trajectory_sql.pinned_compacted_scope(False):
+        builder = _v2_monitor(annotator, raw)
+    for sql, params in _monitor_statements(builder):
+        assert "%(end_date)s" in sql
+        assert set(re.findall(r"%\((\w+)\)s", sql)) <= set(params)
+        assert params["end_date"] == params["end_time"]
+        assert "attributes_extra AS span_attributes_raw" in sql
+        assert "AS attributes_extra AS" not in sql

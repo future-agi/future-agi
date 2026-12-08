@@ -164,6 +164,7 @@ from tracer.services.clickhouse.read_budget import (
     is_clickhouse_query_error,
     is_read_budget_error,
 )
+from tracer.services.clickhouse.v2 import trajectory_hydration as _trajectory_hydration
 from tracer.services.clickhouse.v2.physical_span_detail_reads import (
     PhysicalSpanDetailError,
     read_physical_span_detail,
@@ -233,6 +234,14 @@ from tracer.utils.sql_queries import SQL_query_handler
 
 logger = structlog.get_logger(__name__)
 
+
+# Trajectory-store read errors the span list, span export and span graph leave
+# to the global handler (accounts.authentication.custom_exception_handler): a
+# 503, with Retry-After only when retrying can help, never a 500.
+_TRAJECTORY_READ_ERRORS = (
+    _trajectory_hydration.TrajectoryHydrationUnavailable,
+    _trajectory_hydration.TrajectoryContentUnavailable,
+)
 
 SPAN_LIST_WALL_DEADLINE_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 SPAN_LIST_CANDIDATE_DEADLINE_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
@@ -2019,8 +2028,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             )
 
             # Trajectory content that cannot be read right now (items not yet
-            # visible, an items query failure, a refused logical read) is the
-            # same retryable 503 the observe span list and trace list answer.
+            # visible, an items query failure, a refused logical read) is
+            # answered here with a 503.
             if (
                 is_read_budget_error(exc)
                 or is_clickhouse_query_error(exc)
@@ -2460,6 +2469,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.bad_request("Span filter configuration is invalid")
         except FilterPrincipalContextError as exc:
             return self._gm.bad_request(str(exc))
+        except _TRAJECTORY_READ_ERRORS:
+            raise  # 503 (Retry-After when retryable) from the global handler
         except Exception as exc:
             if is_clickhouse_api_read_unavailable_error(exc):
                 logger.warning(
@@ -2649,7 +2660,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         # No `end_user_id=` arg: the user filter is now a synthetic `user_id`
         # filter in `filters` (resolved via the remap-aware `end_users` path
         # above), so the builder's bespoke single-id end_user path is unused here.
-        cursor_supported = snapshot_cursor_supported(filters, resource="observe_spans")
+        cursor_supported = snapshot_cursor_supported(
+            filters,
+            resource="observe_spans",
+            project_ids=org_project_ids if org_scope else project_id,
+        )
         if cursor_state is not None and not cursor_supported:
             raise ListCursorError(
                 "cursor_unsupported",
@@ -3141,11 +3156,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 "Span data is temporarily unavailable. Please retry.",
                 code="service_unavailable",
             )
+        except _TRAJECTORY_READ_ERRORS:
+            # Trajectory content that cannot be read exactly is answered by the
+            # global handler: Retry-After only when retrying can help, and a
+            # refusal that will not change is never told to retry.
+            raise
         except Exception as exc:
-            from tracer.services.clickhouse.v2.trajectory_hydration import (
-                TrajectoryHydrationUnavailable,
-            )
-
             logger.warning(
                 "span_list_enrichment_failed",
                 error_type=type(exc).__name__,
@@ -3153,11 +3169,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 page_number=page_number,
                 exc_info=True,
             )
-            if not (
-                is_read_budget_error(exc)
-                or is_clickhouse_query_error(exc)
-                or isinstance(exc, TrajectoryHydrationUnavailable)
-            ):
+            if not (is_read_budget_error(exc) or is_clickhouse_query_error(exc)):
                 raise
             return self._gm.custom_error_response(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -4089,6 +4101,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.bad_request("Graph filter configuration is invalid")
         except FilterPrincipalContextError as exc:
             return self._gm.bad_request(str(exc))
+        except _TRAJECTORY_READ_ERRORS:
+            raise  # 503 (Retry-After when retryable) from the global handler
         except Exception as exc:
             logger.exception(
                 "span_graph_request_failed",
@@ -4741,7 +4755,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         truncation row.
 
         Returns ``(failure, rows, metadata)``; ``failure`` is the first page's
-        own error response when that page failed, and ``None`` otherwise.
+        own error response when that page failed, and ``None`` otherwise. A
+        trajectory read error on the first page is raised for the global
+        handler, as the list itself raises it.
         """
 
         max_rows = settings.TRACER_SPAN_EXPORT_MAX_ROWS
@@ -4762,12 +4778,26 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 if remaining_ms < SPAN_EXPORT_MIN_PAGE_MS:
                     stopped_early = True
                     break
-            page_response = self.list_spans_observe(
-                request,
-                bounded_export=True,
-                read_deadline=export_deadline,
-                export_cursor=cursor,
-            )
+            try:
+                page_response = self.list_spans_observe(
+                    request,
+                    bounded_export=True,
+                    read_deadline=export_deadline,
+                    export_cursor=cursor,
+                )
+            except _TRAJECTORY_READ_ERRORS as exc:
+                # The list leaves trajectory refusals to the global handler.
+                # On the first page that is the export's answer too; a later
+                # page keeps the rows already read, like any later failure.
+                if cursor is None:
+                    raise
+                logger.warning(
+                    "observation_span_export_page_failed",
+                    error_type=type(exc).__name__,
+                    exported_rows=len(rows),
+                )
+                stopped_early = True
+                break
             if page_response.status_code != status.HTTP_200_OK:
                 # The first page's failure, or a later page losing project or
                 # workspace scope, fails the export closed: no rows are
@@ -4866,6 +4896,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 filename=f"{project.name or 'project'}_spans.csv",
             )
 
+        except _TRAJECTORY_READ_ERRORS:
+            raise  # 503 (Retry-After when retryable) from the global handler
         except Exception as exc:
             logger.exception(
                 "observation_span_export_failed", error_type=type(exc).__name__

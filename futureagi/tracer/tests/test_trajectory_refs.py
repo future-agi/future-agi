@@ -765,6 +765,68 @@ def test_rca_logical_search_failure_is_unavailable_not_no_matches(monkeypatch):
     assert caught.value.retryable
 
 
+@pytest.mark.parametrize("compacted", [True, False])
+@pytest.mark.parametrize(
+    ("marker", "code"),
+    sorted(trajectory_sql.LOGICAL_CONTENT_ERROR_CODES.items()),
+)
+def test_rca_search_raises_the_query_service_typed_error_unchanged(
+    monkeypatch, marker, code, compacted
+):
+    """Through the real query service a marker failure arrives already typed.
+
+    Both searches raise it with its own code, on the logical path (a
+    compacted scope) and on the guarded dev path (a scope the item gate
+    found without items), never as "no matches": content that is gone is
+    not retryable, content not yet visible is retried after 5 s. The
+    failure is reported once, by the query service.
+    """
+    from clickhouse_driver.errors import ServerException
+
+    from tracer.services.clickhouse import cluster_rca_spans
+    from tracer.services.clickhouse.query_service import AnalyticsQueryService
+
+    sent: list[str] = []
+
+    class _Client:
+        server_enforced_readonly = False
+        server_profile_locked = False
+
+        def execute_read_with_progress(self, query, *_args, **_kwargs):
+            sent.append(query)
+            # What ClickHouse answers when a throwIf marker fires.
+            raise ServerException(f"{marker}: while executing throwIf", code=395)
+
+    reports: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        th,
+        "_report_content_unavailable",
+        lambda reason, **kw: reports.append((reason, kw["surface"])),
+    )
+    monkeypatch.setattr(
+        cluster_rca_spans, "_analytics", AnalyticsQueryService(ch_client=_Client())
+    )
+    retryable = marker == trajectory_sql.LOGICAL_CONTENT_NOT_YET_VISIBLE
+    for search in (
+        cluster_rca_spans.search_spans_in_traces,
+        cluster_rca_spans.search_trace_ids,
+    ):
+        sent.clear()
+        reports.clear()
+        with (
+            pinned_read_state(TrajectoryReadState.READY),
+            trajectory_sql.pinned_compacted_scope(compacted),
+            pytest.raises(TrajectoryHydrationUnavailable) as caught,
+        ):
+            search(PROJECT, ["t1"], "needle")
+        (sql,) = sent
+        assert ("rca_traces" in sql) is compacted
+        assert caught.value.code == code
+        assert caught.value.retryable is retryable
+        assert caught.value.retry_after_s == (5 if retryable else None)
+        assert reports == [(code, "analytics_query")]
+
+
 def test_rebinding_current_facts_rechooses_content_refs():
     from tracer.services.clickhouse.v2.query_builders import session_list
 

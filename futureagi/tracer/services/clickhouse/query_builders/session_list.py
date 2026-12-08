@@ -461,13 +461,21 @@ class SessionListQueryBuilder(BaseQueryBuilder):
                 relational_dates.append(item)
             else:
                 ordinary.append(item)
+        project_scope = self.project_ids or self.project_id
         plans, residual = partition_span_filter_plans(
             ordinary,
             group_attribute_nulls=True,
+            project_ids=project_scope,
         )
         for item in raw_session_keys:
             plans.append(
-                _attribute_plan(item, index=len(plans), scope="span", group_nulls=True)
+                _attribute_plan(
+                    item,
+                    index=len(plans),
+                    scope="span",
+                    group_nulls=True,
+                    project_ids=project_scope,
+                )
             )
         return plans, [*residual, *relational_dates]
 

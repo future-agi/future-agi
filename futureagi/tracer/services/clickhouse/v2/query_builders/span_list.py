@@ -208,7 +208,9 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         )
 
     def _filter_population_plans(self):
-        plans, _ = partition_span_filter_plans(self.filters)
+        plans, _ = partition_span_filter_plans(
+            self.filters, project_ids=self.project_ids or self.project_id
+        )
         return [
             plan
             for plan in plans
