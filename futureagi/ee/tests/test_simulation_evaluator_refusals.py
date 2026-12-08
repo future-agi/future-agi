@@ -187,7 +187,8 @@ def test_other_eval_errors_still_score_zero(fake_eval):
 
 
 # The Temporal route: each scenario runs as its own activity and comes back as a
-# dict, so a refusal and the "not measured" list must survive that dict.
+# dict, so a refusal and the "not measured" list must survive that dict. The
+# activity wrapper closes stale DB connections around each scenario task.
 
 
 def _scenario_task(outcome):
@@ -207,6 +208,7 @@ def _scenario_task(outcome):
         )
 
 
+@pytest.mark.django_db
 def test_a_scenario_with_every_eval_refused_comes_back_refused_not_zero():
     out = _scenario_task(_refusal())
 
@@ -217,6 +219,7 @@ def test_a_scenario_with_every_eval_refused_comes_back_refused_not_zero():
     }
 
 
+@pytest.mark.django_db
 def test_a_scenario_task_keeps_which_evals_were_not_measured():
     not_measured = [{"eval": "refused_eval", "reason": str(_refusal())}]
     result = SimpleNamespace(
@@ -232,6 +235,7 @@ def test_a_scenario_task_keeps_which_evals_were_not_measured():
     assert out["not_measured"] == not_measured
 
 
+@pytest.mark.django_db
 def test_a_not_measured_scenario_comes_back_refused_not_scored():
     from ee.agent_opt.types import EvaluationResult
 
