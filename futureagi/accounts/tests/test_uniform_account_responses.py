@@ -8,7 +8,7 @@
   as an address with no account, and no email.
 """
 
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import pytest
 from django.contrib.auth.hashers import check_password as real_check_password
@@ -196,10 +196,7 @@ class TestLoginDeactivatedAccount:
 
 @pytest.fixture
 def no_outbound_email():
-    with (
-        patch("accounts.views.signup.email_helper") as mail,
-        patch("accounts.views.signup.track_mixpanel_event"),
-    ):
+    with patch("accounts.services.password_reset.email_helper") as mail:
         yield mail
 
 
@@ -234,6 +231,87 @@ def _reset_modes(oss, link_in_response):
 
 @pytest.mark.integration
 @pytest.mark.api
+@pytest.mark.django_db(transaction=True)
+def test_cloud_reset_enqueues_before_checking_the_account(
+    api_client, user, deactivated_user, sso_user, mailoutbox
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from accounts.models.auth_token import PASSWORD_RESET_ORIGIN, AuthToken
+    from accounts.services.password_reset import send_password_reset_email
+
+    addresses = [
+        user.email.upper(),
+        UNKNOWN,
+        sso_user.email,
+        deactivated_user.email,
+        user.email,
+    ]
+    rows = AuthToken.objects.filter(
+        auth_origin=PASSWORD_RESET_ORIGIN, user__in=[user, sso_user, deactivated_user]
+    )
+    with (
+        patch("accounts.views.signup.is_oss", return_value=False),
+        patch.object(send_password_reset_email, "apply_async") as enqueue,
+        CaptureQueriesContext(connection) as queries,
+    ):
+        responses = [_reset(api_client, address) for address in addresses]
+
+    assert all(response.status_code == 200 for response in responses)
+    assert all(response.content == responses[0].content for response in responses)
+    assert set(responses[0].json()["result"]) == {"message"}
+    assert enqueue.call_args_list == [
+        call(args=(address.lower(),), dispatch_timeout_seconds=5)
+        for address in addresses
+    ]
+    assert not any(f'"{User._meta.db_table}"' in q["sql"] for q in queries)
+    assert not rows.exists()
+    assert not mailoutbox
+
+    # Process the actual queued inputs. Only the password account gets a row
+    # and mail; another request for it replaces rather than reuses that row.
+    with patch("accounts.services.password_reset.track_mixpanel_event"):
+        *jobs, replacement = enqueue.call_args_list
+        for job in jobs:
+            send_password_reset_email.run_sync(*job.kwargs["args"])
+        first = rows.get()
+        assert first.user_id == user.pk and first.is_active
+        assert [message.to for message in mailoutbox] == [[user.email]]
+        send_password_reset_email.run_sync(*replacement.kwargs["args"])
+
+    first.refresh_from_db()
+    assert not first.is_active
+    assert rows.get(is_active=True).user_id == user.pk
+    assert [message.to for message in mailoutbox] == [[user.email], [user.email]]
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_cloud_reset_dispatch_failure_does_not_fall_back_to_sending(
+    api_client, user, mailoutbox
+):
+    from accounts.models.auth_token import PASSWORD_RESET_ORIGIN, AuthToken
+    from accounts.services.password_reset import send_password_reset_email
+
+    with (
+        patch("accounts.views.signup.is_oss", return_value=False),
+        patch.object(send_password_reset_email, "apply_async", side_effect=OSError),
+    ):
+        known = _reset(api_client, user.email)
+        unknown = _reset(api_client, UNKNOWN)
+
+    assert known.status_code == unknown.status_code == 503
+    assert known.content == unknown.content
+    assert not mailoutbox
+    assert not AuthToken.objects.filter(
+        user=user, auth_origin=PASSWORD_RESET_ORIGIN
+    ).exists()
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.usefixtures("deliver_reset_mail_inline")
 @pytest.mark.parametrize(
     "oss,link_in_response", [(False, False), (True, False), (True, True)]
 )
@@ -250,8 +328,8 @@ class TestPasswordResetForSsoAccount:
             nobody = _reset(api_client, UNKNOWN)
 
         assert sso.status_code == nobody.status_code
-        # The message names the address that was entered; otherwise the two
-        # responses are identical.
+        # The self-hosted messages name the entered address; the cloud
+        # response is identical even before this substitution.
         assert str(sso.json()).replace(sso_user.email, "<address>") == str(
             nobody.json()
         ).replace(UNKNOWN, "<address>")

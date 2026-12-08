@@ -30,6 +30,8 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tfc.temporal.agent_prompt_optimiser.eval_activities",
     # Background tasks (post-registration, huggingface, etc.)
     "tfc.temporal.background_tasks.activities",
+    # Password reset emails
+    "accounts.services.password_reset",
     # agentcc gateway alert emails
     "agentcc.services.email_sender",
     # agentcc gateway config re-sync after a health check on a cold sync cache

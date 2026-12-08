@@ -5,6 +5,7 @@ Tests for user registration, logout, password reset, and account management.
 """
 
 import os
+from unittest.mock import patch
 
 import pytest
 from django.conf import settings
@@ -12,7 +13,6 @@ from django.contrib.auth.tokens import default_token_generator
 from django.test import override_settings
 from rest_framework import status
 from rest_framework.test import APIClient
-from unittest.mock import patch
 
 
 def assert_unknown_field(response, field_name):
@@ -230,6 +230,7 @@ class TestLogoutAPI:
 
 @pytest.mark.integration
 @pytest.mark.api
+@pytest.mark.usefixtures("deliver_reset_mail_inline")
 class TestPasswordResetAPI:
     """Tests for password reset endpoints."""
 
@@ -252,9 +253,8 @@ class TestPasswordResetAPI:
                 "accounts.views.signup.oss_reset_link_in_response",
                 return_value=False,
             ),
-            patch("accounts.views.signup.track_mixpanel_event"),
-            patch("accounts.views.signup.email_helper") as mail,
-            patch("accounts.views.signup.logger") as logger,
+            patch("accounts.services.password_reset.email_helper") as mail,
+            patch("accounts.services.password_reset.logger") as logger,
         ):
             response = api_client.post(
                 "/accounts/password-reset-initiate/",
@@ -266,6 +266,7 @@ class TestPasswordResetAPI:
         mail.assert_called_once()
         context = mail.call_args[0][2]
         logged = str(logger.mock_calls)
+        assert user.email not in logged
         assert context["token"] not in logged
         assert context["uid"] not in logged
         assert "/auth/jwt/verify/" not in logged
@@ -1170,6 +1171,7 @@ class TestPasswordResetConfirmHappyPath:
 
 @pytest.mark.integration
 @pytest.mark.api
+@pytest.mark.usefixtures("deliver_reset_mail_inline")
 class TestPasswordResetConfirmAcceptsOnlyResetLinks:
     """Only a token minted for a reset link sets a password, and only once."""
 
@@ -1247,8 +1249,7 @@ class TestPasswordResetConfirmAcceptsOnlyResetLinks:
         cache.delete_many(["rate_limit_127.0.0.1", "rate_limit_requests_127.0.0.1"])
         with (
             patch("accounts.views.signup.is_oss", return_value=False),
-            patch("accounts.views.signup.track_mixpanel_event"),
-            patch("accounts.views.signup.email_helper") as mail,
+            patch("accounts.services.password_reset.email_helper") as mail,
         ):
             issued = api_client.post(
                 "/accounts/password-reset-initiate/",
@@ -1483,6 +1484,7 @@ class TestResetRowsNeverSignIn:
             status.HTTP_403_FORBIDDEN,
         ), response.content
 
+    @pytest.mark.usefixtures("deliver_reset_mail_inline")
     def test_an_issued_reset_row_carries_the_reset_origin(self, api_client, user):
         from django.core.cache import cache
 
@@ -1492,8 +1494,7 @@ class TestResetRowsNeverSignIn:
         cache.delete_many(["rate_limit_127.0.0.1", "rate_limit_requests_127.0.0.1"])
         with (
             patch("accounts.views.signup.is_oss", return_value=False),
-            patch("accounts.views.signup.track_mixpanel_event"),
-            patch("accounts.views.signup.email_helper") as mail,
+            patch("accounts.services.password_reset.email_helper") as mail,
         ):
             issued = api_client.post(
                 "/accounts/password-reset-initiate/",
@@ -2323,6 +2324,7 @@ class TestAcceptInvitationEdgeCases:
 
 @pytest.mark.integration
 @pytest.mark.api
+@pytest.mark.usefixtures("deliver_reset_mail_inline")
 class TestInitiatePasswordResetSSO:
     """POST /accounts/password-reset-initiate/ for an SSO organization's user."""
 
@@ -2339,7 +2341,7 @@ class TestInitiatePasswordResetSSO:
         )
 
         unknown = "reset-nobody@futureagi.com"
-        with patch("accounts.views.signup.email_helper") as mail:
+        with patch("accounts.services.password_reset.email_helper") as mail:
             response = api_client.post(
                 "/accounts/password-reset-initiate/",
                 {"email": user.email},
@@ -2388,7 +2390,8 @@ def no_outbound_email():
         patch("accounts.utils.process_post_registration"),
         patch("accounts.utils.track_mixpanel_event"),
         patch("accounts.utils.mixpanel_tracker"),
-        patch("accounts.views.signup.track_mixpanel_event"),
+        patch("accounts.services.password_reset.email_helper", mail),
+        patch("accounts.services.password_reset.track_mixpanel_event"),
     ):
         yield mail
 
@@ -2630,8 +2633,14 @@ class TestOssPasswordResetLink:
 
     @pytest.fixture(autouse=True)
     def _link_in_response(self):
-        with patch.dict(os.environ, {"OSS_RETURN_PASSWORD_RESET_LINK": "true"}):
+        from accounts.services.password_reset import send_password_reset_email
+
+        with (
+            patch.dict(os.environ, {"OSS_RETURN_PASSWORD_RESET_LINK": "true"}),
+            patch.object(send_password_reset_email, "apply_async") as send,
+        ):
             yield
+            send.assert_not_called()
 
     def test_link_is_returned_in_the_response(
         self, api_client, user, no_outbound_email
@@ -2717,6 +2726,7 @@ class TestOssPasswordResetLink:
 
 @pytest.mark.integration
 @pytest.mark.api
+@pytest.mark.usefixtures("deliver_reset_mail_inline")
 class TestCloudPasswordResetUnchanged:
     def test_cloud_emails_the_link_and_does_not_return_it(
         self, api_client, user, no_outbound_email
@@ -2781,6 +2791,7 @@ class TestOssResetUnavailableMessage:
 
 @pytest.mark.integration
 @pytest.mark.api
+@pytest.mark.usefixtures("deliver_reset_mail_inline")
 class TestOssPasswordResetByEmail:
     """A self-hosted install with email delivery configured mails the reset
     link like Cloud does; without it, the answer names the recovery command."""
