@@ -348,7 +348,9 @@ def output_bucket_partitions(
 
     if max_buckets < 1:
         raise ValueError("max_buckets must be positive")
-    if start_date >= end_date:
+    start_instant = _partition_instant(start_date)
+    end_instant = _partition_instant(end_date)
+    if start_instant >= end_instant:
         return ()
     bucket_starts = [
         _align_partition_boundary_timezone(boundary, start_date)
@@ -359,7 +361,9 @@ def output_bucket_partitions(
     cuts = [
         boundary
         for index, boundary in enumerate(bucket_starts)
-        if index > 0 and index % max_buckets == 0 and start_date < boundary < end_date
+        if index > 0
+        and index % max_buckets == 0
+        and start_instant < _partition_instant(boundary) < end_instant
     ]
     boundaries = [start_date, *cuts, end_date]
     return tuple(zip(boundaries, boundaries[1:], strict=False))
@@ -508,6 +512,16 @@ def _align_partition_boundary_timezone(
     if reference.tzinfo is None and boundary.tzinfo is not None:
         return boundary.replace(tzinfo=None)
     return boundary
+
+
+def _partition_instant(value: datetime) -> datetime:
+    """Order an aware bound by its UTC instant, never by its local wall time.
+
+    Python compares two datetimes sharing one ``tzinfo`` by wall time, which
+    misorders the repeated hour when clocks fall back. Naive bounds are UTC.
+    """
+
+    return value.astimezone(UTC) if value.tzinfo is not None else value
 
 
 def _system_metric_payload(

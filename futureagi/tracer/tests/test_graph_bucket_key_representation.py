@@ -332,8 +332,73 @@ def test_bounded_session_graph_buckets_a_utc_aware_start_time():
     )
 
     assert _populated(result["data"]) == [
-        {"timestamp": "2026-09-24T00:00:00", "value": 1.0, "primary_traffic": 1}
+        {"timestamp": "2026-09-24T00:00:00+00:00", "value": 1.0, "primary_traffic": 1}
     ]
+
+
+def test_date_only_average_traces_per_session_uses_the_exact_bucket_format(
+    monkeypatch,
+):
+    from tracer.services.clickhouse import exact_graph_reads as reads
+    from tracer.services.clickhouse import session_graph
+
+    end = datetime(2026, 9, 25)
+    start = end - timedelta(days=2)
+    filters = _window_filters(start, end)
+    start_time = _driver_value("DateTime64(6, 'UTC')", datetime(2026, 9, 24, 13, 45))
+    sample = _sample(
+        [{"trace_session_id": "s", "trace_id": "t", "start_time": start_time}],
+        start=start,
+        end=end,
+    )
+    # A date-only request takes the bounded candidate reader; any other filter
+    # moves the same metric to the exact statement below.
+    monkeypatch.setattr(session_graph, "read_graph_candidates", lambda **_: sample)
+    monkeypatch.setattr(
+        reads, "_session_aggregate_source_sql", lambda **_: ("SELECT 1", {})
+    )
+    monkeypatch.setattr(
+        reads,
+        "_execute_direct_exact_graph_query",
+        lambda **_: SimpleNamespace(
+            data=[
+                {
+                    "time_bucket": _driver_value(
+                        "DateTime('UTC')", datetime(2026, 9, 24)
+                    ),
+                    "value": 1,
+                    "primary_traffic": 1,
+                }
+            ],
+            columns=["time_bucket", "value", "primary_traffic"],
+        ),
+    )
+
+    bounded = session_graph.fetch_session_graph_ch(
+        analytics=SimpleNamespace(
+            execute_ch_query=lambda *_args, **_kwargs: SimpleNamespace(data=[])
+        ),
+        project_id=PROJECT_ID,
+        filters=filters,
+        interval="day",
+        req_data_config={"type": "SYSTEM_METRIC", "id": "avg_traces_per_session"},
+    )
+    exact = reads.read_exact_session_system_graph(
+        analytics=object(),
+        project_id=PROJECT_ID,
+        filters=filters,
+        interval="day",
+        metric_id="avg_traces_per_session",
+    )
+
+    expected = [
+        {"timestamp": "2026-09-23T00:00:00+00:00", "value": 0.0, "primary_traffic": 0},
+        {"timestamp": "2026-09-24T00:00:00+00:00", "value": 1.0, "primary_traffic": 1},
+        {"timestamp": "2026-09-25T00:00:00+00:00", "value": 0.0, "primary_traffic": 0},
+    ]
+    assert bounded["query_provenance"] == "bounded_candidates"
+    assert bounded["data"] == expected
+    assert exact["data"] == expected
 
 
 def test_bounded_eval_graph_buckets_a_utc_aware_created_at():

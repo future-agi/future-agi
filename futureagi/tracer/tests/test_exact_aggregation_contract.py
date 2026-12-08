@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 import pytest
 from clickhouse_connect.driver.binding import finalize_query
@@ -140,6 +141,36 @@ def test_output_partitions_preserve_utc_cut_instants_for_offset_window():
         (first_cut, second_cut),
         (second_cut, end),
     )
+
+
+@pytest.mark.unit
+def test_output_partitions_cut_every_utc_hour_when_clocks_fall_back():
+    new_york = ZoneInfo("America/New_York")
+    start = datetime(2026, 11, 1, 1, 30, tzinfo=new_york)  # 05:30 UTC, EDT
+    end = datetime(2026, 11, 1, 2, 30, tzinfo=new_york)  # 07:30 UTC, EST
+    # 01:15 EST: earlier than ``start`` on the wall clock, 45 minutes later in time.
+    repeated = datetime(2026, 11, 1, 1, 15, fold=1, tzinfo=new_york)
+
+    def in_utc(partitions):
+        # An ambiguous wall time never equals a datetime in another zone, so
+        # compare the instants.
+        return [
+            (lower.astimezone(UTC), upper.astimezone(UTC))
+            for lower, upper in partitions
+        ]
+
+    def at(hour, minute=0):
+        return datetime(2026, 11, 1, hour, minute, tzinfo=UTC)
+
+    fall_back = output_bucket_partitions(start, end, "hour", max_buckets=1)
+    repeated_hour = output_bucket_partitions(start, repeated, "hour", max_buckets=1)
+
+    assert in_utc(fall_back) == [
+        (at(5, 30), at(6)),
+        (at(6), at(7)),
+        (at(7), at(7, 30)),
+    ]
+    assert in_utc(repeated_hour) == [(at(5, 30), at(6)), (at(6), at(6, 15))]
 
 
 @pytest.mark.unit
