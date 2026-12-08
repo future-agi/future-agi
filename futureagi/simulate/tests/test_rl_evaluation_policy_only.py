@@ -1156,6 +1156,32 @@ def test_playable_stops_when_ready_world_becomes_withheld(
         rl_test_trials._playable(evaluation)
 
 
+def test_advance_stops_running_evaluation_when_ready_world_becomes_withheld(
+    trainer,
+    ready,
+    checkpoint,
+    kicked,
+    settings,  # noqa: F811
+):
+    response = _start(
+        trainer,
+        {"env_name": f"{ready.environment.name}@{ready.name}"},
+    )
+    assert response.status_code == 202
+    evaluation = RlEvaluation.no_workspace_objects.get(
+        id=response.json()["evaluation_id"]
+    )
+
+    settings.RL_READY_WITHHELD = [f"{ready.environment.name}@{ready.name}"]
+    rl_test_trials.advance(evaluation)
+    evaluation.refresh_from_db()
+
+    assert (evaluation.state, evaluation.stop_reason) == (
+        RlEvaluation.State.CANCELED,
+        "release_removed",
+    )
+
+
 def test_release_removed_canceled_evaluation_returns_cap_slot(
     trainer,
     ready,

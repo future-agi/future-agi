@@ -210,6 +210,16 @@ def stop_reason_of(evaluation: RlEvaluation) -> str | None:
             return "environment_deleted"
     elif evaluation.suite_release_id is None:
         return "release_removed"
+    else:
+        from simulate.models import HarnessSuiteRelease
+
+        suite = (
+            HarnessSuiteRelease.no_workspace_objects.select_related("environment")
+            .filter(id=evaluation.suite_release_id)
+            .first()
+        )
+        if suite is None or rl_sessions.is_ready_withheld(suite):
+            return "release_removed"
     return None
 
 
