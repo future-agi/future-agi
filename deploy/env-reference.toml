@@ -150,6 +150,12 @@ and `CH_PASSWORD` once in use: their rows say what breaks.
     text = "Signs logins, tokens and password-reset links. Changing it signs everyone out. With `ENV_TYPE` other than `local`, the app refuses to start on Django's built-in default."
 
     [[part.section.row]]
+    keys = ["ID_TOKEN_SECRET"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Span-row id redaction key shared by the backend and collector. Empty uses plain entity tokens; span identities that would change are not stored."
+
+    [[part.section.row]]
     keys = ["PG_PASSWORD"]
     default = "`futureagi`"
     setups = ["S", "D", "H"]

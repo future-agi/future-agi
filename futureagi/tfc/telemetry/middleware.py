@@ -91,8 +91,8 @@ SENSITIVE_BODY_EXACT_PATHS = (
     "/tracer/trace/",
 )
 UPDATE_METHODS = frozenset({"PUT", "PATCH"})
-# One routed id segment, as the router reads it ("[^/.]+"), never a query.
-ANY_ID_SEGMENT = r"[^/.?#]+"
+# Match the router's decoded path segment, including escaped '?' and '#'.
+ANY_ID_SEGMENT = r"[^/.]+"
 # A segment a UUID primary key accepts: 32 hex digits, with any hyphens, braces
 # or "urn:"/"uuid:" prefix that uuid.UUID ignores. No action name has this shape.
 UUID_ID_SEGMENT = r"(?i:(?:[{}-]|urn:|uuid:)*(?:[0-9a-f](?:[{}-]|urn:|uuid:)*){32})"
@@ -160,8 +160,9 @@ def is_sensitive_body_path(path: str, method: str | None = None) -> bool:
 def recorded_path(request: HttpRequest) -> str:
     """Path for telemetry and request logs, without detail IDs on updates."""
     for methods, pattern in SENSITIVE_UPDATE_BODY_PATHS:
-        if request.method in methods and (match := pattern.match(request.path)):
-            return f"{match['collection']}/:id/"
+        if request.method in methods and (match := pattern.match(request.path_info)):
+            prefix = request.META.get("SCRIPT_NAME", "").rstrip("/")
+            return f"{prefix}{match['collection']}/:id/"
     return request.path
 
 
@@ -360,7 +361,7 @@ class OTelContextMiddleware:
             # Request body
             if (
                 self.capture_request_body
-                and not is_sensitive_body_path(request.path, request.method)
+                and not is_sensitive_body_path(request.path_info, request.method)
                 and request.body
             ):
                 self._capture_request_body(span, request)
@@ -426,7 +427,7 @@ class OTelContextMiddleware:
             should_capture = (
                 self.capture_response_body
                 or (is_error and self.capture_response_on_error)
-            ) and not is_sensitive_body_path(request.path, request.method)
+            ) and not is_sensitive_body_path(request.path_info, request.method)
 
             if should_capture and hasattr(response, "content"):
                 self._capture_response_body(span, response, is_error)

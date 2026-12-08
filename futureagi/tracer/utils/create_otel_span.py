@@ -15,7 +15,7 @@ from uuid import UUID
 import structlog
 from django.conf import settings
 from django.core.exceptions import FieldDoesNotExist
-from django.db import models, transaction
+from django.db import IntegrityError, models, transaction
 from django.utils.crypto import salted_hmac
 
 from model_hub.models.prompt_label import PromptLabel
@@ -546,13 +546,53 @@ def _scrub_id(field: str, value: object, sign: IdSigner | None) -> object:
     return id_token(_LONG_ID_TOKEN_NAME, value, sign)
 
 
-def _sent_ids(row: dict) -> dict:
-    """The id fields of *row* as they were sent, as text."""
-    return {
-        field: str(row[field])
-        for field in _SPAN_ROW_ID_FIELDS
-        if row.get(field) is not None
-    }
+def _row_ids(row: dict) -> tuple[str, ...]:
+    """Snapshot the identities in a row, including retained link targets."""
+    ids = [str(row[k]) for k in _SPAN_ROW_ID_FIELDS if row.get(k) is not None]
+    for field in ("span_attributes", "eval_attributes"):
+        attributes = row.get(field)
+        links = attributes.get(_LINKS_ATTRIBUTE) if isinstance(attributes, dict) else ()
+        if isinstance(links, list):
+            ids.extend(
+                str(link["span_id"])
+                for link in links
+                if isinstance(link, dict) and link.get("span_id") is not None
+            )
+    return tuple(ids)
+
+
+# Tokens can replace a substring as well as an entire id.
+_ID_TOKEN = re.compile(r"<[A-Z][A-Z0-9_]*(?::[0-9a-f]{12})?>")
+ID_REFUSAL = "Span ids must remain distinct after redaction."
+
+
+def contains_id_token(value: object) -> bool:
+    return isinstance(value, str) and _ID_TOKEN.search(value) is not None
+
+
+def rejected_id_groups(groups: list[Iterable[tuple[str, str]]]) -> set[int]:
+    """Return all affected span/trace indexes, not just the second claimant."""
+    if not settings.ID_TOKEN_SECRET:
+        return {
+            i
+            for i, group in enumerate(groups)
+            if any(sent != stored or contains_id_token(sent) for sent, stored in group)
+        }
+    owners: dict[str, str] = {}
+    ambiguous: set[str] = set()
+    refused: set[int] = set()
+    pairs = [tuple(group) for group in groups]
+    for i, group in enumerate(pairs):
+        for sent, stored in group:
+            if contains_id_token(sent):
+                refused.add(i)
+            if owners.setdefault(stored, sent) != sent:
+                ambiguous.add(stored)
+    if ambiguous:
+        refused.update(
+            i for i, group in enumerate(pairs) if any(v in ambiguous for _, v in group)
+        )
+    return refused
 
 
 def log_span_id_collision(project_pk: object) -> None:
@@ -564,26 +604,34 @@ def log_span_id_collision(project_pk: object) -> None:
     )
 
 
-def _check_id_collisions(ids: Iterable[tuple[dict, str, object]]) -> None:
-    """Refuse ambiguous span ids before any row is written, in either token mode."""
-    sent_by_stored: dict[str, str] = {}
-    for row, field, raw in ids:
-        raw_text = str(raw)
-        if sent_by_stored.setdefault(str(row[field]), raw_text) != raw_text:
-            log_span_id_collision(row["project"].pk)
-            raise SpanIdCollisionError(
-                f"{field}: two different ids would be stored as the same value"
-            )
+def admitted_otel_spans(parsed: list) -> list:
+    """Check only eligible spans together. Keep identity snapshots request-local."""
+    rejected = rejected_id_groups([result.pop("id_pairs") for result in parsed])
+    for i in sorted(rejected):
+        log_span_id_collision(parsed[i]["project"].pk)
+    return [result for i, result in enumerate(parsed) if i not in rejected]
 
 
-def check_otel_id_collisions(spans: list, parsed: list) -> None:
-    """Compare sent span and parent ids with the ids conversion is about to store."""
-    _check_id_collisions(
-        (result["observation_span"], field, span[key])
-        for span, result in zip(spans, parsed, strict=True)
-        for field, key in (("id", "span_id"), ("parent_span_id", "parent_id"))
-        if span.get(key) is not None
+def is_span_pk_conflict(exc: BaseException) -> bool:
+    cause = exc.__cause__ or exc
+    return (
+        getattr(cause, "sqlstate", None) == "23505"
+        and getattr(getattr(cause, "diag", None), "constraint_name", None)
+        == f"{ObservationSpan._meta.db_table}_pkey"
     )
+
+
+def insert_changed_span(span: ObservationSpan) -> bool:
+    """Insert a changed primary key strictly, isolating a refusal to this row."""
+    try:
+        with transaction.atomic(using="default"):
+            ObservationSpan.objects.bulk_create([span])
+    except IntegrityError as exc:
+        if not is_span_pk_conflict(exc):
+            raise
+        log_span_id_collision(span.project_id)
+        return False
+    return True
 
 
 def _is_event(entry: object) -> bool:
@@ -802,7 +850,7 @@ def scrub_pii_in_trace_rows(rows: list[dict]) -> None:
                 row[field] = scrubbed
 
 
-def scrub_pii_in_span_rows(rows: list[dict]) -> None:
+def scrub_pii_in_span_rows(rows: list[dict], *, partial: bool = False) -> set[str]:
     """Redact PII in place in ``ObservationSpan`` field dicts before they are stored.
 
     Each row's ``project`` is the resolved ``Project``; rows of a project that
@@ -833,17 +881,15 @@ def scrub_pii_in_span_rows(rows: list[dict]) -> None:
 
     Raises ``SpanFieldValueError``, before anything is scrubbed, when a choice
     field of such a row holds a value outside its choices, and its subclass
-    ``SpanIdCollisionError`` when two different ids of *rows* would be stored as
-    the same value. Raises ``PIIScrubError`` when the engines are unavailable or
-    a value cannot be scrubbed. In each case the caller must store none of the
-    rows; no error ever carries a value.
+    ``SpanIdCollisionError`` for ambiguous identities. With ``partial=True``,
+    remove just the refused rows. Return changed primary keys for strict insert.
+    A scrub failure still refuses the whole request.
     """
     targets = _redacting_rows(rows)
-    if not targets:
-        return
     for row in targets:
         _check_choice_fields(row)
-    sent = [_sent_ids(row) for row in rows]
+    sent = [_row_ids(row) for row in rows]
+    original_pks = [str(row.get("pk", row.get("id"))) for row in rows]
     try:
         # The batch scrubber groups by project name; the project id stands in for
         # it, so each project keeps its own results.
@@ -856,7 +902,9 @@ def scrub_pii_in_span_rows(rows: list[dict]) -> None:
             views.append(view)
         # Raises when the engines are unavailable, before any value below is
         # scrubbed: the single-value scrubbers would return it unchanged.
-        scrub_pii_in_span_batch(views, {view["project_name"]: True for view in views})
+        if views:
+            enabled = {view["project_name"]: True for view in views}
+            scrub_pii_in_span_batch(views, enabled)
         for row, view in zip(targets, views, strict=True):
             sign = _id_signer(row["project"].pk)
             for field, value in list(row.items()):
@@ -869,11 +917,24 @@ def scrub_pii_in_span_rows(rows: list[dict]) -> None:
         raise PIIScrubError(
             f"PII redaction failed ({type(exc).__name__}); the value is not stored."
         ) from None
-    _check_id_collisions(
-        (row, field, raw)
-        for row, ids in zip(rows, sent, strict=True)
-        for field, raw in ids.items()
+    refused = rejected_id_groups(
+        [
+            zip(ids, _row_ids(row), strict=True)
+            for ids, row in zip(sent, rows, strict=True)
+        ]
     )
+    for i in sorted(refused):
+        log_span_id_collision(rows[i]["project"].pk)
+    if refused and not partial:
+        raise SpanIdCollisionError(ID_REFUSAL)
+    changed = set()
+    for i, row in enumerate(rows):
+        pk = str(row.get("pk", row.get("id")))
+        if i not in refused and pk != original_pks[i]:
+            changed.add(pk)
+    if refused:
+        rows[:] = [row for i, row in enumerate(rows) if i not in refused]
+    return changed
 
 
 # Fields of a converted OTLP span that bulk create scrubs (``_scrub_row_field``).
@@ -1016,24 +1077,30 @@ def scrub_converted_otel_spans(
     parsed: list,
     pii_settings: dict[str, bool],
     caches: dict[str, ScrubCache] | None = None,
-) -> set[str]:
-    """Scrub converted spans and return stored PKs changed by plain redaction.
+) -> None:
+    """Scrub converted spans and retain sent/stored identities for admission.
 
-    The batch writer must distinguish conflicts on these PKs from ordinary
-    resubmissions. A stored plain token cannot identify the original span.
+    Plain admission compares each span and its references with the sent ids.
+    Keyed admission compares stored ids across eligible spans only, after the
+    trace ownership and deletion checks. Changed PKs require a strict insert.
     """
-    plain_ids = set()
     for span, result in zip(spans, parsed, strict=True):
         name = _project_name(span) if isinstance(span, dict) else None
+        row = result["observation_span"]
+        sent = _row_ids(row)
+        pk = str(row["id"])
         if name is not None and pii_settings.get(name, False):
-            row = result["observation_span"]
-            sent = str(row["id"])
             scrub_converted_otel_span(result, _batch_cache(caches, name))
-            if not settings.ID_TOKEN_SECRET and str(row["id"]) != sent:
-                plain_ids.add(str(row["id"]))
-    if any(pii_settings.values()):
-        check_otel_id_collisions(spans, parsed)
-    return plain_ids
+        pairs = list(zip(sent, _row_ids(row), strict=True))
+        # Normalization drops non-hex links. A supplied token still refuses
+        # its source span even if no link target survived conversion.
+        links = span.get("links") if isinstance(span, dict) else None
+        if isinstance(links, list):
+            for link in links:
+                if isinstance(link, dict) and contains_id_token(link.get("span_id")):
+                    pairs.append((link["span_id"], link["span_id"]))
+        result["id_pairs"] = pairs
+        result["changed_pk"] = str(row["id"]) != pk
 
 
 def _trace_by_id(trace_id) -> Trace | None:
@@ -1080,12 +1147,10 @@ def prepare_otel_span(
             [data], organization_id, workspace_id, pricing_models=pricing_models
         )
         pricing_model = pricing_models.get(0)
-    name = _project_name(data) if isinstance(data, dict) else None
     parsed_data: dict = convert_otel_span_to_observation_span(
         data, organization_id, user_id, workspace_id, pricing_model=pricing_model
     )
-    if name is not None and pii_settings.get(name, False):
-        scrub_converted_otel_span(parsed_data)
+    scrub_converted_otel_spans([data], [parsed_data], pii_settings)
     return parsed_data
 
 
@@ -1095,23 +1160,34 @@ def create_single_otel_span(
     user_id: UUID | str | None,
     workspace_id: UUID | str | None = None,
     *,
-    pii_scrubbed: bool = False,
+    pii_settings: dict[str, bool] | None = None,
 ):
-    settings = (
-        _redaction_settings([data], organization_id, workspace_id)
-        if pii_scrubbed and isinstance(data, dict)
-        else None
-    )
+    """Store one span. For pre-scrubbed data, pass the first pass's decisions."""
     parsed_data = prepare_otel_span(
-        data, organization_id, user_id, workspace_id, pii_settings=settings
+        data, organization_id, user_id, workspace_id, pii_settings=pii_settings
     )
     return store_otel_span(parsed_data, organization_id)
 
 
+def _admit_single_span(parsed_data: dict) -> None:
+    # A batch that checked this span has already consumed its identity pairs.
+    if "id_pairs" in parsed_data and not admitted_otel_spans([parsed_data]):
+        raise SpanIdCollisionError(ID_REFUSAL)
+
+
 def store_otel_span(parsed_data: dict, organization_id: UUID | str):
-    """Store a span ``prepare_otel_span`` returned: its trace, the span, and the
-    end user and session it names."""
+    """Roll back trace creation too if a changed primary key is refused."""
+    if not settings.ID_TOKEN_SECRET:
+        _admit_single_span(parsed_data)
+    if parsed_data.get("changed_pk"):
+        with transaction.atomic(using="default"):
+            return _store_otel_span(parsed_data, organization_id)
+    return _store_otel_span(parsed_data, organization_id)
+
+
+def _store_otel_span(parsed_data: dict, organization_id: UUID | str):
     _refuse_out_of_scope(_trace_by_id(parsed_data["trace"]), parsed_data["project"])
+    _admit_single_span(parsed_data)
 
     try:
         trace = Trace.objects.using("default").get(
@@ -1215,7 +1291,13 @@ def store_otel_span(parsed_data: dict, organization_id: UUID | str):
                     val["prompt_version"] = prompt_version
                     val["prompt_label_id"] = str(req_label.id)
 
-    observation_span = ObservationSpan.objects.create(**val)
+    try:
+        observation_span = ObservationSpan.objects.create(**val)
+    except IntegrityError as exc:
+        if not parsed_data.get("changed_pk") or not is_span_pk_conflict(exc):
+            raise
+        log_span_id_collision(parsed_data["project"].pk)
+        raise SpanIdCollisionError(ID_REFUSAL) from None
 
     if not observation_span:
         raise ValueError("observation_span is None")

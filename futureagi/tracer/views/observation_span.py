@@ -208,9 +208,11 @@ from tracer.utils.bounded_csv import (
     bounded_page_csv_response,
 )
 from tracer.utils.create_otel_span import (
+    ID_REFUSAL,
     SpanFieldValueError,
     SpanIdCollisionError,
-    check_otel_id_collisions,
+    admitted_otel_spans,
+    insert_changed_span,
     prepare_otel_span,
     scrub_pii_in_otel_spans,
     scrub_pii_in_span_rows,
@@ -1850,14 +1852,27 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
 
             # Redact the whole request before any span is stored, so a failure
             # stores none of them.
-            scrub_pii_in_span_rows(observation_span_data)
-            spans = [ObservationSpan(**req) for req in observation_span_data]
-            # Its own block, so a refused insert rolls back cleanly and the
-            # request's connection stays usable.
+            requested = len(observation_span_data)
+            changed = scrub_pii_in_span_rows(observation_span_data, partial=True)
+            ordinary = []
+            ids = []
             with transaction.atomic(using="default"):
-                added_observation_spans = ObservationSpan.objects.bulk_create(spans)
-            ids = [span.id for span in added_observation_spans]
-            return self._gm.success_response({"Observation Span IDs": ids})
+                for req in observation_span_data:
+                    span = ObservationSpan(**req)
+                    if span.pk in changed:
+                        if not insert_changed_span(span):
+                            continue
+                    else:
+                        ordinary.append(span)
+                    ids.append(span.pk)
+                if ordinary:
+                    ObservationSpan.objects.bulk_create(ordinary)
+            if not ids:
+                return self._gm.bad_request(ID_REFUSAL)
+            result: dict[str, object] = {"Observation Span IDs": ids}
+            if len(ids) < requested:
+                result["refused"] = requested - len(ids)
+            return self._gm.success_response(result)
         except PIIScrubError as e:
             # Nothing was stored. No traceback: its frames hold the raw request.
             logger.warning("pii_scrub_span_rejected", error_type=type(e).__name__)
@@ -1978,18 +1993,42 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     for index, data in enumerate(data_arr)
                 ]
                 parsed_spans = [future.result() for future in prepared]
-                if any(decisions.values()):
-                    check_otel_id_collisions(data_arr, parsed_spans)
+                if settings.ID_TOKEN_SECRET and len(parsed_spans) > 1:
+                    traces = Trace.all_objects.using("default").in_bulk(
+                        [p["trace"] for p in parsed_spans]
+                    )
+                    parsed_spans = [
+                        p
+                        for p in parsed_spans
+                        if (t := traces.get(uuid.UUID(str(p["trace"])))) is None
+                        or (not t.deleted and t.project_id == p["project"].pk)
+                    ]
+                    if not parsed_spans:
+                        return self._gm.bad_request(OTEL_SPAN_PAYLOAD_UNREADABLE)
+                # A singleton needs no cross-span check. Its writer checks
+                # admission in the same order as the batch path.
+                admitted = (
+                    admitted_otel_spans(parsed_spans)
+                    if len(parsed_spans) > 1
+                    else parsed_spans
+                )
                 stored = [
                     executor.submit(store_otel_span, parsed, organization_id)
-                    for parsed in parsed_spans
+                    for parsed in admitted
                 ]
 
                 for future in concurrent.futures.as_completed(stored):
-                    observation_span = future.result()
+                    try:
+                        observation_span = future.result()
+                    except SpanIdCollisionError:
+                        continue  # The strict insert already counted this span.
                     created_span_ids.append(observation_span.id)
 
-            if request.headers.get("X-Api-Key") is not None:
+            if len(created_span_ids) != len(parsed_spans):
+                return self._gm.bad_request(ID_REFUSAL)
+            if len(parsed_spans) != len(data_arr):
+                return self._gm.bad_request(OTEL_SPAN_PAYLOAD_UNREADABLE)
+            if created_span_ids and request.headers.get("X-Api-Key") is not None:
                 properties = get_mixpanel_properties(
                     user=request.user, span=observation_span
                 )

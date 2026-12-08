@@ -320,11 +320,13 @@ def test_span_update_hooks_and_request_log_record_the_detail_route():
     assert CallbackRequestMiddleware.format_request(request) == f"PATCH {route}"
 
 
-def _captured_exchange(method, path, marker):
+def _captured_exchange(method, path, marker, *, prefix=""):
     """The span attributes for a JSON ``method`` request to ``path`` carrying
     ``marker``, and for its JSON error answer echoing it."""
     body = json.dumps({"input": marker, "output": marker})
-    request = RequestFactory().generic(method, path, body, "application/json")
+    request = RequestFactory(SCRIPT_NAME=prefix).generic(
+        method, path, body, "application/json"
+    )
     request.user = MagicMock(is_authenticated=False)
     response = JsonResponse({"input": marker}, status=400)
     span = MagicMock()
@@ -337,6 +339,25 @@ def _captured_exchange(method, path, marker):
     with patch("opentelemetry.trace.get_current_span", return_value=span):
         copy_context().run(OTelContextMiddleware(respond), request)
     return _attributes(span), context
+
+
+@pytest.mark.parametrize("leading", ["", "%23", "%3F"], ids=["text", "hash", "query"])
+def test_mounted_span_update_masks_path_and_bodies(settings, leading):
+    settings.OTEL_CAPTURE_REQUEST_BODY = True
+    settings.OTEL_CAPTURE_RESPONSE_BODY_ON_ERROR = True
+    marker = "SYNTHETIC_BODY"
+    path = f"{SPAN_COLLECTION}{leading}{SPAN_ID}/"
+    attributes, context = _captured_exchange("PATCH", path, marker, prefix="/api")
+    route = f"/api{SPAN_COLLECTION}:id/"
+    assert attributes["http.route"] == context["http_path"] == route
+    assert attributes["http.url"].endswith(route)
+    assert SPAN_ID not in str(attributes) and SPAN_ID not in str(context)
+    assert "http.request.body" not in attributes
+    assert "http.response.body" not in attributes
+    assert marker not in str(attributes)
+    request = RequestFactory(SCRIPT_NAME="/api").patch(path)
+    assert resolve(request.path_info).kwargs["pk"].endswith(SPAN_ID)
+    assert CallbackRequestMiddleware.format_request(request) == f"PATCH {route}"
 
 
 @pytest.mark.parametrize("method", ["PUT", "PATCH"])

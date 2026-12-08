@@ -175,7 +175,7 @@ _EVENTS_OF_ANOTHER_TYPE = [
 def _convert_stub(data, *_args, **_kwargs):
     """Stand in for conversion without changing the sent ids."""
     row = {"id": data["span_id"], "parent_span_id": data.get("parent_id")}
-    return {"observation_span": row}
+    return {"observation_span": row, "id_pairs": [(row["id"], row["id"])]}
 
 
 def _store_stub(parsed, *_args):
@@ -1290,22 +1290,26 @@ def _with_end_user(project, user_id, metadata=None):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("redaction", [True, False])
+@pytest.mark.parametrize("secret", ["", TEST_ID_TOKEN_SECRET], ids=["plain", "keyed"])
 def test_the_end_user_id_and_metadata_are_tokens_only_when_redacting(
-    organization, user, workspace, engines, redaction
+    organization, user, workspace, engines, redaction, secret
 ):
     """Where they are stored: the span's attributes, and the end user row written
-    to the analytics store, whose id is derived from the stored user id. The id
-    gets a keyed token, so one end user keeps one id."""
+    to the analytics store, whose id is derived from the stored user id."""
     project = _project(organization, workspace, redaction=redaction)
     data = _with_end_user(project, f"user:{EMAIL}", {"contact": EMAIL})
 
-    with mock.patch.object(
-        otel_span_module, "CuratedEndUser", wraps=CuratedEndUser
-    ) as curated:
+    with (
+        override_settings(ID_TOKEN_SECRET=secret),
+        mock.patch.object(
+            otel_span_module, "CuratedEndUser", wraps=CuratedEndUser
+        ) as curated,
+    ):
         span = create_single_otel_span(data, *_args(organization, user, workspace))
     span.refresh_from_db()
 
-    value = expected_id_token(project, EMAIL) if redaction else EMAIL
+    token = expected_id_token(project, EMAIL) if secret else TOKEN
+    value = token if redaction else EMAIL
     user_id = f"user:{value}"
     metadata = {"contact": TOKEN if redaction else EMAIL}
     assert span.span_attributes["user.id"] == user_id
@@ -1581,8 +1585,16 @@ class _InlinePool(concurrent.futures.Executor):
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("entry", ["endpoint", "pre_scrubbed"])
 def test_same_name_batch_uses_one_decision_for_content_and_ids(
-    trace_write_client, organization, workspace, project, project_version, engines
+    trace_write_client,
+    organization,
+    workspace,
+    user,
+    project,
+    project_version,
+    engines,
+    entry,
 ):
     observe = _project(organization, workspace, redaction=True, name=project.name)
     first, second = _span(observe), _span(project)
@@ -1594,11 +1606,20 @@ def test_same_name_batch_uses_one_decision_for_content_and_ids(
     )
     for span in (first, second):
         span["attributes"]["user.id"] = EMAIL
-    with mock.patch.object(concurrent.futures, "ThreadPoolExecutor", _InlinePool):
-        response = trace_write_client.post(
-            SINGLE_SPAN_INGEST, [first, second], format="json"
+    if entry == "pre_scrubbed":
+        decisions = scrub_pii_in_otel_spans(
+            [first, second], organization.pk, workspace.pk
         )
-    assert response.status_code == 201, response.content
+        for span in (first, second):
+            create_single_otel_span(
+                span, organization.pk, user.pk, workspace.pk, pii_settings=decisions
+            )
+    else:
+        with mock.patch.object(concurrent.futures, "ThreadPoolExecutor", _InlinePool):
+            response = trace_write_client.post(
+                SINGLE_SPAN_INGEST, [first, second], format="json"
+            )
+        assert response.status_code == 201, response.content
     user_ids = set()
     for owner, prefix in ((observe, "observe"), (project, "run")):
         token = expected_id_token(owner, EMAIL)
@@ -1656,7 +1677,7 @@ def test_langfuse_attributes_in_both_stored_copies(
 
 @pytest.mark.django_db
 @override_settings(ID_TOKEN_SECRET="")
-def test_plain_id_collision_refuses_all_prepared_spans(
+def test_plain_id_refusals_preserve_ordinary_prepared_spans(
     trace_write_client, organization, workspace, engines
 ):
     first_project = _project(organization, workspace, redaction=False)
@@ -1669,11 +1690,66 @@ def test_plain_id_collision_refuses_all_prepared_spans(
     ):
         response = trace_write_client.post(SINGLE_SPAN_INGEST, spans, format="json")
 
-    assert_collision_logged(logs, project, EMAIL, EMAIL_2)
+    assert_collision_logged(logs, project, EMAIL, EMAIL_2, count=2)
     assert response.status_code == 400, response.content
-    assert b"two different ids would be stored as the same value" in response.content
     written = ObservationSpan.all_objects.filter(project__in=[first_project, project])
-    assert not written.exists()
+    assert list(written.values_list("id", flat=True)) == [spans[0]["span_id"]]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("with_live_span", [False, True])
+def test_ineligible_keyed_span_is_not_counted_as_an_id_refusal(
+    trace_write_client, organization, workspace, engines, with_live_span
+):
+    project = _project(organization, workspace, redaction=True)
+    deleted = Trace.objects.create(project=project, deleted=True)
+    token = expected_id_token(project, EMAIL)
+    skipped = {**_span(project), "span_id": token, "trace_id": deleted.pk.hex}
+    batch = [skipped]
+    if with_live_span:
+        batch.append({**_span(project), "span_id": EMAIL})
+    with (
+        mock.patch.object(concurrent.futures, "ThreadPoolExecutor", _InlinePool),
+        capture_logs() as logs,
+    ):
+        response = trace_write_client.post(SINGLE_SPAN_INGEST, batch, format="json")
+    assert response.status_code == 400, response.content
+    assert_collision_logged(logs, project, EMAIL, token, count=0)
+    stored = ObservationSpan.all_objects.filter(project=project)
+    if with_live_span:
+        assert stored.get(pk=token).trace_id == uuid.UUID(batch[1]["trace_id"])
+    else:
+        assert not stored.exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("mode", ["plain", "keyed", "literal"])
+def test_two_requests_preserve_first_span_and_report_refusal(
+    trace_write_client, organization, workspace, engines, mode
+):
+    project = _project(organization, workspace, redaction=True)
+    first = _span(project)
+    first["span_id"] = "ordinary" if mode == "plain" else EMAIL
+    token = expected_id_token(project, EMAIL)
+    second = {**first, "name": "different"}
+    second["span_id"] = token if mode == "literal" else EMAIL
+    secret = "" if mode == "plain" else TEST_ID_TOKEN_SECRET
+    with (
+        override_settings(ID_TOKEN_SECRET=secret),
+        mock.patch.object(concurrent.futures, "ThreadPoolExecutor", _InlinePool),
+    ):
+        response = trace_write_client.post(SINGLE_SPAN_INGEST, [first], format="json")
+        assert response.status_code == 201, response.content
+        with capture_logs() as logs:
+            response = trace_write_client.post(
+                SINGLE_SPAN_INGEST, [second], format="json"
+            )
+    assert response.status_code == 400, response.content
+    assert b"Span ids must remain distinct" in response.content
+    assert_collision_logged(logs, project, EMAIL, token)
+    stored = ObservationSpan.all_objects.get(project=project)
+    assert stored.name == first["name"]
+    assert stored.pk == ("ordinary" if mode == "plain" else token)
 
 
 @pytest.mark.django_db

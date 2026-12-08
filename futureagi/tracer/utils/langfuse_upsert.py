@@ -9,7 +9,6 @@ from datetime import datetime
 from typing import cast
 
 import structlog
-from django.conf import settings
 from django.db import models, transaction
 
 from tracer.models.observation_span import EvalLogger, ObservationSpan
@@ -27,6 +26,7 @@ from tracer.utils.create_otel_span import (
     log_span_id_collision,
     redact_end_user_id,
     redact_span_id,
+    rejected_id_groups,
 )
 from tracer.utils.pii_scrubber import PIIScrubError, scrub_pii_in_value
 from tracer.utils.pii_settings import get_pii_settings_for_projects
@@ -140,37 +140,29 @@ class LangfuseIdCollisionError(PIIScrubError):
     """An observation id cannot be upserted or referenced unambiguously."""
 
 
-class LangfuseIdMap:
-    """Observation identities seen in one project's request or sync run."""
+def _root_span_id(external_id: str) -> str:
+    # Keep the synthetic root stable and within the span PK's length limit.
+    return f"root-{external_id[:245]}"
 
-    def __init__(self):
-        self._sent_by_stored: dict[str, object] = {}
-        self._reported = False
 
-    def check(self, span_ids: dict, project_pk: object) -> None:
-        # Upserts use the stored id as text. With no signer, a changed id is
-        # ambiguous even on its first appearance: a later request can produce
-        # the same token. Apply the same rule to parent and score references.
-        incoming = {str(stored): sent for sent, stored in span_ids.items()}
-        plain = not settings.ID_TOKEN_SECRET
-        if len(incoming) != len(span_ids) or any(
-            (plain and stored != str(sent))
-            or self._sent_by_stored.get(stored, sent) != sent
-            for stored, sent in incoming.items()
-        ):
-            # Count one affected request/run. Sync separately counts each trace
-            # it refuses, including failures on its retry and backfill passes.
-            if not self._reported:
-                log_span_id_collision(project_pk)
-                self._reported = True
-            raise LangfuseIdCollisionError("Observation ids must remain distinct.")
-        self._sent_by_stored.update(incoming)
+def _observation_refs(trace):
+    for collection, fields in (
+        ("observations", ("id", "parentObservationId")),
+        ("scores", ("observationId",)),
+    ):
+        for item in trace.get(collection) or []:
+            if isinstance(item, dict):
+                for field in fields:
+                    if item.get(field) is not None:
+                        yield item, field
 
 
 def redact_langfuse_traces(
     assembled_traces: list[dict],
     project_pk: object,
-    seen_ids: LangfuseIdMap | None = None,
+    *,
+    redact: bool = True,
+    refused: set | None = None,
 ) -> list[dict]:
     """Copies of *assembled_traces* with PII redacted, made before any is stored.
 
@@ -182,17 +174,23 @@ def redact_langfuse_traces(
     end user and its id are derived from, gets the token the OTLP paths give an
     end user id of project *project_pk* (``redact_end_user_id``).
 
-    Without a signer, observation ids and their references must survive
-    redaction unchanged. Sync supplies *seen_ids* across all passes of a run;
-    ingestion checks the whole request in one call. An ambiguous observation
-    id or a scrub failure raises ``PIIScrubError`` without the value.
+    Without a signer, even the first observation is refused if redaction
+    changes its id or a reference. Literal tokens are reserved in either mode.
+    Check the request before any write; put affected trace ids in *refused*
+    or raise LangfuseIdCollisionError. Sync checks one trace at a time.
     """
-    if not pii_scrubber._ensure_engines():
+    if redact and not pii_scrubber._ensure_engines():
         raise PIIScrubError(_PII_ENGINES_UNAVAILABLE)
     try:
         redacted: list[dict] = []
-        span_ids = {}
+        groups = []
         for trace in assembled_traces:
+            if not redact:
+                groups.append(
+                    [(str(i[k]), str(i[k])) for i, k in _observation_refs(trace)]
+                )
+                redacted.append(trace)
+                continue
             scrubbed = _redacted_fields(trace, _TRACE_PII_FIELDS)
             if scrubbed.get("userId") is not None:
                 scrubbed["userId"] = redact_end_user_id(scrubbed["userId"], project_pk)
@@ -208,26 +206,27 @@ def redact_langfuse_traces(
                 _redacted_fields(s, _SCORE_PII_FIELDS) if isinstance(s, dict) else s
                 for s in trace.get("scores") or []
             ]
-            for items, fields in (
-                (scrubbed["observations"], ("id", "parentObservationId")),
-                (scrubbed["scores"], ("observationId",)),
-            ):
-                for item in items:
-                    if not isinstance(item, dict):
-                        continue
-                    for field in fields:
-                        value = item.get(field)
-                        if value is None:
-                            continue
-                        if value not in span_ids:
-                            span_ids[value] = redact_span_id(value, project_pk)
-                        item[field] = span_ids[value]
+            span_ids = {}
+            for item, field in _observation_refs(scrubbed):
+                value = item[field]
+                if value not in span_ids:
+                    span_ids[value] = redact_span_id(value, project_pk)
+                item[field] = span_ids[value]
+            groups.append([(str(k), str(v)) for k, v in span_ids.items()])
             redacted.append(scrubbed)
-        # Upserts group observations by stored id. Refuse an ambiguous mapping
-        # before any trace is passed to the writer, including score references.
-        if seen_ids is None:
-            seen_ids = LangfuseIdMap()
-        seen_ids.check(span_ids, project_pk)
+        # The synthetic root is also an observation PK built from supplied text.
+        for trace, pairs in zip(assembled_traces, groups, strict=True):
+            if isinstance(trace.get("id"), str):
+                root = _root_span_id(trace["id"])
+                pairs.append((root, root))
+        rejected = rejected_id_groups(groups)
+        for i in sorted(rejected):
+            log_span_id_collision(project_pk)
+            if refused is not None:
+                refused.add(assembled_traces[i]["id"])
+        if rejected and refused is None:
+            raise LangfuseIdCollisionError("Observation ids must remain distinct.")
+        return [t for i, t in enumerate(redacted) if i not in rejected]
     except PIIScrubError:
         raise
     except Exception as exc:  # noqa: BLE001 - a value that fails is never stored
@@ -235,7 +234,6 @@ def redact_langfuse_traces(
         raise PIIScrubError(
             f"PII redaction failed ({type(exc).__name__}); the value is not stored."
         ) from None
-    return redacted
 
 
 def _span_ids_in_other_projects(span_ids, project_id):
@@ -279,11 +277,7 @@ def upsert_langfuse_trace(
     """
     trace_data = transformer.transform_trace(assembled_trace, project_id)
 
-    # Synthetic root span id (the root span itself is written below).
-    # Use a deterministic ID so re-ingestion is idempotent.
-    # Truncate external_id to stay within CharField(max_length=255).
-    external_id = trace_data["external_id"]
-    root_span_id = f"root-{external_id[:245]}"
+    root_span_id = _root_span_id(trace_data["external_id"])
     # Same rule as transform_observations: observations without an id are
     # skipped.
     raw_obs_ids = [

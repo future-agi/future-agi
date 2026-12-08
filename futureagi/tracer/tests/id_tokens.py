@@ -14,7 +14,7 @@ def expected_id_token(project, value: str, entity: str = "EMAIL_ADDRESS") -> str
     return f"<{entity}:{digest.hex()[:12]}>"
 
 
-def assert_collision_logged(logs, project, *id_text):
+def assert_collision_logged(logs, project, *id_text, count=1):
     assert [entry for entry in logs if entry["event"] == "span_ingest_rejected"] == [
         {
             "event": "span_ingest_rejected",
@@ -22,7 +22,7 @@ def assert_collision_logged(logs, project, *id_text):
             "project_id": str(project.pk),
             "reason": "span_id_collision",
         }
-    ]
+    ] * count
     text = json.dumps(logs, default=str)
     for value in id_text:
         assert value not in text

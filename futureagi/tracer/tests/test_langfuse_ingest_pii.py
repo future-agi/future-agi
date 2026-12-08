@@ -8,6 +8,7 @@ email, so a test can tell a redacted value from an untouched one.
 import base64
 import json
 import re
+import uuid
 from types import SimpleNamespace
 from unittest import mock
 
@@ -29,6 +30,7 @@ from tracer.tests.id_tokens import (
 )
 from tracer.utils import langfuse_upsert, pii_scrubber, pii_settings
 from tracer.utils.adapters.base import guess_provider
+from tracer.utils.create_otel_span import create_single_otel_span
 from tracer.views import langfuse_ingestion
 
 pytestmark = [pytest.mark.integration, pytest.mark.django_db]
@@ -597,7 +599,7 @@ def test_colliding_observation_ids_refuse_the_ingestion_request(
     with capture_logs() as logs:
         response = _post(client, events)
 
-    assert_collision_logged(logs, project, EMAIL, TOKEN)
+    assert_collision_logged(logs, project, EMAIL, TOKEN, count=2)
     assert response.status_code == 400, response.content
     assert b"Observation ids must remain distinct" in response.content
     assert EMAIL.encode() not in response.content
@@ -605,24 +607,25 @@ def test_colliding_observation_ids_refuse_the_ingestion_request(
 
 
 @pytest.mark.parametrize("field", ["id", "parentObservationId", "observationId"])
+@pytest.mark.parametrize("value", [EMAIL, TOKEN])
 @override_settings(ID_TOKEN_SECRET="")
 def test_plain_observation_ids_and_references_refuse_a_later_request(
-    monkeypatch, api_client, organization, workspace, field
+    monkeypatch, api_client, organization, workspace, field, value
 ):
     analyzer = _engines(monkeypatch)
     analyzer.analyze.side_effect = _find_hits
     project = _project(organization, workspace, redact=True)
     client = _client(api_client, organization, workspace)
-    first = _post(client, _trace_events("trace-1", TOKEN))
+    first = _post(client, _trace_events("trace-1", "first-observation"))
     assert first.status_code == 207, first.content
 
-    events = _trace_events("trace-2", EMAIL if field == "id" else "obs-2")
+    events = _trace_events("trace-2", value if field == "id" else "obs-2")
     if field == "id":
         events.pop()  # No score reference: the observation alone must refuse the write.
     elif field == "parentObservationId":
-        events[1]["body"][field] = EMAIL
+        events[1]["body"][field] = value
     else:
-        events[-1]["body"][field] = EMAIL
+        events[-1]["body"][field] = value
     with capture_logs() as logs:
         response = _post(client, events)
 
@@ -631,9 +634,110 @@ def test_plain_observation_ids_and_references_refuse_a_later_request(
     assert_collision_logged(logs, project, EMAIL, TOKEN)
     traces, spans = _stored(organization)
     assert [t.external_id for t in traces] == ["trace-1"]
-    assert {s.pk for s in spans} == {"root-trace-1", TOKEN}
+    assert {s.pk for s in spans} == {"root-trace-1", "first-observation"}
     assert {s.trace_id for s in spans} == {traces[0].pk}
     assert [score.eval_id for score in _stored_scores(traces)] == ["trace-1-score"]
+
+
+@pytest.mark.parametrize("redact", [True, False])
+@override_settings(ID_TOKEN_SECRET="")
+def test_legacy_plain_span_is_not_matched_by_a_literal_observation(
+    monkeypatch, api_client, organization, workspace, redact
+):
+    _engines(monkeypatch)
+    project = _project(organization, workspace, redact=redact)
+    trace = Trace.objects.create(project=project)
+    # A previous OTLP worker could insert this PK; current plain mode cannot.
+    ObservationSpan.objects.create(
+        id=TOKEN, project=project, trace=trace, observation_type="llm", name="original"
+    )
+    client = _client(api_client, organization, workspace)
+    with capture_logs() as logs:
+        response = _post(client, _trace_events("later", TOKEN))
+    assert response.status_code == 400, response.content
+    assert_collision_logged(logs, project, TOKEN)
+    traces, spans = _stored(organization)
+    assert [t.pk for t in traces] == [trace.pk]
+    assert [(s.pk, s.trace_id, s.name) for s in spans] == [
+        (TOKEN, trace.pk, "original")
+    ]
+    assert not _stored_scores(traces)
+
+
+@pytest.mark.parametrize("root", [False, True], ids=["observation", "synthetic-root"])
+@override_settings(ID_TOKEN_SECRET=TEST_ID_TOKEN_SECRET)
+def test_otlp_span_cannot_be_replaced_by_langfuse_literal(
+    monkeypatch, api_client, organization, workspace, user, root
+):
+    analyzer = _engines(monkeypatch)
+    analyzer.analyze.side_effect = _find_hits
+    project = _project(organization, workspace, redact=True)
+    raw = {
+        "trace_id": uuid.uuid4().hex,
+        "span_id": f"root-{EMAIL}" if root else EMAIL,
+        "name": "original",
+        "project_name": project.name,
+        "project_type": "observe",
+        "start_time": 1_700_000_000_000_000_000,
+        "end_time": 1_700_000_001_000_000_000,
+        "resource": {"attributes": {}},
+        "attributes": {"fi.span.kind": "CHAIN"},
+        "events": [],
+        "status": "OK",
+    }
+    span = create_single_otel_span(raw, organization.pk, user.pk, workspace.pk)
+    span.refresh_from_db()
+    token = expected_id_token(project, EMAIL)
+    expected_pk = f"root-{token}" if root else token
+    assert span.pk == expected_pk
+    client = _client(api_client, organization, workspace)
+    if root:
+        events = _trace_events(token, "other-observation")
+    else:
+        events = _trace_events("later", token)
+    with capture_logs() as logs:
+        response = _post(client, events)
+    assert response.status_code == 400, response.content
+    assert_collision_logged(logs, project, EMAIL, token)
+    traces, spans = _stored(organization)
+    assert [t.pk for t in traces] == [span.trace_id]
+    assert [(s.pk, s.trace_id, s.name) for s in spans] == [
+        (expected_pk, span.trace_id, "original")
+    ]
+    assert not _stored_scores(traces)
+
+
+@override_settings(ID_TOKEN_SECRET=TEST_ID_TOKEN_SECRET)
+def test_ambiguous_trace_is_atomic_beside_an_accepted_trace(
+    monkeypatch, api_client, organization, workspace
+):
+    analyzer = _engines(monkeypatch)
+    analyzer.analyze.side_effect = _find_hits
+    project = _project(organization, workspace, redact=True)
+    client = _client(api_client, organization, workspace)
+    events = _trace_events("ordinary", "ordinary-obs") + _trace_events("changed", EMAIL)
+    events.append(
+        {
+            "id": "another-event",
+            "type": "span-create",
+            "body": {"id": "different-id", "traceId": "changed"},
+        }
+    )
+
+    # Model a truncated digest collision independently of the token-shape rule.
+    def stored(value, project_pk):
+        return "same-stored-id" if value in (EMAIL, "different-id") else value
+
+    monkeypatch.setattr(langfuse_upsert, "redact_span_id", stored)
+    with capture_logs() as logs:
+        response = _post(client, events)
+    assert response.status_code == 207, response.content
+    assert len(response.json()["errors"]) == 5
+    assert_collision_logged(logs, project, EMAIL)
+    traces, spans = _stored(organization)
+    assert [t.external_id for t in traces] == ["ordinary"]
+    assert {s.pk for s in spans} == {"root-ordinary", "ordinary-obs"}
+    assert [s.eval_id for s in _stored_scores(traces)] == ["ordinary-score"]
 
 
 @pytest.mark.parametrize("redact", [True, False])

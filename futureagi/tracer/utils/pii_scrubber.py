@@ -333,7 +333,8 @@ def scrub_pii_in_id(text: str, sign: IdSigner | None) -> str:
     """Replace findings in an id with plain or project-keyed entity tokens.
 
     Strict, like ``scrub_pii_in_string(strict=True)``: text that can never be
-    scanned (too long, undecodable) becomes one UNSCANNABLE token,
+    scanned (too long, undecodable) becomes one token (``<UNSCANNABLE>``
+    in plain mode, ``<UNSCANNABLE:digest>`` when keyed),
     and any other failure raises ``PIIScrubError``, as do unavailable engines.
     Neither the log nor the error ever carries the value.
     """

@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 import structlog
+from django.conf import settings
 from django.db import IntegrityError, connection, models, transaction
 from django.utils import timezone
 
@@ -29,8 +30,9 @@ from tracer.services.clickhouse.v2.deterministic_id import (
 from tracer.services.trace_investigation import record_trace_notifications
 from tracer.utils.adapters import normalize_span_attributes
 from tracer.utils.create_otel_span import (
-    SpanIdCollisionError,
-    log_span_id_collision,
+    admitted_otel_spans,
+    contains_id_token,
+    insert_changed_span,
     scrub_converted_otel_spans,
     scrub_otel_span_fields,
 )
@@ -141,6 +143,12 @@ def _format_if_needed(raw: str) -> str | None:
     if not raw:
         return None
     return raw if _is_hex(raw) else _format_id(raw)
+
+
+def _format_span_id(raw: str) -> str | None:
+    # A reserved literal is not base64. Preserve it for per-span admission
+    # after project resolution instead of decoding it or failing the batch.
+    return raw if contains_id_token(raw) else _format_if_needed(raw)
 
 
 # --- Helper Functions for Database Interaction ---
@@ -330,7 +338,7 @@ def _fetch_or_create_traces(
     A trace id is unique across projects, so a returned row may belong to a
     project other than the one a span resolved to, or be soft-deleted. Such a
     row is returned (so it is not created again) and must not be used for that
-    span: ``_prepare_observation_spans_and_trace_updates`` skips the span.
+    span: ``_eligible_trace_spans`` skips the span.
     """
     trace_ids = {uuid.UUID(d["trace"]) for d in parsed_data_list if d.get("trace")}
     if not trace_ids:
@@ -567,7 +575,7 @@ def _parse_otel_request(request_data: dict[str, Any]) -> list[dict[str, Any]]:
                     "resource": {"attributes": resource_attributes},
                     "scope": scope_span.get("scope", {}),
                     "trace_id": _format_if_needed(span.get("trace_id")),
-                    "span_id": _format_if_needed(span.get("span_id")),
+                    "span_id": _format_span_id(span.get("span_id")),
                     "name": span.get("name"),
                     "start_time": start_time_unix_nano,
                     "end_time": end_time_unix_nano,
@@ -596,7 +604,7 @@ def _parse_otel_request(request_data: dict[str, Any]) -> list[dict[str, Any]]:
                     "links": [
                         {
                             "trace_id": _format_if_needed(link.get("trace_id")),
-                            "span_id": _format_if_needed(link.get("span_id")),
+                            "span_id": _format_span_id(link.get("span_id")),
                             "attributes": _convert_attributes(link.get("attributes")),
                             "dropped_attributes_count": link.get(
                                 "dropped_attributes_count", 0
@@ -610,7 +618,7 @@ def _parse_otel_request(request_data: dict[str, Any]) -> list[dict[str, Any]]:
                         span.get("status", {}).get("code"), "UNSET"
                     ),
                     "status_message": span.get("status", {}).get("message"),
-                    "parent_id": _format_if_needed(span.get("parent_span_id")),
+                    "parent_id": _format_span_id(span.get("parent_span_id")),
                     "project_name": resource_attributes.get("project_name"),
                     "project_type": resource_attributes.get("project_type"),
                     "project_version_name": resource_attributes.get(
@@ -729,26 +737,9 @@ def _prepare_trace_update_data(
             traces_to_update[trace_id_str]["session_id"] = all_session_ids[session_key]
 
 
-def _prepare_observation_spans_and_trace_updates(
-    parsed_data_list: list[dict[str, Any]],
-    all_traces: dict[uuid.UUID, Trace],
-    all_session_ids: dict[tuple, "uuid.UUID"],
-    all_end_user_ids: dict[tuple, "uuid.UUID"],
-    all_prompt_versions: dict[tuple, PromptVersion],
-    organization_id: str,
-) -> (list[ObservationSpan], dict[str, dict[str, Any]]):
-    """Links related models to observation spans and prepares data for trace updates.
-
-    A span whose trace id is owned by another project is refused: no span row
-    is built for it and it stages no trace input, output or session. This is
-    the rule ``create_single_otel_span`` applies ("Trace does not belong to the
-    resolved project"); a batch has no per-span error to return, so the span
-    is skipped and counted instead of failing the other spans of the batch.
-    A span whose trace is soft-deleted is skipped and counted the same way:
-    the deleted row keeps its id, so it can be neither reused nor recreated.
-    """
-    spans_to_create = []
-    traces_to_update = defaultdict(dict)
+def _eligible_trace_spans(parsed_data_list, all_traces):
+    """Only live, project-owned traces participate in span id admission."""
+    eligible = []
     refused_spans = 0
     refused_traces: set[uuid.UUID] = set()
     deleted_spans = 0
@@ -776,25 +767,7 @@ def _prepare_observation_spans_and_trace_updates(
             deleted_traces.add(trace_id)
             continue
 
-        observation_span_data = parsed_data["observation_span"]
-        observation_span_data["trace"] = trace
-
-        if "trace_id" in observation_span_data:
-            del observation_span_data["trace_id"]
-
-        _link_end_user(
-            observation_span_data, parsed_data, all_end_user_ids, organization_id
-        )
-        _link_prompt_version(
-            observation_span_data, parsed_data, all_prompt_versions, organization_id
-        )
-
-        spans_to_create.append(ObservationSpan(**observation_span_data))
-
-        # Prepare data for the eventual bulk update of Trace objects
-        _prepare_trace_update_data(
-            traces_to_update, parsed_data, observation_span_data, all_session_ids
-        )
+        eligible.append(parsed_data)
 
     if refused_spans:
         # Counts only: the ids and contents belong to another project.
@@ -811,46 +784,33 @@ def _prepare_observation_spans_and_trace_updates(
             skipped_traces=len(deleted_traces),
         )
 
+    return eligible
+
+
+def _prepare_observation_spans_and_trace_updates(
+    parsed_data_list: list[dict[str, Any]],
+    all_traces: dict[uuid.UUID, Trace],
+    all_session_ids: dict[tuple, uuid.UUID],
+    all_end_user_ids: dict[tuple, uuid.UUID],
+    all_prompt_versions: dict[tuple, PromptVersion],
+    organization_id: str,
+):
+    """Link admitted spans and stage their trace updates."""
+    spans_to_create = []
+    traces_to_update = defaultdict(dict)
+    for parsed in parsed_data_list:
+        row = parsed["observation_span"]
+        row["trace"] = all_traces[uuid.UUID(parsed["trace"])]
+        row.pop("trace_id", None)
+        _link_end_user(row, parsed, all_end_user_ids, organization_id)
+        _link_prompt_version(row, parsed, all_prompt_versions, organization_id)
+        spans_to_create.append(ObservationSpan(**row))
+        _prepare_trace_update_data(traces_to_update, parsed, row, all_session_ids)
     return spans_to_create, traces_to_update
 
 
-def _insert_plain_id_spans(
-    spans: list[ObservationSpan], plain_ids: set[str]
-) -> list[ObservationSpan]:
-    """Insert changed plain PKs strictly and return the ordinary spans.
-
-    The caller owns the batch transaction. Let the unique constraint arbitrate
-    concurrent inserts, too: a lookup before COPY cannot do that.
-    """
-    from psycopg.errors import UniqueViolation as PgUniqueViolation
-
-    ordinary = []
-    by_project = defaultdict(dict)
-    for span in spans:
-        if span.pk in plain_ids:
-            # The in-batch check established that repeats have the same sent id.
-            by_project[span.project_id].setdefault(span.pk, span)
-        else:
-            ordinary.append(span)
-    for project_id, rows in by_project.items():
-        try:
-            _bulk_create_with_copy(ObservationSpan, list(rows.values()))
-        except (IntegrityError, PgUniqueViolation) as exc:
-            if not _is_pk_unique_violation(exc, "tracer_observation_span"):
-                raise
-            log_span_id_collision(project_id)
-            raise SpanIdCollisionError("Plain span id already stored.") from None
-    return ordinary
-
-
-def _bulk_insert_observation_spans(
-    spans_to_create: list[ObservationSpan], plain_ids: set[str] | None = None
-):
-    """Set timestamps and insert spans in the batch transaction.
-
-    A PK conflict on a plain-redacted id rejects the batch. Other spans keep
-    the COPY fast path and the conflict-tolerant fallback for resubmissions.
-    """
+def _bulk_insert_observation_spans(spans_to_create: list[ObservationSpan]):
+    """Set timestamps and insert ordinary spans in the batch transaction."""
     if not spans_to_create:
         return
 
@@ -861,11 +821,6 @@ def _bulk_insert_observation_spans(
             span.created_at = now
         if not span.updated_at:
             span.updated_at = now
-
-    if plain_ids:
-        spans_to_create = _insert_plain_id_spans(spans_to_create, plain_ids)
-        if not spans_to_create:
-            return
 
     from psycopg.errors import UniqueViolation as PgUniqueViolation
 
@@ -884,6 +839,19 @@ def _bulk_insert_observation_spans(
             ignore_conflicts=True,
             batch_size=500,
         )
+
+
+def _insert_admitted_spans(spans, parsed) -> set[int]:
+    """Keep ordinary COPY semantics; isolate each changed-PK refusal."""
+    refused = set()
+    ordinary = []
+    for i, (span, data) in enumerate(zip(spans, parsed, strict=True)):
+        if not data["changed_pk"]:
+            ordinary.append(span)
+        elif not insert_changed_span(span):
+            refused.add(i)
+    _bulk_insert_observation_spans(ordinary)
+    return refused
 
 
 def _bulk_update_traces(
@@ -1155,15 +1123,22 @@ def bulk_create_observation_span_task(
             # The fields conversion fills from other attributes, the ids, the
             # end user's ids and the span ids of the links it stores, before the
             # end user's id is derived from them.
-            plain_ids = scrub_converted_otel_spans(
+            scrub_converted_otel_spans(
                 otel_data_list, parsed_data_list, pii_settings, pii_caches
             )
+            if not settings.ID_TOKEN_SECRET:
+                parsed_data_list = admitted_otel_spans(parsed_data_list)
+                if not parsed_data_list:
+                    return
 
             # 2. Fetch or create all related objects in bulk. Traces still get a PG
             # row (trace_writer re-reads it). EndUser / TraceSession do NOT — the
             # P3b flip computes their DETERMINISTIC ids (no PG create) and the
             # curated rows go to CH only.
             all_traces = _fetch_or_create_traces(parsed_data_list)
+            parsed_data_list = _eligible_trace_spans(parsed_data_list, all_traces)
+            if settings.ID_TOKEN_SECRET:
+                parsed_data_list = admitted_otel_spans(parsed_data_list)
 
             # Resolve deterministic end-user / session ids (id map drives the
             # column stamp; the CuratedEndUser/CuratedSession lists are the CH
@@ -1192,7 +1167,29 @@ def bulk_create_observation_span_task(
             )
 
             # 4. Perform bulk database writes
-            _bulk_insert_observation_spans(observation_spans_to_create, plain_ids)
+            refused = _insert_admitted_spans(
+                observation_spans_to_create, parsed_data_list
+            )
+            if refused:
+                # Refused inserts must not update their trace or curated dimensions.
+                observation_spans_to_create = [
+                    span
+                    for i, span in enumerate(observation_spans_to_create)
+                    if i not in refused
+                ]
+                accepted = [
+                    d for i, d in enumerate(parsed_data_list) if i not in refused
+                ]
+                _, ch_end_users = _resolve_end_user_ids(accepted, organization_id)
+                all_session_ids, ch_sessions = _resolve_session_ids(accepted)
+                traces_to_update = defaultdict(dict)
+                for data in accepted:
+                    _prepare_trace_update_data(
+                        traces_to_update,
+                        data,
+                        data["observation_span"],
+                        all_session_ids,
+                    )
             _bulk_update_traces(traces_to_update, all_traces)
 
             # The traces this batch wrote a span to. A trace another project
@@ -1245,9 +1242,6 @@ def bulk_create_observation_span_task(
             source="trace_span",
         )
 
-    except SpanIdCollisionError:
-        # The collision check recorded the rejection. Do not retry this batch.
-        return
     except PIIScrubError as exc:
         # Raised before the first write: the transaction rolled back, nothing is stored.
         _retry_unscrubbed_batch(

@@ -20,6 +20,8 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
 )
 from structlog.testing import capture_logs
 
+from accounts.models.organization import Organization
+from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
@@ -343,20 +345,29 @@ def send_id_batch(organization, workspace, user, monkeypatch):
     pii_scrubber._analyzer.analyze.side_effect = find
     monkeypatch.setattr(trace_ingestion, "emit_span_ingestion_usage", mock.Mock())
 
-    def send(*entries):
+    def send(*entries, parent=None, link=None, trace_ids=None, users=None):
         request = ExportTraceServiceRequest()
         for project, raw in entries:
             resource = request.resource_spans.add()
             attrs = resource.resource.attributes
             attrs.add(key="project_name").value.string_value = project.name
             attrs.add(key="project_type").value.string_value = "observe"
-            resource.scope_spans.add().spans.add(
-                trace_id=uuid.uuid4().bytes,
+            trace_id = (trace_ids or {}).get(raw, uuid.uuid5(project.pk, raw))
+            span = resource.scope_spans.add().spans.add(
+                trace_id=trace_id.bytes,
                 span_id=bytes.fromhex(raw),
                 name="span id check",
                 start_time_unix_nano=1_700_000_000_000_000_000,
                 end_time_unix_nano=1_700_000_001_000_000_000,
             )
+            if users and raw in users:
+                span.attributes.add(key="user.id").value.string_value = users[raw]
+            if parent and raw in parent:
+                span.parent_span_id = bytes.fromhex(parent[raw])
+            if link and raw in link:
+                span.links.add(
+                    trace_id=trace_id.bytes, span_id=bytes.fromhex(link[raw])
+                )
         payload = request.SerializeToString()
         monkeypatch.setattr(
             trace_ingestion.payload_storage, "retrieve", lambda _: payload
@@ -379,35 +390,41 @@ def test_plain_id_collision_refuses_the_otlp_batch(
     project = _project(organization, workspace, redaction=True)
     with capture_logs() as logs:
         send_id_batch((project, CARD_IDS[0]), (project, CARD_IDS[1]))
-    assert_collision_logged(logs, project, *CARD_IDS)
+    assert_collision_logged(logs, project, *CARD_IDS, count=2)
     assert not ObservationSpan.all_objects.filter(project=project).exists()
 
 
-@pytest.mark.parametrize("later_id", CARD_IDS, ids=["resend", "different"])
+@pytest.mark.parametrize("historical_row", [True, False])
 @override_settings(ID_TOKEN_SECRET="")
-def test_stored_plain_id_conflict_rolls_back_the_whole_batch(
-    organization, workspace, send_id_batch, later_id
+def test_plain_admission_is_independent_of_other_organizations_rows(
+    organization, workspace, user, send_id_batch, historical_row
 ):
     project = _project(organization, workspace, redaction=True)
-    other = _project(organization, workspace, redaction=False)
-    send_id_batch((project, CARD_IDS[0]))
-    stored = ObservationSpan.all_objects.get(project=project, pk="<CREDIT_CARD>")
-
+    if historical_row:
+        org = Organization.objects.create(name="Other batch org")
+        ws = Workspace.no_workspace_objects.create(
+            name="Other workspace", organization=org, created_by=user
+        )
+        other = _project(org, ws, redaction=False)
+        old = Trace.objects.create(project=other)
+        ObservationSpan.objects.create(
+            id="<CREDIT_CARD>",
+            project=other,
+            trace=old,
+            observation_type="llm",
+            name="previous",
+        )
+    ordinary = "00f067aa0ba902b7"
     with capture_logs() as logs:
-        send_id_batch((other, "00f067aa0ba902b7"), (project, later_id))
-
+        send_id_batch((project, ordinary), (project, CARD_IDS[0]))
     assert_collision_logged(logs, project, *CARD_IDS, "<CREDIT_CARD>")
-    spans = ObservationSpan.all_objects.filter(project__in=[project, other])
-    assert list(spans.values_list("pk", "trace_id")) == [(stored.pk, stored.trace_id)]
-    trace_ids = Trace.all_objects.filter(project__in=[project, other]).values_list(
-        "pk", flat=True
-    )
-    assert list(trace_ids) == [stored.trace_id]
-    trace_ingestion.emit_span_ingestion_usage.assert_called_once()
+    assert ObservationSpan.all_objects.get(project=project).pk == ordinary
+    if historical_row:
+        assert ObservationSpan.all_objects.get(trace=old).name == "previous"
 
 
 @override_settings(ID_TOKEN_SECRET="")
-def test_ordinary_repeat_in_batch_with_new_plain_id_keeps_both_spans(
+def test_ordinary_repeat_in_batch_with_changed_plain_id_keeps_ordinary_span(
     organization, workspace, send_id_batch
 ):
     project = _project(organization, workspace, redaction=True)
@@ -416,9 +433,100 @@ def test_ordinary_repeat_in_batch_with_new_plain_id_keeps_both_spans(
     with capture_logs() as logs:
         send_id_batch((project, ordinary), (project, CARD_IDS[0]))
 
-    assert not any(entry["event"] == "span_ingest_rejected" for entry in logs)
+    assert_collision_logged(logs, project, *CARD_IDS)
+    stored = ObservationSpan.all_objects.get(project=project)
+    assert stored.pk == ordinary
+    assert stored.trace_id == uuid.uuid5(project.pk, ordinary)
+
+
+@override_settings(ID_TOKEN_SECRET="")
+def test_plain_parent_and_link_refusals_leave_unrelated_spans(
+    organization, workspace, send_id_batch
+):
+    project = _project(organization, workspace, redaction=True)
+    parent, child, linked, keep = (f"abcdef{i:010x}" for i in range(4))
+    trace_id = uuid.uuid4()
+    send_id_batch((project, parent), trace_ids={parent: trace_id})
+    with capture_logs() as logs:
+        send_id_batch(
+            (project, child),
+            (project, linked),
+            (project, keep),
+            parent={child: CARD_IDS[0]},
+            link={linked: CARD_IDS[1]},
+            trace_ids=dict.fromkeys([child, linked, keep], trace_id),
+        )
+    assert_collision_logged(logs, project, *CARD_IDS, count=2)
     stored = ObservationSpan.all_objects.filter(project=project)
-    assert set(stored.values_list("pk", flat=True)) == {ordinary, "<CREDIT_CARD>"}
+    assert set(stored.values_list("pk", flat=True)) == {parent, keep}
+
+
+@pytest.mark.parametrize("state", ["live", "deleted", "other_project"])
+def test_only_live_spans_participate_in_keyed_collisions(
+    organization, workspace, send_id_batch, state
+):
+    project = _project(organization, workspace, redaction=True)
+    owner = (
+        _project(organization, workspace, redaction=False)
+        if state == "other_project"
+        else project
+    )
+    trace = Trace.objects.create(project=owner, deleted=state == "deleted")
+    keep = "00f067aa0ba902b7"
+    with (
+        mock.patch(
+            "tracer.utils.create_otel_span._id_signer",
+            return_value=lambda value: "a" * 12,
+        ),
+        capture_logs() as logs,
+    ):
+        send_id_batch(
+            (project, CARD_IDS[0]), (project, CARD_IDS[1]), (project, keep),
+            trace_ids={CARD_IDS[0]: trace.pk},
+        )
+    assert_collision_logged(logs, project, *CARD_IDS, count=2 if state == "live" else 0)
+    stored = ObservationSpan.all_objects.filter(project=project)
+    token = "<CREDIT_CARD:aaaaaaaaaaaa>"
+    expected = {keep} if state == "live" else {keep, token}
+    assert set(stored.values_list("pk", flat=True)) == expected
+    assert not stored.filter(trace=trace).exists()
+
+
+def test_changed_pk_conflict_counts_only_the_refused_span(
+    organization, workspace, send_id_batch
+):
+    project = _project(organization, workspace, redaction=True)
+    keep = "00f067aa0ba902b7"
+    send_id_batch((project, CARD_IDS[0]))
+    first = ObservationSpan.all_objects.get(project=project)
+    with capture_logs() as logs:
+        send_id_batch((project, CARD_IDS[0]), (project, keep))
+    assert_collision_logged(logs, project, *CARD_IDS, first.pk)
+    spans = ObservationSpan.all_objects.filter(project=project)
+    assert set(spans.values_list("pk", flat=True)) == {keep, first.pk}
+
+
+@pytest.mark.parametrize("secret", ["", TEST_ID_TOKEN_SECRET], ids=["plain", "keyed"])
+def test_batch_user_id_uses_the_configured_token(
+    organization, workspace, send_id_batch, secret
+):
+    project = _project(organization, workspace, redaction=True)
+    ordinary = "abcdef0000000001"
+    with (
+        override_settings(ID_TOKEN_SECRET=secret),
+        mock.patch.object(
+            trace_ingestion, "CuratedEndUser", wraps=trace_ingestion.CuratedEndUser
+        ) as curated,
+    ):
+        send_id_batch((project, ordinary), users={ordinary: EMAIL})
+    token = expected_id_token(project, EMAIL) if secret else TOKEN
+    stored = ObservationSpan.all_objects.get(project=project)
+    assert stored.span_attributes["user.id"] == token
+    assert stored.eval_attributes["user.id"] == token
+    row = curated.call_args.kwargs
+    assert row["user_id"] == token
+    identity = deterministic_end_user_id(project.pk, organization.pk, token, None)
+    assert stored.end_user_id == row["end_user_id"] == identity
 
 
 def test_end_users_stay_one_per_user_when_redacting(organization, workspace):

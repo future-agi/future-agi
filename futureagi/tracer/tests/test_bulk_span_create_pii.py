@@ -307,6 +307,42 @@ def test_trace_writes_store_project_content(trace_write_client, project, redact,
     assert row.input == {"contact": value}
 
 
+@pytest.mark.parametrize("kind", ["trace", "observation-span"])
+@pytest.mark.parametrize("redact", [True, False])
+def test_project_move_respects_destination_redaction(
+    trace_write_client, project, observe_project, kind, redact
+):
+    _redaction(project, False)
+    _redaction(observe_project, redact)
+    original = Trace.objects.create(project=project, input={"contact": EMAIL})
+    changes = {"project": str(observe_project.pk)}
+    if kind == "trace":
+        row = original
+    else:
+        row = ObservationSpan.objects.create(
+            id="ordinary",
+            project=project,
+            trace=original,
+            name="span",
+            observation_type="llm",
+            input={"contact": EMAIL},
+        )
+        destination = Trace.objects.create(project=observe_project)
+        changes["trace"] = str(destination.pk)
+
+    response = trace_write_client.patch(
+        f"/tracer/{kind}/{row.pk}/", changes, format="json"
+    )
+    assert response.status_code == (400 if redact else 200), response.content
+    if redact:
+        assert b"cannot be moved into a redacting project" in response.content
+    row.refresh_from_db()
+    assert row.project_id == (project.pk if redact else observe_project.pk)
+    assert row.input == {"contact": EMAIL}
+    if kind == "observation-span":
+        assert row.trace_id == (original.pk if redact else destination.pk)
+
+
 def _update_tags(client, row, tags):
     if isinstance(row, Trace):
         return client.patch(
@@ -1068,6 +1104,11 @@ def test_stored_ids_use_only_the_id_token_secret(auth_client, project, trace, se
         )
         with override_settings(ID_TOKEN_SECRET=secret, SECRET_KEY=app_key):
             response = _post(auth_client, [row])
+        if not secret:
+            assert response.status_code == 400, response.content
+            rows = ObservationSpan.all_objects.filter(id=f"{index}:{phone}")
+            assert not rows.exists()
+            continue
         assert response.status_code == 200, response.content
         stored = _stored(f"{index}:{phone}")
         assert stored.parent_span_id == parent
@@ -1076,19 +1117,31 @@ def test_stored_ids_use_only_the_id_token_secret(auth_client, project, trace, se
 
 
 @override_settings(ID_TOKEN_SECRET="")
-def test_plain_id_collision_refuses_the_entire_bulk_create(auth_client, project, trace):
+def test_plain_id_refusal_keeps_other_bulk_rows(auth_client, project, trace):
     _redaction(project, True)
     rows = [_span(project, trace, span_id) for span_id in ("keep", EMAIL, EMAIL_2)]
     with capture_logs() as logs:
         response = _post(auth_client, rows)
 
-    assert_collision_logged(logs, project, EMAIL, EMAIL_2)
-
-    assert response.status_code == 400, response.content
-    assert b"two different ids would be stored as the same value" in response.content
+    assert_collision_logged(logs, project, EMAIL, EMAIL_2, count=2)
+    assert response.status_code == 200, response.content
     assert EMAIL.encode() not in response.content
     assert EMAIL_2.encode() not in response.content
-    assert not ObservationSpan.all_objects.filter(project=project).exists()
+    assert _stored("keep").trace == trace
+    assert not ObservationSpan.all_objects.filter(pk=EMAIL_TOKEN).exists()
+
+
+@pytest.mark.parametrize("field", ["span_attributes", "eval_attributes"])
+@override_settings(ID_TOKEN_SECRET="")
+def test_plain_bulk_link_refuses_only_its_source(auth_client, project, trace, field):
+    _redaction(project, True)
+    linked = _span(project, trace, "linked")
+    linked[field] = {"fi.otel.links": [{"trace_id": trace.pk.hex, "span_id": EMAIL}]}
+    with capture_logs() as logs:
+        response = _post(auth_client, [linked, _span(project, trace, "keep")])
+    assert response.status_code == 200, response.content
+    assert_collision_logged(logs, project, EMAIL, EMAIL_TOKEN)
+    assert ObservationSpan.all_objects.get(trace=trace).pk == "keep"
 
 
 @pytest.mark.parametrize("secret", [TEST_ID_TOKEN_SECRET, ""], ids=["keyed", "plain"])
@@ -1103,13 +1156,15 @@ def test_an_unscannable_id_is_stored_as_one_token(auth_client, project, trace, s
         return analyze(text=text, **kwargs)
 
     pii_scrubber._analyzer.analyze.side_effect = find
+    row = _span(project, trace, "ordinary")
+    row["span_attributes"]["user.id"] = raw
     with override_settings(ID_TOKEN_SECRET=secret):
-        response = _post(auth_client, [_span(project, trace, raw)])
+        response = _post(auth_client, [row])
     assert response.status_code == 200, response.content
     token = (
         expected_id_token(project, raw, "UNSCANNABLE") if secret else "<UNSCANNABLE>"
     )
-    assert _stored(token).id == token
+    assert _stored("ordinary").span_attributes["user.id"] == token
 
 
 def test_two_ids_of_a_request_that_would_be_stored_as_one_are_refused(
@@ -1129,15 +1184,16 @@ def test_two_ids_of_a_request_that_would_be_stored_as_one_are_refused(
     assert EMAIL not in body
     assert token_id not in body
     assert not ObservationSpan.all_objects.filter(id=token_id).exists()
-    assert_collision_logged(logs, project, EMAIL, token_id)
+    assert_collision_logged(logs, project, EMAIL, token_id, count=2)
 
 
 def test_an_id_already_stored_is_refused_without_its_value(auth_client, project, trace):
     _redaction(project, True)
     taken = f"span-{_id_token(project, 'EMAIL_ADDRESS', EMAIL)}"
-    ObservationSpan.objects.create(
-        id=taken, project=project, trace=trace, name="stored", observation_type="llm"
-    )
+    first = _span(project, trace, f"span-{EMAIL}")
+    first["name"] = "stored"
+    response = _post(auth_client, [first])
+    assert response.status_code == 200, response.content
     spans = [
         _span(project, trace, "bulk-pii-beside"),
         _span(project, trace, f"span-{EMAIL}"),
@@ -1146,18 +1202,13 @@ def test_an_id_already_stored_is_refused_without_its_value(auth_client, project,
     with capture_logs() as logs:
         response = _post(auth_client, spans)
 
-    assert response.status_code == 400
+    assert response.status_code == 200
     body = json.dumps(response.json())
-    assert "already stored" in body
     assert EMAIL not in body
     assert taken not in body
-    assert not ObservationSpan.all_objects.filter(id="bulk-pii-beside").exists()
+    assert _stored("bulk-pii-beside").trace_id == trace.pk
     assert _stored(taken).name == "stored"
-    conflicts = [e for e in logs if e["event"] == "bulk_span_conflict_rejected"]
-    assert len(conflicts) == 1
-    assert conflicts[0]["error_type"] == "IntegrityError"
-    assert conflicts[0]["sqlstate"] == "23505"
-    assert conflicts[0]["constraint"] == "tracer_observation_span_pkey"
+    assert_collision_logged(logs, project, EMAIL, taken)
     assert not any(entry.get("exc_info") for entry in logs)
     text = json.dumps(logs, default=str)
     assert EMAIL not in text
@@ -1244,7 +1295,7 @@ def test_a_tokenised_parent_or_eval_id_equal_to_a_literal_id_is_refused(
     assert literal not in body
     written = ObservationSpan.all_objects.filter(id__in=["bulk-pii-cross", literal])
     assert not written.exists()
-    assert_collision_logged(logs, project, EMAIL, literal)
+    assert_collision_logged(logs, project, EMAIL, literal, count=2)
 
 
 def test_overlapping_values_in_an_id_become_one_token_and_nothing_of_either_remains():
