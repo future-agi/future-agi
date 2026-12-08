@@ -1029,6 +1029,79 @@ VAPI_WEBHOOK_SECRET = os.getenv("VAPI_WEBHOOK_SECRET", "")
 
 # Internal API authentication (shared secret for service-to-service calls)
 INTERNAL_API_SECRET = os.getenv("INTERNAL_API_SECRET", "")
+
+
+def _voice_switch(name: str, raw: str) -> bool:
+    """A voice worker switch, on unless switched off. Anything unreadable
+    refuses to start rather than guessing which way a typo was meant."""
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    value = raw.strip().lower()
+    if value in {"", "1", "true", "yes", "on"}:
+        return True
+    if value in {"0", "false", "no", "off"}:
+        return False
+    raise ImproperlyConfigured(f"{name} must be true or false")
+
+
+def _not_the_shared_secret(name: str, value: str, shared: str) -> str:
+    """A voice worker secret or key, which must not be the shared secret, also
+    when the two differ only in surrounding whitespace."""
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    if value.strip() and value.strip() == shared.strip():
+        raise ImproperlyConfigured(f"{name} must differ from INTERNAL_API_SECRET")
+    return value
+
+
+# Signing key for per-call voice worker tokens; empty turns the tokens off.
+VOICE_CALL_TOKEN_KEY = _not_the_shared_secret(
+    "VOICE_CALL_TOKEN_KEY",
+    os.getenv("VOICE_CALL_TOKEN_KEY", ""),
+    INTERNAL_API_SECRET,
+)
+# Earlier VOICE_CALL_TOKEN_KEY values (comma-separated) that still verify.
+VOICE_CALL_TOKEN_KEY_FALLBACKS = [
+    _not_the_shared_secret("VOICE_CALL_TOKEN_KEY_FALLBACKS", key, INTERNAL_API_SECRET)
+    for key in _split_env("VOICE_CALL_TOKEN_KEY_FALLBACKS")
+]
+# Accepted by the LiveKit phone-resolution route only; empty disables it.
+VOICE_PHONE_RESOLUTION_SECRET = _not_the_shared_secret(
+    "VOICE_PHONE_RESOLUTION_SECRET",
+    os.getenv("VOICE_PHONE_RESOLUTION_SECRET", ""),
+    INTERNAL_API_SECRET,
+)
+
+
+def _voice_worker_credential(legacy_on: bool, token_key: str) -> bool:
+    """The legacy switch, which may be off only while per-call tokens are on:
+    otherwise the worker's call routes would accept no credential at all."""
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    if not legacy_on and not token_key.strip():
+        raise ImproperlyConfigured(
+            "VOICE_INTERNAL_LEGACY_SECRET can be false only while "
+            "VOICE_CALL_TOKEN_KEY is set"
+        )
+    return legacy_on
+
+
+# Whether the LiveKit worker's call routes still accept INTERNAL_API_SECRET.
+VOICE_INTERNAL_LEGACY_SECRET = _voice_worker_credential(
+    _voice_switch(
+        "VOICE_INTERNAL_LEGACY_SECRET",
+        os.getenv("VOICE_INTERNAL_LEGACY_SECRET", "true"),
+    ),
+    VOICE_CALL_TOKEN_KEY,
+)
+# Whether LiveKit phone resolution still accepts INTERNAL_API_SECRET.
+VOICE_PHONE_RESOLUTION_LEGACY_SECRET = _voice_switch(
+    "VOICE_PHONE_RESOLUTION_LEGACY_SECRET",
+    os.getenv("VOICE_PHONE_RESOLUTION_LEGACY_SECRET", "true"),
+)
 # Calculate in shadow mode until replay and managed source flows qualify writes.
 ERROR_FEED_ESCALATION_MODE = (
     os.getenv("ERROR_FEED_ESCALATION_MODE", "shadow").strip().lower()
