@@ -1036,6 +1036,7 @@ tools:
     idempotent: true
     idempotency_header: true
     requires_api_key: true
+    required: [env_name]
   - name: list_rl_run_episodes
     group: simulation
     description: Return an RL run's episodes and state.

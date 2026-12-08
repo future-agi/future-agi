@@ -433,6 +433,21 @@ def generate_tool_manifest(contract_path: Path, catalog_path: Path) -> dict[str,
             parameters, contract, method=method
         )
         _apply_pagination_policy(entry, input_schema, request_mapping)
+        if "required" in entry:
+            extra_required = entry["required"]
+            if not isinstance(extra_required, list) or not all(
+                isinstance(field, str) and field for field in extra_required
+            ):
+                raise ToolGenerationError(f"Invalid required fields for {name}")
+            properties = input_schema.get("properties", {})
+            existing_required = input_schema.setdefault("required", [])
+            for field in extra_required:
+                if field not in properties:
+                    raise ToolGenerationError(
+                        f"Required field {field!r} not in properties for {name}"
+                    )
+                if field not in existing_required:
+                    existing_required.append(field)
         headers: dict[str, str] = {}
         # A view that requires an Idempotency-Key header gets it as a required argument, so a
         # client's retry with the same key returns the first answer instead of repeating the work.

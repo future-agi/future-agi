@@ -57,6 +57,7 @@ def test_rl_access_and_annotations(registry, name):
 def test_rl_run_tool_schemas(registry):
     create = registry.get("create_rl_run")
     assert "policy" in create.input_schema["required"]
+    assert "env_name" in create.input_schema["required"]
     assert "idempotency_key" in create.input_schema["required"]
     assert create.request["parameters"].get("headers") == {
         "idempotency_key": "Idempotency-Key"

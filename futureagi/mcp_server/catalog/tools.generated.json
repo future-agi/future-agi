@@ -18388,6 +18388,7 @@
         "additionalProperties": false,
         "required": [
           "policy",
+          "env_name",
           "idempotency_key"
         ],
         "definitions": {
