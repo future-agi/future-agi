@@ -17,7 +17,15 @@ import {
   Pagination,
   Skeleton,
   Switch,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableRow,
   Typography,
+  tableCellClasses,
+  tableHeadClasses,
+  tableRowClasses,
 } from "@mui/material";
 
 import Iconify from "src/components/iconify";
@@ -27,6 +35,7 @@ import { FilterPanel } from "src/components/filter-panel";
 import { useRunCalls } from "src/api/simulate-environments/runDetail";
 import {
   listMatchingCalls,
+  trialCallIds,
   uniqueScenarioKeys,
 } from "src/api/simulate-environments/rerunScenarios";
 
@@ -49,11 +58,23 @@ import {
 } from "./traceFilters";
 import {
   CLOSED_GROUP_VIEW,
+  ACTOR_GROUPING,
   GROUPINGS,
+  SCENARIO_CHIPS,
   VOICE_ONLY_COLUMNS,
+  GROUP_BAND_PX,
+  TEXT_COL_WIDTH,
+  TRACE_CELL_KEYS,
+  TRACE_COLUMNS,
+  TRACE_HEAD_WIDTH,
+  bandCellSx,
+  bodyCellSx,
   compactHiddenSx,
   defaultTraceColumns,
+  headCellSx,
   isChatRun,
+  numCellSx,
+  pinnedLeftSx,
   toolbarButtonSx,
 } from "./traceTable.constants";
 
@@ -63,6 +84,319 @@ const bannerButtonSx = { minWidth: 0 };
 const BELOW_TABLE_PX = 88;
 const PAGER_ROW_PX = 57;
 const MIN_TABLE_PX = 360;
+
+const skeletonBar = {
+  bgcolor: "divider",
+  "@media (prefers-reduced-motion: reduce)": {
+    "&::after": { animation: "none" },
+  },
+};
+
+// The real table's grid: separate borders, and the dividers the theme hides
+// on a last row.
+const skeletonTableSx = {
+  minWidth: 1000,
+  tableLayout: "auto",
+  borderCollapse: "separate",
+  borderSpacing: 0,
+  [`& .${tableRowClasses.root}:last-of-type .${tableCellClasses.root}:not(:first-of-type)`]:
+    { borderLeftColor: "divider" },
+  [`& .${tableHeadClasses.root} .${tableCellClasses.root}`]: {
+    borderBottomColor: "divider",
+  },
+};
+const skeletonHeadSx = { ...headCellSx, top: GROUP_BAND_PX };
+const checkboxColSx = { width: 44, minWidth: 44, px: 1, textAlign: "center" };
+const TEXT_KEYS = {
+  scenario: TEXT_COL_WIDTH.long,
+  situation: TEXT_COL_WIDTH.long,
+  subGoals: TEXT_COL_WIDTH.long,
+  idealOutcome: TEXT_COL_WIDTH.long,
+  conversationBranch: TEXT_COL_WIDTH.short,
+};
+
+// One line of text in `typography`, as a bar: it keeps that line's height.
+function Bar({ width, typography = "s2" }) {
+  return (
+    <Typography component="div" sx={{ typography }}>
+      <Skeleton
+        variant="text"
+        animation="wave"
+        width={width}
+        sx={skeletonBar}
+      />
+    </Typography>
+  );
+}
+Bar.propTypes = {
+  width: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
+  typography: PropTypes.string,
+};
+
+// The size of a small checkbox, whose box sits in a 24px square.
+const CheckboxBar = () => (
+  <Skeleton
+    variant="rounded"
+    animation="wave"
+    width={16}
+    height={16}
+    sx={{ ...skeletonBar, m: "4px auto", borderRadius: "4px" }}
+  />
+);
+const groupCellSx = { ...bodyCellSx, py: 1.25, px: 2, verticalAlign: "middle" };
+const DESC_KEYS = new Set([
+  "callDetails",
+  ...Object.keys(TEXT_KEYS),
+  "persona",
+]);
+
+// A group row's cell: the chevron, label and counts first, a count under the
+// other text columns, and a figure over its aggregation under the rest.
+function GroupSkeletonCell({ first, desc, width }) {
+  return (
+    <TableCell sx={groupCellSx}>
+      {first ? (
+        <Stack direction="row" alignItems="center" spacing={1.25}>
+          <Skeleton
+            variant="rounded"
+            animation="wave"
+            width={13}
+            height={13}
+            sx={skeletonBar}
+          />
+          <Bar width={width} />
+          <Bar typography="s3" width={160} />
+        </Stack>
+      ) : desc ? (
+        <Bar typography="s3" width={64} />
+      ) : (
+        <Stack spacing={0.25}>
+          <Bar width={28} />
+          <Bar typography="s3" width={24} />
+        </Stack>
+      )}
+    </TableCell>
+  );
+}
+GroupSkeletonCell.propTypes = {
+  first: PropTypes.bool,
+  desc: PropTypes.bool,
+  width: PropTypes.number,
+};
+
+// One scenario row's cell for `columnKey`, laid out like TraceCell's.
+function SkeletonCell({ columnKey, width }) {
+  if (columnKey === "callDetails")
+    return (
+      <TableCell sx={{ ...bodyCellSx, pl: 5 }}>
+        <Box sx={{ mb: 0.125 }}>
+          <Bar width={width} />
+        </Box>
+        <Stack direction="row" alignItems="center" spacing={0.75}>
+          <Bar width={44} />
+          <Stack direction="row" spacing={0.375}>
+            {[0, 1, 2].map((dot) => (
+              <Skeleton
+                key={dot}
+                variant="circular"
+                animation="wave"
+                width={7}
+                height={7}
+                sx={skeletonBar}
+              />
+            ))}
+          </Stack>
+          <Bar typography="s3" width={110} />
+        </Stack>
+        <Stack spacing={0.5} sx={{ mt: 1 }}>
+          <Bar typography="s3" width={56} />
+          <Bar typography="s3" width={width - 20} />
+          <Bar typography="s3" width={width - 50} />
+        </Stack>
+      </TableCell>
+    );
+  if (columnKey === "persona")
+    return (
+      <TableCell sx={bodyCellSx}>
+        <Stack spacing={0.5} sx={{ minWidth: 210 }}>
+          {[150, 90, 180].map((w) => (
+            <Skeleton
+              key={w}
+              variant="rounded"
+              animation="wave"
+              sx={{ ...skeletonBar, py: 0.5 }}
+            >
+              <Typography sx={{ typography: "s3", width: w }}>
+                &nbsp;
+              </Typography>
+            </Skeleton>
+          ))}
+        </Stack>
+      </TableCell>
+    );
+  const textWidth = TEXT_KEYS[columnKey];
+  if (textWidth)
+    return (
+      <TableCell
+        sx={{
+          ...bodyCellSx,
+          width: textWidth,
+          minWidth: textWidth,
+          maxWidth: textWidth,
+        }}
+      >
+        <Bar width="90%" />
+        <Bar width="70%" />
+      </TableCell>
+    );
+  return (
+    <TableCell sx={numCellSx}>
+      <Bar width={36} />
+    </TableCell>
+  );
+}
+SkeletonCell.propTypes = {
+  columnKey: PropTypes.string.isRequired,
+  width: PropTypes.number,
+};
+
+// While the list loads: the real head rows over scenario rows drawn as bars,
+// in the columns the table shows.
+function TraceRowsSkeleton({
+  columns,
+  scored,
+  firstColumnLabel,
+  selectable,
+  groups,
+  evalMenus,
+}) {
+  const keys = TRACE_CELL_KEYS.filter((key) => columns.has(key));
+  // The band's segments, as the real table groups its columns.
+  const band = TRACE_COLUMNS.filter((c) => keys.includes(c.key)).reduce(
+    (acc, c) => {
+      const last = acc[acc.length - 1];
+      if (last && last.name === c.group) last.span += 1;
+      else acc.push({ name: c.group, span: 1 });
+      return acc;
+    },
+    [],
+  );
+  scored.forEach((e) => {
+    const last = band[band.length - 1];
+    if (last && last.name === e.group) last.span += 1;
+    else band.push({ name: e.group, span: 1 });
+  });
+  return (
+    <Box
+      aria-busy="true"
+      aria-label="Loading scenarios"
+      sx={{ height: "100%", overflow: "hidden" }}
+    >
+      <Table size="small" aria-hidden sx={skeletonTableSx}>
+        <TableHead>
+          <TableRow>
+            {selectable && (
+              <TableCell sx={{ ...bandCellSx, ...pinnedLeftSx }} />
+            )}
+            {band.map((segment) => (
+              <TableCell
+                key={segment.name}
+                colSpan={segment.span}
+                sx={bandCellSx}
+              >
+                {segment.name}
+              </TableCell>
+            ))}
+          </TableRow>
+          <TableRow>
+            {selectable && (
+              <TableCell sx={{ ...skeletonHeadSx, ...checkboxColSx }}>
+                <CheckboxBar />
+              </TableCell>
+            )}
+            {keys.map((key) => (
+              <TableCell
+                key={key}
+                sx={{ ...skeletonHeadSx, width: TRACE_HEAD_WIDTH[key] }}
+              >
+                {key === "callDetails"
+                  ? firstColumnLabel
+                  : TRACE_COLUMNS.find((c) => c.key === key).label}
+              </TableCell>
+            ))}
+            {scored.map((e) => (
+              <TableCell key={e.id} sx={{ ...skeletonHeadSx, width: 150 }}>
+                <Stack direction="row" alignItems="center" spacing={0.5}>
+                  <Typography
+                    noWrap
+                    sx={{ typography: "s2", fontWeight: "fontWeightMedium" }}
+                  >
+                    {e.name}
+                  </Typography>
+                  {/* The room the eval's ⋮ menu button takes. */}
+                  {evalMenus && e.group === "Evaluations" && (
+                    <Box sx={{ width: 24, flexShrink: 0 }} />
+                  )}
+                </Stack>
+              </TableCell>
+            ))}
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {[180, 230, 150, 210, 170, 200].map((width, i) =>
+            // Grouped, a group row leads, and closed groups show only theirs.
+            groups === "closed" || (groups === "open" && i === 0) ? (
+              <TableRow key={width}>
+                {selectable && (
+                  <TableCell sx={{ ...groupCellSx, ...checkboxColSx }}>
+                    <CheckboxBar />
+                  </TableCell>
+                )}
+                {keys.map((key, k) => (
+                  <GroupSkeletonCell
+                    key={key}
+                    first={k === 0}
+                    desc={DESC_KEYS.has(key)}
+                    width={width}
+                  />
+                ))}
+                {scored.map((e) => (
+                  <GroupSkeletonCell key={e.id} />
+                ))}
+              </TableRow>
+            ) : (
+              <TableRow key={width}>
+                {selectable && (
+                  <TableCell sx={{ ...bodyCellSx, ...checkboxColSx }}>
+                    <CheckboxBar />
+                  </TableCell>
+                )}
+                {keys.map((key) => (
+                  <SkeletonCell key={key} columnKey={key} width={width} />
+                ))}
+                {scored.map((e) => (
+                  <TableCell key={e.id} sx={numCellSx}>
+                    <Bar width={48} />
+                  </TableCell>
+                ))}
+              </TableRow>
+            ),
+          )}
+        </TableBody>
+      </Table>
+    </Box>
+  );
+}
+TraceRowsSkeleton.propTypes = {
+  columns: PropTypes.instanceOf(Set).isRequired,
+  // The sub-goal and eval columns, each with the band `group` it sits under.
+  scored: PropTypes.array.isRequired,
+  firstColumnLabel: PropTypes.string,
+  selectable: PropTypes.bool,
+  // "open" or "closed" while grouped, as the real table's groups are.
+  groups: PropTypes.oneOf(["open", "closed"]),
+  evalMenus: PropTypes.bool,
+};
 
 // The calls a re-run can take: only those that carry their scenario.
 const tickableIds = (rows) =>
@@ -189,6 +523,8 @@ export default function RunTraceTable({
       search: "",
       filters: serverFilters,
       groupBy,
+      // One row per scenario, its trials nested.
+      unit: "scenario",
     }),
     [page, serverFilters, groupBy],
   );
@@ -206,6 +542,7 @@ export default function RunTraceTable({
     facets = {},
     levelLabels,
     statusCounts: serverStatusCounts = {},
+    scenarioStatusCounts = null,
     totalPages = 1,
     agentType = null,
     runActive = false,
@@ -221,10 +558,15 @@ export default function RunTraceTable({
   // Each ticked call's scenario, kept as pages load: a call ticked on another
   // page is no longer in `tasks`, but still counts toward the re-run.
   const keyByIdRef = useRef(new Map());
+  // And each ticked scenario row's trials, which a re-run in this run makes
+  // again together.
+  const trialIdsByIdRef = useRef(new Map());
   useEffect(() => {
     tasks.forEach((t) => {
       if (t.sourceScenarioKey)
         keyByIdRef.current.set(t.id, t.sourceScenarioKey);
+      const trialIds = (t.trials ?? []).map((x) => x.callId).filter(Boolean);
+      if (trialIds.length) trialIdsByIdRef.current.set(t.id, trialIds);
     });
   }, [tasks]);
   // A new filter is a new set of matching calls, so the old selection no
@@ -309,17 +651,21 @@ export default function RunTraceTable({
     const calls = allMatching
       ? await listMatchingCalls(executionId, serverFilters, selection.idList)
       : selection.idList
-          .map((id) => ({ id, sourceScenarioKey: keyByIdRef.current.get(id) }))
+          .map((id) => ({
+            id,
+            sourceScenarioKey: keyByIdRef.current.get(id),
+            trialIds: trialIdsByIdRef.current.get(id),
+          }))
           .filter((call) => call.sourceScenarioKey);
     return {
       keys: uniqueScenarioKeys(calls),
-      callIds: calls.map((call) => call.id),
+      callIds: trialCallIds(calls),
     };
   };
   const banner = !hasSelection ? null : allMatching ? (
     <>
       <span>
-        {`All ${count.toLocaleString()} matching calls are selected${
+        {`All ${count.toLocaleString()} matching scenarios are selected${
           selection.idList.length
             ? ` except ${selection.idList.length} you unticked`
             : ""
@@ -333,15 +679,15 @@ export default function RunTraceTable({
     <>
       <span>
         {pageIds.length === 1
-          ? "The 1 call on this page is selected."
-          : `All ${pageIds.length} calls on this page are selected.`}
+          ? "The 1 scenario on this page is selected."
+          : `All ${pageIds.length} scenarios on this page are selected.`}
       </span>
       <Button
         size="small"
         onClick={selection.selectAllMatching}
         sx={bannerButtonSx}
       >
-        {`Select all ${count.toLocaleString()} matching calls`}
+        {`Select all ${count.toLocaleString()} matching scenarios`}
       </Button>
     </>
   ) : null;
@@ -398,6 +744,18 @@ export default function RunTraceTable({
     task: taskFacet,
     actor: actorFacet,
   } = facets;
+  // Actor sits before Status and No grouping, as in the Filter panel's order.
+  const groupings = useMemo(
+    () =>
+      actorFacet?.length
+        ? [...GROUPINGS.slice(0, -2), ACTOR_GROUPING, ...GROUPINGS.slice(-2)]
+        : GROUPINGS,
+    [actorFacet],
+  );
+  // Counted under every filter but status, so the chips don't empty each other.
+  // The table asks for scenario rows, so their chips show from the first load;
+  // a server that answers with calls gets the call chips.
+  const scenarioChips = !!scenarioStatusCounts || isFirstLoad;
   const filterFields = useMemo(
     () =>
       buildTraceFilterFields(
@@ -411,8 +769,10 @@ export default function RunTraceTable({
           actor: actorFacet,
         },
         levelLabels,
+        { scenarioResult: scenarioChips },
       ),
     [
+      scenarioChips,
       goalFacet,
       subGoalFacet,
       personaFacet,
@@ -427,29 +787,43 @@ export default function RunTraceTable({
   // a Filter-panel field, since the panel cannot express an id list.
   const affectedCalls = filters.callExecutionId?.length || 0;
   const filterCount = countFilterValues(filters);
+  // The panel edits its own fields; the affected-calls scope shows as its own
+  // chip, so the Filter button counts only the panel's.
+  const { callExecutionId, ...panelFilters } = filters;
+  const panelCount = countFilterValues(panelFilters);
 
-  // Counted under every filter but status, so the chips don't empty each other.
+  const chipCounts = scenarioStatusCounts ?? serverStatusCounts;
+  const chipKey = scenarioChips ? "scenario_result" : "status";
   const statusCounts = useMemo(
     () => ({
-      all: Object.values(serverStatusCounts).reduce(
-        (sum, count) => sum + count,
-        0,
-      ),
-      ...serverStatusCounts,
+      all: Object.values(chipCounts).reduce((sum, count) => sum + count, 0),
+      ...chipCounts,
     }),
-    [serverStatusCounts],
+    [chipCounts],
   );
-  // The chips and the panel's Status field edit the same filter; a chip lights
-  // up only when it alone describes it.
-  const statusChip = statusChipOf(filters);
+  // The chips and the panel's Status or Scenario result field edit the same
+  // filter; a chip lights up only when it alone describes it.
+  const statusChip = statusChipOf(filters, chipKey);
 
-  // The panel edits its own fields; the affected-calls scope stays until its chip
-  // is dismissed.
-  const { callExecutionId, ...panelFilters } = filters;
-  const keepScope = (next) =>
-    callExecutionId ? { ...next, callExecutionId } : next;
+  // A call link's scope isn't a panel field: keep it.
+  const keepScope = (next) => ({
+    ...next,
+    ...(callExecutionId && { callExecutionId }),
+  });
   const applyFilters = (result) =>
     setFilters(keepScope(panelResultToFilters(result)));
+  // Leaving the affected calls: the groups of those calls the user saw stay
+  // open; the rest of the run comes back closed, unless the user turned Expand
+  // all on.
+  const endHandoff = () => {
+    if (handoffExpanded) setGroupState((prev) => ({ ...prev, all: false }));
+    setHandoffExpanded(false);
+  };
+  const clearFilters = () => {
+    setFilters({});
+    endHandoff();
+    setPage(1);
+  };
 
   // Like a "select all" box: on only while every group on screen is open,
   // however they were opened.
@@ -467,6 +841,7 @@ export default function RunTraceTable({
     >
       <TraceGroupByPicker
         value={groupBy}
+        options={groupings}
         onChange={(value) => {
           setGroupBy(value);
           // The open call's group has to open again under the new axis.
@@ -512,11 +887,7 @@ export default function RunTraceTable({
         show
         size="small"
         arrow
-        title={
-          filterCount - affectedCalls > 0
-            ? `Filter · ${filterCount - affectedCalls}`
-            : "Filter"
-        }
+        title={panelCount > 0 ? `Filter · ${panelCount}` : "Filter"}
       >
         <Button
           size="small"
@@ -526,7 +897,7 @@ export default function RunTraceTable({
             <Iconify
               icon="mage:filter"
               width={15}
-              sx={{ color: filterCount ? "text.primary" : "text.subtitle" }}
+              sx={{ color: panelCount ? "text.primary" : "text.subtitle" }}
             />
           }
           endIcon={
@@ -541,7 +912,7 @@ export default function RunTraceTable({
           <Box component="span" sx={compactHiddenSx}>
             Filter
           </Box>
-          {filterCount - affectedCalls > 0 && (
+          {panelCount > 0 && (
             <>
               <Box
                 component="span"
@@ -555,7 +926,7 @@ export default function RunTraceTable({
                 ·
               </Box>
               <Box component="span" sx={{ color: "text.primary" }}>
-                {filterCount - affectedCalls}
+                {panelCount}
               </Box>
             </>
           )}
@@ -567,11 +938,7 @@ export default function RunTraceTable({
           label={`${affectedCalls} affected call${affectedCalls === 1 ? "" : "s"}`}
           onDelete={() => {
             setFilters(({ callExecutionId: _ids, ...rest }) => rest);
-            // The groups of those calls the user saw stay open; the rest of the
-            // run comes back closed, unless the user turned Expand all on.
-            if (handoffExpanded)
-              setGroupState((prev) => ({ ...prev, all: false }));
-            setHandoffExpanded(false);
+            endHandoff();
             setPage(1);
           }}
         />
@@ -601,8 +968,9 @@ export default function RunTraceTable({
           <StatusFilterChips
             value={statusChip}
             counts={statusCounts}
+            chips={scenarioChips ? SCENARIO_CHIPS : undefined}
             onChange={(value) => {
-              setFilters((current) => withStatusChip(current, value));
+              setFilters((current) => withStatusChip(current, value, chipKey));
               setPage(1);
             }}
           />
@@ -700,9 +1068,30 @@ export default function RunTraceTable({
             {isFirstLoad ? (
               <TraceTableSkeleton />
             ) : isLoading ? (
-              <EmptyState
-                icon="solar:hourglass-linear"
-                title="Loading calls…"
+              <TraceRowsSkeleton
+                columns={shownColumns}
+                scored={[
+                  ...(shownColumns.has("subGoalEvals")
+                    ? subGoalEvals.map((e) => ({
+                        ...e,
+                        group: "Sub-goal Results",
+                      }))
+                    : []),
+                  ...shownEvals.map((e) => ({ ...e, group: "Evaluations" })),
+                ]}
+                firstColumnLabel={
+                  (groupBy && groupings.find((g) => g.id === groupBy)?.label) ||
+                  "Run details"
+                }
+                selectable={!!tableSelection}
+                evalMenus={!!evalActions}
+                groups={
+                  !groupBy
+                    ? undefined
+                    : groupView.all || groupView.expanded.size
+                      ? "open"
+                      : "closed"
+                }
               />
             ) : error ? (
               <EmptyState
@@ -713,7 +1102,18 @@ export default function RunTraceTable({
             ) : tasks.length === 0 ? (
               <EmptyState
                 icon="solar:filter-linear"
-                title="No calls match that filter"
+                title="No scenarios match that filter"
+                action={
+                  filterCount > 0 && (
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      onClick={clearFilters}
+                    >
+                      Clear filter
+                    </Button>
+                  )
+                }
               />
             ) : (
               <TraceTable
@@ -728,7 +1128,7 @@ export default function RunTraceTable({
                 expandedForRef={expandedForRef}
                 firstColumnLabel={
                   groupBy
-                    ? GROUPINGS.find((g) => g.id === groupBy)?.label
+                    ? groupings.find((g) => g.id === groupBy)?.label
                     : undefined
                 }
                 onOpen={onOpenCall}

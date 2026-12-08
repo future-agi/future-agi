@@ -1302,12 +1302,12 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "ErrorAnalysisQueryBuilder._build_time_series": _NO_LIVE_CALLER_ERROR_ANALYSIS,
     },
     "tracer.services.clickhouse.query_builders.eval_metrics": {
-        "EvalMetricsQueryBuilder._build_choices_query": _EVAL_CHART_ROWS,
+        "EvalMetricsRawQueryBuilder._build_choices_query": _EVAL_CHART_ROWS,
         "EvalMetricsQueryBuilder._build_pass_fail_agg": _HOURLY_EVAL_STATEMENT,
-        "EvalMetricsQueryBuilder._build_pass_fail_raw": _EVAL_CHART_ROWS,
+        "EvalMetricsRawQueryBuilder._build_pass_fail_raw": _EVAL_CHART_ROWS,
         "EvalMetricsQueryBuilder._build_score_agg": _HOURLY_EVAL_STATEMENT,
-        "EvalMetricsQueryBuilder._build_score_raw": _EVAL_CHART_ROWS,
-        "EvalMetricsQueryBuilder._filter_fragment": filed(
+        "EvalMetricsRawQueryBuilder._build_score_raw": _EVAL_CHART_ROWS,
+        "EvalMetricsRawQueryBuilder._filter_fragment": filed(
             PROJECT_SET,
             why=(
                 "superseded: the eval chart builds only EvalMetricsQueryBuilderV2 "

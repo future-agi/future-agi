@@ -33,6 +33,55 @@ class TestGetUserTool:
 
         assert result.is_error
 
+    def test_profile_leaves_out_memberships_in_other_organizations(self, tool_context):
+        from accounts.models.organization import Organization
+        from accounts.models.organization_membership import OrganizationMembership
+        from ai_tools.base import ToolContext
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        other_org = Organization.objects.create(
+            name=f"Elsewhere Org {uuid.uuid4().hex[:8]}"
+        )
+        target = _member_in_the_organization(tool_context)
+        OrganizationMembership.no_workspace_objects.create(
+            user=target,
+            organization=other_org,
+            role=OrganizationRoles.OWNER,
+            level=Level.OWNER,
+            is_active=True,
+        )
+        actor = _acting_context(
+            tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+        )
+        assert not OrganizationMembership.no_workspace_objects.filter(
+            user=actor.user, organization=other_org
+        ).exists()
+
+        result = run_tool("get_user", {"user_id": str(target.id)}, actor)
+
+        assert not result.is_error, result.content
+        assert result.data["user"]["id"] == str(target.id)
+        memberships = result.data["user"]["organization_memberships"]
+        assert [m["organization_id"] for m in memberships] == [
+            str(tool_context.organization.id)
+        ]
+        as_text = result.content + repr(result.data)
+        assert other_org.name not in as_text
+        assert str(other_org.id) not in as_text
+        assert OrganizationRoles.OWNER.value not in as_text
+
+        # The user still sees the other organization in their own list.
+        as_target = ToolContext(
+            user=target,
+            organization=tool_context.organization,
+            workspace=tool_context.workspace,
+        )
+        own_list = run_tool("list_organizations", {}, as_target)
+        assert not own_list.is_error, own_list.content
+        listed = {org["id"]: org for org in own_list.data["organizations"]}
+        assert listed[str(other_org.id)]["role"] == OrganizationRoles.OWNER
+
 
 class TestGetOrganizationTool:
     def test_get_organization(self, tool_context):
