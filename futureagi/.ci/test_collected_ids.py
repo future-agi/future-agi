@@ -2695,6 +2695,117 @@ class PluginProtocolTest(unittest.TestCase):
             self.assertNotIn("test_tfc_gw", terminal)
             self.assertEqual(receipts["3"], receipts["0"])
 
+    # One xdist worker running one test under the run's test lock.
+    HOLDER = textwrap.dedent("""\
+        import importlib.util, sys, time
+        spec = importlib.util.spec_from_file_location("collected_ids", sys.argv[1])
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        lock, name, exclusive, seconds, log = sys.argv[2:]
+        with module.hold_test_lock(lock, exclusive=exclusive == "1"):
+            with open(log, "a") as out:
+                out.write(name + "-start\\n")
+            time.sleep(float(seconds))
+            with open(log, "a") as out:
+                out.write(name + "-end\\n")
+        """)
+
+    def hold(self, lock, name, exclusive, seconds, log):
+        return subprocess.Popen(
+            [
+                sys.executable,
+                "-I",
+                "-c",
+                self.HOLDER,
+                str(CI / "collected_ids.py"),
+                str(lock),
+                name,
+                "1" if exclusive else "0",
+                str(seconds),
+                str(log),
+            ]
+        )
+
+    def lock_order(self, *tests):
+        """Start each (name, exclusive, seconds) once the previous one waits or runs."""
+        with tempfile.TemporaryDirectory() as temp:
+            lock, log = pathlib.Path(temp) / "run.lock", pathlib.Path(temp) / "log"
+            log.touch()
+            workers = []
+            for test in tests:
+                workers.append(self.hold(lock, *test, log))
+                time.sleep(0.4)
+            for worker in workers:
+                self.assertEqual(worker.wait(timeout=30), 0)
+            return log.read_text().split()
+
+    def test_shared_tests_run_together(self):
+        self.assertEqual(
+            self.lock_order(("a", False, 1.5), ("b", False, 0.1)),
+            ["a-start", "b-start", "b-end", "a-end"],
+        )
+
+    def test_an_exclusive_test_waits_for_running_tests_and_goes_before_new_ones(self):
+        # c asks while a runs and x waits: without the gate flock lets c in at
+        # once, and x could wait for as long as other tests keep coming.
+        self.assertEqual(
+            self.lock_order(("a", False, 2.0), ("x", True, 1.0), ("c", False, 0.1)),
+            ["a-start", "a-end", "x-start", "x-end", "c-start", "c-end"],
+        )
+
+    def test_the_lock_of_a_worker_that_died_is_released(self):
+        with tempfile.TemporaryDirectory() as temp:
+            lock = pathlib.Path(temp) / "run.lock"
+            dead = self.hold(lock, "a", True, 60, os.devnull)
+            time.sleep(0.4)
+            dead.kill()
+            dead.wait()
+            with plugin.hold_test_lock(str(lock), exclusive=True):
+                pass
+
+    @unittest.skipUnless(importlib.util.find_spec("xdist"), "pytest-xdist absent")
+    def test_an_exclusive_test_runs_alone_under_xdist(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            log = root / "log"
+            (root / "pytest.ini").write_text(
+                "[pytest]\nmarkers =\n    exclusive: runs alone\n"
+            )
+            (root / "test_cases.py").write_text(
+                textwrap.dedent(f"""\
+                    import time
+                    import pytest
+
+                    def log(event):
+                        with open({str(log)!r}, "a") as out:
+                            out.write(event + "\\n")
+
+                    @pytest.mark.exclusive
+                    def test_alone():
+                        log("x-start")
+                        time.sleep(1)
+                        log("x-end")
+
+                    @pytest.mark.parametrize("value", range(9))
+                    def test_busy(value):
+                        log(f"b{{value}}-start")
+                        time.sleep(0.3)
+                        log(f"b{{value}}-end")
+                    """)
+            )
+            self.pytest_run(root, "-p", "xdist", "-n", "3")
+            events = log.read_text().split()
+            alone = events.index("x-start")
+            self.assertEqual(events[alone + 1], "x-end")
+            # Every busy test that started before it had ended.
+            for event in events[:alone]:
+                if event.endswith("-start"):
+                    self.assertIn(event[: -len("start")] + "end", events[:alone])
+            # In one process the marker changes nothing and nothing waits.
+            log.unlink()
+            self.pytest_run(root)
+            self.assertEqual(len(log.read_text().split()), 20)
+
     def test_only_the_excluded_examples_may_take_their_declared_collection_skip(self):
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp)
