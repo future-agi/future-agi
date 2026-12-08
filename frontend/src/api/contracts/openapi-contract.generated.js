@@ -98791,6 +98791,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
         },
+        call_token: {
+          title: "Call token",
+          type: "string",
+          minLength: 1,
+        },
       },
     },
     LiveKitTemporalSignalRequest: {

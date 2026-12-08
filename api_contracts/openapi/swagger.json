@@ -226332,6 +226332,11 @@
                     "title": "Status",
                     "type": "string",
                     "minLength": 1
+                },
+                "call_token": {
+                    "title": "Call token",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },
