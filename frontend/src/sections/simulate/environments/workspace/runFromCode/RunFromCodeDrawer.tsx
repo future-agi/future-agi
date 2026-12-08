@@ -49,7 +49,11 @@ function Blocks({ blocks }: { blocks: RunFromCodeBlock[] }) {
     <Stack spacing={2}>
       {blocks.map((block) => (
         <Section key={block.title} title={block.title}>
-          <CodeBlock code={block.code} ariaLabel={`Copy: ${block.title}`} />
+          <CodeBlock
+            code={block.code}
+            ariaLabel={`Copy: ${block.title}`}
+            quietScrollbar
+          />
         </Section>
       ))}
     </Stack>
@@ -88,7 +92,12 @@ function Steps({ steps }: { steps: RunFromCodeStep[] }) {
             >
               {step.body}
             </Typography>
-            <CodeBlock code={step.cmd} ariaLabel={`Copy: ${step.title}`} />
+            <CodeBlock
+              code={step.cmd}
+              ariaLabel={`Copy: ${step.title}`}
+              wrap
+              hangingIndent
+            />
             {step.hint && (
               <Typography
                 sx={{ typography: "s3", color: "text.tertiary", mt: 0.75 }}
@@ -226,7 +235,12 @@ export default function RunFromCodeDrawer({
                 >
                   {COPY.envId}
                 </Typography>
-                <CodeBlock code={env.id} ariaLabel={COPY.copyEnvId} />
+                <CodeBlock
+                  code={env.id}
+                  ariaLabel={COPY.copyEnvId}
+                  wrap
+                  hangingIndent
+                />
               </Box>
               <ToggleButtonGroup
                 exclusive

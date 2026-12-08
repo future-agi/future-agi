@@ -2,6 +2,7 @@ import React from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, userEvent, waitFor } from "src/utils/test-utils";
+import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 import InviteAcceptedPage from "../invite-accepted";
 import ResetPasswordView from "../jwt-password-reset-view";
 import {
@@ -114,4 +115,14 @@ it("keeps the in-memory success toast when a storage write fails", () => {
   } finally {
     write.mockRestore();
   }
+});
+
+it("renders the invitation page under the replay text-mask class", async () => {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <InviteAcceptedPage />
+    </QueryClientProvider>,
+  );
+  const field = await screen.findByPlaceholderText("Enter your password");
+  expect(field.closest(`.${AUTH_REPLAY_MASK_CLASS}`)).not.toBeNull();
 });

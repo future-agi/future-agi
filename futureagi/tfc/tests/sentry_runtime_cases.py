@@ -38,7 +38,7 @@ from tfc.tests.sentry_capture import MemoryWire
 
 
 @contextmanager
-def capture(monkeypatch, component):
+def capture(monkeypatch, component, *, profile_rate=0.0):
     wire = MemoryWire()
     real_init = sentry_sdk.init
     global_scope = sentry_sdk.get_global_scope()
@@ -53,7 +53,7 @@ def capture(monkeypatch, component):
     )
     monkeypatch.setattr(sentry, "SENTRY_ENABLED", True)
     monkeypatch.setattr(sentry, "TRACES_SAMPLE_RATE", 1.0)
-    monkeypatch.setattr(sentry, "PROFILES_SAMPLE_RATE", 0.0)
+    monkeypatch.setattr(sentry, "PROFILES_SAMPLE_RATE", profile_rate)
     monkeypatch.setattr(sentry, "_initialized_components", set())
     with sentry_sdk.isolation_scope() as scope, sentry_sdk.new_scope():
         scope.clear_breadcrumbs()
@@ -370,6 +370,167 @@ def test_request_span_overflow(monkeypatch):
     assert trace["trace_id"] == txn["contexts"]["trace"]["trace_id"]
     kept = {s["span_id"]: s for s in txn["spans"]}
     assert kept[trace["span_id"]]["op"] == "qa.lookup"
+
+
+@override_settings(
+    ROOT_URLCONF=__name__, ALLOWED_HOSTS=["testserver"], MIDDLEWARE=[], DEBUG=False
+)
+def test_feed_wsgi(monkeypatch):
+    from itertools import count
+    from unittest.mock import MagicMock
+
+    from django.core.handlers.wsgi import WSGIHandler
+    from django.test import RequestFactory
+    from django.urls import clear_url_caches
+    from sentry_sdk.consts import VERSION
+
+    from tfc.logging import feed_stages as feed
+    from tracer.queries import feed as queries
+    from tracer.views.feed import list_view
+
+    assert VERSION == "2.49.0", "exercise the backend lock, not the legacy test pin"
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "urlpatterns",
+        [path("tracer/feed/issues/", list_view.FeedListView.as_view())],
+    )
+    clear_url_caches()
+    monkeypatch.setattr(list_view.FeedListView, "authentication_classes", ())
+    monkeypatch.setattr(list_view.FeedListView, "permission_classes", ())
+    monkeypatch.setattr(list_view.FeedListView, "throttle_classes", ())
+    monkeypatch.setattr("tfc.ee_gating.check_ee_feature", lambda *a, **kw: None)
+    # No external stores. Keep the page, shared-member/enrichment split, row
+    # builder, serializers, response validation and DRF dispatch in the path.
+    page = MagicMock()
+    page.count.return_value = 1
+    page.order_by.return_value = page
+    page.__getitem__.return_value = [
+        queries.TraceErrorGroup(cluster_id="wire-fixture", issue_group="Example")
+    ]
+    monkeypatch.setattr(queries, "_base_qs", lambda _: page)
+    monkeypatch.setattr(queries, "_fetch_trends_batch", lambda _: {})
+    monkeypatch.setattr(queries, "_cluster_member_keys", lambda _: [])
+    monkeypatch.setattr(queries, "_fetch_latest_trace_id_batch", lambda _: {})
+    monkeypatch.setattr(queries, "voice_project_ids", lambda _: set())
+    monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "false")
+    monkeypatch.setattr(feed, "monotonic_ns", count(step=1_000_000).__next__)
+    expected = {
+        **dict.fromkeys(feed.FULL, 1),
+        feed.COUNT: 6,
+        feed.PAGE: 1,
+        feed.MEMBERS: 0,
+        feed.OUTCOME: "ok",
+    }
+
+    attempts = 1
+    diagnostics = []
+
+    def resolve(request, project):
+        root = sentry_sdk.get_current_scope().transaction
+        forced = os.environ["SENTRY_FEED_ISSUES_STAGE_TIMING"] == "true"
+        assert sentry_sdk.get_isolation_scope().profile.sampled is (not forced)
+        root.set_data("thread.name", "fixture-thread")
+        root.set_data("profile_id", "fixture-profile")
+        for i in range(attempts):
+            with sentry_sdk.start_span(op=f"qa.sibling.{i}") as span:
+                if i == min(attempts - 1, 115):
+                    for key, value in expected.items():
+                        span.set_data(key, value)
+                    diagnostics.append(sentry_sdk.capture_message("sibling diagnostic"))
+        return ["fixture"]
+
+    monkeypatch.setattr(list_view, "resolve_requested_project_ids", resolve)
+    # Observe, but do not replace, either SDK projection or inject any fields
+    # between them. Record structure before the app's first-128 cap as well.
+    passes = []
+    scrub = sentry._scrub_trace_and_tags
+
+    def shape(spans, root):
+        indices = {s["span_id"]: i for i, s in enumerate(spans)}
+        indices[root["span_id"]] = -1
+        assert all(s["trace_id"] == root["trace_id"] for s in spans)
+        return [(s["op"], indices[s["parent_span_id"]]) for s in spans]
+
+    def observe(event, *, feed_pass=None):
+        if event.get("type") == "transaction":
+            root = event["contexts"]["trace"]
+            before = shape(event["spans"], root)
+            method = event.get("request", {}).get("method", "absent")
+            scrub(event, feed_pass=feed_pass)
+            passes.append(
+                (
+                    feed_pass,
+                    method,
+                    before,
+                    dict(event["contexts"]["trace"].get("data", {})),
+                    event.get("_dropped_spans", 0),
+                )
+            )
+        else:
+            scrub(event, feed_pass=feed_pass)
+
+    monkeypatch.setattr(sentry, "_scrub_trace_and_tags", observe)
+    with capture(monkeypatch, "django", profile_rate=1.0) as wire:
+        handler = WSGIHandler()
+
+        def fetch(enabled):
+            passes.clear()
+            wire.items.clear()
+            monkeypatch.setenv(
+                "SENTRY_FEED_ISSUES_STAGE_TIMING", "true" if enabled else "false"
+            )
+            environ = (
+                RequestFactory().get(feed.ROUTE, HTTP_ACCEPT="application/json").environ
+            )
+            iterable = handler(environ, lambda status, headers: None)
+            try:
+                assert b'"total":1' in b"".join(iterable).replace(b" ", b"")
+            finally:
+                iterable.close()
+            [txn] = [b for _, kind, b in wire.items if kind == "transaction"]
+            [event_id] = diagnostics
+            diagnostics.clear()
+            [issue] = [
+                b
+                for _, kind, b in wire.items
+                if kind == "event" and b["event_id"] == event_id
+            ]
+            root = txn["contexts"]["trace"]
+            assert (
+                txn["transaction"] == feed.ROUTE and txn["request"]["method"] == "GET"
+            )
+            assert root.get("data", {}) == (expected if enabled else {})
+            early, final = passes
+            assert early[:2] == ("early", "absent") and final[:2] == ("final", "GET")
+            assert early[3] == final[3] == root.get("data", {})
+            assert shape(txn["spans"], root) == early[2][:128]
+            assert not any(s.get("data") for s in txn["spans"])
+            trace = issue["contexts"]["trace"]
+            assert not trace.get("data") and trace["trace_id"] == root["trace_id"]
+            [linked] = [s for s in txn["spans"] if s["span_id"] == trace["span_id"]]
+            assert linked["op"] == f"qa.sibling.{min(attempts - 1, 115)}"
+            if enabled:
+                assert all(kind != "profile" for _, kind, _ in wire.items)
+            return early[2], early[4]
+
+        baseline, dropped = fetch(False)
+        framework = len(baseline) - 1
+        assert framework > 0 and dropped == 0
+        for total in (127, 128, 129, 999, 1000, 1001):
+            attempts = total - framework
+            off = fetch(False)
+            on = fetch(True)
+            assert on == off
+            recorded, dropped = on
+            assert (
+                len(recorded) == min(total, 1000) and len(recorded) + dropped == total
+            )
+
+        # Unlike the matched-rate comparisons, this request cannot produce a
+        # transaction at all without the exact WSGI sampling override.
+        monkeypatch.setattr(sentry, "TRACES_SAMPLE_RATE", 0.0)
+        attempts = 1
+        fetch(True)
 
 
 def test_preformatted_validation_error(monkeypatch, tmp_path):
