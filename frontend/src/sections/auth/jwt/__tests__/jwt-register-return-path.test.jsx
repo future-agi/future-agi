@@ -105,10 +105,24 @@ async function signUpSelfHosted() {
   );
 }
 
+// Cloud asks for a work email and sets the password from an emailed link.
+async function signUpCloud() {
+  const user = userEvent.setup();
+  await user.type(screen.getByLabelText("Full Name"), "Test User");
+  await user.type(
+    screen.getByLabelText("Business Email ID"),
+    "user@company.test",
+  );
+  await user.click(
+    screen.getByRole("button", { name: "Continue", exact: true }),
+  );
+}
+
 describe("register return path", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
+    getRecaptchaToken.mockResolvedValue("token");
     mocks.mode.isOSS = false;
     mocks.register.mockResolvedValue({
       result: { access: "access-value", new_org: false },
@@ -163,35 +177,6 @@ describe("register return path", () => {
       },
     );
 
-    it.each(["signup-proof", ""])(
-      "submits the site helper's result (%j)",
-      async (proof) => {
-        getRecaptchaToken.mockResolvedValueOnce(proof);
-        openRegisterAtSearch("");
-        await signUpSelfHosted();
-
-        await waitFor(() =>
-          expect(mocks.register).toHaveBeenCalledWith(
-            expect.objectContaining({ recaptcha_response: proof }),
-          ),
-        );
-        expect(getRecaptchaToken).toHaveBeenCalledWith("signup");
-      },
-    );
-
-    it("does not register when the provider is not ready", async () => {
-      getRecaptchaToken.mockRejectedValueOnce(new Error("not ready"));
-      openRegisterAtSearch("");
-      await signUpSelfHosted();
-
-      await waitFor(() =>
-        expect(enqueueSnackbar).toHaveBeenCalledWith(
-          expect.objectContaining({ variant: "error" }),
-        ),
-      );
-      expect(mocks.register).not.toHaveBeenCalled();
-    });
-
     it("returns to an in-app path", async () => {
       openRegisterAt("/mcp/authorize?request_id=x");
       await signUpSelfHosted();
@@ -202,6 +187,60 @@ describe("register return path", () => {
       );
       expect(localStorage.getItem("initial-render")).toBe("done");
       expect(localStorage.getItem("redirectUrl")).toBeNull();
+    });
+  });
+});
+
+// Every edition asks the site helper for a proof; the build's site key, not
+// the edition, decides what it returns ("" when no key is set).
+describe("sign-up verification proof", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    getRecaptchaToken.mockResolvedValue("token");
+    mocks.register.mockResolvedValue({
+      result: { access: "access-value", new_org: false },
+    });
+    mocks.login.mockResolvedValue(undefined);
+  });
+
+  describe.each([
+    ["self-hosted", true, signUpSelfHosted],
+    ["cloud", false, signUpCloud],
+  ])("%s", (_edition, isOSS, signUp) => {
+    beforeEach(() => {
+      mocks.mode.isOSS = isOSS;
+    });
+
+    it.each(["signup-proof", ""])(
+      "sends the site helper's proof (%j)",
+      async (proof) => {
+        getRecaptchaToken.mockResolvedValue(proof);
+        openRegisterAtSearch("");
+        await signUp();
+
+        await waitFor(() => expect(mocks.register).toHaveBeenCalledTimes(1));
+        expect(mocks.register).toHaveBeenCalledWith(
+          expect.objectContaining({ recaptcha_response: proof }),
+        );
+        expect(getRecaptchaToken).toHaveBeenCalledTimes(1);
+        expect(getRecaptchaToken).toHaveBeenCalledWith("signup");
+      },
+    );
+
+    it("does not sign up when the helper is not ready", async () => {
+      getRecaptchaToken.mockRejectedValue(new Error("recaptcha-not-ready"));
+      openRegisterAtSearch("");
+      await signUp();
+
+      await waitFor(() =>
+        expect(enqueueSnackbar).toHaveBeenCalledWith({
+          message: "reCAPTCHA not ready. Please try again",
+          variant: "error",
+        }),
+      );
+      expect(getRecaptchaToken).toHaveBeenCalledWith("signup");
+      expect(mocks.register).not.toHaveBeenCalled();
     });
   });
 });

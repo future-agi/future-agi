@@ -162,6 +162,8 @@ export default function JwtRegisterView() {
 
   const handleSignup = async (data) => {
     persistReturnTo();
+    // Every edition asks the site helper. The build's site key decides the
+    // proof: with no key the helper returns an empty one.
     let token;
     try {
       token = await getRecaptchaToken("signup");
