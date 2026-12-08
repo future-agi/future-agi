@@ -124,6 +124,29 @@ def _fe_port(ref_port_id):
     }
 
 
+def _port_writer(client, route, version, **node_fields):
+    """Send port data to the same draft node on each request."""
+    data = {"id": str(uuid.uuid4()), "name": "Parent Node", **node_fields}
+    graph = version.graph
+    if route == "node-patch":
+        node = Node(graph_version=version, **data)
+        node.save(skip_validation=True)
+        url = _node_detail_url(graph, version, node.id)
+
+        def send(ref):
+            return client.patch(url, {"ports": [_fe_port(ref)]}, format="json")
+
+        return send
+
+    def post(ref):
+        body = {**data, "ports": [_fe_port(ref)]}
+        if route == "version-create":
+            return client.post(_versions_url(graph), {"nodes": [body]}, format="json")
+        return client.post(_node_create_url(graph, version), body, format="json")
+
+    return post
+
+
 # ── fixtures ───────────────────────────────────────────────────────────
 
 
@@ -188,10 +211,10 @@ def other_org(db, node_template):
 
 
 @pytest.fixture
-def ref_output_port(node_template):
-    """Build an output port on a node of ``version`` to use as a ref_port."""
+def make_ref_port(node_template):
+    """Build an exposed port on a node of the given version."""
 
-    def _make(version):
+    def _make(version, direction=PortDirection.OUTPUT):
         node = Node.no_workspace_objects.create(
             graph_version=version,
             node_template=node_template,
@@ -201,9 +224,9 @@ def ref_output_port(node_template):
         )
         return Port.no_workspace_objects.create(
             node=node,
-            key="output1",
-            display_name="summary",
-            direction=PortDirection.OUTPUT,
+            key=f"{direction}1",
+            display_name="child port",
+            direction=direction,
             data_schema={"type": "string"},
         )
 
@@ -323,14 +346,14 @@ class TestVersionCreateReferenceScope:
         graph_version,
         active_referenced_graph_version,
         active_template_graph_version,
-        ref_output_port,
+        make_ref_port,
         referenced,
     ):
         ref_version = {
             "own": active_referenced_graph_version,
             "template": active_template_graph_version,
         }[referenced]
-        ref_port = ref_output_port(ref_version)
+        ref_port = make_ref_port(ref_version)
 
         response = authenticated_client.post(
             _versions_url(graph),
@@ -356,48 +379,23 @@ class TestNodePortReferenceScope:
     def test_other_org_ref_port_reads_like_missing(
         self,
         authenticated_client,
-        graph,
         graph_version,
-        node_template,
+        active_referenced_graph_version,
         other_org,
         route,
     ):
         other_port = other_org["port"]
         missing_port = uuid.uuid4()
+        send = _port_writer(
+            authenticated_client,
+            route,
+            graph_version,
+            type=NodeType.SUBGRAPH,
+            ref_graph_version_id=active_referenced_graph_version.id,
+        )
 
-        if route == "node-create":
-            url = _node_create_url(graph, graph_version)
-
-            def _send(ref):
-                return authenticated_client.post(
-                    url,
-                    {
-                        "id": str(uuid.uuid4()),
-                        "type": "atomic",
-                        "name": "Atomic",
-                        "node_template_id": str(node_template.id),
-                        "ports": [_fe_port(ref)],
-                    },
-                    format="json",
-                )
-
-        else:
-            node = Node.no_workspace_objects.create(
-                graph_version=graph_version,
-                node_template=node_template,
-                type=NodeType.ATOMIC,
-                name="Own Node",
-                config={},
-            )
-            url = _node_detail_url(graph, graph_version, node.id)
-
-            def _send(ref):
-                return authenticated_client.patch(
-                    url, {"ports": [_fe_port(ref)]}, format="json"
-                )
-
-        response = _send(other_port.id)
-        missing_response = _send(missing_port)
+        response = send(other_port.id)
+        missing_response = send(missing_port)
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         _assert_same_answer(
@@ -411,12 +409,10 @@ class TestNodePortReferenceScope:
     def test_own_and_template_ref_port_still_resolve(
         self,
         authenticated_client,
-        graph,
         graph_version,
-        node_template,
         active_referenced_graph_version,
         active_template_graph_version,
-        ref_output_port,
+        make_ref_port,
         route,
         referenced,
     ):
@@ -424,37 +420,69 @@ class TestNodePortReferenceScope:
             "own": active_referenced_graph_version,
             "template": active_template_graph_version,
         }[referenced]
-        ref_port = ref_output_port(ref_version)
+        ref_port = make_ref_port(ref_version)
 
-        if route == "node-create":
-            response = authenticated_client.post(
-                _node_create_url(graph, graph_version),
-                {
-                    "id": str(uuid.uuid4()),
-                    "type": "atomic",
-                    "name": "Atomic",
-                    "node_template_id": str(node_template.id),
-                    "ports": [_fe_port(ref_port.id)],
-                },
-                format="json",
-            )
-            assert response.status_code == status.HTTP_201_CREATED
-        else:
-            node = Node.no_workspace_objects.create(
-                graph_version=graph_version,
-                node_template=node_template,
-                type=NodeType.ATOMIC,
-                name="Own Node",
-                config={},
-            )
-            response = authenticated_client.patch(
-                _node_detail_url(graph, graph_version, node.id),
-                {"ports": [_fe_port(ref_port.id)]},
-                format="json",
-            )
-            assert response.status_code == status.HTTP_200_OK
+        send = _port_writer(
+            authenticated_client,
+            route,
+            graph_version,
+            type=NodeType.SUBGRAPH,
+            ref_graph_version_id=ref_version.id,
+        )
+        response = send(ref_port.id)
 
-        assert Port.no_workspace_objects.filter(ref_port=ref_port).count() == 1
+        expected = (
+            status.HTTP_201_CREATED if route == "node-create" else status.HTTP_200_OK
+        )
+        assert response.status_code == expected
+        port = Port.no_workspace_objects.get(node__graph_version=graph_version)
+        assert port.node.ref_graph_version_id == ref_version.id
+        assert port.ref_port_id == ref_port.id
+
+    @pytest.mark.parametrize("route", ["version-create", "node-create", "node-patch"])
+    @pytest.mark.parametrize(
+        "case",
+        ["other-version", "wrong-direction", "deleted-node", "atomic", "no-version"],
+    )
+    def test_incompatible_ref_port_reads_like_missing(
+        self,
+        authenticated_client,
+        graph_version,
+        active_referenced_graph_version,
+        referenced_graph_version,
+        node_template,
+        make_ref_port,
+        route,
+        case,
+    ):
+        ref_version = active_referenced_graph_version
+        target_version = (
+            referenced_graph_version if case == "other-version" else ref_version
+        )
+        direction = (
+            PortDirection.INPUT if case == "wrong-direction" else PortDirection.OUTPUT
+        )
+        ref_port = make_ref_port(target_version, direction)
+        if case == "deleted-node":
+            Node.no_workspace_objects.filter(pk=ref_port.node_id).update(deleted=True)
+
+        fields = {"type": NodeType.SUBGRAPH, "ref_graph_version_id": ref_version.id}
+        if case == "atomic":
+            fields = {"type": NodeType.ATOMIC, "node_template_id": node_template.id}
+        elif case == "no-version":
+            fields = {"type": NodeType.SUBGRAPH}
+        send = _port_writer(authenticated_client, route, graph_version, **fields)
+        missing_id = uuid.uuid4()
+
+        missing_response = send(missing_id)
+        response = send(ref_port.id)
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert f"Referenced port '{ref_port.id}' not found" in response.content.decode()
+        _assert_same_answer(
+            response, missing_response, swap=(str(ref_port.id), str(missing_id))
+        )
+        assert not Port.all_objects.filter(ref_port=ref_port).exists()
 
 
 # =====================================================================

@@ -874,24 +874,31 @@ def _create_default_output_port_from_prompt(
     ).save(skip_validation=True)
 
 
-def _resolve_fe_ref_port_id(
-    ref_port_id: Any,
+def resolve_ref_port(
+    ref_port_id: UUID | str | None,
+    node: Node,
+    direction: str,
     organization: Any,
     workspace: Any,
-) -> Any:
-    """Resolve a body ``ref_port_id`` among ports the caller may reference
-    (system templates, or the caller's organization and workspace). A port
-    outside that scope answers exactly like a missing one."""
+) -> Port | None:
+    """Resolve a matching port within the subgraph's visible child version."""
     if not ref_port_id:
         return None
-    if not Port.no_workspace_objects.filter(
-        referenceable_graph_q(
-            organization, workspace, graph_path="node__graph_version__graph"
-        ),
-        id=ref_port_id,
-    ).exists():
-        raise ValidationError(f"Referenced port '{ref_port_id}' not found")
-    return ref_port_id
+    not_found = f"Referenced port '{ref_port_id}' not found"
+    if node.type != NodeType.SUBGRAPH or not node.ref_graph_version_id:
+        raise ValidationError(not_found)
+    try:
+        return Port.no_workspace_objects.get(
+            referenceable_graph_q(
+                organization, workspace, graph_path="node__graph_version__graph"
+            ),
+            pk=ref_port_id,
+            node__graph_version_id=node.ref_graph_version_id,
+            node__deleted=False,
+            direction=direction,
+        )
+    except Port.DoesNotExist:
+        raise ValidationError(not_found) from None
 
 
 def _create_ports_from_fe_array(
@@ -911,8 +918,8 @@ def _create_ports_from_fe_array(
             display_name=pd["display_name"],
             direction=pd["direction"],
             data_schema=pd.get("data_schema", {}),
-            ref_port_id=_resolve_fe_ref_port_id(
-                pd.get("ref_port_id"), organization, workspace
+            ref_port=resolve_ref_port(
+                pd.get("ref_port_id"), node, pd["direction"], organization, workspace
             ),
         ).save(skip_validation=True)
 
@@ -1004,10 +1011,7 @@ def _validate_subgraph_fe_ports(
     for pd in ports_data:
         ref_port_id = pd.get("ref_port_id")
         if ref_port_id and ref_port_id not in exposed_port_ids:
-            raise ValidationError(
-                f"ref_port_id '{ref_port_id}' does not match any exposed "
-                f"port in the referenced graph version."
-            )
+            raise ValidationError(f"Referenced port '{ref_port_id}' not found")
 
 
 def _create_subgraph_input_ports_from_mappings(

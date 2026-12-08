@@ -26,6 +26,7 @@ from agent_playground.services.node_crud import (
     _default_prompt_data,
     _resolve_or_create_pt_ptv,
     referenceable_graph_q,
+    resolve_ref_port,
 )
 
 logger = structlog.get_logger(__name__)
@@ -404,26 +405,6 @@ def create_node(
     return node
 
 
-def _resolve_ref_port(
-    ref_port_id: str | None,
-    organization: Any,
-    workspace: Any,
-) -> Port | None:
-    """Fetch a Port the caller may reference for ref_port, raising
-    ValidationError if not found. A port outside the caller's scope answers
-    exactly like a missing one."""
-    if not ref_port_id:
-        return None
-    try:
-        return Port.no_workspace_objects.filter(
-            referenceable_graph_q(
-                organization, workspace, graph_path="node__graph_version__graph"
-            )
-        ).get(id=ref_port_id)
-    except Port.DoesNotExist:
-        raise ValidationError(f"Referenced port '{ref_port_id}' not found") from None
-
-
 def create_port(
     node: Node,
     port_data: dict[str, Any],
@@ -444,7 +425,13 @@ def create_port(
     Returns:
         The created Port instance.
     """
-    ref_port = _resolve_ref_port(port_data.get("ref_port_id"), organization, workspace)
+    ref_port = resolve_ref_port(
+        port_data.get("ref_port_id"),
+        node,
+        port_data["direction"],
+        organization,
+        workspace,
+    )
 
     port = Port(
         node=node,
