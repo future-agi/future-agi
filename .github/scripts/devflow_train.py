@@ -185,6 +185,15 @@ BASE_RED_LABEL = "base-red"
 BRANCH_PREFIX = devflow_approval.TRAIN_BRANCH_PREFIX
 # This workflow; a live run dispatches it on dev to ask for a rollup approval.
 WORKFLOW_FILE = "devflow-train.yml"
+# A pull request the train sends to the queue alone meets no rollup, and merge
+# groups run without the private package. An ordinary pull request's Backend
+# CI run can leave out the Metrics legs (ci_scope.py METRICS_INPUTS), so
+# Live.solo first needs a green run of this workflow on the head with them.
+# The ci:full label re-runs it with the full suite (backend-ci-full-label.yml).
+# Nothing reads the label to admit a pull request.
+BACKEND_CI_FILE = "backend-ci.yml"
+CI_FULL_LABEL = "ci:full"
+METRICS_SHARD = re.compile(r"metrics shard \d+")
 CHECKS_NOT_GREEN = "checks not green: "
 # statusCheckRollup.state of every check and status on a head, required or not.
 ROLLUP_PENDING = ("PENDING", "EXPECTED")
@@ -1774,7 +1783,41 @@ def stuck_entries(repo: dict, now: float, ci_started: dict | None = None) -> lis
 
 
 def solo_entry(m: dict, why: str) -> dict:
-    return {"pr": m["number"], "id": m["id"], "head_sha": m["head_sha"], "why": str(why)}
+    return {
+        "pr": m["number"],
+        "id": m["id"],
+        "head_sha": m["head_sha"],
+        "why": str(why),
+        # Live.solo: a fork's run never has the private package, and the
+        # label workflow does not re-run it, so a fork is not held for one.
+        "fork": m["fork"],
+        "full_label": CI_FULL_LABEL in m["labels"],
+    }
+
+
+def metrics_gap(runs: list, jobs_of) -> tuple:
+    """(why, rerun): why the head's newest Backend CI pull_request run is not
+    a green run with the Metrics legs (None when it is), and that run's id
+    when it is a green first attempt without them, which the train may re-run
+    once with ci:full on. `runs` are the workflow's runs on the head;
+    `jobs_of(run)` lists that run's latest attempt's jobs."""
+    if not runs:
+        return "no Backend CI run on this head", None
+    # A re-run keeps its run id and starts again: the newest start decides,
+    # as it does for the required check.
+    run = max(runs, key=lambda r: r.get("run_started_at") or r.get("created_at") or "")
+    state = (run.get("status"), run.get("conclusion"))
+    if state != ("completed", "success"):
+        return f"Backend CI run {run.get('id')} is {state[0]}/{state[1]}", None
+    metrics = [j for j in jobs_of(run) if METRICS_SHARD.fullmatch(j.get("name") or "")]
+    if not metrics:
+        # A run already re-run that still has none (the label read failed, or
+        # the plan selected no backend) is left to a person: never a loop.
+        first = (run.get("run_attempt") or 1) == 1
+        return f"Backend CI run {run['id']} ran without the Metrics legs", run["id"] if first else None
+    if any(j.get("conclusion") != "success" for j in metrics):
+        return f"Backend CI run {run['id']} has a Metrics leg that did not pass", None
+    return None, None
 
 
 def tree_parity(candidate: dict, landed: dict) -> bool:
@@ -3033,7 +3076,8 @@ class Live:
         if len(refused) == len(manifest["members"]):
             # Maybe the App, not a pull request, is wrong: the tick fails and
             # the loop stops after MAX_FAILED_TICKS. Each member went alone
-            # above, so a batch of real refusals does not come back.
+            # above, so a batch of real refusals does not come back; one held
+            # for its full run has ci:full, and its re-run holds its checks.
             self.delete_branch(branch)
             raise RuntimeError(
                 f"GitHub refused the train's merge of every member {sorted(refused)}: no rollup opened"
@@ -3193,7 +3237,41 @@ class Live:
     def solo(self, entry: dict) -> str:
         """Send one pull request to the queue on its own: auto-merge with a
         merge commit by the train App at this head, once per head (the
-        marker comment)."""
+        marker comment). First its head needs a green Backend CI run with
+        the Metrics legs (full_run_gap); until then it gets the ci:full
+        label and stays out of the queue."""
+        try:
+            gap, rerun = (None, None) if entry.get("fork") else self.full_run_gap(entry["head_sha"])
+        except WRITE_ERRORS as err:
+            # Unread is not full: no label, and the next tick reads again.
+            print(f"::warning title=train full run #{entry['pr']}::{err}", flush=True)
+            return f"waits: its Backend CI runs were not read ({err})"
+        if gap:
+            if entry.get("full_label"):
+                if rerun is None:
+                    return f"waits for a full Backend CI run ({gap}); ci:full is on"
+                # The label workflow did not re-run it (it gave up, or the
+                # label came first): re-run it once; its plan reads the label.
+                try:
+                    self.actions.call("POST", f"repos/{self.repo}/actions/runs/{rerun}/rerun", ok=(201,))
+                except WRITE_ERRORS as err:
+                    # Most often the label workflow re-ran it first.
+                    print(f"::warning title=train full run #{entry['pr']}::{err}", flush=True)
+                    return f"waits for a full Backend CI run ({gap}); re-run refused"
+                return f"waits for a full Backend CI run ({gap}); re-ran it with ci:full on"
+            # The App's label starts the label workflow; GITHUB_TOKEN's would not.
+            self.label(entry["pr"], CI_FULL_LABEL)
+            self.comment(
+                entry["pr"],
+                "The batch train sends this pull request to the merge queue on its own"
+                f" ({entry['why']}). It meets no rollup, and merge groups run without the"
+                " private package, so its head first needs a green Backend CI run of the"
+                f" full suite, Metrics included ({gap}). The train added the `ci:full`"
+                " label, which re-runs Backend CI with the full suite, and sends this pull"
+                " request once that run passes. If no full run starts, re-run Backend CI"
+                " by hand.",
+            )
+            return f"waits for a full Backend CI run ({gap}); ci:full added"
         try:
             self.app.graphql(
                 "mutation($id: ID!, $head: GitObjectID!) { enablePullRequestAutoMerge(input: "
@@ -3216,6 +3294,32 @@ class Live:
             f" head.\n\n<!-- devflow-train:solo pr={entry['pr']} sha={entry['head_sha']} -->",
         )
         return how
+
+    def full_run_gap(self, head: str) -> tuple:
+        """metrics_gap for this head, read over REST. A failed read raises."""
+
+        def jobs_of(run: dict) -> list:
+            jobs: list = []
+            attempt = run.get("run_attempt") or 1
+            for page in range(1, 11):
+                out = self.actions.call(
+                    "GET",
+                    f"repos/{self.repo}/actions/runs/{run['id']}/attempts/{attempt}/jobs"
+                    f"?per_page=100&page={page}",
+                )
+                batch = (out or {}).get("jobs") or []
+                jobs += batch
+                if len(batch) < 100:
+                    break
+            return jobs
+
+        out = self.actions.call(
+            "GET",
+            f"repos/{self.repo}/actions/workflows/{BACKEND_CI_FILE}/runs"
+            f"?event=pull_request&head_sha={head}&per_page=20",
+        )
+        runs = [r for r in (out or {}).get("workflow_runs") or [] if r.get("head_sha") == head]
+        return metrics_gap(runs, jobs_of)
 
     def migration_clash(self, entry: dict):
         if entry["label"]:

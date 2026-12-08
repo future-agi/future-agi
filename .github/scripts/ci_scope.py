@@ -45,6 +45,30 @@ BACKEND_READS = (
     "frontend/src/sections/evals/components/SimulationTestMode.jsx",
     "frontend/src/sections/evals/constant.js",
 )
+# The Metrics suite's inputs. Its modules live in futureagi/tracer/tests
+# (METRICS_SUITE_MODULES in its conftest.py), so the suite owns the tracer
+# app. The rest are global: what every backend test loads or runs on. A pull
+# request into dev that changes none of these leaves the Metrics legs to its
+# rollup and the merge queue, which run the full suite.
+METRICS_INPUTS = (
+    "futureagi/tracer/**",
+    "deploy/clickhouse/**",
+    "futureagi/conftest.py",
+    "futureagi/pytest.ini",
+    "futureagi/tfc/settings/**",
+    "futureagi/pyproject.toml",
+    "futureagi/uv.lock",
+    "futureagi/requirements*.txt",
+    "futureagi/docker-compose.test.yml",
+    "futureagi/.ci/**",
+    ".github/actions/backend-test-packages/**",
+    ".github/actions/checkout-ee/**",
+    ".github/workflows/backend-ci.yml",
+    ".github/scripts/ci_scope.py",
+)
+# The batch train's rollup branches (devflow_approval.TRAIN_BRANCH_PREFIX).
+# Trusting the name only adds tests: a rollup runs the full suite.
+ROLLUP_PREFIX = "chore/devflow-train-"
 PIN_INPUTS = {
     b"futureagi/code-executor/Dockerfile.base",
     b"futureagi/code-executor/requirements.sandbox.txt",
@@ -281,12 +305,13 @@ def packaged_chart_file(path):
     )
 
 
+def matches(patterns, path):
+    text = path.decode("utf-8", "surrogateescape")
+    return any(glob_match(pattern, text) for pattern in patterns)
+
+
 def backend_untouched(paths):
     """Whether no path is one the backend suite tests or reads."""
-
-    def matches(patterns, path):
-        text = path.decode("utf-8", "surrogateescape")
-        return any(glob_match(pattern, text) for pattern in patterns)
 
     return all(
         path in METADATA
@@ -411,6 +436,7 @@ def plan(
     landed=None,
     group_scope=False,
     backend_to_queue=False,
+    rollup=False,
 ):
     sha(tested)
     if git("rev-parse", "HEAD").decode().strip() != tested:
@@ -472,6 +498,19 @@ def plan(
     )
     if backend_left:
         flags["backend"] = flags["metrics"] = False
+    # The same pull request, backend changed but no Metrics input: only the
+    # Metrics legs move. A rollup (head branch ROLLUP_PREFIX) keeps them, so
+    # every member meets them before the queue.
+    metrics_left = (
+        backend_to_queue
+        and event == "pull_request"
+        and paths is not None
+        and not rollup
+        and not backend_left
+        and not any(matches(METRICS_INPUTS, path) for path in paths)
+    )
+    if metrics_left:
+        flags["metrics"] = False
     tooling, built = (True, True) if paths is None else rehearsal_inputs(paths)
     # Group member labels are not available here. A group may carry a forced
     # Standalone proof even for metadata-only changes.
@@ -524,6 +563,7 @@ def plan(
         "proposed": proposed,
         "forced_standalone": standalone or event == "merge_group",
         "backend_left_to_queue": backend_left,
+        "metrics_left_to_queue": metrics_left,
         "flags": flags,
         "reason": (
             "full control"
@@ -573,6 +613,7 @@ def main():
         backend_to_queue=os.environ.get("GITHUB_BASE_REF") == "dev"
         and os.environ.get("CI_FULL_LABEL") == "false"
         and os.environ.get("BACKEND_FULL_ON_PULL_REQUESTS") != "on",
+        rollup=os.environ.get("GITHUB_HEAD_REF", "").startswith(ROLLUP_PREFIX),
     )
     p["e2e_in_merge_queue_only"] = merge_queue_only_e2e(
         p["flags"],
