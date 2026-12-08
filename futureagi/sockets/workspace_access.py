@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from channels.db import database_sync_to_async
 from django.core.exceptions import ValidationError
 
+from accounts.authentication import WORKSPACE_WRITE_DENIED
 from accounts.models import Workspace
 
 NOT_FOUND = "not_found"
@@ -70,8 +71,15 @@ class WorkspaceAccessGate:
         except (Workspace.DoesNotExist, ValueError, ValidationError):
             return None
 
-    async def resolve(self) -> WorkspaceAccessResult:
-        """Full resolve for execute paths: fetch + access-check + derive org."""
+    async def resolve(self, *, require_write=True) -> WorkspaceAccessResult:
+        """Full resolve for execute paths: fetch + access-check + derive org.
+
+        With ``require_write`` (the default) the user must also be allowed to
+        write in the workspace: the same ``user.can_write_to_workspace`` rule
+        the REST API applies to every POST/PUT/PATCH/DELETE in
+        ``APIKeyAuthentication._set_workspace_context``. A read-only member
+        (Viewer) is refused with :data:`PERMISSION_DENIED`.
+        """
         workspace = await self.fetch_workspace()
         if workspace is None:
             message = (
@@ -101,6 +109,17 @@ class WorkspaceAccessGate:
                 reason=PERMISSION_DENIED,
                 message="You do not have permission to use this workspace.",
             )
+
+        if require_write:
+            can_write = await database_sync_to_async(self.user.can_write_to_workspace)(
+                workspace
+            )
+            if not can_write:
+                return WorkspaceAccessResult(
+                    workspace=None,
+                    reason=PERMISSION_DENIED,
+                    message=WORKSPACE_WRITE_DENIED,
+                )
 
         return WorkspaceAccessResult(
             workspace=workspace, org_id=workspace.organization_id

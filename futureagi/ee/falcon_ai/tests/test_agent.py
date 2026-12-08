@@ -19,6 +19,31 @@ from ee.falcon_ai.agent import AgentLoop
 from ee.falcon_ai.modes import CORE_TOOLS
 
 
+def _gateway_stream(calls, cost):
+    """One managed model call: the provider's usage, then the gateway's copy."""
+
+    async def stream(payload):
+        calls.append(payload)
+        usage = {"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30}
+        yield {
+            "choices": [{"delta": {"content": "Hello there"}, "finish_reason": None}],
+            "model": "turing_small",
+        }
+        yield {
+            "choices": [{"delta": {}, "finish_reason": "stop"}],
+            "model": "turing_small",
+            "usage": dict(usage),
+        }
+        yield {
+            "choices": [],
+            "model": "turing_small",
+            "usage": dict(usage),
+            "agentcc_metadata": {"cost": cost, "latency_ms": 9},
+        }
+
+    return stream
+
+
 @pytest.mark.django_db
 class TestAgentLoopSetup:
     def test_load_tools_via_mode(self, falcon_context, conversation):
@@ -251,6 +276,72 @@ class TestAgentRun:
         assert result["input_tokens"] == 16
         assert result["output_tokens"] == 6
         assert result["title"] == "Short Title"
+
+    @pytest.mark.asyncio
+    async def test_managed_model_call_tokens_are_counted_once(
+        self, falcon_context, conversation
+    ):
+        agent = AgentLoop(falcon_context, conversation)
+        calls = []
+
+        with patch(
+            "ee.licensing.managed_ai.stream_chat_completion",
+            new=_gateway_stream(calls, cost=0.25),
+        ):
+            result = await agent.run("Hello", [], AsyncMock())
+
+        assert len(calls) == 1
+        assert result["content"] == "Hello there"
+        assert (result["input_tokens"], result["output_tokens"]) == (10, 20)
+        assert agent.llm_client._gateway_cost == 0.25
+
+    @pytest.mark.asyncio
+    async def test_token_priced_credits_use_the_single_count(
+        self, falcon_context, conversation
+    ):
+        from ee.falcon_ai.consumers import FalconAIConsumer
+
+        agent = AgentLoop(falcon_context, conversation)
+        # The gateway reports no cost, so credits come from token pricing.
+        with patch(
+            "ee.licensing.managed_ai.stream_chat_completion",
+            new=_gateway_stream([], cost=0),
+        ):
+            result = await agent.run("Hello", [], AsyncMock())
+
+        consumer = FalconAIConsumer()
+        consumer.organization_id = "org-123"
+        with (
+            patch("ee.falcon_ai.consumers.emit") as mock_emit,
+            patch("ee.falcon_ai.consumers.BillingConfig") as mock_billing_config,
+            patch(
+                "agentic_eval.core_evals.fi_utils.token_count_helper"
+                ".calculate_total_cost"
+            ) as mock_cost,
+        ):
+            mock_cost.return_value = {
+                "total_cost": 0.003,
+                "pricing_source": "available_models",
+            }
+            credits = mock_billing_config.get.return_value.calculate_ai_credits
+            credits.return_value = 2
+            consumer._emit_chat_usage(
+                result["input_tokens"],
+                result["output_tokens"],
+                result["model_used"],
+                str(conversation.id),
+                agent.llm_client._gateway_cost,
+            )
+
+        mock_cost.assert_called_once_with(
+            "turing_small", {"prompt_tokens": 10, "completion_tokens": 20}
+        )
+        credits.assert_called_once_with(0.003)
+        event = mock_emit.call_args.args[0]
+        assert event.properties["prompt_tokens"] == 10
+        assert event.properties["completion_tokens"] == 20
+        assert event.properties["total_tokens"] == 30
+        assert event.properties["pricing_source"] == "available_models"
 
     @pytest.mark.asyncio
     async def test_max_iterations_constant(self):

@@ -359,10 +359,13 @@ _env_format_value() { # VALUE
   return 0
 }
 
-# .env with ENTRY (`VAR=...`) where its first line assigning VAR was, and no
-# other line assigning VAR; ENTRY is appended when none does.
+# Sets _ENV_WITH_ENTRY to .env with ENTRY (`VAR=...`) where its first line
+# assigning VAR was, and no other line assigning VAR; ENTRY is appended when
+# none does. A BOM before the first line is kept. Built with shell builtins
+# only. Returns 1 when .env exists but cannot be read.
 _env_with_entry() { # VAR ENTRY
-  local line bom first=1 written=0
+  local line bom first=1 written=0 out=""
+  _ENV_WITH_ENTRY=""
   if [[ -f .env ]]; then
     while IFS= read -r line || [[ -n "$line" ]]; do
       bom=""
@@ -375,33 +378,56 @@ _env_with_entry() { # VAR ENTRY
       fi
       if [[ "$line" == *"$1"* ]] && _env_split_line "$line" && [[ "$_ENV_KEY" == "$1" ]]; then
         if (( written == 0 )); then
-          printf '%s%s\n' "$bom" "$2" || return 1
+          out+="$bom$2$_ENV_LF"
           written=1
         fi
       else
-        printf '%s%s\n' "$bom" "$line" || return 1
+        out+="$bom$line$_ENV_LF"
       fi
-    done < .env
+    done < .env || return 1
   fi
   if (( written == 0 )); then
-    printf '%s\n' "$2" || return 1
+    out+="$2$_ENV_LF"
   fi
+  _ENV_WITH_ENTRY="$out"
   return 0
 }
 
 # Set VAR=VALUE in .env: one `VAR=` line replaces every line Compose would
 # read VAR from (an indented or `export VAR=` line further down would
-# otherwise win), or is appended. The new .env is written to a temporary
-# file, then renamed over the old one.
+# otherwise win), or is appended. VALUE is written as _env_format_value gives
+# it, so env_value and Compose read VALUE back exactly. A value holding CR or
+# LF is no longer refused as more than one line: it is written in double
+# quotes as \r and \n, so the entry stays on one line. The new content is
+# built with shell builtins only, so VALUE never reaches another program's
+# arguments, then written to a private (0600) temporary file next to .env and
+# moved over .env in one step.
 set_env_var() { # VAR VALUE
-  local var="$1" tmp
-  _env_format_value "$2"
-  tmp=$(mktemp .env.tmp.XXXXXX)
-  if ! _env_with_entry "$var" "$var=$_ENV_FORMATTED" > "$tmp"; then
-    rm -f -- "$tmp"
+  # Local, so the new content (every value of .env) is not left in a global
+  # once this returns.
+  local var="$1" _ENV_FORMATTED="" _ENV_WITH_ENTRY=""
+  if [[ ! "$var" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+    printf 'set_env_var: invalid variable name: %s\n' "$var" >&2
     return 1
   fi
-  mv -- "$tmp" .env
+  _env_format_value "$2"
+  _env_with_entry "$var" "$var=$_ENV_FORMATTED" || return 1
+  # Write and rename in a subshell with its own trap, so an interrupt between
+  # mktemp and mv removes the temporary file (it holds every value) without
+  # replacing the caller's traps.
+  (
+    tmp=""
+    trap '[ -n "$tmp" ] && rm -f -- "$tmp"; exit 130' INT TERM HUP
+    tmp=$(mktemp .env.tmp.XXXXXX) || exit 1
+    if ! printf '%s' "$_ENV_WITH_ENTRY" > "$tmp"; then
+      rm -f -- "$tmp"
+      exit 1
+    fi
+    if ! mv -- "$tmp" .env; then
+      rm -f -- "$tmp"
+      exit 1
+    fi
+  ) || return 1
 }
 
 # .env, then each line of .env.example that starts with an upper-case letter
