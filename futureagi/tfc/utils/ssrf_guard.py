@@ -12,7 +12,7 @@ import os
 import socket
 import threading
 import time
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from urllib.parse import urljoin, urlparse, urlsplit
@@ -188,6 +188,16 @@ def _reject_unsafe_ip(ip_str: str, host: str, allow_private: bool = False) -> No
     raise SsrfBlocked(f"URL host '{host}' resolves to a private/internal address.")
 
 
+def _validated_ips(host: str, ips: Iterable[str], allow_private: bool) -> list[str]:
+    """Return the entire answer only if every address is allowed."""
+    resolved_ips = sorted(set(ips))
+    if not resolved_ips:
+        raise HostNotResolved(f"Cannot resolve URL host '{host}'.")
+    for ip_str in resolved_ips:
+        _reject_unsafe_ip(ip_str, host, allow_private)
+    return resolved_ips
+
+
 def _resolve_pinned_ip(host: str, allow_private: bool = False) -> str:
     """Resolve `host` and validate every A/AAAA record. Returns one pinned IP.
     ``allow_private`` also lets private/LAN addresses through, never the others."""
@@ -195,14 +205,7 @@ def _resolve_pinned_ip(host: str, allow_private: bool = False) -> str:
         infos = socket.getaddrinfo(host, None)
     except socket.gaierror as e:
         raise HostNotResolved(f"Cannot resolve URL host '{host}': {e}") from None
-
-    resolved_ips = sorted({str(info[4][0]) for info in infos})
-    if not resolved_ips:
-        raise HostNotResolved(f"Cannot resolve URL host '{host}'.")
-
-    for ip_str in resolved_ips:
-        _reject_unsafe_ip(ip_str, host, allow_private)
-    return resolved_ips[0]
+    return _validated_ips(host, (str(info[4][0]) for info in infos), allow_private)[0]
 
 
 def assert_url_host_public(url: str, *, deadline: float | None = None) -> None:

@@ -170,7 +170,10 @@ async def download_audio_from_url_async(
                         client=client,
                     )
 
-                # Stream the response to handle large files
+                if not audio_url:
+                    raise ValueError(
+                        "audio_url is required for unauthenticated download"
+                    )
                 async with client.stream("GET", audio_url) as response:
                     response.raise_for_status()
 

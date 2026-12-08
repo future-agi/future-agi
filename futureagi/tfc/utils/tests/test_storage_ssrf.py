@@ -2,9 +2,11 @@
 
 import io
 import socket
-from unittest.mock import MagicMock, call, patch
+import threading
+from unittest.mock import MagicMock, Mock, patch
 
 import httpcore
+import httpx
 import pytest
 from PIL import Image
 
@@ -421,6 +423,45 @@ async def test_recording_rehost_connects_to_the_checked_address_without_a_proxy(
     assert (s3_url, size) == (url, 0)
 
 
+def _dns_queries(resolve):
+    queries = []
+    for lookup in resolve.call_args_list:
+        host, port = lookup.args[:2]
+        queries.append((host.decode() if isinstance(host, bytes) else host, port))
+    return queries
+
+
+def _public_answer(*addresses):
+    return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, 0)) for ip in addresses]
+
+
+def _response_stream(raw):
+    stream = Mock(spec=httpcore.AsyncNetworkStream)
+    stream.start_tls.return_value = stream
+    stream.get_extra_info.return_value = None
+    stream.read.side_effect = [raw, b""]
+    return stream
+
+
+def _audio_stream():
+    return _response_stream(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\naudio")
+
+
+async def _authenticated_recording(timeout=5):
+    from simulate.temporal.utils.async_storage import download_audio_from_url_async
+
+    return await download_audio_from_url_async(
+        None,
+        max_retries=1,
+        timeout=timeout,
+        provider="vapi",
+        api_key="k",
+        call_id="c",
+        artifact_type="stereo-recording",
+        pinned=True,
+    )
+
+
 @pytest.mark.parametrize("authenticated", [False, True])
 async def test_pinned_recording_retries_dns_then_connects_to_the_checked_address(
     authenticated, connections
@@ -454,8 +495,113 @@ async def test_pinned_recording_retries_dns_then_connects_to_the_checked_address
     ):
         await download_audio_from_url_async(url, max_retries=2, pinned=True, **auth)
 
-    assert resolve.call_args_list == [call(host, None)] * 2
+    assert _dns_queries(resolve) == [(host, None)] * 2
     assert connections == [("93.184.216.34", 443)]
+
+
+async def test_authenticated_recording_times_out_while_dns_is_pending(connections):
+    release = threading.Event()
+
+    def answer(*args, **kwargs):
+        assert release.wait(5), "Download did not finish while the lookup was pending"
+        return _public_answer("93.184.216.34")
+
+    try:
+        with (
+            patch("socket.getaddrinfo", side_effect=answer) as resolve,
+            pytest.raises(httpx.ConnectTimeout),
+        ):
+            await _authenticated_recording(timeout=0.5)
+    finally:
+        release.set()
+    assert _dns_queries(resolve) == [("api.vapi.ai", None)]
+    assert connections == []
+
+
+async def test_authenticated_recording_tries_the_next_checked_address():
+    first, second = "93.184.216.34", "93.184.216.35"
+    stream = _audio_stream()
+    with (
+        patch("socket.getaddrinfo", return_value=_public_answer(first, second)) as dns,
+        patch.object(
+            httpcore.AnyIOBackend,
+            "connect_tcp",
+            side_effect=[httpcore.ConnectError("Connection refused"), stream],
+        ) as connect,
+    ):
+        audio = await _authenticated_recording(timeout=5)
+
+    assert _dns_queries(dns) == [("api.vapi.ai", None)]
+    assert [attempt.args for attempt in connect.await_args_list] == [
+        (first, 443),
+        (second, 443),
+    ]
+    budgets = [attempt.kwargs["timeout"] for attempt in connect.await_args_list]
+    assert 0 < budgets[1] <= budgets[0] < 5
+    assert stream.start_tls.await_args.kwargs["server_hostname"] == "api.vapi.ai"
+    assert audio == b"audio"
+
+
+async def test_authenticated_recording_follows_a_checked_redirect():
+    origin, cdn = "93.184.216.34", "93.184.216.35"
+    redirect = _response_stream(
+        b"HTTP/1.1 302 Found\r\nLocation: https://cdn.example.com/rec.mp3\r\n"
+        b"Content-Length: 0\r\n\r\n"
+    )
+    with (
+        patch(
+            "socket.getaddrinfo",
+            side_effect=[_public_answer(origin), _public_answer(cdn)],
+        ) as dns,
+        patch.object(
+            httpcore.AnyIOBackend,
+            "connect_tcp",
+            side_effect=[redirect, _audio_stream()],
+        ) as connect,
+    ):
+        audio = await _authenticated_recording()
+
+    assert _dns_queries(dns) == [("api.vapi.ai", None), ("cdn.example.com", None)]
+    assert [attempt.args for attempt in connect.await_args_list] == [
+        (origin, 443),
+        (cdn, 443),
+    ]
+    assert audio == b"audio"
+
+
+async def test_recording_rehost_uploads_audio_after_dns_recovers():
+    from simulate.temporal.utils import async_storage
+
+    host = "recordings.example.com"
+    stored = "https://storage.example.com/rec.wav"
+    with (
+        patch.object(async_storage, "_existing_rehosted_audio", return_value=None),
+        patch(
+            "socket.getaddrinfo",
+            side_effect=[
+                _public_answer("93.184.216.34"),
+                socket.gaierror(socket.EAI_AGAIN, "Try again"),
+                _public_answer("93.184.216.35"),
+            ],
+        ) as dns,
+        patch.object(
+            httpcore.AnyIOBackend, "connect_tcp", return_value=_audio_stream()
+        ) as connect,
+        patch("asyncio.sleep"),
+        patch("tfc.utils.storage.detect_audio_format", return_value="wav"),
+        patch("tfc.utils.storage.upload_audio_to_s3", return_value=stored) as upload,
+    ):
+        result = await async_storage._convert_audio_url_to_s3_async_with_size(
+            "c", f"https://{host}/rec", provider="bland", project_id="p"
+        )
+
+    assert _dns_queries(dns) == [(host, None)] * 3
+    connect.assert_awaited_once()
+    assert connect.await_args.args == ("93.184.216.35", 443)
+    upload.assert_called_once_with(
+        {"bytes": b"audio"}, object_key="call-recordings/p/bland/c/audio.wav"
+    )
+    assert result == (stored, len(b"audio"))
 
 
 async def test_recording_rehost_refuses_an_address_that_turns_private(connections):

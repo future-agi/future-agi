@@ -618,6 +618,31 @@ def test_an_unreachable_gateway_names_the_base_variable(provider_request):
     )
 
 
+def test_gateway_lookup_failure_at_send_is_retryable():
+    host = "gateway.example.com"
+    with (
+        patch(
+            "socket.getaddrinfo",
+            side_effect=[
+                [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))],
+                socket.gaierror(socket.EAI_AGAIN, "Try again"),
+            ],
+        ) as resolve,
+        patch("urllib3.util.connection.create_connection") as connect,
+    ):
+        result = probe("openai", GATEWAY_VALUES)
+
+    assert [lookup.args[0] for lookup in resolve.call_args_list] == [host, host]
+    connect.assert_not_called()
+    assert result.ok is False
+    assert result.retryable is True
+    assert result.rejected is False
+    assert result.message == (
+        "OpenAI is unreachable at OPENAI_BASE_URL (ConnectionError); "
+        "check OPENAI_BASE_URL"
+    )
+
+
 @pytest.mark.parametrize(
     "error",
     [
