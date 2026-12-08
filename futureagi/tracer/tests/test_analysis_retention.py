@@ -125,7 +125,8 @@ def expired(run):
     assert run.status == "failed"
     assert run.result == run.settings == {}
     assert "recent" not in run.progress
-    assert not InsightUnit.objects.filter(run=run).exists()
+    # Soft delete only (cos-1202-ee-retention-soft-delete): units stay behind
+    # the deleted run and are never removed.
 
 
 def test_retention_uses_source_time_and_preserves_other_orgs_and_newer_runs(
@@ -158,8 +159,10 @@ def test_retention_uses_source_time_and_preserves_other_orgs_and_newer_runs(
     run.refresh_from_db()
     assert run.cancelled_at is not None and run.answers_version == 1
     assert EvalTask._base_manager.get(id=task.id).deleted
-    assert not InstantEvalRow.objects.filter(task=task).exists()
-    assert not InstantEvalAnswer.objects.filter(task=task).exists()
+    # Soft delete only: the expired task's rows and answers stay.
+    assert InstantEvalRow.objects.filter(task=task).count() == 1
+    assert InstantEvalAnswer.objects.filter(task=task).count() == 1
+    assert not EvalTask._base_manager.get(id=fresh_task.id).deleted
     assert InstantEvalRow.objects.filter(task=fresh_task).count() == 1
     assert no_external_evidence == [str(old.id)]
     assert retention.expire_analysis_data(
@@ -372,8 +375,14 @@ def test_instant_rows_and_answers_cannot_return_after_retirement(
     assert write_rows(task.id, "sessions", [(row.row_id, 0)], facets) == 0
     assert record_answer(entry.id) == 0
     assert record_answers(task.id, [entry.id]) == 0
-    assert not InstantEvalRow.objects.filter(task=task).exists()
-    assert not InstantEvalAnswer.objects.filter(task=task).exists()
+    # Soft delete only: the original row and answer stay, and nothing new was
+    # written behind the deleted task.
+    assert EvalTask._base_manager.get(pk=task.id).deleted
+    assert InstantEvalRow.objects.filter(task=task).count() == 1
+    assert not InstantEvalRow.objects.filter(
+        task=task, excerpt="late private text"
+    ).exists()
+    assert InstantEvalAnswer.objects.filter(task=task).count() == 1
 
 
 def test_materialization_rejects_expired_source_not_fresh_run_timestamp(
@@ -392,7 +401,9 @@ def test_materialization_rejects_expired_source_not_fresh_run_timestamp(
         }
     }
     assert write_rows(task.id, "sessions", [("late", 0)], facets) == 0
-    assert not InstantEvalRow.objects.filter(task=task).exists()
+    # Soft delete only: the earlier row stays; the late one is never written.
+    assert not InstantEvalRow.objects.filter(task=task, row_id="late").exists()
+    assert InstantEvalRow.objects.filter(task=task).count() == 1
     assert EvalTask._base_manager.get(pk=task.id).deleted
 
 
@@ -432,7 +443,9 @@ def test_pg_trace_delete_retires_materialized_trace_and_session_copies(
     )
     _soft_delete_trace_tree([trace])
     expired(run)
-    assert not InstantEvalRow.objects.filter(task=task).exists()
+    # Soft delete only: the task is retired (marked deleted) and its row stays.
+    assert EvalTask._base_manager.get(pk=task.id).deleted
+    assert InstantEvalRow.objects.filter(task=task).count() == 1
 
 
 def test_ch_only_session_delete_retires_copies_without_a_pg_source(
@@ -832,7 +845,11 @@ def test_completed_copies_use_owning_session_lineage_and_preserve_proven_unrelat
         project_id=observe_project.id, session_ids=[alias]
     )
     assert result["instant_eval_runs"] == 2
-    assert not InstantEvalRow.objects.filter(task__in=[affected, legacy]).exists()
+    # Soft delete only: affected and legacy tasks are marked deleted and keep
+    # their rows.
+    for retired in (affected, legacy):
+        assert EvalTask._base_manager.get(pk=retired.id).deleted
+    assert InstantEvalRow.objects.filter(task__in=[affected, legacy]).count() == 2
     assert InstantEvalRow.objects.filter(task=independent).exists()
     assert not EvalTask._base_manager.get(pk=independent.id).deleted
 
