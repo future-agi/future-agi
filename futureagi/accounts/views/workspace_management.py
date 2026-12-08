@@ -4,7 +4,6 @@ import traceback
 from datetime import datetime
 
 import structlog
-from django.contrib.auth.tokens import default_token_generator
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.db.models import (
@@ -27,6 +26,7 @@ from django.utils.http import urlsafe_base64_encode
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
+from accounts.invite_tokens import invite_token_generator
 from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
@@ -166,7 +166,7 @@ def clear_user_redis_cache(user_id):
         logger.info(f"Cleared Redis cache for user {user_id}")
         return True
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - best-effort cleanup
         logger.error(f"Error clearing Redis cache for user {user_id}: {str(e)}")
         return False
 
@@ -690,7 +690,7 @@ class WorkspaceInviteAPIView(APIView):
                             # Send invitation email with credentials
                             # ssl_context = ssl.create_default_context()
                             uidb64 = urlsafe_base64_encode(force_bytes(new_member.pk))
-                            token = default_token_generator.make_token(new_member)
+                            token = invite_token_generator.make_token(new_member)
                             email_helper(
                                 f"You are invited to join {organization.display_name if organization.display_name else organization.name} - Future AGI",
                                 "member_invite.html",
@@ -720,9 +720,13 @@ class WorkspaceInviteAPIView(APIView):
                             )
 
                         except Exception as e:
-                            # Log error but continue with other users
-                            logger.exception(
-                                f"Failed to create new user {email}: {str(e)}"
+                            # Log error but continue with other users. Mail
+                            # errors can repeat the address, password or link,
+                            # so log the failure class only.
+                            logger.error(
+                                "workspace_invite_new_member_failed",
+                                organization_id=str(organization.id),
+                                error_type=type(e).__name__,
                             )
                             continue
 
@@ -1683,7 +1687,7 @@ class ResendInviteAPIView(APIView):
             # Send invitation email with workspace context
             try:
                 # Generate token and uid for invitation link
-                token = default_token_generator.make_token(target_user)
+                token = invite_token_generator.make_token(target_user)
                 uidb64 = urlsafe_base64_encode(force_bytes(target_user.pk))
 
                 email_context = {
@@ -1714,7 +1718,14 @@ class ResendInviteAPIView(APIView):
                     [target_user.email],
                 )
             except Exception as e:
-                return self._gm.bad_request(f"Failed to send email: {str(e)}")
+                # The email carries the new password and the invite link, and a
+                # mail error can quote either: log the class, answer fixed text.
+                logger.error(
+                    "invite_resend_email_failed",
+                    user_id=str(target_user.id),
+                    error_type=type(e).__name__,
+                )
+                return self._gm.bad_request("Failed to send email")
 
             return self._sent_response(target_user_id, current_workspace)
 
@@ -2560,7 +2571,7 @@ class ManageTeamView(APIView):
 
                         member_response = UserSerializer(new_member).data
                         try:
-                            token = default_token_generator.make_token(new_member)
+                            token = invite_token_generator.make_token(new_member)
                             uidb64 = urlsafe_base64_encode(force_bytes(new_member.pk))
                             email_helper(
                                 f"You are invited by {organization.display_name if organization.display_name else organization.name} - Future AGI",
@@ -2672,7 +2683,10 @@ class ManageTeamView(APIView):
                     )
         except Exception as e:
             logger.error(
-                f"Failed to add user {user.email} to workspace {workspace.name}: {str(e)}"
+                "workspace_member_add_failed",
+                user_id=str(user.id),
+                workspace_id=str(workspace.id),
+                error_type=type(e).__name__,
             )
             raise
 

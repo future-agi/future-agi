@@ -1062,8 +1062,9 @@ func (h *Handlers) servingProvider(rc *models.RequestContext) (providers.Provide
 
 // pinPriceTable records the price-table name of p, the instance that served rc.
 // Chat pins it where the successful instance is known, since retries and
-// failover can switch instances. Other handlers leave it unset and
-// servedPriceTableName derives it.
+// failover can switch instances; embeddings pin it when the call succeeds, so
+// an org cache eviction before costing cannot move it to the operator's
+// instance. Other handlers leave it unset and servedPriceTableName derives it.
 func pinPriceTable(rc *models.RequestContext, p providers.Provider) {
 	name := providers.PriceTableName(p)
 	rc.ServedPriceTable = &name
@@ -1692,7 +1693,7 @@ func (h *Handlers) handleNonStream(ctx context.Context, w http.ResponseWriter, r
 			})
 		}
 		if err := call(provider, false); err != nil {
-			return h.callModelFallbacks(ctx, rc, orgCfg, originalModel, err, effectiveFailover != nil && effectiveFailover.ShouldFailover(err), func(p providers.Provider) error {
+			return h.callModelFallbacks(ctx, rc, orgCfg, originalModel, err, effectiveFailover != nil && effectiveFailover.ShouldFailover(err) && !isGatewayToolRequestError(err), func(p providers.Provider) error {
 				return call(p, true)
 			})
 		}
@@ -1762,7 +1763,7 @@ func (h *Handlers) handleNonStreamWithFailover(ctx context.Context, w http.Respo
 		})
 
 		if err != nil {
-			return h.callModelFallbacks(ctx, rc, orgCfg, originalModel, err, true, func(p providers.Provider) error {
+			return h.callModelFallbacks(ctx, rc, orgCfg, originalModel, err, !isGatewayToolRequestError(err), func(p providers.Provider) error {
 				return h.callProvider(ctx, registry, rc, p, func() error { return call(ctx, p) })
 			})
 		}
@@ -1903,7 +1904,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
 		originalModel := rc.Request.Model
 		tryModelFallbacks := func(firstErr error) error {
-			return h.callModelFallbacks(ctx, rc, orgCfg, originalModel, firstErr, effectiveFailover != nil && effectiveFailover.ShouldFailover(firstErr), func(p providers.Provider) error {
+			return h.callModelFallbacks(ctx, rc, orgCfg, originalModel, firstErr, effectiveFailover != nil && effectiveFailover.ShouldFailover(firstErr) && !isGatewayToolRequestError(firstErr), func(p providers.Provider) error {
 				return openAdmittedStream(ctx, p)
 			})
 		}

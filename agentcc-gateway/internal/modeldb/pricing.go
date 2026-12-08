@@ -1,5 +1,7 @@
 package modeldb
 
+import "reflect"
+
 // PricingInfo contains a model's pricing in USD: per token, and for speech models per second of
 // audio transcribed or per character synthesised.
 type PricingInfo struct {
@@ -160,4 +162,20 @@ func (p *PricingInfo) OutputPerMTok() float64 {
 // HasPricing returns true if this model has non-zero pricing.
 func (p *PricingInfo) HasPricing() bool {
 	return p.InputPerToken > 0 || p.OutputPerToken > 0
+}
+
+// HasRate reports whether p states any nonzero rate, in any unit or tier. A
+// declared zero rate, such as a free cache read, is not one.
+func (p PricingInfo) HasRate() bool {
+	rates := []*float64{p.writeRate, p.hourWriteRate}
+	for _, t := range p.tiers {
+		rates = append(rates, t.Input, t.Output, t.Read, t.Write, t.HourWrite)
+	}
+	for _, r := range rates {
+		if rateOr(r, 0) != 0 {
+			return true
+		}
+	}
+	p.cachedInputSet, p.writeRate, p.hourWriteRate, p.tiers = false, nil, nil, nil
+	return !reflect.ValueOf(p).IsZero()
 }

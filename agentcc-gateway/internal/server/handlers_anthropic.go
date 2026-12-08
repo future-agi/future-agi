@@ -931,7 +931,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 				break
 			}
 			if err != nil {
-				slog.Warn("translator stream error", "request_id", rc.RequestID, "error", rc.LoggedError(err))
+				slog.Warn("translator stream error", "request_id", rc.RequestID, models.ErrorTypeAttr(err))
 				// The translator reports on errs first, then queues its own
 				// error event. Forward what it queued, or the client never
 				// learns why the stream ended.
@@ -1057,8 +1057,8 @@ func (s *streamUsage) accounted(rc *models.RequestContext) *models.Usage {
 // teeStreamUsage passes chunks through untouched, keeping the last usage and
 // model. The result travels on a channel so reading it after the drain loop is
 // ordered against the goroutine that wrote it.
-func teeStreamUsage(ctx context.Context, in <-chan models.StreamChunk) (<-chan models.StreamChunk, <-chan streamUsage) {
-	out := make(chan models.StreamChunk)
+func teeStreamUsage(ctx context.Context, in <-chan models.StreamChunk, initial ...models.StreamChunk) (<-chan models.StreamChunk, <-chan streamUsage) {
+	out := make(chan models.StreamChunk, len(initial))
 	done := make(chan streamUsage, 1)
 
 	go func() {
@@ -1068,6 +1068,11 @@ func teeStreamUsage(ctx context.Context, in <-chan models.StreamChunk) (<-chan m
 			close(done)
 			close(out)
 		}()
+		// The first chunk may already have been read to check stream startup.
+		for _, chunk := range initial {
+			record(&seen, chunk)
+			out <- chunk // Buffered for exactly these initial chunks.
+		}
 		for chunk := range in {
 			seen.observe(chunk)
 			select {

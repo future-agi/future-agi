@@ -654,21 +654,21 @@ func TestToResponsesRequestRefusesWhatItCannotCarry(t *testing.T) {
 		{"file without data or id", `"file" content part`, func(r *models.ChatCompletionRequest) {
 			r.Messages[1].Content = json.RawMessage(`[{"type":"file","file":{"filename":"empty.pdf"}}]`)
 		}},
-		{"custom tool beside a function tool", `"custom" tool`, func(r *models.ChatCompletionRequest) {
+		{"custom tool beside a function tool", `a non-function tool`, func(r *models.ChatCompletionRequest) {
 			r.Tools = append(r.Tools, custom)
 		}},
-		{"custom tool_choice", `"custom" tool_choice`, func(r *models.ChatCompletionRequest) {
+		{"custom tool_choice", `this tool_choice`, func(r *models.ChatCompletionRequest) {
 			r.ToolChoice = json.RawMessage(`{"type":"custom","custom":{"name":"run_sql"}}`)
 		}},
-		{"allowed_tools with a custom tool", `"custom" tool in allowed_tools`, func(r *models.ChatCompletionRequest) {
+		{"allowed_tools with a custom tool", `a non-function tool in allowed_tools`, func(r *models.ChatCompletionRequest) {
 			r.ToolChoice = json.RawMessage(`{"type":"allowed_tools","allowed_tools":{"mode":"auto","tools":[{"type":"function","function":{"name":"get_weather"}},{"type":"custom","custom":{"name":"run_sql"}}]}}`)
 		}},
 		// Decision B: n > 1 now drops with a note; covered by
 		// TestChatOnlyParametersOverResponses instead of this refusal table.
-		{"unknown tool_choice mode", `tool_choice "sometimes"`, func(r *models.ChatCompletionRequest) {
+		{"unknown tool_choice mode", `this tool_choice mode`, func(r *models.ChatCompletionRequest) {
 			r.ToolChoice = json.RawMessage(`"sometimes"`)
 		}},
-		{"custom tool call in history", `"custom" tool call`, func(r *models.ChatCompletionRequest) {
+		{"custom tool call in history", `a non-function tool call`, func(r *models.ChatCompletionRequest) {
 			r.Messages[2].ToolCalls[0].Type = "custom"
 		}},
 		{"image in a tool result", `"image_url" content part in a tool message`, func(r *models.ChatCompletionRequest) {
