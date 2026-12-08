@@ -2,9 +2,11 @@ import ast
 import io
 import json
 import statistics
+from itertools import islice
 
 import pandas as pd
 import structlog
+from django.db import transaction
 from django.db.models import (
     Avg,
     Case,
@@ -27,6 +29,7 @@ from django.http import FileResponse
 from django.utils import timezone
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.request import Request
 from rest_framework.viewsets import ModelViewSet
 
 from model_hub.models.choices import AnnotationTypeChoices
@@ -35,7 +38,7 @@ from model_hub.models.score import Score
 from model_hub.serializers.develop_annotations import (
     AnnotationProjectVersionMapperSerializer,
 )
-from tfc.routers import uses_db
+from tfc.routers import primary_required, uses_db
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.error_codes import get_error_message, get_specific_error_message
 from tfc.utils.general_methods import GeneralMethods
@@ -51,7 +54,9 @@ from tracer.serializers.project_version import (
     ProjectVersionRunsQuerySerializer,
     ProjectVersionSerializer,
 )
+from tracer.services.analysis_retention import retire_instant_tasks_for_spans
 from tracer.services.clickhouse.v2 import get_reader
+from tracer.services.eval_tasks.entries import soft_delete_eval_results
 from tracer.utils.bounded_csv import escape_csv_formula
 from tracer.utils.filters import ColType, FilterEngine
 from tracer.utils.helper import (
@@ -63,6 +68,7 @@ from tracer.utils.helper import (
 from tracer.utils.sql_queries import SQL_query_handler
 
 logger = structlog.get_logger(__name__)
+_VERSION_SPAN_BATCH_SIZE = 1000
 
 ## TODO: need a major revamp. queries are wrong.
 
@@ -102,13 +108,39 @@ def _project_workspace_scope_q(request, project_prefix="project__"):
     return Q(**{workspace_field: workspace})
 
 
+@primary_required
+@transaction.atomic
 def _soft_delete_project_version_tree(project_versions):
     now = timezone.now()
     deleted_ids = []
     for project_version in project_versions:
-        project_version.traces.update(deleted=True, deleted_at=now)
-        project_version.winner_version.update(deleted=True, deleted_at=now)
-        project_version.observation_spans.update(deleted=True, deleted_at=now)
+        project_id = project_version.project_id
+        spans = project_version.observation_spans.filter(project_id=project_id)
+        selected = (
+            spans.select_for_update()
+            .order_by("pk")
+            .values_list("pk", "trace_id")
+            .iterator(chunk_size=_VERSION_SPAN_BATCH_SIZE)
+        )
+        while sources := list(islice(selected, _VERSION_SPAN_BATCH_SIZE)):
+            retire_instant_tasks_for_spans(project_version.project, sources)
+            span_ids = [span_id for span_id, _ in sources]
+            # Only a configured result has a project owner to check.
+            soft_delete_eval_results(
+                EvalLogger.objects.filter(
+                    custom_eval_config__project_id=project_id,
+                    observation_span_id__in=span_ids,
+                    trace_id=F("observation_span__trace_id"),
+                )
+            )
+            spans.filter(pk__in=span_ids).update(deleted=True, deleted_at=now)
+
+        project_version.traces.filter(project_id=project_id).update(
+            deleted=True, deleted_at=now
+        )
+        project_version.winner_version.filter(project_id=project_id).update(
+            deleted=True, deleted_at=now
+        )
 
         project_version.deleted = True
         project_version.deleted_at = now
@@ -122,6 +154,16 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
     serializer_class = ProjectVersionSerializer
+
+    def check_permissions(self, request: Request) -> None:
+        super().check_permissions(request)
+        if self.action not in {"destroy", "delete_runs"}:
+            return
+        if getattr(request, "workspace", None) is not None:
+            return
+        org = getattr(request, "organization", None)
+        if org is None or not request.user.has_global_workspace_access(org):
+            self.permission_denied(request, message="Select a workspace first.")
 
     def get_queryset(self):
         project_version_id = self.kwargs.get("pk")

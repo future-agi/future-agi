@@ -7,9 +7,10 @@ remain intact. Work is bounded by runs/tasks; source data is never scanned.
 
 from __future__ import annotations
 
-from collections import deque
+from collections import defaultdict, deque
 from datetime import UTC, datetime
 from functools import partial
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 import structlog
@@ -22,6 +23,9 @@ from tfc.routers import primary_required
 from tracer.models.eval_task import EvalTask, EvalTaskStatus
 from tracer.models.insights import InsightConfig, InsightRun, InsightUnit
 from tracer.models.instant_eval import InstantEvalAnswer, InstantEvalRow, InstantEvalRun
+
+if TYPE_CHECKING:
+    from tracer.models.project import Project
 
 logger = structlog.get_logger(__name__)
 BATCH_SIZE = 200
@@ -368,6 +372,32 @@ def _retire_instant_task(task_id, *, organization_id) -> int:
 
         transaction.on_commit(partial(_pause_eval_task_workflows, [str(task_id)]))
     return 1
+
+
+@primary_required
+def retire_instant_tasks_for_spans(
+    project: Project, sources: list[tuple[str, UUID]]
+) -> None:
+    """Match a span copy by its row ID and, when recorded, its source trace."""
+    spans_by_trace: dict[UUID, list[str]] = defaultdict(list)
+    for span_id, trace_id in sources:
+        spans_by_trace[trace_id].append(span_id)
+
+    copied = Q(
+        Q(trace_id__isnull=True) | Q(trace_id=""),
+        row_id__in=[span_id for span_id, _ in sources],
+    )
+    for trace_id, span_ids in spans_by_trace.items():
+        copied |= Q(row_id__in=span_ids, trace_id__in=(str(trace_id), trace_id.hex))
+
+    task_ids = (
+        InstantEvalRow.objects.filter(copied, task__project_id=project.pk, unit="spans")
+        .order_by("task_id")
+        .values_list("task_id", flat=True)
+        .distinct()
+    )
+    for task_id in task_ids.iterator(chunk_size=BATCH_SIZE):
+        _retire_instant_task(task_id, organization_id=project.organization_id)
 
 
 @primary_required
