@@ -442,20 +442,30 @@ class B9HeldSinceTheReadIsLeftOut(unittest.TestCase):
 class B11MoreCandidatesThanSearchReturns(unittest.TestCase):
     """GitHub search returns at most 1,000 results (MAX_PAGES pages). With a
     bigger backlog of approved pull requests pages() raised in gather, so
-    every tick failed and the loop ended (chaos: 1,000 pull requests a day)."""
+    every tick failed and the loop ended (chaos: 1,000 pull requests a day).
+    The candidate read now splits by creation time and misses none."""
 
-    def test_gather_takes_the_first_pages_oldest_first(self):
+    def test_gather_reads_every_candidate_past_the_cap(self):
+        created = {n: train.SEARCH_EPOCH + n * 60 for n in range(1, 2501)}  # 2,500 approved
         queries = []
 
         class Reader(train.GitHub):
             def send(self, method, path, body=None, raw=False):
                 query, variables = body["query"], body["variables"]
                 if "search(" in query:
-                    queries.append(variables["q"])
-                    n = int(variables.get("after") or 0)
+                    q = variables["q"]
+                    queries.append(q)
+                    lo, hi = (train.iso_seconds(x.replace("+00:00", "Z")) for x in
+                              q.split("created:")[1].split(".."))
+                    hits = sorted(n for n, t in created.items() if lo <= t <= hi)
+                    start = int(variables.get("after") or 0)
+                    window = hits[:train.SEARCH_CAP]  # GitHub serves 1,000 at most
+                    page = window[start:start + train.PAGE_SIZE]
                     return 200, {"data": {"search": {
-                        "pageInfo": {"hasNextPage": True, "endCursor": str(n + 1)},
-                        "nodes": [{"number": n * 100 + 1, "headRefName": "feat/x"}]}}}
+                        "issueCount": len(hits),
+                        "pageInfo": {"hasNextPage": start + train.PAGE_SIZE < len(window),
+                                     "endCursor": str(start + train.PAGE_SIZE)},
+                        "nodes": [{"number": n, "headRefName": "feat/x"} for n in page]}}}
                 if "pullRequests(" in query:
                     return 200, {"data": {"repository": {"pullRequests": {
                         "pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}}}}
@@ -463,8 +473,9 @@ class B11MoreCandidatesThanSearchReturns(unittest.TestCase):
 
         with mock.patch("sys.stdout"):
             data = Reader("t", "o/r").gather()
-        self.assertEqual(len(data["repository"]["admitted"]["nodes"]), train.MAX_PAGES)
-        self.assertIn("sort:created-asc", queries[0])
+        numbers = sorted(n["number"] for n in data["repository"]["admitted"]["nodes"])
+        self.assertEqual(numbers, list(range(1, 2501)), "every candidate, none twice")
+        self.assertTrue(all("created:" in q for q in queries))
 
 
 class B12SoloThatLeftTheQueueIsSentAgain(unittest.TestCase):

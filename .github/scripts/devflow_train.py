@@ -3097,13 +3097,24 @@ def rollups_query() -> str:
 
 
 def candidates_query() -> str:
-    """One page of the CANDIDATES search."""
+    """One page of the CANDIDATES search, with its total (issueCount)."""
     return (
         "query($q: String!, $after: String) { "
         f"search(query: $q, type: ISSUE, first: {PAGE_SIZE}, after: $after) "
-        + PAGE.format("... on PullRequest { " + PR_FIELDS + " }")
+        + PAGE.format("... on PullRequest { " + PR_FIELDS + " }").replace("{ pageInfo", "{ issueCount pageInfo", 1)
         + " }"
     )
+
+
+# GitHub search returns at most this many results for one query.
+SEARCH_CAP = 1000
+# The first created: window of the candidate search (GitHub.search_all).
+SEARCH_EPOCH = calendar.timegm((2020, 1, 1, 0, 0, 0))
+
+
+def created_range(lo: float, hi: float) -> str:
+    fmt = "%Y-%m-%dT%H:%M:%S+00:00"
+    return f"created:{time.strftime(fmt, time.gmtime(lo))}..{time.strftime(fmt, time.gmtime(hi))}"
 
 
 def contexts_query(count: int) -> str:
@@ -3394,10 +3405,7 @@ class GitHub:
                 name=name,
             )
         }
-        found = self.pages(
-            candidates_query(), lambda d: d["search"], capped=True,
-            q=f"repo:{self.repo} {CANDIDATES} sort:created-asc",
-        )
+        found = self.search_all(f"repo:{self.repo} {CANDIDATES}", SEARCH_EPOCH, time.time() + 86400)
         repo["admitted"] = {
             "nodes": [
                 n
@@ -3407,6 +3415,25 @@ class GitHub:
             ]
         }
         return {"repository": repo}
+
+    def search_all(self, query: str, lo: float, hi: float, depth: int = 0) -> list:
+        """Every candidate created in [lo, hi]: GitHub search returns at most
+        SEARCH_CAP results for one query (at 1,000 pull requests a day, every
+        tick failed in gather), so a window whose issueCount passes it is
+        halved by creation time until each half fits. One query when the
+        whole backlog fits, as before."""
+        q = f"{query} {created_range(lo, hi)}"
+        first = self.graphql(candidates_query(), q=q, after=None)["search"]
+        if (first.get("issueCount") or 0) > SEARCH_CAP and hi - lo > 1 and depth < 30:
+            mid = lo + (hi - lo) // 2
+            return self.search_all(query, lo, mid, depth + 1) + self.search_all(query, mid + 1, hi, depth + 1)
+        nodes = list(first["nodes"])
+        if first["pageInfo"]["hasNextPage"]:
+            nodes += self.pages(
+                candidates_query(), lambda d: d["search"], first_after=first["pageInfo"]["endCursor"],
+                capped=True, q=q,
+            )
+        return nodes
 
     def attach_members(self, data: dict):
         """Every member of an open rollup that the search did not return, read

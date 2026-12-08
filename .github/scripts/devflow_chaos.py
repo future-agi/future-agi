@@ -1349,9 +1349,17 @@ def gql(w: World, role, query, v, fault):
         order = (lambda p: p.number) if "sort:created-asc" in str(v.get("q")) else (lambda p: -p.number)
         prs = [p for p in sorted(w.prs.values(), key=order)
                if p.state == "OPEN" and not p.draft and T.ROLLUP_LABEL not in p.labels and w.review_decision(p) == "APPROVED"]
+        found = re.search(r"created:(\S+?)\.\.(\S+)", str(v.get("q")))
+        if found:
+            lo, hi = (calendar.timegm(_time.strptime(x[:19], "%Y-%m-%dT%H:%M:%S")) for x in found.groups())
+            prs = [p for p in prs if lo <= int(p.created) <= hi]
+        count = len(prs)
+        prs = prs[:1000]  # GitHub search serves 1,000 results at most
         if fault == "partial":
             prs = prs[: len(prs) // 3]
-        return page_of(w, prs, v, lambda p: pr_node(w, p, stale, fault), ("search",), 25)
+        status, out = page_of(w, prs, v, lambda p: pr_node(w, p, stale, fault), ("search",), 25)
+        out["data"]["search"]["issueCount"] = count
+        return status, out
     if "StatusCheckRollup" in query:
         data = {}
         i = 0
