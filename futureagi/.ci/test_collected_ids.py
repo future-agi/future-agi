@@ -20,7 +20,7 @@ import textwrap
 import time
 import unittest
 import zipfile
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 CI = ROOT / "futureagi/.ci"
@@ -3124,6 +3124,23 @@ class ImpactRecorderTest(unittest.TestCase):
         with patch.object(plugin.sys, "monitoring", None):
             self.assertFalse(recorder.start())
         self.assertFalse(recorder.active)
+
+    def test_a_hook_error_never_raises_and_is_reported_once(self):
+        recorder = plugin.ImpactRecorder("piece.json", ROOT)
+        recorder._started(None, 0)
+        recorder._audit("open", ())
+        self.assertEqual(recorder.faults, 2)
+        recorder.active = True
+        recorder.tool = recorder.TOOL_IDS[0]
+        stderr = io.StringIO()
+        with (
+            contextlib.redirect_stderr(stderr),
+            patch.object(plugin.sys, "monitoring", MagicMock()),
+            patch.object(recorder, "write"),
+        ):
+            recorder.pytest_sessionfinish(None, 0)
+        self.assertEqual(stderr.getvalue().count("ci-impact: 2 recorder errors"), 1)
+        self.assertIn("AttributeError", stderr.getvalue())
 
     def test_a_relative_name_follows_the_current_directory(self):
         with tempfile.TemporaryDirectory() as temp:

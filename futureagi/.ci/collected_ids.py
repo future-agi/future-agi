@@ -470,7 +470,19 @@ class ImpactRecorder:
         self.key = ""
         self.tool = None
         self.active = False
+        self.faults = 0
+        self.first_fault = None
         self._use(self.key)
+
+    def _failed(self, exc):
+        """Counts a swallowed error; sessionfinish reports it once.
+
+        Writing from a callback or audit hook could itself raise, or
+        recurse through the audit hook, so this only keeps two values.
+        """
+        self.faults += 1
+        if self.first_fault is None:
+            self.first_fault = repr(exc)
 
     def _use(self, key):
         record = self.records.get(key)
@@ -512,8 +524,8 @@ class ImpactRecorder:
             self._use(key)
             # Re-arms the events every tool disabled, not only this one's.
             sys.monitoring.restart_events()
-        except Exception:  # noqa: BLE001 - never raise into the test
-            pass
+        except Exception as exc:  # noqa: BLE001 - never raise into the test
+            self._failed(exc)
 
     def relative(self, name):
         try:
@@ -532,7 +544,8 @@ class ImpactRecorder:
                 if os.path.isabs(text):
                     self.names[name] = found
             return found
-        except Exception:  # noqa: BLE001 - never raise into the test
+        except Exception as exc:  # noqa: BLE001 - never raise into the test
+            self._failed(exc)
             return ""
 
     def _started(self, code, offset):
@@ -540,8 +553,8 @@ class ImpactRecorder:
             if code.co_flags & inspect.CO_NEWLOCALS:
                 if path := self.relative(code.co_filename):
                     self.ran.add(path)
-        except Exception:  # noqa: BLE001 - never raise into the test
-            pass
+        except Exception as exc:  # noqa: BLE001 - never raise into the test
+            self._failed(exc)
         return self.disable
 
     def _audit(self, event, args):
@@ -578,8 +591,8 @@ class ImpactRecorder:
                     record["opaque"] = True
             else:
                 record["opaque"] = True
-        except Exception:  # noqa: BLE001 - never raise into the test
-            pass
+        except Exception as exc:  # noqa: BLE001 - never raise into the test
+            self._failed(exc)
 
     def _listed_by_repo(self):
         """Whether the nearest caller outside the standard library is repository code.
@@ -623,6 +636,10 @@ class ImpactRecorder:
             monitoring.set_events(self.tool, 0)
             monitoring.register_callback(self.tool, monitoring.events.PY_START, None)
             monitoring.free_tool_id(self.tool)
+            if self.faults:
+                sys.stderr.write(
+                    f"ci-impact: {self.faults} recorder errors, first: {self.first_fault}\n"
+                )
             self.write()
         except Exception as exc:  # noqa: BLE001 - impact data never fails a shard
             sys.stderr.write(f"ci-impact: no impact data: {exc!r}\n")

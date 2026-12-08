@@ -200,11 +200,11 @@ def main(argv):
     )
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(document, separators=(",", ":")), encoding="utf-8")
-    print(
+    sys.stdout.write(
         f"Impact map for {document['sha'][:10]}: {len(legs)} legs, "
         f"{len(document['tests'])} test files, {len(document['ran'])} source files run, "
         f"{len(document['opaque'])} opaque, {sum(map(len, document['session'].values()))} session paths, "
-        f"{out.stat().st_size} bytes"
+        f"{out.stat().st_size} bytes\n"
     )
 
 
@@ -212,5 +212,5 @@ if __name__ == "__main__":
     try:
         main(sys.argv[1:])
     except PieceError as exc:
-        print(f"::warning title=Impact map::not published: {exc}")
+        sys.stdout.write(f"::warning title=Impact map::not published: {exc}\n")
         sys.exit(1)
