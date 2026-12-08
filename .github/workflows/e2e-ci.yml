@@ -1720,7 +1720,8 @@ jobs:
   # (scripts/skills-coverage.py) and uploads a receipt the gate reconciles.
   skills:
     # queue-forks: the cache login's fork answer, as for the ordinary legs.
-    needs: [changes, lock-wheels, skill-packages, application-wheels, queue-forks]
+    needs:
+      [changes, lock-wheels, skill-packages, application-wheels, queue-forks]
     # An incompatible J6 wheel must not cancel F6 or campaign clients. J6
     # consumers still require the real artifact and its independent digest.
     if: ${{ !cancelled() && needs.changes.outputs.any == 'true' && needs.skill-packages.result == 'success' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
@@ -2906,7 +2907,8 @@ jobs:
     # (about 12 minutes) would make that leg the slowest of the run. One more
     # runner per such run, about 25 minutes, beside the legs.
     name: Error Feed E2E (db control)
-    needs: [changes, lock-wheels]
+    # queue-forks: the cache login's fork answer, as for the Error Feed legs.
+    needs: [changes, lock-wheels, queue-forks]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.lock-wheels.result == 'success' && needs.changes.outputs.error_feed_needed == 'true' && fromJSON(needs.changes.outputs.db || '{}')['error-feed'].restore == true && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -2935,14 +2937,24 @@ jobs:
             [registry."docker.io"]
               mirrors = ["mirror.gcr.io"]
       - name: ghcr login for read-only cache imports
+        # As in the Error Feed legs: fork PRs never log in, a merge group only
+        # on the queue-forks proof (forks == 'false'), and the read-only
+        # token goes to a private Docker config deleted right after the bake.
+        # A merge group whose login fails builds cold instead of failing.
         if: >-
           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+          || (github.event_name == 'merge_group' && needs.queue-forks.outputs.forks == 'false')
           || github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        continue-on-error: ${{ github.event_name == 'merge_group' }}
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
+          # The config is deleted after the bake: nothing to log out of.
+          logout: false
       - name: Place this run's verified lock wheels in the backend build context
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -2950,11 +2962,22 @@ jobs:
           path: futureagi/docker/lock-wheels
       - name: Build the backend image the Error Feed legs run
         # The legs' build, backend only: the migrate needs no other image.
+        # The registry login (if any) is in the private Docker config;
+        # BUILDX_CONFIG keeps buildx on the builder setup-buildx made.
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
         run: |
+          mkdir -p -m 0700 "$DOCKER_CONFIG"
+          export BUILDX_CONFIG="$HOME/.docker/buildx"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           docker buildx bake -f e2e/stack/docker-bake.hcl --set backend.args.IMAGE_VARIANT=standard backend
           docker buildx prune -af
           echo "FUTURE_AGI_VERSION=$IMAGE_TAG" >> "$GITHUB_ENV"
+      - name: Delete the private registry config
+        # Right after the bake, pass or fail: the later steps run this
+        # candidate's stack, and none of them can read the login.
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/ghcr-ro"
       - name: Generate a one-day profile licence with the backend's locked dependencies
         run: |
           umask 077

@@ -3043,7 +3043,7 @@ class WorkflowTest(unittest.TestCase):
     def test_the_error_feed_control_runs_on_every_event_and_gates_the_run(self):
         job = self.job("error-feed-db-control")
         self.assertIn("    name: Error Feed E2E (db control)\n", job)
-        self.assertIn("    needs: [changes, lock-wheels]\n", job)
+        self.assertIn("    needs: [changes, lock-wheels, queue-forks]\n", job)
         condition = re.search(r"\n    if: (.*)\n", job).group(1)
         self.assertIn(f"{self.EF}.restore == true", condition)
         self.assertIn("needs.changes.outputs.error_feed_needed == 'true'", condition)
@@ -3066,7 +3066,9 @@ class WorkflowTest(unittest.TestCase):
             "run: timeout 2000 bash futureagi/.ci/e2e-db-control.sh\n",
         ):
             self.assertIn(line, compare)
-        self.assertNotIn("continue-on-error", job)
+        # Never at the job: the cache login step alone may continue on error.
+        self.assertNotIn("\n    continue-on-error", job)
+        self.assertEqual(job.count("continue-on-error"), 1)
         self.assertIn("      E2E_STACK: error-feed\n", job)
         gate = self.job("e2e-tests")
         self.assertRegex(gate, r"    needs:\s*\[[^\]]*\berror-feed-db-control\b")
