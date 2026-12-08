@@ -3954,7 +3954,7 @@ class TestBatchesAndHarnessCallsReachTheirOwner:
         attempt = register_attempt(
             build.id, endpoint_base_url="https://harness.example.test"
         ).attempt
-        provision_scenarios(
+        provisioned = provision_scenarios(
             attempt,
             {
                 "operation": "provision",
@@ -3963,12 +3963,14 @@ class TestBatchesAndHarnessCallsReachTheirOwner:
                 "personas": [_persona("scenario-a")],
             },
         )
-        build.refresh_from_db()
-
-        # A first begin starts the build's execution.
+        # A separate begin request sees the job that provision just saved.
+        attempt.job.refresh_from_db()
         begin_scenarios(
             attempt,
-            {"run_test_id": str(build.run_test_id), "scenario_keys": ["scenario-a"]},
+            {
+                "run_test_id": provisioned["result"]["run_test_id"],
+                "scenario_keys": ["scenario-a"],
+            },
         )
         build.refresh_from_db()
         execution = SimTestExecution.no_workspace_objects.get(
