@@ -20,6 +20,58 @@ def _fresh_cache():
 
 
 @pytest.fixture
+def seed_call_counts(organization):
+    def seed(count):
+        minute_key = f"mcp_rl:min:{organization.id}"
+        day_key = f"mcp_rl:day:{organization.id}"
+        cache.delete(minute_key)
+        cache.set(day_key, count, timeout=None)
+        return minute_key, day_key
+
+    return seed
+
+
+@pytest.fixture
+def other_workspace_member(organization):
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import User
+    from accounts.models.workspace import Workspace, WorkspaceMembership
+    from tfc.constants.roles import OrganizationRoles
+
+    member = User.objects.create_user(
+        email="workspace-member@example.com",
+        name="Workspace member",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    membership, _ = OrganizationMembership.no_workspace_objects.get_or_create(
+        user=member, organization=organization
+    )
+    workspace = Workspace.objects.create(
+        name="Second workspace", organization=organization, created_by=member
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        workspace=workspace, user=member, organization_membership=membership
+    )
+    return member, workspace
+
+
+@pytest.fixture(
+    params=[("enterprise", "free"), ("enterprise", "custom"), ("free", "free")],
+    ids=["enterprise-legacy-free", "enterprise-legacy-custom", "free"],
+)
+def subscription_plan(request, organization):
+    from ee.usage.models.usage import OrganizationSubscription, SubscriptionTier
+
+    plan, legacy = request.param
+    tier, _ = SubscriptionTier.objects.get_or_create(name=legacy, description="")
+    OrganizationSubscription.objects.update_or_create(
+        organization=organization, defaults={"plan": plan, "subscription_tier": tier}
+    )
+    return plan
+
+
+@pytest.fixture
 def mcp_connection(user, workspace):
     """Create an MCP connection for testing."""
     org = user.organization

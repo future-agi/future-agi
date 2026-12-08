@@ -241,7 +241,7 @@ func (h *otlpHandler) exportStream(stream grpc.ServerStream) error {
 	resp, enqueued, err := h.exportDecoded(ctx, func() (ptraceotlp.ExportRequest, error) {
 		req := ptraceotlp.NewExportRequest()
 		if err := req.UnmarshalProto(raw); err != nil {
-			return req, fmt.Errorf("decode protobuf: %w", err)
+			return req, errOTLPDecode
 		}
 		return req, nil
 	}, held)
@@ -290,7 +290,7 @@ func (s *Server) recvGRPCMessage(ctx context.Context, stream grpc.ServerStream) 
 		// No gRPC decompressor is registered: a call with a grpc-encoding
 		// is refused before its handler runs (counted and logged by
 		// grpcEncodingRefusals), so a compressed message here is malformed.
-		return nil, nil, s.rejectGRPC(&rejection{reason: "malformed", msg: "compressed message without a grpc-encoding"})
+		return nil, nil, s.rejectGRPC(malformedRejection("compressed_without_encoding", -1))
 	case n > s.limits.maxRecv:
 		return nil, nil, s.rejectGRPC(s.rejectRecvTooLarge())
 	}
@@ -344,7 +344,7 @@ func (s *Server) recvError(err error) error {
 	case errors.Is(err, errRecvTimeout):
 		return s.rejectGRPC(rejectReadTimeout)
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
-		return s.rejectGRPC(&rejection{reason: "malformed", msg: "no complete request message"})
+		return s.rejectGRPC(malformedRejection("incomplete_message", -1))
 	}
 	if _, ok := status.FromError(err); ok {
 		return err

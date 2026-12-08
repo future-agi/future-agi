@@ -2,9 +2,6 @@ import re
 import ssl
 
 import structlog
-from django.contrib.auth.tokens import (
-    default_token_generator,
-)
 from django.db import transaction
 from django.db.models import Q
 from django.utils.encoding import force_bytes
@@ -12,9 +9,11 @@ from django.utils.http import urlsafe_base64_encode
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
+from accounts.invite_tokens import invite_token_generator
 from accounts.models import User
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.permissions import RefuseOrgApiKeyChanges, refuse_org_api_key_change
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     WorkspaceCreateRequestSerializer,
@@ -48,6 +47,12 @@ from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
+
+# Per-address failure text returned to the caller. The exception text is never
+# returned: the invitation email carries the new password and the activation
+# link, and a mail error can quote either.
+INVITE_FAILED_MESSAGE = "Could not send the invitation."
+ADD_FAILED_MESSAGE = "Could not add this user."
 
 
 class WorkspaceManagementView(APIView):
@@ -172,6 +177,9 @@ class WorkspaceManagementView(APIView):
         # Validate emails and role
         emails = request.validated_data.get("emails", [])
         role = request.validated_data.get("role", "")
+        if emails:
+            # Inviting members with the new workspace is a member change.
+            refuse_org_api_key_change(request)
 
         if not isinstance(emails, list):
             return self._gm.bad_request("Emails must be a list")
@@ -402,7 +410,7 @@ class WorkspaceManagementView(APIView):
                             )
 
                             uidb64 = urlsafe_base64_encode(force_bytes(new_member.pk))
-                            token = default_token_generator.make_token(new_member)
+                            token = invite_token_generator.make_token(new_member)
 
                             # Send invitation email with credentials
                             ssl_context = ssl.create_default_context()
@@ -427,12 +435,19 @@ class WorkspaceManagementView(APIView):
                             created_users.append(email)
                             added_users.append(email)
 
-                        except Exception as e:
-                            # Log error but continue with other users
-                            logger.exception(
-                                f"Failed to create new user {email}: {str(e)}"
+                        except Exception as e:  # noqa: BLE001 - per-user boundary
+                            # Log error but continue with other users. Mail
+                            # errors can repeat the address, password or link,
+                            # so log the failure class only and answer with
+                            # fixed text.
+                            logger.error(
+                                "workspace_new_member_create_failed",
+                                workspace_id=str(workspace.id),
+                                error_type=type(e).__name__,
                             )
-                            failed_users.append({"email": email, "error": str(e)})
+                            failed_users.append(
+                                {"email": email, "error": INVITE_FAILED_MESSAGE}
+                            )
                             continue
 
             response_data = {
@@ -528,6 +543,8 @@ class WorkspaceManagementView(APIView):
     )
     def delete(self, request, workspace_id=None, *args, **kwargs):
         """Delete a workspace"""
+        # Deleting a workspace ends every membership in it.
+        refuse_org_api_key_change(request)
         if not workspace_id:
             return self._gm.bad_request("workspace_id is required")
 
@@ -568,7 +585,7 @@ class WorkspaceManagementView(APIView):
 
 
 class WorkspaceMembershipView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefuseOrgApiKeyChanges]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -802,10 +819,15 @@ class WorkspaceMembershipView(APIView):
                                     [user_email],
                                 )
                             except Exception as e:
+                                logger.error(
+                                    "workspace_existing_member_invite_failed",
+                                    workspace_id=str(workspace.id),
+                                    error_type=type(e).__name__,
+                                )
                                 errors.append(
                                     {
                                         "email": user_email,
-                                        "error": f"Failed to invite existing user: {str(e)}",
+                                        "error": INVITE_FAILED_MESSAGE,
                                     }
                                 )
                                 continue
@@ -850,7 +872,7 @@ class WorkspaceMembershipView(APIView):
                                 uidb64 = urlsafe_base64_encode(
                                     force_bytes(target_user.pk)
                                 )
-                                token = default_token_generator.make_token(target_user)
+                                token = invite_token_generator.make_token(target_user)
 
                                 # Send invitation email with credentials
                                 ssl_context = ssl.create_default_context()
@@ -873,10 +895,17 @@ class WorkspaceMembershipView(APIView):
                                 )
 
                             except Exception as e:
+                                # Mail errors can repeat the address, password
+                                # or link: log the class, answer with fixed text.
+                                logger.error(
+                                    "workspace_member_create_failed",
+                                    workspace_id=str(workspace.id),
+                                    error_type=type(e).__name__,
+                                )
                                 errors.append(
                                     {
                                         "email": user_email,
-                                        "error": f"Failed to create new user: {str(e)}",
+                                        "error": INVITE_FAILED_MESSAGE,
                                     }
                                 )
                                 continue
@@ -926,9 +955,12 @@ class WorkspaceMembershipView(APIView):
                     )
 
             except Exception as e:
-                errors.append(
-                    {"email": user_email, "error": f"Failed to add user: {str(e)}"}
+                logger.error(
+                    "workspace_members_add_failed",
+                    workspace_id=str(workspace.id),
+                    error_type=type(e).__name__,
                 )
+                errors.append({"email": user_email, "error": ADD_FAILED_MESSAGE})
 
         response_data = {
             "workspace": {"id": str(workspace.id), "name": workspace.name},
