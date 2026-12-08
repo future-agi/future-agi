@@ -123,8 +123,9 @@ test("nullability is scoped to named fields of the selected object", () => {
 
 test("a nullable field's null union keeps its readOnly and writeOnly", () => {
   const person = { $ref: "#/components/schemas/HarnessVersionPerson" };
+  const ready = { $ref: "#/components/schemas/HarnessReadyRelease" };
   const nullType = { type: "null" };
-  // HarnessLockedVersion names locked_by and unlocked_by as nullable refs.
+  // HarnessLockedVersion names locked_by, unlocked_by and ready_release as nullable refs.
   const schema = {
     type: "object",
     "x-nullable": true,
@@ -152,6 +153,7 @@ test("a nullable field's null union keeps its readOnly and writeOnly", () => {
       },
       locked_by: { ...person, readOnly: true },
       unlocked_by: person,
+      ready_release: ready,
     },
   };
   const before = structuredClone(schema);
@@ -190,6 +192,7 @@ test("a nullable field's null union keeps its readOnly and writeOnly", () => {
       },
       locked_by: { readOnly: true, anyOf: [person, nullType] },
       unlocked_by: { anyOf: [person, nullType] },
+      ready_release: { anyOf: [ready, nullType] },
     },
   });
   for (const field of ["environment_label", "unlocked_by"]) {

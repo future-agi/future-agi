@@ -52,6 +52,9 @@ const {
   nudgeFromApi,
   toNudges,
   canMakeDefault,
+  isReadinessNotApplicable,
+  lockFromApi,
+  lockedVersionFromApi,
   runPlanKey,
   environmentVersionsKey,
   versionDiffKey,
@@ -310,6 +313,9 @@ describe("useLockPreview", () => {
       train: 14,
       test: 6,
       testTarget: 6,
+      // Authored: no ready release's split applies.
+      readyRelease: null,
+      comparableWithReady: null,
     });
     expect(lockPreviewKey("env-1")).toEqual([
       ...environmentVersionsKey("env-1"),
@@ -576,6 +582,19 @@ describe("useRunPlan", () => {
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/api/harness-environments/env-1/run-plan/",
       { params: { scenario_keys: "k1,k2" } },
+    );
+  });
+
+  it("asks with the trials, so the plan counts the run's calls", async () => {
+    axios.get.mockResolvedValue({ data: PLAN });
+    const { result } = renderHook(
+      () => useRunPlan("env-1", {}, { scenarioKeys: ["k1"], trials: 3 }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(axios.get).toHaveBeenCalledWith(
+      "/simulate/api/harness-environments/env-1/run-plan/",
+      { params: { scenario_keys: "k1", trials: 3 } },
     );
   });
 
@@ -859,6 +878,42 @@ describe("canMakeDefault", () => {
     );
     expect(canMakeDefault("agent", version({ status: "draft" }))).toBe(false);
     expect(canMakeDefault("piece", version())).toBe(false);
+  });
+});
+
+describe("a ready release's lock line", () => {
+  it("maps the ready release and whether scores compare with it", () => {
+    const ready = { id: "r-1", name: "Retail returns" };
+
+    expect(
+      lockedVersionFromApi({
+        id: "lv",
+        ready_release: ready,
+        comparable_with_ready: false,
+      }),
+    ).toMatchObject({ readyRelease: ready, comparableWithReady: false });
+    expect(
+      lockFromApi({ ready_release: ready, comparable_with_ready: true }),
+    ).toMatchObject({ readyRelease: ready, comparableWithReady: true });
+    expect(lockFromApi({})).toMatchObject({
+      readyRelease: null,
+      comparableWithReady: null,
+    });
+  });
+
+  it("reads readiness_not_applicable as nothing to check", () => {
+    expect(
+      isReadinessNotApplicable({
+        statusCode: 404,
+        error: "readiness_not_applicable",
+      }),
+    ).toBe(true);
+    expect(
+      isReadinessNotApplicable({
+        statusCode: 404,
+        error: "versioning_disabled",
+      }),
+    ).toBe(false);
   });
 });
 
