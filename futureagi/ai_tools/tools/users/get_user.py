@@ -53,13 +53,14 @@ class GetUserTool(BaseTool):
             .first()
         )
         org_role = user.get_organization_role(org)
-        # The inviter recorded on this organization's membership. When it
-        # records none (a legacy member with no membership, or a membership
-        # created without an inviter), the account's inviter, but only when the
-        # account's home organization is this one. Shown only when the inviter
-        # is a member of this organization too.
         inviter = org_membership.invited_by if org_membership is not None else None
-        if inviter is None and user.organization_id == org.id:
+        # A legacy invitation cannot belong to a home organization founded
+        # after the account was created, even if the original inviter joins it.
+        if (
+            inviter is None
+            and user.organization_id == org.id
+            and org.created_at <= user.created_at
+        ):
             inviter = user.invited_by
         if (
             inviter is not None

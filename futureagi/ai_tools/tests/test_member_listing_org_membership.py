@@ -555,6 +555,41 @@ def _assert_inviter_hidden(result, inviter):
     assert "**Invited By:** —" in result.content
 
 
+def test_a_founders_profile_does_not_credit_the_previous_organizations_inviter(user):
+    from accounts.models.user import User
+    from accounts.models.workspace import Workspace
+    from ai_tools.base import ToolContext
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    former_inviter = user
+    old_org = former_inviter.organization
+    founder = User.objects.create_user(
+        email=f"founder-{uuid.uuid4().hex[:8]}@futureagi.com",
+        name="founder",
+        organization=old_org,
+        organization_role=OrganizationRoles.MEMBER,
+        invited_by=former_inviter,
+    )
+    _org_row(founder, old_org, OrganizationRoles.MEMBER, Level.MEMBER, is_active=False)
+
+    new_org = _other_org("Founder Org")
+    founder.organization = new_org
+    founder.organization_role = OrganizationRoles.OWNER
+    founder.save(update_fields=["organization", "organization_role"])
+    owner_row = _org_row(founder, new_org, OrganizationRoles.OWNER, Level.OWNER)
+    assert owner_row.invited_by_id is None
+    _org_row(former_inviter, new_org, OrganizationRoles.MEMBER, Level.MEMBER)
+    workspace = Workspace.objects.create(
+        name="Default Workspace", organization=new_org, created_by=founder
+    )
+    context = ToolContext(user=founder, organization=new_org, workspace=workspace)
+
+    result = run_tool("get_user", {"user_id": str(founder.id)}, context)
+
+    _assert_inviter_hidden(result, former_inviter)
+
+
 @pytest.mark.parametrize("inviter_state", INVITER_STATES)
 def test_a_profile_hides_a_membership_inviter_who_is_not_a_member(
     tool_context, inviter_state
@@ -612,9 +647,14 @@ def _set_ws_row_inviter(user, workspace, inviter):
 def test_workspace_members_hide_an_inviter_who_is_not_a_member(
     tool_context, inviter_state
 ):
+    from accounts.models.workspace import WorkspaceMembership
+
     workspace = tool_context.workspace
     outside_inviter = _inviter_not_a_member(tool_context, inviter_state)
     current_inviter = _active_member(tool_context)
+    WorkspaceMembership._base_manager.filter(
+        user=current_inviter, workspace=workspace
+    ).delete()
     hidden = _active_member(tool_context)
     shown = _active_member(tool_context)
     _set_ws_row_inviter(hidden, workspace, outside_inviter)
@@ -625,13 +665,14 @@ def test_workspace_members_hide_an_inviter_who_is_not_a_member(
     assert not result.is_error, result.content
     rows = {row["user_id"]: row for row in result.data["members"]}
     assert rows[str(hidden.id)]["invited_by"] == "—"
+    assert str(current_inviter.id) not in rows
     assert rows[str(shown.id)]["invited_by"] == current_inviter.email
     assert str(outside_inviter.id) not in rows
     assert outside_inviter.email not in result.content
     assert outside_inviter.email not in str(result.data)
 
 
-def test_no_organization_has_no_members(tool_context):
+def test_no_organization_has_no_members(db):
     from accounts.models.organization_membership import OrganizationMembership
     from accounts.models.user import User
     from ai_tools.tools.users._membership import org_member_user_ids
