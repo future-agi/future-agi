@@ -101,6 +101,7 @@ from model_hub.services.dataset_table_snapshot import (
 from model_hub.services.lifecycle import bulk_soft_delete
 from model_hub.tasks.experiment_runner import process_experiments
 from model_hub.utils.eval_result_columns import infer_eval_result_column_data_type
+from model_hub.utils.eval_template_visibility import visible_eval_template_ids
 from model_hub.utils.function_eval_params import (
     has_function_params_schema,
     normalize_eval_runtime_config,
@@ -3997,9 +3998,15 @@ class ExperimentsTableV2View(APIView):
         except ExperimentsTable.DoesNotExist:
             return self._gm.not_found("Experiment not found")
 
+        caller_workspace = (
+            getattr(request, "workspace", None) or get_current_workspace()
+        )
         serializer = ExperimentDetailV2Serializer(
             experiment,
-            context={"organization_id": str(organization.id)},
+            context={
+                "organization_id": str(organization.id),
+                "workspace": caller_workspace,
+            },
         )
         return self._gm.success_response(serializer.data)
 
@@ -4387,6 +4394,17 @@ class ExperimentsTableV2View(APIView):
                     str(metric.id): metric
                     for metric in experiment.user_eval_template_ids.all()
                 }
+                # Null config: only a kept metric on a template hidden from the caller.
+                nulls = [e for e in data["user_eval_metrics"] if e["config"] is None]
+                ws = getattr(request, "workspace", None) or get_current_workspace()
+                ids = [e["template_id"] for e in nulls]
+                visible = visible_eval_template_ids(ids, organization.id, ws)
+                for entry in nulls:
+                    stored = stored_metrics.get(str(entry.get("id")))
+                    key = str(entry["template_id"])
+                    if not stored or str(stored.template_id) != key or key in visible:
+                        raise ValueError("config: This field may not be null.")
+                    entry["config"] = stored.config
                 _check_eval_entries_before_write(
                     data["user_eval_metrics"], organization, stored_metrics
                 )
@@ -4496,9 +4514,15 @@ class ExperimentsTableV2View(APIView):
                     column_changed=column_changed,
                 )
 
+            caller_workspace = (
+                getattr(request, "workspace", None) or get_current_workspace()
+            )
             exp_serializer = ExperimentDetailV2Serializer(
                 experiment,
-                context={"organization_id": str(organization.id)},
+                context={
+                    "organization_id": str(organization.id),
+                    "workspace": caller_workspace,
+                },
             )
             return self._gm.success_response(exp_serializer.data)
 

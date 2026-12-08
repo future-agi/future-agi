@@ -16,6 +16,7 @@ from model_hub.models.experiments import (
     ExperimentPromptConfig,
     ExperimentsTable,
 )
+from model_hub.utils.eval_template_visibility import visible_eval_template_ids
 from model_hub.utils.workspace_scope import (
     scoped_column_queryset,
     scoped_dataset_queryset,
@@ -849,7 +850,19 @@ class ExperimentDetailV2Serializer(serializers.ModelSerializer):
 
     def get_user_eval_metrics(self, obj):
         # Single query: M2M JOIN + select_related for template FK
-        metrics = obj.user_eval_template_ids.select_related("template").all()
+        metrics = list(obj.user_eval_template_ids.select_related("template").all())
+        context = self.context or {}
+        # Template criteria/config, and the metric config copied from the
+        # template, are shown only for templates the caller may read.
+        visible_ids = visible_eval_template_ids(
+            [m.template_id for m in metrics],
+            context.get("organization_id"),
+            context.get("workspace"),
+        )
+
+        def _is_visible(metric):
+            return not metric.template_id or str(metric.template_id) in visible_ids
+
         return [
             {
                 "id": str(m.id),
@@ -859,8 +872,8 @@ class ExperimentDetailV2Serializer(serializers.ModelSerializer):
                         "id": str(m.template.id),
                         "name": m.template.name,
                         "description": m.template.description,
-                        "config": m.template.config,
-                        "criteria": m.template.criteria,
+                        "config": m.template.config if _is_visible(m) else None,
+                        "criteria": m.template.criteria if _is_visible(m) else None,
                         "type": (
                             "user_built"
                             if m.template.owner == "user"
@@ -871,7 +884,7 @@ class ExperimentDetailV2Serializer(serializers.ModelSerializer):
                     else None
                 ),
                 "name": m.name,
-                "config": m.config,
+                "config": m.config if _is_visible(m) else None,
                 "model": m.model,
                 "error_localizer": m.error_localizer,
                 "kb_id": str(m.kb_id) if m.kb_id else None,
@@ -919,6 +932,10 @@ class ExperimentListV2Serializer(serializers.ModelSerializer):
         ).count()
 
 
+class EvalMetricUpdateEntrySerializer(EvalMetricEntrySerializer):
+    config = serializers.JSONField(allow_null=True)  # null: checked by the PUT
+
+
 class ExperimentUpdateV2Serializer(serializers.Serializer):
     """V2 experiment update serializer. All fields are optional (partial update).
 
@@ -928,4 +945,4 @@ class ExperimentUpdateV2Serializer(serializers.Serializer):
 
     column_id = serializers.UUIDField(required=False, allow_null=True)
     prompt_config = PromptConfigEntrySerializer(many=True, required=False)
-    user_eval_metrics = EvalMetricEntrySerializer(many=True, required=False)
+    user_eval_metrics = EvalMetricUpdateEntrySerializer(many=True, required=False)
