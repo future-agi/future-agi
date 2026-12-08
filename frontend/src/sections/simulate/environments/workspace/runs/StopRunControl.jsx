@@ -29,6 +29,7 @@ export default function StopRunControl({
   runStatus = null,
   stopRequested = false,
   onStopRequested,
+  liveViewEnabled = false,
   label = "Stop",
 }) {
   const isServerStopRequested =
@@ -45,6 +46,7 @@ export default function StopRunControl({
       label={label}
       stopRequested={isServerStopRequested}
       onStopRequested={onStopRequested}
+      liveViewEnabled={liveViewEnabled}
     />
   );
 }
@@ -55,10 +57,17 @@ StopRunControl.propTypes = {
   runStatus: PropTypes.string,
   stopRequested: PropTypes.bool,
   onStopRequested: PropTypes.func,
+  liveViewEnabled: PropTypes.bool,
   label: PropTypes.string,
 };
 
-function StopRunButton({ executionId, label, stopRequested, onStopRequested }) {
+function StopRunButton({
+  executionId,
+  label,
+  stopRequested,
+  onStopRequested,
+  liveViewEnabled,
+}) {
   const [confirming, setConfirming] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const submittingRef = useRef(false);
@@ -66,6 +75,8 @@ function StopRunButton({ executionId, label, stopRequested, onStopRequested }) {
   const activeExecutionIdRef = useRef(executionId);
   const requestGenerationRef = useRef(0);
   const wasStopRequestedRef = useRef(stopRequested);
+  const liveViewEnabledRef = useRef(liveViewEnabled);
+  liveViewEnabledRef.current = liveViewEnabled;
   const queryClient = useQueryClient();
   const cancel = useCancelExecution({
     errorHandled: true,
@@ -74,9 +85,11 @@ function StopRunButton({ executionId, label, stopRequested, onStopRequested }) {
       queryClient.invalidateQueries({
         queryKey: ["simulation-run-results-v3", submittedExecutionId],
       });
-      queryClient.invalidateQueries({
-        queryKey: liveRunKey(submittedExecutionId),
-      });
+      if (liveViewEnabledRef.current) {
+        queryClient.invalidateQueries({
+          queryKey: liveRunKey(submittedExecutionId),
+        });
+      }
     },
   });
   const { canRun } = useSimulationAccess();
@@ -120,6 +133,7 @@ function StopRunButton({ executionId, label, stopRequested, onStopRequested }) {
     setConfirming(false);
     if (!canRun || isStopLocked || submittingRef.current) return;
     const submittedExecutionId = executionId;
+    const submittedLiveViewEnabled = liveViewEnabled;
     requestGenerationRef.current += 1;
     const requestGeneration = requestGenerationRef.current;
     submittingRef.current = true;
@@ -134,6 +148,11 @@ function StopRunButton({ executionId, label, stopRequested, onStopRequested }) {
           return;
         }
         submittingRef.current = false;
+        if (!submittedLiveViewEnabled) {
+          notistack.enqueueSnackbar(LIVE_STOP_COPY.legacyStopSuccessToast, {
+            variant: "success",
+          });
+        }
         onStopRequested?.();
       },
       // A 409 is the server declining to stop this run (a finished run whose
@@ -192,7 +211,9 @@ function StopRunButton({ executionId, label, stopRequested, onStopRequested }) {
         title={LIVE_STOP_COPY.confirmTitle}
         content={
           <Typography component="span" sx={{ typography: "s2" }}>
-            {LIVE_STOP_COPY.confirmBody}
+            {liveViewEnabled
+              ? LIVE_STOP_COPY.confirmBody
+              : LIVE_STOP_COPY.legacyConfirmBody}
           </Typography>
         }
         action={
@@ -217,4 +238,5 @@ StopRunButton.propTypes = {
   label: PropTypes.string.isRequired,
   stopRequested: PropTypes.bool.isRequired,
   onStopRequested: PropTypes.func,
+  liveViewEnabled: PropTypes.bool.isRequired,
 };

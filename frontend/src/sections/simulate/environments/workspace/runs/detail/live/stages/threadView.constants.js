@@ -1,8 +1,3 @@
-export const CHAT_TRANSCRIPT_VARIANT = Object.freeze({
-  LIST: "list",
-  THREAD: "thread",
-});
-
 export const LIVE_TURN_ROLE = Object.freeze({
   CALLER: "caller",
   AGENT: "agent",

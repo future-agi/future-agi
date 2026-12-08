@@ -183,7 +183,7 @@ export const ShareDialogFrame = ({
             </Box>
             <Box sx={{ minWidth: 0 }}>
               <Typography
-                sx={{ fontSize: 13, fontWeight: 600, color: "text.primary" }}
+                sx={{ fontSize: 12, fontWeight: 600, color: "text.primary" }}
               >
                 {title}
               </Typography>
@@ -291,7 +291,7 @@ export const ShareDialogFrame = ({
                   variant="text"
                   onClick={onNoticeAction}
                   disabled={noticeActionDisabled}
-                  sx={{ flexShrink: 0 }}
+                  sx={{ textTransform: "none", fontSize: 12, flexShrink: 0 }}
                 >
                   {notice.action}
                 </Button>

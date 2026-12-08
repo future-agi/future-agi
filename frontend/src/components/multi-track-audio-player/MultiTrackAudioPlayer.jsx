@@ -127,13 +127,14 @@ const MultiTrackAudioPlayer = ({
     medias.forEach((media) => media.addEventListener("pause", onMediaPause));
 
     const tracks = playable.map(({ url, color, name, peaks }, index) => {
-      const baseColor = color || fallbackWaveColor;
-      const waveColor = isDarkMode ? alpha(baseColor, 0.42) : baseColor;
+      const darkBaseColor = color || fallbackWaveColor;
+      const lightBaseColor = color || "#94A3B8";
+      const waveColor = isDarkMode ? alpha(darkBaseColor, 0.42) : lightBaseColor;
       const progressColor = isDarkMode
-        ? baseColor
-        : baseColor.startsWith("#")
-          ? darkenColor(baseColor, 0.5, 0.5)
-          : alpha(baseColor, 0.65);
+        ? darkBaseColor
+        : lightBaseColor.startsWith("#")
+          ? darkenColor(lightBaseColor, 0.5, 0.5)
+          : alpha(lightBaseColor, 0.65);
       return {
       id: `track-${index}`,
       url,
@@ -338,7 +339,10 @@ const MultiTrackAudioPlayer = ({
             <Iconify
               icon={isPlaying ? "solar:pause-linear" : "solar:play-linear"}
               width={20}
-              sx={{ color: "text.primary", pointerEvents: "none" }}
+              sx={{
+                ...(isDarkMode ? { color: "text.primary" } : {}),
+                pointerEvents: "none",
+              }}
             />
           </IconButton>
           <ShowComponent condition={allowDownload && isReady}>

@@ -97,7 +97,6 @@ const avoidRedirect = [
   "/auth/jwt/two-factor",
   "/auth/jwt/org-removed",
   "/shared/",
-  "/shared-runs/",
 ];
 
 const usesContextCredential = (config) =>
@@ -176,11 +175,9 @@ axiosInstance.interceptors.response.use(
 
     // A signed-out viewer of a shared link has no session to refresh or end:
     // let the page show its own "Sign in required" screen.
-    const isSharedPublicPath =
-      window.location.pathname.startsWith("/shared/") ||
-      window.location.pathname.startsWith("/shared-runs/");
     const signedOutOnSharedLink =
-      isSharedPublicPath && (!getRememberMe() || !getRefreshToken());
+      window.location.pathname.startsWith("/shared/") &&
+      (!getRememberMe() || !getRefreshToken());
 
     // A dead session token on a shared link (nothing to refresh it with)
     // turns even a public link into a 401. Drop the session and ask once

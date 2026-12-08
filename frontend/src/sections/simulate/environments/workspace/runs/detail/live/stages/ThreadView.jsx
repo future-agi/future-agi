@@ -9,7 +9,7 @@ import {
 import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import usePrefersReducedMotion from "src/sections/simulate/environments/components/usePrefersReducedMotion";
-import ChatTranscriptPane from "../../ChatTranscriptPane";
+import LiveThreadTranscript from "./LiveThreadTranscript";
 import { useLiveParticipantsHost } from "../participants/LiveParticipantsContext";
 import LiveParticipantsStrip from "../participants/LiveParticipantsStrip";
 import {
@@ -24,7 +24,6 @@ import {
 import { registerStage } from "../stageFor";
 import { LIVE_STAGE_TYPE } from "../stageRegistry.constants";
 import {
-  CHAT_TRANSCRIPT_VARIANT,
   LIVE_TOOL_CALL_STATUS,
   LIVE_TURN_ROLE,
   NEAR_BOTTOM_THRESHOLD_PX,
@@ -638,14 +637,8 @@ export function ThreadView({
             onRetry={onRetryEvidence}
           />
         ) : (
-          <ChatTranscriptPane
+          <LiveThreadTranscript
             turns={transcriptTurns}
-            customerName={leadLabel}
-            participants={[]}
-            hasCustomer
-            variant={CHAT_TRANSCRIPT_VARIANT.THREAD}
-            showFilterBar={false}
-            expandableToolCalls
             flaggedIndices={flaggedTurnSet}
             focusRow={focusRow}
             roleLabels={THREAD_ROLE_LABELS}

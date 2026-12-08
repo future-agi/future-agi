@@ -426,6 +426,7 @@ export default function RunTraceTable({
   finishedOnly = false,
   liveTrials = null,
   finishedCount = null,
+  liveViewEnabled = false,
 }) {
   const [groupBy, setGroupBy] = useState("goal");
   // The eval column whose ⋮ menu is open: { evalId, name, anchorEl } or null.
@@ -609,6 +610,7 @@ export default function RunTraceTable({
     ...listQuery,
     keepPrevious: true,
     ...(emptyFinishedScope ? { enabled: false } : {}),
+    ...(liveViewEnabled ? { liveViewEnabled: true } : {}),
   });
 
   const projected = useMemo(() => {
@@ -1385,4 +1387,5 @@ RunTraceTable.propTypes = {
   finishedOnly: PropTypes.bool,
   liveTrials: PropTypes.arrayOf(PropTypes.object),
   finishedCount: PropTypes.number,
+  liveViewEnabled: PropTypes.bool,
 };

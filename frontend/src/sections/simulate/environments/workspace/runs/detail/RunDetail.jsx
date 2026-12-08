@@ -142,6 +142,64 @@ function LiveRunViewFallback() {
   );
 }
 
+function RunDetailCapabilityLoadingSkeleton({ onBack, creditBanner }) {
+  return (
+    <Box
+      data-testid="run-detail-loading"
+      sx={{
+        display: "flex",
+        flexDirection: "column",
+        height: "100%",
+        minHeight: 0,
+      }}
+    >
+      <Stack
+        direction="row"
+        alignItems="center"
+        spacing={2}
+        sx={{
+          px: 3,
+          py: 1.25,
+          borderBottom: "1px solid",
+          borderColor: "divider",
+          flexShrink: 0,
+        }}
+      >
+        <IconButton size="small" onClick={onBack} aria-label="Back">
+          <Iconify
+            icon="solar:alt-arrow-left-linear"
+            width={18}
+            sx={{ color: "text.subtitle" }}
+          />
+        </IconButton>
+        <Box flex={1} minWidth={0}>
+          <Stack direction="row" alignItems="center" spacing={1}>
+            <Skeleton
+              variant="rounded"
+              width={72}
+              height={18}
+              data-testid="run-title-skeleton"
+            />
+          </Stack>
+          <Box sx={{ height: 16, display: "flex", alignItems: "center" }}>
+            <Skeleton variant="rounded" width={200} height={10} />
+          </Box>
+        </Box>
+      </Stack>
+      {creditBanner}
+      <Stack spacing={2} sx={{ p: 3, flex: 1, minHeight: 0 }}>
+        <Skeleton variant="rounded" width={220} height={32} />
+        <Skeleton variant="rounded" height={280} />
+      </Stack>
+    </Box>
+  );
+}
+
+RunDetailCapabilityLoadingSkeleton.propTypes = {
+  onBack: PropTypes.func.isRequired,
+  creditBanner: PropTypes.node,
+};
+
 function BenchmarkRunOfficialScore({ envId, executionId, live }) {
   const benchmarkReport = useHarnessRunReport(envId, executionId, null, {
     live,
@@ -203,13 +261,16 @@ export default function RunDetail({
   const [allEvalsKey, setAllEvalsKey] = useState(0);
   // The exact query the trace table reads, or null when it isn't mounted.
   const [tableQuery, setTableQuery] = useState(null);
+  const { allowed: liveViewAllowed, isLoading: liveViewLoading = false } =
+    useFeatureAllowed(CAPABILITY.SIMULATE_LIVE_VIEW);
   // The open call, where it was opened from ("table", "analytics" or "link")
   // and, after a prev/next step, the table page it sits on so the table can
   // follow. Mirrored in `?rowId=`.
   const { openCall, showCall, openById, openingId } = useOpenCallParam({
     executionId,
     tableQuery,
-    tableShown: tab === "tasks",
+    tableShown: tab === "tasks" && !liveViewLoading,
+    liveViewEnabled: liveViewAllowed,
   });
   const [debugging, setDebugging] = useState(false);
   const [costDrawerOpen, setCostDrawerOpen] = useState(false);
@@ -219,9 +280,6 @@ export default function RunDetail({
   // Set by Run Epoch: the imported failing cases the fix starts from.
   const [fixTargets, setFixTargets] = useState(null);
   const [exporting, setExporting] = useState(false);
-  const { allowed: liveViewAllowed } = useFeatureAllowed(
-    CAPABILITY.SIMULATE_LIVE_VIEW,
-  );
   const liveRun = useLiveRun(executionId, {
     enabled: liveViewAllowed && Boolean(executionId),
   });
@@ -301,6 +359,7 @@ export default function RunDetail({
     openCall,
     tableQuery,
     live: identity?.status === "running",
+    liveViewEnabled: liveViewAllowed,
     onStep: showCall,
   });
   const openTask = callNav.openRow ?? openCall?.task ?? null;
@@ -571,6 +630,15 @@ export default function RunDetail({
       setExporting(false);
     }
   };
+
+  if (liveViewLoading) {
+    return (
+      <RunDetailCapabilityLoadingSkeleton
+        onBack={back}
+        creditBanner={creditBanner}
+      />
+    );
+  }
 
   if (showLiveView) {
     return (
@@ -962,6 +1030,7 @@ export default function RunDetail({
                   executionId={executionId}
                   stoppable={!!identity?.stoppable}
                   runStatus={identity?.status}
+                  liveViewEnabled={liveViewAllowed}
                   label="Stop simulation"
                 />
               )}
@@ -1125,6 +1194,7 @@ export default function RunDetail({
               <RunTraceTable
                 key={tableHandoff.seq}
                 executionId={executionId}
+                liveViewEnabled={liveViewAllowed}
                 finishedOnly={
                   showLiveResultsHeader && liveHandoff.summary.unfinished > 0
                 }

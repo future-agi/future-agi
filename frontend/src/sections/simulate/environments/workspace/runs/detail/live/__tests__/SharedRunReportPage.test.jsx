@@ -106,10 +106,6 @@ function renderReportRoute(initialUrl) {
           <MemoryRouter initialEntries={[initialUrl]}>
             <Routes>
               <Route
-                path="/shared-runs/:token"
-                element={<SharedRunReportPage />}
-              />
-              <Route
                 path="/shared/runs/:token"
                 element={<SharedRunReportPage />}
               />
@@ -152,8 +148,8 @@ describe("SharedRunReportPage (T18, E2E-15)", () => {
     server.close();
   });
 
-  it("renders finished run results cleanly on /shared-runs/:token with zero Stop, Run again, or Listen live controls", async () => {
-    renderReportRoute(`/shared-runs/${LIVE_VIEW_IDS.shareToken}`);
+  it("renders finished run results cleanly on /shared/runs/:token with zero Stop, Run again, or Listen live controls", async () => {
+    renderReportRoute(`/shared/runs/${LIVE_VIEW_IDS.shareToken}`);
 
     expect(
       await screen.findByRole(
@@ -209,21 +205,8 @@ describe("SharedRunReportPage (T18, E2E-15)", () => {
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
   });
 
-  it("also renders via the backend-generated /shared/runs/:token path", async () => {
-    renderReportRoute(`/shared/runs/${LIVE_VIEW_IDS.shareToken}`);
-
-    expect(
-      await screen.findByRole(
-        "heading",
-        { name: "Customer Support Line" },
-        { timeout: 10000 },
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Eligible refund request")).toBeInTheDocument();
-  });
-
   it("filters and searches trials read-only and restores rows with Clear filters", async () => {
-    renderReportRoute(`/shared-runs/${LIVE_VIEW_IDS.shareToken}`);
+    renderReportRoute(`/shared/runs/${LIVE_VIEW_IDS.shareToken}`);
 
     await screen.findByText("Eligible refund request", {}, { timeout: 10000 });
     const user = userEvent.setup();
@@ -258,7 +241,7 @@ describe("SharedRunReportPage (T18, E2E-15)", () => {
   });
 
   it("renders a clean revoked/expired 404 state without leaking backend text", async () => {
-    renderReportRoute("/shared-runs/shr_revoked_token");
+    renderReportRoute("/shared/runs/shr_revoked_token");
 
     expect(
       await screen.findByRole("heading", {
@@ -293,7 +276,7 @@ describe("SharedRunReportPage (T18, E2E-15)", () => {
       }),
     );
 
-    renderReportRoute(`/shared-runs/${LIVE_VIEW_IDS.shareToken}`);
+    renderReportRoute(`/shared/runs/${LIVE_VIEW_IDS.shareToken}`);
 
     expect(
       await screen.findByRole("heading", {
@@ -329,7 +312,7 @@ describe("SharedRunReportPage (T18, E2E-15)", () => {
       ),
     );
 
-    renderReportRoute(`/shared-runs/${LIVE_VIEW_IDS.shareToken}`);
+    renderReportRoute(`/shared/runs/${LIVE_VIEW_IDS.shareToken}`);
 
     await screen.findByRole(
       "heading",
@@ -379,7 +362,7 @@ describe("SharedRunReportPage (T18, E2E-15)", () => {
       ),
     );
 
-    renderReportRoute(`/shared-runs/${LIVE_VIEW_IDS.shareToken}`);
+    renderReportRoute(`/shared/runs/${LIVE_VIEW_IDS.shareToken}`);
 
     expect(
       await screen.findByText("Scenario #1", {}, { timeout: 10000 }),
@@ -448,7 +431,7 @@ describe("SharedRunReportPage (T18, E2E-15)", () => {
       ),
     );
 
-    renderReportRoute(`/shared-runs/${LIVE_VIEW_IDS.shareToken}`);
+    renderReportRoute(`/shared/runs/${LIVE_VIEW_IDS.shareToken}`);
     expect(
       await screen.findByText("Duration from duration_ms"),
     ).toBeInTheDocument();
@@ -457,10 +440,7 @@ describe("SharedRunReportPage (T18, E2E-15)", () => {
     expect(screen.getByText("1m 5s")).toBeInTheDocument();
   });
 
-  it("redacts run share tokens from analytics URLs on both public route patterns", () => {
-    expect(analyticsUrl(`/shared-runs/${LIVE_VIEW_IDS.shareToken}`)).toBe(
-      "/shared-runs/:token",
-    );
+  it("redacts run share tokens from analytics URLs on the public /shared/runs/:token route", () => {
     expect(analyticsUrl(`/shared/runs/${LIVE_VIEW_IDS.shareToken}`)).toBe(
       "/shared/runs/:token",
     );

@@ -73,6 +73,9 @@ export const LIVE_STOP_COPY = Object.freeze({
   confirmTitle: "Stop this run?",
   confirmBody:
     "No new calls start. Calls in progress end; finished ones are kept. You can retry the unfinished ones after.",
+  legacyConfirmBody:
+    "The simulation will be cancelled and won't finish. Results it has already produced are kept.",
+  legacyStopSuccessToast: "Cancelling the run",
   confirmAction: "Stop run",
   retriedAfterStop: (count) => `${count} retried after the stop`,
   defaultProvider: "the provider",

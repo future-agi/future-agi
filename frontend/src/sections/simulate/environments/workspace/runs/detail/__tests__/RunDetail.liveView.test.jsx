@@ -628,4 +628,100 @@ describe("RunDetail liveView feature gate and production mounts", () => {
     expect(screen.queryByTestId("live-run-view-loading")).toBeNull();
     expect(screen.getByTestId("legacy-run-trace-table")).toBeInTheDocument();
   });
+
+  it("renders a neutral loading skeleton without flashing legacy or live views while capabilities are loading", () => {
+    mockUseFeatureAllowed.mockReturnValue({
+      allowed: false,
+      isLoading: true,
+      isError: false,
+    });
+    mockUseRunDetail.mockReturnValue({
+      identity: RUNNING_IDENTITY,
+      stats: STATS,
+      isLoading: false,
+    });
+    mockUseLiveRun.mockReturnValue({
+      snapshot: null,
+      run: null,
+      trials: [],
+      serverNow: null,
+      isTerminal: false,
+      isLoading: false,
+      isPollingFallback: false,
+      error: null,
+    });
+
+    const { container } = renderRunDetail();
+
+    expect(screen.getByTestId("run-detail-loading")).toBeInTheDocument();
+    expect(screen.getByTestId("run-title-skeleton")).toBeInTheDocument();
+    expect(screen.queryByTestId("legacy-run-trace-table")).toBeNull();
+    expect(screen.queryByRole("tab", { name: /Test runs/i })).toBeNull();
+    expect(screen.queryByTestId("live-run-view")).toBeNull();
+    expect(container.querySelectorAll("[data-testid^=\"live-\"]")).toHaveLength(
+      0,
+    );
+    expect(
+      container.querySelectorAll("[data-testid^=\"run-results-\"]"),
+    ).toHaveLength(0);
+    expect(mockUseLiveRun).toHaveBeenCalledWith(
+      LIVE_VIEW_IDS.testExecutionId,
+      expect.objectContaining({ enabled: false }),
+    );
+  });
+
+  it("transitions from capability loading skeleton directly into LiveRunView without flashing legacy UI", async () => {
+    mockUseFeatureAllowed.mockReturnValue({
+      allowed: false,
+      isLoading: true,
+      isError: false,
+    });
+    mockUseRunDetail.mockReturnValue({
+      identity: RUNNING_IDENTITY,
+      stats: STATS,
+      isLoading: false,
+    });
+    mockUseLiveRun.mockReturnValue({
+      snapshot: LIVE_VIEW_FIXTURES.snapshotRunning,
+      run: LIVE_VIEW_FIXTURES.snapshotRunning.run,
+      trials: LIVE_VIEW_FIXTURES.snapshotRunning.trials,
+      serverNow: LIVE_VIEW_FIXTURES.snapshotRunning.server_now,
+      isTerminal: false,
+      isLoading: false,
+      isPollingFallback: false,
+      error: null,
+    });
+
+    const { rerender } = renderRunDetail();
+    expect(screen.getByTestId("run-detail-loading")).toBeInTheDocument();
+    expect(screen.queryByTestId("legacy-run-trace-table")).toBeNull();
+
+    mockUseFeatureAllowed.mockReturnValue({
+      allowed: true,
+      isLoading: false,
+      isError: false,
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    rerender(
+      <ThemeProvider theme={theme}>
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter>
+            <RunDetail
+              env={ENV}
+              testId={LIVE_VIEW_IDS.runTestId}
+              executionId={LIVE_VIEW_IDS.testExecutionId}
+              backed
+            />
+          </MemoryRouter>
+        </QueryClientProvider>
+      </ThemeProvider>,
+    );
+
+    expect(await screen.findByTestId("live-run-view")).toBeInTheDocument();
+    expect(screen.queryByTestId("run-detail-loading")).toBeNull();
+    expect(screen.queryByTestId("legacy-run-trace-table")).toBeNull();
+  });
 });
