@@ -22,7 +22,11 @@ from tracer.models.project import Project
 from tracer.models.trace import Trace
 from tracer.services.clickhouse.v2.curated_writer import CuratedEndUser
 from tracer.services.clickhouse.v2.deterministic_id import deterministic_end_user_id
-from tracer.tests.id_tokens import TEST_ID_TOKEN_SECRET, expected_id_token
+from tracer.tests.id_tokens import (
+    TEST_ID_TOKEN_SECRET,
+    assert_collision_logged,
+    expected_id_token,
+)
 from tracer.utils import langfuse_upsert, pii_scrubber, pii_settings
 from tracer.utils.adapters.base import guess_provider
 from tracer.views import langfuse_ingestion
@@ -587,9 +591,13 @@ def test_colliding_observation_ids_refuse_the_ingestion_request(
 ):
     analyzer = _engines(monkeypatch)
     analyzer.analyze.side_effect = _find_hits
-    _project(organization, workspace, redact=True)
+    project = _project(organization, workspace, redact=True)
     events = _trace_events("trace-1", EMAIL) + _trace_events("trace-2", TOKEN)
-    response = _post(_client(api_client, organization, workspace), events)
+    client = _client(api_client, organization, workspace)
+    with capture_logs() as logs:
+        response = _post(client, events)
+
+    assert_collision_logged(logs, project, EMAIL, TOKEN)
     assert response.status_code == 400, response.content
     assert b"Observation ids must remain distinct" in response.content
     assert EMAIL.encode() not in response.content

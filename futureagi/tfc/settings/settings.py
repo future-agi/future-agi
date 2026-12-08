@@ -1022,7 +1022,8 @@ VAPI_PHONE_NUMBER_ID = os.getenv("VAPI_PHONE_NUMBER_ID", "")
 # HMAC secret for webhook signature verification (configure in VAPI dashboard)
 VAPI_WEBHOOK_SECRET = os.getenv("VAPI_WEBHOOK_SECRET", "")
 
-# Shared with the collector; an empty value selects plain redaction tokens.
+# Span-row id redaction key: the backend and collector use it to key id tokens
+# in redacted spans. It is not an OIDC or sign-in token secret.
 ID_TOKEN_SECRET = os.getenv("ID_TOKEN_SECRET", "")
 
 # Internal API authentication (shared secret for service-to-service calls)

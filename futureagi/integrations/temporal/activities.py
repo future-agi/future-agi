@@ -8,6 +8,7 @@ from django.db.models import F, Q
 
 from tfc.temporal.drop_in.decorator import temporal_activity
 from tracer.utils.langfuse_upsert import (
+    LangfuseIdCollisionError,
     langfuse_pii_redaction_enabled,
     redact_langfuse_traces,
     upsert_langfuse_trace,
@@ -722,6 +723,8 @@ def _redaction_failure_message(
 
 
 def _log_redaction_failure(connection_id, trace_id, exc, *, stage):
+    if isinstance(exc, LangfuseIdCollisionError):
+        return  # Already counted at the collision check; do not log the trace id.
     # The error type only, without a traceback: nothing of the trace is logged.
     logger.warning(
         "langfuse_sync_trace_redaction_failed",

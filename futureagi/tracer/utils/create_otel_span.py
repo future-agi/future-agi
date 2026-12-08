@@ -472,8 +472,9 @@ class SpanFieldValueError(ValueError):
 
 
 class SpanIdCollisionError(SpanFieldValueError):
-    """Two different ids of a request would be stored as the same value. Like its
-    base, it names the field and never carries a value."""
+    """Two different ids would be stored as one. The check logs the rejection;
+    callers can return the field-only message without logging it again.
+    """
 
 
 def _check_choice_fields(row: dict) -> None:
@@ -554,12 +555,22 @@ def _sent_ids(row: dict) -> dict:
     }
 
 
-def _check_id_collisions(ids: Iterable[tuple[str, object, object]]) -> None:
+def log_span_id_collision(project_pk: object) -> None:
+    """Emit one countable event per rejected request or batch."""
+    logger.warning(
+        "span_ingest_rejected",
+        project_id=str(project_pk),
+        reason="span_id_collision",
+    )
+
+
+def _check_id_collisions(ids: Iterable[tuple[dict, str, object]]) -> None:
     """Refuse ambiguous span ids before any row is written, in either token mode."""
     sent_by_stored: dict[str, str] = {}
-    for field, raw, stored in ids:
+    for row, field, raw in ids:
         raw_text = str(raw)
-        if sent_by_stored.setdefault(str(stored), raw_text) != raw_text:
+        if sent_by_stored.setdefault(str(row[field]), raw_text) != raw_text:
+            log_span_id_collision(row["project"].pk)
             raise SpanIdCollisionError(
                 f"{field}: two different ids would be stored as the same value"
             )
@@ -568,7 +579,7 @@ def _check_id_collisions(ids: Iterable[tuple[str, object, object]]) -> None:
 def check_otel_id_collisions(spans: list, parsed: list) -> None:
     """Compare sent span and parent ids with the ids conversion is about to store."""
     _check_id_collisions(
-        (field, span[key], result["observation_span"][field])
+        (result["observation_span"], field, span[key])
         for span, result in zip(spans, parsed, strict=True)
         for field, key in (("id", "span_id"), ("parent_span_id", "parent_id"))
         if span.get(key) is not None
@@ -859,7 +870,7 @@ def scrub_pii_in_span_rows(rows: list[dict]) -> None:
             f"PII redaction failed ({type(exc).__name__}); the value is not stored."
         ) from None
     _check_id_collisions(
-        (field, raw, row[field])
+        (row, field, raw)
         for row, ids in zip(rows, sent, strict=True)
         for field, raw in ids.items()
     )

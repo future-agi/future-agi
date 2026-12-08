@@ -21,7 +21,11 @@ from tracer.models.project import Project
 from tracer.models.trace import Trace
 from tracer.services.clickhouse.v2.curated_writer import CuratedEndUser
 from tracer.services.clickhouse.v2.deterministic_id import deterministic_end_user_id
-from tracer.tests.id_tokens import TEST_ID_TOKEN_SECRET, expected_id_token
+from tracer.tests.id_tokens import (
+    TEST_ID_TOKEN_SECRET,
+    assert_collision_logged,
+    expected_id_token,
+)
 from tracer.utils import create_otel_span as otel_span_module
 from tracer.utils import pii_scrubber
 from tracer.utils.create_otel_span import (
@@ -1655,13 +1659,21 @@ def test_langfuse_attributes_in_both_stored_copies(
 def test_plain_id_collision_refuses_all_prepared_spans(
     trace_write_client, organization, workspace, engines
 ):
+    first_project = _project(organization, workspace, redaction=False)
     project = _project(organization, workspace, redaction=True)
-    spans = [{**_span(project), "span_id": raw} for raw in (EMAIL, EMAIL_2)]
-    with mock.patch.object(concurrent.futures, "ThreadPoolExecutor", _InlinePool):
+    spans = [_span(first_project)]
+    spans.extend({**_span(project), "span_id": raw} for raw in (EMAIL, EMAIL_2))
+    with (
+        mock.patch.object(concurrent.futures, "ThreadPoolExecutor", _InlinePool),
+        capture_logs() as logs,
+    ):
         response = trace_write_client.post(SINGLE_SPAN_INGEST, spans, format="json")
+
+    assert_collision_logged(logs, project, EMAIL, EMAIL_2)
     assert response.status_code == 400, response.content
     assert b"two different ids would be stored as the same value" in response.content
-    assert not ObservationSpan.all_objects.filter(project=project).exists()
+    written = ObservationSpan.all_objects.filter(project__in=[first_project, project])
+    assert not written.exists()
 
 
 @pytest.mark.django_db

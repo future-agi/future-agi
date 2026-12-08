@@ -26,7 +26,11 @@ from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
 from tracer.serializers.observation_span import ObservationSpanSerializer
-from tracer.tests.id_tokens import TEST_ID_TOKEN_SECRET, expected_id_token
+from tracer.tests.id_tokens import (
+    TEST_ID_TOKEN_SECRET,
+    assert_collision_logged,
+    expected_id_token,
+)
 from tracer.utils import create_otel_span, pii_scrubber
 from tracer.utils.attribute_accessor import get_span_attributes
 from tracer.utils.otel import calculate_cost_from_tokens
@@ -1075,7 +1079,10 @@ def test_stored_ids_use_only_the_id_token_secret(auth_client, project, trace, se
 def test_plain_id_collision_refuses_the_entire_bulk_create(auth_client, project, trace):
     _redaction(project, True)
     rows = [_span(project, trace, span_id) for span_id in ("keep", EMAIL, EMAIL_2)]
-    response = _post(auth_client, rows)
+    with capture_logs() as logs:
+        response = _post(auth_client, rows)
+
+    assert_collision_logged(logs, project, EMAIL, EMAIL_2)
 
     assert response.status_code == 400, response.content
     assert b"two different ids would be stored as the same value" in response.content
@@ -1122,10 +1129,7 @@ def test_two_ids_of_a_request_that_would_be_stored_as_one_are_refused(
     assert EMAIL not in body
     assert token_id not in body
     assert not ObservationSpan.all_objects.filter(id=token_id).exists()
-    rejected = [e for e in logs if e["event"] == "span_field_value_rejected"]
-    assert len(rejected) == 1
-    assert rejected[0]["error_type"] == "SpanIdCollisionError"
-    assert EMAIL not in json.dumps(logs, default=str)
+    assert_collision_logged(logs, project, EMAIL, token_id)
 
 
 def test_an_id_already_stored_is_refused_without_its_value(auth_client, project, trace):
@@ -1240,10 +1244,7 @@ def test_a_tokenised_parent_or_eval_id_equal_to_a_literal_id_is_refused(
     assert literal not in body
     written = ObservationSpan.all_objects.filter(id__in=["bulk-pii-cross", literal])
     assert not written.exists()
-    rejected = [e for e in logs if e["event"] == "span_field_value_rejected"]
-    assert len(rejected) == 1
-    assert rejected[0]["error_type"] == "SpanIdCollisionError"
-    assert EMAIL not in json.dumps(logs, default=str)
+    assert_collision_logged(logs, project, EMAIL, literal)
 
 
 def test_overlapping_values_in_an_id_become_one_token_and_nothing_of_either_remains():

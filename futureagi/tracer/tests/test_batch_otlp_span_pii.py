@@ -24,7 +24,11 @@ from model_hub.models.ai_model import AIModel
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.services.clickhouse.v2.deterministic_id import deterministic_end_user_id
-from tracer.tests.id_tokens import TEST_ID_TOKEN_SECRET, expected_id_token
+from tracer.tests.id_tokens import (
+    TEST_ID_TOKEN_SECRET,
+    assert_collision_logged,
+    expected_id_token,
+)
 from tracer.utils import pii_scrubber, trace_ingestion
 from tracer.utils.create_otel_span import (
     create_single_otel_span,
@@ -363,9 +367,7 @@ def test_plain_id_collision_refuses_the_otlp_batch(
             str(workspace.pk),
             "protobuf",
         )
-    (dropped,) = [e for e in logs if e["event"] == "pii_scrub_batch_dropped"]
-    assert dropped["error"] == "id: two different ids would be stored as the same value"
-    assert not dropped.get("exc_info")
+    assert_collision_logged(logs, project, *ids)
     assert not ObservationSpan.all_objects.filter(project=project).exists()
 
 

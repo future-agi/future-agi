@@ -1,9 +1,12 @@
+import structlog
 from django.apps import AppConfig
+from django.conf import settings
 
 
 class SdkConfig(AppConfig):
     default_auto_field = "django.db.models.BigAutoField"
     name = "tracer"
+    _warned_unset_id_token_secret = False
 
     def ready(self):
         # Import all model modules so Django discovers them.
@@ -59,3 +62,9 @@ class SdkConfig(AppConfig):
         )
 
         register_deletion_hooks()
+
+        if not settings.ID_TOKEN_SECRET and not self._warned_unset_id_token_secret:
+            structlog.get_logger(__name__).warning(
+                "ID_TOKEN_SECRET is unset; plain entity tokens will be used."
+            )
+            self._warned_unset_id_token_secret = True

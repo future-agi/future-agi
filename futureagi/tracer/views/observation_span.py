@@ -209,6 +209,7 @@ from tracer.utils.bounded_csv import (
 )
 from tracer.utils.create_otel_span import (
     SpanFieldValueError,
+    SpanIdCollisionError,
     check_otel_id_collisions,
     prepare_otel_span,
     scrub_pii_in_otel_spans,
@@ -1866,7 +1867,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             )
         except SpanFieldValueError as e:
             # Nothing was stored. The message names the field, never its value.
-            logger.warning("span_field_value_rejected", error_type=type(e).__name__)
+            if not isinstance(e, SpanIdCollisionError):
+                logger.warning("span_field_value_rejected", error_type=type(e).__name__)
             return self._gm.bad_request(str(e))
         except NumberFieldError as e:
             # Nothing was stored. The message names the field, never its value.
@@ -1918,7 +1920,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         try:
             self._save_span(serializer)
         except Exception as exc:
-            logger.error("span_update_failed", error_type=type(exc).__name__)
+            if not isinstance(exc, SpanIdCollisionError):
+                logger.error("span_update_failed", error_type=type(exc).__name__)
             raise APIException("The span could not be updated.") from None
 
     def create(self, request, *args, **kwargs):
@@ -1930,7 +1933,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             span = self._save_span(serializer, **fields)
             return self._gm.success_response({"id": span.id}, status=201)
         except Exception as e:
-            logger.error("span_create_failed", error_type=type(e).__name__)
+            if not isinstance(e, SpanIdCollisionError):
+                logger.error("span_create_failed", error_type=type(e).__name__)
             return self._gm.bad_request(
                 f"Error creating observation span: {get_error_message('FAILED_CREATION_OBSERVATION_SPAN')}"
             )
@@ -2008,9 +2012,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.bad_request(str(e))
         except SpanFieldValueError as e:
             # The message names the field, never its value.
-            logger.warning(
-                "otel_span_field_value_rejected", error_type=type(e).__name__
-            )
+            if not isinstance(e, SpanIdCollisionError):
+                logger.warning(
+                    "otel_span_field_value_rejected", error_type=type(e).__name__
+                )
             return self._gm.bad_request(str(e))
         except ValueError as e:
             # The class only, and fixed text in the answer: conversion wraps the

@@ -34,7 +34,11 @@ from integrations.transformers.langfuse_transformer import LangfuseTransformer
 from model_hub.models.ai_model import AIModel
 from tracer.models.project import Project
 from tracer.models.trace import Trace
-from tracer.tests.id_tokens import TEST_ID_TOKEN_SECRET, expected_id_token
+from tracer.tests.id_tokens import (
+    TEST_ID_TOKEN_SECRET,
+    assert_collision_logged,
+    expected_id_token,
+)
 from tracer.utils import langfuse_upsert, pii_scrubber
 from tracer.utils.langfuse_upsert import upsert_langfuse_trace
 
@@ -912,6 +916,24 @@ class TestSyncPIIRedaction:
             stored = call.kwargs["assembled_trace"]
             assert stored["userId"] == expected
             _assert_redacted(stored)
+
+    @override_settings(ID_TOKEN_SECRET="")
+    def test_sync_logs_only_the_project_and_reason_for_an_id_collision(
+        self, monkeypatch, sync_env, integration_connection, int_project
+    ):
+        analyzer = _pii_engines(monkeypatch)
+        analyzer.analyze.side_effect = _pii_hits
+        self._set_redaction(int_project, True)
+        trace = _pii_trace("lf-collision-trace")
+        trace["observations"][0]["id"] = PII_EMAIL
+        trace["observations"].append({"id": PII_TOKEN})
+        self._serve(sync_env.svc, {trace["id"]: trace})
+
+        with capture_logs() as logs:
+            sync_integration_connection(str(integration_connection.id))
+
+        sync_env.upsert.assert_not_called()
+        assert_collision_logged(logs, int_project, PII_EMAIL, PII_TOKEN, trace["id"])
 
     def test_redaction_on_without_failures_advances_the_window(
         self, monkeypatch, sync_env, integration_connection, int_project

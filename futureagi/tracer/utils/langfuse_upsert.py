@@ -22,7 +22,11 @@ from tracer.services.clickhouse.v2.deterministic_id import (
     deterministic_trace_session_id,
 )
 from tracer.utils import pii_scrubber
-from tracer.utils.create_otel_span import redact_end_user_id, redact_span_id
+from tracer.utils.create_otel_span import (
+    log_span_id_collision,
+    redact_end_user_id,
+    redact_span_id,
+)
 from tracer.utils.pii_scrubber import PIIScrubError, scrub_pii_in_value
 from tracer.utils.pii_settings import get_pii_settings_for_projects
 
@@ -189,6 +193,7 @@ def redact_langfuse_traces(
         # Upserts group observations by stored id. Refuse an ambiguous mapping
         # before any trace is passed to the writer, including score references.
         if len(span_ids) != len({str(stored) for stored in span_ids.values()}):
+            log_span_id_collision(project_pk)
             raise LangfuseIdCollisionError(
                 "Two different observation ids would be stored as the same value."
             )
