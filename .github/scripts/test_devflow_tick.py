@@ -568,9 +568,17 @@ def rollup_issue(number, members, login=TRAIN_APP):
 def rollup_run(run_id, number, wf="backend-ci.yml", conclusion="failure", branch=None):
     """The pull_request run of rollup #number on its built head."""
     at = "2026-11-26T11:30:00Z"
-    return {"id": run_id, "head_sha": f"{number:040x}", "head_branch": branch or f"{t.TRAIN_BRANCH}r{number}",
-            "path": f".github/workflows/{wf}", "created_at": at, "updated_at": at,
-            "status": "completed", "conclusion": conclusion}
+    return {
+        "id": run_id,
+        "head_sha": f"{number:040x}",
+        "head_branch": branch or f"{t.TRAIN_BRANCH}r{number}",
+        "head_repository": {"full_name": "o/r"},
+        "path": f".github/workflows/{wf}",
+        "created_at": at,
+        "updated_at": at,
+        "status": "completed",
+        "conclusion": conclusion,
+    }
 
 
 def pr_shard_failed():
@@ -588,7 +596,21 @@ class RollupRuns(unittest.TestCase):
 
     def failures(self, issues, runs):
         jobs = {r["id"]: pr_shard_failed() for r in runs}
-        return t.rollup_failures(runs, jobs, t.rollup_members(issues, TRAIN_APP))
+        return t.rollup_failures(runs, jobs, t.rollup_members(issues, TRAIN_APP), "o/r")
+
+    def test_same_sha_and_branch_need_a_base_head_or_the_rollup_pr(self):
+        base = rollup_run(1, 81)
+        fork = dict(base, id=2, head_repository={"full_name": "fork/r"})
+        unknown = dict(base, id=3, head_repository=None, pull_requests=[{"number": 7}])
+        linked = dict(
+            base,
+            id=4,
+            head_repository=None,
+            head_branch=None,
+            pull_requests=[{"number": 81}],
+        )
+        fails = self.failures([rollup_issue(81, [3])], [fork, base, unknown, linked])
+        self.assertEqual([f["run"] for f in fails], [1, 4])
 
     def test_three_rollups_red_on_the_same_job_with_disjoint_members_trip(self):
         issues = [rollup_issue(80, [1, 2]), rollup_issue(81, [3]), rollup_issue(82, [4, 5])]
@@ -641,8 +663,17 @@ class RollupRuns(unittest.TestCase):
         lists = {
             "/repos/o/r/issues": (None, issues, None),
             "/repos/o/r/actions/workflows/backend-ci.yml/runs": (
-                "workflow_runs", [rollup_run(1, 80), rollup_run(2, 81), rollup_run(3, 82),
-                                  rollup_run(4, 99), rollup_run(5, 82, conclusion="success")], None),
+                "workflow_runs",
+                [
+                    rollup_run(1, 80),
+                    rollup_run(2, 81),
+                    rollup_run(3, 82),
+                    rollup_run(4, 99),
+                    rollup_run(5, 82, conclusion="success"),
+                    dict(rollup_run(6, 82), head_repository={"full_name": "fork/r"}),
+                ],
+                None,
+            ),
             "/repos/o/r/actions/workflows/e2e-ci.yml/runs": ("workflow_runs", [], None),
         }
         lists.update({f"/repos/o/r/actions/runs/{i}/jobs": ("jobs", pr_shard_failed(), None) for i in (1, 2, 3)})
@@ -653,7 +684,8 @@ class RollupRuns(unittest.TestCase):
         listing = next(c for c in api.calls if "/issues" in c)
         self.assertIn("labels=devflow%3Arollup", listing)
         self.assertIn("state=all", listing, "a red rollup is closed within a tick")
-        self.assertFalse(any("/runs/4/" in c or "/runs/5/" in c for c in api.calls), "not a rollup; green")
+        for skipped in (4, 5, 6):  # Not a rollup, green, or from a fork.
+            self.assertFalse(any(f"/runs/{skipped}/jobs" in c for c in api.calls))
         from unittest import mock
 
         class Down(FakeApi):

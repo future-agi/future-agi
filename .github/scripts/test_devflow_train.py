@@ -745,7 +745,32 @@ class FixtureChecks(train.GitHub):
         self.by_sha = {CHECK_HEAD_SHAS[k]: v for k, v in CHECK_HEADS.items()}
         self.by_sha[sha(70)] = CHECK_HEADS["re-run failed"]  # the rollup's head
 
+    @staticmethod
+    def suite_id(head, attempt):
+        return int(head, 16) * 1000 + attempt["suite"]
+
     def request(self, method, path, body=None, raw=False):
+        match = re.fullmatch(
+            r"repos/o/r/actions/runs\?head_sha=(\w+)&per_page=100&page=(\d+)", path
+        )
+        if match:
+            head, page = match.groups()
+            suites = {
+                self.suite_id(head, a): a.get("repo", "o/r")
+                for a in self.by_sha[head][0]
+            }
+            start = (int(page) - 1) * 100
+            return 200, {
+                "workflow_runs": [
+                    {
+                        "head_sha": head,
+                        "check_suite_id": key,
+                        "check_suite_node_id": f"CS_{key}",
+                        "head_repository": {"full_name": repo} if repo else None,
+                    }
+                    for key, repo in list(suites.items())[start : start + 100]
+                ]
+            }
         if path == "graphql":
             self.reads["graphql"] += 1
             if self.fail_graphql:
@@ -756,32 +781,73 @@ class FixtureChecks(train.GitHub):
                 self.reads["heads"].append(v[f"id{i}"].removeprefix("SCR_"))
                 out[f"h{i}"] = self.contexts(v[f"id{i}"].removeprefix("SCR_"), v[f"after{i}"])
             return 200, {"data": out}
+        status = re.fullmatch(r"repos/o/r/commits/(\w+)/status\?per_page=1", path)
+        if status:
+            states = {s for _, s in self.by_sha[status[1]][1]}
+            if states & {"FAILURE", "ERROR"}:
+                state = "failure"
+            else:
+                state = "success" if states == {"SUCCESS"} else "pending"
+            return 200, {"total_count": len(states), "state": state}
         match = re.fullmatch(
-            r"repos/o/r/commits/(\w+)/check-runs\?check_name=([^&]+)&app_id=(\d+)&filter=all&per_page=50", path
+            r"repos/o/r/commits/(\w+)/check-runs\?"
+            r"(?:check_name=([^&]+)&app_id=(\d+)&filter=all|filter=latest)"
+            r"&per_page=100&page=(\d+)",
+            path,
         )
         assert match, path
-        head, name, app = match.group(1), train.urllib.parse.unquote(match.group(2)), int(match.group(3))
+        head, name, app, page = match.groups()
         self.reads["rest"].append(head)
-        runs = [a for a in self.by_sha[head][0] if a["name"] == name and a["app"] == app]
-        return 200, {"check_runs": [
-            {"name": a["name"], "status": a["status"].lower(),
-             "conclusion": a["conclusion"].lower() if a["conclusion"] else None,
-             "started_at": a["started"], "completed_at": a["completed"], "app": {"id": a["app"]}}
-            for a in runs
-        ]}
+        if name is None:
+            runs = self.latest_attempts(head)
+        else:
+            name = train.urllib.parse.unquote(name)
+            runs = [
+                a
+                for a in self.by_sha[head][0]
+                if a["name"] == name and a["app"] == int(app)
+            ]
+        start = (int(page) - 1) * 100
+        return 200, {
+            "total_count": len(runs),
+            "check_runs": [
+                {
+                    "name": a["name"],
+                    "status": a["status"].lower(),
+                    "conclusion": a["conclusion"].lower() if a["conclusion"] else None,
+                    "started_at": a["started"],
+                    "completed_at": a["completed"],
+                    "app": {"id": a["app"]},
+                    "check_suite": {"id": self.suite_id(head, a)},
+                }
+                for a in runs[start : start + 100]
+            ],
+        }
 
-    def contexts(self, head, after):
-        attempts, statuses = self.by_sha[head]
-        last = {}  # each suite's latest attempt, and only its runs
+    def latest_attempts(self, head):
+        attempts, _ = self.by_sha[head]
+        last = {}
         for a in attempts:
             last[a["suite"]] = max(last.get(a["suite"], 0), a["number"])
-        latest = {(a["suite"], a["name"]): a for a in attempts if a["number"] == last[a["suite"]]}
+        return [a for a in attempts if a["number"] == last[a["suite"]]]
+
+    def contexts(self, head, after):
+        _, statuses = self.by_sha[head]
         nodes = [
-            {"__typename": "CheckRun", "name": a["name"], "status": a["status"], "conclusion": a["conclusion"],
-             "startedAt": a["started"], "completedAt": a["completed"],
-             "checkSuite": {"app": {"databaseId": a["app"]}}}
-            for a in latest.values()
-        ] + [{"__typename": "StatusContext"} for _ in statuses]
+            {
+                "__typename": "CheckRun",
+                "name": a["name"],
+                "status": a["status"],
+                "conclusion": a["conclusion"],
+                "startedAt": a["started"],
+                "completedAt": a["completed"],
+                "checkSuite": {
+                    "id": f"CS_{self.suite_id(head, a)}",
+                    "app": {"databaseId": a["app"]},
+                },
+            }
+            for a in self.latest_attempts(head)
+        ] + [{"__typename": "StatusContext", "state": s} for _, s in statuses]
         start = int(after or 0)
         end = start + train.CONTEXTS_PAGE
         return {"contexts": {"pageInfo": {"hasNextPage": end < len(nodes), "endCursor": str(end)},
@@ -860,6 +926,66 @@ class ChecksOverGraphQL(unittest.TestCase):
         self.assertEqual(checks["two suites, newest wins"]["E2E Tests Pass"], "failure")
         self.assertEqual(checks["skipped latest attempt: an older one decides"]["E2E Tests Pass"], "success")
         self.assertEqual(checks["re-run under way, its aggregate not created yet"]["E2E Tests Pass"], "success")
+
+    def test_same_sha_fork_checks_do_not_displace_base_checks(self):
+        for with_ids in (True, False):
+            with self.subTest(graphql=with_ids):
+                gh = FixtureChecks()
+                member = pr_node(1)
+                rollup = rollup_node(70, [(1, sha(1))])
+                payload = data([member], [rollup])
+                for node in (member, rollup):
+                    head = node["headRefOid"]
+                    # The fork also made the commit-wide aggregate red.
+                    commit = node["commits"]["nodes"][0]["commit"]
+                    commit["oid"] = head
+                    commit["statusCheckRollup"] = {"state": "FAILURE"}
+                    if with_ids:
+                        commit["statusCheckRollup"]["id"] = "SCR_" + head
+                    base = [attempt(r["context"]) for r in REQUIRED]
+                    fork = attempt(
+                        "E2E Tests Pass",
+                        "FAILURE",
+                        suite=2,
+                        started="2026-11-26T12:00:00Z",
+                    )
+                    gh.by_sha[head] = ([*base, dict(fork, repo="fork/r")], [])
+                gh.attach_checks(payload, REQUIRED, cfg())
+                for node in (member, rollup):
+                    self.assertEqual(train.rollup_state(node), "SUCCESS")
+                    self.assertEqual(len(train.head_contexts(node)), len(REQUIRED))
+                plan = train.plan(payload, REQUIRED, cfg())
+                self.assertEqual(plan["rollup_actions"][0]["action"], "enqueue")
+
+    def test_only_a_verified_base_suite_can_supply_a_required_check(self):
+        req = REQUIRED[:1]
+        name = req[0]["context"]
+        for with_ids in (True, False):
+            for repo in ("fork/r", None):
+                with self.subTest(graphql=with_ids, repo=repo):
+                    gh = FixtureChecks()
+                    head = sha(1)
+                    node = pr_node(1)
+                    if with_ids:
+                        commit = node["commits"]["nodes"][0]["commit"]
+                        commit["oid"] = head
+                        commit["statusCheckRollup"]["id"] = "SCR_" + head
+                    gh.by_sha[head] = ([dict(attempt(name), repo=repo)], [])
+                    runs = gh.heads_check_runs([node], req)
+                    states = train.check_states(runs[head], req)
+                    self.assertEqual(states[name], "missing")
+
+    def test_a_fork_failure_does_not_clear_other_aggregate_blockers(self):
+        foreign = {**run("other", "FAILURE"), "checkSuite": {"id": "fork"}}
+        suites = {"fork": False}
+        for ctx, expected in (
+            (run("other", "FAILURE"), "FAILURE"),  # Unverified suite.
+            (run("build", status="QUEUED"), "PENDING"),
+            ({"__typename": "StatusContext", "state": "ERROR"}, "FAILURE"),
+        ):
+            with self.subTest(context=ctx):
+                state = train.scoped_rollup_state("FAILURE", [foreign, ctx], suites)
+                self.assertEqual(state, expected)
 
     def test_small_batches_page_each_head(self):
         with mock.patch.object(train, "CONTEXTS_BATCH", 2):
@@ -3060,9 +3186,19 @@ PR_RUN_RED = [
             "workflow_runs": [
                 {
                     "id": 500,
+                    "head_sha": sha(81),
+                    "head_repository": {"full_name": "O/R"},
                     "conclusion": "failure",
                     "path": ".github/workflows/backend-ci.yml",
                     "html_url": "https://github.com/o/r/actions/runs/500",
+                },
+                {
+                    "id": 501,
+                    "head_sha": sha(81),
+                    "head_repository": {"full_name": "fork/r"},
+                    "pull_requests": [{"number": 9}],
+                    "conclusion": "failure",
+                    "path": ".github/workflows/backend-ci.yml",
                 }
             ]
         },
@@ -3217,6 +3353,7 @@ class HeldOnRedBase(unittest.TestCase):
                             "conclusion": "failure",
                             "created_at": "2026-11-26T11:00:00Z",
                             "head_sha": sha(700),
+                            "head_repository": {"full_name": "o/r"},
                             "head_branch": f"gh-readonly-queue/dev/pr-81-{sha(9000)}",
                             "path": ".github/workflows/backend-queue-ci.yml",
                         }
@@ -3271,6 +3408,7 @@ class HeldOnRedBase(unittest.TestCase):
                             "conclusion": "failure",
                             "created_at": "2026-11-26T11:00:00Z",
                             "head_sha": sha(700),
+                            "head_repository": {"full_name": "o/r"},
                             "head_branch": f"gh-readonly-queue/dev/pr-81-{sha(9000)}",
                             "path": ".github/workflows/backend-queue-ci.yml",
                         }
@@ -3289,7 +3427,11 @@ class HeldOnRedBase(unittest.TestCase):
             ),
             (
                 "repos/o/r/actions/workflows/backend-queue-gce.yml/runs",
-                {"workflow_runs": gce_runs},
+                {
+                    "workflow_runs": [
+                        {"head_repository": {"full_name": "o/r"}, **r} for r in gce_runs
+                    ]
+                },
             ),
             (
                 "repos/o/r/actions/runs/701/jobs",
@@ -4036,9 +4178,21 @@ class ReviewFixes(unittest.TestCase):
                 if "/jobs" in path:
                     return {"jobs": [{"name": "build", "conclusion": "timed_out"},
                                      {"name": "lint", "conclusion": "success"}]}
-                return {"workflow_runs": [dict(r, name=f"wf{r['id']}") for r in runs]}
+                linked = [
+                    dict(r, name=f"wf{r['id']}", pull_requests=[{"number": 70}])
+                    for r in runs
+                ]
+                fork_green = dict(
+                    linked[-1],
+                    id=5,
+                    created_at="2026-12-07T12:00:00Z",
+                    conclusion="success",
+                    head_repository={"full_name": "fork/r"},
+                    pull_requests=[{"number": 17}],
+                )
+                return {"workflow_runs": [fork_green, *linked]}
 
-        red = Reader("t", "o/r").red_outside_required(sha(70))
+        red = Reader("t", "o/r").red_outside_required(sha(70), 70)
         self.assertEqual(red["checks"], ["wf4 / build"])
 
     def test_execute_reruns_the_red_runs_once_and_alerts_once(self):

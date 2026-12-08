@@ -369,13 +369,36 @@ def rollup_members(issues: list[dict], login: str) -> dict[str, dict]:
     return out
 
 
-def rollup_failures(runs: list[dict], jobs_by_run: dict[int, list[dict]], rollups: dict[str, dict]) -> list[dict]:
+def matching_rollup(run: dict, rollups: dict[str, dict], repo: str) -> dict | None:
+    rollup = rollups.get(run.get("head_sha"))
+    if not rollup:
+        return None
+    if any(pr.get("number") == rollup["pr"] for pr in run.get("pull_requests") or []):
+        return rollup
+    head = (run.get("head_repository") or {}).get("full_name")
+    # Without a PR association the branch identifies the rollup only within
+    # the base repository's namespace.
+    if (
+        head
+        and head.lower() == repo.lower()
+        and run.get("head_branch") == rollup["branch"]
+    ):
+        return rollup
+    return None
+
+
+def rollup_failures(
+    runs: list[dict],
+    jobs_by_run: dict[int, list[dict]],
+    rollups: dict[str, dict],
+    repo: str,
+) -> list[dict]:
     """queue_failures() of the rollups' own pull request runs, named as the
     queue names its jobs, each with its rollup's number and members."""
     out = []
     for r in runs:
-        rollup = rollups.get(r.get("head_sha"))
-        if not rollup or r.get("head_branch") != rollup["branch"]:
+        rollup = matching_rollup(r, rollups, repo)
+        if not rollup:
             continue
         prefix = DEV_PUSH_WORKFLOWS.get(os.path.basename(r.get("path") or ""), "")
         for f in queue_failures([r], jobs_by_run, prefix):
@@ -917,13 +940,19 @@ def collect_rollups(api: Api, now: datetime, login: str) -> tuple[list[dict], di
         runs, jobs_by_run = [], {}
         for wf in DEV_PUSH_WORKFLOWS if rollups else ():
             for r in list_runs(api, wf, now - BREAKER_WINDOW, now, event="pull_request"):
-                if r.get("head_sha") in rollups and wants_jobs(r, now, breaker_only=True):
+                if matching_rollup(r, rollups, api.repo) and wants_jobs(
+                    r, now, breaker_only=True
+                ):
                     runs.append(r)
-                    jobs_by_run[r["id"]] = api.get_all(f"/actions/runs/{r['id']}/jobs?filter=latest&per_page=100", "jobs")
+                    jobs_by_run[r["id"]] = api.get_all(
+                        f"/actions/runs/{r['id']}/jobs?filter=latest&per_page=100",
+                        "jobs",
+                    )
     except (OSError, http.client.HTTPException, ValueError, KeyError) as err:
         print(f"::warning::rollup runs not read: {err}")
         return [], {}
-    return rollup_failures(runs, jobs_by_run, rollups), {v["pr"]: v["members"] for v in rollups.values()}
+    members = {v["pr"]: v["members"] for v in rollups.values()}
+    return rollup_failures(runs, jobs_by_run, rollups, api.repo), members
 
 
 def collect_dev(api: Api) -> tuple[list[dict], list[dict]]:
