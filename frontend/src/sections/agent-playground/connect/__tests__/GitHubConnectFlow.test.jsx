@@ -549,4 +549,30 @@ describe("GitHubConnectFlow", () => {
       within(hardBlock).queryByRole("button", { name: "Move project here" }),
     ).toBeNull();
   });
+
+  it("normalizes a manual subfolder for connect and blocks invalid paths", () => {
+    scanState.data = TWO_AGENTS;
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "agents",
+      scanId: "scan-1",
+      scanSource: SCANNED,
+    });
+
+    fireEvent.click(screen.getByText("Not in the list? Name its folder"));
+    const folderInput = screen.getByPlaceholderText(
+      "agents/support (empty for the repository root)",
+    );
+
+    fireEvent.change(folderInput, { target: { value: "../secret" } });
+    expect(screen.getByRole("button", { name: /^Continue/ })).toBeDisabled();
+
+    fireEvent.change(folderInput, { target: { value: " ./agents/support/ " } });
+    expect(screen.getByRole("button", { name: /^Continue/ })).toBeEnabled();
+    next();
+
+    const body = connectBody();
+    expect(body.subfolder).toBe("agents/support");
+  });
 });
