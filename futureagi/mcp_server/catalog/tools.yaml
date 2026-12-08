@@ -461,6 +461,9 @@ tools:
     description: List the workspace's integration connections. Pass platform github to find its GitHub App connection. Its id is the connection_id that list_source_repositories and list_source_branches take, and its external_project_name is the installation_id that scan_agent_source and connect_agent need for a private repository. Page with page_number (from 0) and page_size; page and limit are refused.
     operation: {method: GET, path: "/integrations/connections/"}
     access: read
+    pagination:
+      limit: {maximum: 100}
+      page_size: {maximum: 100}
   - name: list_source_repositories
     group: simulation
     description: List the repositories a GitHub connection can read (connection_id from list_integration_connections), optionally filtered by q. next_page is the page to ask for next, or null on the last page. Each repository has id, full_name, default_branch and private. Pass full_name as repository to scan_agent_source or connect_agent, and for a private one also visibility private and the connection's installation_id. Reads GitHub.

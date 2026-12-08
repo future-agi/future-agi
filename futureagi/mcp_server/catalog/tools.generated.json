@@ -8873,7 +8873,9 @@
           },
           "limit": {
             "type": "integer",
-            "description": "Number of results to return per page."
+            "description": "Number of results to return per page.",
+            "minimum": 1,
+            "maximum": 100
           },
           "page_number": {
             "type": "integer",
