@@ -200,7 +200,6 @@ CAPTURE_SQL_BYTES = 64 * 1024
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.metric_ch_own_database  # reads system.query_log by currentDatabase()
 def test_capture_sql_stays_small_whatever_the_pass_size(
     live_writer, workspace, observe_project
 ):

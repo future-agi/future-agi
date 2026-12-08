@@ -73,19 +73,6 @@ def _metric_schema_installed(monkeypatch):
     monkeypatch.setattr(schema_install._cache, "installed", True)
 
 
-@pytest.fixture(scope="module")
-def _metric_ch_databases():
-    """The module's reusable databases behind metric_ch. It lives here because
-    modules import metric_ch alone (test_derived_metric_clickhouse.py)."""
-    from tracer.tests.test_derived_metric_clickhouse import ModuleDatabases
-
-    databases = ModuleDatabases()
-    try:
-        yield databases
-    finally:
-        databases.drop_all()
-
-
 @pytest.fixture
 def _debug_failures_readable(monkeypatch):
     """Lets a one- or two-call run past Debug failures' minimum-calls-and-a-failure

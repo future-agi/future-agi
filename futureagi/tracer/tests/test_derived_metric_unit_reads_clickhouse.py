@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from tracer.services.clickhouse.v2.apply_schema_rewriter import split_statements
 from tracer.services.derived_metrics.formula import FormulaError, compile_formula
 from tracer.services.derived_metrics.queries import (
     QUERY_SETTINGS,
@@ -24,8 +25,7 @@ from tracer.services.derived_metrics.unit_reads import (
     unit_values_select,
 )
 from tracer.tests.test_derived_metric_clickhouse import (  # noqa: F401
-    SCHEMA_EXTENSIONS,
-    apply_schema_extension,
+    SCHEMA,
     metric_ch,
     recipe,
     seed_eval,
@@ -58,15 +58,14 @@ LINEAGE_COLUMNS = (
 )
 
 
-SCHEMA_EXTENSIONS["unit_ch"] = (
-    "031_metric_field_values.sql",
-    "034_metric_source_dependencies.sql",
-)
-
-
 @pytest.fixture
 def unit_ch(metric_ch):
-    apply_schema_extension(metric_ch, "unit_ch")
+    for filename in [
+        "031_metric_field_values.sql",
+        "034_metric_source_dependencies.sql",
+    ]:
+        for statement in split_statements((SCHEMA / filename).read_text()):
+            metric_ch.execute(statement)
     return metric_ch
 
 
