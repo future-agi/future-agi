@@ -135,3 +135,88 @@ describe("PostHog organization flags at sign-in", () => {
     expect(mocks.posthog.reset).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("PostHog page URLs on the Skills library", () => {
+  const origin = "https://app.example.test";
+  const libraryUrl = `${origin}/dashboard/skills?tag=support&search=acme-merger-playbook&page=2`;
+  const keptUrl = `${origin}/dashboard/skills?tag=support&page=2`;
+
+  it("sends every event through the scrub", async () => {
+    const { initPostHog, scrubLibrarySearch } = await import("../posthog");
+    initPostHog();
+
+    expect(mocks.posthog.init).toHaveBeenCalledTimes(1);
+    expect(mocks.posthog.init.mock.calls[0][1].before_send).toBe(
+      scrubLibrarySearch,
+    );
+  });
+
+  it("drops search from a library page URL and keeps its other params", async () => {
+    const { scrubLibrarySearch } = await import("../posthog");
+    const event = {
+      event: "$pageview",
+      properties: {
+        $current_url: libraryUrl,
+        $pathname: "/dashboard/skills",
+        $referrer: `${origin}/dashboard/skills/?search=acme-merger-playbook`,
+        $host: "app.example.test",
+        distinct_id: "user-1",
+      },
+      $set: { $current_url: libraryUrl },
+      $set_once: {
+        $initial_current_url: "/dashboard/skills?Search=acme-merger-playbook",
+      },
+    };
+
+    const scrubbed = scrubLibrarySearch(event);
+
+    expect(scrubbed).toEqual({
+      event: "$pageview",
+      properties: {
+        $current_url: keptUrl,
+        $pathname: "/dashboard/skills",
+        $referrer: `${origin}/dashboard/skills/`,
+        $host: "app.example.test",
+        distinct_id: "user-1",
+      },
+      $set: { $current_url: keptUrl },
+      $set_once: { $initial_current_url: "/dashboard/skills" },
+    });
+    expect(JSON.stringify(scrubbed)).not.toContain("acme-merger-playbook");
+    // The event PostHog built is not changed in place.
+    expect(event.properties.$current_url).toBe(libraryUrl);
+  });
+
+  it.each([
+    `${origin}/dashboard/skills/contexts?search=policy`,
+    `${origin}/dashboard/skills/skill-1?search=policy`,
+    `${origin}/dashboard/observe?search=policy`,
+    "/dashboard/tracing?search=policy",
+  ])("keeps search on a page outside the library: %s", async (url) => {
+    const { scrubLibrarySearch, scrubLibrarySearchUrl } = await import(
+      "../posthog"
+    );
+    const event = {
+      event: "$pageview",
+      properties: { $current_url: url, $referrer: url },
+      $set: { $current_url: url },
+    };
+
+    expect(scrubLibrarySearchUrl(url)).toBe(url);
+    expect(scrubLibrarySearch(event)).toBe(event);
+  });
+
+  it("leaves an event without URL properties as it was", async () => {
+    const { scrubLibrarySearch } = await import("../posthog");
+    const custom = {
+      event: "skill_opened",
+      properties: { plan: "pro", search: "acme-merger-playbook" },
+    };
+    const bare = { event: "$identify" };
+
+    expect(scrubLibrarySearch(custom)).toBe(custom);
+    expect(custom.properties.search).toBe("acme-merger-playbook");
+    expect(scrubLibrarySearch(bare)).toBe(bare);
+    expect(scrubLibrarySearch(null)).toBeNull();
+  });
+});

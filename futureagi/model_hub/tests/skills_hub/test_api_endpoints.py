@@ -1055,15 +1055,33 @@ def test_post_search_returns_the_selector_result_and_its_withheld_count(
     assert found["content_search_incomplete"] is True
 
 
-def test_get_library_name_search_follows_the_compatibility_switch(client, hub_skill):
+def test_get_library_name_search_follows_the_compatibility_switch(
+    client, hub_skill, make_skill_files, publish_skill
+):
     """The one place GET name search is pinned: flip the switch, then this test."""
+    # "Handoff" is only in this file: not in the name, description or tags.
+    card = {"path": "references/card.md", "content": "Handoff"}
+    publish_skill(hub_skill, files=make_skill_files(extra=[card]))
     response = client.get(BASE, {"search": MARKER})
     assert MARKER not in response.content.decode()
     if LIBRARY_GET_ACCEPTS_SEARCH:
         assert result(response)["count"] == 0
         listed = client.get(BASE, {"search": "help"})
         assert result(listed)["count"] == 1
+        assert "content_matches" not in result(listed)["results"][0]
         assert listed.json() == client.post(SEARCH, {"search": "help"}, format="json").json()
+        # As released, GET search never reads file text.
+        by_name = result(client.get(BASE, {"search": "handoff"}))
+        assert by_name["count"] == 0
+        assert "content_search_withheld" not in by_name
+        assert "content_search_incomplete" not in by_name
+        assert all("content_matches" not in row for row in by_name["results"])
+        # The same text in the POST body's content_search does find the file.
+        found = library_search(client, {"content_search": "handoff"})
+        assert [row["id"] for row in found["results"]] == [str(hub_skill.pk)]
+        assert found["results"][0]["content_matches"] == [
+            {"path": "references/card.md", "version": 1, "snippet": "Match in file"}
+        ]
     else:
         assert response.status_code == 400
         assert response.data["code"] == "library_search_moved"

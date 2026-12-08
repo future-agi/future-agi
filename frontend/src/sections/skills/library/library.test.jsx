@@ -501,13 +501,21 @@ describe("Skills library", () => {
       expect(window.location.search).not.toMatch(/refund|content_search/);
     });
 
-    it("keeps the search box out of PostHog autocapture and replay while file search is on", () => {
+    it("keeps the search box out of PostHog autocapture and replay with file search on or off", () => {
       const view = renderLibrary();
-      expect(searchBox().closest(".ph-no-capture")).toBeNull();
+      expect(searchBox().closest(".ph-no-capture")).not.toBeNull();
       view.unmount();
       vi.stubEnv("VITE_SKILL_CONTENT_SEARCH", "on");
       renderLibrary();
       expect(searchBox().closest(".ph-no-capture")).not.toBeNull();
+    });
+
+    it("keeps the no-results title, which repeats the name search, out of PostHog with file search off", () => {
+      api.list.mockReturnValue(listResult({ results: [], count: 0 }));
+      renderLibrary("?search=missing");
+      const title = screen.getByText('No skills match "missing"');
+      expect(title.closest(".ph-no-capture")).not.toBeNull();
+      expect(screen.queryByRole("button", { name: /Search inside files/ })).not.toBeInTheDocument();
     });
 
     it("sends the typed text as a name search after the pause, never in the URL, then searches inside files when submitted", async () => {

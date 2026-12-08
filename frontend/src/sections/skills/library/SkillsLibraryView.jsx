@@ -796,10 +796,11 @@ function ScopedLibrary({ canWrite }) {
         <Stack spacing={0.5} sx={{ minWidth: 0 }}>
           {/* Search, then Show, Used by and Filter. Below sm the box takes its own row. */}
           <ListToolbar useFlexGap sx={{ flexWrap: "wrap", rowGap: 1 }}>
-            {/* With file search on, the box holds the file phrase before it is
-                submitted; ph-no-capture keeps it out of PostHog autocapture and replay. */}
+            {/* The box holds private text: a name search, or a file phrase before
+                it is submitted. ph-no-capture keeps it out of PostHog autocapture
+                and replay, with file search on or off. */}
             <FormSearchField
-              className={fileSearch ? "ph-no-capture" : undefined}
+              className="ph-no-capture"
               inputRef={searchRef}
               searchQuery={term}
               placeholder="Search skills"
@@ -969,15 +970,12 @@ function ScopedLibrary({ canWrite }) {
         <EmptyState
           variant="no-results"
           icon="solar:magnifer-linear"
-          // The title repeats the term, which may be a file phrase typed before it was submitted.
+          // The title can repeat the typed search, so it stays out of PostHog
+          // autocapture and replay, with file search on or off.
           title={
-            fileSearch && search ? (
-              <Box component="span" className="ph-no-capture">
-                {empty.title}
-              </Box>
-            ) : (
-              empty.title
-            )
+            <Box component="span" className="ph-no-capture">
+              {empty.title}
+            </Box>
           }
           description={empty.lines.map((line) => (
             <Box key={line} component="span" sx={{ display: "block" }}>

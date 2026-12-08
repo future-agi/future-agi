@@ -282,7 +282,10 @@ class SkillLibraryQuery(SkillLibraryFilters):
         s.CharField(
             required=False,
             allow_blank=True,
-            help_text="Deprecated: send it in the body of POST /model-hub/skills/search/.",
+            help_text=(
+                "Deprecated: use POST /model-hub/skills/search/ instead, with "
+                "search in its JSON body. Never searches file text."
+            ),
         )
         if LIBRARY_GET_ACCEPTS_SEARCH
         else None

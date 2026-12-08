@@ -2,9 +2,11 @@ import type { Response } from '@playwright/test';
 import { test, expect } from '../../lib/scope-actors';
 import { flowAnnotation } from '../../lib/flow-meta';
 
-// frontend/src/routes/paths.js:skills; model_hub/urls_skills_hub.py:skills-list (SkillListView).
+// frontend/src/routes/paths.js:skills; model_hub/urls_skills_hub.py:skills-list (SkillListView)
+// and skills-search (SkillSearchView), which the library page reads through.
 const LIBRARY = '/dashboard/skills';
 const SKILLS = '/model-hub/skills/';
+const SEARCH = `${SKILLS}search/`;
 // README first-paint budget, not CDC: every write below is acknowledged before it is read.
 const UI_READY = 60_000;
 // serializers/skills_hub.py:SkillLibraryQuery; the nested key form is documented there (metadata.owner).
@@ -54,11 +56,14 @@ test('SKILLS-E2E-004: a developer finds skills by a SKILL.md frontmatter value i
   const skillMd = (name: string, owner: string) =>
     `---\nname: ${name}\ndescription: Use when a synthetic ${owner} request needs the frontmatter filter flow.\n` +
     `metadata:\n  owner: ${owner}\n---\n# Synthetic ${owner} skill\nSynthetic fixture only; do not execute.\n`;
-  // The list call the library makes (src/api/skills/endpoints.js:list), not the runtime or detail reads.
+  // The list call the library makes (src/api/skills/endpoints.js:search), not the runtime or detail reads:
+  // a POST with every search and filter field in its JSON body.
   const isList = (response: Response) => {
     const url = new URL(response.url());
-    return url.pathname.endsWith(SKILLS) && response.request().method() === 'GET';
+    return url.pathname.endsWith(SEARCH) && response.request().method() === 'POST';
   };
+  const sentBody = (response: Response) =>
+    (response.request().postDataJSON() ?? {}) as Record<string, unknown>;
   let paymentsId = '';
   let supportId = '';
 
@@ -68,6 +73,11 @@ test('SKILLS-E2E-004: a developer finds skills by a SKILL.md frontmatter value i
   page.setDefaultTimeout(UI_READY);
   // Desktop DataTable: one name link per row, as SKILLS-E2E-001 reads it.
   const listed = page.getByRole('cell').getByRole('link');
+  // Typed text never reaches the page URL, in any encoding.
+  const expectNotInPageUrl = (text: string) => {
+    expect(new URL(page.url()).searchParams.has('search')).toBe(false);
+    expect(decodeURIComponent(page.url())).not.toContain(text);
+  };
 
   try {
     await test.step('Publish two skills that differ only in metadata.owner', async () => {
@@ -111,12 +121,13 @@ test('SKILLS-E2E-004: a developer finds skills by a SKILL.md frontmatter value i
       await expect(page.getByRole('combobox').filter({ hasText: /^equals$/ })).toBeVisible({ timeout: UI_READY });
       // A row without a value sends no frontmatter params, so only the value fetches.
       const responsePromise = page.waitForResponse(response => isList(response) &&
-        new URL(response.url()).searchParams.get('frontmatter_value') === 'payments', { timeout: UI_READY });
+        sentBody(response).frontmatter_value === 'payments', { timeout: UI_READY });
       await page.getByPlaceholder('Enter text...').fill('payments');
       const response = await responsePromise;
       expect(response.status()).toBe(200);
-      const sent = new URL(response.url()).searchParams;
-      expect([sent.get('frontmatter_key'), sent.get('frontmatter_op'), sent.get('frontmatter_value')])
+      expect(new URL(response.url()).search).toBe('');
+      const sent = sentBody(response);
+      expect([sent.frontmatter_key, sent.frontmatter_op, sent.frontmatter_value])
         .toEqual([KEY, 'equals', 'payments']);
       const body = (await response.json()) as Envelope<Library>;
       expect(ids(body.result)).toEqual([paymentsId]);
@@ -144,15 +155,19 @@ test('SKILLS-E2E-004: a developer finds skills by a SKILL.md frontmatter value i
     await test.step('Search frontmatter.metadata.owner:support', async () => {
       const responsePromise = page.waitForResponse(response => {
         if (!isList(response)) return false;
-        const sent = new URL(response.url()).searchParams;
-        return sent.get('search') === SEARCH_TERM && !sent.has('frontmatter_key');
+        const sent = sentBody(response);
+        return sent.search === SEARCH_TERM && !('frontmatter_key' in sent);
       }, { timeout: UI_READY });
       await page.getByRole('textbox', { name: 'Search skills', exact: true }).fill(SEARCH_TERM);
       const response = await responsePromise;
       expect(response.status()).toBe(200);
+      // The typed text went in the request body only: not the request URL, not the page URL.
+      expect(new URL(response.url()).search).toBe('');
+      expectNotInPageUrl(SEARCH_TERM);
       const body = (await response.json()) as Envelope<Library>;
       expect(ids(body.result)).toEqual([supportId]);
       await expect(listed).toHaveText([supportName], { timeout: UI_READY });
+      expectNotInPageUrl(SEARCH_TERM);
     }, { timeout: UI_READY });
 
     await test.step('The library list API returns the same ids for the same params', async () => {
