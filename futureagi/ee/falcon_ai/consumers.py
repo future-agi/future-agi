@@ -793,6 +793,11 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         await self._ensure_member(force=True)
 
     async def _handle_feedback(self, content):
+        # As for chat: workspace access can be revoked after connect, so it is
+        # checked again before the message is looked up or written.
+        if not await self._ensure_workspace():
+            return
+
         message_id = content.get("message_id")
         feedback = content.get("feedback", "")
 
@@ -812,6 +817,11 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
 
     async def _handle_reconnect(self, content):
         """Replay buffered events for a conversation when a client reconnects."""
+        # As for chat: workspace access can be revoked after connect, so it is
+        # checked again before the buffered stream is read.
+        if not await self._ensure_workspace():
+            return
+
         conversation_id = content.get("conversation_id")
         if not conversation_id:
             await self.send_json(

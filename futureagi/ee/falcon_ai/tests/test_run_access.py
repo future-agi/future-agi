@@ -881,6 +881,56 @@ def test_chat_in_a_deactivated_workspace_closes_the_socket(
     assert consumer._worker_access_refused() is True
 
 
+# The workspace changes that end access while the account stays a member.
+WORKSPACE_CHANGES = ["workspace_access_removed", "workspace_deactivated"]
+
+
+@pytest.mark.parametrize("change", WORKSPACE_CHANGES)
+def test_reconnect_after_workspace_access_ends_replays_nothing(
+    change, user, organization, workspace
+):
+    member = _member(organization, [workspace])
+    conversation = _conversation(member, organization, workspace)
+    consumer = _open_socket(member)
+    _end_access(change, member, organization, workspace)
+    consumer.send_json = AsyncMock()
+
+    with patch("ee.falcon_ai.consumers.StreamBuffer") as stream_buffer:
+        async_to_sync(consumer._handle_reconnect)(
+            {"type": "reconnect", "conversation_id": str(conversation.id)}
+        )
+
+    consumer.close.assert_called_once_with(code=WORKSPACE_ACCESS_CLOSE_CODE)
+    # The buffered stream is not read, and nothing is sent.
+    stream_buffer.assert_not_called()
+    consumer.send_json.assert_not_awaited()
+    assert consumer._access_refused() is True
+
+
+@pytest.mark.parametrize("change", WORKSPACE_CHANGES)
+def test_feedback_after_workspace_access_ends_writes_nothing(
+    change, user, organization, workspace
+):
+    member = _member(organization, [workspace])
+    conversation = _conversation(member, organization, workspace)
+    reply = Message.no_workspace_objects.create(
+        conversation=conversation, role="assistant", content="synthetic reply"
+    )
+    consumer = _open_socket(member)
+    _end_access(change, member, organization, workspace)
+    consumer.send_json = AsyncMock()
+
+    async_to_sync(consumer._handle_feedback)(
+        {"type": "feedback", "message_id": str(reply.id), "feedback": "thumbs_up"}
+    )
+
+    consumer.close.assert_called_once_with(code=WORKSPACE_ACCESS_CLOSE_CODE)
+    consumer.send_json.assert_not_awaited()
+    reply.refresh_from_db()
+    assert reply.feedback == ""
+    assert consumer._access_refused() is True
+
+
 def test_worker_finds_a_refusal_the_socket_recorded(user, organization, workspace):
     member = _member(organization, [workspace])
     consumer = _open_socket(member)
