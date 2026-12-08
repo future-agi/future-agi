@@ -654,7 +654,7 @@ keeps its default below, so parallelism stays off until you turn it on.
 
     [[part.section.row]]
     keys = ["ALK_HOSTED_AGENTCC_MODEL"]
-    default = "the platform standard Gemini model"
+    default = "the `standard` model of `FI_PLATFORM_GEMINI_DEFAULTS` (`vertex_ai/gemini-3.7-flash` when that is unset)"
     setups = ["S", "D", "H"]
     text = "Model requested through that gateway."
 
