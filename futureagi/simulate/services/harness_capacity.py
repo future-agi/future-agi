@@ -116,7 +116,8 @@ def select_capacity(
         # Preserve the existing fixed-size lane until measured profiles are supplied.
         cpu = int(runtime.get("cpu_units", 4))
         memory = int(runtime.get("memory_mb", 8192))
-        width = min(target, _resource_slots(cpu, memory))
+        # The guest refuses more worlds than CPUs, so admission must not offer them.
+        width = min(target, cpu, _resource_slots(cpu, memory))
         if width < 1:
             raise ValueError("insufficient sandbox resources")
         disk = int(runtime.get("disk_gb", 10))
