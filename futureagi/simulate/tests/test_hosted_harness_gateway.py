@@ -2849,6 +2849,7 @@ def test_daytona_launch_uploads_contract_files_and_starts_one_session(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("simulation_only", [False, True])
 @pytest.mark.parametrize(
     "source, reaches",
     [
@@ -2873,13 +2874,18 @@ def test_daytona_launch_uploads_contract_files_and_starts_one_session(
     ],
 )
 def test_a_code_agents_build_reaches_the_package_indexes_it_installs_from(
-    organization, settings, monkeypatch, source, reaches
+    organization, settings, monkeypatch, source, reaches, simulation_only
 ):
     """A build of a code agent's environment installs the agent's own code to check what it
     builds, so its sandbox reaches PyPI and GitHub: without them the agent's `pip install` fails
-    when the sandbox drops the connection. A remote agent's build reaches neither."""
+    when the sandbox drops the connection. Remote builds and simulation-only runs do not
+    gain these build-time hosts."""
     payload = _payload()
     payload["source"] = source
+    payload["metadata"] = {
+        **payload.get("metadata", {}),
+        "simulation_only": simulation_only,
+    }
     job, _ = create_hosted_job(
         organization, payload, idempotency_key=f"build-egress-{source['kind']}"
     )
@@ -2903,7 +2909,9 @@ def test_a_code_agents_build_reaches_the_package_indexes_it_installs_from(
         client.params.allowed_domains
     )
     assert reached == (
-        {"pypi.org", "files.pythonhosted.org", "github.com"} if reaches else set()
+        {"pypi.org", "files.pythonhosted.org", "github.com"}
+        if reaches and not simulation_only
+        else set()
     )
 
 

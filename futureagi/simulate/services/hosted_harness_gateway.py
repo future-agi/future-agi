@@ -3569,13 +3569,18 @@ class HostedHarnessGateway:
             simulator_env,
             platform_host,
         )
-        if (payload.get("source") or {}).get("kind") in _CODE_SOURCE_KINDS or (
+        if (
+            (payload.get("source") or {}).get("kind") in _CODE_SOURCE_KINDS
+            and not (payload.get("metadata") or {}).get("simulation_only")
+        ) or (
             release is not None
             and isinstance((payload.get("metadata") or {}).get(CODE_AGENT), dict)
         ):
             # A build of a code agent's environment installs and starts the agent's own code to
             # check what it builds, and a code agent's run starts it beside the world, so both
             # reach the package indexes and source hosts authoring does.
+            # Existing simulation-only bundles keep their run policy. A cache miss adds
+            # certification's hosts separately, with its own domain-limit failure handling.
             allowed_domains = _normalize_egress_domains(
                 [
                     *allowed_domains,
