@@ -788,6 +788,187 @@ def test_graph_session_message_filter_gates_on_its_project():
         )
 
 
+_DEV_GRAPH_MESSAGES = (
+    "argMin(rs.input, rs.start_time) AS first_message",
+    "argMax(rs.input, rs.start_time) AS last_message",
+)
+
+
+def _graph_source(state, *filters):
+    from tracer.services.clickhouse.exact_graph_reads import (
+        _session_aggregate_source_sql,
+    )
+
+    with pinned_read_state(state):
+        source, _params = _session_aggregate_source_sql(
+            project_id=PROJECT_ID,
+            filters=list(filters),
+            start_date=datetime(2026, 1, 1, tzinfo=UTC),
+            end_date=datetime(2026, 1, 2, tzinfo=UTC),
+            include_trace_ids=False,
+            anchor_by_session_start=True,
+        )
+    return source
+
+
+@pytest.mark.parametrize("op", ["contains", "equals", "in"])
+def test_graph_session_message_aggregates_not_ready_are_the_dev_sql(op):
+    source = _graph_source(NOT_READY, _filter("first_message", op, "abc"))
+    for aggregate in _DEV_GRAPH_MESSAGES:
+        assert aggregate in source
+    assert "payload_encoding" not in source
+    assert "payload_envelope" not in source
+    assert "throwIf" not in source
+
+
+@pytest.mark.parametrize("state", [READY, KILLED])
+@pytest.mark.parametrize("op", ["contains", "not_equals"])
+def test_graph_session_message_aggregates_guard_outside_a_compacted_scope(state, op):
+    """A message text filter in a scope the gate found without items keeps
+    the stored input, but each root the aggregates read fails the statement
+    when it is compacted all the same, instead of supplying its preview."""
+    guard = trajectory_sql.inline_scope_guard_text_sql(trajectory_sql.INPUT_SIDE, "rs")
+    with trajectory_sql.pinned_compacted_scope(False):
+        source = _graph_source(state, _filter("last_message", op, "abc"))
+    assert f"argMin({guard}, rs.start_time) AS first_message" in source
+    assert f"argMax({guard}, rs.start_time) AS last_message" in source
+    assert "rs.payload_envelope" in source
+    assert f"'{trajectory_sql.LOGICAL_CONTENT_UNAVAILABLE}'" in source
+    assert "trajectory_items" not in source
+    for aggregate in _DEV_GRAPH_MESSAGES:
+        assert aggregate not in source
+
+
+def test_graph_session_message_emptiness_filter_keeps_the_dev_aggregates():
+    """An emptiness check reads a preview exactly; it is never refused and
+    never guarded, even in a compacted scope."""
+    empty = _filter("first_message", "is_not_null", None)
+    for compacted in (True, False):
+        with trajectory_sql.pinned_compacted_scope(compacted):
+            source = _graph_source(READY, empty)
+        for aggregate in _DEV_GRAPH_MESSAGES:
+            assert aggregate in source
+        assert "throwIf" not in source
+
+
+def test_graph_session_message_filter_in_a_compacted_scope_still_refuses():
+    with pytest.raises(TrajectoryHydrationUnavailable) as caught:
+        _graph_source(READY, _filter("first_message", "contains", "abc"))
+    assert caught.value.code == "logical_session_message_unsupported"
+
+
+def _message_filter(op="contains", value="needle"):
+    return {
+        "column_id": "first_message",
+        "filter_config": {
+            "filter_type": "text",
+            "filter_op": op,
+            "filter_value": value,
+        },
+    }
+
+
+def _session_list_statements(state, *, filters, sort_params=()):
+    from tracer.services.clickhouse.v2.query_builders.session_list import (
+        SessionListQueryBuilderV2,
+    )
+
+    def builder():
+        return SessionListQueryBuilderV2(
+            project_id=PROJECT_ID,
+            filters=list(filters),
+            sort_params=list(sort_params),
+            page_number=0,
+            page_size=10,
+        )
+
+    with pinned_read_state(state):
+        return {
+            "build": builder().build()[0],
+            "count": builder().build_count_query()[0],
+            "ids": builder().build_id_query()[0],
+            "candidate": builder().build_candidate_page_query()[0],
+        }
+
+
+_FIRST_MESSAGE_SORT = ({"column_id": "first_message", "direction": "asc"},)
+
+
+@pytest.mark.parametrize(
+    ("filters", "sort_params"),
+    [((_message_filter(),), ()), ((), _FIRST_MESSAGE_SORT)],
+    ids=["filter", "sort"],
+)
+def test_session_list_message_aggregates_not_ready_are_the_dev_sql(
+    filters, sort_params
+):
+    statements = _session_list_statements(
+        NOT_READY, filters=filters, sort_params=sort_params
+    )
+    for name, sql in statements.items():
+        assert "payload_encoding" not in sql, name
+        assert "payload_envelope" not in sql, name
+        assert "throwIf" not in sql, name
+    assert "argMin(input, start_time) AS first_message" in statements["build"]
+    assert "argMax(input, start_time) AS last_message" in statements["build"]
+    assert "argMax(tuple(input), _version).1 AS latest_input" in statements["candidate"]
+    if filters:
+        for name in ("count", "ids"):
+            assert "argMin(input, start_time) AS first_message" in statements[name]
+
+
+@pytest.mark.parametrize("state", [READY, KILLED])
+@pytest.mark.parametrize(
+    ("filters", "sort_params"),
+    [((_message_filter(),), ()), ((), _FIRST_MESSAGE_SORT)],
+    ids=["filter", "sort"],
+)
+def test_session_list_message_aggregates_guard_outside_a_compacted_scope(
+    state, filters, sort_params
+):
+    """A message filter or sort in a scope the gate found without items keeps
+    the stored input, guarded on every root the aggregates read: a compacted
+    root the gate could not see fails the statement."""
+    guard = trajectory_sql.inline_scope_guard_text_sql(trajectory_sql.INPUT_SIDE)
+    with trajectory_sql.pinned_compacted_scope(False):
+        statements = _session_list_statements(
+            state, filters=filters, sort_params=sort_params
+        )
+    assert f"argMin({guard}, start_time) AS first_message" in statements["build"]
+    assert f"argMax({guard}, start_time) AS last_message" in statements["build"]
+    assert "rs.payload_encoding AS payload_encoding" in statements["build"]
+    assert "rs.payload_envelope AS payload_envelope" in statements["build"]
+    assert (
+        f"argMax(tuple({guard}), _version).1 AS latest_input" in statements["candidate"]
+    )
+    # The candidate statement aggregates the latest root's guarded input.
+    assert "argMax(tuple(input), _version).1" not in statements["candidate"]
+    assert "latest_input AS input" in statements["candidate"]
+    if filters:
+        for name in ("count", "ids"):
+            assert f"argMin({guard}, start_time) AS first_message" in statements[name]
+    for name, sql in statements.items():
+        assert "trajectory_items" not in sql, name
+        if name != "candidate":
+            assert "argMin(input, start_time) AS first_message" not in sql, name
+
+
+def test_session_list_message_emptiness_filter_keeps_the_dev_aggregates():
+    empty = _message_filter("is_not_null", None)
+    for compacted in (True, False):
+        with trajectory_sql.pinned_compacted_scope(compacted):
+            statements = _session_list_statements(READY, filters=(empty,))
+        assert "argMin(input, start_time) AS first_message" in statements["build"]
+        for sql in statements.values():
+            assert "throwIf" not in sql
+
+
+def test_session_list_message_sort_in_a_compacted_scope_still_refuses():
+    with pytest.raises(TrajectoryHydrationUnavailable) as caught:
+        _session_list_statements(READY, filters=(), sort_params=_FIRST_MESSAGE_SORT)
+    assert caught.value.code == "logical_session_message_unsupported"
+
+
 def _probe(rows=None, error=None):
     from tracer.services.clickhouse.v2.trajectory_hydration import ReadStateProbe
 
@@ -902,7 +1083,11 @@ def test_evidence_heavy_sql_replacements_fail_loudly_on_drift():
     )
 
 
-def test_voice_call_list_keeps_dev_expression_when_state_unknown(monkeypatch):
+def test_voice_call_list_refuses_when_state_unknown(monkeypatch):
+    """An unknown read state is not read as NOT_READY: the dev expression
+    would show a compacted root's sentinel keys as call attributes and drop
+    its promoted input/output with no marker. The probe failure reaches the
+    view, which answers 503."""
     from tracer.services.clickhouse.v2.query_builders.voice_call_list import (
         _VoiceTraceReplayBuilder,
     )
@@ -912,5 +1097,114 @@ def test_voice_call_list_keeps_dev_expression_when_state_unknown(monkeypatch):
 
     monkeypatch.setattr(trajectory_sql, "logical_lengths_readable", _unknown)
     builder = _VoiceTraceReplayBuilder.__new__(_VoiceTraceReplayBuilder)
-    fields = {alias: expr for expr, alias in builder._root_replay_content_fields()}
-    assert "arrayFilter(kv -> kv.1 != 'call_logs', " in fields["span_attributes"]
+    with pytest.raises(TrajectoryHydrationUnavailable) as caught:
+        builder._root_replay_content_fields()
+    assert caught.value.code == "read_state_probe_failed"
+
+
+# --------------------------------------------------------------------------- #
+# v1 compiler: no logical rewrite, so content comparisons refuse
+# --------------------------------------------------------------------------- #
+_V1_CONTENT_FILTERS = (
+    ("input", "contains", "abc", "text"),
+    ("output", "not_contains", "abc", "text"),
+    ("input", "equals", "abc", "text"),
+    ("input_length", "greater_than", 5, "number"),
+    ("output_length", "less_than", 5, "number"),
+)
+
+
+def _translate_v1(state, *filters, project_id=PROJECT_ID):
+    from tracer.services.clickhouse.query_builders.filters import (
+        ClickHouseFilterBuilder,
+    )
+
+    with pinned_read_state(state):
+        builder = ClickHouseFilterBuilder(
+            project_id=project_id,
+            query_mode=ClickHouseFilterBuilder.QUERY_MODE_SPAN,
+        )
+        return builder.translate(list(filters))
+
+
+def test_v1_content_filter_not_ready_is_the_dev_sql_without_a_state_read(
+    monkeypatch,
+):
+    def no_scope_read(*_args, **_kwargs):
+        raise AssertionError("NOT_READY must not read the compacted scope")
+
+    monkeypatch.setattr(trajectory_sql, "require_logical_reads_for", no_scope_read)
+    frozen = {
+        ("input", "contains", "abc", "text"): (
+            "positionUTF8(toString(input), toString(%(col_1)s)) > 0"
+        ),
+        ("output", "not_contains", "abc", "text"): (
+            "positionUTF8(toString(output), toString(%(col_1)s)) = 0"
+        ),
+        ("input", "equals", "abc", "text"): "input = %(col_1)s",
+        ("input_length", "greater_than", 5, "number"): "input_length > %(col_1)s",
+        ("output_length", "less_than", 5, "number"): "output_length < %(col_1)s",
+    }
+    for (column, op, value, kind), sql in frozen.items():
+        where, params = _translate_v1(NOT_READY, _filter(column, op, value, kind=kind))
+        assert where == sql, column
+        assert params == {"col_1": value}
+
+
+@pytest.mark.parametrize("state", [READY, KILLED])
+@pytest.mark.parametrize(("column", "op", "value", "kind"), _V1_CONTENT_FILTERS)
+def test_v1_content_filter_in_a_compacted_scope_refuses(state, column, op, value, kind):
+    """ "input contains X" through a v1 compiler (RCA cluster filters, the
+    voice id and count queries) would match the stored preview, the last
+    turn of a long conversation: it refuses instead, deterministically."""
+    with pytest.raises(TrajectoryHydrationUnavailable) as caught:
+        _translate_v1(state, _filter(column, op, value, kind=kind))
+    if state is READY:
+        assert caught.value.code == "logical_v1_content_filter_unsupported"
+        assert not caught.value.retryable
+    else:
+        # The kill switch serves no item: the same refusal V2 gives.
+        assert caught.value.code == "kill_switch"
+
+
+@pytest.mark.parametrize("column", ["input", "output"])
+@pytest.mark.parametrize("op", ["is_null", "is_not_null"])
+def test_v1_emptiness_filters_stay_on_the_stored_column(column, op):
+    dev = _translate_v1(NOT_READY, _filter(column, op, None))
+    assert _translate_v1(READY, _filter(column, op, None)) == dev
+
+
+@pytest.mark.parametrize(("column", "op", "value", "kind"), _V1_CONTENT_FILTERS)
+def test_v1_content_filter_in_an_inline_scope_keeps_the_dev_sql(
+    column, op, value, kind
+):
+    dev = _translate_v1(NOT_READY, _filter(column, op, value, kind=kind))
+    with trajectory_sql.pinned_compacted_scope(False):
+        assert _translate_v1(READY, _filter(column, op, value, kind=kind)) == dev
+
+
+def test_v2_compiler_rewrites_instead_of_taking_the_v1_refusal():
+    where, _params = _translate(READY, _filter("input", "contains", "abc"))
+    assert "payload_envelope" in where
+
+
+def test_scoped_trace_ids_reports_a_refused_content_filter_as_unavailable(
+    monkeypatch,
+):
+    """The RCA agent turns None into "filter evaluation unavailable"; a
+    refused filter must never come back as the unfiltered trace set."""
+    from tracer.services.clickhouse import span_attribute_lookups
+
+    monkeypatch.setattr(span_attribute_lookups, "is_clickhouse_enabled", lambda: True)
+
+    def no_client(*_args, **_kwargs):
+        raise AssertionError("a refused filter must not query ClickHouse")
+
+    monkeypatch.setattr(span_attribute_lookups, "ClickHouseClient", no_client)
+    with pinned_read_state(READY):
+        assert (
+            span_attribute_lookups.scoped_trace_ids(
+                PROJECT_ID, ["t1", "t2"], [_filter("input", "contains", "abc")]
+            )
+            is None
+        )

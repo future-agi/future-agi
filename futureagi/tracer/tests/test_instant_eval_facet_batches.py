@@ -280,3 +280,236 @@ def test_every_users_label_is_found_however_many_users_a_read_has(monkeypatch):
     got = rows.read_facets("p", "sessions", [str(uuid.uuid4()) for _ in uids])
     assert len(got) == 3000
     assert all(f["user_label"] == f"user {f['end_user_id']}" for f in got.values())
+
+
+GONE = "[preview] Where is order #1?"
+
+
+def _ref(text):
+    """An items_v1 excerpt-source ref as the facet read selects it."""
+    return (text, "p", "items_v1", "{}", "scope", [], [], W0)
+
+
+@pytest.fixture
+def unreadable_sources(monkeypatch):
+    """Facet reads whose excerpt sources are refs: one whose content is gone
+    (its text is the stored preview), the others rebuilt in full."""
+    from tracer.services.clickhouse.v2 import query_service, trajectory_refs
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CONTENT_HYDRATED,
+        CONTENT_MISSING,
+    )
+
+    states = []
+
+    def prefixes(values, *, state, **_):
+        states.append(state)
+        return [
+            trajectory_refs.SideText(v[0], CONTENT_MISSING)
+            if v[0] == GONE
+            else trajectory_refs.SideText(f"full {v[0]}", CONTENT_HYDRATED)
+            for v in values
+        ]
+
+    monkeypatch.setattr(trajectory_refs, "hydrate_ref_prefixes", prefixes)
+    monkeypatch.setattr(query_service, "V2AnalyticsQueryService", lambda: None)
+    monkeypatch.setattr(rows, "_user_survivors", lambda ids: {i: i for i in ids})
+    monkeypatch.setattr(rows, "_user_labels", lambda ids: {})
+    return states
+
+
+def _facet_row(rid, raw, *, t, raw_at=None, traces=("t",)):
+    return {
+        "rid": rid,
+        "t": t,
+        "source_created_at": t,
+        "uid": None,
+        "turns": len(traces),
+        "dur": 0,
+        "err": 0,
+        "m": "",
+        "raw": raw,
+        "tid": "",
+        "kind": "",
+        "name": "",
+        "t_end": t,
+        "traces": list(traces),
+        "m_at": t,
+        "raw_at": raw_at or t,
+    }
+
+
+@pytest.mark.parametrize("state", ["READY", "KILLED"])
+def test_an_excerpt_whose_source_is_gone_is_empty_and_flagged(
+    unreadable_sources, monkeypatch, state
+):
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryReadState,
+        pinned_read_state,
+    )
+
+    monkeypatch.setattr(
+        rows, "_resolve", lambda kind, ids: ({i: [i] for i in ids}, {i: i for i in ids})
+    )
+    monkeypatch.setattr(
+        rows,
+        "_ch",
+        lambda sql, params: [
+            _facet_row("gone", _ref(GONE), t=W0),
+            _facet_row("read", _ref("where is it?"), t=W0),
+            _facet_row("inline", "plain input", t=W0),
+        ],
+    )
+    with pinned_read_state(TrajectoryReadState[state]):
+        got = rows.read_facets("p", "traces", ["gone", "read", "inline"])
+    assert (got["gone"]["excerpt"], got["gone"]["excerpt_unavailable"]) == ("", True)
+    assert all("preview" not in str(v) for v in got["gone"].values())
+    assert got["read"]["excerpt"] == "full where is it?"
+    assert got["read"]["excerpt_unavailable"] is False
+    assert (got["inline"]["excerpt"], got["inline"]["excerpt_unavailable"]) == (
+        "plain input",
+        False,
+    )
+    # Hydrated under the state the SQL was built with.
+    assert unreadable_sources == [TrajectoryReadState[state]]
+
+
+def test_the_excerpt_hydrates_under_the_state_the_facet_sql_was_built_with(
+    unreadable_sources, monkeypatch
+):
+    """The read state is resolved once per read: a state that turns
+    NOT_READY after the SQL selected refs is never asked, so no ref's
+    preview passes for inline text."""
+    from tracer.services.clickhouse.v2 import trajectory_hydration
+    from tracer.services.clickhouse.v2.trajectory_hydration import TrajectoryReadState
+
+    asked = []
+
+    def read_state(source=None):
+        asked.append(source)
+        return (
+            TrajectoryReadState.READY
+            if len(asked) == 1
+            else TrajectoryReadState.NOT_READY
+        )
+
+    monkeypatch.setattr(trajectory_hydration, "trajectory_read_state", read_state)
+    monkeypatch.setattr(
+        rows, "_resolve", lambda kind, ids: ({i: [i] for i in ids}, {i: i for i in ids})
+    )
+    monkeypatch.setattr(
+        rows,
+        "_ch",
+        lambda sql, params: [
+            _facet_row("gone", _ref(GONE), t=W0),
+            _facet_row("read", _ref("where is it?"), t=W0),
+        ],
+    )
+    got = rows.read_facets("p", "traces", ["gone", "read"])
+    assert len(asked) == 1
+    assert unreadable_sources == [TrajectoryReadState.READY]
+    assert (got["gone"]["excerpt"], got["gone"]["excerpt_unavailable"]) == ("", True)
+    assert got["read"]["excerpt"] == "full where is it?"
+
+
+def test_a_spans_unreadable_excerpt_keeps_only_its_kind_and_name(
+    unreadable_sources, monkeypatch
+):
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryReadState,
+        pinned_read_state,
+    )
+
+    monkeypatch.setattr(
+        rows, "_resolve", lambda kind, ids: ({i: [i] for i in ids}, {i: i for i in ids})
+    )
+    row = {**_facet_row("s1", _ref(GONE), t=W0), "kind": "LLM", "name": "call"}
+    monkeypatch.setattr(rows, "_ch", lambda sql, params: [row])
+    with pinned_read_state(TrajectoryReadState.READY):
+        got = rows.read_facets("p", "spans", ["s1"])
+    assert (got["s1"]["excerpt"], got["s1"]["excerpt_unavailable"]) == (
+        "llm · call",
+        True,
+    )
+
+
+@pytest.mark.parametrize("first_message_gone", [True, False])
+def test_a_merged_sessions_excerpt_and_its_flag_come_from_the_same_part(
+    unreadable_sources, monkeypatch, first_message_gone
+):
+    """A session read under two ids: its excerpt is the earliest root's,
+    and so is whether it could be read, whichever part starts first."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryReadState,
+        pinned_read_state,
+    )
+
+    monkeypatch.setattr(
+        rows,
+        "_resolve",
+        lambda kind, ids: (
+            {"s-new": ["s-old", "s-new"]},
+            {"s-old": "s-new", "s-new": "s-new"},
+        ),
+    )
+    early, late = W0, W0 + timedelta(minutes=5)
+    gone, read = _ref(GONE), _ref("hi")
+    first, second = (gone, read) if first_message_gone else (read, gone)
+    # The part that starts first holds the later root message.
+    parts = [
+        _facet_row("s-old", first, t=late, raw_at=early, traces=("a",)),
+        _facet_row("s-new", second, t=early, raw_at=late, traces=("b",)),
+    ]
+    monkeypatch.setattr(rows, "_ch", lambda sql, params: [dict(p) for p in parts])
+    with pinned_read_state(TrajectoryReadState.READY):
+        got = rows.read_facets("p", "sessions", ["s-old", "s-new"])
+    for asked in ("s-old", "s-new"):
+        facets = got[asked]
+        assert facets["turns"] == 2
+        if first_message_gone:
+            assert (facets["excerpt"], facets["excerpt_unavailable"]) == ("", True)
+        else:
+            assert (facets["excerpt"], facets["excerpt_unavailable"]) == (
+                "full hi",
+                False,
+            )
+
+
+@pytest.mark.parametrize("gone_part_starts_first", [True, False])
+def test_a_merged_sessions_readable_root_wins_a_tie_with_a_gone_one(
+    unreadable_sources, monkeypatch, gone_part_starts_first
+):
+    """A session read under two ids whose root messages share an instant:
+    the readable one is its excerpt, not the one whose content is gone,
+    whichever part starts first."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryReadState,
+        pinned_read_state,
+    )
+
+    monkeypatch.setattr(
+        rows,
+        "_resolve",
+        lambda kind, ids: (
+            {"s-new": ["s-old", "s-new"]},
+            {"s-old": "s-new", "s-new": "s-new"},
+        ),
+    )
+    early, late = W0, W0 + timedelta(minutes=5)
+    first, second = _ref(GONE), _ref("hi")
+    if not gone_part_starts_first:
+        first, second = second, first
+    parts = [
+        _facet_row("s-old", first, t=early, raw_at=early, traces=("a",)),
+        _facet_row("s-new", second, t=late, raw_at=early, traces=("b",)),
+    ]
+    monkeypatch.setattr(rows, "_ch", lambda sql, params: [dict(p) for p in parts])
+    with pinned_read_state(TrajectoryReadState.READY):
+        got = rows.read_facets("p", "sessions", ["s-old", "s-new"])
+    for asked in ("s-old", "s-new"):
+        facets = got[asked]
+        assert facets["turns"] == 2
+        assert (facets["excerpt"], facets["excerpt_unavailable"]) == (
+            "full hi",
+            False,
+        )

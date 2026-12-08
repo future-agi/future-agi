@@ -9,6 +9,10 @@ import { NameCell } from "src/sections/projects/LLMTracing/Renderers";
 import IPOPCell from "src/sections/projects/LLMTracing/Renderers/IPOPCell";
 import IPOPTooltipComponent from "src/sections/projects/LLMTracing/Renderers/IPOPTooltipComponent";
 import { serializeFilterListForApi } from "src/api/contracts/filter-contract";
+import {
+  CONTENT_UNAVAILABLE_VALUE,
+  isSideUnavailable,
+} from "src/components/traceDetailDrawer/contentUnavailable";
 
 const LABEL_BG_COLORS = {
   [LABELS.PRODUCTION]: "status.success.bg",
@@ -310,12 +314,22 @@ export const getMetricsListColumnDefs = (col) => {
     },
     cellRendererSelector: (params) => {
       const value = params.value;
+      // The column is read from `context`, which this builder always sets.
+      const column = params?.colDef?.context?.sourceColumn;
+      const colId = column?.id;
+      // An input/output the row lists under `content_unavailable` is only the
+      // stored preview: IPOPCell marks it instead of showing it, even when the
+      // preview is empty (a "-" would read as "no content").
+      if (
+        (colId === "input" || colId === "output") &&
+        isSideUnavailable(params.data, colId)
+      ) {
+        return { component: IPOPCell, params: { subject: "trace" } };
+      }
       if (isCellValueEmpty(value)) {
         // No renderer for empty values
         return null;
       }
-      const column = params?.colDef?.col;
-      const colId = column?.id;
 
       if (RENDERER_CONFIG.nameColumns.includes(colId)) {
         return {
@@ -325,6 +339,7 @@ export const getMetricsListColumnDefs = (col) => {
       if (colId === "input" || colId === "output") {
         return {
           component: IPOPCell,
+          params: { subject: "trace" },
         };
       }
       // Use CustomTraceRenderer for non-empty values
@@ -334,8 +349,15 @@ export const getMetricsListColumnDefs = (col) => {
     ...(col?.id === "input" || col?.id === "output"
       ? {
           tooltipComponent: IPOPTooltipComponent,
+          tooltipComponentParams: { subject: "trace" },
           tooltipValueGetter: (params) => {
             const value = params.value;
+            // A side listed under `content_unavailable` is only the stored
+            // preview: never hand it to the tooltip as the full value. The
+            // tooltip shows the marker for it.
+            if (isSideUnavailable(params.data, col.id)) {
+              return CONTENT_UNAVAILABLE_VALUE;
+            }
             // Parse value according to its type - if string (JSON from valueGetter), parse to object
             // Otherwise return as is
             if (value === null || value === undefined || value === "") {

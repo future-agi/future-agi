@@ -14,6 +14,7 @@ import pytest
 from tracer.models.eval_task import EvalTask, EvalTaskStatus, RunType
 from tracer.models.instant_eval import InstantEvalRow, InstantEvalRun
 from tracer.models.observation_span import EvalLogger
+from tracer.services.clickhouse.v2.trajectory_hydration import CSV_UNAVAILABLE_PREFIX
 from tracer.services.instant_eval_answers import record_answer
 from tracer.tests.test_instant_eval_scale import (
     EXPORT,
@@ -493,3 +494,58 @@ def test_search_text_is_matched_literally_in_rows(
     assert [r["id"] for r in page["rows"]] == [ids[0]]
     exported = _csv(_get(auth_client, EXPORT, observe_project, task, q="50%"))
     assert [line[0] for line in exported[1:]] == [ids[0]]
+
+
+@pytest.mark.django_db
+def test_an_unreadable_excerpt_is_marked_and_never_searched_or_exported_as_content(
+    auth_client, observe_project, answered_run
+):
+    """A row whose excerpt source could not be read in full: the search never
+    matches its text, the rows carry the content-unavailable marker and the
+    export prefixes its cell. A text in it, here, stands for an excerpt cut
+    from a stored preview."""
+    task, ids = answered_run
+    InstantEvalRow.objects.filter(task_id=task.id, row_id=ids[2]).update(
+        excerpt="needle from a preview", excerpt_unavailable=True
+    )
+    InstantEvalRow.objects.filter(task_id=task.id, row_id=ids[3]).update(
+        excerpt="needle read in full"
+    )
+    found = _rows(auth_client, observe_project, task, q="needle")
+    assert [r["id"] for r in found["rows"]] == [ids[3]]
+    assert "content_unavailable" not in found["rows"][0]
+    # Still found by its own id, and marked.
+    by_id = _rows(auth_client, observe_project, task, q=ids[2])
+    assert [r["id"] for r in by_id["rows"]] == [ids[2]]
+    assert by_id["rows"][0]["content_unavailable"] == ["input"]
+    page = _rows(auth_client, observe_project, task)
+    assert page["total"] == 12
+    assert {r["id"] for r in page["rows"] if r.get("content_unavailable")} == {ids[2]}
+    lines = _csv(_get(auth_client, EXPORT, observe_project, task))
+    column = lines[0].index("excerpt")
+    cells = {line[0]: line[column] for line in lines[1:]}
+    assert cells[ids[2]] == CSV_UNAVAILABLE_PREFIX + "needle from a preview"
+    assert cells[ids[3]] == "needle read in full"
+    assert [i for i, cell in cells.items() if cell.startswith("[preview")] == [ids[2]]
+    # The export's search skips it as the rows' search does.
+    exported = _csv(_get(auth_client, EXPORT, observe_project, task, q="needle"))
+    assert [line[0] for line in exported[1:]] == [ids[3]]
+
+
+@pytest.mark.django_db
+def test_a_users_unreadable_latest_excerpt_is_marked_and_never_searched(
+    auth_client, observe_project, users_run
+):
+    task, _ = users_run
+    latest = InstantEvalRow.objects.filter(
+        task_id=task.id, user_label="gus", time=START + timedelta(minutes=40)
+    )
+    assert latest.update(excerpt_unavailable=True) == 1
+    # gus's other sessions read "gus at 0" .. "gus at 30"; none holds this.
+    assert _rows(auth_client, observe_project, task, q="gus at 40")["total"] == 0
+    earlier = _rows(auth_client, observe_project, task, q="gus at 30")
+    assert [r["user_id"] for r in earlier["rows"]] == ["gus"]
+    page = _rows(auth_client, observe_project, task)
+    by_user = {r["user_id"]: r for r in page["rows"]}
+    assert by_user["gus"]["content_unavailable"] == ["input"]
+    assert all("content_unavailable" not in by_user[n] for n in by_user if n != "gus")

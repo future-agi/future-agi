@@ -1314,6 +1314,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     ref={sourceRef}
                     templateId={draftId}
                     model={evalType === "code" ? "" : model}
+                    evalType={evalType}
                     variables={isComposite ? compositeUnionKeys : variables}
                     onTestResult={handleTestResult}
                     onColumnsLoaded={handleColumnsLoaded}
@@ -1333,6 +1334,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     ref={sourceRef}
                     templateId={draftId}
                     model={evalType === "code" ? "" : model}
+                    evalType={evalType}
                     variables={isComposite ? compositeUnionKeys : variables}
                     onTestResult={handleTestResult}
                     onColumnsLoaded={handleColumnsLoaded}

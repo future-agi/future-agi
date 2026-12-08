@@ -4,6 +4,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
+import { CONTENT_UNAVAILABLE_VALUE } from "src/components/traceDetailDrawer/contentUnavailable";
 import AskRowsTable from "../AskRowsTable";
 import AskRail from "../AskRail";
 import { toRecord } from "../useAskRun";
@@ -143,6 +144,82 @@ describe("the rows table of a user question", () => {
     expect(screen.queryByRole("button", { name: "Export sessions" })).toBe(
       null,
     );
+  });
+});
+
+describe("the rows table with an excerpt whose input could not be read", () => {
+  const session = (id, extra = {}) =>
+    toRecord(
+      {
+        id,
+        time: "2026-10-06T09:40:00+00:00",
+        user_id: "cust_ana",
+        label: id,
+        excerpt: "Where is my order?",
+        facets: { model: "gpt-4.1", turns: 4, error: false },
+        answers: {},
+        ...extra,
+      },
+      "sessions",
+    );
+
+  it("marks that row, shows no message for it, and leaves the others", () => {
+    renderTable({
+      records: [
+        session("s-gone", { excerpt: "", content_unavailable: ["input"] }),
+        session("s-read"),
+      ],
+      unit: "sessions",
+      total: 2,
+    });
+    const [gone, read] = screen.getAllByRole("row").slice(1);
+    expect(
+      within(gone).getByTestId("content-unavailable-chip"),
+    ).toBeInTheDocument();
+    expect(gone).toHaveTextContent("s-gone");
+    expect(gone).not.toHaveTextContent("Where is my order?");
+    expect(within(read).queryByTestId("content-unavailable-chip")).toBeNull();
+    expect(read).toHaveTextContent("Where is my order?");
+  });
+
+  it("marks a user whose latest session's input could not be read", () => {
+    renderTable({
+      records: [
+        toRecord(
+          {
+            id: "cust_ana",
+            time: "2026-10-06T09:40:00+00:00",
+            user_id: "cust_ana",
+            end_user_id: "cust_ana",
+            excerpt: "",
+            content_unavailable: ["input"],
+            sessions: 1,
+            facets: { model: "gpt-4.1", turns: 4, error: false },
+            answers: {},
+          },
+          "users",
+        ),
+      ],
+      total: 1,
+    });
+    const [row] = screen.getAllByRole("row").slice(1);
+    expect(
+      within(row).getByTestId("content-unavailable-chip"),
+    ).toBeInTheDocument();
+    expect(row).not.toHaveTextContent("Latest:");
+  });
+
+  it("labels the marker without claiming a preview is shown", () => {
+    renderTable({
+      records: [
+        session("s-gone", { excerpt: "", content_unavailable: ["input"] }),
+      ],
+      unit: "sessions",
+      total: 1,
+    });
+    const [gone] = screen.getAllByRole("row").slice(1);
+    const chip = within(gone).getByTestId("content-unavailable-chip");
+    expect(chip).toHaveAttribute("aria-label", CONTENT_UNAVAILABLE_VALUE);
   });
 });
 

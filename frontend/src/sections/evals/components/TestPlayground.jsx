@@ -652,6 +652,8 @@ const TestPlayground = React.forwardRef(
       instructions = "",
       evalName = "",
       evalType,
+      // The evaluator the template runs (config.eval_type_id), if known.
+      evalTypeId = null,
       model = "turing_large",
       requiredKeys = NO_REQUIRED_KEYS,
       showVersions,
@@ -1413,6 +1415,8 @@ const TestPlayground = React.forwardRef(
                   ref={tracingTestRef}
                   templateId={templateId}
                   model={evalType === "code" ? "" : model}
+                  evalType={evalType}
+                  evalTypeId={evalTypeId}
                   variables={variables}
                   codeParams={codeParams}
                   runConfig={runConfig}
@@ -1849,6 +1853,7 @@ TestPlayground.propTypes = {
   instructions: PropTypes.string,
   evalName: PropTypes.string,
   evalType: PropTypes.string,
+  evalTypeId: PropTypes.string,
   requiredKeys: PropTypes.array,
   showVersions: PropTypes.bool,
   onTestResult: PropTypes.func,

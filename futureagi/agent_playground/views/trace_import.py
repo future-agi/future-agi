@@ -18,6 +18,10 @@ from tfc.utils.general_methods import GeneralMethods
 from tracer.models.project import Project
 from tracer.models.trace import Trace
 from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailReadUnavailable
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryContentUnavailable,
+    TrajectoryHydrationUnavailable,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -106,6 +110,10 @@ class TraceToGraphView(APIView):
             )
         except ValidationError as e:
             return self._gm.bad_request(" ".join(e.messages))
+        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+            # The global handler answers 503: the trace's content cannot be
+            # read, which is not a server fault and never a preview.
+            raise
         except TraceDetailReadUnavailable as exc:
             # The trace detail view's answer to the same refusal.
             logger.warning(

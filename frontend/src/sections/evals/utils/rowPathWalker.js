@@ -7,6 +7,10 @@ import {
   canonicalKeys,
   stripAttributePathPrefix,
 } from "src/utils/utils";
+import {
+  knownUnavailableSides,
+  unavailableSideForKey,
+} from "src/components/traceDetailDrawer/contentUnavailable";
 import { isMappingPath } from "./evalMappingPath";
 
 export const EAGER_DEPTH = 4;
@@ -98,11 +102,15 @@ export function walkPaths(root, { maxDepth = EAGER_DEPTH } = {}) {
 // enumerated through. Mirror the BE resolver (_resolve_attr): at every
 // object node try the longest literal dotted-key join first, backtrack to
 // shorter joins, then retry the whole tail inside node.span_attributes.
-// Returns { found: boolean, value, unknown: boolean }.
+// Returns { found: boolean, value, unknown: boolean, side }. `side` is the
+// `content_unavailable` side (only the stored preview) the found value was
+// read from, else null; `ownerSides` are the sides of the object whose
+// span_attributes bag `node` is (or, at the root, of the root itself).
 const NOT_FOUND = { found: false, unknown: false };
 
-function descendSegments(node, segments) {
-  if (!segments.length) return { found: true, value: node, unknown: false };
+function descendSegments(node, segments, ownerSides = []) {
+  if (!segments.length)
+    return { found: true, value: node, unknown: false, side: null };
   if (!isObjectLike(node)) return NOT_FOUND;
   if (Array.isArray(node)) {
     const idx = Number(segments[0]);
@@ -117,16 +125,27 @@ function descendSegments(node, segments) {
     return { found: false, unknown: true };
   }
   const entries = Object.fromEntries(canonicalEntries(node));
+  const sides = [
+    ...ownerSides,
+    ...knownUnavailableSides(node.content_unavailable),
+  ];
   for (let k = segments.length; k >= 1; k -= 1) {
     const key = segments.slice(0, k).join(".");
     if (key in entries) {
-      const res = descendSegments(entries[key], segments.slice(k));
-      if (res.found || res.unknown) return res;
+      // An explicit span_attributes prefix still reads this node's sides.
+      const res = descendSegments(
+        entries[key],
+        segments.slice(k),
+        FREE_KEYS.has(key) ? sides : [],
+      );
+      if (res.found)
+        return { ...res, side: res.side ?? unavailableSideForKey(sides, key) };
+      if (res.unknown) return res;
     }
   }
   const attrs = entries.span_attributes ?? entries.spanAttributes;
   if (isObjectLike(attrs) && !Array.isArray(attrs) && attrs !== node) {
-    return descendSegments(attrs, segments);
+    return descendSegments(attrs, segments, sides);
   }
   return NOT_FOUND;
 }
@@ -151,6 +170,32 @@ export function resolvePath(root, path) {
   const result = descend(root, path);
   if (result.found) return { status: "resolved", value: result.value };
   return { status: result.unknown ? "unknown" : "missing" };
+}
+
+// The first `content_unavailable` side listed on `value` or on any object
+// inside it. A whole span (`spans.0`) or collection (`spans`) mapped as one
+// value is stringified with every side it holds, so it reads them all.
+function markedSideWithin(value) {
+  if (!isObjectLike(value)) return null;
+  if (!Array.isArray(value)) {
+    const [side] = knownUnavailableSides(value.content_unavailable);
+    if (side) return side;
+  }
+  for (const child of Object.values(value)) {
+    const side = markedSideWithin(child);
+    if (side) return side;
+  }
+  return null;
+}
+
+// The `content_unavailable` side that `resolvePath(root, path)` reads its
+// value from, or null. That side holds only the stored preview, never the
+// full content. `rootSides` are extra sides that describe `root` itself.
+export function unavailableSideForPath(root, path, rootSides = []) {
+  if (!isObjectLike(root) || !isMappingPath(path)) return null;
+  const result = descendSegments(root, path.split("."), rootSides);
+  if (!result.found) return null;
+  return result.side ?? markedSideWithin(result.value);
 }
 
 // BE parity: _resolve_trace_path orders spans.<n> by (start_time, id) with
