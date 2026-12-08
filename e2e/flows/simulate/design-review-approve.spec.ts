@@ -105,8 +105,10 @@ test('SIM-E2E-051: a person reviews a read design, removes and restores items, r
       .toBeVisible({ timeout: UI_READY });
     await expect.poll(async () => (await removedListed()).sort(), { timeout: UI_READY })
       .toEqual([undoRemoving(USE_CASE), undoRemoving('notify')].sort());
+    // The innermost box holding both the Undo and the Removed mark: notify's own chip or row.
     const notifyRow = page.locator('div')
       .filter({ has: page.getByRole('button', { name: undoRemoving('notify'), exact: true }) })
+      .filter({ has: page.getByText(REMOVED, { exact: true }) })
       .last();
     await expect(notifyRow.getByText(REMOVED, { exact: true })).toBeVisible({ timeout: UI_READY });
   });
