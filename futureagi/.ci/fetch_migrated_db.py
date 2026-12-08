@@ -513,9 +513,11 @@ def main(destination, workflow=WORKFLOW, name=None):
 # checkout's migrate inputs equal the ancestor's plus added migration files:
 # then a forward migrate applies the same files a fresh one does, after the
 # ones the dump already holds. The control job compares the result with a
-# fresh migrate. First-parent commits read, and distinct keys fetched, at most.
+# fresh migrate. First-parent commits read, and distinct keys fetched, at most:
+# a queue entry's first parents start with entries ahead of it, whose keys
+# no run saved, before they reach dev's.
 ANCESTOR_REVS = 20
-ANCESTOR_KEYS = 3
+ANCESTOR_KEYS = 5
 
 
 def _key_tool():

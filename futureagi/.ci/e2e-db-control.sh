@@ -12,11 +12,25 @@
 # Both sides of every compare have been through one restore and one dump:
 # pg_dump prints a restored definition differently from a migrated one.
 #
+# A dump saved under another key than this stack's own (DUMP_KEY: an
+# ancestor's, or another stack's, e2e_db.py CONSUMERS) is what the legs
+# restored and then migrated forward in their boot. The control does the
+# same: the saved dump restored, then this stack's migrate on it, against a
+# fresh migrate.
+#
 # Exit 3: the saved dump differs from a fresh migrate. Any other failure
 # means the control could not run. Callers tell the two apart.
 set -euo pipefail
 : "${KEY:?}" "${FOUND:?}" "${PRODUCE:?}" "${RECORD:?}" "${OUT:?}" "${RUNNER_TEMP:?}"
 stack=${E2E_STACK:-distributed}
+dump_key=${DUMP_KEY:-$KEY}
+forward=false
+# Error Feed has no dump of its own: KEY is Distributed's (e2e_db.py CONSUMERS).
+if [[ $dump_key != "$KEY" || $stack == error-feed ]]; then
+  forward=true
+  # A record is saved only by the stack it is named for, under its own key.
+  PRODUCE=false
+fi
 [[ $FOUND == true || $PRODUCE == true ]] || exit 0
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -48,7 +62,9 @@ boundary=$(< "$here/e2e_db_migrate.py")
 case $stack in
   # The bootstrap service's definition carries SERVICE_TYPE=bootstrap and
   # NO_STARTUP_DB_MUTATIONS=false. Its entrypoint adds nothing migrate reads.
-  distributed) run_migrate=(--entrypoint python postgres-schema-bootstrap) ;;
+  # Error Feed's adds its entitled environment (the licence) to the same
+  # service.
+  distributed | error-feed) run_migrate=(--entrypoint python postgres-schema-bootstrap) ;;
   # deploy/standalone/bin/bootstrap.py sets these two in its own process
   # before it migrates. A one-off command in the app image skips the start
   # script, whose exports are for the servers.
@@ -62,16 +78,21 @@ case $stack in
     ;;
 esac
 
-# migrate DATABASE DUMP: a scratch database migrated from zero, and its dump.
-# `migrate` alone: no cache table, no seed command.
-migrate() {
-  scratch "$1"
+# boundary DATABASE: the stack's migrate on DATABASE, stopped before
+# post_migrate. `migrate` alone: no cache table, no seed command.
+boundary() {
   if ! bin/e2e compose run --rm --no-deps -T -e "PG_DB=$1" "${run_migrate[@]}" \
     -c "$boundary" > "$work/$1.log" 2>&1; then
     tail -n 40 "$work/$1.log"
     echo "::error title=E2E database dump::The scratch migrate failed."
     return 1
   fi
+}
+
+# migrate DATABASE DUMP: a scratch database migrated from zero, and its dump.
+migrate() {
+  scratch "$1"
+  boundary "$1"
   "${dump_tool[@]}" dump "$2" "$user" "$1" "${pg[@]}"
 }
 
@@ -104,9 +125,10 @@ version=$("${pg[@]}" psql -X -U "$user" -d postgres -At -c 'SHOW server_version_
 recipe=$("${tool[@]}" recipe "$KEY" "$version") || { printf '%s\n' "$recipe"; exit 1; }
 
 if [[ $FOUND == true ]]; then
-  saved=$("${tool[@]}" verify "$RECORD" "$KEY") || { printf '%s\n' "$saved"; exit 1; }
-  if [[ $saved != "$recipe" ]]; then
-    echo "::notice title=E2E database dump::The saved dump was made by another Postgres version ($saved, this server gives $recipe). It is not compared."
+  saved=$("${tool[@]}" verify "$RECORD" "$dump_key") || { printf '%s\n' "$saved"; exit 1; }
+  saved_recipe=$("${tool[@]}" recipe "$dump_key" "$version")
+  if [[ $saved != "$saved_recipe" ]]; then
+    echo "::notice title=E2E database dump::The saved dump was made by another Postgres version ($saved, this server gives $saved_recipe). It is not compared."
     [[ $PRODUCE == true ]] || exit 0
     FOUND=false
   fi
@@ -124,13 +146,26 @@ if [[ $FOUND == true ]]; then
     echo "::error title=E2E database dump::Restoring the saved dump does not give back the rows it was made from."
     exit 1
   }
+  if [[ $forward == true ]]; then
+    # What a leg's boot did next: this stack's migrate on the restored dump.
+    # Every row it seeds is compared too, not only the schema.
+    boundary e2e_scratch_replay
+    "${dump_tool[@]}" dump "$work/forward.sql.gz" "$user" e2e_scratch_replay "${pg[@]}"
+    replay "$work/forward.sql.gz" "$work/saved.sql.gz"
+  fi
   status=0
   differ "$work/saved.sql.gz" "$work/control.sql.gz" || status=$?
-  if [[ $status == 3 ]]; then
+  if [[ $status == 3 && $forward == true ]]; then
+    echo "::error title=Saved E2E database dump, migrated forward, differs from a fresh migrate::Differs in: $where. The dump saved as $dump_key, restored and then migrated by this stack ($stack), does not give what a migrate from zero gives: a migration it applies after the dump's would run among them from zero, or writes a value that changes from run to run. Until that is fixed, take $stack out of the E2E_DB_REUSE repository variable (or clear it), then re-run all jobs of this run: legs that restored this dump may have passed or failed because of it."
+  elif [[ $status == 3 ]]; then
     echo "::error title=Saved E2E database dump differs from a fresh migrate::Differs in: $where. A file outside the key's inputs changed what migrate writes, or a migration writes a value that changes from run to run. Add the file to the key in futureagi/.ci/e2e_db.py, or raise VERSION there. Until that lands, take this stack out of the E2E_DB_REUSE repository variable (or clear it), then re-run all jobs of this run: legs that restored this dump may have passed or failed because of it."
   fi
   [[ $status == 0 ]] || exit "$status"
-  echo "The saved E2E dump ($saved) equals a fresh migrate: same schema, same rows up to generated ids and times."
+  if [[ $forward == true ]]; then
+    echo "The saved E2E dump ($saved), migrated forward by $stack, equals a fresh migrate: same schema, same rows up to generated ids and times."
+  else
+    echo "The saved E2E dump ($saved) equals a fresh migrate: same schema, same rows up to generated ids and times."
+  fi
   exit 0
 fi
 [[ $PRODUCE == true ]] || exit 0
