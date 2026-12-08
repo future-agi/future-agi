@@ -6,7 +6,8 @@ import {
 } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 
-const QUERY_KEY = "agentcc-api-keys";
+export const API_KEYS_QUERY_KEY = "agentcc-api-keys";
+const QUERY_KEY = API_KEYS_QUERY_KEY;
 
 export function normalizeApiKey(key) {
   if (!key) return key;
@@ -52,22 +53,9 @@ export function useApiKeyDetail(keyId) {
   });
 }
 
-export function useCreateApiKey() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async (payload) => {
-      const { data } = await axios.post(
-        endpoints.gateway.createApiKey,
-        payload,
-      );
-      return normalizeApiKey(data.result);
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [QUERY_KEY] });
-    },
-  });
-}
+// Keys are issued only by CreateKeyDialog, which holds the one-time key in
+// its own state. There is deliberately no create mutation hook here: a
+// mutation would keep the issued key in the shared React Query cache.
 
 export function useUpdateApiKey() {
   const queryClient = useQueryClient();
