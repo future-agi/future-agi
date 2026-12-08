@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useCallback } from "react";
 import { DevelopDetailContext } from "./Context/DevelopDetailContext";
 import PropTypes from "prop-types";
 import { useQueryClient } from "@tanstack/react-query";
+import { getLiveGridApi } from "src/utils/gridApi";
 
 const DevelopDetailProvider = ({ children }) => {
   const gridApi = useRef(null);
@@ -21,7 +22,11 @@ const DevelopDetailProvider = ({ children }) => {
     if (typeof refetchTable?.current === "function") {
       refetchTable.current();
     }
-    gridApi.current?.refreshServerSide();
+    // gridApi holds nothing before the grid's first onGridReady and a
+    // destroyed API after it unmounts. Only a live grid is refreshed; the
+    // invalidation above still applies, so a grid that mounts later reads
+    // fresh rows instead of the cached ones.
+    getLiveGridApi(gridApi.current)?.refreshServerSide();
   }, [queryClient]);
 
   const contextValue = useMemo(

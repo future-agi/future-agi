@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { isGridApiLive, withLiveGridApi } from "./gridApi";
+import { getLiveGridApi, isGridApiLive, withLiveGridApi } from "./gridApi";
 
 describe("AG Grid API lifecycle", () => {
   it("accepts a live or legacy API", () => {
@@ -25,5 +25,17 @@ describe("AG Grid API lifecycle", () => {
 
     expect(withLiveGridApi(api, callback)).toBe(false);
     expect(callback).not.toHaveBeenCalled();
+  });
+
+  it("getLiveGridApi returns the API only while its grid is live", () => {
+    const live = { isDestroyed: () => false };
+    const legacy = {};
+
+    expect(getLiveGridApi(live)).toBe(live);
+    expect(getLiveGridApi(legacy)).toBe(legacy);
+    // Before mount the ref holds nothing; after unmount AG Grid destroys it.
+    expect(getLiveGridApi(null)).toBeNull();
+    expect(getLiveGridApi(undefined)).toBeNull();
+    expect(getLiveGridApi({ isDestroyed: () => true })).toBeNull();
   });
 });

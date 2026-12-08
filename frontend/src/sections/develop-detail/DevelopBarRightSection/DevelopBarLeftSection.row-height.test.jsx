@@ -35,3 +35,35 @@ it("resizes the loaded rows and notifies the grid when a height is selected", as
   for (const node of nodes) expect(node.setRowHeight).toHaveBeenCalledWith(140);
   expect(api.onRowHeightChanged).toHaveBeenCalledTimes(1);
 });
+
+const selectMediumHeight = async (gridApi) => {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <DevelopDetailContext.Provider value={{ gridApi }}>
+        <DevelopBarLeftSection resizerRef={createRef()} />
+      </DevelopDetailContext.Provider>
+    </QueryClientProvider>,
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "Column Size" }));
+  await userEvent.click(screen.getByRole("button", { name: "Medium" }));
+};
+
+it("ignores a height selection made before the grid has mounted", async () => {
+  // The provider's ref holds nothing until the grid's first onGridReady.
+  await expect(selectMediumHeight({ current: null })).resolves.toBeUndefined();
+});
+
+it("ignores a height selection made after the grid has unmounted", async () => {
+  // After unmount the provider still holds the grid's destroyed API.
+  const api = {
+    isDestroyed: () => true,
+    forEachNode: vi.fn(),
+    onRowHeightChanged: vi.fn(),
+  };
+
+  await selectMediumHeight({ current: api });
+
+  expect(api.forEachNode).not.toHaveBeenCalled();
+  expect(api.onRowHeightChanged).not.toHaveBeenCalled();
+});
