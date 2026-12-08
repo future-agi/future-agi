@@ -39,6 +39,7 @@ from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
     PASSWORD_RESET_ORIGIN,
     PASSWORD_RESET_PURPOSE,
+    PASSWORD_RESET_TOKEN_EXPIRATION_MINUTES,
     AuthToken,
     AuthTokenType,
 )
@@ -64,7 +65,7 @@ from accounts.serializers.contracts import (
     UserIdsRequestSerializer,
 )
 from accounts.serializers.user import UpdateUserSerializer
-from accounts.services.token_service import issue_tokens
+from accounts.services.token_service import issue_tokens, retire_password_reset_links
 from accounts.services.two_factor_challenge import (
     clear_account_limits,
     invalidate_challenges,
@@ -830,22 +831,29 @@ def initiate_password_reset(request):
                         {"message": oss_reset_unavailable_message()}
                     )
 
-                # Send reset password email
-                # Generate a token
-                access_token = AuthToken.objects.create(
-                    user=user,
-                    auth_type=AuthTokenType.ACCESS.value,
-                    is_active=True,
-                    last_used_at=timezone.now(),
-                    auth_origin=PASSWORD_RESET_ORIGIN,
-                )
-                token = generate_encrypted_message(
-                    {
-                        "user_id": str(user.id),
-                        "id": str(access_token.id),
-                        "purpose": PASSWORD_RESET_PURPOSE,
-                    }
-                )
+                # Lock the account even when it has no reset rows yet. Issuing
+                # a link and changing the password then share a single order.
+                with transaction.atomic():
+                    user = User.objects.select_for_update(no_key=True).get(
+                        pk=user.pk, email=email, is_active=True
+                    )
+                    if _signs_in_with_sso(user):
+                        raise User.DoesNotExist
+                    retire_password_reset_links(user)
+                    access_token = AuthToken.objects.create(
+                        user=user,
+                        auth_type=AuthTokenType.ACCESS.value,
+                        is_active=True,
+                        last_used_at=timezone.now(),
+                        auth_origin=PASSWORD_RESET_ORIGIN,
+                    )
+                    token = generate_encrypted_message(
+                        {
+                            "user_id": str(user.id),
+                            "id": str(access_token.id),
+                            "purpose": PASSWORD_RESET_PURPOSE,
+                        }
+                    )
 
                 # Generate uidb64
                 uidb64 = urlsafe_base64_encode(force_bytes(user.id))
@@ -967,10 +975,11 @@ def reset_password_confirm(request, uidb64, token):
         if new_password != repeat_password:
             return _gm.bad_request("Passwords do not match.")
 
+        lifetime = timedelta(minutes=PASSWORD_RESET_TOKEN_EXPIRATION_MINUTES)
         if (
             not auth_token_obj.is_active
-            or auth_token_obj.last_used_at
-            < timezone.now() - timedelta(minutes=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES)
+            or auth_token_obj.last_used_at is None
+            or auth_token_obj.last_used_at <= timezone.now() - lifetime
         ):
             return _gm.forbidden_response("Token has expired.")
 
@@ -1005,7 +1014,10 @@ def reset_password_confirm(request, uidb64, token):
             # The link sets a password once. Two uses of it are ordered by the
             # account lock above; only the first still finds its row active.
             consumed: int = AuthToken.objects.filter(
-                id=auth_token_obj.id, is_active=True
+                id=auth_token_obj.id,
+                user=user,
+                is_active=True,
+                last_used_at__gt=timezone.now() - lifetime,
             ).update(is_active=False)
             if consumed != 1:
                 return _gm.forbidden_response("Token has expired.")
