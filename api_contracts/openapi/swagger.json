@@ -8351,6 +8351,86 @@
                 }
             ]
         },
+        "/agent-playground/graphs/{id}/versions/{version_id}/nodes/{node_id}/test-run/": {
+            "post": {
+                "operationId": "agent-playground_graphs_versions_nodes_test-run_create",
+                "summary": "POST /agent-playground/graphs/{pk}/versions/{version_id}/nodes/{node_id}/test-run/",
+                "description": "Runs a code node's saved code once with sample inputs. Nothing is stored.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/CodeTestRunRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/CodeTestRunResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentPlaygroundErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentPlaygroundErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentPlaygroundErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentPlaygroundErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agent-playground"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "version_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "node_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/agent-playground/graphs/{id}/versions/{version_id}/ports/{port_id}/": {
             "patch": {
                 "operationId": "agent-playground_graphs_versions_ports_partial_update",
@@ -119013,6 +119093,77 @@
                     "items": {
                         "$ref": "#/definitions/PortCreate"
                     }
+                }
+            }
+        },
+        "CodeTestRunRequest": {
+            "type": "object",
+            "properties": {
+                "inputs": {
+                    "title": "Inputs",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "default": {}
+                }
+            }
+        },
+        "CodeTestRunResult": {
+            "required": [
+                "ok",
+                "output",
+                "error",
+                "stdout",
+                "stderr",
+                "execution_time"
+            ],
+            "type": "object",
+            "properties": {
+                "ok": {
+                    "title": "Ok",
+                    "type": "boolean"
+                },
+                "output": {
+                    "title": "Output",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "stdout": {
+                    "title": "Stdout",
+                    "type": "string"
+                },
+                "stderr": {
+                    "title": "Stderr",
+                    "type": "string"
+                },
+                "execution_time": {
+                    "title": "Execution time",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            }
+        },
+        "CodeTestRunResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/CodeTestRunResult"
                 }
             }
         },

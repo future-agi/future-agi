@@ -326,6 +326,8 @@ import type {
   ClickHouseHealthErrorResponseApi,
   ClickHouseHealthResponseApi,
   CloneDatasetRequestApi,
+  CodeTestRunRequestApi,
+  CodeTestRunResponseApi,
   ColumnConfigResponseApi,
   ColumnTypeConversionResponseApi,
   ColumnValuesRequestApi,
@@ -11398,6 +11400,88 @@ export const agentPlaygroundGraphsVersionsNodesPossibleEdgeMappings = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponse200 = {
+  data: CodeTestRunResponseApi;
+  status: 200;
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponse400 = {
+  data: AgentPlaygroundErrorResponseApi;
+  status: 400;
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponse404 = {
+  data: AgentPlaygroundErrorResponseApi;
+  status: 404;
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponse500 = {
+  data: AgentPlaygroundErrorResponseApi;
+  status: 500;
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponse503 = {
+  data: AgentPlaygroundErrorResponseApi;
+  status: 503;
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500 | 503>;
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponseSuccess =
+  agentPlaygroundGraphsVersionsNodesTestRunCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponseError = (
+  | agentPlaygroundGraphsVersionsNodesTestRunCreateResponse400
+  | agentPlaygroundGraphsVersionsNodesTestRunCreateResponse404
+  | agentPlaygroundGraphsVersionsNodesTestRunCreateResponse500
+  | agentPlaygroundGraphsVersionsNodesTestRunCreateResponse503
+  | agentPlaygroundGraphsVersionsNodesTestRunCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponse =
+  | agentPlaygroundGraphsVersionsNodesTestRunCreateResponseSuccess
+  | agentPlaygroundGraphsVersionsNodesTestRunCreateResponseError;
+
+export const getAgentPlaygroundGraphsVersionsNodesTestRunCreateUrl = (
+  id: string,
+  versionId: string,
+  nodeId: string,
+) => {
+  return `/agent-playground/graphs/${id}/versions/${versionId}/nodes/${nodeId}/test-run/`;
+};
+
+/**
+ * Runs a code node's saved code once with sample inputs. Nothing is stored.
+ * @summary POST /agent-playground/graphs/{pk}/versions/{version_id}/nodes/{node_id}/test-run/
+ */
+export const agentPlaygroundGraphsVersionsNodesTestRunCreate = async (
+  id: string,
+  versionId: string,
+  nodeId: string,
+  codeTestRunRequestApi: CodeTestRunRequestApi,
+  options?: RequestInit,
+): Promise<agentPlaygroundGraphsVersionsNodesTestRunCreateResponse> => {
+  return apiMutator<agentPlaygroundGraphsVersionsNodesTestRunCreateResponse>(
+    getAgentPlaygroundGraphsVersionsNodesTestRunCreateUrl(
+      id,
+      versionId,
+      nodeId,
+    ),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(codeTestRunRequestApi),
     },
   );
 };

@@ -3610,6 +3610,47 @@ export const AgentPlaygroundGraphsVersionsNodesPossibleEdgeMappingsResponse =
   });
 
 /**
+ * Runs a code node's saved code once with sample inputs. Nothing is stored.
+ * @summary POST /agent-playground/graphs/{pk}/versions/{version_id}/nodes/{node_id}/test-run/
+ */
+export const AgentPlaygroundGraphsVersionsNodesTestRunCreateParams = zod.object(
+  {
+    id: zod.string(),
+    version_id: zod.string(),
+    node_id: zod.string(),
+  },
+);
+
+export const agentPlaygroundGraphsVersionsNodesTestRunCreateBodyInputsDefault =
+  {};
+
+export const AgentPlaygroundGraphsVersionsNodesTestRunCreateBody = zod.object({
+  inputs: zod
+    .record(zod.string(), zod.string())
+    .default(agentPlaygroundGraphsVersionsNodesTestRunCreateBodyInputsDefault),
+});
+
+export const agentPlaygroundGraphsVersionsNodesTestRunCreateResponseStatusDefault =
+  true;
+
+export const AgentPlaygroundGraphsVersionsNodesTestRunCreateResponse =
+  zod.object({
+    status: zod
+      .boolean()
+      .default(
+        agentPlaygroundGraphsVersionsNodesTestRunCreateResponseStatusDefault,
+      ),
+    result: zod.object({
+      ok: zod.boolean(),
+      output: zod.object({}).passthrough(),
+      error: zod.string().min(1),
+      stdout: zod.string(),
+      stderr: zod.string(),
+      execution_time: zod.number(),
+    }),
+  });
+
+/**
  * PATCH /graphs/{pk}/versions/{version_id}/ports/{port_id}/
  */
 export const AgentPlaygroundGraphsVersionsPortsPartialUpdateParams = zod.object(

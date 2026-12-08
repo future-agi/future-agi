@@ -5,7 +5,7 @@
 export const API_SURFACE_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1429,
+  endpointCount: 1430,
   groups: {
     accounts: {
       "/accounts/2fa/recovery-codes/": ["get"],
@@ -128,6 +128,8 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       ],
       "/agent-playground/graphs/{id}/versions/{version_id}/nodes/{node_id}/possible-edge-mappings/":
         ["get"],
+      "/agent-playground/graphs/{id}/versions/{version_id}/nodes/{node_id}/test-run/":
+        ["post"],
       "/agent-playground/graphs/{id}/versions/{version_id}/ports/{port_id}/": [
         "patch",
       ],
@@ -1969,6 +1971,8 @@ export const API_SURFACE_PATHS = Object.freeze({
   ],
   "/agent-playground/graphs/{id}/versions/{version_id}/nodes/{node_id}/possible-edge-mappings/":
     ["get"],
+  "/agent-playground/graphs/{id}/versions/{version_id}/nodes/{node_id}/test-run/":
+    ["post"],
   "/agent-playground/graphs/{id}/versions/{version_id}/ports/{port_id}/": [
     "patch",
   ],

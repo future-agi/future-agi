@@ -2267,6 +2267,29 @@ export interface UpdateNodeApi {
   ports?: PortCreateApi[];
 }
 
+export type CodeTestRunRequestApiInputs = { [key: string]: string };
+
+export interface CodeTestRunRequestApi {
+  inputs?: CodeTestRunRequestApiInputs;
+}
+
+export type CodeTestRunResultApiOutput = { [key: string]: unknown };
+
+export interface CodeTestRunResultApi {
+  ok: boolean;
+  output: CodeTestRunResultApiOutput;
+  /** @minLength 1 */
+  error: string;
+  stdout: string;
+  stderr: string;
+  execution_time: number;
+}
+
+export interface CodeTestRunResponseApi {
+  status?: boolean;
+  result: CodeTestRunResultApi;
+}
+
 export interface UpdatePortApi {
   /**
    * @minLength 1
