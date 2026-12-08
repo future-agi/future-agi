@@ -109,8 +109,9 @@ ISOLATION_MESSAGE = (
     "You have not been charged for this attempt; contact support if this persists."
 )
 _ISOLATION_OPERATOR_HINT = (
-    "Rebuild the E2B template from an agent-learning-kit release that has the "
-    "isolation marker, or set RL_SESSION_REQUIRE_ISOLATION=false to serve without isolation."
+    "Rebuild and pin the E2B template from an agent-learning-kit release with per-user "
+    "isolation; /health refuses missing or unavailable isolation even when "
+    "RL_SESSION_REQUIRE_ISOLATION=false."
 )
 _READY_TIMEOUT_SECONDS = 120
 # A tool call streams for as long as the episode's world takes; the gap between chunks is bounded.

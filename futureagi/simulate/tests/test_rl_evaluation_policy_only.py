@@ -1113,7 +1113,7 @@ def test_isolation_outage_with_graded_trials_returns_daily_and_target_cap_slots(
     assert retry.status_code == 202
 
 
-def test_an_isolation_outage_above_the_coverage_floor_keeps_the_place(
+def test_an_isolation_outage_above_the_coverage_floor_gives_the_place_back(
     trainer, lock, provider, checkpoint, kicked, settings, monkeypatch
 ):
     settings.RL_TEST_EVALUATION_PARALLELISM = 1
@@ -1128,32 +1128,12 @@ def test_an_isolation_outage_above_the_coverage_floor_keeps_the_place(
     )
     assert evaluation.graded == 4
     assert evaluation.graded >= evaluation.total * 0.5
-    assert rl_evaluations._counted(
-        RlEvaluation.no_workspace_objects.filter(id=evaluation.id)
-    ).exists()
-
-
-def test_an_isolation_outage_below_the_coverage_floor_gives_the_place_back(
-    trainer, lock, provider, checkpoint, kicked, settings, monkeypatch
-):
-    settings.RL_TEST_EVALUATION_PARALLELISM = 1
-    settings.RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT = 50
-    _isolation_outage_after(monkeypatch, served=2)
-
-    evaluation = _play_all(_evaluation(_start(trainer)))
-
-    assert (evaluation.state, evaluation.stop_reason) == (
-        "failed",
-        "sandbox_isolation_unavailable",
-    )
-    assert evaluation.graded == 2
-    assert evaluation.graded < evaluation.total * 0.5
     assert not rl_evaluations._counted(
         RlEvaluation.no_workspace_objects.filter(id=evaluation.id)
     ).exists()
 
 
-def test_an_isolation_outage_below_coverage_with_trainer_codes_keeps_the_place(
+def test_an_isolation_outage_with_trainer_codes_keeps_the_place(
     trainer, lock, provider, checkpoint, kicked, settings, monkeypatch
 ):
     settings.RL_TEST_EVALUATION_PARALLELISM = 1
@@ -1258,6 +1238,49 @@ def test_release_removed_canceled_evaluation_returns_cap_slot(
     settings.RL_READY_WITHHELD = []
     retry = _start(trainer, {"env_name": env_name})
     assert retry.status_code == 202
+
+
+def test_release_removed_above_the_coverage_floor_gives_the_place_back(
+    trainer,
+    ready,
+    checkpoint,
+    kicked,
+    settings,  # noqa: F811
+):
+    settings.RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT = 50
+    env_name = f"{ready.environment.name}@{ready.name}"
+    evaluation = _evaluation(_start(trainer, {"env_name": env_name}))
+    RlEvaluation.no_workspace_objects.filter(id=evaluation.id).update(
+        state=RlEvaluation.State.CANCELED,
+        stop_reason="release_removed",
+        graded=4,
+        total=6,
+    )
+    assert not rl_evaluations._counted(
+        RlEvaluation.no_workspace_objects.filter(id=evaluation.id)
+    ).exists()
+
+
+def test_release_removed_with_trainer_codes_keeps_the_place(
+    trainer,
+    ready,
+    checkpoint,
+    kicked,
+    settings,  # noqa: F811
+):
+    settings.RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT = 50
+    env_name = f"{ready.environment.name}@{ready.name}"
+    evaluation = _evaluation(_start(trainer, {"env_name": env_name}))
+    RlEvaluation.no_workspace_objects.filter(id=evaluation.id).update(
+        state=RlEvaluation.State.CANCELED,
+        stop_reason="release_removed",
+        graded=1,
+        total=6,
+        ungraded_by={"checkpoint_unreachable": 1},
+    )
+    assert rl_evaluations._counted(
+        RlEvaluation.no_workspace_objects.filter(id=evaluation.id)
+    ).exists()
 
 
 def test_running_policy_only_hides_passed_failed_and_omits_episode_id_header(

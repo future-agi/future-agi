@@ -200,9 +200,10 @@ def _counted(queryset):
     failed on the platform's side before any checkpoint saw a test prompt (no trial graded or
     coverage shortfall from platform failures, no code that names the trainer's side, and no
     trial with ``checkpoint_asked_at`` set), an ``isolation_outage`` or ``release_removed``
-    below coverage with no trainer-side codes, a preflight ``checkpoint_busy`` before any prompt
-    was sent, or a ``policy_only`` evaluation that failed before any trial started. Those give
-    their place back; they still count in ``test_exposures``."""
+    with no trainer-side codes (both leave the evaluation with no score), a preflight
+    ``checkpoint_busy`` before any prompt was sent, or a ``policy_only`` evaluation that failed
+    before any trial started. Those give their place back; they still count in
+    ``test_exposures``."""
     min_coverage = int(settings.RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT)
     insufficient_coverage = Q(graded=0) | (
         ~Q(stop_reason="evaluation_timeout")
@@ -237,22 +238,14 @@ def _counted(queryset):
     ) & ~Exists(started_trial)
     from simulate.services.hosted_sandbox import SANDBOX_ISOLATION_UNAVAILABLE
 
-    isolation_outage = (
-        Q(
-            state=RlEvaluation.State.FAILED,
-            stop_reason=SANDBOX_ISOLATION_UNAVAILABLE,
-        )
-        & insufficient_coverage
-        & ~Q(ungraded_by__has_any_keys=_TRAINER_SIDE_CODES)
-    )
-    release_removed = (
-        Q(
-            state=RlEvaluation.State.CANCELED,
-            stop_reason="release_removed",
-        )
-        & insufficient_coverage
-        & ~Q(ungraded_by__has_any_keys=_TRAINER_SIDE_CODES)
-    )
+    isolation_outage = Q(
+        state=RlEvaluation.State.FAILED,
+        stop_reason=SANDBOX_ISOLATION_UNAVAILABLE,
+    ) & ~Q(ungraded_by__has_any_keys=_TRAINER_SIDE_CODES)
+    release_removed = Q(
+        state=RlEvaluation.State.CANCELED,
+        stop_reason="release_removed",
+    ) & ~Q(ungraded_by__has_any_keys=_TRAINER_SIDE_CODES)
     # A preflight 429 that spent its wait budget never reached _ask, so the checkpoint saw no
     # test prompt and the evaluation gives its place back.
     unasked_busy = Q(
