@@ -166,7 +166,9 @@ class RenderWidgetTool(BaseTool):
 
         if action == "replace_all":
             widgets_data = []
-            source = params.widgets or ([params.widget] if params.widget else [])
+            # A widget reference was refused above for every action but remove.
+            single = params.widget if isinstance(params.widget, WidgetConfig) else None
+            source = params.widgets or ([single] if single else [])
             for w in source:
                 wd = w.model_dump()
                 if not wd.get("id"):
