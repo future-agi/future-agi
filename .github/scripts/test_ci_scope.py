@@ -1093,6 +1093,14 @@ class CandidateScope(unittest.TestCase):
             ("futureagi/tracer/views/feed/list.py",),
             ("futureagi/tracer/tests/test_metric_new.py",),
             ("futureagi/simulate/views.py", "futureagi/tracer/models/project.py"),
+            # Frontend fixtures the suite compares against.
+            ("frontend/src/sections/derived-metrics/__tests__/fixtures/builder-wire.json",),
+            ("frontend/src/sections/dashboards/__tests__/fixtures/savedMetricResponse.json",),
+            # Paths its requires_ee cases exercise: a person's solo gets no
+            # other internal run.
+            ("futureagi/ee/usage/services/x.py",),
+            ("futureagi/tfc/capabilities/retention.py",),
+            ("futureagi/tfc/licensing/types.py",),
             # Global inputs.
             ("futureagi/conftest.py",),
             ("futureagi/pytest.ini",),
@@ -1154,6 +1162,17 @@ class CandidateScope(unittest.TestCase):
         self.assertTrue(suite)
         for path in suite + ["futureagi/tracer/tests/conftest.py"]:
             self.assertTrue(scope["matches"](scope["METRICS_INPUTS"], path.encode()), path)
+        # Every frontend file a suite module names (a quoted "frontend/..."
+        # literal) keeps the Metrics legs when it changes.
+        read = set()
+        for path in suite:
+            for literal in re.findall(r"[\"'](frontend/[^\"']+)[\"']", (ROOT / path).read_text()):
+                if (ROOT / literal).exists():
+                    read.add(literal)
+        self.assertTrue(read)
+        for literal in sorted(read):
+            with self.subTest(reads=literal):
+                self.assertTrue(scope["matches"](scope["METRICS_INPUTS"], literal.encode()))
 
     def test_a_rollup_is_its_head_branch_the_train_names(self):
         approval = runpy.run_path(str(SCRIPTS / "devflow_approval.py"))
@@ -1510,7 +1529,8 @@ class CandidateScope(unittest.TestCase):
                 "result": "success",
                 "outputs": {
                     "backend": "true",
-                    "metrics": "true",
+                    # Only main legs are planned: the Metrics flag must agree.
+                    "metrics": "false",
                     "update_safety": "false",
                     "executor_base": "false",
                     "internal": "true",
@@ -1754,6 +1774,17 @@ class CandidateScope(unittest.TestCase):
                     "migrated-database", "agentic-eval", "slim-smoke"):
             skipped[job] = {"result": "skipped"}
         self.assertFalse(accepts(skipped))
+        # The Metrics flag and the planned matrix must agree, both ways.
+        full = main + [{"suite": "metrics", "name": "metrics", "group": 1}]
+        for metrics, legs, ok in (
+            ("true", full, True),
+            ("true", main, False),  # Metrics wanted, no Metrics leg planned
+            ("false", full, False),  # Metrics leg planned, flag off
+        ):
+            with self.subTest(metrics=metrics, legs=len(legs)):
+                outputs = {**needs["changes"]["outputs"], "metrics": metrics,
+                           "shards": json.dumps({"include": legs})}
+                self.assertIs(accepts({**needs, "changes": {**needs["changes"], "outputs": outputs}}), ok)
 
     def test_the_shard_matrix_has_metrics_legs_only_when_metrics_is_due(self):
         workflow = (SCRIPTS.parent / "workflows/backend-ci.yml").read_text()

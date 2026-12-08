@@ -47,11 +47,19 @@ BACKEND_READS = (
 )
 # The Metrics suite's inputs. Its modules live in futureagi/tracer/tests
 # (METRICS_SUITE_MODULES in its conftest.py), so the suite owns the tracer
-# app. The rest are global: what every backend test loads or runs on. A pull
-# request into dev that changes none of these leaves the Metrics legs to its
-# rollup and the merge queue, which run the full suite.
+# app, plus the frontend fixtures its tests compare against. The licensing
+# and usage paths its requires_ee cases exercise stay too: a pull request a
+# person enqueues alone gets no other internal run before the queue, which
+# runs without the private package. The rest are global: what every backend
+# test loads or runs on. A pull request into dev that changes none of these
+# leaves the Metrics legs to its rollup and the merge queue.
 METRICS_INPUTS = (
     "futureagi/tracer/**",
+    "frontend/src/sections/dashboards/__tests__/fixtures/**",
+    "frontend/src/sections/derived-metrics/__tests__/fixtures/**",
+    "futureagi/ee/usage/**",
+    "futureagi/tfc/capabilities/**",
+    "futureagi/tfc/licensing/**",
     "deploy/clickhouse/**",
     "futureagi/conftest.py",
     "futureagi/pytest.ini",

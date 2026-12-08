@@ -3253,6 +3253,12 @@ class Live:
                 # The label workflow did not re-run it (it gave up, or the
                 # label came first): re-run it once; its plan reads the label.
                 try:
+                    # As the label workflow's still_current: an old head's run
+                    # shares the pull request's concurrency group, so re-running
+                    # it would cancel the new head's run.
+                    now = self.actions.call("GET", f"repos/{self.repo}/pulls/{entry['pr']}")
+                    if ((now or {}).get("head") or {}).get("sha") != entry["head_sha"]:
+                        return f"waits: the head moved since this tick read it ({gap})"
                     self.actions.call("POST", f"repos/{self.repo}/actions/runs/{rerun}/rerun", ok=(201,))
                 except WRITE_ERRORS as err:
                     # Most often the label workflow re-ran it first.

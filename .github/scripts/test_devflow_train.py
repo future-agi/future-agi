@@ -1108,6 +1108,15 @@ class Solo(unittest.TestCase):
         self.assertEqual((auto, labels, comments), ([], [], []))
         self.assertFalse([c for c in actions.calls if c[0] == "POST"])
         self.assertIn("ci:full is on", done)
+        # The head moved after the tick read it: re-running the old head's run
+        # would cancel the new head's run in the same concurrency group.
+        routes = backend_runs(1, metrics=None)
+        routes[("GET", "repos/o/r/pulls/1")] = (200, {"head": {"sha": sha(9)}})
+        actions = FakeGitHub(routes)
+        done, auto, labels, _ = self.solo_writes(node, actions)
+        self.assertEqual((auto, labels), ([], []))
+        self.assertFalse([c for c in actions.calls if c[0] == "POST"])
+        self.assertIn("the head moved", done)
         # The label workflow re-ran it first: the train's re-run is refused.
         routes = backend_runs(1, metrics=None)
         routes[("POST", "repos/o/r/actions/runs/1/rerun")] = (403, {"message": "already running"})
@@ -2685,6 +2694,7 @@ def backend_runs(*prs, repo="o/r", metrics="success", run="success", attempt=1):
             jobs.append({"name": "metrics shard 1", "conclusion": metrics})
         routes[("GET", f"repos/{repo}/actions/runs/{n}/attempts/{attempt}/jobs")] = (200, {"jobs": jobs})
         routes[("POST", f"repos/{repo}/actions/runs/{n}/rerun")] = (201, {})
+        routes[("GET", f"repos/{repo}/pulls/{n}")] = (200, {"head": {"sha": sha(n)}})
     return routes
 
 
