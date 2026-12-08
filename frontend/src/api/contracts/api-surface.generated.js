@@ -1307,6 +1307,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
         ["get"],
       "/simulate/api/harness-environments/{id}/scenarios/{scenario_key}/starting-records/rework/":
         ["post"],
+      "/simulate/api/harness-environments/{id}/secrets/compare/": ["post"],
       "/simulate/api/harness-environments/{id}/sources/": ["get"],
       "/simulate/api/harness-environments/{id}/sources/capabilities/": ["get"],
       "/simulate/api/harness-environments/{id}/sources/imports/accept/": [
@@ -1351,6 +1352,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/harness-image-worlds/{id}/publish/": ["post"],
       "/simulate/api/harness-image-worlds/{id}/review/": ["post"],
       "/simulate/api/harness-jobs/": ["get", "post"],
+      "/simulate/api/harness-jobs/bundles/": ["post"],
       "/simulate/api/harness-jobs/health/": ["get"],
       "/simulate/api/harness-jobs/preflight/": ["post"],
       "/simulate/api/harness-jobs/secret-files/": ["post"],
@@ -3120,6 +3122,7 @@ export const API_SURFACE_PATHS = Object.freeze({
     ["get"],
   "/simulate/api/harness-environments/{id}/scenarios/{scenario_key}/starting-records/rework/":
     ["post"],
+  "/simulate/api/harness-environments/{id}/secrets/compare/": ["post"],
   "/simulate/api/harness-environments/{id}/sources/": ["get"],
   "/simulate/api/harness-environments/{id}/sources/capabilities/": ["get"],
   "/simulate/api/harness-environments/{id}/sources/imports/accept/": ["post"],
@@ -3158,6 +3161,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/harness-image-worlds/{id}/publish/": ["post"],
   "/simulate/api/harness-image-worlds/{id}/review/": ["post"],
   "/simulate/api/harness-jobs/": ["get", "post"],
+  "/simulate/api/harness-jobs/bundles/": ["post"],
   "/simulate/api/harness-jobs/health/": ["get"],
   "/simulate/api/harness-jobs/preflight/": ["post"],
   "/simulate/api/harness-jobs/secret-files/": ["post"],
