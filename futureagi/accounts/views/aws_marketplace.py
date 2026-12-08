@@ -56,6 +56,16 @@ AWS_MARKETPLACE_TOKEN_FORM_PARAMS = [
     ),
 ]
 
+# Messages accounts.aws_marketplace_utils raises for the caller to read. Any
+# other exception text can carry tokens or addresses, so it gets fixed text.
+_SIGNUP_ERRORS = frozenset(
+    {
+        "Invalid or expired onboarding token",
+        "An account with this email already exists",
+        "This AWS Marketplace customer already has an account",
+    }
+)
+
 
 @swagger_auto_schema(
     method="post",
@@ -72,6 +82,7 @@ def aws_marketplace_verify_token(request):
     Verify AWS Marketplace token and redirect to appropriate frontend URL
     This endpoint accepts application/x-www-form-urlencoded.
     """
+    product_id: str | None = None
     try:
         content_type = request.content_type or ""
 
@@ -91,14 +102,16 @@ def aws_marketplace_verify_token(request):
             agreement_id = parsed_data.get("x-amzn-marketplace-agreement-id", [None])[0]
 
         except Exception as parse_error:
-            return _gm.bad_request(f"Invalid form data: {str(parse_error)}")
+            logger.warning(
+                "aws_marketplace_form_parse_failed",
+                error_type=type(parse_error).__name__,
+            )
+            return _gm.bad_request("Invalid form data.")
 
         if not registration_token:
             return _gm.bad_request("Missing AWS Marketplace registration token")
 
-        logger.info(
-            f"AWS Marketplace token verification - Token: {registration_token[:20]}..., Product ID: {product_id}, Agreement ID: {agreement_id}"
-        )
+        logger.info("aws_marketplace_verify_token_received", product_id=product_id)
 
         try:
             customer_identifier, customer_aws_account_id, product_code = (
@@ -131,7 +144,12 @@ def aws_marketplace_verify_token(request):
         return HttpResponseRedirect(redirect_url)
 
     except Exception as e:
-        return _gm.bad_request(f"Token verification failed: {str(e)}")
+        logger.error(
+            "aws_marketplace_verify_token_failed",
+            product_id=product_id,
+            error_type=type(e).__name__,
+        )
+        return _gm.bad_request("Could not verify the marketplace registration.")
 
 
 @swagger_auto_schema(
@@ -171,7 +189,11 @@ def aws_marketplace_signup(request):
         return _gm.success_response(response_data)
 
     except Exception as e:
-        return _gm.bad_request(f"Signup failed: {str(e)}")
+        signup_error = str(e)
+        if isinstance(e, ValueError) and signup_error in _SIGNUP_ERRORS:
+            return _gm.bad_request(f"Signup failed: {signup_error}")
+        logger.error("aws_marketplace_signup_failed", error_type=type(e).__name__)
+        return _gm.bad_request("Could not complete the marketplace sign-up.")
 
 
 @swagger_auto_schema(
@@ -199,16 +221,16 @@ def aws_marketplace_launch_software(request):
             parsed = urllib.parse.parse_qs(body_str)
             registration_token = parsed.get("x-amzn-marketplace-token", [None])[0]
         except Exception as parse_error:
-            return _gm.bad_request(
-                f"Invalid or expired AWS Marketplace token: {str(parse_error)}"
+            logger.warning(
+                "aws_marketplace_form_parse_failed",
+                error_type=type(parse_error).__name__,
             )
+            return _gm.bad_request("Invalid or expired AWS Marketplace token")
 
         if not registration_token:
             return _gm.bad_request("Missing AWS Marketplace registration token")
 
-        logger.info(
-            f"AWS Marketplace launch software - Token: {registration_token[:20]}..."
-        )
+        logger.info("aws_marketplace_launch_received")
 
         response_data, error_message = process_aws_launch_software(registration_token)
 
@@ -240,4 +262,5 @@ def aws_marketplace_launch_software(request):
         return HttpResponseRedirect(redirect_url)
 
     except Exception as e:
-        return _gm.bad_request(f"Launch failed: {str(e)}")
+        logger.error("aws_marketplace_launch_failed", error_type=type(e).__name__)
+        return _gm.bad_request("Could not complete the marketplace launch.")
