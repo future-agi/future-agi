@@ -8,13 +8,15 @@
   as an address with no account, and no email.
 """
 
-from unittest.mock import call, patch
+from datetime import datetime
+from unittest.mock import ANY, call, patch
 
 import pytest
 from django.contrib.auth.hashers import check_password as real_check_password
 from django.contrib.auth.hashers import make_password as real_make_password
 from django.core.cache import cache
 from django.db import OperationalError
+from django.utils import timezone
 from psycopg.errors import LockNotAvailable
 from rest_framework import status
 from temporalio.exceptions import ApplicationError
@@ -232,6 +234,19 @@ def _reset_modes(oss, link_in_response):
     )
 
 
+def _mail_attempt(attempt, email, requested_at):
+    """Run the reset mail activity as the worker runs that attempt of it."""
+    from dataclasses import replace
+
+    from temporalio.testing import ActivityEnvironment
+
+    from accounts.services.password_reset import send_password_reset_email
+
+    environment = ActivityEnvironment()
+    environment.info = replace(environment.info, attempt=attempt)
+    return environment.run(send_password_reset_email.run_sync, email, requested_at)
+
+
 @pytest.mark.integration
 @pytest.mark.api
 @pytest.mark.django_db(transaction=True)
@@ -255,39 +270,53 @@ def test_cloud_reset_enqueues_before_checking_the_account(
     rows = AuthToken.objects.filter(
         auth_origin=PASSWORD_RESET_ORIGIN, user__in=[user, sso_user, deactivated_user]
     )
+    before = timezone.now()
     with (
         patch("accounts.views.signup.is_oss", return_value=False),
         patch.object(send_password_reset_email, "apply_async") as enqueue,
         CaptureQueriesContext(connection) as queries,
     ):
         responses = [_reset(api_client, address) for address in addresses]
+    after = timezone.now()
 
     assert all(response.status_code == 200 for response in responses)
     assert all(response.content == responses[0].content for response in responses)
     assert set(responses[0].json()["result"]) == {"message"}
+    # Each job carries the normalized address and the time of its own request.
     assert enqueue.call_args_list == [
-        call(args=(address.lower(),), dispatch_timeout_seconds=5)
+        call(args=(address.lower(), ANY), dispatch_timeout_seconds=5)
         for address in addresses
     ]
+    jobs = [job.kwargs["args"] for job in enqueue.call_args_list]
+    times = [datetime.fromisoformat(requested_at) for _, requested_at in jobs]
+    assert before <= times[0] and times == sorted(times) and times[-1] <= after
     assert not any(f'"{User._meta.db_table}"' in q["sql"] for q in queries)
     assert not rows.exists()
     assert not mailoutbox
 
     # Process the actual queued inputs. Only the password account gets a row
-    # and mail; another request for it replaces rather than reuses that row.
+    # and mail. Its second request came before that row was minted, so the
+    # same link answers it: no second row and no second mail.
     properties = get_mixpanel_properties(user=user)
     assert properties["email"] == user.email
     with patch("accounts.services.password_reset.track_mixpanel_event") as track:
-        *jobs, replacement = enqueue.call_args_list
         for job in jobs:
-            send_password_reset_email.run_sync(*job.kwargs["args"])
+            send_password_reset_email.run_sync(*job)
         first = rows.get()
         assert first.user_id == user.pk and first.is_active
         assert [message.to for message in mailoutbox] == [[user.email]]
-        send_password_reset_email.run_sync(*replacement.kwargs["args"])
 
+        # A request made after that link exists replaces rather than reuses it.
+        with (
+            patch("accounts.views.signup.is_oss", return_value=False),
+            patch.object(send_password_reset_email, "apply_async") as later,
+        ):
+            assert _reset(api_client, user.email).status_code == 200
+        send_password_reset_email.run_sync(*later.call_args.kwargs["args"])
+
+    # One event for each request of the password account.
     event = call(MixpanelEvents.RESET_PASS.value, properties)
-    assert track.call_args_list == [event, event]
+    assert track.call_args_list == [event, event, event]
     first.refresh_from_db()
     assert not first.is_active
     assert rows.get(is_active=True).user_id == user.pk
@@ -299,36 +328,107 @@ def test_cloud_reset_enqueues_before_checking_the_account(
 def test_reset_mail_retry_replaces_the_failed_link(user, settings, mailoutbox):
     from accounts.models.auth_token import PASSWORD_RESET_ORIGIN, AuthToken
     from accounts.services import password_reset
+    from analytics.utils import MixpanelEvents
 
     settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
-    task = password_reset.send_password_reset_email
-    rows = AuthToken.objects.filter(user=user, auth_origin=PASSWORD_RESET_ORIGIN)
+    requested_at = timezone.now().isoformat()
+    # Every row, including a link withdrawn after its email failed.
+    rows = AuthToken.all_objects.filter(user=user, auth_origin=PASSWORD_RESET_ORIGIN)
     rejected = OSError(user.email)
     with (
-        patch.object(password_reset, "track_mixpanel_event"),
+        patch.object(password_reset, "track_mixpanel_event") as track,
         patch.object(password_reset, "logger") as log,
     ):
         with (
             patch.object(password_reset, "email_helper", side_effect=rejected),
             pytest.raises(RuntimeError) as error,
         ):
-            task.run_sync(user.email)
+            _mail_attempt(1, user.email, requested_at)
         assert str(error.value) == "Password reset email processing failed."
         assert error.value.__cause__ is None and error.value.__suppress_context__
         log.warning.assert_called_once_with(
             "password_reset_email_failed", reason="mail_provider"
         )
-        first = rows.get(is_active=True)
+        first = rows.get()
+        assert not first.is_active and first.deleted
         assert not mailoutbox
 
-        # A later attempt uses the real mail helper and the in-memory backend.
-        task.run_sync(user.email)
+        # The same request's next attempt uses the real mail helper and the
+        # in-memory backend.
+        _mail_attempt(2, user.email, requested_at)
 
-    first.refresh_from_db()
-    assert not first.is_active
     assert rows.count() == 2
     assert rows.get(is_active=True).pk != first.pk
     assert [message.to for message in mailoutbox] == [[user.email]]
+    # One product event for the one request, not one per attempt.
+    track.assert_called_once()
+    assert track.call_args.args[0] == MixpanelEvents.RESET_PASS.value
+
+
+@pytest.mark.integration
+@pytest.mark.django_db(transaction=True)
+def test_a_delayed_retry_keeps_a_later_delivered_link(user, settings, mailoutbox):
+    from accounts.models.auth_token import PASSWORD_RESET_ORIGIN, AuthToken
+    from accounts.services import password_reset
+
+    settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+    rows = AuthToken.all_objects.filter(user=user, auth_origin=PASSWORD_RESET_ORIGIN)
+    first_request = timezone.now().isoformat()
+    with patch.object(password_reset, "track_mixpanel_event") as track:
+        with (
+            patch.object(password_reset, "email_helper", side_effect=OSError()),
+            pytest.raises(password_reset.PasswordResetUnavailable),
+        ):
+            _mail_attempt(1, user.email, first_request)
+
+        # A second request is made and its link is delivered.
+        _mail_attempt(1, user.email, timezone.now().isoformat())
+        delivered = rows.get(is_active=True)
+        assert [message.to for message in mailoutbox] == [[user.email]]
+
+        # The first request's retry runs only after that.
+        _mail_attempt(2, user.email, first_request)
+
+    delivered.refresh_from_db()
+    assert delivered.is_active
+    # The withdrawn first link and the delivered one; the retry minted nothing.
+    assert rows.count() == 2
+    assert [message.to for message in mailoutbox] == [[user.email]]
+    assert track.call_count == 2
+
+
+@pytest.mark.integration
+@pytest.mark.django_db(transaction=True)
+def test_a_link_that_cannot_be_withdrawn_fails_with_the_fixed_message(user, settings):
+    from accounts.models.auth_token import PASSWORD_RESET_ORIGIN, AuthToken
+    from accounts.services import password_reset
+
+    settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+    rows = AuthToken.all_objects.filter(user=user, auth_origin=PASSWORD_RESET_ORIGIN)
+    filter_rows = AuthToken.objects.filter
+
+    def unwritable(*args, **kwargs):
+        # Only the withdrawal names a single row.
+        if "pk" in kwargs:
+            raise OperationalError(user.email)
+        return filter_rows(*args, **kwargs)
+
+    with (
+        patch.object(password_reset, "track_mixpanel_event"),
+        patch.object(password_reset, "logger") as log,
+        patch.object(password_reset, "email_helper", side_effect=OSError(user.email)),
+        patch.object(AuthToken.objects, "filter", side_effect=unwritable),
+        pytest.raises(RuntimeError) as raised,
+    ):
+        _mail_attempt(1, user.email, timezone.now().isoformat())
+
+    assert str(raised.value) == "Password reset email processing failed."
+    assert raised.value.__cause__ is None and raised.value.__suppress_context__
+    assert log.warning.call_args_list == [
+        call("password_reset_email_failed", reason="mail_provider"),
+        call("password_reset_email_failed", reason="database"),
+    ]
+    assert rows.get().is_active
 
 
 @pytest.mark.integration
@@ -344,12 +444,13 @@ def test_reset_issuance_logs_only_the_failure_category(user, settings, failure, 
     error = failure(user.email)
     if reason == "lock":
         error.__cause__ = LockNotAvailable(user.email)
+    requested_at = timezone.now().isoformat()
     with (
         patch.object(password_reset, "retire_password_reset_links", side_effect=error),
         patch.object(password_reset, "logger") as log,
         pytest.raises(RuntimeError) as raised,
     ):
-        password_reset.send_password_reset_email.run_sync(user.email)
+        password_reset.send_password_reset_email.run_sync(user.email, requested_at)
 
     assert str(raised.value) == "Password reset email processing failed."
     assert raised.value.__cause__ is None and raised.value.__suppress_context__
@@ -363,11 +464,12 @@ def test_reset_mail_without_delivery_is_not_retried(user, settings, mailoutbox):
     from accounts.services import password_reset
 
     settings.EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+    requested_at = timezone.now().isoformat()
     with (
         patch.object(password_reset, "logger") as log,
         pytest.raises(ApplicationError) as error,
     ):
-        password_reset.send_password_reset_email.run_sync(user.email)
+        password_reset.send_password_reset_email.run_sync(user.email, requested_at)
 
     assert error.value.non_retryable
     log.warning.assert_called_once_with(

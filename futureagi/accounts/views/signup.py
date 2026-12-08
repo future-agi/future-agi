@@ -801,7 +801,7 @@ def initiate_password_reset(request):
             return _gm.success_response(
                 {
                     "message": "Use the link below to reset your password.",
-                    "reset_link": build_password_reset_link(*issued),
+                    "reset_link": build_password_reset_link(issued.uid, issued.token),
                 }
             )
         if not email_delivery_configured():
