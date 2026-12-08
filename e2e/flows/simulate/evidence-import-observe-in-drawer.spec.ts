@@ -131,6 +131,14 @@ test(
     const panel = page.getByTestId('observe-panel');
     const rows = panel.getByTestId('observe-rows').locator('tbody > tr').filter({ has: page.getByRole('checkbox') });
     await test.step('open From production in the drawer', async () => {
+      // Wait for the scenario list before the click. At the CI viewport the toolbar wraps, and the
+      // Needs review count arrives with the list (lifecycle_counts, same response as the rows):
+      // the badge widens that button, Add scenarios drops to a second row and Display takes its
+      // place. A click aimed before that lands on Display, and Playwright leaves the mouse
+      // there, so Display's tooltip stays open over Add scenarios until the test times out.
+      for (const scenario of environment.scenarioNames) {
+        await expect(page.getByRole('row').filter({ hasText: scenario })).toHaveCount(1, { timeout: UI_READY });
+      }
       await page.getByRole('button', { name: 'Add scenarios' }).click();
       await page.getByRole('button', { name: /^From production/ }).click();
       await expect(rows).toHaveCount(3, { timeout: UI_READY });

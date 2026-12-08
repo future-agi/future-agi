@@ -117,8 +117,10 @@ export function UnsavedMark({ row }) {
     <Stack
       direction="row"
       alignItems="center"
-      spacing={0.75}
-      sx={{ flexShrink: 0 }}
+      flexWrap="wrap"
+      columnGap={0.75}
+      rowGap={0.25}
+      sx={{ minWidth: 0, maxWidth: "100%" }}
     >
       <StatusBadge
         status="unsaved"

@@ -430,4 +430,60 @@ describe("ObservePanel", () => {
     );
     expect(onSelectSource).toHaveBeenCalledWith("dataset");
   });
+
+  it("loads the Traces tab without sort_params so list_traces_of_session does not 400", async () => {
+    const TRACES = "/tracer/trace/list_traces_of_session/";
+    const { post } = show({
+      [`POST ${TRACES}`]: {
+        status: true,
+        result: {
+          table: [
+            {
+              project_id: PROJECT,
+              trace_id: "t1aaaaaa-0000",
+              trace_name: "refund_tool_call",
+              start_time: "2026-12-08T10:00:00Z",
+              latency: 420,
+              status: "ok",
+            },
+          ],
+          metadata: {
+            total_rows: 1,
+            total_rows_is_lower_bound: false,
+            next_cursor: null,
+            query_status: "complete",
+          },
+          config: [],
+        },
+      },
+    });
+
+    expect(await screen.findByText("Where is my refund?")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Traces" }));
+
+    expect(await screen.findByText("refund_tool_call")).toBeInTheDocument();
+    expect(screen.getByTestId("observe-count")).toHaveTextContent(
+      "1 trace in this range",
+    );
+
+    const traceCall = post.mock.calls.find(([url]) => url === TRACES);
+    expect(traceCall).toBeTruthy();
+    const traceBody = traceCall?.[1] as Record<string, unknown>;
+    expect(traceBody).toMatchObject({
+      project_id: PROJECT,
+      cursor_mode: true,
+      page_size: 50,
+    });
+    expect(traceBody).not.toHaveProperty("sort_params");
+    expect(JSON.parse(String(traceBody.filters))).toEqual([
+      expect.objectContaining({
+        column_id: "created_at",
+        filter_config: expect.objectContaining({ filter_op: "between" }),
+      }),
+    ]);
+
+    // Sessions tab still requests start_time desc explicitly.
+    const sessionCall = post.mock.calls.find(([url]) => url === SESSIONS);
+    expect(sessionCall?.[1]).toHaveProperty("sort_params");
+  });
 });

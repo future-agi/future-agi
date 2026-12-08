@@ -10,6 +10,7 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
+import { useGetProjectDetails } from "src/api/project/project-detail";
 import {
   useLinkedEnvironments,
   type LinkedEnvironment,
@@ -17,8 +18,12 @@ import {
   type ObserveSelection,
 } from "src/api/simulate-environments/evidenceReview";
 import { ADD_PARAM } from "./sourcePanel";
-import LinkProjectModal from "./LinkProjectModal";
+import LinkProjectModal, { type LinkedAgentRef } from "./LinkProjectModal";
 import { HANDOFF_COPY } from "./reviewCopy";
+
+const READY_ENV_STATUSES = new Set(["completed", "ready"]);
+const isEnvironmentReady = (env: LinkedEnvironment) =>
+  !env.status || READY_ENV_STATUSES.has(env.status);
 
 export interface ObserveHandoffProps {
   // The bulk action's button: the environment Menu opens on it.
@@ -28,6 +33,7 @@ export interface ObserveHandoffProps {
   // The rows ticked one by one, or every row matching the grid's filter.
   ids?: string[];
   selection?: ObserveSelection;
+  linkedAgent?: LinkedAgentRef | null;
   onClose: () => void;
 }
 
@@ -61,15 +67,30 @@ export default function ObserveHandoff({
   kind,
   ids,
   selection,
+  linkedAgent,
   onClose,
 }: ObserveHandoffProps) {
   const navigate = useNavigate();
   const environments = useLinkedEnvironments(projectId);
   const list = environments.data ?? [];
+  const readyList = list.filter(isEnvironmentReady);
+  const nonReadyList = list.filter((env) => !isEnvironmentReady(env));
   const distinctAgents = new Set(
-    list.map((env) => env.agent?.id).filter(Boolean),
+    readyList.map((env) => env.agent?.id).filter(Boolean),
   );
   const hasMultipleAgents = distinctAgents.size > 1;
+  // Reuses ObservePage's cached project detail when warm, and fetches it when
+  // 0 Ready environments exist so linked projects never fall through to the
+  // "not linked to an agent yet" modal on a cold cache.
+  const needsProjectDetail =
+    !linkedAgent && environments.isSuccess && !readyList.length;
+  const projectDetail = useGetProjectDetails(projectId, needsProjectDetail);
+  const loadingProjectDetail = needsProjectDetail && projectDetail.isLoading;
+  const resolvedLinkedAgent =
+    linkedAgent ??
+    (projectDetail.data as { linked_agent?: LinkedAgentRef | null } | undefined)
+      ?.linked_agent ??
+    null;
 
   const go = (envId: string) => {
     onClose();
@@ -83,16 +104,23 @@ export default function ObserveHandoff({
     });
   };
 
-  const only = environments.isSuccess && list.length === 1 ? list[0].id : null;
+  const only =
+    environments.isSuccess && readyList.length === 1 ? readyList[0].id : null;
   useEffect(() => {
     if (only) go(only);
     // Gone to once, when the one environment is known.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [only]);
 
-  if (environments.isSuccess && !list.length)
+  if (environments.isSuccess && !readyList.length && !loadingProjectDetail)
     return (
-      <LinkProjectModal projectId={projectId} onClose={onClose} onLinked={go} />
+      <LinkProjectModal
+        projectId={projectId}
+        linkedAgent={resolvedLinkedAgent}
+        nonReadyEnvironments={nonReadyList}
+        onClose={onClose}
+        onLinked={go}
+      />
     );
   if (only) return null;
 
@@ -118,7 +146,7 @@ export default function ObserveHandoff({
           </Typography>
         </Box>
       ) : null}
-      {environments.isLoading ? (
+      {environments.isLoading || loadingProjectDetail ? (
         <MenuItem disabled>
           <ListItemIcon>
             <CircularProgress size={14} />
@@ -134,7 +162,7 @@ export default function ObserveHandoff({
           {`${HANDOFF_COPY.loadError} ${HANDOFF_COPY.retry}`}
         </MenuItem>
       ) : null}
-      {list.map((env) => {
+      {readyList.map((env) => {
         const caption = versionCaption(env);
         return (
           <MenuItem key={env.id} onClick={() => go(env.id)}>

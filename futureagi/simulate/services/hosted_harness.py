@@ -37,12 +37,14 @@ from simulate.services.agent_contracts import (
 )
 from simulate.services.agent_setup import AgentStoreError, store_agent
 from simulate.services.alk_simulate_ingestion import (
+    HOSTED_HARNESS_RESULT_SINK,
     ALKSimulateIngestionError,
     append_alk_sim_scenarios,
     create_alk_sim_call_execution_batch,
     create_alk_sim_test_execution,
     precreate_alk_sim_call_executions,
     provision_alk_sim_run_test,
+    with_result_sink,
 )
 from simulate.services.canonical_json import (  # noqa: F401 - re-exported
     _json_value,
@@ -924,18 +926,26 @@ def create_selected_harness_run(
                 if pins is not None and pins.agent_version is not None
                 else unpinned_agent_version(environment)
             ),
-            execution_metadata={
-                "environment_job_id": str(environment.id),
-                "harness_job_id": str(child.id),
-                "selected_scenario_keys": run_keys,
-                "trials": trials,
-                "harness_executions": manifest,
-                **(
-                    {GRADING_SNAPSHOT_KEY: build_grading_snapshot(environment.run_test)}
-                    if environment.run_test is not None
-                    else {}
-                ),
-            },
+            # The hosted harness records this execution's call results.
+            execution_metadata=with_result_sink(
+                {
+                    "environment_job_id": str(environment.id),
+                    "harness_job_id": str(child.id),
+                    "selected_scenario_keys": run_keys,
+                    "trials": trials,
+                    "harness_executions": manifest,
+                    **(
+                        {
+                            GRADING_SNAPSHOT_KEY: build_grading_snapshot(
+                                environment.run_test
+                            )
+                        }
+                        if environment.run_test is not None
+                        else {}
+                    ),
+                },
+                HOSTED_HARNESS_RESULT_SINK,
+            ),
         )
         call_ids = precreate_alk_sim_call_executions(test_execution)
         calls = CallExecution.no_workspace_objects.filter(id__in=call_ids)
@@ -2685,8 +2695,18 @@ def rerun_calls_in_run(
         execution.status = TestExecution.ExecutionStatus.RUNNING
         execution.completed_at = None
         execution.error_reason = None
+        # The hosted harness records the rerun calls' results.
+        execution.execution_metadata = with_result_sink(
+            execution.execution_metadata, HOSTED_HARNESS_RESULT_SINK
+        )
         execution.save(
-            update_fields=["status", "completed_at", "error_reason", "updated_at"]
+            update_fields=[
+                "status",
+                "completed_at",
+                "error_reason",
+                "execution_metadata",
+                "updated_at",
+            ]
         )
         update_execution_counts(job)
 
@@ -2971,7 +2991,10 @@ def resume_run(
         execution.status = TestExecution.ExecutionStatus.RUNNING
         execution.completed_at = None
         execution.error_reason = None
-        execution.execution_metadata = exec_metadata
+        # The hosted harness records the resumed calls' results.
+        execution.execution_metadata = with_result_sink(
+            exec_metadata, HOSTED_HARNESS_RESULT_SINK
+        )
         execution.save(
             update_fields=[
                 "status",
@@ -4921,7 +4944,14 @@ def begin_scenarios(
             if added_ids:
                 execution.scenario_ids = existing_ids + added_ids
                 execution.total_scenarios = len(execution.scenario_ids)
-                execution.save(update_fields=["scenario_ids", "total_scenarios"])
+            # The hosted harness records this execution's call results, the
+            # calls added here included.
+            execution.execution_metadata = with_result_sink(
+                execution.execution_metadata, HOSTED_HARNESS_RESULT_SINK
+            )
+            execution.save(
+                update_fields=["scenario_ids", "total_scenarios", "execution_metadata"]
+            )
         try:
             batch = create_alk_sim_call_execution_batch(execution, count=len(unlinked))
         except ALKSimulateIngestionError as exc:
@@ -4955,6 +4985,8 @@ def begin_scenarios(
             if agent_definition_owner(job) == "environment"
             else job.agent_version or unpinned_agent_version(job)
         ),
+        # The hosted harness records this execution's call results.
+        result_sink=HOSTED_HARNESS_RESULT_SINK,
     )
     try:
         batch = create_alk_sim_call_execution_batch(
@@ -5055,9 +5087,23 @@ def record_cleanup(
         )
         now = timezone.now()
         attempt.cleanup_verified_at = attempt.cleanup_verified_at or now
+        canceled = _keep_accepted_cancel(attempt)
+        if canceled:
+            retry_pending = False
         if attempt.state != HostedHarnessAttempt.State.SUPERSEDED:
             attempt.state = _attempt_terminal_state(attempt)
-        attempt.save(update_fields=["cleanup_verified_at", "state", "updated_at"])
+        attempt.save(
+            update_fields=[
+                "cleanup_verified_at",
+                "state",
+                "updated_at",
+                *(
+                    ["terminal_stage", "terminal_reason", "terminal_failure"]
+                    if canceled
+                    else []
+                ),
+            ]
+        )
         from simulate.services.harness_usage import record_sandbox_runtime
         from simulate.tasks.hosted_harness_usage import schedule_usage_seal
 
@@ -5509,6 +5555,26 @@ def update_execution_counts(job: HostedHarnessJob) -> None:
             failed_count=scenario_failed,
             content_updated_at=timezone.now(),
         )
+
+
+def _keep_accepted_cancel(attempt: HostedHarnessAttempt) -> bool:
+    """Record a cancel the job accepted as the ending of its current attempt, on the
+    attempt read with its job under cleanup's locks: a poll that recorded a failure
+    while the cancel was under way does not end the job failed. A completed ending
+    stands, as does an attempt a later one replaced. True when the cancel is recorded
+    here; the caller saves the attempt."""
+    job = attempt.job
+    if (
+        job.cancel_requested_at is None
+        or attempt.state == HostedHarnessAttempt.State.SUPERSEDED
+        or attempt.attempt_number != job.current_attempt_number
+        or attempt.terminal_stage in ("completed", "canceled")
+    ):
+        return False
+    attempt.terminal_stage = "canceled"
+    attempt.terminal_reason = job.cancel_reason
+    attempt.terminal_failure = None
+    return True
 
 
 def _attempt_terminal_state(attempt: HostedHarnessAttempt) -> str:

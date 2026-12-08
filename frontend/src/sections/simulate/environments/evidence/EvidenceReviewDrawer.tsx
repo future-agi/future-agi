@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Box, Button, Stack, Tooltip, Typography } from "@mui/material";
 import LoadingButton from "@mui/lab/LoadingButton";
 import { useQueryClient } from "@tanstack/react-query";
-import { useSnackbar } from "notistack";
+import { useSnackbar, type OptionsObject, type SnackbarKey } from "notistack";
 import ContentSkeleton from "src/components/content-skeleton";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import ErrorState from "src/components/error-state";
@@ -65,6 +65,14 @@ function Provenance({ review }: { review: EvidenceReview }) {
   );
 }
 
+// Top, not the provider's bottom-right: there toasts cover this drawer's
+// footer CTAs ("Add N to the suite" / "Add & run Epoch"), and hovering them
+// to click pauses their auto-hide.
+const REVIEW_TOAST_ANCHOR = {
+  vertical: "top",
+  horizontal: "center",
+} as const;
+
 // C2, the import review: drafts on the left, one draft on the right, and the
 // add at the foot. Drafts join the list as each batch of 20 finishes. Every
 // source link opens a new tab; Run Epoch keeps the review open.
@@ -75,6 +83,42 @@ export default function EvidenceReviewDrawer({
   onClose = () => {},
 }: EvidenceReviewDrawerProps) {
   const { enqueueSnackbar, closeSnackbar } = useSnackbar();
+  const statusToastKeyRef = useRef<SnackbarKey | null>(null);
+  const showReviewToast = useCallback(
+    (
+      message: string,
+      options: OptionsObject & { dismissOnClose?: boolean } = {},
+    ) => {
+      const { dismissOnClose = true, ...snackbarOptions } = options;
+      if (statusToastKeyRef.current != null) {
+        closeSnackbar(statusToastKeyRef.current);
+        statusToastKeyRef.current = null;
+      }
+      const key = enqueueSnackbar(message, {
+        ...snackbarOptions,
+        anchorOrigin: REVIEW_TOAST_ANCHOR,
+      });
+      if (dismissOnClose) {
+        statusToastKeyRef.current = key;
+      }
+    },
+    [closeSnackbar, enqueueSnackbar],
+  );
+  useEffect(() => {
+    if (!open && statusToastKeyRef.current != null) {
+      closeSnackbar(statusToastKeyRef.current);
+      statusToastKeyRef.current = null;
+    }
+  }, [open, closeSnackbar]);
+  useEffect(
+    () => () => {
+      if (statusToastKeyRef.current != null) {
+        closeSnackbar(statusToastKeyRef.current);
+        statusToastKeyRef.current = null;
+      }
+    },
+    [closeSnackbar],
+  );
   const queryClient = useQueryClient();
   const { canEdit } = useSimulationAccess();
   const epochFeature = useFeatureAllowed(CAPABILITY.FIX_MY_AGENT);
@@ -175,11 +219,11 @@ export default function EvidenceReviewDrawer({
       {
         onSuccess: (answer: { saved?: boolean }) => {
           refresh();
-          enqueueSnackbar(
+          showReviewToast(
             answer?.saved
               ? EVIDENCE_COPY.added_(caseIds.length)
               : EVIDENCE_COPY.addedToDraft(caseIds.length),
-            { variant: "success" },
+            { variant: "success", dismissOnClose: false },
           );
         },
       },
@@ -200,7 +244,7 @@ export default function EvidenceReviewDrawer({
       return;
     }
     setMergeAsk(null);
-    enqueueSnackbar(REVIEW_COPY.merged(merging), { variant: "success" });
+    showReviewToast(REVIEW_COPY.merged(merging), { variant: "success" });
   };
   const askMerge = (sets: ReviewCase[][]) => {
     merge.reset();
@@ -212,8 +256,9 @@ export default function EvidenceReviewDrawer({
   const onStarted = (next: EvidenceReview) => {
     setConfirming(false);
     const href = baselineHref(envId, next);
-    enqueueSnackbar(REVIEW_COPY.epochStarted(k), {
+    showReviewToast(REVIEW_COPY.epochStarted(k), {
       variant: "success",
+      dismissOnClose: false,
       ...(href
         ? {
             action: (
@@ -388,7 +433,7 @@ export default function EvidenceReviewDrawer({
                     row={opened}
                     canEdit={canEdit}
                     onRejected={(rejectedRow) =>
-                      enqueueSnackbar(REVIEW_COPY.rejected, {
+                      showReviewToast(REVIEW_COPY.rejected, {
                         variant: "info",
                         action: (snackbarKey) => (
                           <Button
@@ -401,11 +446,11 @@ export default function EvidenceReviewDrawer({
                                 { case_ids: [rejectedRow.id] },
                                 {
                                   onSuccess: () =>
-                                    enqueueSnackbar(REVIEW_COPY.restored, {
+                                    showReviewToast(REVIEW_COPY.restored, {
                                       variant: "success",
                                     }),
                                   onError: (err) =>
-                                    enqueueSnackbar(errorText(err), {
+                                    showReviewToast(errorText(err), {
                                       variant: "error",
                                     }),
                                 },
@@ -418,7 +463,7 @@ export default function EvidenceReviewDrawer({
                       })
                     }
                     onRestored={() =>
-                      enqueueSnackbar(REVIEW_COPY.restored, {
+                      showReviewToast(REVIEW_COPY.restored, {
                         variant: "success",
                       })
                     }

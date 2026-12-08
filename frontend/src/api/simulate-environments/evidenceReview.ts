@@ -499,8 +499,8 @@ export async function fetchObservePage({
       {
         params: {
           ...base,
-          // Trace list defaults to newest-first in cursor mode and rejects
-          // explicit sort_params when cursor_mode=true.
+          // list_traces_of_session/ defaults to newest-first (`start_time desc`)
+          // and rejects non-usage sort_params with cursor_mode=true (HTTP 400).
           ...(session
             ? {
                 sort_params: JSON.stringify([
