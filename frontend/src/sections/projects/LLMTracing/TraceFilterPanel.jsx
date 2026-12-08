@@ -412,6 +412,7 @@ function SkillValueOptionsProbe({
   field,
   search,
   skillId,
+  skillPickerWindow,
   onChange,
 }) {
   // Files read are listed for one skill only; without one, list nothing.
@@ -420,7 +421,7 @@ function SkillValueOptionsProbe({
     projectId,
     field,
     q: search || undefined,
-    ...(fileField ? { skillId: skillId || undefined } : {}),
+    ...(fileField ? { skillId: skillId || undefined, ...skillPickerWindow } : {}),
     enabled: !fileField || Boolean(skillId),
   });
   const failed = query.isError;
@@ -441,6 +442,10 @@ SkillValueOptionsProbe.propTypes = {
   field: PropTypes.string.isRequired,
   search: PropTypes.string,
   skillId: PropTypes.string,
+  skillPickerWindow: PropTypes.shape({
+    from: PropTypes.string.isRequired,
+    to: PropTypes.string.isRequired,
+  }),
   onChange: PropTypes.func.isRequired,
 };
 
@@ -3314,6 +3319,7 @@ function ValuePicker({
   property,
   singleSelect = false,
   skillId = null,
+  skillPickerWindow,
 }) {
   const [anchorEl, setAnchorEl] = useState(null);
   const [search, setSearch] = useState("");
@@ -3616,6 +3622,7 @@ function ValuePicker({
           field={runtimeValuesField}
           search={backendValueSearch}
           skillId={skillId || undefined}
+          skillPickerWindow={skillPickerWindow}
           onChange={setSkillValues}
         />
       )}
@@ -4120,6 +4127,7 @@ function FilterRow({
   attributeSource,
   propertyFilter,
   skillScopeId = null,
+  skillPickerWindow,
 }) {
   const [pickerAnchor, setPickerAnchor] = useState(null);
   const selectedProp = findTraceFilterProperty(properties, filter);
@@ -4592,7 +4600,9 @@ function FilterRow({
           (SINGLE_VALUE_OPS.has(safeOperator) && !isArray) ||
           Boolean(selectedProp?.singleValue)
         }
-        {...(filter.field === "skill.file" ? { skillId: skillScopeId } : {})}
+        {...(filter.field === "skill.file"
+          ? { skillId: skillScopeId, skillPickerWindow }
+          : {})}
         onChange={(newVal, newValueTypes = []) =>
           updateRow(
             { value: newVal, valueTypes: newValueTypes },
@@ -4761,6 +4771,7 @@ const TraceFilterPanel = ({
   // on. Panels whose filters are not sent to the list APIs (the trace
   // drawer's client-side span filter) pass false.
   skillFields = true,
+  skillPickerWindow,
   isSpansView = false,
   attributeSource: attributeSourceOverride,
   catalogError: externalCatalogError = false,
@@ -5813,6 +5824,7 @@ const TraceFilterPanel = ({
                   properties={properties}
                   projectId={observeId}
                   skillScopeId={selectedSkillId(rows)}
+                  skillPickerWindow={skillPickerWindow}
                   allowWorkspaceScope={allowWorkspaceScope}
                   onChange={handleChange}
                   onRemove={handleRemove}
@@ -6078,6 +6090,10 @@ TraceFilterPanel.propTypes = {
   isSimulator: PropTypes.bool,
   freeSoloValues: PropTypes.oneOfType([PropTypes.bool, PropTypes.func]),
   skillFields: PropTypes.bool,
+  skillPickerWindow: PropTypes.shape({
+    from: PropTypes.string.isRequired,
+    to: PropTypes.string.isRequired,
+  }),
   isSpansView: PropTypes.bool,
   attributeSource: PropTypes.oneOf(["traces", "spans"]),
   catalogError: PropTypes.bool,

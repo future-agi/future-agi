@@ -132,16 +132,19 @@ export default function RuntimeTab({ skill, versions = [], productionVersion, vi
               />
             </>
           )}
-          {!noProject && viewingVersionId && (
-            <FilesReadTable
-              skillId={skill.id}
-              versionId={viewingVersionId}
-              version={filesVersion}
-              window={windowValue}
-              projectIds={projectIds}
-            />
-          )}
-
+        </>
+      )}
+      {!noProject && errorKind !== 'denied' && viewingVersionId && (
+        <FilesReadTable
+          skillId={skill.id}
+          versionId={viewingVersionId}
+          version={filesVersion}
+          window={windowValue}
+          projectIds={projectIds}
+        />
+      )}
+      {data && (
+        <>
           <RuntimeNotes coverage={data.coverage} truncated={data.truncated} incomplete={incomplete} noEvals={noEvals} />
           <AboutRuntimeData />
         </>

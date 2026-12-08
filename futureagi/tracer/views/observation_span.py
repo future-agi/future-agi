@@ -229,6 +229,11 @@ from tracer.utils.otel import (
 )
 from tracer.utils.pii_scrubber import PIIScrubError
 from tracer.utils.property_registry import validate_property_graph_namespace
+from tracer.utils.skill_files_read import (
+    nonspan_attributes,
+    stored_events,
+    stored_file_attributes,
+)
 from tracer.utils.sql_queries import SQL_query_handler
 
 logger = structlog.get_logger(__name__)
@@ -1314,12 +1319,6 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 return default
 
         # Build span_attributes from the raw JSON string or decomposed maps
-        from tracer.utils.skill_files_read import (
-            nonspan_attributes,
-            stored_events,
-            stored_file_attributes,
-        )
-
         span_attrs_raw = row.get("span_attributes") or "{}"
         try:
             span_attrs = (
@@ -1810,6 +1809,15 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 )
                 if relation_error:
                     return self._gm.bad_request(relation_error)
+
+                for field, sanitize in (
+                    ("span_attributes", stored_file_attributes),
+                    ("eval_attributes", stored_file_attributes),
+                    ("resource_attributes", nonspan_attributes),
+                    ("span_events", stored_events),
+                ):
+                    if observation_span.get(field) is not None:
+                        observation_span[field] = sanitize(observation_span[field])
 
                 # A sender's Observe cost, including zero, takes precedence over an estimate.
                 if (

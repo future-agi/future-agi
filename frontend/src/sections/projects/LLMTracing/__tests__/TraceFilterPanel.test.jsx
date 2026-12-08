@@ -78,6 +78,12 @@ describe("property catalog rollout fallback", () => {
   });
 });
 
+const runtimeFilterValuesMock = vi.hoisted(() => vi.fn());
+vi.mock("src/api/skills/runtime", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useRuntimeFilterValues: runtimeFilterValuesMock,
+}));
+
 const parseQueryMock = vi.fn();
 const dashboardFilterValuesMock = vi.hoisted(() => vi.fn());
 const exactAttributePropertiesMock = vi.hoisted(() => vi.fn());
@@ -366,6 +372,7 @@ vi.mock("../useExactTraceAttributeProperties", () => ({
 
 function renderPanel({
   currentFilters = [],
+  skillPickerWindow,
   properties,
   onApply = vi.fn(),
   onClose = vi.fn(),
@@ -391,6 +398,7 @@ function renderPanel({
 }) {
   let panelProps = {
     currentFilters,
+    skillPickerWindow,
     properties,
     onApply,
     onClose,
@@ -427,6 +435,7 @@ function renderPanel({
         onClose={panelProps.onClose}
         onApply={panelProps.onApply}
         currentFilters={[...panelProps.currentFilters]}
+        skillPickerWindow={panelProps.skillPickerWindow}
         properties={panelProps.properties}
         showQueryTab={panelProps.showQueryTab}
         projectId={panelProps.projectId}
@@ -461,6 +470,38 @@ function renderPanel({
     },
   };
 }
+
+it("queries File read for the selected skill and historical window", () => {
+  const skillId = "11111111-1111-4111-8111-111111111111";
+  const history = {
+    from: "2021-03-02T09:15:00.000Z",
+    to: "2021-03-03T12:34:56.789Z",
+  };
+  runtimeFilterValuesMock.mockReturnValue({});
+  const { anchorEl } = renderPanel({
+    tab: "trace",
+    projectId: "project-one",
+    skillPickerWindow: history,
+    properties: mergeTraceFilterProperties({ tab: "trace", skillTraces: true }),
+    currentFilters: [
+      { field: "skill.id", operator: "in", value: [skillId] },
+      { field: "skill.file", operator: "in", value: [] },
+    ],
+  });
+  fireEvent.click(
+    document.querySelector('[data-filter-value-trigger="skill.file"]'),
+  );
+  expect(runtimeFilterValuesMock).toHaveBeenCalledWith(
+    expect.objectContaining({
+      projectId: "project-one",
+      field: "skill.file",
+      skillId,
+      enabled: true,
+      ...history,
+    }),
+  );
+  document.body.removeChild(anchorEl);
+});
 
 describe("OBS007 Users frontend regressions", () => {
   const nativeMetrics = ["user", "user_id_type", "user_id_hash"].map(

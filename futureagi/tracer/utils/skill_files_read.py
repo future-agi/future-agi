@@ -28,12 +28,34 @@ def reserved(key):
     )
 
 
+def _without_file_evidence(attributes, prefix=""):
+    """Remove the reserved subtree, whether keys are dotted or expanded by CH."""
+    result = attributes
+    for key, value in attributes.items():
+        path = f"{prefix}{key}"
+        if path in ("fi", "fi.skill") and isinstance(value, dict):
+            cleaned = _without_file_evidence(value, f"{path}.")
+            if cleaned is value:
+                continue
+        elif reserved(path):
+            cleaned = None
+        else:
+            continue
+        if result is attributes:
+            result = attributes.copy()
+        if cleaned:
+            result[key] = cleaned
+        else:
+            del result[key]
+    return result
+
+
 def sanitize_skill_files_read(attributes: dict[str, Any]) -> dict[str, Any]:
     """Drop unknown keys and malformed values without retaining any emitter text."""
 
-    if not any(reserved(key) for key in attributes):
+    result = _without_file_evidence(attributes)
+    if result is attributes:
         return attributes
-    result = {key: value for key, value in attributes.items() if not reserved(key)}
     ordinals = attributes.get(ORDINAL_KEY)
     if valid_ordinals(ordinals):
         result[ORDINAL_KEY] = list(ordinals)
@@ -57,7 +79,7 @@ def nonspan_attributes(value):
     value = _json_value(value, {})
     if not isinstance(value, dict):
         return {}
-    return {k: v for k, v in value.items() if not reserved(k)}
+    return _without_file_evidence(value)
 
 
 def stored_events(value):

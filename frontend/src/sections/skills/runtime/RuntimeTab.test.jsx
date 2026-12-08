@@ -171,6 +171,22 @@ describe('RuntimeTab', () => {
     expect(screen.getByText('2 reads of files outside the published version')).toBeInTheDocument();
   });
 
+  it('shows files for the selected version when the all-version read is too large', () => {
+    hooks.runtime.mockImplementation((_id, options) => (options.groupBy === 'file'
+      ? success({ rows: [{ versionId: V4, file: { ordinal: 0, path: 'SKILL.md' }, loads: 1, traces: 1 }] })
+      : failure('runtime_read_too_large')));
+    renderRuntime(<RuntimeTab skill={SKILL} viewingVersion={4} viewingVersionId={V4} />);
+    expect(screen.getByText('Could not load runtime data. Your skill and versions are unchanged.')).toBeInTheDocument();
+    expect(hooks.runtime).toHaveBeenCalledWith(SKILL.id, expect.objectContaining({ groupBy: 'file', versionIds: [V4] }));
+    expect(within(screen.getByRole('table', { name: 'Files read' })).getByText('SKILL.md')).toBeInTheDocument();
+  });
+
+  it('does not query files for a denied project scope', () => {
+    hooks.runtime.mockClear().mockReturnValue(failure('project_not_readable', 403));
+    renderRuntime(<RuntimeTab skill={SKILL} viewingVersion={4} viewingVersionId={V4} />);
+    expect(hooks.runtime.mock.calls.every(([, options]) => options.groupBy !== 'file')).toBe(true);
+  });
+
   it('shows unmanaged-only evidence even without a managed load', () => {
     const empty = { ...RUNTIME, rows: [], diagnosis: { state: 'awaiting_loads' } };
     hooks.runtime.mockImplementation((_id, options) => success(options.groupBy === 'file'

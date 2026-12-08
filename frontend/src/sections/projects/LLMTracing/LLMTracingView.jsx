@@ -776,6 +776,15 @@ const readObserveLinkSeed = (isUserMode) => {
   }
 };
 
+const skillWindowFor = (dateFilter) => {
+  const [start, end] = dateFilter?.dateFilter || [];
+  if (!start || !end) return null;
+  const from = new Date(start);
+  const to = new Date(end);
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return null;
+  return { from: from.toISOString(), to: to.toISOString() };
+};
+
 const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   const restrictSimulateToEnvironments = useRestrictSimulateToEnvironments();
   const isUserMode = mode === "user";
@@ -3610,20 +3619,19 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       ]),
     [primaryTraceValidatedFilters, hasEvalFilter, extraFilters, metricFilters],
   );
-  const skillCohortWindow = useMemo(() => {
-    const [start, end] = primaryTraceDateFilter?.dateFilter || [];
-    const from = start ? new Date(start) : null;
-    const to = end ? new Date(end) : null;
-    if (
-      !from ||
-      !to ||
-      Number.isNaN(from.getTime()) ||
-      Number.isNaN(to.getTime())
-    ) {
-      return null;
-    }
-    return { from: from.toISOString(), to: to.toISOString() };
-  }, [primaryTraceDateFilter]);
+  const skillCohortWindow = useMemo(
+    () => skillWindowFor(primaryTraceDateFilter),
+    [primaryTraceDateFilter],
+  );
+  const pickerDateFilter = selectPanelGraphFilters(
+    filterTarget,
+    selectedTab === "trace" ? primaryTraceDateFilter : primarySpanDateFilter,
+    selectedTab === "trace" ? compareTraceDateFilter : compareSpansDateFilter,
+  );
+  const skillPickerWindow = useMemo(
+    () => skillWindowFor(pickerDateFilter),
+    [pickerDateFilter],
+  );
   const extraFiltersSignature = useMemo(
     () => filtersSignature(toBackendFilters(extraFilters)),
     [extraFilters],
@@ -4633,6 +4641,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
           <>
             {/* Toolbar */}
             <ObserveToolbar
+              skillPickerWindow={skillPickerWindow}
               dateLabel={dateLabel}
               dateFilter={
                 selectedTab === "trace"

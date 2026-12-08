@@ -665,6 +665,44 @@ class TestObservationSpanBulkCreateAPI:
         )
         assert response.status_code == status.HTTP_200_OK
 
+    def test_bulk_create_persists_only_allowed_file_evidence(
+        self, auth_client, session_trace
+    ):
+        span_id = f"span_{uuid.uuid4().hex[:16]}"
+        attrs = {
+            "fi.skill.files_read.path": "private.md",
+            "fi.skill.files_read.sha256": "private-hash",
+            "fi.skill.files_read.ordinal": [2],
+            "fi.skill.files_read.dropped_count": "invalid",
+            "fi.skill.files_read.unmanaged_count": 1,
+            "normal": False,
+        }
+        row = {
+            "id": span_id,
+            "project": str(session_trace.project_id),
+            "trace": str(session_trace.id),
+            "name": "skill.load",
+            "observation_type": "tool",
+            "cost": 0,
+            "span_attributes": attrs,
+            "eval_attributes": attrs,
+            "resource_attributes": attrs,
+            "span_events": [{"name": "read", "attributes": attrs}],
+        }
+        response = auth_client.post(
+            "/tracer/observation-span/bulk_create/", {"spans": [row]}, format="json"
+        )
+        assert response.status_code == status.HTTP_200_OK
+        saved = ObservationSpan.objects.using("default").get(id=span_id)
+        expected = {
+            "normal": False,
+            "fi.skill.files_read.ordinal": [2],
+            "fi.skill.files_read.unmanaged_count": 1,
+        }
+        assert saved.span_attributes == saved.eval_attributes == expected
+        assert saved.resource_attributes == {"normal": False}
+        assert saved.span_events == [{"name": "read", "attributes": {"normal": False}}]
+
     def test_bulk_create_rejects_same_org_other_workspace_project(
         self, auth_client, organization, user
     ):
