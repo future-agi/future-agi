@@ -202,10 +202,20 @@ def _rules_before_declared() -> ActorRules:
     )
 
 
+def _sealed_rules(files: dict[str, bytes]) -> ActorRules:
+    return read_json(files, ACTOR_RULES_FILE) or _rules_before_declared()
+
+
+def knowledge_roles_rule(files: dict[str, bytes]) -> Mapping[str, Any] | None:
+    """The sealed `knowledge_roles` rule these files' `knowledge/roles.json` keys are read by; None when the
+    release sealed none, so the platform's copy of ALK's values applies."""
+    return _sealed_rules(files).get("knowledge_roles")
+
+
 def actor_rules(files: dict[str, bytes]) -> ActorRules:
     """The actor rules of the release that sealed these files, with every attached file marked evaluator-only in
     `knowledge/roles.json` among the files only the evaluator reads (the harness adds them the same way at seal)."""
-    rules = read_json(files, ACTOR_RULES_FILE) or _rules_before_declared()
+    rules = _sealed_rules(files)
     hidden = [
         path.rsplit("/", 1)[-1]
         for path, role in file_roles(files, rules.get("knowledge_roles")).items()
@@ -253,8 +263,8 @@ class KnowledgeRoleKeys(TypedDict):
     refuse_parts: list[str]
 
 
-# For a release that sealed no rule: the same values ALK seals. Pinned with ALK by the shared key fixture
-# ``tests/fixtures/knowledge_role_keys.json``.
+# For a release that sealed no rule: the same values ALK seals. A key with an empty, `.` or `..` part names no
+# file. Checked against ALK's cases in ``tests/fixtures/knowledge_role_keys.json``.
 KNOWLEDGE_ROLE_KEYS: KnowledgeRoleKeys = {
     "file": KNOWLEDGE_ROLES,
     "roles": list(FILE_ROLES),
@@ -262,7 +272,7 @@ KNOWLEDGE_ROLE_KEYS: KnowledgeRoleKeys = {
     "strip": True,
     "drop_prefix": "./",
     "under": "knowledge/",
-    "refuse_parts": [".."],
+    "refuse_parts": ["", ".", ".."],
 }
 
 
@@ -429,12 +439,14 @@ def knowledge_sources(
         and table.get("name")
         and not harness_table(str(table["name"]), rules)
     ]
+    # Read by the sealed rule, so the roles shown are the ones the harness applies.
+    roles = file_roles(environment_files, rules.get("knowledge_roles"))
     return {
         "files": sorted(
             name for name in environment_files if readable_file(name, rules)
         ),
         "records": records,
-        "roles": dict(sorted(file_roles(environment_files).items())),
+        "roles": dict(sorted(roles.items())),
         "seed_records_loaded": _seed_records_loaded(rules),
     }
 
