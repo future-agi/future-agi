@@ -22,8 +22,11 @@ One tick reads GitHub, plans, and (live mode only) acts:
    an approval on its head by a person with write access who authored no
    member, or by the approver App (DEVFLOW_TRAIN_AUTO_APPROVE asks it, in a
    separate job). Once approved and every check is green, the train enqueues
-   it with enqueuePullRequest(expectedHeadOid). With no merge queue on dev
-   it pauses: no new rollup and no enqueue. A person's removal from the
+   it with enqueuePullRequest(expectedHeadOid). One the train enqueued that
+   left the queue with no removal event (pausing the queue ruleset wipes the
+   queue silently) is enqueued again the same way, and the log says so:
+   "missing from the queue with no removal event: re-enqueued". With no
+   merge queue on dev it pauses: no new rollup and no enqueue. A person's removal from the
    queue closes the rollup and labels its members train:hold. Only a
    required check can blame members. A red check that is not required
    never holds a rollup: once its required checks are green and the other
@@ -1485,6 +1488,12 @@ def rollup_action(
             act["why"] = f"a check that is not required is red: {step['alert']}"
             if not manifest.get("nonrequired_alerted"):
                 act["nonrequired_alert"] = step["alert"]
+    if rollup.get("missing_from_queue") and act["action"] in ("wait", "enqueue"):
+        missing = "missing from the queue with no removal event"
+        if act["action"] == "enqueue":
+            act["why"] = f"{missing}: re-enqueued" + (f"; {act['why']}" if act.get("why") else "")
+        else:
+            act["why"] = f"{missing}: waits for {act.get('why') or 'its checks'}"
     if green and manifest.get("retried") and not manifest.get("passed_on_retry"):
         act["passed_on_retry"] = manifest["retried"]
     return act
@@ -1543,6 +1552,12 @@ def rollup_view(node: dict, cfg: Config, required: list) -> dict | None:
         "failed_at": failed_at(head_contexts(node), required),
         "rollup_state": rollup_state(node),
         "removals": len(removals),
+        # Wiped: its newest queue event is an entry and it is not in the
+        # queue. Pausing the queue ruleset empties the queue and writes no
+        # removal event (7 and 8 Dec 2026).
+        "missing_from_queue": not node.get("isInMergeQueue")
+        and bool(events)
+        and events[-1].get("__typename") == "AddedToMergeQueueEvent",
         "last_removal_reason": removals[-1].get("reason") if removals else None,
         # GitHub's own queue also removes entries with reason "manual"
         # (github-merge-queue, a Bot): only a person's removal releases.
@@ -3462,6 +3477,8 @@ def execute(result: dict, live: Live, red_runs: dict):
         rollup = rollups[act["rollup"]]
         kind = act["action"]
         if kind == "enqueue":
+            if act.get("why"):
+                print(f"train: rollup #{rollup['number']}: {act['why']}", flush=True)
             live.enqueue(rollup)
             if act.get("nonrequired_alert"):
                 live.alert_nonrequired(rollup, act["nonrequired_alert"])

@@ -2610,6 +2610,58 @@ class FakeGitHub:
 
 
 
+
+class QueueWipe(unittest.TestCase):
+    """TH-13800 (7 and 8 Dec 2026): pausing the queue ruleset empties the
+    queue with no removal event. A rollup the train had enqueued is enqueued
+    again; a person's dequeue (a removal event) still releases it."""
+
+    def node(self, events, in_queue=False, approved=True):
+        node = rollup_node(70, [(1, sha(1)), (2, sha(2))], in_queue=in_queue)
+        node["timelineItems"] = {"nodes": events}
+        return node if approved else without_person(node)
+
+    ADDED = {"__typename": "AddedToMergeQueueEvent"}
+
+    def act(self, node):
+        return train.plan(data([pr_node(1), pr_node(2)], [node]), REQUIRED, cfg())["rollup_actions"][0]
+
+    def test_a_wiped_rollup_is_enqueued_again_and_says_why(self):
+        act = self.act(self.node([self.ADDED]))
+        self.assertEqual(
+            act, {"action": "enqueue", "rollup": 70, "why": "missing from the queue with no removal event: re-enqueued"}
+        )
+        result = train.plan(data([pr_node(1), pr_node(2)], [self.node([self.ADDED])]), REQUIRED, cfg())
+        app = FakeGitHub({})
+        with mock.patch("sys.stdout") as out:
+            train.execute(result, train.Live("o/r", app, FakeGitHub({}), cfg()), {})
+        self.assertIn(("GRAPHQL", "enqueuePullRequest", {"id": "PR_70", "head": sha(70)}), app.calls)
+        printed = "".join(c.args[0] for c in out.write.call_args_list)
+        self.assertIn("rollup #70: missing from the queue with no removal event: re-enqueued", printed)
+
+    def test_a_wiped_rollup_that_lost_its_approval_waits_and_says_so(self):
+        act = self.act(self.node([self.ADDED], approved=False))
+        self.assertEqual(act["action"], "wait")
+        self.assertEqual(
+            act["why"], "missing from the queue with no removal event: waits for an approval of the rollup head"
+        )
+
+    def test_in_the_queue_or_never_enqueued_is_not_missing(self):
+        self.assertEqual(self.act(self.node([self.ADDED], in_queue=True)), {"action": "wait", "rollup": 70})
+        self.assertEqual(self.act(self.node([])), {"action": "enqueue", "rollup": 70})
+
+    def test_a_persons_dequeue_still_releases_with_train_hold(self):
+        person = {"__typename": "RemovedFromMergeQueueEvent", "reason": "manual",
+                  "actor": {"__typename": "User", "login": "maria"}}
+        node = self.node([self.ADDED, person])
+        self.assertEqual(self.act(node)["action"], "release")
+        # Enqueued again by the train after an earlier dequeue it rebuilt
+        # from, then wiped: the newest event decides.
+        node = self.node([self.ADDED, person, self.ADDED])
+        node["body"] = train.render_manifest({**train.parse_manifest(node["body"]), "removals_seen": 1})
+        self.assertEqual(self.act(node)["why"], "missing from the queue with no removal event: re-enqueued")
+
+
 class LiveStatus(unittest.TestCase):
     """TH-13800 (8 Dec 2026): the loop's job log is not readable while it
     runs, so each tick rewrites ONE status record (an issue body)."""
