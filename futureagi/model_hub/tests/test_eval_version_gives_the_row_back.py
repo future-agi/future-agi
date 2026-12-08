@@ -122,8 +122,6 @@ def test_p2_first_publish_gives_the_row_back(auth_client):
     (
         "row_config",
         "body",
-        "expected_diffs",
-        "expected_counts_as_differing",
         "expected_criteria",
         "expected_model",
     ),
@@ -131,37 +129,29 @@ def test_p2_first_publish_gives_the_row_back(auth_client):
         (
             {"output": "Pass/Fail"},
             {},
-            [SAVE_ADDED_MODEL_KEY],
-            False,
             "Check {{response}}",
             "turing_large",
         ),
         (
             {"output": "Pass/Fail"},
             {"criteria": "New instructions {{var}}", "model": "turing_flash"},
-            ["criteria", "model", SAVE_ADDED_MODEL_KEY],
-            True,
             "New instructions {{var}}",
             "turing_flash",
         ),
         (
             {"output": "Pass/Fail", "model": "turing_large"},
             {},
-            [],
-            False,
             "Check {{response}}",
             "turing_large",
         ),
     ],
 )
-def test_p3_save_differs_only_by_the_model_key_and_the_request(
+def test_p3_save_gives_the_row_back(
     auth_client,
     organization,
     workspace,
     row_config,
     body,
-    expected_diffs,
-    expected_counts_as_differing,
     expected_criteria,
     expected_model,
 ):
@@ -188,10 +178,42 @@ def test_p3_save_differs_only_by_the_model_key_and_the_request(
 
     fresh_row = EvalTemplate.all_objects.get(id=template.id)
     diffs = differing_graded_fields(fresh_row, new_version)
-    assert diffs == expected_diffs
-    assert counts_as_differing(diffs) is expected_counts_as_differing
+    assert diffs == []
+    assert counts_as_differing(diffs) is False
+    assert fresh_row.criteria == expected_criteria
+    assert fresh_row.model == expected_model
+    assert fresh_row.config["model"] == expected_model
     assert new_version.criteria == expected_criteria
     assert new_version.model == expected_model
+
+
+def test_differing_graded_fields_still_names_save_added_model_key(
+    organization, workspace, user
+):
+    template = EvalTemplate.no_workspace_objects.create(
+        name="p3-legacy-save-model-key",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        config={"output": "Pass/Fail"},
+        eval_tags=["llm"],
+        criteria="Check {{response}}",
+        model="turing_large",
+        visible_ui=True,
+    )
+    version = EvalTemplateVersion.objects.create_version(
+        eval_template=template,
+        config_snapshot={"output": "Pass/Fail", "model": "turing_large"},
+        criteria="Check {{response}}",
+        model="turing_large",
+        user=user,
+        organization=organization,
+        workspace=workspace,
+        make_default=True,
+    )
+    diffs = differing_graded_fields(template, version)
+    assert diffs == [SAVE_ADDED_MODEL_KEY]
+    assert counts_as_differing(diffs) is False
 
 
 def test_p4_restore_gives_the_row_back(auth_client, organization, workspace, user):

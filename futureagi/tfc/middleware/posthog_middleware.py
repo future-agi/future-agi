@@ -6,6 +6,16 @@ Automatically captures every API request as a PostHog event with:
 - User & organization & workspace context (group analytics)
 - No manual instrumentation needed per view
 
+Only authenticated requests produce api_request. An unauthenticated request
+refused with 401/403 produces a separate, anonymous api_request_rejected
+event (route template, canonical method, status, latency, auth-scheme hint,
+environment and a suppressed-event count only). Rejected events are
+rate-limited per process by a token bucket keyed on (route template, status
+code). Once the key table is full, all new keys share one overflow bucket
+(route "__overflow__") across both status codes. Each bucket reports its own
+dropped-event count as suppressed_since_last on its next emitted event.
+Other unauthenticated requests are not tracked.
+
 Add AFTER authentication middleware so user context is available.
 
 Usage in settings.py:
@@ -22,6 +32,7 @@ Configuration via env vars:
 """
 
 import os
+import threading
 import time
 
 import structlog
@@ -41,12 +52,156 @@ EXCLUDED_PREFIXES = (
     "/redoc/",
 )
 
+# Unauthenticated requests the app refuses at authentication/authorisation are
+# sent as their own event, never as api_request, so api_request keeps exactly
+# its current meaning and counts.
+REJECTED_EVENT_NAME = "api_request_rejected"
+REJECTED_STATUS_CODES = frozenset({401, 403})
+# One fixed id for every rejected request; it names no user, key or client.
+ANONYMOUS_DISTINCT_ID = "anonymous-api"
+UNRESOLVED_ROUTE = "unresolved"
+
+# Per process, each bucket starts with 30 tokens and refills at 30/minute:
+# up to 30 events immediately and 30 more by the end of the first 60 seconds
+# (60 total including that endpoint). The overflow bucket has the same limits.
+REJECTED_BUCKET_CAPACITY = 30
+REJECTED_BUCKET_PERIOD_S = 60.0
+# Keep the first max_keys (route template, status) buckets for the lifetime of
+# the limiter. One additional bucket serves every other key, without eviction.
+REJECTED_BUCKET_MAX_KEYS = 512
+OVERFLOW_ROUTE = "__overflow__"
+
+# Methods reported as-is on api_request_rejected; anything else is "OTHER".
+CANONICAL_METHODS = frozenset(
+    {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
+)
+OTHER_METHOD = "OTHER"
+
+
+def _canonical_method(method) -> str:
+    """Map a request method to a fixed set of constants."""
+    if not isinstance(method, str):
+        return OTHER_METHOD
+    upper = method.strip().upper()
+    return upper if upper in CANONICAL_METHODS else OTHER_METHOD
+
+
+class _Bucket:
+    __slots__ = ("tokens", "updated", "suppressed")
+
+    def __init__(self, tokens: float, updated: float):
+        self.tokens = tokens
+        self.updated = updated
+        self.suppressed = 0
+
+
+class RejectedEventLimiter:
+    """Thread-safe per-key token bucket with a bounded key table.
+
+    ``acquire(key)`` returns ``(allowed, suppressed_since_last)``. When a
+    bucket is empty the call is refused and counted; the count is returned
+    (and reset) on the next allowed call for the same bucket.
+
+    The first ``max_keys`` keys keep their buckets. Every other key uses one
+    shared overflow bucket, so rotating keys cannot create extra tokens or
+    discard pending counts. ``acquire_key`` also returns the key charged so
+    the caller can label overflow events.
+    """
+
+    def __init__(
+        self,
+        capacity: int = REJECTED_BUCKET_CAPACITY,
+        period_s: float = REJECTED_BUCKET_PERIOD_S,
+        max_keys: int = REJECTED_BUCKET_MAX_KEYS,
+        clock=time.monotonic,
+    ):
+        self.capacity = float(capacity)
+        self.period_s = float(period_s)
+        self.max_keys = max(1, int(max_keys))
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._buckets: dict[object, _Bucket] = {}
+        self._overflow = _Bucket(self.capacity, self._clock())
+
+    def __len__(self) -> int:
+        """Number of per-key buckets (the shared overflow bucket is separate)."""
+        with self._lock:
+            return len(self._buckets)
+
+    def _refill(self, bucket: _Bucket, now: float) -> None:
+        elapsed = max(0.0, now - bucket.updated)
+        refill = elapsed * self.capacity / self.period_s
+        bucket.tokens = min(self.capacity, bucket.tokens + refill)
+        bucket.updated = now
+
+    def acquire_key(self, key) -> tuple:
+        """Return (allowed, suppressed_since_last, original key or OVERFLOW_ROUTE)."""
+        with self._lock:
+            # Read the clock under the lock so updates stay monotonic per key.
+            now = self._clock()
+            charged_key = key
+            bucket = self._buckets.get(key)
+            if bucket is None:
+                if len(self._buckets) < self.max_keys:
+                    bucket = self._buckets[key] = _Bucket(self.capacity, now)
+                else:
+                    charged_key = OVERFLOW_ROUTE
+                    bucket = self._overflow
+            self._refill(bucket, now)
+            if bucket.tokens >= 1.0:
+                bucket.tokens -= 1.0
+                suppressed = bucket.suppressed
+                bucket.suppressed = 0
+                return True, suppressed, charged_key
+            bucket.suppressed += 1
+            return False, 0, charged_key
+
+    def acquire(self, key) -> tuple:
+        """Return ``(allowed, suppressed_since_last)``; see ``acquire_key``."""
+        allowed, suppressed, _ = self.acquire_key(key)
+        return allowed, suppressed
+
+
+def _auth_scheme_hint(request) -> str:
+    """Coarse credential kind, from header presence and a known prefix only.
+
+    Buckets by credential kind: Authorization present (basic / context /
+    otherwise bearer), else X-Api-Key / X-Secret-Key present (api_key), else
+    none. Returns one of a fixed set of constants and never any part of a
+    header value.
+    """
+    meta = getattr(request, "META", None) or {}
+    authorization = meta.get("HTTP_AUTHORIZATION") or ""
+    if authorization.strip():
+        prefix = authorization.strip().split(None, 1)[0].lower()
+        if prefix == "basic":
+            return "basic"
+        if prefix == "context":
+            return "context"
+        return "bearer"
+    if meta.get("HTTP_X_API_KEY") or meta.get("HTTP_X_SECRET_KEY"):
+        return "api_key"
+    return "none"
+
+
+def _route_template(request) -> str:
+    """The matched URL pattern, never the raw path (which holds ids)."""
+    resolver_match = getattr(request, "resolver_match", None)
+    route = (
+        getattr(resolver_match, "route", None)
+        or getattr(resolver_match, "url_name", None)
+        or UNRESOLVED_ROUTE
+    )
+    return str(route)[:200]
+
 
 class PostHogMiddleware:
     def __init__(self, get_response):
         self.get_response = get_response
         # Lazy import to avoid circular imports at module level
         self._tracker = None
+        # One middleware instance per process, so this limiter is per process.
+        self._rejected_limiter = RejectedEventLimiter()
 
     @property
     def tracker(self):
@@ -75,7 +230,7 @@ class PostHogMiddleware:
         except Exception:
             logger.debug("deployment_telemetry_request_event_failed", exc_info=True)
 
-        # Only track if PostHog is enabled and user is authenticated
+        # Only track if PostHog is enabled (user checks live in _capture_api_event)
         if not self.tracker.is_enabled:
             return response
 
@@ -90,6 +245,10 @@ class PostHogMiddleware:
     def _capture_api_event(self, request, response, duration_ms):
         user = getattr(request, "user", None)
         if not user or not getattr(user, "is_authenticated", False):
+            # Refused credentials get their own anonymous event; every other
+            # unauthenticated request is still not tracked.
+            if response.status_code in REJECTED_STATUS_CODES:
+                self._capture_rejected_event(request, response, duration_ms)
             return
 
         # Build properties
@@ -134,4 +293,46 @@ class PostHogMiddleware:
             event_name="api_request",
             properties=properties,
             groups=groups,
+        )
+
+    def _capture_rejected_event(self, request, response, duration_ms):
+        """Record a 401/403 for an unauthenticated request.
+
+        Carries no user, organisation or workspace id, no credential material
+        and no raw path or query string: only the route template, canonical
+        method, status, latency, a coarse auth-scheme constant, the
+        environment and the number of events dropped since this bucket last
+        emitted. For overflow, that count spans all overflow routes and statuses.
+        """
+        route = _route_template(request)
+        key = (route, response.status_code)
+        allowed, suppressed, charged_key = self._rejected_limiter.acquire_key(key)
+        if not allowed:
+            return
+        if charged_key == key:
+            resolver_match = getattr(request, "resolver_match", None)
+            view_name = getattr(resolver_match, "view_name", None) or ""
+            url_name = getattr(resolver_match, "url_name", None) or ""
+        else:
+            # Charged to the shared overflow bucket: label the event with the
+            # overflow route so suppressed_since_last belongs to that key.
+            route, view_name, url_name = OVERFLOW_ROUTE, "", ""
+        properties = {
+            "method": _canonical_method(getattr(request, "method", None)),
+            "route": route,
+            "view_name": view_name,
+            "url_name": url_name,
+            "status_code": response.status_code,
+            "duration_ms": duration_ms,
+            "auth_scheme": _auth_scheme_hint(request),
+            "environment": os.getenv("ENV_TYPE", "local"),
+            "suppressed_since_last": int(suppressed),
+            # A shared anonymous id must not grow a PostHog person profile.
+            "$process_person_profile": False,
+        }
+        self.tracker.capture(
+            user_id=ANONYMOUS_DISTINCT_ID,
+            event_name=REJECTED_EVENT_NAME,
+            properties=properties,
+            groups={},
         )

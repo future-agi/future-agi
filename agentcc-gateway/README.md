@@ -329,7 +329,10 @@ implementation produce an unavailable result: Enforce Block returns
 `503 guardrail_unavailable` when fail-closed; fail-open logs the failure, and
 Monitor stays nonblocking. Arbitrary names can legitimately resolve to deployed
 static/custom implementations, so a successful policy save is not proof that an
-implementation exists on every gateway.
+implementation exists on every gateway. A Future AGI evaluation check with no
+evaluation ID fails the same way, with the same status, but its code is
+`503 guardrail_misconfigured`, so a configuration error is not mistaken for an
+outage.
 
 **Monitor stream observation is incomplete.** With request/trace body capture
 disabled, post-stage checks receive no reconstructed output text and may record
@@ -594,7 +597,7 @@ Migration and release commit footer: [migration notes](docs/video-generation/mig
 <tr>
 <td><b>Batches</b></td>
 <td><code>POST /-/batches</code> · <code>GET</code> · cancel</td>
-<td>Async large-batch jobs — OpenAI-compatible Batch API</td>
+<td>Async large-batch jobs — OpenAI-compatible Batch API. An optional <code>Idempotency-Key</code> header on submit makes a resubmit with the same key return the first batch instead of running it again</td>
 </tr>
 <tr>
 <td><b>Files</b></td>
@@ -952,7 +955,7 @@ Combines with provider-key rotation (`POST /-/admin/providers/{id}/rotate` · `/
 
 | Capability | Detail |
 |---|---|
-| **Upstream header scrubbing** | Strips provider-identifying headers before returning to client — for OpenAI, strips `openai-organization`, `openai-processing-ms`, `openai-version`, `x-request-id` ([`providers/openai/openai.go`](./internal/providers/openai/openai.go)) |
+| **Upstream header scrubbing** | Strips provider-identifying headers before returning to client — for OpenAI, strips `openai-organization`, `openai-processing-ms`, `openai-version`, `x-request-id`. Assistants and Vector Stores proxy responses are the exception: they relay `openai-processing-ms` and `openai-version`, drop `openai-organization`, and carry the gateway's own request id as `x-request-id` ([`providers/openai/openai.go`](./internal/providers/openai/openai.go)) |
 | **Anthropic prompt-caching passthrough** | `cache_control` blocks preserved in the OpenAI ↔ Anthropic translator ([`translation/anthropic/types.go`](./internal/translation/anthropic/types.go)) |
 | **Accurate tokenizer** | Token counting package at [`internal/tokenizer/`](./internal/tokenizer/) |
 | **Hot config reload** | `POST /-/reload` reloads providers / keys / routes |
