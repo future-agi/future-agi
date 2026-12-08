@@ -504,6 +504,53 @@ def test_collections_do_not_leak_foreign_names(
     assert pushed["skill"]["id"] != str(foreign.pk)
 
 
+@pytest.mark.parametrize("tenant", ["workspace", "organization"])
+def test_post_search_does_not_leak_foreign_skills(
+    client,
+    request,
+    tenant,
+    actor_for_workspace,
+    hub_skill,
+    publish_skill,
+    make_skill_files,
+):
+    foreign_workspace = request.getfixturevalue(
+        "hub_other_workspace" if tenant == "workspace" else "hub_other_org_workspace"
+    )
+    foreign_actor = actor_for_workspace(foreign_workspace)
+    foreign = create_skill(
+        organization=foreign_workspace.organization,
+        workspace=foreign_workspace,
+        actor=foreign_actor,
+        name="foreign-skill",
+        description="Use when a foreign tenant needs isolated instructions.",
+        tags=["foreign"],
+    )
+    # Both skills carry the same file text; only the reader's own may match it.
+    card = {"path": "references/card.md", "content": "Handoff"}
+    publish_skill(
+        foreign,
+        actor=foreign_actor,
+        files=make_skill_files(foreign.name, extra=[card]),
+        labels=["production"],
+        expected_release_revision=0,
+    )
+    publish_skill(hub_skill, files=make_skill_files(extra=[card]))
+    for body in (
+        {"search": foreign.name},
+        {"tag": "foreign"},
+        {"label": "production"},
+        {"search": "foreign", "content_search": "handoff"},
+    ):
+        response = client.post(SEARCH, body, format="json")
+        assert result(response)["count"] == 0, body
+        assert foreign.name not in response.content.decode(), body
+    found = library_search(client, {"content_search": "handoff"})
+    assert [row["id"] for row in found["results"]] == [str(hub_skill.pk)]
+    assert found["content_search_withheld"] == 0
+    assert found["content_search_incomplete"] is False
+
+
 ALL_VIEWS = [
     (views.SkillListView, "get"),
     (views.SkillListView, "post"),
@@ -798,7 +845,9 @@ def test_library_frontmatter_filter_params(
         "used_by_agent_id",
     }
     # The search body takes every GET field, plus the typed text.
-    assert set(SkillLibrarySearchRequest().fields) == set(SkillLibraryQuery().fields) | {
+    assert set(SkillLibrarySearchRequest().fields) == set(
+        SkillLibraryQuery().fields
+    ) | {
         "search",
         "content_search",
     }
@@ -881,11 +930,19 @@ def test_library_facets_intersect_before_paging_and_leave_stats_alone(
             return ids
 
         runtime.side_effect = eligible
-        filtered = library_search(client, {
-            **query, "tag": "support", "content_search": "handoff", "no_runtime_load_days": 7,
-            "regressed_after_last_label_move": True, "frontmatter_key": "name",
-            "frontmatter_op": "starts_with", "frontmatter_value": "help",
-        })
+        filtered = library_search(
+            client,
+            {
+                **query,
+                "tag": "support",
+                "content_search": "handoff",
+                "no_runtime_load_days": 7,
+                "regressed_after_last_label_move": True,
+                "frontmatter_key": "name",
+                "frontmatter_op": "starts_with",
+                "frontmatter_value": "help",
+            },
+        )
     runtime.assert_called_once()
     assert filtered["count"] == filtered["total_pages"] == 1
     assert filtered["results"][0]["id"] == str(hub_skill.pk)
@@ -1053,39 +1110,69 @@ def test_library_query_text_is_not_logged():
 def test_get_list_and_post_search_return_the_same_page(
     client, organization, workspace, hub_actor, hub_skill, publish_skill
 ):
-    other = create_skill(organization=organization, workspace=workspace, actor=hub_actor,
-                         name="a-guide", description=hub_skill.description, tags=["support"])
+    other = create_skill(
+        organization=organization,
+        workspace=workspace,
+        actor=hub_actor,
+        name="a-guide",
+        description=hub_skill.description,
+        tags=["support"],
+    )
     publish_skill(other)
     publish_skill(hub_skill, labels=["production"])
     for query in (
         {},
         {"page": 2, "page_size": 1, "sort": "name", "order": "asc"},
         {"tag": "support", "label": "production"},
-        {"frontmatter_key": "name", "frontmatter_op": "starts_with", "frontmatter_value": "help"},
+        {
+            "frontmatter_key": "name",
+            "frontmatter_op": "starts_with",
+            "frontmatter_value": "help",
+        },
         {"used_by_agent_id": str(uuid.uuid4())},
     ):
         listed = client.get(BASE, query)
         searched = client.post(SEARCH, query, format="json")
         assert listed.status_code == searched.status_code == 200, query
         assert listed.json() == searched.json(), query
-    assert result(client.get(BASE, {"tag": "support", "label": "production"}))["count"] == 1
+    assert (
+        result(client.get(BASE, {"tag": "support", "label": "production"}))["count"]
+        == 1
+    )
 
 
 def test_post_search_returns_the_selector_result_and_its_withheld_count(
-    client, user, organization, workspace, hub_actor, hub_skill, publish_skill, make_skill_files
+    client,
+    user,
+    organization,
+    workspace,
+    hub_actor,
+    hub_skill,
+    publish_skill,
+    make_skill_files,
 ):
     broken = {"path": "references/broken.json", "content": '{"note": "handoff"'}
     publish_skill(hub_skill, files=make_skill_files(extra=[broken]))
-    other = create_skill(organization=organization, workspace=workspace, actor=hub_actor,
-                         name="a-guide", description=hub_skill.description, tags=[])
+    other = create_skill(
+        organization=organization,
+        workspace=workspace,
+        actor=hub_actor,
+        name="a-guide",
+        description=hub_skill.description,
+        tags=[],
+    )
     publish_skill(other, files=make_skill_files(other.name, body="Unique handoff"))
     body = {"search": "support request", "content_search": "handoff"}
     found = library_search(client, body)
     evidence = LibraryEvidence(
-        SkillPrincipal(SkillScope(organization.pk, workspace.pk), user.pk, None, "human")
+        SkillPrincipal(
+            SkillScope(organization.pk, workspace.pk), user.pk, None, "human"
+        )
     )
     expected = list(list_skills(organization, workspace, evidence=evidence, **body))
-    assert [row["id"] for row in found["results"]] == [str(skill.pk) for skill in expected]
+    assert [row["id"] for row in found["results"]] == [
+        str(skill.pk) for skill in expected
+    ]
     assert [row["id"] for row in found["results"]] == [str(other.pk)]
     assert found["content_search_withheld"] == evidence.content_skipped == 1
     assert found["content_search_incomplete"] is True
@@ -1105,7 +1192,10 @@ def test_get_library_name_search_follows_the_compatibility_switch(
         listed = client.get(BASE, {"search": "help"})
         assert result(listed)["count"] == 1
         assert "content_matches" not in result(listed)["results"][0]
-        assert listed.json() == client.post(SEARCH, {"search": "help"}, format="json").json()
+        assert (
+            listed.json()
+            == client.post(SEARCH, {"search": "help"}, format="json").json()
+        )
         # As released, GET search never reads file text.
         by_name = result(client.get(BASE, {"search": "handoff"}))
         assert by_name["count"] == 0
@@ -1141,7 +1231,11 @@ def test_get_list_refuses_file_text_search_without_echoing_it(client, hub_skill)
     [
         {"sort": MARKER},
         {"order": MARKER},
-        {"frontmatter_key": "metadata.owner", "frontmatter_op": MARKER, "frontmatter_value": "x"},
+        {
+            "frontmatter_key": "metadata.owner",
+            "frontmatter_op": MARKER,
+            "frontmatter_value": "x",
+        },
         {"used_by_agent_id": MARKER},
         {"content_search": ""},
         {"content_search": MARKER + "x" * 129},
@@ -1169,7 +1263,11 @@ def test_post_search_refusals_never_echo_a_value(client, hub_skill, body):
     [
         {"sort": MARKER},
         {"used_by_agent_id": MARKER},
-        {"frontmatter_key": "metadata.owner", "frontmatter_op": MARKER, "frontmatter_value": "x"},
+        {
+            "frontmatter_key": "metadata.owner",
+            "frontmatter_op": MARKER,
+            "frontmatter_value": "x",
+        },
         {MARKER: "x"},
     ],
 )
@@ -1181,7 +1279,9 @@ def test_get_list_refusals_never_echo_a_value(client, hub_skill, query):
 
 
 def test_post_search_takes_no_query_string(client, hub_skill):
-    response = client.post(f"{SEARCH}?search={MARKER}", {"search": "help"}, format="json")
+    response = client.post(
+        f"{SEARCH}?search={MARKER}", {"search": "help"}, format="json"
+    )
     assert response.status_code == 400
     assert response.data["code"] == "invalid_selector"
     assert MARKER not in response.content.decode()
