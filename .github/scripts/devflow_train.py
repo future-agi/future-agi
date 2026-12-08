@@ -1172,6 +1172,9 @@ def new_manifest(base_sha: str, members: list, parent: str | None = None) -> dic
         "retries": 0,
         "requeues": 0,
         "removals_seen": 0,
+        # createdAt of the newest queue removal the train acted on: a count
+        # of removals stalls once timelineItems(last: 20) is full.
+        "removal_seen_at": "",
         "members": [
             {
                 "pr": m["number"],
@@ -1415,6 +1418,19 @@ def stalled(runs: list, now: float) -> str | None:
     )
 
 
+def new_removal(rollup: dict) -> bool:
+    """A queue removal the train has not acted on. By the newest removal's
+    time when the manifest records one: the count of removals is read from
+    timelineItems(last: 20), so once a rollup has 20 queue events (a wipe
+    adds an entry with no removal) a new removal pushes an old one out and
+    the count stays flat. A manifest from before this field, or a removal
+    with no time, compares counts."""
+    manifest, at = rollup["manifest"], rollup.get("last_removal_at")
+    if "removal_seen_at" in manifest and at:
+        return at > (manifest.get("removal_seen_at") or "")
+    return rollup["removals"] > manifest.get("removals_seen", 0)
+
+
 def red_signal(rollup: dict, now: float | None = None) -> str | None:
     """Where a rollup went red: 'queue' (removed), 'checks' (a required check
     of its own PR run) or None. A red check that is not required blames no
@@ -1429,7 +1445,7 @@ def red_signal(rollup: dict, now: float | None = None) -> str | None:
     if rollup["in_queue"]:
         return None
     manifest = rollup["manifest"]
-    if rollup["removals"] > manifest.get("removals_seen", 0):
+    if new_removal(rollup):
         if removal_kind(rollup["last_removal_reason"]) == "red":
             return "queue"
         return None
@@ -2143,7 +2159,7 @@ def rollup_action(
                 "why": f"in the queue with a red check that is not required: {manifest['nonrequired_red']}",
             }
         return {"action": "wait"}
-    if rollup["removals"] > manifest.get("removals_seen", 0):
+    if new_removal(rollup):
         kind = removal_kind(rollup["last_removal_reason"])
         if kind == "conflict":
             return {"action": "rebuild", "drop": []}
@@ -2278,6 +2294,7 @@ def rollup_view(node: dict, cfg: Config, required: list) -> dict | None:
         and bool(events)
         and events[-1].get("__typename") == "AddedToMergeQueueEvent",
         "last_removal_reason": removals[-1].get("reason") if removals else None,
+        "last_removal_at": removals[-1].get("createdAt") if removals else None,
         # GitHub's own queue also removes entries with reason "manual"
         # (github-merge-queue, a Bot): only a person's removal releases.
         "last_removal_by_person": bool(removals)
@@ -4147,6 +4164,7 @@ class Live:
             retried="infra" if failure == "infra" else "flake",
             retried_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             removals_seen=rollup["removals"],
+            removal_seen_at=rollup.get("last_removal_at") or "",
         )
         for run in runs:
             self.actions.call(
@@ -4170,6 +4188,7 @@ class Live:
             rollup,
             requeues=rollup["manifest"].get("requeues", 0) + 1,
             removals_seen=rollup["removals"],
+            removal_seen_at=rollup.get("last_removal_at") or "",
         )
 
     def note_pass(self, rollup: dict, what: str):
