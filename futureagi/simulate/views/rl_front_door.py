@@ -181,9 +181,10 @@ class ToolsView(_OrsView):
                     )
                 return rl_sessions.starting_response()
         else:
+            # Resolve/pin first so bad env names (404) or X-Lock-Id mismatches (409)
+            # surface before the missing-session 400 on ready releases.
             playable = _playable(request, env_name)
             if playable.built_lock is None:
-                # Preserve pure-relay refusal when no session header is sent for a ready release.
                 rl_sessions.live_session(request, "")
         return JsonResponse(
             rl_sessions.tools_listing(playable, request.GET.get("format"))

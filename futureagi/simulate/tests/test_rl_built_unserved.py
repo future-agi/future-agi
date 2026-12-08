@@ -804,7 +804,8 @@ def test_ready_release_tools_keeps_pure_relay_behavior_before_ready(
     )
     ready_resp = trainer.get(f"{BASE}/{ENV}/tools", HTTP_X_SESSION_ID=sid)
     assert f"{ENV}/tools" in server.paths
-    assert ready_resp.status_code in (200, 404)
+    # FakeSandbox only stubs task_tools; 404 confirms the GET reached the sandbox.
+    assert ready_resp.status_code == 404
 
 
 def test_is_retryable_boot_error_and_boot_retry_loop(lock, monkeypatch):
