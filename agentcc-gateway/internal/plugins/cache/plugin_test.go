@@ -108,7 +108,9 @@ func TestPlugin_StrictRequestMissesPreEnforcementEntry(t *testing.T) {
 	}}}
 	rc.Request, rc.Model = req, req.Model
 
-	// Seed the exact v2 identity for this request, not the current lookup key.
+	// Seed the exact identities older builds stored for this request, not the
+	// current lookup key: v2 (before strict was enforced) and v3-strict
+	// (before keys carried the response-shape settings).
 	messages, err := json.Marshal(req.Messages)
 	if err != nil {
 		t.Fatal(err)
@@ -117,8 +119,10 @@ func TestPlugin_StrictRequestMissesPreEnforcementEntry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := sha256.Sum256([]byte(fmt.Sprintf("v2|%s|default|%s|%s|tools=%s", cache.NoOrgScope, req.Model, messages, tools)))
-	store.Set(hex.EncodeToString(old[:16]), makeResp("pre-enforcement"), time.Minute)
+	for _, version := range []string{"v2", "v3-strict"} {
+		old := sha256.Sum256([]byte(fmt.Sprintf("%s|%s|default|%s|%s|tools=%s", version, cache.NoOrgScope, req.Model, messages, tools)))
+		store.Set(hex.EncodeToString(old[:16]), makeResp("pre-enforcement"), time.Minute)
+	}
 	if res := p.ProcessRequest(context.Background(), rc); res.Action != pipeline.Continue || rc.Metadata["cache_status"] != "miss" {
 		t.Fatalf("strict request reused the old entry: action=%v status=%s", res.Action, rc.Metadata["cache_status"])
 	}
