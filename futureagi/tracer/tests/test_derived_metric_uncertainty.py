@@ -277,8 +277,16 @@ def test_interval_stages_read_group_columns_only_through_the_seed(metric_ch, kin
     sql = uncertainty_array_sql(
         kind[0], rate_eligible=kind[1], value="computed_value", status="status"
     )
+    # The seed is the innermost chain element, the last "[tuple(" in the text.
+    # Close it by balancing parentheses, not by searching for a closing marker.
     start = sql.rindex("[tuple(")
-    seed = sql[start : sql.index(")]", start) + 2]
+    depth = 0
+    for end in range(start + len("[tuple"), len(sql)):
+        depth += {"(": 1, ")": -1}.get(sql[end], 0)
+        if depth == 0:
+            break
+    seed = sql[start : end + 2]
+    assert seed.endswith(")]")
     names = seed.removeprefix("[tuple(").removesuffix(")]").split(", ")
     assert {"computed_value", "status", "weighted_n"} < set(names)
     bound = sql.replace(seed, f"[tuple({', '.join(f'bound_{n}' for n in names)})]")

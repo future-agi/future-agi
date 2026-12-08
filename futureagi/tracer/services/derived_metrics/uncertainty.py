@@ -327,6 +327,7 @@ def uncertainty_array_sql(
         if(valid_count > 0 AND isFinite(kish), kish, NULL), if(reason = '' AND NOT census, toUInt64(greatest(df, 0)), NULL),
         multiIf(design = 'unweighted', 'iid_units', design = 'closed', 'stratified_wor_fpc', design = 'live', 'poisson', ''),
         if(reason = '', 'ok', 'not_estimable'), reason, if(reason = '', if(wilson, 'wilson', 'wald_t'), ''))"""
+    # Parity harness: attached to TH-14137. A new stage input must join _GROUP_COLUMNS, or planning goes slow (results stay correct).
     names = ["computed_value", "status", *_GROUP_COLUMNS]
     chain = f"[tuple({value}, {status}, {', '.join(_GROUP_COLUMNS)})]"
     for index, bindings in enumerate(stages):

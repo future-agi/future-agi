@@ -614,6 +614,8 @@ def _aggregate_select(sql, definition, params, *, grouped=False, per_period=Fals
     group = "period_key" if per_period else ("group_key" if grouped else "''")
     group_clause = f"GROUP BY {group}" if grouped or per_period else ""
     scope_partition = "PARTITION BY period_key" if per_period else ""
+    # The scope guard stays inline: it is used once here (nothing to hoist), and reads run
+    # the legacy planner, so rewriting it would need a new parity run for no planning gain.
     return f"""SELECT group_key, if(status = 'ok', raw_value, NULL) AS value,
         value AS numerator, CAST(NULL, 'Nullable(Float64)') AS denominator,
         status, unit_count, valid_count, missing_count, invalid_probability_count,
