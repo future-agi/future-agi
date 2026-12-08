@@ -283,9 +283,7 @@ def test_content_filter_that_cannot_be_read_returns_without_retry(
         with capture_logs() as logs:
             # A refusal that cannot succeed later is not retried.
             task_fn(str(user_alert_monitor.id), timezone.now().isoformat())
-    assert any(
-        entry["event"] == "monitor_content_filter_unavailable" for entry in logs
-    )
+    assert any(entry["event"] == "monitor_content_filter_unavailable" for entry in logs)
 
 
 def test_unanswerable_content_filter_is_recorded_on_the_monitor(
