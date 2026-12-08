@@ -7,6 +7,7 @@ import React, {
   useState,
 } from "react";
 import { Link as RouterLink, useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { LoadingButton } from "@mui/lab";
 import {
   Alert,
@@ -25,6 +26,7 @@ import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import { useAgentDefinitionVersions } from "src/api/agent-definition/agent-definition-version";
 import {
+  agentDetailQueryKey,
   toVersion,
   useAgentDetail,
   useAgentVersion,
@@ -83,7 +85,7 @@ const checkToneOf = (status) => {
   return { label: "Failed", color: "status.danger.fg" };
 };
 
-function PreflightCard({ preflight, warned }) {
+function PreflightCard({ preflight, warned, isRefreshing, onRerun }) {
   if (preflight.isLoading) {
     return (
       <Stack
@@ -153,8 +155,21 @@ function PreflightCard({ preflight, warned }) {
   if (!preflight.data) return null;
 
   const checks = preflight.data.checks ?? [];
+  const hasValuesWarning = checks.some(
+    (c) => c.name === "values" && c.status === "warning",
+  );
+  const visibleChecks = hasValuesWarning
+    ? checks.filter(
+        (c) =>
+          !(
+            c.name === "credentials" &&
+            c.status === "ok" &&
+            String(c.message || "").startsWith("0 credential names")
+          ),
+      )
+    : checks;
   const ok = Boolean(preflight.data.ok);
-  const failedCount = checks.filter(
+  const failedCount = visibleChecks.filter(
     (c) => c.status !== "ok" && c.status !== "warning",
   ).length;
   const headerIcon =
@@ -166,7 +181,7 @@ function PreflightCard({ preflight, warned }) {
       : "status.success.fg";
   const headerText = !ok
     ? failedCount > 0
-      ? `Needs attention — ${failedCount} of ${checks.length} check${checks.length === 1 ? "" : "s"} failed`
+      ? `Needs attention — ${failedCount} of ${visibleChecks.length} check${visibleChecks.length === 1 ? "" : "s"} failed`
       : "Needs attention"
     : warned
       ? "Ready with warnings"
@@ -205,15 +220,15 @@ function PreflightCard({ preflight, warned }) {
           size="small"
           variant="outlined"
           color="inherit"
-          disabled={Boolean(preflight.isFetching)}
-          onClick={() => preflight.refetch?.()}
+          disabled={Boolean(isRefreshing ?? preflight.isFetching)}
+          onClick={() => (onRerun ? onRerun() : preflight.refetch?.())}
           startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
           sx={{ flexShrink: 0 }}
         >
           Re-run
         </Button>
       </Stack>
-      {checks.map((check) => {
+      {visibleChecks.map((check) => {
         const tone = checkToneOf(check.status);
         return (
           <Stack
@@ -260,6 +275,8 @@ function PreflightCard({ preflight, warned }) {
 PreflightCard.propTypes = {
   preflight: PropTypes.object.isRequired,
   warned: PropTypes.bool.isRequired,
+  isRefreshing: PropTypes.bool,
+  onRerun: PropTypes.func,
 };
 
 /**
@@ -269,6 +286,7 @@ PreflightCard.propTypes = {
  */
 export default function BuildEnvironmentDialog({ agent, open, onClose }) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const reduceMotion = usePrefersReducedMotion();
   const { role } = useAuthContext();
   const canEdit = !!RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role];
@@ -439,6 +457,9 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
         }),
         buildKey.current,
       );
+      queryClient.invalidateQueries({
+        queryKey: agentDetailQueryKey(agent.id),
+      });
       onClose();
       navigate(paths.dashboard.simulate.environments.detail(dto.job.job_id));
     } catch (e) {
@@ -525,9 +546,15 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
                     ? list.fetchNextPage()
                     : setVersionId(e.target.value)
                 }
+                SelectProps={{ displayEmpty: true }}
                 inputProps={{ "data-testid": "build-env-version" }}
                 InputProps={{ sx: { typography: "s2" } }}
               >
+                {options.length === 0 && (
+                  <MenuItem value="" disabled>
+                    No ready version yet
+                  </MenuItem>
+                )}
                 {options.map((v) => (
                   <MenuItem key={v.id} value={v.id} sx={{ typography: "s2" }}>
                     <Box
@@ -597,7 +624,15 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
 
           <BuildSourceFields sources={sources} disabled={building} />
 
-          <PreflightCard preflight={preflight} warned={warned} />
+          <PreflightCard
+            preflight={preflight}
+            warned={warned}
+            isRefreshing={Boolean(preflight.isFetching || list.isFetching)}
+            onRerun={() => {
+              preflight.refetch?.();
+              list.refetch?.();
+            }}
+          />
 
           {!isPhone && !waitingForDetail && projectStateKnown && (
             <AgentTracingProjectNote
