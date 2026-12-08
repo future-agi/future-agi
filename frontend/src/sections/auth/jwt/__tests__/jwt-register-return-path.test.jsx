@@ -5,6 +5,7 @@ import { render, screen, userEvent, waitFor } from "src/utils/test-utils";
 import { paths } from "src/routes/paths";
 import { enqueueSnackbar } from "src/components/snackbar";
 import { getRecaptchaToken } from "src/utils/recaptchaService";
+import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 import JwtRegisterView from "../jwt-register-view";
 
 const DEFAULT_PATH = "/dashboard/falcon-ai";
@@ -233,14 +234,12 @@ describe("sign-up verification proof", () => {
       openRegisterAtSearch("");
       await signUp();
 
-      await waitFor(() =>
-        expect(enqueueSnackbar).toHaveBeenCalledWith({
-          message: "reCAPTCHA not ready. Please try again",
-          variant: "error",
-        }),
-      );
+      expect(
+        await screen.findByText(/Verification could not load/),
+      ).toBeInTheDocument();
       expect(getRecaptchaToken).toHaveBeenCalledWith("signup");
       expect(mocks.register).not.toHaveBeenCalled();
+      expect(enqueueSnackbar).not.toHaveBeenCalled();
     });
   });
 });
@@ -274,5 +273,21 @@ describe("register UTM params", () => {
       screen.getByRole("button", { name: "Continue with SSO/SAML" }),
     ).toBeInTheDocument();
     expect(localStorage.getItem("utm_params")).toBe("utm_source=a");
+  });
+});
+
+describe("register replay masking", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    mocks.mode.isOSS = true;
+  });
+
+  it("renders the sign-up form under the replay text-mask class", () => {
+    openRegisterAtSearch("");
+
+    expect(
+      screen.getByLabelText("Email ID").closest(`.${AUTH_REPLAY_MASK_CLASS}`),
+    ).not.toBeNull();
   });
 });
