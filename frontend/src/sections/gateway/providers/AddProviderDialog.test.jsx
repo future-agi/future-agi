@@ -208,12 +208,11 @@ describe("AddProviderDialog validation", () => {
   const legacyConfig = {
     default_timeout: -1,
     conn_pool_size: 8,
-    display_name: "Support models",
     models: ["gpt-4o"],
   };
 
   it.each([0, -1])(
-    "keeps a saved timeout of %i, pool size and display name on a model-only edit",
+    "keeps a saved timeout of %i and pool size on a model-only edit",
     async (stored) => {
       renderEditDialog({ ...legacyConfig, default_timeout: stored });
       await userEvent.type(
@@ -233,6 +232,22 @@ describe("AddProviderDialog validation", () => {
       });
     },
   );
+
+  it("sends no display name, so a model-only edit keeps the saved one", async () => {
+    // The config read shows a blank display name as the provider name;
+    // sending that back would save it over the blank.
+    renderEditDialog({ ...legacyConfig, display_name: "openai" });
+    await userEvent.type(
+      await screen.findByPlaceholderText(/Select models/i),
+      "new-model",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    const { config } = updateMutate.mock.calls[0][0];
+    expect(config.models).toEqual(["gpt-4o", "new-model"]);
+    expect(config).not.toHaveProperty("display_name");
+  });
 
   it("saves a positive replacement for a legacy timeout", async () => {
     renderEditDialog(legacyConfig);

@@ -1081,11 +1081,11 @@ const AddProviderDialog = ({
       // carried to the new endpoint.
       config.api_key = "";
     }
-    // These settings have no inputs, but update-provider resets them if omitted.
-    for (const field of ["conn_pool_size", "display_name"]) {
-      if (provider?.config?.[field] != null) {
-        config[field] = provider.config[field];
-      }
+    // The pool size has no input, but update-provider resets it if omitted.
+    // No display name is sent: update-provider keeps the saved one, where the
+    // config read shows a blank name as the provider name.
+    if (provider?.config?.conn_pool_size != null) {
+      config.conn_pool_size = provider.config.conn_pool_size;
     }
     if (models.length > 0) config.models = models;
     if (timeoutSeconds !== null) config.default_timeout = timeoutSeconds;
