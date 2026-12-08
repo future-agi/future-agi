@@ -17,7 +17,7 @@ export function VerificationDelta({ verification, baseRevision, status }) {
   const shownStatus = status ?? verification.status;
   const active = isActiveSkillJob(shownStatus);
   const { decision } = verification;
-  const noDelta = verification.validity === 'diagnostic' || verification.deltaPercentagePoints === null;
+  const diagnostic = verification.validity === 'diagnostic';
   return (
     <Stack spacing={1} sx={{ minWidth: 0 }}>
       <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
@@ -31,8 +31,10 @@ export function VerificationDelta({ verification, baseRevision, status }) {
       ) : (
         <Typography variant="s1" role="status" aria-live="polite">{decision.improvedCases} improved · {decision.regressedCases} regressed or mixed · {decision.unchangedCases} unchanged · {decision.unmatchedCases} unmatched</Typography>
       )}
-      {noDelta ? (
-        <Alert severity="info">Diagnostic check: these test cases were used to write the proposal, so the result is not independent improvement evidence. No answer delta is reported.{verification.validityReasons.length ? ` (${verification.validityReasons.join(' · ')})` : ''}</Alert>
+      {diagnostic ? (
+        <Alert severity="info">Diagnostic check: the result is not independent improvement evidence. No answer delta is reported.{verification.validityReasons.length ? ` (${verification.validityReasons.join(' · ')})` : ''}</Alert>
+      ) : verification.deltaPercentagePoints == null ? (
+        <Alert severity="info">No answer delta is reported until every selected case has graded answers for both versions.</Alert>
       ) : (
         <Typography variant="s3" color="text.secondary">{`${verification.deltaPercentagePoints > 0 ? '+' : ''}${verification.deltaPercentagePoints} percentage points against the base draft (descriptive answer difference)`}</Typography>
       )}
@@ -63,7 +65,7 @@ export default function ReviseVerification({ skill, proposal, onRefresh }) {
 
   if (runId) {
     return (
-      <Section title="Check this proposal" description="The proposal and its base draft ran on the same failing test cases. Nothing was published.">
+      <Section title="Check this proposal" description="Results compare the proposal with its base draft on the cases selected for this run. Nothing was published.">
         <Stack spacing={1.5} sx={{ minWidth: 0 }}>
           {verification
             ? <VerificationDelta verification={verification} baseRevision={proposal.baseRevision} status={runStatus} />
@@ -78,8 +80,12 @@ export default function ReviseVerification({ skill, proposal, onRefresh }) {
   if (suite.isError) return <ErrorState title="Could not load saved test cases" onRetry={suite.refetch} />;
   const saved = suite.data?.cases ?? [];
   const caseIds = proposal.exposedCaseIds.filter((id) => saved.some((item) => item.id === id));
+  const omitted = proposal.exposedCaseIds.filter((id) => !caseIds.includes(id));
   return (
-    <Section title="Check this proposal" description="Runs the proposal and its base draft on the same failing test cases. This is a separate, paid run that you confirm. Nothing is published.">
+    <Section title="Check this proposal" description="Compare the proposal with its base draft using the current saved cases. The preview identifies changes since the original failures. This is a separate, paid run that you confirm.">
+      {omitted.length > 0 && (
+        <Alert severity="warning">Original cases omitted because they are no longer saved: {omitted.join(', ')}.</Alert>
+      )}
       {!digest ? (
         <Alert severity="info">The proposal files are no longer available to check.</Alert>
       ) : !caseIds.length ? (

@@ -17,6 +17,7 @@ from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from model_hub.models.skills_hub import HubSkill, HubSkillDraft
 from model_hub.services.skills_hub.checks import (
@@ -249,16 +250,16 @@ def _validate_revision(
     paths = changed_paths(files, merged)
     if not paths:
         raise _output_error()
-    checks = run_checks(merged, expected_name=name)
-    unsafe = {"secret_suspected", "executable_content"}
-    if checks["summary"]["errors"] or any(
-        item["code"] in unsafe and item.get("path") in paths for item in checks["items"]
-    ):
+    checks = run_checks(merged, expected_name=name, strict_paths=set(paths))
+    if checks["summary"]["errors"]:
         raise _output_error()
-    before = _inventory_flags(name=name, files=files, cases=cases)
-    after = _inventory_flags(name=name, files=merged, cases=cases)
-    risky = {"evaluation_artifact", "case_overlap"}
-    if any(risky & (after[path] - before.get(path, set())) for path in paths):
+    flags = _inventory_flags(name=name, files=merged, cases=cases)
+    existing = {file["path"] for file in files}
+    if any(
+        flags[path] & {"case_overlap", "secret_suspected"}
+        or ("evaluation_artifact" in flags[path] and path not in existing)
+        for path in paths
+    ):
         raise _output_error()
     proposed = {
         "files": merged,
@@ -1270,6 +1271,7 @@ def _prepare_generation(*, scope: SkillScope, proposal_id: UUID) -> tuple | None
     )
     from model_hub.services.skills_hub.v11.model_calls import (
         call_allowance,
+        require_live_evidence,
         resolve_test_connection,
     )
     from model_hub.services.skills_hub.v11.types import TERMINAL_JOB_STATUSES
@@ -1294,12 +1296,30 @@ def _prepare_generation(*, scope: SkillScope, proposal_id: UUID) -> tuple | None
         ):
             return None
         check_job_running(job)
-        proposal = HubSkillAssistProposal.objects.get(job=job, skill_id=job.skill_id)
+        proposal = HubSkillAssistProposal.objects.filter(
+            job=job,
+            skill_id=job.skill_id,
+            skill__workspace_id=scope.workspace_id,
+            skill__organization_id=scope.organization_id,
+            skill__deleted=False,
+        ).first()
+        if proposal is None:
+            raise _invalid("Resource not found.", code="resource_not_found", status=404)
         proposal.job = job
         if proposal.input is None or proposal.payload_purged_at:
             raise _invalid(
                 "This proposal expired.", code="evidence_expired", status=410
             )
+        expires_at = proposal.payload_expires_at
+        source_cap = proposal.input["resolved"].get("source_payload_expires_at")
+        if source_cap is not None:
+            cap = parse_datetime(source_cap)
+            if cap is None or timezone.is_naive(cap):
+                raise _invalid(
+                    "Detailed evidence expired.", code="evidence_expired", status=410
+                )
+            expires_at = min(cap, expires_at) if expires_at else cap
+        require_live_evidence(expires_at)
         if job.started_at is None:
             job.started_at, job.claim_generation = (
                 timezone.now(),
@@ -1332,7 +1352,7 @@ def _prepare_generation(*, scope: SkillScope, proposal_id: UUID) -> tuple | None
             token_allowance=tokens,
             estimated_allowance=estimate,
         )
-        return proposal, call, connection
+        return proposal, call, connection, expires_at
 
 
 def _store_generated(
@@ -1391,7 +1411,7 @@ async def generate_assist_proposal(*, scope: SkillScope, proposal_id: UUID) -> d
     )
     if prepared is None:
         return {"id": str(proposal_id), "already_claimed": True}
-    proposal, call, connection = prepared
+    proposal, call, connection, expires_at = prepared
     result = None
     error: dict | None = None
     try:
@@ -1416,6 +1436,7 @@ async def generate_assist_proposal(*, scope: SkillScope, proposal_id: UUID) -> d
                 "max_output_tokens": proposal.model_config["max_output_tokens"],
             },
             timeout_ms=min(45000, remaining),
+            evidence_expires_at=expires_at,
         )
         if result.finish_reason != "stop" or result.assistant_message.get("tool_calls"):
             raise _output_error()

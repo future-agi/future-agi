@@ -75,6 +75,7 @@ describe('revision proposal review', () => {
       compact: true,
       skill,
     });
+    expect(screen.getByText(/Original cases omitted.*case-removed/)).toBeVisible();
     expect(api.setup.suite).toBe(api.suite);
     expect(api.runHook).toHaveBeenCalledWith('skill', undefined);
   });
@@ -110,6 +111,13 @@ describe('revision proposal review', () => {
     expect(screen.getByText('1 improved · 0 regressed or mixed · 0 unchanged · 0 unmatched')).toBeInTheDocument();
     const notice = screen.getByText(/No answer delta is reported/);
     expect(within(notice.closest('[role="alert"]') ?? notice).getByText(/not independent improvement evidence/)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/percentage points/);
+  });
+
+  it('explains incomplete coverage without calling a reviewed check diagnostic', () => {
+    mount(proposal({ verification: { ...diagnostic, validity: 'reviewed', validityReasons: [] } }));
+    expect(screen.getByText(/until every selected case has graded answers/)).toBeVisible();
+    expect(screen.queryByText(/Diagnostic check:/)).not.toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/percentage points/);
   });
 

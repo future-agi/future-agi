@@ -626,8 +626,7 @@ export default function TestRunSetup({
           {verification ? (
             <Typography variant="s3" color="text.secondary">
               Compared with base draft r{verification.baseRevision} only. The
-              result is diagnostic: these test cases were used to write the
-              proposal.
+              result is diagnostic, not independent evidence of improvement.
             </Typography>
           ) : (
           <FormControl component="fieldset" sx={{ minWidth: 0 }}>
@@ -899,6 +898,9 @@ export default function TestRunSetup({
             </Alert>
           )}
           <TestInventoryReview
+            subjectKind="skill"
+            subjectId={skill.id}
+            subjectName={skill.name}
             preview={plan.preview}
             value={review.review}
             onChange={setReview}

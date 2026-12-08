@@ -734,6 +734,8 @@ def run_summary(*, principal: SkillPrincipal, run: HubSkillTestRun) -> dict:
 
 
 def _run_summary(run: HubSkillTestRun, context: dict) -> dict:
+    from model_hub.services.skills_hub.v11.revise import stored_answer_comparisons
+
     job = run.job
     skill_id = job.skill_id
     digest = (
@@ -821,7 +823,7 @@ def _run_summary(run: HubSkillTestRun, context: dict) -> dict:
         "repetitions": run.repetitions,
         "counts": counts,
         "decision": decision,
-        "answer_comparisons": run.summary.get("answer_comparisons", []),
+        "answer_comparisons": stored_answer_comparisons(run),
         "validity": run.validity,
         "validity_reasons": run.validity_reasons,
         "currentness": freshness,

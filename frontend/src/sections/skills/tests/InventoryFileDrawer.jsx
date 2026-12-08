@@ -13,15 +13,39 @@ import IdentityChip from '../components/IdentityChip';
 import { verifyInventoryText } from './verifyInventoryText';
 import './testIcons';
 
-export default function InventoryFileDrawer({ subjectId, subjectKind, candidate, bundle, file, onClose }) {
-  const supported = Boolean(candidate && bundle.skillId && (candidate.version || candidate.draftRevision || candidate.draft_revision));
+function proposalFile(proposal, proposalId, digest, path) {
+  if (
+    proposal?.id !== proposalId ||
+    proposal.kind !== 'revise' ||
+    proposal.status !== 'completed' ||
+    proposal.payload_expired !== false ||
+    !digest
+  ) {
+    return undefined;
+  }
+  const comparison = proposal.comparison;
+  const proposed = proposal.proposal?.files?.find((item) => item.path === path);
+  if (digest === comparison?.capabilities?.after_digest) return proposed?.content;
+  if (digest !== proposal.base_digest || digest !== comparison?.capabilities?.before_digest) return undefined;
+  const original = comparison.diff.files.find((item) => item.path === path);
+  if (original?.status === 'unchanged') return proposed?.content;
+  return original?.from_sha256 ? original.from_text : undefined;
+}
+
+export default function InventoryFileDrawer({ subjectId, subjectKind, proposalId, candidate, bundle, file, onClose }) {
+  const supported = Boolean(candidate && bundle.skillId && (proposalId
+    ? subjectKind === 'skill' && subjectId === bundle.skillId && candidate.digest === bundle.digest
+    : candidate.version || candidate.draftRevision || candidate.draft_revision));
   const query = useSkillV11Query({
-    parts: ['test-inventory-file', subjectKind, subjectId, candidate, bundle.digest, file.path, file.sha256],
+    parts: ['test-inventory-file', subjectKind, subjectId, proposalId, candidate, bundle.digest, file.path, file.sha256],
     enabled: Boolean(supported),
     load: async (config) => {
       const revision = candidate.draftRevision ?? candidate.draft_revision;
       let text;
-      if (subjectKind === 'agent_context') {
+      if (proposalId) {
+        const proposal = skillV11Result(await axios.get(endpoints.assistProposal(subjectId, proposalId), config));
+        text = proposalFile(proposal, proposalId, bundle.digest, file.path);
+      } else if (subjectKind === 'agent_context') {
         if (bundle.skillId !== subjectId) throw new Error('The inventory source is unavailable.');
         const result = await readContextText({ contextId: subjectId, number: candidate.version, revision, path: file.path, expectedDigest: bundle.digest, expectedSha256: file.sha256, config });
         text = result.text;
@@ -46,4 +70,4 @@ export default function InventoryFileDrawer({ subjectId, subjectKind, candidate,
     </Stack>
   </Drawer>;
 }
-InventoryFileDrawer.propTypes = { subjectId: PropTypes.string, subjectKind: PropTypes.string, candidate: PropTypes.object, bundle: PropTypes.object.isRequired, file: PropTypes.object.isRequired, onClose: PropTypes.func.isRequired };
+InventoryFileDrawer.propTypes = { subjectId: PropTypes.string, subjectKind: PropTypes.string, proposalId: PropTypes.string, candidate: PropTypes.object, bundle: PropTypes.object.isRequired, file: PropTypes.object.isRequired, onClose: PropTypes.func.isRequired };

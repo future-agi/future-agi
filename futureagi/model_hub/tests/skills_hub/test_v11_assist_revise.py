@@ -138,6 +138,21 @@ def test_existing_overlap_in_an_unchanged_file_does_not_block(base_files):
     assert output["proposal"]["changed_paths"] == ["references/refunds.md"]
 
 
+def test_changed_file_with_a_prior_overlap_cannot_copy_another_answer(base_files):
+    base_files[1]["content"] += PROMPT
+    policy = base_files[1]
+    changed = {**policy, "content": policy["content"] + "\n" + EXPECTED_TEXT}
+    with pytest.raises(SkillsHubError) as error:
+        validate_assist_output(
+            kind="revise",
+            content=revision([changed]),
+            name="help-desk",
+            files=base_files,
+            cases=[failing_case()],
+        )
+    assert error.value.code == "assist_output_invalid"
+
+
 @pytest.mark.parametrize(
     "files,changes",
     [
@@ -150,6 +165,9 @@ def test_existing_overlap_in_an_unchanged_file_does_not_block(base_files):
         ([{"path": "tests/answers.md", "content": "Answers\n"}], {}),
         ([{"path": "../policy.md", "content": "Escape\n"}], {}),
         ([{"path": "references/keys.md", "content": f"token {FAKE_CREDENTIAL}\n"}], {}),
+        ([{"path": f"references/{FAKE_CREDENTIAL}.md", "content": "Plain text"}], {}),
+        ([{"path": f"references/{FAKE_CREDENTIAL}.js", "content": "Text"}], {}),
+        ([{"path": f"{FAKE_CREDENTIAL}.md", "content": FAKE_CREDENTIAL}], {}),
         ([{"path": "SKILL.md", "content": RENAMED}], {}),
         ([{"path": "SKILL.md", "content": ROOT}], {}),
         ([{"path": "references/copy.md", "content": f"Example: {PROMPT}\n"}], {}),
@@ -172,6 +190,8 @@ def test_revision_rejects_unsafe_or_noop_output(base_files, files, changes):
             cases=[failing_case()],
         )
     assert error.value.code == "assist_output_invalid"
+    assert FAKE_CREDENTIAL not in error.value.message
+    assert error.value.detail == {}
 
 
 @pytest.mark.parametrize(
@@ -706,6 +726,43 @@ def generate(principal, proposal):
     return async_to_sync(generate_assist_proposal)(
         scope=principal.scope, proposal_id=proposal.pk
     )
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("while_queued", [True, False])
+def test_expired_failure_evidence_is_never_sent(
+    monkeypatch,
+    revise_principal,
+    make_source_run,
+    revise_request,
+    accept_revision,
+    provider_stub,
+    while_queued,
+):
+    from model_hub.services.skills_hub.v11 import jobs
+
+    now = timezone.now()
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    run, failing, _ = make_source_run(expires_in=timedelta(seconds=10))
+    proposal, _, _ = accept_revision(revise_request(run, [failing["id"]]))
+    if while_queued:
+        now = run.payload_expires_at
+        with pytest.raises(SkillsHubError) as error:
+            generate(revise_principal, proposal)
+        assert error.value.code == "evidence_expired"
+    else:
+        mark = jobs.mark_in_flight
+
+        def advance_after_claim(**kwargs):
+            nonlocal now
+            mark(**kwargs)
+            now = run.payload_expires_at
+
+        monkeypatch.setattr(jobs, "mark_in_flight", advance_after_claim)
+        assert generate(revise_principal, proposal)["status"] == "failed"
+        proposal.job.refresh_from_db()
+        assert proposal.job.failure_code == "evidence_expired"
+    provider_stub.assert_not_called()
 
 
 @pytest.mark.django_db(transaction=True)

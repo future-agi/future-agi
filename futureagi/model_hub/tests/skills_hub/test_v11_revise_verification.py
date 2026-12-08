@@ -175,7 +175,10 @@ def verification(
             "kind": kind,
             "base_revision": draft.revision,
             "base_digest": manifest_digest(base_files),
-            "input": {"resolved": {"files": base_files}, "retention_days": 30},
+            "input": {
+                "resolved": {"files": base_files, "overlap_cases": suite.cases},
+                "retention_days": 30,
+            },
             "input_fingerprint": "sha256:" + "1" * 64,
             "prompt_version": "skills-revise-v1.1",
             "model_config": {
@@ -298,6 +301,53 @@ def test_plan_hides_missing_and_foreign_proposals(verification, hub_other_user):
         with pytest.raises(SkillsHubError) as error:
             plan(verification, configuration)
         assert (error.value.code, error.value.status) == ("resource_not_found", 404)
+
+
+@transactional
+@pytest.mark.parametrize("change", ["prompt", "checks"])
+def test_preview_discloses_changed_and_omitted_original_examples(verification, change):
+    from model_hub.services.skills_hub.v11.suites import save_suite
+
+    original = verification.case
+    omitted = {**original, "id": str(uuid4()), "title": "Second failure"}
+    proposal = verification.make_proposal(
+        selected_case_ids=[original["id"], omitted["id"]],
+        input={
+            "resolved": {
+                "files": verification.base_files,
+                "overlap_cases": [original, omitted],
+            }
+        },
+    )
+    current = deepcopy(original)
+    if change == "prompt":
+        current["prompt"] = "Return the shipping JSON."
+    else:
+        current["checks"][0]["config"]["value"] = 25
+    configuration = verification.configuration(proposal)
+    suite = save_suite(
+        principal=verification.principal,
+        skill_id=verification.skill.pk,
+        revision=configuration["cases"]["suite_revision"],
+        cases=[current],
+    )
+    configuration["cases"]["suite_revision"] = suite.revision
+    preview = plan(verification, configuration)
+    warnings = {item["code"]: item["message"] for item in preview["warnings"]}
+    assert original["id"] in warnings["case_changed"]
+    assert omitted["id"] in warnings["case_omitted"]
+    verification.dispatch.assert_not_called()
+
+
+@transactional
+def test_missing_original_examples_cannot_be_verified_by_id(verification):
+    proposal = verification.make_proposal(
+        input={"resolved": {"files": verification.base_files}}
+    )
+    with pytest.raises(SkillsHubError) as error:
+        plan(verification, verification.configuration(proposal))
+    assert (error.value.code, error.value.status) == ("evidence_expired", 410)
+    verification.dispatch.assert_not_called()
 
 
 @transactional
@@ -456,6 +506,58 @@ def test_summary_reports_raw_counts_and_no_diagnostic_delta(
     wire = AssistProposalOut(summary).data
     assert wire["verification"]["delta_percentage_points"] is None
     assert wire["comparison"]["diff"]["summary"]["added"] == 1
+
+
+def test_incomplete_reviewed_pair_keeps_counts_without_an_answer_delta():
+    from model_hub.services.skills_hub.v11.grading import reduce_results
+    from model_hub.services.skills_hub.v11.revise import verification_summary
+
+    cases = [
+        {
+            "id": str(uuid4()),
+            "title": title,
+            "expected_trigger": True,
+            "checks": [{"kind": "contains"}],
+        }
+        for title in ("First", "Second")
+    ]
+    attempts = [
+        {
+            "id": str(uuid4()),
+            "case_id": case["id"],
+            "variant": variant,
+            "repeat_index": 0,
+            "status": "completed",
+            "routing_verdict": "pass",
+            "delivery_verdict": "not_graded",
+            "answer_verdict": "pass" if variant == "candidate" else "fail",
+        }
+        for case in cases
+        for variant in ("candidate", "base")
+    ]
+    attempts[-1].update(status="incomplete", answer_verdict="unverifiable")
+    summary = reduce_results(
+        cases=cases, attempts=attempts, baselines=["base"], repetitions=1
+    )
+    (comparison,) = summary["answer_comparisons"]
+    assert comparison["matched_cases"] == 1 and comparison["expected_cases"] == 2
+    assert comparison["delta_percentage_points"] is None
+    # Previously persisted partial deltas must also be suppressed on read.
+    comparison["delta_percentage_points"] = 100
+    run = SimpleNamespace(
+        pk=uuid4(),
+        job=SimpleNamespace(status="completed"),
+        selected_case_ids=[case["id"] for case in cases],
+        summary=summary,
+        validity="reviewed",
+        validity_reasons=[],
+    )
+    checked = verification_summary(run=run, attempts=attempts)
+    assert checked["delta_percentage_points"] is None
+    assert checked["decision"]["unmatched_cases"] == 1
+    assert checked["proposal"]["answer_passed"] == 2
+    assert checked["base"]["answer_graded"] == 1
+    assert checked["base"]["planned"] == 2
 
 
 @transactional

@@ -1827,6 +1827,8 @@ describe("revise from failures", () => {
       proposalId: "proposal-1",
       digest: "sha256:proposal",
     };
+    const message = `Case ${ids.case} has changed. This check tests its selected contents, not the original failure.`;
+    api.preview.mockResolvedValueOnce({ ...preview, warnings: [{ code: 'case_changed', message }] });
     mount(setup({ draft: undefined, candidate, verification: { baseRevision: 7 } }));
     expect(
       screen.getByText(/Checking the AI proposal against base draft r7/),
@@ -1844,6 +1846,8 @@ describe("revise from failures", () => {
       purpose: "diagnostic",
       parentRunId: null,
     });
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(api.create).not.toHaveBeenCalled();
   });
 
   function LocationProbe() {

@@ -187,10 +187,14 @@ export default function TestInventoryReview({
       ],
     });
   };
-  const snapshot = (bundle) => [preview.candidate, preview.production, preview.reference, ...(preview.competitors || [])].find((item) => item?.digest === bundle.digest && (item.skillId ?? item.skill_id) === bundle.skillId);
+  const snapshot = (bundle) =>
+    [preview.candidate, preview.base, preview.production, preview.reference, ...(preview.competitors || [])].find(
+      (item) => item && item.digest === bundle.digest && (item.skillId ?? item.skill_id) === bundle.skillId,
+    );
   const sourceLabel = (bundle) => {
     const source = snapshot(bundle);
     const name = bundle.skillId === subjectId ? subjectName || (subjectKind === 'agent_context' ? 'This context' : 'This skill') : bundle.name || 'Linked skill';
+    if (preview.assistProposalId && source === preview.candidate) return `${name} · proposal`;
     return `${name}${source?.version ? ` v${source.version}` : source?.draftRevision ? ` · draft revision ${source.draftRevision}` : ''}`;
   };
   return (
@@ -220,7 +224,18 @@ export default function TestInventoryReview({
             }))}</TableBody>
           </Table></TableContainer>
           </TechnicalDetails>
-          {inspected && inspected.fingerprint === preview.fingerprint && <InventoryFileDrawer key={`${preview.fingerprint}:${inspected.file.path}:${inspected.file.sha256}`} subjectKind={subjectKind} subjectId={subjectId} candidate={[preview.candidate, preview.production, preview.reference, ...(preview.competitors || [])].find((item) => item?.digest === inspected.bundle.digest && (item.skillId ?? item.skill_id) === inspected.bundle.skillId)} bundle={inspected.bundle} file={inspected.file} onClose={() => setInspected(null)} />}
+          {inspected && inspected.fingerprint === preview.fingerprint && (
+            <InventoryFileDrawer
+              key={`${preview.fingerprint}:${inspected.bundle.digest}:${inspected.file.path}`}
+              subjectKind={subjectKind}
+              subjectId={subjectId}
+              proposalId={preview.assistProposalId}
+              candidate={snapshot(inspected.bundle)}
+              bundle={inspected.bundle}
+              file={inspected.file}
+              onClose={() => setInspected(null)}
+            />
+          )}
           {uniqueFlagged.length > 1 && (
             <Stack spacing={1} data-testid="bulk-classification">
               <Typography variant="s1">

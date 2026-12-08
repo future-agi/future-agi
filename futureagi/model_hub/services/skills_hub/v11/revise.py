@@ -59,6 +59,22 @@ def _arm(attempts: list[dict], variant: str) -> dict:
     return counts
 
 
+def stored_answer_comparisons(run: HubSkillTestRun) -> list[dict]:
+    """Older summaries can contain a base delta calculated on only the matched cases."""
+    expected = len(run.selected_case_ids)
+    comparisons = []
+    for row in run.summary.get("answer_comparisons", []):
+        if row.get("baseline") == "base" and (
+            run.validity != "reviewed"
+            or not expected
+            or row.get("matched_cases") != expected
+            or row.get("expected_cases") != expected
+        ):
+            row = {**row, "delta_percentage_points": None}
+        comparisons.append(row)
+    return comparisons
+
+
 def verification_summary(*, run: HubSkillTestRun, attempts: list[dict]) -> dict:
     """Raw counts from attempt rows plus the stored reducer decision.
 
@@ -75,11 +91,10 @@ def verification_summary(*, run: HubSkillTestRun, attempts: list[dict]) -> dict:
     for key in decision:
         if type(stored.get(key)) is int:
             decision[key] = stored[key]
-    comparison = None
-    for row in run.summary.get("answer_comparisons", []):
+    delta = None
+    for row in stored_answer_comparisons(run):
         if row.get("baseline") == "base":
-            comparison = row
-    delta = comparison.get("delta_percentage_points") if comparison else None
+            delta = row.get("delta_percentage_points")
     return {
         "run_id": run.pk,
         "status": run.job.status,

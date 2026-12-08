@@ -283,9 +283,46 @@ def _version_bundle(skill: HubSkill, number: int) -> dict:
     return _bundle(skill, files=files, version=version, stored=True)
 
 
+def _proposal_case_warnings(
+    proposal: HubSkillAssistProposal, cases: list[dict]
+) -> list[dict]:
+    originals = proposal.input["resolved"].get("overlap_cases") or []
+    frozen = {case["id"]: case for case in originals if _CASE_FIELDS <= case.keys()}
+    if not frozen or set(frozen) != set(proposal.selected_case_ids):
+        raise SkillsHubError(
+            "evidence_expired", "Original failing cases are unavailable.", status=410
+        )
+    selected = {case["id"]: case for case in cases}
+    warnings = []
+    for case_id, original in frozen.items():
+        if case_id not in selected:
+            warnings.append(
+                {
+                    "code": "case_omitted",
+                    "message": f"Original failing case {case_id} is not included in this check.",
+                }
+            )
+        elif any(
+            canonical_json(original[key]) != canonical_json(selected[case_id][key])
+            for key in _CASE_FIELDS
+        ):
+            warnings.append(
+                {
+                    "code": "case_changed",
+                    "message": f"Case {case_id} has changed. This check tests its selected contents, not the original failure.",
+                }
+            )
+    return warnings
+
+
 def _proposal_arms(
-    *, principal: SkillPrincipal, skill: HubSkill, proposal_id: str, lock: bool
-) -> tuple[dict, dict, str]:
+    *,
+    principal: SkillPrincipal,
+    skill: HubSkill,
+    proposal_id: str,
+    cases: list[dict],
+    lock: bool,
+) -> tuple[dict, dict, str, list[dict]]:
     """Proposed files and their frozen base; never the author's current draft."""
     from model_hub.selectors.skills_hub_v11 import get_owned_proposal
 
@@ -294,11 +331,24 @@ def _proposal_arms(
     )
     if lock:
         # Locked after the skill, then every state below is re-read under the lock.
-        proposal = (
+        locked = (
             HubSkillAssistProposal.objects.select_for_update(of=("self",))
             .select_related("job")
-            .get(pk=proposal.pk)
+            .filter(
+                pk=proposal.pk,
+                skill=skill,
+                job__organization_id=principal.scope.organization_id,
+                job__workspace_id=principal.scope.workspace_id,
+                job__owner_user_id=principal.user_id,
+                job__kind="assist",
+            )
+            .first()
         )
+        if locked is None:
+            raise SkillsHubError(
+                "resource_not_found", "Proposal not found.", status=404
+            )
+        proposal = locked
     if proposal.kind != "revise":
         _invalid("Only a revision proposal can be compared with its base draft.")
     if (
@@ -325,7 +375,7 @@ def _proposal_arms(
         raise SkillsHubError(
             "test_plan_changed", "The proposal's base draft changed.", status=409
         )
-    return candidate, base, str(proposal.pk)
+    return candidate, base, str(proposal.pk), _proposal_case_warnings(proposal, cases)
 
 
 def _identical_warnings(
@@ -428,11 +478,13 @@ def _plan(
                 validate_schema(check["config"]["schema"])
     candidate_ref = config["candidate"]
     base, proposal_id = None, None
+    case_warnings = []
     if candidate_ref["kind"] == "assist_proposal":
-        candidate, base, proposal_id = _proposal_arms(
+        candidate, base, proposal_id, case_warnings = _proposal_arms(
             principal=principal,
             skill=skill,
             proposal_id=candidate_ref["proposal_id"],
+            cases=cases,
             lock=lock,
         )
     elif candidate_ref["kind"] == "draft":
@@ -599,6 +651,7 @@ def _plan(
                 str(principal.user_id),
             ],
             "snapshot": snapshot,
+            **({"case_warnings": case_warnings} if case_warnings else {}),
         }
     )
     snapshot["plan_fingerprint"] = plan_fingerprint
@@ -662,9 +715,10 @@ def _plan(
         "limits": limits,
         "inventory": inventory["inventory"],
         "outbound_findings": snapshot["outbound_findings"],
-        "warnings": _identical_warnings(
-            candidate=candidate, production=production, base=base
-        ),
+        "warnings": [
+            *case_warnings,
+            *_identical_warnings(candidate=candidate, production=production, base=base),
+        ],
         "provider_disclosure": {
             "task_provider": task_connection.provider,
             "judge_provider": (
