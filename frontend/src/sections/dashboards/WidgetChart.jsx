@@ -209,7 +209,10 @@ export default function WidgetChart({
   useEffect(() => {
     if (!queryConfig?.metrics?.length) return undefined;
 
-    const isManualRefresh = refreshRequestId > previousRefreshRequestRef.current;
+    // Refresh can also move the dashboard window, so a new request id counts
+    // as a manual refresh even when the query signature changed with it.
+    const isManualRefresh =
+      refreshRequestId > previousRefreshRequestRef.current;
     previousRefreshRequestRef.current = refreshRequestId;
     let active = true;
     let pollTimer = null;

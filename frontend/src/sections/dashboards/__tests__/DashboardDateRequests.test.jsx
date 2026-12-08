@@ -347,7 +347,10 @@ describe("dashboard date request integration", () => {
       fireEvent.click(screen.getByText("7D", { exact: true }));
       fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
       await advance(10);
-      const fixed = { start: customDay.custom_start, end: customDay.custom_end };
+      const fixed = {
+        start: customDay.custom_start,
+        end: customDay.custom_end,
+      };
       const initial = custom
         ? fixed
         : {

@@ -769,6 +769,8 @@ export default function DashboardDetailView() {
   const [customDateRange, setCustomDateRange] = useState(null); // [start, end]
   const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
   const customDateAnchorRef = useRef(null);
+  // The applied preset and the time its relative range is resolved from.
+  // Refresh moves that time to now; custom and Default ranges ignore it.
   const [appliedDate, setAppliedDate] = useState(() => ({
     preset: datePreset,
     reference: new Date(),
@@ -889,6 +891,8 @@ export default function DashboardDetailView() {
     refreshFailedRef.current = false;
     refreshPausedRef.current = false;
     refreshTimesRef.current = [];
+    // Re-anchor the applied relative preset; a pending selection still
+    // applies on its own timer.
     const reference = new Date();
     setAppliedDate((current) =>
       current.preset && current.preset !== "custom"
