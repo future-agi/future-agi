@@ -11,7 +11,7 @@ from rest_framework.views import APIView
 from webauthn.helpers import base64url_to_bytes
 
 from accounts.models.user import User
-from accounts.permissions import RequiresIndependentAuth
+from accounts.permissions import RequiresIndependentAuth, RequiresPersonalSignIn
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     AccountsEmptyRequestSerializer,
@@ -64,6 +64,12 @@ logger = structlog.get_logger(__name__)
 # Keyed the same as PasskeyAuthenticateOptionsView stores it; one-time challenge
 # for the WebAuthn assertion, resolved via ``session_id`` from the client.
 WEBAUTHN_AUTH_CHALLENGE_KEY = "webauthn_auth_challenge:{}"
+
+# Messages create_totp_device raises for the caller to read. Any other
+# exception text gets fixed text.
+_TOTP_SETUP_ERRORS = frozenset(
+    {"A confirmed TOTP device already exists for this user."}
+)
 
 
 class TOTPRateThrottle(UserRateThrottle):
@@ -122,7 +128,11 @@ class TwoFactorStatusView(APIView):
 class TOTPSetupView(APIView):
     """POST /accounts/2fa/totp/setup/ - Begin TOTP setup."""
 
-    permission_classes = [IsAuthenticated, RequiresIndependentAuth]
+    permission_classes = [
+        IsAuthenticated,
+        RequiresIndependentAuth,
+        RequiresPersonalSignIn,
+    ]
     throttle_classes = [TOTPRateThrottle]
     _gm = GeneralMethods()
 
@@ -135,7 +145,15 @@ class TOTPSetupView(APIView):
         try:
             device, provisioning_uri, secret = create_totp_device(request.user)
         except ValueError as e:
-            return self._gm.bad_request(str(e))
+            setup_error = str(e)
+            if setup_error in _TOTP_SETUP_ERRORS:
+                return self._gm.bad_request(setup_error)
+            logger.warning(
+                "totp_setup_failed",
+                user_id=str(request.user.id),
+                error_type=type(e).__name__,
+            )
+            return self._gm.bad_request("Could not complete the two-factor step.")
         qr_code = generate_qr_code_base64(provisioning_uri)
 
         return Response(
@@ -150,7 +168,11 @@ class TOTPSetupView(APIView):
 class TOTPConfirmView(APIView):
     """POST /accounts/2fa/totp/confirm/ - Confirm TOTP with code."""
 
-    permission_classes = [IsAuthenticated, RequiresIndependentAuth]
+    permission_classes = [
+        IsAuthenticated,
+        RequiresIndependentAuth,
+        RequiresPersonalSignIn,
+    ]
     throttle_classes = [TOTPRateThrottle]
     _gm = GeneralMethods()
 
@@ -178,7 +200,11 @@ class TOTPConfirmView(APIView):
 class TOTPDisableView(APIView):
     """DELETE /accounts/2fa/totp/ - Disable TOTP."""
 
-    permission_classes = [IsAuthenticated, RequiresIndependentAuth]
+    permission_classes = [
+        IsAuthenticated,
+        RequiresIndependentAuth,
+        RequiresPersonalSignIn,
+    ]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -376,8 +402,12 @@ class TwoFactorVerifyPasskeyView(APIView):
                 webauthn_challenge_data["challenge"]
             )
             verify_authentication(credential_response, expected_challenge, user=user)
-        except Exception as e:
-            logger.exception("passkey_2fa_verification_failed", error=str(e))
+        except Exception as e:  # noqa: BLE001 - verifier raises many types; fixed reply
+            logger.warning(
+                "passkey_2fa_verification_failed",
+                user_id=str(user.id),
+                error_type=type(e).__name__,
+            )
             return self._gm.bad_request("Passkey verification failed.")
 
         consume_challenge(challenge_id)
@@ -405,7 +435,11 @@ class RecoveryCodesView(APIView):
 class RecoveryCodesRegenerateView(APIView):
     """POST /accounts/2fa/recovery-codes/regenerate/ - Generate new codes."""
 
-    permission_classes = [IsAuthenticated, RequiresIndependentAuth]
+    permission_classes = [
+        IsAuthenticated,
+        RequiresIndependentAuth,
+        RequiresPersonalSignIn,
+    ]
     _gm = GeneralMethods()
 
     @validated_request(

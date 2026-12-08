@@ -5,6 +5,7 @@ limited and attributed."""
 import asyncio
 import time
 from threading import Barrier, Lock
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -49,7 +50,9 @@ def _keep_test_connection(monkeypatch):
 
 @pytest.fixture
 def provider():
-    return FutureAGIOAuthProvider(frontend_url="https://app.example.com")
+    provider = FutureAGIOAuthProvider(frontend_url="https://app.example.com")
+    async_to_sync(provider.register_client)(CLIENT)
+    return provider
 
 
 def _deactivate_user(user):
@@ -709,6 +712,76 @@ class TestRegistrationLimit:
             response = await http.get("/.well-known/oauth-authorization-server")
 
         assert response.status_code == 200
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("code_day", [0, 29], ids=["rotation", "code-exchange"])
+async def test_refresh_after_original_registration_expires(
+    monkeypatch, user, workspace, code_day
+):
+    start = time.time()
+    day = 0
+    cache_clock = SimpleNamespace(time=lambda: start + day * 24 * 3600)
+    monkeypatch.setattr("django.core.cache.backends.base.time", cache_clock)
+    monkeypatch.setattr("django.core.cache.backends.locmem.time", cache_clock)
+    provider = FutureAGIOAuthProvider()
+    await provider.register_client(CLIENT)  # Idle control.
+    transport = httpx.ASGITransport(app=_app(monkeypatch))
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as http:
+        registered = await _register(http, "203.0.113.20")
+        assert registered.status_code == 201
+        credentials = registered.json()
+        client_id = credentials["client_id"]
+        client = await provider.get_client(client_id)
+        registration = cache.get(f"{CLIENT_META_PREFIX}{client_id}")
+
+        async def rotate(token):
+            response = await http.post(
+                "/token",
+                data={
+                    "grant_type": "refresh_token",
+                    "client_id": client_id,
+                    "client_secret": credentials["client_secret"],
+                    "refresh_token": token,
+                },
+            )
+            assert response.status_code == 200
+            replacement = response.json()["refresh_token"]
+            assert replacement and replacement != token
+            return replacement
+
+        day = code_day
+        code = FutureAGIAuthorizationCode(
+            code="consented-code",
+            client_id=client_id,
+            scopes=["evaluations"],
+            expires_at=time.time() + 600,
+            code_challenge="challenge-value",
+            redirect_uri=client.redirect_uris[0],
+            redirect_uri_provided_explicitly=True,
+            user_id=str(user.id),
+            organization_id=str(workspace.organization_id),
+            workspace_id=str(workspace.id),
+        )
+        cache.set(f"{CODE_PREFIX}{code.code}", code.model_dump(mode="json"), 600)
+        issued = await provider.exchange_authorization_code(client, code)
+        refresh = issued.refresh_token
+        if code_day == 0:
+            day = 29
+            refresh = await rotate(refresh)
+
+        day = 31
+        assert await provider.get_client(CLIENT.client_id) is None
+        await rotate(refresh)
+        owner = {
+            "owner_user_id": str(user.id),
+            "owner_organization_id": str(workspace.organization_id),
+        }
+        assert cache.get(f"{CLIENT_OWNER_PREFIX}{client_id}") == owner
+        meta = cache.get(f"{CLIENT_META_PREFIX}{client_id}")
+        assert meta == {**registration, **owner}
 
 
 class TestRefreshDuringAnOutage:
