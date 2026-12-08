@@ -470,6 +470,14 @@ class StandaloneEvalView_v2(APIView):
                 "completed_results have already executed and may be charged.",
                 SDKEvaluationDenialResponseSerializer,
             ),
+            429: openapi.Response(
+                "Evaluation rate limit. The response includes the blocking window, "
+                "limit and reset_at when known. Retry-After is sent only for a "
+                "verified wait of at most 60 seconds on a minute or hour limit, "
+                "without completed batch items. "
+                "For partial batches, retry only from failed_index.",
+                SDKEvaluationDenialResponseSerializer,
+            ),
             409: openapi.Response(
                 "Idempotency-Key conflict: idempotency_in_progress (the first "
                 "request is still running; retry later with the same key), "
@@ -480,14 +488,6 @@ class StandaloneEvalView_v2(APIView):
                 "was used with a different body) or "
                 "idempotency_replay_unavailable.",
                 SDKErrorResponseSerializer,
-            ),
-            429: openapi.Response(
-                "Evaluation rate limit. The response includes the blocking window, "
-                "limit and reset_at when known. Retry-After is sent only for a "
-                "verified wait of at most 60 seconds on a minute or hour limit, "
-                "without completed batch items. "
-                "For partial batches, retry only from failed_index.",
-                SDKEvaluationDenialResponseSerializer,
             ),
             500: openapi.Response(
                 "Unexpected server error. In a batch stopped before grading or "
