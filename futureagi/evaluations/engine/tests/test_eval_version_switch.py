@@ -1466,7 +1466,7 @@ class TestRunnerAndRunEvalFuncSwitch:
 
         events = [r.get("event") for r in records]
         if pinned:
-            assert "effective_config_pin_load_failed" in events
+            assert "effective_config_pinned_version_unreadable" in events
         else:
             assert effective_config["rule_prompt"] == template.config["rule_prompt"]
             assert "effective_config_version_resolution_failed" in events

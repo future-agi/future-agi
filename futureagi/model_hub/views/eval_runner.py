@@ -11,7 +11,8 @@ import structlog
 
 # from ee.agenthub.feedback_agent_updated.utils import RAG
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
-from django.db import DatabaseError, close_old_connections, models, transaction
+from django.db import Error as DjangoDbError
+from django.db import close_old_connections, models, transaction
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.generics import CreateAPIView
 from rest_framework.permissions import IsAuthenticated
@@ -1234,12 +1235,12 @@ class EvaluationRunner:
                     self._resolved_version = resolved_version
                 if resolved_version is None and metric:
                     resolved_version = getattr(metric, "pinned_version", None)
-            except DatabaseError:
+            except DjangoDbError:
                 # A pinned metric must not run without its pin.
                 pinned = bool(getattr(metric, "pinned_version_id", None))
                 logger.warning(
                     (
-                        "effective_config_pin_load_failed"
+                        "effective_config_pinned_version_unreadable"
                         if pinned
                         else "effective_config_version_resolution_failed"
                     ),
