@@ -68,8 +68,8 @@ const MCPServersTab = ({ config, mcpStatus, gatewayId, onEditServer }) => {
           align="center"
           sx={{ py: 3 }}
         >
-          No MCP servers configured. Click &quot;Add Server&quot; to connect an
-          upstream MCP tool server.
+          No MCP servers configured. Choose &quot;Add Server&quot; to save
+          server settings.
         </Typography>
       </Section>
     );
@@ -81,12 +81,18 @@ const MCPServersTab = ({ config, mcpStatus, gatewayId, onEditServer }) => {
         {serverIds.map((serverId) => {
           const serverCfg = servers[serverId] || {};
           const health = healthMap[serverId];
+          const toolCount = getMCPServerToolCount(health);
           const transport = serverCfg.transport || "http";
           const authType = serverCfg.auth?.type || "none";
 
           return (
             <Grid item xs={12} sm={6} md={4} key={serverId}>
-              <Section variant="panel" sx={{ height: "100%" }}>
+              <Section
+                component="section"
+                aria-label={`MCP server ${serverId}`}
+                variant="panel"
+                sx={{ height: "100%" }}
+              >
                 <Stack spacing={1.5}>
                   <Stack
                     direction="row"
@@ -138,9 +144,9 @@ const MCPServersTab = ({ config, mcpStatus, gatewayId, onEditServer }) => {
                       size="small"
                       variant="outlined"
                     />
-                    {health && (
+                    {toolCount != null && (
                       <Chip
-                        label={`${getMCPServerToolCount(health)} tools`}
+                        label={`${toolCount} tools`}
                         size="small"
                         variant="outlined"
                         color="primary"
@@ -193,8 +199,7 @@ const MCPServersTab = ({ config, mcpStatus, gatewayId, onEditServer }) => {
         <DialogTitle>Remove MCP Server</DialogTitle>
         <DialogContent>
           <DialogContentText>
-            Are you sure you want to remove the server &quot;{confirmDelete}
-            &quot;? All tools from this server will be unregistered.
+            Remove the saved settings for &quot;{confirmDelete}&quot;?
           </DialogContentText>
         </DialogContent>
         <DialogActions>
