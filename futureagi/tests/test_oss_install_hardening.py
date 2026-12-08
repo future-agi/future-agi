@@ -2286,6 +2286,28 @@ def test_no_telemetry_is_in_env_before_the_stack_starts(tmp_path: Path) -> None:
     assert "Off (FUTURE_AGI_TELEMETRY_DISABLED=true)" in stdout
 
 
+@pytest.mark.parametrize(
+    "name, value, off",
+    [
+        ("DO_NOT_TRACK", "1", True),
+        ("FUTURE_AGI_ANALYTICS", "off", True),
+        ("DO_NOT_TRACK", "0", False),
+        ("FUTURE_AGI_ANALYTICS", "on", False),
+    ],
+)
+def test_the_telemetry_notice_honours_every_off_switch(
+    tmp_path: Path, name: str, value: str, off: bool
+) -> None:
+    script, environment, _ = _installer_sandbox(tmp_path, CI="1")
+    environment[name] = value
+
+    code, stdout, stderr = _run_installer(script, environment, "--skip-user-creation")
+
+    assert code == 0, stderr
+    assert ("Off (" in stdout) is off
+    assert ("this install registers with" in stdout) is not off
+
+
 @pytest.mark.parametrize("configured, passed", [(None, "2"), ("10", "10")])
 def test_create_user_caps_the_telemetry_registration_it_waits_for(
     tmp_path: Path, configured: str | None, passed: str

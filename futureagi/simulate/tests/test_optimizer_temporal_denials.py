@@ -360,7 +360,9 @@ def test_simulation_optimizer_activity_denial_is_terminal(
 
     monkeypatch.setattr(activities, "get_full_test_execution_data", lambda _: {})
     monkeypatch.setattr(
-        activities, "get_api_key_for_model", lambda **_: "synthetic-key"
+        activities,
+        "get_credentials_for_model",
+        lambda **_: ("synthetic-key", "openai"),
     )
     monkeypatch.setattr(activities, "fetch_agent_level_issues_from_run", lambda _: [])
     monkeypatch.setattr(activities.FixYourAgent, "optimize_from_execution", refuse)
