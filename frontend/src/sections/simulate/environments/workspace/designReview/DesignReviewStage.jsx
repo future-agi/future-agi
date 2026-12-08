@@ -34,7 +34,7 @@ import { useEnvironmentSourceReview } from "src/api/simulate-environments/source
 import ViewerLock from "../../components/ViewerLock";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
 import ReviewSection from "./ReviewSection";
-import ReviewLine from "./ReviewLine";
+import ReviewLine, { SwapFade } from "./ReviewLine";
 import ReviewBrief, { ReviewBanner } from "./ReviewBrief";
 import ReviewSources from "./ReviewSources";
 import ToolChip from "./ToolChip";
@@ -176,7 +176,7 @@ export default function DesignReviewStage({ envId, sources = null }) {
   const useCases = kept(review.use_cases);
   const actors = review.actors || [];
   const pending = kept(review.unsupported);
-  const leftOut = (review.unsupported || []).filter((one) => one.removed);
+  const allUnsupported = review.unsupported || [];
   const removed = removedItems(review);
   const unsupportedNames = new Set(
     (review.unsupported || []).map((one) => one.tool),
@@ -232,15 +232,23 @@ export default function DesignReviewStage({ envId, sources = null }) {
   const undoChange = (editId) =>
     undoEdit.mutate(editId, { onError: showError });
 
+  const removalOf = (kind, item) =>
+    removed.find((one) => one.kind === kind && one.id === item.id);
+  // Removing a tool the agent's own code or settings call makes those calls fail.
+  const costOf = (kind, item) =>
+    kind === "tool" && AGENT_TOOL_SOURCES.has(item.source)
+      ? REVIEW_COPY.agentStillCalls
+      : null;
+  // Undo for a removed item, while the design can still change.
+  const undoOf = (kind, item) => {
+    const removal = removalOf(kind, item);
+    return editable && removal ? () => undoChange(removal.editId) : undefined;
+  };
+
   // A removed item on its own row: greyed, marked Removed, with its own Undo.
   const removedLine = (kind, item, label, { key, aria, wrap = false } = {}) => {
-    const removal = removed.find(
-      (one) => one.kind === kind && one.id === item.id,
-    );
-    const note =
-      kind === "tool" && AGENT_TOOL_SOURCES.has(item.source)
-        ? REVIEW_COPY.agentStillCalls
-        : null;
+    const onUndo = undoOf(kind, item);
+    const note = costOf(kind, item);
     return (
       <ReviewLine
         key={key ?? item.id}
@@ -248,12 +256,8 @@ export default function DesignReviewStage({ envId, sources = null }) {
         wrap={wrap || Boolean(note)}
         source={REVIEW_COPY.removed}
         action={
-          editable && removal ? (
-            <UndoButton
-              label={aria ?? label}
-              busy={busy}
-              onClick={() => undoChange(removal.editId)}
-            />
+          onUndo ? (
+            <UndoButton label={aria ?? label} busy={busy} onClick={onUndo} />
           ) : null
         }
       >
@@ -375,22 +379,25 @@ export default function DesignReviewStage({ envId, sources = null }) {
       tool={tool}
       source={toolSource(tool) !== toolCommon ? toolSource(tool) : null}
       onRemove={editable && !busy ? () => removeTool(tool) : undefined}
+      removed={Boolean(tool.removed)}
+      onUndo={busy ? undefined : undoOf("tool", tool)}
+      note={tool.removed ? costOf("tool", tool) : null}
     />
   );
 
-  const leftOutLines = leftOut.map((one) => {
+  const leftOutLine = (one) => {
     const tool = (review.tools || []).find((item) => item.name === one.tool);
     return tool ? (
       removedLine("tool", tool, REVIEW_COPY.leftOut(one.tool), {
-        key: `left-${one.tool}`,
+        key: one.tool,
         aria: one.tool,
       })
     ) : (
-      <ReviewLine key={`left-${one.tool}`} removed>
+      <ReviewLine key={one.tool} removed>
         {REVIEW_COPY.leftOut(one.tool)}
       </ReviewLine>
     );
-  });
+  };
 
   const chipList = (list) =>
     list.length ? (
@@ -403,17 +410,9 @@ export default function DesignReviewStage({ envId, sources = null }) {
       </Typography>
     );
 
+  // Removed tools keep their chips where they were; a removed table keeps its row.
   const recordsAndTools = () => {
-    const { byTable, none } = tableUsage(tables, mapTools);
-    const removedUnder = [
-      ...allTables
-        .filter((table) => table.removed)
-        .map((table) => removedLine("table", table, table.name)),
-      ...allMapTools
-        .filter((tool) => tool.removed)
-        .map((tool) => removedLine("tool", tool, tool.name)),
-      ...leftOutLines,
-    ];
+    const { byTable, none } = tableUsage(tables, allMapTools);
     return (
       <ReviewSection
         label={REVIEW_COPY.recordsAndTools}
@@ -428,15 +427,7 @@ export default function DesignReviewStage({ envId, sources = null }) {
           .filter(Boolean)
           .join(" · ")}
       >
-        <Table
-          size="small"
-          // Lines below the table already draw the line under its last row.
-          sx={
-            removedUnder.length
-              ? { "& tbody tr:last-of-type td": { borderBottom: 0 } }
-              : undefined
-          }
-        >
+        <Table size="small">
           <TableHead>
             <TableRow sx={{ height: TABLE_HEADER_HEIGHT.default }}>
               <TableCell sx={{ width: 200 }}>
@@ -450,42 +441,79 @@ export default function DesignReviewStage({ envId, sources = null }) {
             </TableRow>
           </TableHead>
           <TableBody>
-            {tables.map((table) => {
-              const { changes, reads } = byTable.get(table.name);
+            {allTables.map((table) => {
+              const gone = Boolean(table.removed);
+              const onUndo = gone && undoOf("table", table);
+              const { changes, reads } = gone
+                ? { changes: [], reads: [] }
+                : byTable.get(table.name);
               return (
-                <TableRow
-                  key={table.id}
-                  hover
-                  sx={{
-                    height: ROW_HEIGHT.default,
-                    "& td": { verticalAlign: "top", py: 1 },
-                  }}
-                >
-                  <TableCell>
-                    <Typography sx={{ typography: "s1", fontWeight: 500 }}>
-                      {table.name}
-                    </Typography>
-                    {tableSource(table) !== tableCommon && (
+                <SwapFade key={table.id} removed={gone}>
+                  <TableRow
+                    hover
+                    sx={{
+                      height: ROW_HEIGHT.default,
+                      "& td": { verticalAlign: "top", py: 1 },
+                    }}
+                  >
+                    <TableCell>
                       <Typography
-                        sx={{ typography: "s3", color: "text.tertiary" }}
+                        sx={{
+                          typography: "s1",
+                          fontWeight: 500,
+                          color: gone ? "text.secondary" : "text.primary",
+                        }}
                       >
-                        {tableSource(table)}
+                        {table.name}
                       </Typography>
+                      {!gone && tableSource(table) !== tableCommon && (
+                        <Typography
+                          sx={{ typography: "s3", color: "text.tertiary" }}
+                        >
+                          {tableSource(table)}
+                        </Typography>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <Tooltip arrow title={table.columns.join(", ")}>
+                        <Typography
+                          component="span"
+                          sx={{ typography: "s1", color: "text.secondary" }}
+                        >
+                          {REVIEW_COPY.columns(table.columns)}
+                        </Typography>
+                      </Tooltip>
+                    </TableCell>
+                    {gone ? (
+                      <TableCell colSpan={2}>
+                        <Stack
+                          direction="row"
+                          alignItems="center"
+                          justifyContent="flex-end"
+                          spacing={1}
+                        >
+                          <Typography
+                            sx={{ typography: "s3", color: "text.tertiary" }}
+                          >
+                            {REVIEW_COPY.removed}
+                          </Typography>
+                          {onUndo && (
+                            <UndoButton
+                              label={table.name}
+                              busy={busy}
+                              onClick={onUndo}
+                            />
+                          )}
+                        </Stack>
+                      </TableCell>
+                    ) : (
+                      <>
+                        <TableCell>{chipList(changes)}</TableCell>
+                        <TableCell>{chipList(reads)}</TableCell>
+                      </>
                     )}
-                  </TableCell>
-                  <TableCell>
-                    <Tooltip arrow title={table.columns.join(", ")}>
-                      <Typography
-                        component="span"
-                        sx={{ typography: "s1", color: "text.secondary" }}
-                      >
-                        {REVIEW_COPY.columns(table.columns)}
-                      </Typography>
-                    </Tooltip>
-                  </TableCell>
-                  <TableCell>{chipList(changes)}</TableCell>
-                  <TableCell>{chipList(reads)}</TableCell>
-                </TableRow>
+                  </TableRow>
+                </SwapFade>
               );
             })}
             {none.map((tool) => (
@@ -509,9 +537,16 @@ export default function DesignReviewStage({ envId, sources = null }) {
                   <Stack direction="row" alignItems="center" spacing={1}>
                     {chip(tool)}
                     <Typography
-                      sx={{ typography: "s3", color: "text.tertiary" }}
+                      sx={{
+                        typography: "s3",
+                        color:
+                          tool.removed && costOf("tool", tool)
+                            ? "status.warning.fg"
+                            : "text.tertiary",
+                      }}
                     >
-                      {REVIEW_COPY.noTableWhy[tool.status] ||
+                      {(tool.removed && costOf("tool", tool)) ||
+                        REVIEW_COPY.noTableWhy[tool.status] ||
                         REVIEW_COPY.noTableWhy.unknown}
                     </Typography>
                   </Stack>
@@ -520,7 +555,6 @@ export default function DesignReviewStage({ envId, sources = null }) {
             ))}
           </TableBody>
         </Table>
-        {removedUnder}
       </ReviewSection>
     );
   };
@@ -552,7 +586,7 @@ export default function DesignReviewStage({ envId, sources = null }) {
           )}
         </ReviewSection>
       )}
-      {(allMapTools.length > 0 || leftOut.length > 0) && (
+      {allMapTools.length > 0 && (
         <ReviewSection
           label={REVIEW_COPY.tools}
           count={mapTools.length}
@@ -582,7 +616,6 @@ export default function DesignReviewStage({ envId, sources = null }) {
               </ReviewLine>
             ),
           )}
-          {leftOutLines}
         </ReviewSection>
       )}
     </>
@@ -631,10 +664,11 @@ export default function DesignReviewStage({ envId, sources = null }) {
 
       {sourcesSection(waiting, canEdit && (waiting || retryAccept))}
 
-      {pending.length > 0 && (
+      {allUnsupported.length > 0 && (
         <Box sx={{ mt: 3 }}>
           <ReviewSection label={REVIEW_COPY.unsupported} count={pending.length}>
-            {pending.map((one) => {
+            {allUnsupported.map((one) => {
+              if (one.removed) return leftOutLine(one);
               const tool = tools.find((item) => item.name === one.tool);
               return (
                 <Stack

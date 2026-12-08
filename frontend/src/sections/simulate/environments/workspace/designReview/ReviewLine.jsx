@@ -84,6 +84,31 @@ LineActions.propTypes = {
   disabled: PropTypes.bool,
 };
 
+// Fades a swap between kept and removed, not the first paint. The caller keeps
+// one key for both, so the swap re-runs this and not a fresh mount.
+export function SwapFade({ removed, children }) {
+  const reduce = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+  }, []);
+  return (
+    <Fade
+      key={removed ? "removed" : "kept"}
+      in
+      appear={mounted.current}
+      timeout={reduce ? 0 : undefined}
+    >
+      {children}
+    </Fade>
+  );
+}
+
+SwapFade.propTypes = {
+  removed: PropTypes.bool,
+  children: PropTypes.element.isRequired,
+};
+
 export default function ReviewLine({
   children,
   source = null,
@@ -98,20 +123,9 @@ export default function ReviewLine({
   wrap = false,
   removed = false,
 }) {
-  const reduce = useMediaQuery("(prefers-reduced-motion: reduce)");
-  // Fades only a swap between kept and removed, not the first paint.
-  const mounted = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-  }, []);
   const whole = empty || wrap;
   return (
-    <Fade
-      key={removed ? "removed" : "kept"}
-      in
-      appear={mounted.current}
-      timeout={reduce ? 0 : undefined}
-    >
+    <SwapFade removed={removed}>
       <Stack
         direction="row"
         alignItems="center"
@@ -167,7 +181,7 @@ export default function ReviewLine({
           disabled={disabled}
         />
       </Stack>
-    </Fade>
+    </SwapFade>
   );
 }
 

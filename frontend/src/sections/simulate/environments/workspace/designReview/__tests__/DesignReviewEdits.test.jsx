@@ -109,6 +109,35 @@ beforeEach(() => {
 const EDIT_RULE = REVIEW_COPY.editNamed(REVIEW_COPY.ruleN(1));
 
 describe("DesignReviewStage edits", () => {
+  it("keeps a removed tool in its table's row, marked Removed, with its own Undo", async () => {
+    review = {
+      ...base,
+      tables: [{ id: "tb1", name: "orders", columns: ["order_id"] }],
+      tools: [
+        {
+          id: "t1",
+          name: "lookup_order",
+          source: "agent_prompt",
+          tables_read: ["orders"],
+        },
+      ],
+    };
+    const user = userEvent.setup();
+    renderStage();
+    await user.click(
+      await screen.findByRole("button", {
+        name: REVIEW_COPY.removeNamed("lookup_order"),
+      }),
+    );
+
+    const undo = await screen.findByRole("button", {
+      name: REVIEW_COPY.undoNamed("lookup_order"),
+    });
+    const row = screen.getByText("orders").closest("tr");
+    expect(row).toContainElement(undo);
+    expect(within(row).getByText(REVIEW_COPY.removed)).toBeInTheDocument();
+  });
+
   it("undoes by the change's id and explains a change another tab already took back", async () => {
     const gone = "This change was already undone or replaced";
     axios.delete.mockRejectedValue({
