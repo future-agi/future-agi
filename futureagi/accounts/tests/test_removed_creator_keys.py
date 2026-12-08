@@ -23,9 +23,10 @@ from uuid import UUID, uuid4
 import pytest
 from django.utils import timezone
 from rest_framework import status
-from rest_framework.test import APIClient
+from rest_framework.request import Request
+from rest_framework.test import APIClient, APIRequestFactory
 
-from accounts.authentication import WORKSPACE_WRITE_DENIED
+from accounts.authentication import WORKSPACE_WRITE_DENIED, APIKeyAuthentication
 from accounts.models.organization import Organization
 from accounts.models.organization_invite import OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
@@ -339,6 +340,34 @@ def _management_rows(organization):
         OrgApiKey._base_manager.filter(organization=organization).count(),
         OrganizationInvite._base_manager.filter(organization=organization).count(),
     )
+
+
+def test_a_removed_members_key_request_is_scoped_to_the_key_workspace(
+    organization, user
+):
+    own = _workspace(organization, user, "Scoped workspace")
+    member = _member(organization, own, prefix="scoped")
+    key = _key(organization, member, own)
+    _remove(member, organization)
+    django_request = APIRequestFactory().get(
+        LIST_DATASETS, HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key
+    )
+    request = Request(django_request)
+
+    result = APIKeyAuthentication().authenticate(request)
+    acting = get_key_acting()
+
+    assert result is not None
+    assert result[0] == member
+    assert request.organization == organization
+    assert request.workspace == own
+    # Response middleware reads the scope from the underlying request.
+    assert django_request._authenticated_request_scope == (organization, own)
+    assert acting is not None
+    assert (acting.user_id, acting.organization_id) == (member.pk, organization.pk)
+    assert acting.workspace_id == own.pk
+    assert acting.level == Level.MEMBER
+    assert acting.workspace_level == Level.WORKSPACE_MEMBER
 
 
 def test_a_removed_members_key_writes_in_the_key_workspace(organization, user):
