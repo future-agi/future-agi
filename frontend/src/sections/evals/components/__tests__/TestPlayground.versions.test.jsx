@@ -2,6 +2,8 @@
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
+  fireEvent,
   render,
   screen,
   userEvent,
@@ -76,21 +78,27 @@ async function openOlderVersionMenu({
   onVersionSelect = vi.fn(),
 }) {
   const user = userEvent.setup();
-  render(
+  const playground = (props) => (
     <TestPlayground
       templateId="template-1"
       evalType="llm"
       isComposite={isComposite}
       unsavedChanges={unsavedChanges}
       onVersionSelect={onVersionSelect}
-    />,
+      {...props}
+    />
   );
+  const { rerender } = render(playground());
   await user.click(screen.getByText("Versions"));
   const actions = screen.getAllByRole("button", { name: "Actions" });
   expect(actions).toHaveLength(versions.length);
   // The second row is V1, the older, non-default version.
   await user.click(actions[1]);
-  return { user, menu: screen.getByRole("menu") };
+  return {
+    user,
+    menu: screen.getByRole("menu"),
+    rerender: (props) => rerender(playground(props)),
+  };
 }
 
 describe("Version menu", () => {
@@ -205,6 +213,46 @@ describe("Version menu", () => {
     const item = within(menu).getByRole("menuitem", { name: /Set as Default/ });
     expect(item).toHaveAttribute("aria-disabled", "true");
     expect(item).toHaveTextContent("Save or discard your changes first");
+    // A click that reaches the item anyway sends nothing.
+    fireEvent.click(item);
     expect(mocks.setDefault).not.toHaveBeenCalled();
+  });
+
+  it("leaves a single evaluator's Set as Default enabled while its form has unsaved changes", async () => {
+    const { menu } = await openOlderVersionMenu({
+      isComposite: false,
+      unsavedChanges: true,
+    });
+
+    const item = within(menu).getByRole("menuitem", { name: "Set as Default" });
+    expect(item).not.toHaveAttribute("aria-disabled");
+    expect(item).not.toHaveTextContent("Save or discard your changes first");
+  });
+
+  it("doesn't view a composite's version over an edit made while Set as Default was on its way", async () => {
+    let answer;
+    mocks.setDefault.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const onVersionSelect = vi.fn();
+    const { user, menu, rerender } = await openOlderVersionMenu({
+      isComposite: true,
+      onVersionSelect,
+    });
+
+    await user.click(
+      within(menu).getByRole("menuitem", { name: "Set as Default" }),
+    );
+    rerender({ unsavedChanges: true });
+    await act(async () => {
+      answer({ id: "version-1", version_number: 1, is_default: true });
+    });
+
+    expect(mocks.notify).toHaveBeenCalledWith("V1 set as default", {
+      variant: "success",
+    });
+    expect(onVersionSelect).not.toHaveBeenCalled();
   });
 });

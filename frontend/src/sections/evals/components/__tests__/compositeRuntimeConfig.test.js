@@ -200,13 +200,7 @@ describe("buildCompositeUpdatePayload", () => {
     { child_id: "child-2", child_name: "Accuracy", config: {} },
   ];
 
-  it("sends every child's pin, null for a child with none", () => {
-    expect(
-      buildCompositeUpdatePayload({ children }).child_pinned_versions,
-    ).toEqual({ "child-1": "child-1-v3", "child-2": null });
-  });
-
-  it("builds the whole edit the page sends", () => {
+  it("builds the whole edit the page sends, with every child's pin, null for none", () => {
     expect(
       buildCompositeUpdatePayload({
         name: "  Support quality  ",
@@ -258,6 +252,7 @@ describe("compositeChildrenOfSnapshot", () => {
         weight: 2,
         config: { params: { strict: true } },
         pinned_version_id: "child-1-v3",
+        pinned_version_number: null,
       },
       {
         child_id: "child-2",
@@ -266,6 +261,48 @@ describe("compositeChildrenOfSnapshot", () => {
         weight: 1,
         config: {},
         pinned_version_id: null,
+        pinned_version_number: null,
+      },
+    ]);
+  });
+
+  // A snapshot holds no type or version number: they come from the live
+  // children, the number only while the live pin is the same version.
+  it("labels each child's type and pinned version from the live children", () => {
+    const live = [
+      {
+        child_id: "child-1",
+        eval_type: "llm",
+        pinned_version_id: "child-1-v3",
+        pinned_version_number: 3,
+      },
+      {
+        child_id: "child-2",
+        eval_type: "code",
+        pinned_version_id: "child-2-v5",
+        pinned_version_number: 5,
+      },
+    ];
+    expect(
+      compositeChildrenOfSnapshot(
+        [
+          { child_id: "child-1", pinned_version_id: "child-1-v3" },
+          { child_id: "child-2", pinned_version_id: "child-2-v4" },
+          { child_id: "child-gone", pinned_version_id: null },
+        ],
+        live,
+      ).map(({ child_id, eval_type, pinned_version_number }) => ({
+        child_id,
+        eval_type,
+        pinned_version_number,
+      })),
+    ).toEqual([
+      { child_id: "child-1", eval_type: "llm", pinned_version_number: 3 },
+      { child_id: "child-2", eval_type: "code", pinned_version_number: null },
+      {
+        child_id: "child-gone",
+        eval_type: undefined,
+        pinned_version_number: null,
       },
     ]);
   });

@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   create: vi.fn(),
   run: vi.fn(),
   notify: vi.fn(),
+  playground: {},
 }));
 
 vi.mock("src/auth/hooks", () => ({
@@ -70,93 +71,36 @@ vi.mock("src/components/resizablePanels/ResizablePanels", () => {
   };
   return { default: ResizablePanelsStub };
 });
-vi.mock("../LLMPromptEditor", () => {
-  const LLMPromptEditorStub = ({
-    messages,
-    onMessagesChange,
-    onModelChange,
-  }) => (
-    <div>
-      <textarea
-        aria-label="Instructions"
-        value={messages[0]?.content || ""}
-        onChange={(e) =>
-          onMessagesChange([
-            { ...messages[0], content: e.target.value },
-            ...messages.slice(1),
-          ])
-        }
-      />
-      <button type="button" onClick={() => onModelChange?.("gpt-4o")}>
-        Switch model to gpt-4o
-      </button>
-      <button
-        type="button"
-        onClick={() =>
-          onMessagesChange([
-            ...messages,
-            { role: "user", content: "Also verify {{extra_var}}" },
-          ])
-        }
-      >
-        Add user variable message
-      </button>
-    </div>
-  );
-  LLMPromptEditorStub.propTypes = {
-    messages: PropTypes.array.isRequired,
-    onMessagesChange: PropTypes.func.isRequired,
-    onModelChange: PropTypes.func,
-  };
-  return { default: LLMPromptEditorStub };
-});
-vi.mock("../InstructionEditor", () => {
-  const InstructionEditorStub = ({
-    value,
-    onChange,
-    onActiveContextOptionsChange,
-  }) => (
-    <div>
-      <textarea
-        aria-label="Instructions"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-      />
-      <button
-        type="button"
-        onClick={() => onActiveContextOptionsChange?.(["span_context"])}
-      >
-        Select span context
-      </button>
-    </div>
-  );
-  InstructionEditorStub.propTypes = {
-    value: PropTypes.string,
-    onChange: PropTypes.func.isRequired,
-    onActiveContextOptionsChange: PropTypes.func,
-  };
-  return { default: InstructionEditorStub };
-});
+// A composite renders neither editor.
+vi.mock("../LLMPromptEditor", () => ({ default: () => null }));
+vi.mock("../InstructionEditor", () => ({ default: () => null }));
 vi.mock("../TestPlayground", () => {
   // Ready at once; a run reports back, so Run Composite can be pressed again.
-  const TestPlaygroundStub = forwardRef(function TestPlaygroundStub(
-    { onReadyChange, onTestResult },
-    ref,
-  ) {
-    useEffect(() => {
-      onReadyChange(true);
-    }, [onReadyChange]);
-    useImperativeHandle(ref, () => ({
-      runTest: (...args) => {
-        mocks.run(...args);
-        onTestResult?.(true, { output: "Passed" });
-      },
-    }));
-    return null;
-  });
+  // It can open an older version, as its version list does.
+  const TestPlaygroundStub = forwardRef(
+    function TestPlaygroundStub(props, ref) {
+      const { onReadyChange, onTestResult, onVersionSelect } = props;
+      mocks.playground = props;
+      useEffect(() => {
+        onReadyChange(true);
+      }, [onReadyChange]);
+      useImperativeHandle(ref, () => ({
+        runTest: (...args) => {
+          mocks.run(...args);
+          onTestResult?.(true, { output: "Passed" });
+        },
+      }));
+      return (
+        <button type="button" onClick={() => onVersionSelect?.(OLDER_VERSION)}>
+          View V1
+        </button>
+      );
+    },
+  );
   TestPlaygroundStub.propTypes = {
     onReadyChange: PropTypes.func,
     onTestResult: PropTypes.func,
+    onVersionSelect: PropTypes.func,
   };
   return { default: TestPlaygroundStub };
 });
@@ -164,27 +108,36 @@ vi.mock("../FewShotExamples", () => ({ default: () => null }));
 vi.mock("../CodeEvalEditor", () => ({ default: () => null }));
 vi.mock("../CompositeDetailPanel", () => {
   // One edit of the form, through the control the page wires to markDirty.
-  const CompositeDetailPanelStub = ({ name, onNameChange }) => (
-    <button type="button" onClick={() => onNameChange(`${name} (edited)`)}>
-      Edit the name
-    </button>
+  // And one removal of a child, through the panel's own list.
+  const CompositeDetailPanelStub = ({
+    name,
+    onNameChange,
+    children,
+    onChildrenChange,
+  }) => (
+    <>
+      <button type="button" onClick={() => onNameChange(`${name} (edited)`)}>
+        Edit the name
+      </button>
+      <button
+        type="button"
+        onClick={() => onChildrenChange(children.slice(0, 1))}
+      >
+        Remove the second child
+      </button>
+    </>
   );
   CompositeDetailPanelStub.propTypes = {
     name: PropTypes.string,
     onNameChange: PropTypes.func,
+    children: PropTypes.array,
+    onChildrenChange: PropTypes.func,
   };
   return { default: CompositeDetailPanelStub };
 });
 vi.mock("../EvalFeedbackTab", () => ({ default: () => null }));
 vi.mock("../EvalGroundTruthTab", () => ({ default: () => null }));
 vi.mock("../EvalUsageTab", () => ({ default: () => null }));
-vi.mock("../VersionBadge", () => {
-  const VersionBadgeStub = ({ version }) => (
-    <span data-testid="version-badge">{version}</span>
-  );
-  VersionBadgeStub.propTypes = { version: PropTypes.string };
-  return { default: VersionBadgeStub };
-});
 vi.mock("../BulkDeleteDialog", () => ({ default: () => null }));
 
 // A composite whose default version pins its first child; the second has no
@@ -209,8 +162,53 @@ const CHILDREN = [
 ];
 const PINS = { "child-1": "child-1-v3", "child-2": null };
 
+// V1, older: it pinned the first child to another version, with other
+// settings, and pinned the second child too.
+const OLDER_VERSION = vi.hoisted(() => ({
+  id: "composite-1-v1",
+  version_number: 1,
+  is_default: false,
+  criteria: "",
+  config_snapshot: {
+    aggregation_enabled: true,
+    aggregation_function: "weighted_avg",
+    composite_child_axis: "",
+    children: [
+      {
+        child_id: "child-1",
+        child_name: "Tone",
+        order: 0,
+        weight: 1,
+        config: { params: { strict: false } },
+        pinned_version_id: "child-1-v1",
+      },
+      {
+        child_id: "child-2",
+        child_name: "Accuracy",
+        order: 1,
+        weight: 2,
+        config: {},
+        pinned_version_id: "child-2-v7",
+      },
+    ],
+  },
+}));
+
+// The save made V3, which took the default mark from V2.
+const versionsAfterSave = () => ({
+  versions: [
+    {
+      ...mocks.versions.versions[0],
+      id: "composite-1-v3",
+      version_number: 3,
+    },
+    { ...mocks.versions.versions[0], is_default: false },
+  ],
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.playground = {};
   window.history.replaceState({}, "", "/");
   mocks.data = {
     id: "composite-1",
@@ -311,5 +309,91 @@ describe("EvalDetailPage: a composite's Test and Save", () => {
     expect(mocks.updateComposite).toHaveBeenCalledWith(
       expect.objectContaining({ child_pinned_versions: PINS }),
     );
+  });
+
+  it("keeps Run Composite enabled after an edited Test, once the save has moved the default mark", async () => {
+    mocks.updateComposite.mockImplementation(async () => {
+      mocks.versions = versionsAfterSave();
+      return { version_number: 3 };
+    });
+    const user = userEvent.setup();
+    render(<EvalDetailPage />);
+    await waitFor(() => expect(runComposite()).toBeEnabled());
+
+    await user.click(screen.getByRole("button", { name: "Edit the name" }));
+    await user.click(runComposite());
+    await waitFor(() => expect(mocks.run).toHaveBeenCalledTimes(1));
+
+    await waitFor(() => expect(runComposite()).toBeEnabled());
+    await user.click(runComposite());
+    await waitFor(() => expect(mocks.run).toHaveBeenCalledTimes(2));
+  });
+
+  it("keeps Run Composite enabled after a Save, once the save has moved the default mark", async () => {
+    mocks.updateComposite.mockImplementation(async () => {
+      mocks.versions = versionsAfterSave();
+      return { version_number: 3 };
+    });
+    const user = userEvent.setup();
+    render(<EvalDetailPage />);
+    await waitFor(() => expect(runComposite()).toBeEnabled());
+
+    await user.click(screen.getByRole("button", { name: "Edit the name" }));
+    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+    await waitFor(() => expect(mocks.updateComposite).toHaveBeenCalledTimes(1));
+
+    await waitFor(() => expect(runComposite()).toBeEnabled());
+  });
+
+  it("saves an older version loaded into the form with that version's pins and settings", async () => {
+    const user = userEvent.setup();
+    render(<EvalDetailPage />);
+    await waitFor(() => expect(runComposite()).toBeEnabled());
+
+    await user.click(screen.getByRole("button", { name: "View V1" }));
+    await user.click(screen.getByRole("button", { name: "Edit the name" }));
+    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    await waitFor(() => expect(mocks.updateComposite).toHaveBeenCalledTimes(1));
+    expect(mocks.updateComposite).toHaveBeenCalledWith(
+      expect.objectContaining({
+        child_template_ids: ["child-1", "child-2"],
+        child_configs: { "child-1": { params: { strict: false } } },
+        child_pinned_versions: {
+          "child-1": "child-1-v1",
+          "child-2": "child-2-v7",
+        },
+      }),
+    );
+  });
+
+  it("keeps the remaining child's pin when a child is removed", async () => {
+    const user = userEvent.setup();
+    render(<EvalDetailPage />);
+    await waitFor(() => expect(runComposite()).toBeEnabled());
+
+    await user.click(
+      screen.getByRole("button", { name: "Remove the second child" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    await waitFor(() => expect(mocks.updateComposite).toHaveBeenCalledTimes(1));
+    expect(mocks.updateComposite).toHaveBeenCalledWith(
+      expect.objectContaining({
+        child_template_ids: ["child-1"],
+        child_pinned_versions: { "child-1": "child-1-v3" },
+      }),
+    );
+  });
+
+  it("tells the version list when the form has unsaved changes", async () => {
+    const user = userEvent.setup();
+    render(<EvalDetailPage />);
+    await waitFor(() => expect(runComposite()).toBeEnabled());
+    expect(mocks.playground.unsavedChanges).toBe(false);
+
+    await user.click(screen.getByRole("button", { name: "Edit the name" }));
+
+    await waitFor(() => expect(mocks.playground.unsavedChanges).toBe(true));
   });
 });
