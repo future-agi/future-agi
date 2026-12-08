@@ -35,6 +35,10 @@ import {
   scrubInsightsEvent,
   scrubInsightsSpan,
 } from "./utils/insights-telemetry";
+import {
+  ReplayRouteGuard,
+  applyReplayRouteRule,
+} from "./utils/sentry-replay-routes";
 import logger from "./utils/logger";
 import { GoogleReCaptchaProvider } from "react-google-recaptcha-v3";
 import { initPostHog } from "./utils/PostHog";
@@ -266,7 +270,11 @@ function AfterFirstPaint() {
         import("./utils/sentry-replay")
           .then(({ createSentryReplay }) => {
             // Recheck after loading: the client may have been disabled or closed.
-            if (canStartReplay()) Sentry.addIntegration(createSentryReplay());
+            if (canStartReplay()) {
+              Sentry.addIntegration(createSentryReplay());
+              // The first page may already be one Replay must not record.
+              applyReplayRouteRule(window.location.pathname);
+            }
           })
           .catch((error) =>
             logger.warn("Failed to load Sentry Replay:", error),
@@ -290,6 +298,7 @@ root.render(
   <HelmetProvider>
     <AfterFirstPaint />
     <BrowserRouter>
+      <ReplayRouteGuard />
       <GoogleReCaptchaProvider reCaptchaKey={GOOGLE_SITE_KEY}>
         <Suspense fallback={<SplashScreen />}>
           <App />

@@ -4,6 +4,7 @@ import {
   INSIGHTS_REPLAY_BLOCK_SELECTOR,
   scrubInsightsRecordingEvent,
 } from "./insights-telemetry";
+import { dropOnExcludedPage } from "./sentry-replay-routes";
 
 // Keep Replay behind its own import boundary, separate from startup monitoring.
 export function createSentryReplay() {
@@ -12,8 +13,13 @@ export function createSentryReplay() {
     blockAllMedia: true,
     // Insights page roots and their portals carry this attribute.
     block: [INSIGHTS_REPLAY_BLOCK_SELECTOR],
-    // The SAML projection first, then the Insights one.
-    beforeAddRecordingEvent: (event) =>
-      scrubInsightsRecordingEvent(scrubSamlRecordingEvent(event)),
+    // Nothing is recorded on Insights or sign-in protocol pages; elsewhere the
+    // SAML projection runs first, then the Insights one.
+    beforeAddRecordingEvent: (event) => {
+      const kept = dropOnExcludedPage(event);
+      return kept === null
+        ? null
+        : scrubInsightsRecordingEvent(scrubSamlRecordingEvent(kept));
+    },
   });
 }

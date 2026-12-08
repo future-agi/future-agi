@@ -45,10 +45,13 @@ describe("Replay after the committed frame", () => {
       getClient: vi.fn((): typeof client | undefined => client),
     };
     const logger = { warn: vi.fn() };
+    const applyReplayRouteRule = vi.fn();
     const mount = runInNewContext(`${component}; AfterFirstPaint;`, {
       React: { useEffect: (callback: typeof effect) => (effect = callback) },
       Sentry,
       logger,
+      applyReplayRouteRule,
+      window: { location: { pathname: "/dashboard/insights/p1/ask" } },
       loadReplay,
       requestAnimationFrame,
       cancelAnimationFrame,
@@ -64,6 +67,7 @@ describe("Replay after the committed frame", () => {
       client,
       options,
       logger,
+      applyReplayRouteRule,
     };
   }
 
@@ -78,6 +82,11 @@ describe("Replay after the committed frame", () => {
     expect(state.Sentry.addIntegration).toHaveBeenCalledExactlyOnceWith({
       name: "Replay",
     });
+    // The page open when Replay arrives is checked against the route rule.
+    expect(state.applyReplayRouteRule).toHaveBeenCalledExactlyOnceWith(
+      "/dashboard/insights/p1/ask",
+    );
+    expect(state.logger.warn).not.toHaveBeenCalled();
     state.effect();
     await vi.runAllTimersAsync();
     expect(state.loadReplay).toHaveBeenCalledOnce();
