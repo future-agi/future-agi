@@ -2708,6 +2708,56 @@ class Liveness(unittest.TestCase):
         self.assertNotIn("--idle-minutes", live, "the loop is the heartbeat: it never idles out")
 
 
+class RunnerChoice(unittest.TestCase):
+    """DEVFLOW_TRAIN_RUNNER_LABELS may move live and approve to a self-hosted
+    runner, never for a pull request run and never off dev."""
+
+    LABELS = '["self-hosted","fagi-train"]'
+
+    @staticmethod
+    def jobs():
+        try:
+            import yaml
+        except ImportError:  # the hosted runners ship PyYAML; a bare python skips
+            raise unittest.SkipTest("PyYAML is not installed") from None
+        return yaml.safe_load((SCRIPTS.parent / "workflows" / "devflow-train.yml").read_text())["jobs"]
+
+    @staticmethod
+    def runner(expr, event, ref, labels):
+        # GitHub's && and || return an operand, like Python's and/or; an unset
+        # variable reads as an empty string.
+        inner = re.fullmatch(r"\$\{\{ fromJSON\((.*)\) \}\}", expr)[1]
+        py = inner.replace("&&", " and ").replace("||", " or ")
+        ctx = {
+            "github": mock.Mock(event_name=event, ref=ref),
+            "vars": mock.Mock(DEVFLOW_TRAIN_RUNNER_LABELS=labels),
+        }
+        return json.loads(eval(py, {}, ctx))
+
+    def test_plan_stays_on_the_hosted_runner(self):
+        self.assertEqual(self.jobs()["plan"]["runs-on"], "ubuntu-latest")
+
+    def test_live_and_approve_use_one_guarded_expression(self):
+        jobs = self.jobs()
+        self.assertEqual(jobs["live"]["runs-on"], jobs["approve"]["runs-on"])
+        expr = jobs["live"]["runs-on"]
+        for part in ("github.event_name != 'pull_request'", "github.event_name != 'pull_request_target'",
+                     "github.ref == 'refs/heads/dev'", "vars.DEVFLOW_TRAIN_RUNNER_LABELS"):
+            self.assertIn(part, expr)
+        self.assertTrue(expr.endswith("""|| '"ubuntu-latest"') }}"""), "an unset variable falls back")
+
+    def test_only_a_non_pull_request_run_on_dev_reads_the_variable(self):
+        expr = self.jobs()["live"]["runs-on"]
+        want = ["self-hosted", "fagi-train"]
+        for event in ("push", "workflow_dispatch"):
+            self.assertEqual(self.runner(expr, event, "refs/heads/dev", self.LABELS), want)
+            self.assertEqual(self.runner(expr, event, "refs/heads/dev", ""), "ubuntu-latest", "unset")
+            self.assertEqual(self.runner(expr, event, "refs/heads/feature", self.LABELS), "ubuntu-latest")
+        for event in ("pull_request", "pull_request_target"):
+            for ref in ("refs/heads/dev", "refs/pull/1/merge"):
+                self.assertEqual(self.runner(expr, event, ref, self.LABELS), "ubuntu-latest")
+
+
 class LiveWrites(unittest.TestCase):
     REPO = "future-agi/canary"
 

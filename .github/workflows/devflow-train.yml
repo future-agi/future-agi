@@ -110,7 +110,11 @@ jobs:
       github.ref == 'refs/heads/dev' && vars.DEVFLOW_TRAIN_MODE == 'live' &&
       (github.event_name == 'push' ||
        (github.event_name == 'workflow_dispatch' && inputs.rollup == ''))
-    runs-on: ubuntu-latest
+    # DEVFLOW_TRAIN_RUNNER_LABELS (a JSON array, e.g. ["self-hosted","fagi-train"])
+    # moves this job to a dedicated runner. It applies only to a run on dev
+    # that no pull request started: a pull request never reaches a self-hosted
+    # machine. Every other run, and an unset variable, stays on ubuntu-latest.
+    runs-on: ${{ fromJSON(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.ref == 'refs/heads/dev' && vars.DEVFLOW_TRAIN_RUNNER_LABELS || '"ubuntu-latest"') }}
     # The loop stops at DEVFLOW_TRAIN_LOOP_MINUTES (keep it at 330 or less).
     timeout-minutes: 345
     environment: devflow-train
@@ -172,7 +176,11 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' && inputs.rollup != '' &&
       github.ref == 'refs/heads/dev' && vars.DEVFLOW_TRAIN_AUTO_APPROVE == 'true'
-    runs-on: ubuntu-latest
+    # DEVFLOW_TRAIN_RUNNER_LABELS (a JSON array, e.g. ["self-hosted","fagi-train"])
+    # moves this job to a dedicated runner. It applies only to a run on dev
+    # that no pull request started: a pull request never reaches a self-hosted
+    # machine. Every other run, and an unset variable, stays on ubuntu-latest.
+    runs-on: ${{ fromJSON(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.ref == 'refs/heads/dev' && vars.DEVFLOW_TRAIN_RUNNER_LABELS || '"ubuntu-latest"') }}
     timeout-minutes: 10
     # The approver App key; the environment admits only dev and main.
     environment:

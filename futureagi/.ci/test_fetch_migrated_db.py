@@ -6,6 +6,7 @@ import io
 import itertools
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -1318,6 +1319,130 @@ class FetchTest(unittest.TestCase):
             self.assertEqual(fetcher.main(self.target), 1)
         self.assertIn("CalledProcessError", out.getvalue())
         self.assertNotIn("secret", out.getvalue())
+
+
+class AncestorTest(unittest.TestCase):
+    """A miss may migrate forward only from an ancestor it only adds migrations to."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name)
+        self.tool = fetcher._key_tool()
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.email", "ci@example.invalid")
+        self.git("config", "user.name", "ci")
+
+    def git(self, *args):
+        return subprocess.run(
+            ["git", "-C", str(self.repo), *args],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    def commit(self, files, delete=()):
+        for path, text in files.items():
+            target = self.repo / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text)
+        for path in delete:
+            (self.repo / path).unlink()
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "c")
+        return self.git("rev-parse", "HEAD")
+
+    def names(self, base):
+        return list(fetcher.ancestor_names(self.repo, base, self.tool))
+
+    def name_at(self, rev):
+        return fetcher.entries_name(
+            fetcher.key_entries(self.repo, rev, self.tool), self.tool
+        )
+
+    def test_the_name_is_the_one_the_dump_tool_saves_under(self):
+        tool = self.tool
+        self.assertEqual(
+            fetcher.entries_name(fetcher.key_entries(ROOT, "HEAD", tool), tool),
+            tool.inputs_key(ROOT),
+        )
+
+    def test_only_added_migrations_qualify_and_the_walk_stops_at_any_other_change(self):
+        one = self.commit(
+            {
+                "futureagi/app/migrations/0001_a.py": "1",
+                "futureagi/uv.lock": "lock",
+                "futureagi/app/views.py": "v",
+            }
+        )
+        two = self.commit({"futureagi/app/migrations/0002_b.py": "2"})
+        # Not a migrate input: same key, so not a second candidate.
+        three = self.commit({"futureagi/app/views.py": "v2"})
+        self.commit({"futureagi/app/migrations/0003_c.py": "3"})
+        # HEAD adds 0003 to two's (and three's) inputs, 0002 and 0003 to one's.
+        self.assertEqual(
+            self.names(three), [(three, self.name_at(three)), (one, self.name_at(one))]
+        )
+        self.assertEqual(self.name_at(two), self.name_at(three))
+        # A changed lock, an edited or a deleted migration: none qualifies,
+        # and nothing older is looked at.
+        for change in (
+            {"files": {"futureagi/uv.lock": "lock2"}},
+            {"files": {"futureagi/app/migrations/0002_b.py": "2 edited"}},
+            {"delete": ["futureagi/app/migrations/0001_a.py"]},
+        ):
+            with self.subTest(change=change):
+                base = self.git("rev-parse", "HEAD")
+                self.commit(change.get("files", {}), change.get("delete", ()))
+                self.assertEqual(self.names(base), [])
+                self.git("reset", "-q", "--hard", base)
+        # A new settings file is not a migration either.
+        base = self.git("rev-parse", "HEAD")
+        self.commit({"futureagi/tfc/settings/extra.py": "x"})
+        self.assertEqual(self.names(base), [])
+
+    def test_the_newest_saved_ancestor_is_fetched_and_misses_are_skipped(self):
+        names = [("c3", "name-3"), ("c2", "name-2"), ("c1", "name-1"), ("c0", "name-0")]
+        tried = []
+
+        def fetch(destination, name):
+            tried.append(name)
+            if name == "name-3":
+                raise fetcher.MissError("no dump", "")
+            destination.mkdir()
+            return name + "-runtime", "run `1`"
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(fetcher, "ancestor_names", return_value=iter(names)),
+            mock.patch.object(fetcher, "fetch", side_effect=fetch),
+        ):
+            recipe, source = fetcher.fetch_ancestor(Path(tmp) / "base", "c3", self.repo)
+        self.assertEqual(recipe, "name-2-runtime")
+        self.assertIn("commit `c2`", source)
+        self.assertEqual(tried, ["name-3", "name-2"])
+
+    def test_at_most_a_few_keys_are_fetched_then_the_miss_migrates_from_zero(self):
+        names = [(f"c{i}", f"name-{i}") for i in range(10)]
+        with (
+            mock.patch.object(fetcher, "ancestor_names", return_value=iter(names)),
+            mock.patch.object(
+                fetcher, "fetch", side_effect=fetcher.MissError("no dump", "")
+            ) as fetch,
+            tempfile.TemporaryDirectory() as tmp,
+        ):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = fetcher.main_ancestor(Path(tmp) / "base", "c9")
+        self.assertEqual(code, 1)
+        self.assertEqual(fetch.call_count, fetcher.ANCESTOR_KEYS)
+        self.assertIn("dump-fallback: no saved dump of an ancestor", out.getvalue())
+        # Any other error is a fallback too, never a failed plan.
+        with mock.patch.object(fetcher, "fetch_ancestor", side_effect=OSError("x")):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(fetcher.cli(["dest", "--ancestor-of", "c9"]), 1)
+        self.assertIn("dump-fallback: OSError; migrating from zero", out.getvalue())
 
 
 if __name__ == "__main__":

@@ -2093,7 +2093,7 @@ class FullLabelRerun(unittest.TestCase):
 
 
 class E2eConcurrency(unittest.TestCase):
-    """E2E CI cancels a superseded dev push run, and no merge-queue run."""
+    """E2E CI cancels a superseded dev push run and a stale queue run."""
 
     @staticmethod
     def expressions():
@@ -2105,11 +2105,18 @@ class E2eConcurrency(unittest.TestCase):
             found[key] = raw
         return found
 
-    def run_of(self, event, ref, sha="abc"):
+    def run_of(self, event, ref, sha="abc", run_attempt="1"):
         github = type(
             "Github",
             (),
-            dict(event_name=event, ref=ref, sha=sha, workflow="E2E CI", run_id=1),
+            dict(
+                event_name=event,
+                ref=ref,
+                sha=sha,
+                workflow="E2E CI",
+                run_id=1,
+                run_attempt=run_attempt,
+            ),
         )
         # Workflow expressions spell Python's and/or as && and ||.
         def render(match):
@@ -2127,12 +2134,20 @@ class E2eConcurrency(unittest.TestCase):
         self.assertEqual(first[0], second[0])
         self.assertIs(first[1], True)
 
-    def test_merge_group_never_cancels_and_never_shares(self):
+    def test_merge_group_first_attempt_supersedes_on_its_queue_ref(self):
         ref = "refs/heads/gh-readonly-queue/dev/pr-1-" + "0" * 40
+        # A rebuilt group keeps its queue ref but gets a new commit: same group,
+        # and its first attempt cancels the stale commit's run.
         first = self.run_of("merge_group", ref, sha="a")
-        second = self.run_of("merge_group", ref + "x", sha="b")
-        self.assertIs(first[1], False)
-        self.assertNotEqual(first[0], second[0])
+        rebuilt = self.run_of("merge_group", ref, sha="b")
+        self.assertEqual(first[0], rebuilt[0])
+        self.assertIs(rebuilt[1], True)
+        # A manual re-run never cancels.
+        rerun = self.run_of("merge_group", ref, sha="b", run_attempt="2")
+        self.assertIs(rerun[1], False)
+        # Two different queue refs never share a group.
+        other = self.run_of("merge_group", ref + "x", sha="b")
+        self.assertNotEqual(first[0], other[0])
 
     def test_main_push_keeps_a_run_per_commit(self):
         first = self.run_of("push", "refs/heads/main", sha="a")
