@@ -1325,9 +1325,10 @@ function ConnectorDetailPanel({
     setSaving(true);
     setError(null);
     try {
-      const { createConnector, updateConnector } = await import(
-        "../hooks/useFalconAPI"
-      );
+      // The save imports the API module once, here, so no import of it is
+      // pending when onSaved starts the saved connector's detail read.
+      const { createConnector, updateConnector, authenticateConnector } =
+        await import("../hooks/useFalconAPI");
       const payload = { ...form };
       // Don't send empty optional fields
       if (!payload.api_key) delete payload.api_key;
@@ -1350,9 +1351,6 @@ function ConnectorDetailPanel({
       if (connectorData?.id) {
         onSignInError?.(connectorData.id, null);
         try {
-          const { authenticateConnector } = await import(
-            "../hooks/useFalconAPI"
-          );
           const authResult = await authenticateConnector(connectorData.id);
           const authUrl =
             authResult?.authorization_url ||
