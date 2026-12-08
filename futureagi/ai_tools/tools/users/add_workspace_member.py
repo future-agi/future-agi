@@ -13,7 +13,7 @@ class AddWorkspaceMemberInput(PydanticBaseModel):
     user_id: UUID = Field(description="UUID of the user to add")
     role: str = Field(
         default="workspace_member",
-        description="Role to assign: workspace_admin, workspace_member, or workspace_viewer",
+        description="One of: workspace_admin, workspace_member, workspace_viewer",
     )
 
 
@@ -24,8 +24,9 @@ _WORKSPACE_ROLES = ("workspace_admin", "workspace_member", "workspace_viewer")
 class AddWorkspaceMemberTool(BaseTool):
     name = "add_workspace_member"
     description = (
-        "Adds an existing organization user to a workspace with a specified role. "
-        "If the user is already a member, their role is updated. Requires admin permissions."
+        "Adds an active organization member to a workspace with the specified role. "
+        "Updates the role if they already belong to the workspace. "
+        "Requires admin permissions."
     )
     category = "users"
     input_model = AddWorkspaceMemberInput
@@ -80,6 +81,12 @@ class AddWorkspaceMemberTool(BaseTool):
         )
         if target_membership is None:
             return ToolResult.not_found("User", str(params.user_id))
+        if not target_membership.is_active:
+            return ToolResult.error(
+                "Workspace access requires an active organization membership. "
+                "The person must accept their invitation or be reactivated first.",
+                error_code="VALIDATION_ERROR",
+            )
         target_user = target_membership.user
 
         # As on the Members page: below Owner, only members below your own
@@ -114,6 +121,7 @@ class AddWorkspaceMemberTool(BaseTool):
                 target_user_id=target_user.id,
                 ws_level=Level.from_string(role),
                 workspace_id=workspace.id,
+                require_active_membership=True,
             )
         except member_role_service.MemberRoleUpdateError as error:
             return ToolResult.error(

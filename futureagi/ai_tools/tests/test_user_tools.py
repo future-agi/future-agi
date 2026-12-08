@@ -707,7 +707,22 @@ def test_the_assistant_finds_a_member_by_their_membership_here(tool_context):
     assert seat.organization_membership_id == membership.id
 
 
-def test_the_assistant_leaves_a_member_whose_membership_here_ended(tool_context):
+def _pending_member_invite(tool_context, target):
+    from accounts.models.organization_invite import OrganizationInvite
+    from tfc.constants.levels import Level
+
+    return OrganizationInvite.objects.create(
+        organization=tool_context.organization,
+        target_email=target.email,
+        level=Level.MEMBER,
+        invited_by=tool_context.user,
+    )
+
+
+@pytest.mark.parametrize("pending_invite", [False, True])
+def test_the_assistant_leaves_a_member_whose_membership_here_ended(
+    tool_context, pending_invite
+):
     from accounts.models.organization_membership import OrganizationMembership
     from accounts.models.workspace import WorkspaceMembership
     from tfc.constants.levels import Level
@@ -720,17 +735,61 @@ def test_the_assistant_leaves_a_member_whose_membership_here_ended(tool_context)
     OrganizationMembership.no_workspace_objects.filter(
         user=target, organization=tool_context.organization
     ).update(is_active=False)
+    seat = WorkspaceMembership.no_workspace_objects.get(
+        user=target, workspace=tool_context.workspace
+    )
+    seat.is_active = False
+    seat.save(update_fields=["is_active"])
+    if pending_invite:
+        _pending_member_invite(tool_context, target)
 
     result = _add_to_workspace(
         actor, tool_context.workspace, target, role="workspace_admin"
     )
 
-    assert result.is_error, result.content
     assert result.error_code == "VALIDATION_ERROR", result.content
-    seat = WorkspaceMembership.no_workspace_objects.get(
-        user=target, workspace=tool_context.workspace
-    )
+    seat.refresh_from_db()
+    assert not seat.is_active
     assert (seat.role, seat.level) == ("workspace_member", Level.WORKSPACE_MEMBER)
+
+
+def test_add_workspace_member_reads_the_membership_again_under_the_account_lock(
+    tool_context, mocker
+):
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import Workspace, WorkspaceMembership
+    from accounts.services import member_role_service
+
+    org = tool_context.organization
+    target = _member_in_the_organization(tool_context)
+    _pending_member_invite(tool_context, target)
+    workspace = Workspace.objects.create(
+        organization=org,
+        name="Second workspace",
+        is_active=True,
+        created_by=tool_context.user,
+    )
+    lock = member_role_service.lock_owner_accounts
+
+    def remove_then_lock(organization, target_user_id):
+        # Change the stored row between the initial read and the real lock.
+        rows = OrganizationMembership.no_workspace_objects.filter(
+            organization=organization, user_id=target_user_id, is_active=True
+        )
+        assert rows.update(is_active=False) == 1
+        return lock(organization, target_user_id)
+
+    account_lock = mocker.patch.object(
+        member_role_service, "lock_owner_accounts", side_effect=remove_then_lock
+    )
+
+    result = _add_to_workspace(tool_context, workspace, target)
+
+    account_lock.assert_called_once_with(org, target.id)
+    assert result.error_code == "VALIDATION_ERROR", result.content
+    assert not WorkspaceMembership._base_manager.filter(
+        user=target, workspace=workspace
+    ).exists()
 
 
 def test_the_assistant_refuses_an_unknown_workspace_role(tool_context):
