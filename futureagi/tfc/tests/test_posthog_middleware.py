@@ -325,6 +325,11 @@ def test_authenticated_200_api_request_is_unchanged(monkeypatch):
     user = _authenticated_user()
     request = RequestFactory().get("/model-hub/datasets/")
     request.user = user
+    # Authentication binds the organization and workspace it checked.
+    request._authenticated_request_scope = (
+        SimpleNamespace(id="org-1"),
+        SimpleNamespace(id="ws-1", organization_id="org-1"),
+    )
     response = HttpResponse("ok", content_type="application/json")
 
     capture = _run_capture(monkeypatch, request, response, duration_ms=12.5)
