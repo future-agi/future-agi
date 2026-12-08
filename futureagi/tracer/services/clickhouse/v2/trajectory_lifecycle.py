@@ -277,12 +277,20 @@ def _span_refs(
     scope_id: str,
     hashes: Sequence[str],
 ) -> Iterator[tuple[str, str, str]]:
+    """``(project, scope, hash)`` of each item one span references.
+
+    A ``p:`` ref maps to the project scope and any other ref to the span's
+    item scope when that is set. An empty ref, or a bare ``p:`` (an empty
+    hash), is skipped, as readers skip an empty hash.
+    """
     for value in hashes:
         text = str(value or "")
         if not text:
             continue
         if text.startswith(PROJECT_HASH_PREFIX):
-            yield project_id, PROJECT_SCOPE_ID, text[len(PROJECT_HASH_PREFIX) :]
+            item_hash = text[len(PROJECT_HASH_PREFIX) :]
+            if item_hash:
+                yield project_id, PROJECT_SCOPE_ID, item_hash
         elif scope_id:
             yield project_id, scope_id, text
 
@@ -561,9 +569,8 @@ _PROJECT_WINDOWS = (
 )
 # One day's references grouped by key, with the newest and the oldest span
 # ``created_at`` per key. A ``p:`` ref maps to the project scope and any other
-# non-empty ref to the span's item scope when that is set, as _span_refs maps
-# them, except that a bare ``p:`` (an empty hash) is skipped, as readers skip
-# an empty hash.
+# non-empty ref to the span's item scope when that is set, and a bare ``p:``
+# (an empty hash) is skipped, as _span_refs maps them.
 _PROJECT_WINDOW_REFS = (
     "SELECT if(startsWith(item_ref, %(prefix)s), %(project_scope)s, "
     "item_scope_id) AS ref_scope, "

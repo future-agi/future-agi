@@ -313,6 +313,51 @@ def test_default_mode_output_is_unchanged(monkeypatch):
     assert len(statements) == 1
 
 
+def test_default_mode_skips_a_bare_project_prefix(monkeypatch):
+    """The default audit skips a ``p:`` ref with an empty hash, as a tool ref
+    or as a shape, as the project audit and readers skip an empty hash. A
+    ``p:`` ref with a hash still maps to the project scope, and the output
+    keeps its form."""
+    monkeypatch.setattr(lifecycle, "open_project_executor", _refuse("ClickHouse"))
+    pid, key, tool = str(uuid.uuid4()), uuid.uuid4().hex, uuid.uuid4().hex
+    created = 10**15
+    # One span in bucket 0, as the span read returns it: an input ref, a
+    # prefixed and a bare tool ref, no input shape and a bare output shape.
+    span = (pid, "sess", created, [key, "p:" + tool, "p:", "", "p:"])
+    items = [
+        (pid, "sess", key, created - HOUR_US),
+        (pid, "__project__", tool, created - HOUR_US),
+    ]
+
+    def execute(sql, params=None):
+        if "engine = 'Distributed'" in sql:
+            return []
+        if "count() FROM system.tables" in sql:
+            return [(1,)]
+        if "FROM system.columns" in sql:
+            return [(name,) for name in TRAJECTORY_SPAN_COLUMNS]
+        if "name, engine FROM system.tables" in sql:
+            return [
+                ("spans", "ReplacingMergeTree"),
+                ("trajectory_items", "ReplacingMergeTree"),
+            ]
+        if sql == SERVER_CLOCK:
+            return [(created + DAY_US,)]
+        if "FROM spans" in sql:
+            return [span] if params["bucket"] == 0 else []
+        if "FROM trajectory_items" in sql:
+            return list(items)
+        raise AssertionError(f"unexpected statement: {sql}")
+
+    monkeypatch.setattr(lifecycle, "open_executor", lambda: (execute, lambda: None))
+    out = io.StringIO()
+    call_command("trajectory_audit", stdout=out)
+    assert out.getvalue() == (
+        '{"buckets": 32, "missing": 0, "references": 2, "spans_sampled": 1, '
+        '"stale": 0, "status": "ok", "violations": 0}\n'
+    )
+
+
 def test_trajectory_audit_stays_in_the_startup_safe_set(monkeypatch):
     from model_hub.apps import (
         OPERATOR_STARTUP_MUTATION_COMMANDS,
@@ -1006,6 +1051,32 @@ def test_project_audit_skips_a_bare_project_prefix(live):
     assert code == 0 and report["status"] == "ok", report
     assert (report["reference_keys"], report["missing"]) == (1, 0)
     _check_sent(sent, pid)
+
+
+@pytest.mark.integration
+def test_default_audit_skips_a_bare_project_prefix():
+    """The default audit skips the same bare ``p:`` refs: they are not a
+    missing reference."""
+    with _store() as store:
+        now = store.now_us()
+        pid, key = str(uuid.uuid4()), _h()
+        store.add_items([(pid, "sess", key, now - 3 * HOUR_US)])
+        store.add_spans(
+            [
+                {
+                    "project": pid,
+                    "created_us": now - 2 * HOUR_US,
+                    "scope": "sess",
+                    "inputs": [key],
+                    "tools": ["p:"],
+                    "envelope": json.dumps({"out": {"sh": "p:"}}),
+                }
+            ]
+        )
+        report = lifecycle.run_audit(execute=store.execute)
+    assert report["status"] == "ok", report
+    assert (report["references"], report["missing"]) == (1, 0)
+    _assert_select_only(store.statements)
 
 
 @pytest.mark.integration
