@@ -84,13 +84,21 @@ const pageParams = ({ pageSize, ...params } = {}) => ({
   ...(pageSize != null ? { page_size: pageSize } : {}),
 });
 
-function useSkillsQuery(queryKey, url, mapper, params, enabled = true) {
+function useSkillsQuery(
+  queryKey,
+  url,
+  mapper,
+  params,
+  enabled = true,
+  keepPrevious = false,
+) {
   return useSkillV11Query({
     parts: ["legacy", ...queryKey.slice(1)],
     url,
     mapper,
     params,
     enabled,
+    keepPrevious,
   });
 }
 
@@ -124,15 +132,19 @@ const listParams = ({
     : {}),
 });
 
+// The library keeps its rows on screen while a search, filter or page loads;
+// the table dims them instead of going back to a skeleton.
 export function useSkillsList(params = {}) {
   return useSkillsQuery(
     skillsKeys.list(params),
     endpoints.list,
     mapSkillLibraryPage,
     listParams(params),
+    true,
+    true,
   );
 }
-// Suggestions for the library's "Used by agent" filter: the first 25 agents
+// Suggestions for the library's "Used by" agent picker: the first 25 agents
 // whose name matches. Read under the Skills scope, so a workspace or user
 // switch drops the previous scope's agents instead of showing them.
 export function useLibraryAgents(search, enabled) {

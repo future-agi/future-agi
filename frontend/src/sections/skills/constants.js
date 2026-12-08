@@ -3,17 +3,6 @@ export const LABEL_PATTERN = /^[a-z0-9][a-z0-9-]{0,39}$/;
 export const TAG_PATTERN = /^[a-z0-9][a-z0-9._-]{0,39}$/;
 // Mirrors limits.FRONTMATTER_KEY_RE: up to four dot-separated keys, none an integer such as 1, -1 or 1_0.
 export const FRONTMATTER_KEY_PATTERN = /^(?!-?[0-9]+(?:_[0-9]+)*(?:\.|$))[A-Za-z0-9_-]{1,64}(?:\.(?!-?[0-9]+(?:_[0-9]+)*(?:\.|$))[A-Za-z0-9_-]{1,64}){0,3}$/;
-export const FRONTMATTER_OPS = [
-  { value: 'equals', label: 'equals' },
-  { value: 'contains', label: 'contains' },
-  { value: 'starts_with', label: 'starts with' },
-  { value: 'ends_with', label: 'ends with' },
-  { value: 'is_set', label: 'is set' },
-  { value: 'not_equals', label: 'does not equal' },
-  { value: 'not_contains', label: 'does not contain' },
-  { value: 'is_not_set', label: 'is not set' },
-];
-export const FRONTMATTER_PRESENCE_OPS = ['is_set', 'is_not_set'];
 export const SYSTEM_LABELS = ['production', 'staging'];
 export const LIMITS = Object.freeze({
   MAX_NAME: 64,

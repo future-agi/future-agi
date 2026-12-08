@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderWithRouter } from "src/utils/test-utils";
 import SkillsLibraryView from "./SkillsLibraryView";
 import NewSkillDialog from "./NewSkillDialog";
@@ -32,7 +33,8 @@ vi.mock("src/api/skills", () => ({
   getSkillErrorCode: (error) => error.code,
 }));
 vi.mock("../utils/access", () => ({ useSkillsAccess: () => ({ ready: true, isViewer: api.isViewer, canWrite: !api.isViewer, canAdmin: api.canAdmin, scopeKey: api.scopeKey }) }));
-vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+// Partial: the shared Filter panel reaches the app snackbar, which styles notistack's MaterialDesignContent.
+vi.mock("notistack", async (importOriginal) => ({ ...(await importOriginal()), enqueueSnackbar: vi.fn() }));
 // CTX5 rewrites the restore dialog's own copy in parallel, so this lane tests the view against a stand-in.
 // The stand-in runs the real operation hook, so the retained key and retry behave as they do in the dialog.
 vi.mock("../contexts/ContextSafetyDialog", async () => {
@@ -89,9 +91,27 @@ beforeEach(() => {
   api.limits.mockReturnValue({ data: undefined });
 });
 
+// The shared Filter panel reads through React Query even while closed.
+const libraryUi = () => (
+  <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <SkillsLibraryView />
+  </QueryClientProvider>
+);
 function renderLibrary(search = "") {
-  return renderWithRouter(<SkillsLibraryView />, { route: `/dashboard/skills${search}` });
+  return renderWithRouter(libraryUi(), { route: `/dashboard/skills${search}` });
 }
+const url = () => new URLSearchParams(window.location.search);
+const searchBox = () => screen.getByRole("textbox", { name: "Search skills" });
+const chip = (column) => document.querySelector(`[data-filter-chip-column="${column}"]`);
+const removeChip = (column) => fireEvent.click(chip(column).querySelector(".MuiChip-deleteIcon"));
+// The open panel is a modal that hides the page, so the trigger is found hidden or not.
+const filterButton = () => screen.getByRole("button", { name: /^Filter/, hidden: true });
+// Escape from inside the panel closes it, keeps its rows and applies what is pending.
+const closePanel = (inside) => fireEvent.keyDown(inside, { key: "Escape" });
+const pickProperty = (id) => {
+  fireEvent.click(screen.getByRole("button", { name: "Property" }));
+  fireEvent.click(document.querySelector(`[data-filter-property-option="${id}"]`));
+};
 
 function renderCreate() {
   return renderWithRouter(<NewSkillDialog open onClose={vi.fn()} />, { route: "/dashboard/skills" });
@@ -147,17 +167,34 @@ describe("Skills library", () => {
     expect(screen.getByRole("combobox", { name: "Start from" })).toHaveTextContent("Support policy");
   });
 
-  it("keeps workspace metrics when search returns no results and clears only filters", () => {
+  it("keeps workspace metrics when search returns no results and clears the search and filters", () => {
     api.list.mockReturnValue(listResult({ results: [], count: 0 }));
     renderLibrary("?search=missing&tag=support&label=production&page=3&sort=name&order=asc&keep=yes");
-    expect(screen.getByText("No skills match these filters.")).toBeInTheDocument();
+    expect(screen.getByText('No skills match "missing"')).toBeInTheDocument();
+    expect(screen.getByText("Try a different search or clear the filters.")).toBeInTheDocument();
     expect(screen.getByText(/719 fetches in 7 days/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Write from scratch" })).not.toBeInTheDocument();
+    expect(searchBox()).toHaveValue("missing");
     fireEvent.click(screen.getByRole("button", { name: /Clear filters/i }));
-    expect(new URLSearchParams(window.location.search).get("search")).toBeNull();
-    expect(new URLSearchParams(window.location.search).get("page")).toBeNull();
-    expect(new URLSearchParams(window.location.search).get("keep")).toBe("yes");
-    expect(new URLSearchParams(window.location.search).get("sort")).toBe("name");
+    for (const key of ["search", "page", "tag", "label"]) expect(url().get(key)).toBeNull();
+    expect(url().get("keep")).toBe("yes");
+    expect(url().get("sort")).toBe("name");
+    expect(searchBox()).toHaveValue("");
+    expect(chip("tag")).toBeNull();
+  });
+
+  it("has one toolbar row: the search box, Show, Used by and Filter, with no rejected controls", () => {
+    renderLibrary();
+    expect(searchBox()).toHaveAttribute("placeholder", "Search skills");
+    expect(screen.getByRole("combobox", { name: "Show" })).toHaveTextContent("All skills");
+    expect(screen.getByRole("combobox", { name: "Used by agent" })).toHaveAttribute("placeholder", "Any agent");
+    expect(filterButton()).toHaveTextContent(/^Filter$/);
+    for (const name of ["Tag", "Label", "Frontmatter key", "Match", "Value", "Sort", "Search file text"])
+      expect(screen.queryByRole("textbox", { name }) || screen.queryByRole("combobox", { name })).toBeNull();
+    for (const name of ["More filters", "Search files", "Clear filters"])
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    expect(screen.queryByText("Updating…")).not.toBeInTheDocument();
+    expect(chip("tag")).toBeNull();
   });
 
   it("renders a recoverable error without a misleading empty state", () => {
@@ -170,21 +207,37 @@ describe("Skills library", () => {
 
   it.each(["loading", "error", "empty"])("allows the %s state through the URL", (state) => {
     renderLibrary(`?state=${state}`);
-    const text = { loading: "Loading skills", error: "Couldn't load skills.", empty: "Give your agents a shared library" };
-    if (state === "loading") expect(screen.getByLabelText(text[state])).toBeInTheDocument();
-    else expect(screen.getByText(text[state])).toBeInTheDocument();
+    const text = { loading: "Loading", error: "Couldn't load skills.", empty: "Give your agents a shared library" };
+    // Loading: DataTable's skeleton rows under the real headers, the only loader.
+    if (state === "loading") {
+      expect(screen.getByLabelText(text[state])).toBeInTheDocument();
+      expect(screen.getByText("Name", { selector: ".MuiDataGrid-columnHeaderTitle" })).toBeInTheDocument();
+    } else expect(screen.getByText(text[state])).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "support-policy" })).not.toBeInTheDocument();
   });
 
-  it("parses URL filters and resets the page when search changes", () => {
+  it("parses URL filters and writes the search after a pause, from page 1", async () => {
     renderLibrary("?tag=support&label=staging&sort=name&order=asc&page=4&page_size=50&keep=yes");
     expect(api.list).toHaveBeenLastCalledWith({ search: "", tag: "support", label: "staging", sort: "name", order: "asc", page: 4, pageSize: 50 });
-    fireEvent.change(screen.getByRole("textbox", { name: "Search skills" }), { target: { value: "refund" } });
-    expect(api.list).toHaveBeenLastCalledWith({ search: "refund", tag: "support", label: "staging", sort: "name", order: "asc", page: 1, pageSize: 50 });
-    expect(new URLSearchParams(window.location.search).get("keep")).toBe("yes");
+    fireEvent.change(searchBox(), { target: { value: "refund " } });
+    // Nothing is sent while typing.
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ search: "", page: 4 }));
+    await waitFor(() =>
+      expect(api.list).toHaveBeenLastCalledWith({ search: "refund", tag: "support", label: "staging", sort: "name", order: "asc", page: 1, pageSize: 50 }),
+    { timeout: 2000 });
+    expect(url().get("search")).toBe("refund");
+    expect(url().get("keep")).toBe("yes");
+    // The typed text is kept as typed.
+    expect(searchBox()).toHaveValue("refund ");
   });
 
-  it("filters by a tag found only beyond the first 25 skills", () => {
+  it("fills the box from a link", () => {
+    renderLibrary("?search=support-policy");
+    expect(searchBox()).toHaveValue("support-policy");
+    expect(api.list.mock.lastCall[0]).toMatchObject({ search: "support-policy" });
+  });
+
+  it("filters by any tag from the Filter panel's Tag row, from page 1, and shows it as a chip", async () => {
     const workspaceSkills = Array.from({ length: 26 }, (_, index) => ({
       ...skill, id: `skill-${index}`, name: `skill-${index}`, tags: [index === 25 ? "finance" : "support"],
     }));
@@ -192,57 +245,68 @@ describe("Skills library", () => {
       const matches = workspaceSkills.filter((item) => !tag || item.tags.includes(tag));
       return listResult({ results: matches.slice((page - 1) * pageSize, page * pageSize), count: matches.length, totalPages: Math.ceil(matches.length / pageSize) });
     });
-    renderLibrary();
+    renderLibrary("?search=skill&keep=yes");
     expect(screen.queryByRole("link", { name: "skill-25" })).not.toBeInTheDocument();
-    const filter = screen.getByRole("combobox", { name: "Tag" });
-    fireEvent.keyDown(filter, { key: "ArrowDown" });
-    expect(screen.queryByRole("option", { name: "finance" })).not.toBeInTheDocument();
-    fireEvent.change(filter, { target: { value: "finance" } });
-    fireEvent.keyDown(filter, { key: "Enter" });
-    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ tag: "finance", page: 1 }));
+    fireEvent.click(filterButton());
+    pickProperty("tag");
+    const value = screen.getByPlaceholderText("Enter text...");
+    fireEvent.change(value, { target: { value: "finance" } });
+    // Rows apply on their own after a short pause; there is no Apply button.
+    await waitFor(() => expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ tag: "finance", search: "skill", page: 1 })));
+    expect(url().get("tag")).toBe("finance");
+    expect(url().get("keep")).toBe("yes");
+    closePanel(value);
+    await waitFor(() => expect(filterButton()).toHaveAttribute("aria-expanded", "false"));
     expect(screen.getByRole("link", { name: "skill-25" })).toBeInTheDocument();
-    expect(filter).toHaveValue("finance");
+    expect(chip("tag")).toHaveTextContent(/Tag\s*=\s*finance/);
+    expect(filterButton()).toHaveTextContent("Filter1");
   });
 
-  it("switches between disjoint tag results and resets pagination without clearing other filters", () => {
-    api.list.mockImplementation(({ tag }) => listResult({ results: [{ ...skill, tags: [tag] }], count: 26, totalPages: 3 }));
-    renderLibrary("?tag=support&search=policy&label=production&page=2&page_size=10&keep=yes");
-    const filter = screen.getByRole("combobox", { name: "Tag" });
-    fireEvent.change(filter, { target: { value: "security" } });
-    fireEvent.keyDown(filter, { key: "Enter" });
-    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ tag: "security", search: "policy", label: "production", page: 1, pageSize: 10 }));
-    expect(new URLSearchParams(window.location.search).get("page")).toBeNull();
-    expect(new URLSearchParams(window.location.search).get("keep")).toBe("yes");
-    fireEvent.change(filter, { target: { value: "support" } });
-    fireEvent.keyDown(filter, { key: "Enter" });
-    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ tag: "support", page: 1 }));
-    expect(filter).toHaveValue("support");
+  it("removes one chip, keeping the other filters and the search", () => {
+    renderLibrary(`?search=policy&tag=support&label=staging&used_by_agent_id=${AGENT_ID}&page=2&keep=yes`);
+    expect(chip("tag")).toHaveTextContent(/Tag\s*=\s*support/);
+    expect(chip("label")).toHaveTextContent(/Label\s*=\s*staging/);
+    removeChip("tag");
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ tag: "", label: "staging", search: "policy", usedByAgentId: AGENT_ID, page: 1 }));
+    expect(url().get("tag")).toBeNull();
+    expect(url().get("keep")).toBe("yes");
+    expect(chip("tag")).toBeNull();
   });
 
-  it("keeps an off-page tag selected with no results and allows any tag on blur", async () => {
-    const user = userEvent.setup();
-    api.list.mockReturnValue(listResult({ results: [], count: 0 }));
-    renderLibrary("?search=missing&tag=finance&page=3");
-    const filter = screen.getByRole("combobox", { name: "Tag" });
-    expect(filter).toHaveValue("finance");
-    await user.click(filter);
-    await user.clear(filter);
-    await user.type(filter, "security");
-    await user.tab();
-    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ tag: "security", search: "missing", page: 1 }));
-    await user.click(filter);
-    // JSDOM misses MUI's higher-specificity parent-focus visibility rule.
-    // Browser coverage separately checks this control is visible and clickable.
-    await user.click(screen.getByLabelText("Clear"));
-    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ tag: "", search: "missing", page: 1 }));
-    expect(filter).toHaveValue("");
+  it("clears every filter, the agent and the file phrase from the chips row, and keeps the search box", () => {
+    renderLibrary(`?search=policy&tag=support&frontmatter_key=license&frontmatter_value=mit&used_by_agent_id=${AGENT_ID}&sort=name`);
+    fireEvent.click(document.querySelector('[data-filter-chips-action="clear"]'));
+    for (const key of ["tag", "frontmatter_key", "frontmatter_value", "used_by_agent_id"]) expect(url().get(key)).toBeNull();
+    expect(url().get("search")).toBe("policy");
+    expect(url().get("sort")).toBe("name");
+    expect(searchBox()).toHaveValue("policy");
+    expect(api.list.mock.lastCall[0]).not.toHaveProperty("usedByAgentId");
+    expect(api.list.mock.lastCall[0]).not.toHaveProperty("frontmatterKey");
+    expect(document.querySelector("[data-filter-chip-column]")).toBeNull();
   });
 
-  it("still lets users choose a suggested tag", () => {
+  it("opens the Filter panel from a chip and from +", async () => {
+    renderLibrary("?tag=support");
+    fireEvent.click(chip("tag"));
+    expect(filterButton()).toHaveAttribute("aria-expanded", "true");
+    // The panel's rows come from the URL.
+    closePanel(await screen.findByDisplayValue("support"));
+    await waitFor(() => expect(filterButton()).toHaveAttribute("aria-expanded", "false"));
+    expect(url().get("tag")).toBe("support");
+    fireEvent.click(await screen.findByRole("button", { name: "Add filter" }));
+    expect(filterButton()).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("sorts from the Name and Updated headers and shows no sort for the default order", () => {
     renderLibrary("?page=2");
-    fireEvent.keyDown(screen.getByRole("combobox", { name: "Tag" }), { key: "ArrowDown" });
-    fireEvent.click(screen.getByRole("option", { name: "support" }));
-    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ tag: "support", page: 1 }));
+    const header = (name) => screen.getByText(name, { selector: ".MuiDataGrid-columnHeaderTitle" }).closest('[role="columnheader"]');
+    expect(header("Updated")).not.toHaveAttribute("aria-sort", "descending");
+    expect(screen.queryByRole("combobox", { name: "Sort" })).not.toBeInTheDocument();
+    fireEvent.click(header("Name"));
+    expect(url().get("sort")).toBe("name");
+    expect(url().get("order")).toBe("asc");
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ sort: "name", order: "asc", page: 1 }));
+    expect(header("Name")).toHaveAttribute("aria-sort", "ascending");
   });
 
   it("normalizes malformed pagination and moves between server pages", () => {
@@ -332,27 +396,30 @@ describe("Skills library", () => {
     expect(screen.getByRole("menuitem", { name: "Download" })).toHaveAttribute("aria-disabled", "true");
   });
 
-  it("sends a complete frontmatter filter, resets the page on change and clears it with the other filters", () => {
+  it("sends a frontmatter filter from the URL, names it as a chip and clears all three params with its ×", () => {
     api.list.mockReturnValue(listResult({ results: [], count: 0 }));
     renderLibrary("?frontmatter_key=metadata.owner&frontmatter_op=contains&frontmatter_value=ali&page=3&keep=yes");
     expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ frontmatterKey: "metadata.owner", frontmatterOp: "contains", frontmatterValue: "ali", page: 3 }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Value" }), { target: { value: "bob" } });
-    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ frontmatterKey: "metadata.owner", frontmatterOp: "contains", frontmatterValue: "bob", page: 1 }));
-    expect(screen.getByText("No skills match these filters.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Clear filters/i }));
-    const url = new URLSearchParams(window.location.search);
-    expect(url.get("frontmatter_key")).toBeNull();
-    expect(url.get("frontmatter_op")).toBeNull();
-    expect(url.get("frontmatter_value")).toBeNull();
-    expect(url.get("keep")).toBe("yes");
+    expect(chip("fm:metadata.owner")).toHaveTextContent(/Owner\s*contains\s*ali/);
+    expect(screen.getByText("No skills match your filters")).toBeInTheDocument();
+    removeChip("fm:metadata.owner");
+    for (const key of ["frontmatter_key", "frontmatter_op", "frontmatter_value", "page"]) expect(url().get(key)).toBeNull();
+    expect(url().get("keep")).toBe("yes");
     expect(api.list.mock.calls.at(-1)[0]).not.toHaveProperty("frontmatterKey");
   });
 
-  it.each(["bad key", "1", "-1", "1_0", "metadata..owner"])("does not send the invalid frontmatter key %j and says why", (key) => {
+  it("reads a missing owner as Owner is null and sends is_not_set without a value", () => {
+    renderLibrary("?frontmatter_key=metadata.owner&frontmatter_op=is_not_set&frontmatter_value=old");
+    expect(api.list.mock.lastCall[0]).toMatchObject({ frontmatterKey: "metadata.owner", frontmatterOp: "is_not_set" });
+    expect(api.list.mock.lastCall[0]).not.toHaveProperty("frontmatterValue");
+    expect(chip("fm:metadata.owner")).toHaveTextContent(/Owner\s*is null/);
+  });
+
+  it.each(["bad key", "1", "-1", "1_0", "metadata..owner"])("neither sends nor shows the invalid frontmatter key %j", (key) => {
     renderLibrary(`?frontmatter_key=${encodeURIComponent(key)}&frontmatter_value=alice`);
     expect(api.list.mock.calls.at(-1)[0]).not.toHaveProperty("frontmatterKey");
-    expect(screen.getByRole("textbox", { name: "Frontmatter key" })).toHaveAttribute("aria-invalid", "true");
-    expect(screen.getByText("Use letters, digits, _ and -, with dots between nested keys.")).toBeInTheDocument();
+    expect(document.querySelector("[data-filter-chip-column]")).toBeNull();
+    expect(filterButton()).toHaveTextContent(/^Filter$/);
   });
 
   it("names too many frontmatter search terms on the search field instead of offering a retry", () => {
@@ -367,140 +434,209 @@ describe("Skills library", () => {
   it("waits for a value before sending a frontmatter match", () => {
     renderLibrary("?frontmatter_key=metadata.owner");
     expect(api.list.mock.calls.at(-1)[0]).not.toHaveProperty("frontmatterKey");
-    expect(screen.getByRole("textbox", { name: "Frontmatter key" })).not.toHaveAttribute("aria-invalid", "true");
-    fireEvent.change(screen.getByRole("textbox", { name: "Value" }), { target: { value: "alice" } });
-    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ frontmatterKey: "metadata.owner", frontmatterOp: "equals", frontmatterValue: "alice" }));
+    expect(chip("fm:metadata.owner")).toBeNull();
   });
 
-  it.each([['starts with', 'starts_with'], ['ends with', 'ends_with']])('requires a value for %s', (label, op) => {
-    renderLibrary('?frontmatter_key=metadata.owner');
-    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Match' }));
-    fireEvent.click(screen.getByRole('option', { name: label }));
-    expect(api.list.mock.lastCall[0]).not.toHaveProperty('frontmatterOp');
-    fireEvent.change(screen.getByRole('textbox', { name: 'Value' }), { target: { value: 'Ops' } });
-    expect(api.list.mock.lastCall[0]).toMatchObject({ frontmatterOp: op, frontmatterValue: 'Ops' });
+  it("offers a key from the URL outside the built-in list as its own panel row", async () => {
+    renderLibrary("?frontmatter_key=team.lead&frontmatter_op=starts_with&frontmatter_value=Ops");
+    expect(api.list.mock.lastCall[0]).toMatchObject({ frontmatterKey: "team.lead", frontmatterOp: "starts_with", frontmatterValue: "Ops" });
+    expect(chip("fm:team.lead")).toHaveTextContent(/Frontmatter: team\.lead\s*starts with\s*Ops/);
+    fireEvent.click(filterButton());
+    const row = (await screen.findByDisplayValue("Ops")).closest(".MuiStack-root");
+    expect(within(row).getByText("Frontmatter: team.lead")).toBeInTheDocument();
+    expect(within(row).getByRole("combobox")).toHaveTextContent("starts with");
   });
 
-  describe("more filters", () => {
-    const openMoreFilters = () =>
-      fireEvent.click(screen.getByRole("button", { name: "More filters" }));
-    const searchFiles = (value) => {
-      fireEvent.change(screen.getByRole("textbox", { name: "Search file text" }), { target: { value } });
-      fireEvent.click(screen.getByRole("button", { name: "Search files" }));
-    };
-    afterEach(() => {
-      vi.unstubAllEnvs();
-      setSkillTracesOverride(null);
-    });
+  describe("file text search from the search box", () => {
+    afterEach(() => vi.unstubAllEnvs());
+    const fileChip = () => chip("content_search");
 
-    it("applies every evidence filter from page 1 and keeps file text out of the URL", () => {
+    it("hints below 3 characters, then searches inside files on request and keeps the phrase out of the URL", () => {
       vi.stubEnv("VITE_SKILL_CONTENT_SEARCH", "on");
-      setSkillTracesOverride(true);
       api.list.mockReturnValue(listResult({ results: [], count: 0 }));
       renderLibrary("?page=3&sort=name&page_size=50");
-      const trigger = screen.getByRole("button", { name: "More filters" });
-      expect(trigger).toHaveAttribute("aria-expanded", "false");
-      fireEvent.click(trigger);
-      expect(trigger).toHaveAttribute("aria-expanded", "true");
-      expect(screen.getByRole("group", { name: "More filters" })).toHaveAttribute("id", trigger.getAttribute("aria-controls"));
-
-      const field = screen.getByRole("textbox", { name: "Search file text" });
-      fireEvent.change(field, { target: { value: "ab" } });
-      expect(field).toHaveAttribute("aria-invalid", "true");
-      expect(screen.getByText("Enter 3–128 characters without control characters.")).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Search files" })).toBeDisabled();
-      searchFiles(" handoff ");
-      expect(api.list.mock.lastCall[0]).toMatchObject({ contentSearch: "handoff", page: 1 });
-      // The applied phrase, trimmed, is not offered again.
-      expect(screen.getByRole("button", { name: "Search files" })).toBeDisabled();
-
-      fireEvent.click(screen.getByRole("checkbox", { name: "Latest test run failed" }));
-      fireEvent.click(screen.getByRole("checkbox", { name: "Worse after the last label move" }));
-      const days = screen.getByRole("spinbutton", { name: "No loads recorded (days)" });
-      fireEvent.change(days, { target: { value: "31" } });
-      expect(api.list.mock.lastCall[0]).not.toHaveProperty("noRuntimeLoadDays");
-      expect(screen.getByText("Enter 1–30 days.")).toBeInTheDocument();
-      fireEvent.change(days, { target: { value: "7" } });
-      fireEvent.keyDown(screen.getByRole("combobox", { name: "Used by agent" }), { key: "ArrowDown" });
-      fireEvent.click(screen.getByRole("option", { name: "Reader" }));
-      expect(api.list.mock.lastCall[0]).toMatchObject({
-        contentSearch: "handoff", latestTestFailed: true, regressedAfterLastLabelMove: true,
-        noRuntimeLoadDays: 7, usedByAgentId: AGENT_ID, page: 1,
-      });
-      expect(trigger).toHaveAccessibleName("More filters, 5 applied");
-      expect(window.location.search).not.toMatch(/handoff|content_search/);
-
-      fireEvent.click(screen.getByRole("button", { name: /Clear filters/i }));
+      fireEvent.change(searchBox(), { target: { value: "ab" } });
+      expect(screen.getByText("Type 3 or more characters to search inside files too.")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Search inside files/ })).not.toBeInTheDocument();
+      fireEvent.change(searchBox(), { target: { value: " handoff " } });
+      fireEvent.click(screen.getByRole("button", { name: 'Search inside files for "handoff"' }));
+      // Sent without the name search it replaces, from page 1, as the term was never applied as you typed.
+      expect(api.list.mock.lastCall[0]).toMatchObject({ contentSearch: "handoff", search: "", page: 1 });
+      expect(searchBox()).toHaveValue("");
       expect(window.location.search).toBe("?sort=name&page_size=50");
+      expect(fileChip()).toHaveTextContent(/File text\s*contains\s*handoff/);
+      expect(fileChip().closest(".ph-no-capture")).not.toBeNull();
+      expect(screen.getByText("File text search looks in each skill's latest published version.")).toBeInTheDocument();
+      removeChip("content_search");
       expect(api.list.mock.lastCall[0]).not.toHaveProperty("contentSearch");
-      expect(screen.queryByRole("group", { name: "More filters" })).not.toBeInTheDocument();
+      expect(fileChip()).toBeNull();
     });
 
-    it("drops the file-text search when the workspace or user changes", () => {
+    it("searches inside files on Enter and refuses an invalid phrase", () => {
+      vi.stubEnv("VITE_SKILL_CONTENT_SEARCH", "on");
+      renderLibrary();
+      fireEvent.change(searchBox(), { target: { value: "x".repeat(129) } });
+      fireEvent.keyDown(searchBox(), { key: "Enter" });
+      expect(screen.getByText("Enter 3–128 characters without control characters.")).toBeInTheDocument();
+      expect(searchBox()).toHaveAttribute("aria-invalid", "true");
+      expect(api.list.mock.lastCall[0]).not.toHaveProperty("contentSearch");
+      fireEvent.change(searchBox(), { target: { value: "refund window" } });
+      expect(searchBox()).not.toHaveAttribute("aria-invalid", "true");
+      fireEvent.keyDown(searchBox(), { key: "Enter" });
+      expect(api.list.mock.lastCall[0]).toMatchObject({ contentSearch: "refund window" });
+      expect(window.location.search).not.toMatch(/refund|content_search/);
+    });
+
+    it("focuses the search box from the file chip", () => {
+      vi.stubEnv("VITE_SKILL_CONTENT_SEARCH", "on");
+      renderLibrary();
+      fireEvent.change(searchBox(), { target: { value: "handoff" } });
+      fireEvent.keyDown(searchBox(), { key: "Enter" });
+      fireEvent.click(fileChip());
+      expect(searchBox()).toHaveFocus();
+    });
+
+    it("drops the file phrase when the workspace or user changes", () => {
       vi.stubEnv("VITE_SKILL_CONTENT_SEARCH", "on");
       const view = renderLibrary();
-      openMoreFilters();
-      searchFiles("handoff");
+      fireEvent.change(searchBox(), { target: { value: "handoff" } });
+      fireEvent.keyDown(searchBox(), { key: "Enter" });
       expect(api.list.mock.lastCall[0]).toMatchObject({ contentSearch: "handoff" });
       api.scopeKey = "scope-b";
-      view.rerender(<SkillsLibraryView />);
+      view.rerender(libraryUi());
       expect(api.list.mock.lastCall[0]).not.toHaveProperty("contentSearch");
-      expect(screen.queryByRole("textbox", { name: "Search file text" })).not.toBeInTheDocument();
+      expect(fileChip()).toBeNull();
     });
 
-    it("clears the file-text search when it is submitted empty", () => {
-      vi.stubEnv("VITE_SKILL_CONTENT_SEARCH", "on");
+    it("offers file search only when the build turns it on", () => {
       renderLibrary();
-      openMoreFilters();
-      searchFiles("handoff");
-      expect(api.list.mock.lastCall[0]).toMatchObject({ contentSearch: "handoff" });
-      searchFiles("   ");
+      fireEvent.change(searchBox(), { target: { value: "handoff" } });
+      fireEvent.keyDown(searchBox(), { key: "Enter" });
+      expect(screen.queryByRole("button", { name: /Search inside files/ })).not.toBeInTheDocument();
+      expect(screen.queryByText(/search inside files too/)).not.toBeInTheDocument();
       expect(api.list.mock.lastCall[0]).not.toHaveProperty("contentSearch");
     });
+  });
 
-    it("offers file-text search only when the build turns it on", () => {
-      renderLibrary();
-      openMoreFilters();
-      expect(screen.getByRole("combobox", { name: "Used by agent" })).toBeInTheDocument();
-      expect(screen.queryByRole("search", { name: "File text" })).not.toBeInTheDocument();
-      expect(screen.queryByRole("textbox", { name: "Search file text" })).not.toBeInTheDocument();
+  describe("Show", () => {
+    afterEach(() => setSkillTracesOverride(null));
+    const show = () => screen.getByRole("combobox", { name: "Show" });
+    const choose = (name) => {
+      fireEvent.mouseDown(show());
+      fireEvent.click(screen.getByRole("option", { name }));
+    };
+
+    it("sets a preset's params, clears the other presets and keeps tag, agent and search", () => {
+      setSkillTracesOverride(true);
+      renderLibrary(`?search=policy&tag=finance&used_by_agent_id=${AGENT_ID}&latest_test_failed=true&page=2`);
+      expect(show()).toHaveTextContent("Latest test failed");
+      choose("Worse since the last production change");
+      expect(api.list.mock.lastCall[0]).toMatchObject({ label: "production", regressedAfterLastLabelMove: true, tag: "finance", search: "policy", usedByAgentId: AGENT_ID, page: 1 });
+      expect(api.list.mock.lastCall[0]).not.toHaveProperty("latestTestFailed");
+      expect(url().get("regressed_after_last_label_move")).toBe("true");
+      expect(url().get("label")).toBe("production");
+      expect(url().get("latest_test_failed")).toBeNull();
+      expect(url().has("show")).toBe(false);
+      // The regression chip stands in for the production label.
+      expect(chip("last_production_change")).toHaveTextContent(/Last production change\s*=\s*Made it worse/);
+      expect(chip("label")).toBeNull();
+      choose(/^Fetched, not loaded \(7 days\)/);
+      expect(api.list.mock.lastCall[0]).toMatchObject({ noRuntimeLoadDays: 7, label: "" });
+      expect(api.list.mock.lastCall[0]).not.toHaveProperty("regressedAfterLastLabelMove");
+      expect(chip("not_loaded_days")).toHaveTextContent(/Fetched, not loaded \(days\)\s*=\s*7/);
+      choose("All skills");
+      for (const key of ["label", "latest_test_failed", "regressed_after_last_label_move", "no_runtime_load_days"]) expect(url().get(key)).toBeNull();
+      expect(url().get("tag")).toBe("finance");
     });
+
+    it("reads In production from label=production and shows Custom for what no option matches", () => {
+      const view = renderLibrary("?label=production");
+      expect(show()).toHaveTextContent("In production");
+      expect(chip("label")).toHaveTextContent(/Label\s*=\s*production/);
+      view.unmount();
+      renderLibrary("?label=staging");
+      expect(show()).toHaveTextContent("Custom");
+      fireEvent.mouseDown(show());
+      expect(screen.getByRole("option", { name: "Custom" })).toHaveAttribute("aria-disabled", "true");
+    });
+
+    it("offers the load-based options only while skill traces are on", () => {
+      setSkillTracesOverride(false);
+      renderLibrary();
+      fireEvent.mouseDown(show());
+      expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["All skills", "In production", "Latest test failed"]);
+    });
+
+    it.each([
+      ["latest_test_failed=true", "No skill's latest test failed."],
+      ["regressed_after_last_label_move=true&label=production", "No skill got worse after its last production change."],
+      ["no_runtime_load_days=7", "Every skill fetched by an app that reports loads was loaded in the last 7 days."],
+    ])("says what an empty %s means", (search, title) => {
+      setSkillTracesOverride(true);
+      api.list.mockReturnValue(listResult({ results: [], count: 0 }));
+      renderLibrary(`?${search}`);
+      expect(screen.getByText(title)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Clear filters/i })).toBeInTheDocument();
+    });
+  });
+
+  describe("Used by agent", () => {
+    const picker = () => screen.getByRole("combobox", { name: "Used by agent" });
 
     it("asks for agent suggestions only once the list opens", () => {
       renderLibrary();
-      openMoreFilters();
       expect(api.agents).toHaveBeenLastCalledWith("", false);
-      fireEvent.keyDown(screen.getByRole("combobox", { name: "Used by agent" }), { key: "ArrowDown" });
+      fireEvent.keyDown(picker(), { key: "ArrowDown" });
       expect(api.agents).toHaveBeenLastCalledWith("", true);
     });
 
-    it("opens with a linked agent filter showing, sends it and names it once suggestions load", () => {
-      renderLibrary(`?used_by_agent_id=${AGENT_ID}`);
-      expect(api.list.mock.lastCall[0]).toMatchObject({ usedByAgentId: AGENT_ID });
-      expect(screen.getByRole("button", { name: "More filters, 1 applied" })).toHaveAttribute("aria-expanded", "true");
-      const picker = screen.getByRole("combobox", { name: "Used by agent" });
-      expect(picker).toHaveValue(AGENT_ID);
-      fireEvent.keyDown(picker, { key: "ArrowDown" });
-      expect(picker).toHaveValue("Reader");
+    it("sends a picked agent from page 1 and names it in a chip that focuses the picker", () => {
+      renderLibrary("?page=2");
+      fireEvent.keyDown(picker(), { key: "ArrowDown" });
+      fireEvent.click(screen.getByRole("option", { name: "Reader" }));
+      expect(api.list.mock.lastCall[0]).toMatchObject({ usedByAgentId: AGENT_ID, page: 1 });
+      expect(url().get("used_by_agent_id")).toBe(AGENT_ID);
+      expect(chip("used_by_agent_id")).toHaveTextContent(/Used by\s*=\s*Reader/);
+      fireEvent.click(chip("used_by_agent_id"));
+      expect(picker()).toHaveFocus();
+      removeChip("used_by_agent_id");
+      expect(api.list.mock.lastCall[0]).not.toHaveProperty("usedByAgentId");
+      expect(picker()).toHaveValue("");
     });
 
-    it("keeps a picked agent's name when the row is closed and opened again", () => {
-      renderLibrary();
-      openMoreFilters();
-      fireEvent.keyDown(screen.getByRole("combobox", { name: "Used by agent" }), { key: "ArrowDown" });
-      fireEvent.click(screen.getByRole("option", { name: "Reader" }));
-      const trigger = screen.getByRole("button", { name: "More filters, 1 applied" });
-      fireEvent.click(trigger);
-      expect(screen.queryByRole("combobox", { name: "Used by agent" })).not.toBeInTheDocument();
-      fireEvent.click(trigger);
-      expect(screen.getByRole("combobox", { name: "Used by agent" })).toHaveValue("Reader");
+    it("names a linked agent from the first suggestions", () => {
+      renderLibrary(`?used_by_agent_id=${AGENT_ID}`);
       expect(api.list.mock.lastCall[0]).toMatchObject({ usedByAgentId: AGENT_ID });
+      expect(picker()).toHaveValue("Reader");
+      expect(chip("used_by_agent_id")).toHaveTextContent(/Used by\s*=\s*Reader/);
+    });
+
+    it("keeps a linked agent's name, and the text being typed, when a new search has no results yet", async () => {
+      // Like the real hook: a new search key has no data until it loads.
+      api.agents.mockImplementation((search, enabled) => ({
+        data: enabled && search === "" ? [{ id: AGENT_ID, name: "Reader" }] : undefined,
+        isFetching: enabled && search !== "", isError: false,
+      }));
+      renderLibrary(`?used_by_agent_id=${AGENT_ID}`);
+      expect(picker()).toHaveValue("Reader");
+      fireEvent.change(picker(), { target: { value: "Wri" } });
+      await waitFor(() => expect(api.agents).toHaveBeenLastCalledWith("Wri", true));
+      expect(picker()).toHaveValue("Wri");
+      expect(api.list.mock.lastCall[0]).toMatchObject({ usedByAgentId: AGENT_ID });
+      expect(chip("used_by_agent_id")).toHaveTextContent(/Used by\s*=\s*Reader/);
+    });
+
+    it("says an agent alone uses no skills yet", () => {
+      api.list.mockReturnValue(listResult({ results: [], count: 0 }));
+      renderLibrary(`?used_by_agent_id=${AGENT_ID}`);
+      expect(screen.getByText("Reader doesn't use any skills yet.")).toBeInTheDocument();
     });
 
     it("does not send a malformed agent id", () => {
       renderLibrary("?used_by_agent_id=not-an-id");
       expect(api.list.mock.lastCall[0]).not.toHaveProperty("usedByAgentId");
-      expect(screen.getByRole("button", { name: "More filters" })).toHaveAttribute("aria-expanded", "false");
+      expect(chip("used_by_agent_id")).toBeNull();
+      expect(picker()).toHaveValue("");
     });
   });
 
