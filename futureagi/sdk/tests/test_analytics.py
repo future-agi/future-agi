@@ -952,6 +952,43 @@ class TestSimulationAnalyticsView:
         assert eval_averages["avg_fluency"] == 0.85
 
     @pytest.mark.parametrize(
+        ("output_type", "outputs", "expected"),
+        [
+            ("Pass/Fail", (None, "Not applicable"), None),
+            ("score", (None, "Not applicable"), None),
+            ("Pass/Fail", ("Passed", "Not applicable", "Failed"), 50.0),
+            ("score", (0.5, None, 1.0), 75.0),
+            ("Pass/Fail", ("Failed", "Failed"), 0.0),
+        ],
+    )
+    def test_eval_average_counts_only_graded_results(
+        self, sdk_client, test_execution, scenario, output_type, outputs, expected
+    ):
+        for output in outputs:
+            CallExecution.objects.create(
+                test_execution=test_execution,
+                scenario=scenario,
+                status="completed",
+                eval_outputs={
+                    "eval-1": {
+                        "name": "Accuracy",
+                        "output_type": output_type,
+                        "output": output,
+                    },
+                },
+            )
+
+        response = sdk_client.get(
+            ANALYTICS_URL, {"execution_id": str(test_execution.id)}
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        average = response.json()["result"]["eval_averages"]["avg_accuracy"]
+        assert average == expected
+        if expected is not None:
+            assert isinstance(average, float)
+
+    @pytest.mark.parametrize(
         ("eval_rows", "expected_json"),
         [
             (
@@ -1043,7 +1080,7 @@ class TestSimulationAnalyticsView:
                     ("eval-shared", "Tone", "score", None, None, 0),
                     ("eval-other", "Accuracy", "score", 82.5, None, 0),
                 ],
-                '{"avg_tone":0,"avg_accuracy":82.5}',
+                '{"avg_tone":null,"avg_accuracy":82.5}',
             ),
             (
                 [

@@ -13,6 +13,7 @@ from ee.agenthub.deterministic_agent.prompts import (
     VALIDATION_PROMPT,
 )
 from ee.turing.client import TuringClient
+from agentic_eval.core.llm.completion_result import EmptyCompletionError
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.functions import detect_input_type
 from agentic_eval.core.utils.json_utils import extract_dict_from_string
@@ -198,13 +199,14 @@ class DeterministicAgent:
             # Route non-turing requests through the direct litellm wrapper.
             if self.model_config is not None:
                 self.llm = LLM(
+                    is_judge=True,
                     model_name=self.model_config.model_name,
                     temperature=self.model_config.temperature,
                     max_tokens=self.model_config.max_tokens,
                     provider=self.model_config.provider,
                 )
             else:
-                self.llm = LLM(model_name=model_name)
+                self.llm = LLM(model_name=model_name, is_judge=True)
 
     def _is_turing_model(self, model_name: Optional[str]) -> bool:
         # Keep legacy turing_* model aliases working via prefix fallback.
@@ -219,6 +221,7 @@ class DeterministicAgent:
         response_format: Optional[Dict[str, Any]] = None,
         model: Optional[str] = None,
         stage: str = "runtime",
+        retry_empty: bool = False,
     ) -> str:
         # Log request/response metadata for each internal stage.
         logger.debug(
@@ -287,6 +290,11 @@ class DeterministicAgent:
                 response_format=response_format,
                 model=model,
             )
+        except EmptyCompletionError:
+            if not retry_empty:
+                raise
+            # Only validation retries an empty reply with the same judge.
+            return ""
         except Exception as e:
             self._raise_user_facing_error(
                 "deterministic_agent_llm_call_failed",
@@ -328,6 +336,7 @@ class DeterministicAgent:
                 messages=validation_messages,
                 model=model,
                 stage=f"{stage}_retry_{attempt + 1}",
+                retry_empty=True,
             )
             retry_response = (
                 raw_response
@@ -837,6 +846,7 @@ Return ONLY the fixed JSON, nothing else.""",
             messages=validation_messages,
             model=(primary_llm.model_name if primary_llm else None),
             stage="validation",
+            retry_empty=True,
         )
 
         if not response or not response.strip():
@@ -847,7 +857,7 @@ Return ONLY the fixed JSON, nothing else.""",
             )
 
         if not response or not response.strip():
-            self._raise_user_facing_error(
+            logger.error(
                 "deterministic_agent_empty_validation_response_after_retry",
                 stage="validation",
                 model=str(primary_llm.model_name if primary_llm else self.model_name),
@@ -855,6 +865,7 @@ Return ONLY the fixed JSON, nothing else.""",
                 response_preview=self._preview_text(response),
                 **eval_context,
             )
+            raise EmptyCompletionError()
 
         try:
             # Parse and validate the model output contract.

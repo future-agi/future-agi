@@ -26,6 +26,8 @@ from tfc.middleware.workspace_context import (
     get_current_organization,
     get_current_user,
     get_current_workspace,
+    restored_workspace_context,
+    restores_workspace_context,
     set_workspace_context,
     workspace_context,
 )
@@ -120,10 +122,18 @@ class DjangoAPIExecutor:
         arguments: dict[str, Any],
         context: MCPRequestContext,
     ) -> Any:
-        return await sync_to_async(self.execute_sync, thread_sensitive=True)(
-            tool, arguments, context
-        )
+        # On cancellation, sync_to_async can copy the worker's context back
+        # before execute_sync leaves the view and restores its bindings.
+        with restored_workspace_context(
+            workspace=get_current_workspace(),
+            organization=get_current_organization(),
+            user=get_current_user(),
+        ):
+            return await sync_to_async(self.execute_sync, thread_sensitive=True)(
+                tool, arguments, context
+            )
 
+    @restores_workspace_context
     def execute_sync(
         self,
         tool: GeneratedTool,

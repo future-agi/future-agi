@@ -437,11 +437,11 @@ def test_kpis_send_no_analysis_flag_for_a_live_run(
         # The voice run's card counts calls that ran for some time; the rule also
         # counts a chat that completed.
         ({"simulation_call_type": TEXT, "duration_seconds": None}, 15, 14),
-        # The card reads deleted calls too; the rule reads live calls only.
+        # Both counts exclude the deleted voice call.
         (
             {"simulation_call_type": VOICE, "duration_seconds": 30, "deleted": True},
             14,
-            15,
+            14,
         ),
     ],
     ids=["completed_chat", "deleted_call"],
