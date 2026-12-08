@@ -559,6 +559,11 @@ class AgentEvaluator:
     tool-augmented evaluation.
     """
 
+    # Set by a caller whose inputs are read as text (the ask over saved calls): the
+    # text whose size it checked is the text that is sent, so no input is taken for
+    # media or sent as media. Off for every other caller.
+    read_inputs_as_text: bool = False
+
     @staticmethod
     def detect_eval_media(
         input_dict: dict,
@@ -1407,9 +1412,15 @@ class AgentEvaluator:
         )
 
         _input_dict = {key: kwargs.get(key, "") for key in required_keys}
-        _detected_urls, _url_media_types, _url_to_key = (
-            AgentEvaluator.detect_eval_media(_input_dict, raise_on_unfetchable=True)
-        )
+        _detected_urls: list[str]
+        _url_media_types: dict[str, str]
+        _url_to_key: dict[str, str]
+        if self.read_inputs_as_text:
+            _detected_urls, _url_media_types, _url_to_key = [], {}, {}
+        else:
+            _detected_urls, _url_media_types, _url_to_key = (
+                AgentEvaluator.detect_eval_media(_input_dict, raise_on_unfetchable=True)
+            )
         for u in _detected_urls:
             if u not in image_urls:
                 image_urls.append(u)
@@ -1968,7 +1979,9 @@ class AgentEvaluator:
         for key in required_keys:
             if key in kwargs and kwargs[key] not in (None, "", [], {}):
                 value = kwargs[key]
-                placeholder = _media_placeholder(value)
+                placeholder = (
+                    None if self.read_inputs_as_text else _media_placeholder(value)
+                )
                 if placeholder is not None:
                     template_context[key] = placeholder
                     data_display[key] = placeholder
@@ -2340,8 +2353,12 @@ class AgentEvaluator:
         #
         # Media is always downloaded and base64-inlined (remote URL
         # fetchers are unreliable against private S3/Vapi buckets).
-        file_images = _build_openai_media_blocks(
-            image_urls, url_media_types, url_to_key, strict_audio=True
+        file_images = (
+            []
+            if self.read_inputs_as_text
+            else _build_openai_media_blocks(
+                image_urls, url_media_types, url_to_key, strict_audio=True
+            )
         )
         # Kept separate from file_images so GT lands before the case prompt.
         gt_blocks = getattr(self, "_ground_truth_blocks", None) or []
