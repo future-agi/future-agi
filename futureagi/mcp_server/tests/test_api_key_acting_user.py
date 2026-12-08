@@ -4,6 +4,7 @@ import pytest
 
 from accounts.models.user import OrgApiKey
 from accounts.services.key_acting import KeyActing, get_key_acting
+from accounts.services.workspace_membership import create_workspace_membership
 from accounts.tests._api_key_tenant import (
     SYSTEM_KEY_CASES,
     system_key_tenant,
@@ -73,6 +74,16 @@ def test_deleted_key_is_refused():
 @pytest.mark.parametrize("case", list(SYSTEM_KEY_CASES))
 def test_system_key_acts_as_its_user(case):
     key, expected = system_key_tenant(case)
+    if expected is not None:
+        # Which user the key acts as is checked here; the user may open the
+        # key's workspace, whose own rules are covered by the routing tests.
+        create_workspace_membership(
+            workspace=key.workspace,
+            user=expected,
+            role=Level.to_ws_role(Level.WORKSPACE_MEMBER),
+            level=Level.WORKSPACE_MEMBER,
+            is_active=True,
+        )
 
     context = _authenticate(key)
 
