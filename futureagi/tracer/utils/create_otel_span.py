@@ -8,7 +8,7 @@ CH-write path by design; CHSpanReader cannot be applied here.
 """
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import Any, cast
 from uuid import UUID
 
@@ -570,7 +570,7 @@ def contains_id_token(value: object) -> bool:
     return isinstance(value, str) and _ID_TOKEN.search(value) is not None
 
 
-def rejected_id_groups(groups: list[Iterable[tuple[str, str]]]) -> set[int]:
+def rejected_id_groups(groups: Sequence[Iterable[tuple[str, str]]]) -> set[int]:
     """Return all affected span/trace indexes, not just the second claimant.
 
     Each pair reflects its own project's redaction decision. Without a key,
