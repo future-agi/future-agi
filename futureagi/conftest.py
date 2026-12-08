@@ -946,7 +946,8 @@ def _ensure_test_score_tenant_column():
 
 @pytest.fixture(autouse=True, scope="session")
 def _force_flush_cascade():
-    """Force TRUNCATE ... CASCADE in TransactionTestCase teardown.
+    """Force TRUNCATE ... CASCADE in TransactionTestCase teardown, and truncate
+    only the tables that hold rows.
 
     pytest-django's ``transaction=True`` tests fall back to a Django
     ``TransactionTestCase`` whose teardown calls ``connection.ops.sql_flush``
@@ -955,6 +956,12 @@ def _force_flush_cascade():
     a model has FK references from a table outside the truncate set, which
     leaks data into subsequent tests and breaks fixtures relying on a clean
     DB. Forcing CASCADE keeps teardown working across the whole project.
+
+    The flush cost about 1.7 s per transactional test, and most tables are
+    empty. One query finds the tables with rows, and only those are
+    truncated; CASCADE still clears every table that references them. When no
+    table has rows, or the flush resets sequences, every table is truncated as
+    before, so the post_migrate signal and sequence resets are unchanged.
     """
     from django.db.backends.postgresql.operations import DatabaseOperations as _PgOps
 
@@ -963,6 +970,8 @@ def _force_flush_cascade():
     def _cascade_flush(
         self, style, tables, *, reset_sequences=False, allow_cascade=False
     ):
+        if not reset_sequences:
+            tables = _tables_with_rows(self.connection, tables) or tables
         return _original(
             self,
             style,
@@ -976,6 +985,35 @@ def _force_flush_cascade():
         yield
     finally:
         _PgOps.sql_flush = _original
+
+
+def _tables_with_rows(connection, tables):
+    """The tables of ``tables`` a full TRUNCATE ... CASCADE would need to start
+    from: those that hold a row, and those a table outside ``tables`` references
+    (its rows may hold NULL keys, and only CASCADE from here clears them)."""
+    tables = list(tables)
+    if not tables:
+        return []
+    quote = connection.ops.quote_name
+    probe = " UNION ALL ".join(
+        f"SELECT {index} WHERE EXISTS (SELECT 1 FROM {quote(table)})"
+        for index, table in enumerate(tables)
+    )
+    with connection.cursor() as cursor:
+        cursor.execute(probe)
+        found = {index for (index,) in cursor.fetchall()}
+        cursor.execute(
+            "SELECT DISTINCT confrelid::regclass::text FROM pg_constraint "
+            "WHERE contype = 'f' AND confrelid::regclass::text = ANY(%s) "
+            "AND conrelid::regclass::text <> ALL(%s)",
+            [tables, tables],
+        )
+        referenced = {name for (name,) in cursor.fetchall()}
+    return [
+        table
+        for index, table in enumerate(tables)
+        if index in found or table in referenced
+    ]
 
 
 from accounts.models.organization import Organization
