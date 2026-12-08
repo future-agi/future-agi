@@ -63,6 +63,51 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
         ("session_attribute_bool_list", "attrs_bool"),
     )
 
+    def _refuse_logical_messages(self) -> None:
+        """``first_message`` / ``last_message`` aggregate a span's stored
+        ``input``, which is a preview on a compacted side. They have no logical
+        rewrite yet, so a non-emptiness filter or a sort on them refuses while
+        the trajectory store is readable (503) instead of comparing previews.
+        NOT_READY, and a project scope without compacted rows, keep the dev
+        SQL."""
+        from tracer.services.clickhouse.v2 import trajectory_sql
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryHydrationUnavailable,
+        )
+
+        content_ops = {
+            (f.get("filter_config") or f.get("filterConfig") or {}).get("filter_op")
+            or (f.get("filter_config") or f.get("filterConfig") or {}).get("filterOp")
+            for f in self._native_session_filters()
+            if (f.get("column_id") or f.get("columnId")) in self.MESSAGE_FILTER_MAP
+        } - {"is_null", "is_not_null"}
+        sorted_on_message = any(
+            (s.get("column_id") or s.get("columnId")) in self.MESSAGE_FILTER_MAP
+            for s in self.sort_params
+        )
+        if (content_ops or sorted_on_message) and (
+            trajectory_sql.require_logical_reads_for(
+                trajectory_sql.builder_project_ids(self)
+            )
+        ):
+            raise TrajectoryHydrationUnavailable("logical_session_message_unsupported")
+
+    def _has_message_filters(self) -> bool:
+        used = super()._has_message_filters()
+        if used:
+            self._refuse_logical_messages()
+        return used
+
+    def _has_message_sort(self) -> bool:
+        used = super()._has_message_sort()
+        if used:
+            self._refuse_logical_messages()
+        return used
+
+    def _build_having_clauses(self, *, params: dict[str, Any] | None = None) -> str:
+        self._refuse_logical_messages()
+        return super()._build_having_clauses(params=params)
+
     def bind_current_facts(self, read):
         """Borrow a source-qualified publication pin for this builder only.
 
