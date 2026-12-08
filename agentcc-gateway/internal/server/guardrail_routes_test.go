@@ -175,20 +175,29 @@ func TestNativeGenAIRefusesUninspectableToolSchema(t *testing.T) {
 	})
 	for _, action := range []string{"generateContent", "streamGenerateContent"} {
 		for _, tc := range []struct {
-			params string
-			status int
+			text, params string
+			status       int
 		}{
-			{`{"type":"OBJECT"}`, http.StatusForbidden}, // control: the org rule blocks the text
-			{`42`, http.StatusBadRequest},               // the schema cannot be converted
+			{"fixtureword", `{"type":"OBJECT"}`, http.StatusForbidden}, // control: the org rule blocks the text
+			{"fixtureword", `42`, http.StatusBadRequest},               // the parameters are not a schema object
+			// Valid native fields the canonical conversion does not list are
+			// forwarded unchanged, as the body always was.
+			{"hello", `{"type":"OBJECT","properties":{"n":{"type":"INTEGER","format":"int32"}}}`, http.StatusOK},
+			{"hello", `{"type":"OBJECT","properties":{"a":{"type":"STRING"},"b":{"type":"STRING"}},"propertyOrdering":["b","a"]}`, http.StatusOK},
 		} {
-			body := `{"contents":[{"role":"user","parts":[{"text":"fixtureword"}]}],"tools":[{"functionDeclarations":[{"name":"lookup","parameters":` + tc.params + `}]}]}`
+			before := up.served()
+			body := `{"contents":[{"role":"user","parts":[{"text":"` + tc.text + `"}]}],"tools":[{"functionDeclarations":[{"name":"lookup","parameters":` + tc.params + `}]}]}`
 			req := httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-3.8-flash:"+action, strings.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Authorization", "Bearer sk-agentcc-runtime-a")
 			w := httptest.NewRecorder()
 			srv.httpServer.Handler.ServeHTTP(w, req)
-			if w.Code != tc.status || up.served() != 0 {
-				t.Fatalf("%s: status %d, upstream calls %d; want %d and none", action, w.Code, up.served(), tc.status)
+			wantCalls := 0
+			if tc.status == http.StatusOK {
+				wantCalls = 1
+			}
+			if calls := up.served() - before; w.Code != tc.status || calls != wantCalls {
+				t.Fatalf("%s %s: status %d, upstream calls %d; want %d and %d calls: %s", action, tc.params, w.Code, calls, tc.status, wantCalls, w.Body.String())
 			}
 		}
 	}

@@ -8,7 +8,11 @@ import (
 	"strings"
 )
 
-func (fn geminiFuncDecl) canonicalParameters() (json.RawMessage, error) {
+// rawParameters is the one parameter schema a declaration carries, as written,
+// and whether it is JSON Schema (parametersJsonSchema) rather than a native
+// Schema (parameters). Setting both, setting one twice, or a null
+// parametersJsonSchema is an error.
+func (fn geminiFuncDecl) rawParameters() (json.RawMessage, bool, error) {
 	// ProtoJSON null leaves the optional Schema message unset. This does not
 	// apply to parametersJsonSchema, whose value is JSON Schema itself.
 	if bytes.Equal(fn.Parameters, []byte("null")) {
@@ -17,24 +21,35 @@ func (fn geminiFuncDecl) canonicalParameters() (json.RawMessage, error) {
 	raw := fn.ParametersJSONSchema
 	if fn.ProtoParametersJSONSchema != nil {
 		if raw != nil {
-			return nil, fmt.Errorf("duplicate parametersJsonSchema")
+			return nil, false, fmt.Errorf("duplicate parametersJsonSchema")
 		}
 		raw = fn.ProtoParametersJSONSchema
 	}
-	if raw != nil {
-		if fn.Parameters != nil {
-			return nil, fmt.Errorf("parameters and parametersJsonSchema are mutually exclusive")
-		}
-		if bytes.Equal(raw, []byte("null")) {
-			return nil, fmt.Errorf("parametersJsonSchema cannot be null")
-		}
+	if raw == nil {
+		return fn.Parameters, false, nil
+	}
+	if fn.Parameters != nil {
+		return nil, false, fmt.Errorf("parameters and parametersJsonSchema are mutually exclusive")
+	}
+	if bytes.Equal(raw, []byte("null")) {
+		return nil, false, fmt.Errorf("parametersJsonSchema cannot be null")
+	}
+	return raw, true, nil
+}
+
+func (fn geminiFuncDecl) canonicalParameters() (json.RawMessage, error) {
+	raw, jsonSchema, err := fn.rawParameters()
+	if err != nil {
+		return nil, err
+	}
+	if jsonSchema {
 		return raw, nil // Already JSON Schema; its property names and values are opaque.
 	}
-	if fn.Parameters == nil {
+	if raw == nil {
 		return nil, nil
 	}
 	var schema map[string]any
-	dec := json.NewDecoder(bytes.NewReader(fn.Parameters))
+	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	if err := dec.Decode(&schema); err != nil || schema == nil {
 		return nil, fmt.Errorf("parameters must be a schema object")

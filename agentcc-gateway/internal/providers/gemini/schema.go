@@ -57,6 +57,11 @@ func prepareStrictSchema(value any, addedItems *bool) bool {
 			if !prepareStrictSchema(v, addedItems) {
 				return false
 			}
+		case "additionalProperties":
+			// OpenAI and Anthropic strict schemas always carry false here.
+			if _, boolean := v.(bool); !boolean && !prepareStrictSchema(v, addedItems) {
+				return false
+			}
 		case "anyOf", "prefixItems":
 			branches, ok := v.([]any)
 			if !ok {

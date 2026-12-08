@@ -303,6 +303,20 @@ func prepareToolRequest(req *models.ChatCompletionRequest) (*models.ChatCompleti
 	} else {
 		prepared.Tools = slices.Clone(req.Tools)
 	}
+	if !enforcesSchemas(&prepared) {
+		// The schemas go out unenforced, so a strict one has nothing to
+		// preserve here. Translation skips normalizing strict functions, so
+		// drop the keywords Gemini does not accept here, as for any other
+		// function.
+		for i := range prepared.Tools {
+			tool := &prepared.Tools[i]
+			fn := &tool.Function
+			if tool.IsFunction() && fn.Strict != nil && *fn.Strict && len(fn.Parameters) != 0 {
+				fn.Parameters = normalizeToolSchema(fn.Parameters)
+			}
+		}
+		return &prepared, nil
+	}
 	for i := range prepared.Tools {
 		tool := &prepared.Tools[i]
 		fn := &tool.Function
@@ -318,6 +332,29 @@ func prepareToolRequest(req *models.ChatCompletionRequest) (*models.ChatCompleti
 		fn.Parameters = params
 	}
 	return &prepared, nil
+}
+
+// enforcesSchemas reports whether translateRequest sends a mode in which
+// Gemini holds a call to its function's schema: ANY whenever the choice asks
+// for it, or VALIDATED in place of an omitted or AUTO choice when every
+// function is strict. NONE allows no call, and a mixed set under AUTO goes out
+// without schema enforcement.
+func enforcesSchemas(req *models.ChatCompletionRequest) bool {
+	choice, _ := parseToolChoice(req.ToolChoice)
+	if choice != nil && choice.Mode != "AUTO" {
+		return choice.Mode == "ANY"
+	}
+	functions := 0
+	for _, tool := range req.Tools {
+		if !tool.IsFunction() {
+			continue
+		}
+		if tool.Function.Strict == nil || !*tool.Function.Strict {
+			return false
+		}
+		functions++
+	}
+	return functions > 0
 }
 
 // ChatCompletion sends a non-streaming request to Gemini.

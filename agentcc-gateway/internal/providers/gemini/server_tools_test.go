@@ -168,12 +168,18 @@ func TestChatCompletion_FunctionsAndAServerToolTogether(t *testing.T) {
 // as it did before, with no toolConfig and no error.
 func TestChatCompletion_ToolStrictOnTheWire(t *testing.T) {
 	const schema = `{"type":"object","properties":{"city":{"type":"string","enum":["Paris"]}},"required":["city"]}`
+	// OpenAI- and Anthropic-shaped strict tools always close their objects.
+	const closed = `{"type":"object","properties":{"city":{"type":"string","enum":["Paris"]}},"required":["city"],"additionalProperties":false}`
+	// Gemini cannot enforce const, so this is refused only where it is enforced.
+	const unenforceable = `{"type":"object","properties":{"n":{"type":"integer","const":7}},"required":["n"]}`
 	for _, tc := range []struct {
 		name       string
 		tools      string
+		choice     string
 		wantSearch bool
 		wantDecls  int
 		wantMode   string // "" when no toolConfig is sent
+		wantSchema string // the first declaration's schema, when set
 	}{
 		{
 			name:       "strict beside a server tool",
@@ -198,9 +204,33 @@ func TestChatCompletion_ToolStrictOnTheWire(t *testing.T) {
 			tools:     `{"type":"function","function":{"name":"a","strict":true}},{"type":"function","function":{"name":"b","strict":false}}`,
 			wantDecls: 2,
 		},
+		{
+			name:       "all strict and closed",
+			tools:      `{"type":"function","function":{"name":"a","strict":true,"parameters":` + closed + `}},{"type":"function","function":{"name":"b","strict":true,"parameters":` + closed + `}}`,
+			wantDecls:  2,
+			wantMode:   "VALIDATED",
+			wantSchema: closed,
+		},
+		{
+			name:      "mixed set with a closed strict function",
+			tools:     `{"type":"function","function":{"name":"a","strict":true,"parameters":` + closed + `}},{"type":"function","function":{"name":"b"}}`,
+			wantDecls: 2,
+		},
+		{
+			name:      "mixed set leaves a strict schema unenforced",
+			tools:     `{"type":"function","function":{"name":"a","strict":true,"parameters":` + unenforceable + `}},{"type":"function","function":{"name":"b"}}`,
+			wantDecls: 2,
+		},
+		{
+			name:      "tool_choice none leaves a strict schema unenforced",
+			tools:     `{"type":"function","function":{"name":"a","strict":true,"parameters":` + unenforceable + `}}`,
+			choice:    `,"tool_choice":"none"`,
+			wantDecls: 1,
+			wantMode:  "NONE",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			body := `{"model":"gemini-3.6-flash","messages":[{"role":"user","content":"hi"}],"tools":[` + tc.tools + `]`
+			body := `{"model":"gemini-3.6-flash","messages":[{"role":"user","content":"hi"}],"tools":[` + tc.tools + `]` + tc.choice
 			sent := requestSentFor(t, body+`}`)
 			entries := toolsEntries(t, sent)
 			if tc.wantSearch {
@@ -221,6 +251,9 @@ func TestChatCompletion_ToolStrictOnTheWire(t *testing.T) {
 			}
 			if tc.wantSearch && string(decls[0].ParametersJSONSchema) != schema {
 				t.Errorf("schema sent for validation = %s, want %s", decls[0].ParametersJSONSchema, schema)
+			}
+			if tc.wantSchema != "" && string(decls[0].ParametersJSONSchema) != tc.wantSchema {
+				t.Errorf("schema sent for validation = %s, want %s", decls[0].ParametersJSONSchema, tc.wantSchema)
 			}
 			raw, ok := sent["toolConfig"]
 			if tc.wantMode == "" {

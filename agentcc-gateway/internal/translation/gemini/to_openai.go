@@ -23,11 +23,42 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 	return view, drops, nil
 }
 
-// NativeInspectionRequest preserves the message view independently of tool
-// conversion. An error means the request must not be dispatched.
+// NativeInspectionRequest is the inspection view of a body that is forwarded as
+// sent. Nothing in it is converted for another provider: each declared function
+// keeps its name, description and parameter schema as written, so a valid
+// native field the conversion does not list cannot refuse the request. An error
+// means the body is malformed and must not be dispatched.
 func NativeInspectionRequest(body []byte) (*models.ChatCompletionRequest, error) {
-	view, _, err := inspectionRequest(body)
-	return view, err
+	var req geminiRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		return nil, fmt.Errorf("gemini inbound: failed to parse request: %w", err)
+	}
+	view, _ := req.canonicalInput()
+	decls, _, err := req.functionDeclarations()
+	if err != nil {
+		return nil, err
+	}
+	for _, fn := range decls {
+		params, _, err := fn.rawParameters()
+		if err != nil {
+			return nil, fmt.Errorf("gemini inbound: parameters for %q: %w", fn.Name, err)
+		}
+		if params != nil {
+			var schema map[string]json.RawMessage
+			if json.Unmarshal(params, &schema) != nil || schema == nil {
+				return nil, fmt.Errorf("gemini inbound: parameters for %q must be a schema object", fn.Name)
+			}
+		}
+		view.Tools = append(view.Tools, models.Tool{
+			Type: "function",
+			Function: models.ToolFunction{
+				Name:        fn.Name,
+				Description: fn.Description,
+				Parameters:  params,
+			},
+		})
+	}
+	return view, nil
 }
 
 func inspectionRequest(body []byte) (*models.ChatCompletionRequest, []string, error) {
@@ -135,16 +166,18 @@ func (req *geminiRequest) canonicalInput() (*models.ChatCompletionRequest, []str
 	return out, drops
 }
 
-func (req *geminiRequest) appendCanonicalTools(out *models.ChatCompletionRequest) ([]string, error) {
+// functionDeclarations reads the declared functions out of tools[], with a
+// drop for each entry Gemini runs itself.
+func (req *geminiRequest) functionDeclarations() ([]geminiFuncDecl, []string, error) {
+	var decls []geminiFuncDecl
 	var drops []string
-	// ── 5. tools[] ───────────────────────────────────────────────────────────
 	for _, entry := range req.Tools {
 		var raw json.RawMessage
 		for _, key := range slices.Sorted(maps.Keys(entry)) {
 			switch {
 			case key == "functionDeclarations" || key == "function_declarations":
 				if raw != nil {
-					return nil, fmt.Errorf("gemini inbound: duplicate functionDeclarations")
+					return nil, nil, fmt.Errorf("gemini inbound: duplicate functionDeclarations")
 				}
 				raw = entry[key]
 			case models.IsBuiltinCapability(key):
@@ -157,24 +190,34 @@ func (req *geminiRequest) appendCanonicalTools(out *models.ChatCompletionRequest
 		if raw == nil {
 			continue
 		}
-		var decls []geminiFuncDecl
-		if err := json.Unmarshal(raw, &decls); err != nil {
-			return nil, fmt.Errorf("gemini inbound: invalid function declarations: %w", err)
+		var entryDecls []geminiFuncDecl
+		if err := json.Unmarshal(raw, &entryDecls); err != nil {
+			return nil, nil, fmt.Errorf("gemini inbound: invalid function declarations: %w", err)
 		}
-		for _, fn := range decls {
-			params, err := fn.canonicalParameters()
-			if err != nil {
-				return nil, fmt.Errorf("gemini inbound: parameters for %q: %w", fn.Name, err)
-			}
-			out.Tools = append(out.Tools, models.Tool{
-				Type: "function",
-				Function: models.ToolFunction{
-					Name:        fn.Name,
-					Description: fn.Description,
-					Parameters:  params,
-				},
-			})
+		decls = append(decls, entryDecls...)
+	}
+	return decls, drops, nil
+}
+
+func (req *geminiRequest) appendCanonicalTools(out *models.ChatCompletionRequest) ([]string, error) {
+	// ── 5. tools[] ───────────────────────────────────────────────────────────
+	decls, drops, err := req.functionDeclarations()
+	if err != nil {
+		return nil, err
+	}
+	for _, fn := range decls {
+		params, err := fn.canonicalParameters()
+		if err != nil {
+			return nil, fmt.Errorf("gemini inbound: parameters for %q: %w", fn.Name, err)
 		}
+		out.Tools = append(out.Tools, models.Tool{
+			Type: "function",
+			Function: models.ToolFunction{
+				Name:        fn.Name,
+				Description: fn.Description,
+				Parameters:  params,
+			},
+		})
 	}
 
 	// ── 6. toolConfig → tool_choice ──────────────────────────────────────────
