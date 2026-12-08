@@ -3,6 +3,10 @@ import { paths } from "src/routes/paths";
 // The snackbar queue does not survive a full navigation. Carry only a fixed
 // notice id to the new document, never the URL, token or response.
 const storageKey = "passwordSuccessNotice";
+// A notice belongs to the login page load that follows the redirect; one left
+// behind (for example when a signed-in user is sent on to the dashboard) must
+// not show up on a later visit.
+export const NOTICE_MAX_AGE_MS = 30_000;
 const messages = new Map([
   ["reset", "New password set successfully"],
   ["invite", "Password set successfully. Please log in."],
@@ -10,7 +14,7 @@ const messages = new Map([
 
 export function redirectToLoginWithNotice(id, enqueueSnackbar, navigate) {
   try {
-    sessionStorage.setItem(storageKey, id);
+    sessionStorage.setItem(storageKey, JSON.stringify({ id, at: Date.now() }));
   } catch {
     // Without storage, keep the in-memory notice and the replay block.
     enqueueSnackbar(messages.get(id), { variant: "success" });
@@ -21,10 +25,18 @@ export function redirectToLoginWithNotice(id, enqueueSnackbar, navigate) {
 }
 
 export function consumePasswordSuccessNotice(enqueueSnackbar) {
-  const id = sessionStorage.getItem(storageKey);
-  if (!id) return;
+  const stored = sessionStorage.getItem(storageKey);
+  if (!stored) return;
   sessionStorage.removeItem(storageKey);
-  if (messages.has(id)) {
-    enqueueSnackbar(messages.get(id), { variant: "success" });
+  let notice;
+  try {
+    notice = JSON.parse(stored);
+  } catch {
+    return;
+  }
+  const age = Date.now() - Number(notice?.at);
+  if (!(age >= 0 && age <= NOTICE_MAX_AGE_MS)) return;
+  if (messages.has(notice?.id)) {
+    enqueueSnackbar(messages.get(notice.id), { variant: "success" });
   }
 }

@@ -179,6 +179,34 @@ describe("login return path", () => {
   });
 });
 
+describe("invitation accept step", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+  });
+
+  it.each([
+    ["an accepted link", () => mocks.get.mockResolvedValueOnce({ data: {} })],
+    [
+      "a link for another signed-in user",
+      () =>
+        mocks.get.mockRejectedValueOnce({ code: "authenticated_user_mismatch" }),
+    ],
+  ])("replaces the accept step in history for %s", async (_, respond) => {
+    window.history.replaceState({}, "", "/auth/jwt/invitation/accept/id/example");
+    const before = window.history.length;
+    respond();
+    renderLogin();
+    await waitFor(() =>
+      expect(window.location.pathname).toBe(
+        "/auth/jwt/invitation/set-password/id/example",
+      ),
+    );
+    // Back from the next page skips the used link.
+    expect(window.history.length).toBe(before);
+  });
+});
+
 describe("login UTM params", () => {
   beforeEach(() => {
     vi.clearAllMocks();

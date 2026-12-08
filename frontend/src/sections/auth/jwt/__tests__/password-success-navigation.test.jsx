@@ -98,6 +98,33 @@ it.each([
   expect(enqueue).toHaveBeenCalledExactlyOnceWith(message, { variant: "success" });
 });
 
+it.each([
+  ["an expired", () => JSON.stringify({ id: "reset", at: Date.now() - 60_000 })],
+  ["a future-dated", () => JSON.stringify({ id: "reset", at: Date.now() + 60_000 })],
+  ["an unreadable", () => "reset"],
+  ["an unknown", () => JSON.stringify({ id: "other", at: Date.now() })],
+])("drops %s stored notice without showing it", (_, stored) => {
+  sessionStorage.setItem("passwordSuccessNotice", stored());
+  const enqueue = vi.fn();
+  consumePasswordSuccessNotice(enqueue);
+  expect(enqueue).not.toHaveBeenCalled();
+  expect(sessionStorage.getItem("passwordSuccessNotice")).toBeNull();
+});
+
+it.each([
+  [false, "Update Password"],
+  [true, "Set Password & Continue"],
+])("keeps the submit busy while the page leaves (invite: %s)", async (invite, button) => {
+  mocks.post.mockResolvedValue({ status: 200, data: {} });
+  if (invite) mocks.login.mockResolvedValue(undefined);
+  await submitPassword(
+    invite ? <InviteAcceptedPage /> : <ResetPasswordView />,
+    button,
+  );
+  await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+  expect(screen.getByRole("button", { name: button })).toBeDisabled();
+});
+
 it("keeps the in-memory success toast when a storage write fails", () => {
   const enqueue = vi.fn();
   const navigate = vi.fn();
