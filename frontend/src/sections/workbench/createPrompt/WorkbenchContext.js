@@ -34,6 +34,7 @@ export const PromptWorkbenchContext = React.createContext({
   valuesChanged: false,
   setValuesChanged: (value) => {},
   promptGeneratingStatus: false,
+  admissionPending: [],
   results: [],
   modelConfig: { ...modelConfigDefault },
   // setModelConfig: (pre) => {},

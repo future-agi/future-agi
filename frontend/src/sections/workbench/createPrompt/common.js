@@ -4,6 +4,11 @@ import { normalizeModelOption } from "src/components/custom-model-dropdown/commo
 import { normalizeContentBlocks } from "src/components/PromptCards/common";
 import { extractVariables } from "./Playground/common";
 
+export const isPromptRunBusy = (error) =>
+  error?.code === "PROMPT_RUN_IN_PROGRESS";
+export const PROMPT_RUN_BUSY_MESSAGE =
+  "A run is already in progress for this version.";
+
 export function normalizeMessagesForLoad(messages) {
   if (!Array.isArray(messages)) return [];
   return messages.map((message) => ({

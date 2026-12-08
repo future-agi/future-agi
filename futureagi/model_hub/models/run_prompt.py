@@ -295,6 +295,16 @@ class PromptVersion(BaseModel):
 
         super().save(*args, **kwargs)
 
+    def indexed_output_buffers(self, row_count):
+        """Keep unselected rows and leave space for newly added inputs."""
+
+        def padded(saved):
+            if not isinstance(saved, list):
+                saved = [] if saved is None else [saved]
+            return saved + [None] * max(0, row_count - len(saved))
+
+        return padded(self.output), padded(self.metadata)
+
     def add_label(self, label):
         """Add a label to this prompt version, preventing duplicates"""
         if not self.labels.filter(id=label.id).exists():

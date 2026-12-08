@@ -41,6 +41,7 @@ class PromptRunConfigurationSerializer(serializers.Serializer):
 class PromptRunRequestSerializer(serializers.Serializer):
     name = serializers.CharField(required=False)
     version = serializers.CharField(required=False)
+    client_run_id = serializers.UUIDField(required=False)
     prompt_config = PromptRunConfigurationSerializer(
         many=True, required=False, allow_empty=False
     )
@@ -57,6 +58,8 @@ class PromptRunRequestSerializer(serializers.Serializer):
     run_index = serializers.IntegerField(required=False, allow_null=True, min_value=0)
 
     def validate(self, data):
+        if data.get("is_run") and not data.get("version"):
+            raise serializers.ValidationError({"version": "A run requires a version."})
         if not data.get("version") and not data.get("prompt_config"):
             raise serializers.ValidationError(
                 "Supply a version or a nonempty prompt_config."
@@ -73,9 +76,26 @@ class PromptVersionsQuerySerializer(serializers.Serializer):
 
 class PromptRunStatusQuerySerializer(serializers.Serializer):
     template_version = serializers.CharField(required=False, allow_blank=True)
+    attempt_id = serializers.UUIDField(required=False)
+
+    def validate(self, data):
+        if data.get("attempt_id") and not data.get("template_version"):
+            raise serializers.ValidationError("An attempt requires a template_version.")
+        return data
 
 
 class PromptRunStatusResultSerializer(serializers.Serializer):
+    attempt_id = serializers.UUIDField(required=False)
+    output_indices = serializers.ListField(
+        child=serializers.IntegerField(min_value=0),
+        required=False,
+        help_text="Zero-based input rows for this attempt's output and metadata.",
+    )
+    output_row_count = serializers.IntegerField(
+        min_value=0,
+        required=False,
+        help_text="Number of saved rows before filtering to this attempt's answers.",
+    )
     status = serializers.CharField(allow_null=True)
     error_message = serializers.CharField(allow_null=True, allow_blank=True)
     executions_result = PromptHistoryExecutionSerializer()

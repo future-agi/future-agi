@@ -6,6 +6,7 @@ import React, {
   useRef,
 } from "react";
 import PropTypes from "prop-types";
+import { v4 as uuidv4 } from "uuid";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "react-router";
 import axios, { endpoints } from "src/utils/axios";
@@ -25,6 +26,8 @@ import {
   normalizeConfigurationForLoad,
   normalizeConfigurationForSave,
   normalizeMessagesForLoad,
+  isPromptRunBusy,
+  PROMPT_RUN_BUSY_MESSAGE,
   runPromptOverSocket,
 } from "./common";
 import logger from "src/utils/logger";
@@ -35,6 +38,9 @@ const PROMPT_RUN_STATUS_TIMEOUT_MS = 120000;
 const PROMPT_RUN_STATUS_INTERVAL_MS = 2500;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const isRunAcceptedFrame = (frame) =>
+  frame?.type === "execution_started" || frame?.type === "run_prompt";
 
 const unwrapApiPayload = (payload) =>
   payload?.data?.result ?? payload?.data ?? payload?.result ?? payload;
@@ -56,21 +62,33 @@ const buildPromptRunOutput = (runStatus) => {
   const outputFormat =
     result.prompt_config_snapshot?.configuration?.output_format || "string";
 
-  return outputs
-    .filter((output) => output !== null && output !== undefined)
-    .map((output, index) => {
-      const metadata = metadataRows[index] || {};
-      return {
+  const rows = [];
+  outputs.forEach((output, index) => {
+    if (output === null || output === undefined) return;
+    const rowIndex = payload.output_indices?.[index] ?? index;
+    const metadata = metadataRows[index];
+    rows[rowIndex] = {
+      id: getRandomId(),
+      text: typeof output === "string" ? output : JSON.stringify(output),
+      metadata: {
+        cost: metadata?.cost?.total_cost,
+        tokens: metadata?.usage?.total_tokens,
+        responseTime: metadata?.response_time,
+      },
+      outputFormat,
+    };
+  });
+
+  return Array.from(
+    { length: payload.output_row_count ?? rows.length },
+    (_, index) =>
+      rows[index] ?? {
         id: getRandomId(),
-        text: typeof output === "string" ? output : JSON.stringify(output),
-        metadata: {
-          cost: metadata?.cost?.total_cost,
-          tokens: metadata?.usage?.total_tokens,
-          responseTime: metadata?.response_time,
-        },
+        text: "",
+        status: "error",
         outputFormat,
-      };
-    });
+      },
+  );
 };
 
 const WorkbenchProvider = ({ children }) => {
@@ -99,6 +117,25 @@ const WorkbenchProvider = ({ children }) => {
   );
   const selectedVersionsRef = useRef(selectedVersions);
   selectedVersionsRef.current = selectedVersions;
+
+  // State drives the editor lock; callbacks (including old poll promises) read
+  // the same map synchronously so a Stop or a later Run takes effect immediately.
+  const attemptsRef = useRef({});
+  const [attempts, setAttempts] = useState(attemptsRef.current);
+  const setAttempt = useCallback((index, attempt) => {
+    const next = { ...attemptsRef.current, [index]: attempt };
+    attemptsRef.current = next;
+    setAttempts(next);
+  }, []);
+  const ownsColumn = useCallback(
+    (index, attempt) =>
+      attempt &&
+      mountedRef.current &&
+      promptIdRef.current === attempt.promptId &&
+      selectedVersionsRef.current[index]?.version === attempt.version &&
+      attemptsRef.current[index]?.runId === attempt.runId,
+    [],
+  );
   const [prompts, setPrompts] = useState([]);
   const [placeholders, setPlaceholders] = useState([]);
   const [placeholderData, setPlaceholderData] = useState({});
@@ -152,16 +189,6 @@ const WorkbenchProvider = ({ children }) => {
   // Skip the next getPrompt(latest) load when collapsing compare -> single.
   const skipLatestLoadOnce = useRef(false);
   const promptStreamUrl = usePromptStreamUrl();
-
-  // Close all active sockets on unmount to prevent leaks
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      Object.values(activeSocketsRef.current).forEach((s) => s?.close());
-      activeSocketsRef.current = {};
-    };
-  }, []);
 
   // const { socket, sendMessage: sendSocketMessage } = useSocket();
   const { enqueueSnackbar } = useSnackbar();
@@ -380,22 +407,64 @@ const WorkbenchProvider = ({ children }) => {
     stoppedIds.current.push(id);
   }, []);
 
-  const closeSocketByIndex = useCallback((index) => {
-    // Stop Generating closes run-/compare- sockets; that also cancels a run that
-    // is still waiting for its save and has no socket yet.
-    const pendingTarget = /^(?:run|compare)-(\d+)$/.exec(index);
-    const pendingRun =
-      pendingTarget && pendingRunsRef.current.get(Number(pendingTarget[1]));
-    if (pendingRun) pendingRun.stopped = true;
-    const socket = activeSocketsRef.current[index];
-    if (socket) {
-      socket.onerror = null;
-      socket.onclose = null;
-      socket.onmessage = null;
-      socket.close();
-      delete activeSocketsRef.current[index];
-    }
+  const disconnectSocket = useCallback((key, abandon = false) => {
+    const active = activeSocketsRef.current[key];
+    if (!active) return;
+    const { socket } = active;
+    socket.onopen = null;
+    socket.onerror = null;
+    socket.onclose = null;
+    socket.onmessage = null;
+    if (abandon) active.abandon();
+    socket.close();
+    delete activeSocketsRef.current[key];
   }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      Object.keys(activeSocketsRef.current).forEach((key) =>
+        disconnectSocket(key, true),
+      );
+    };
+  }, [disconnectSocket]);
+
+  const closeSocketByIndex = useCallback(
+    (key) => {
+      const match = /^(?:run|compare)-(\d+)$/.exec(key);
+      if (match) {
+        const index = Number(match[1]);
+        const pending = pendingRunsRef.current.get(index);
+        if (pending) pending.stopped = true;
+        setAttempt(index, null);
+      }
+      disconnectSocket(key, true);
+    },
+    [disconnectSocket, setAttempt],
+  );
+
+  // Retire a displaced attempt when the selection changes, not when its old
+  // response arrives. Returning to that version must not revive its poll.
+  useEffect(() => {
+    Object.entries(attemptsRef.current).forEach(([key, attempt]) => {
+      const index = Number(key);
+      if (!attempt || ownsColumn(index, attempt)) return;
+      disconnectSocket(`run-${index}`, true);
+      disconnectSocket(`compare-${index}`, true);
+      setAttempt(index, null);
+      if (selectedVersions[index] && !pendingRunsRef.current.has(index)) {
+        setLoadingStatusByIndex(index, false);
+      }
+    });
+  }, [
+    id,
+    selectedVersions,
+    ownsColumn,
+    disconnectSocket,
+    setAttempt,
+    setLoadingStatusByIndex,
+  ]);
 
   const setWsData = useCallback(
     (event) => {
@@ -679,10 +748,29 @@ const WorkbenchProvider = ({ children }) => {
     }
   }, [data]);
 
+  // Keep the previous answer and draft flag until a transport confirms admission.
+  const markRunAccepted = (index, attempt) => {
+    if (!ownsColumn(index, attempt) || !attemptsRef.current[index].pending) {
+      return;
+    }
+    setAttempt(index, { ...attempt, pending: false });
+    setResultsByIndex(index, {
+      output: [],
+      isAnimating: true,
+      outputFormat: "string",
+    });
+    setSelectedVersionByIndex(index, (previous) => ({
+      ...previous,
+      isDraft: false,
+    }));
+  };
+
   const { mutate: compareRun } = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (dispatched) => {
       // Create promises for all versions in parallel
-      const promises = selectedVersions.map(({ version }, versionIndex) => {
+      const promises = dispatched.map((attempt, versionIndex) => {
+        if (!ownsColumn(versionIndex, attempt)) return Promise.resolve(null);
+        const { version } = attempt;
         return new Promise((resolve, reject) => {
           const comparePayload = {
             type: "run_template",
@@ -696,38 +784,53 @@ const WorkbenchProvider = ({ children }) => {
             url: promptStreamUrl,
             payload: { ...comparePayload },
             onMessage: (data) => {
-              const shouldShowCompleted =
-                data?.streaming_status === "all_completed";
-
-              if (!shouldShowCompleted) {
+              if (!ownsColumn(versionIndex, attempt)) {
+                resolve(null);
+                return;
+              }
+              if (data?.type === "error" || isPromptRunBusy(data)) {
+                const error = isPromptRunBusy(data)
+                  ? PROMPT_RUN_BUSY_MESSAGE
+                  : data.message || "Prompt run failed.";
+                enqueueSnackbar(error, { variant: "error" });
+                reject({ version, error });
+                return;
+              }
+              if (isRunAcceptedFrame(data)) {
+                markRunAccepted(versionIndex, attempt);
+              }
+              if (data?.streaming_status === "all_completed") {
+                disconnectSocket(`compare-${versionIndex}`);
+                streamingIds.current[version] = null;
+                runningVersionIndexMapping.current[version] = null;
+                queryClient.invalidateQueries({
+                  queryKey: ["prompt-versions", id],
+                });
+                resolve({ version, data });
+              } else {
                 setWsData(data);
               }
-
-              if (data?.streaming_status === "all_completed") {
-                closeSocketByIndex(`compare-${versionIndex}`);
-                resolve({ version, data });
-              }
             },
-            onError: (err) => {
-              closeSocketByIndex(`compare-${versionIndex}`);
-              reject({ version, error: err });
-            },
+            onError: (err) => reject({ version, error: err }),
             onClose: (event) => {
-              // Server-initiated auth-fail closes: settle the version's
-              // Promise, clear its spinner, and surface the reason so
-              // Promise.allSettled + the UI don't hang.
-              handleAuthFailClose({
+              const handled = handleAuthFailClose({
                 event,
-                cleanup: () => {
-                  closeSocketByIndex(`compare-${versionIndex}`);
-                  setLoadingStatusByIndex(versionIndex, false);
-                },
                 reject,
                 buildRejection: (reason) => ({ version, error: reason }),
               });
+              if (!handled) reject({ version, error: "Prompt stream closed." });
             },
           });
-          activeSocketsRef.current[`compare-${versionIndex}`] = socket;
+          activeSocketsRef.current[`compare-${versionIndex}`] = {
+            socket,
+            abandon: () => resolve(null),
+          };
+        }).finally(() => {
+          if (ownsColumn(versionIndex, attempt)) {
+            disconnectSocket(`compare-${versionIndex}`);
+            setAttempt(versionIndex, null);
+            setLoadingStatusByIndex(versionIndex, false);
+          }
         });
       });
 
@@ -752,11 +855,6 @@ const WorkbenchProvider = ({ children }) => {
         return { successful, failed };
       } catch (err) {
         throw err;
-      }
-    },
-    onSuccess: (results) => {
-      for (const success of results.successful) {
-        setWsData(success.data);
       }
     },
   });
@@ -934,43 +1032,44 @@ const WorkbenchProvider = ({ children }) => {
   );
 
   const pollPromptRunStatus = useCallback(
-    async (index) => {
-      const selectedVersion = selectedVersions[index];
+    async (index, attempt, attemptId) => {
+      if (!attemptId) throw new Error("No status receipt for this prompt run.");
       const startedAt = Date.now();
-      let lastPayload = null;
 
-      while (Date.now() - startedAt < PROMPT_RUN_STATUS_TIMEOUT_MS) {
+      while (ownsColumn(index, attempt)) {
         const response = await axios.get(
-          endpoints.develop.runPrompt.getStatus(id),
+          endpoints.develop.runPrompt.getStatus(attempt.promptId),
           {
-            params: { template_version: selectedVersion?.version },
+            params: { template_version: attempt.version, attempt_id: attemptId },
           },
         );
-        lastPayload = unwrapApiPayload(response);
-        const outputs = buildPromptRunOutput(lastPayload);
+        const lastPayload = unwrapApiPayload(response);
+        if (lastPayload?.attempt_id !== attemptId) {
+          throw new Error("Status did not match this prompt run.");
+        }
         const status = String(lastPayload?.status || "").toLowerCase();
         const errorMessage =
           lastPayload?.error_message ||
           lastPayload?.executions_result?.error_message;
 
-        // Return only once the run has completed — the backend streams
-        // partial output while status is still "running".
-        if (status === "completed" && outputs.length > 0) {
-          return lastPayload;
-        }
-
         if (status === "failed" || errorMessage) {
           throw new Error(errorMessage || "Prompt run failed.");
         }
+        if (status === "completed") return lastPayload;
 
-        await sleep(PROMPT_RUN_STATUS_INTERVAL_MS);
+        // Poll once at the deadline: the queue lease can expire at that instant.
+        const remaining =
+          PROMPT_RUN_STATUS_TIMEOUT_MS - (Date.now() - startedAt);
+        if (remaining <= 0) {
+          throw new Error(
+            "Timed out waiting for this run. Check the version history.",
+          );
+        }
+        await sleep(Math.min(PROMPT_RUN_STATUS_INTERVAL_MS, remaining));
       }
-
-      throw new Error(
-        `Timed out waiting for prompt run output: ${JSON.stringify(lastPayload)}`,
-      );
+      return null;
     },
-    [id, selectedVersions],
+    [ownsColumn],
   );
 
   const applyPromptRunStatus = useCallback(
@@ -989,19 +1088,33 @@ const WorkbenchProvider = ({ children }) => {
   );
 
   const runPromptTemplateOverHttp = useCallback(
-    async ({ index, startRun }) => {
+    async ({ index, attempt, socketAttemptId, startRun, onAccepted }) => {
+      let attemptId = socketAttemptId;
       if (startRun) {
-        const payload = getSaveTemplatePayload(index, "prompt");
-        await axios.post(
+        const response = await axios.post(
           endpoints.develop.runPrompt.runTemplatePrompt(id),
-          payload,
+          {
+            ...getSaveTemplatePayload(index, "prompt"),
+            client_run_id: attempt.runId,
+          },
         );
+        // Both a new submission and a 202 handoff identify the admitted worker.
+        attemptId = unwrapApiPayload(response)?.attempt_id;
+        onAccepted();
       }
-      const runStatus = await pollPromptRunStatus(index);
-      applyPromptRunStatus(index, runStatus);
+      const runStatus = await pollPromptRunStatus(index, attempt, attemptId);
+      if (runStatus && ownsColumn(index, attempt)) {
+        applyPromptRunStatus(index, runStatus);
+      }
       return runStatus;
     },
-    [applyPromptRunStatus, getSaveTemplatePayload, id, pollPromptRunStatus],
+    [
+      applyPromptRunStatus,
+      getSaveTemplatePayload,
+      id,
+      ownsColumn,
+      pollPromptRunStatus,
+    ],
   );
 
   const { mutateAsync: saveOrRunPromptTemplate } = useMutation({
@@ -1031,13 +1144,19 @@ const WorkbenchProvider = ({ children }) => {
      * @param {Object} data
      * @returns
      */
-    mutationFn: ({ index }) => {
-      const payload = getRunTemplatePayload(index);
+    mutationFn: ({ index, attempt }) => {
+      if (!ownsColumn(index, attempt)) return Promise.resolve(null);
+      const payload = {
+        ...getRunTemplatePayload(index),
+        client_run_id: attempt.runId,
+      };
+      const onAccepted = () => markRunAccepted(index, attempt);
 
       return new Promise((resolve, reject) => {
         let completed = false;
         let fallbackStarted = false;
-        let receivedSocketMessage = false;
+        let receivedAdmission = false;
+        let socketAttemptId = null;
         let fallbackTimer = null;
 
         const clearFallbackTimer = () => {
@@ -1051,7 +1170,11 @@ const WorkbenchProvider = ({ children }) => {
           if (completed || fallbackStarted) return;
           fallbackStarted = true;
           clearFallbackTimer();
-          closeSocketByIndex(`run-${index}`);
+          if (!ownsColumn(index, attempt)) {
+            resolve(null);
+            return;
+          }
+          disconnectSocket(`run-${index}`);
           logger.warn(
             "Prompt stream unavailable; falling back to run polling.",
             {
@@ -1063,11 +1186,18 @@ const WorkbenchProvider = ({ children }) => {
             const runStatus = await runPromptTemplateOverHttp({
               index,
               startRun,
+              socketAttemptId,
+              attempt,
+              onAccepted,
             });
             completed = true;
             resolve(runStatus);
           } catch (error) {
-            reject(error);
+            reject(
+              isPromptRunBusy(error)
+                ? new Error(PROMPT_RUN_BUSY_MESSAGE)
+                : error,
+            );
           }
         };
 
@@ -1081,7 +1211,7 @@ const WorkbenchProvider = ({ children }) => {
 
         fallbackTimer = setTimeout(() => {
           fallbackToHttpPolling({
-            startRun: !receivedSocketMessage,
+            startRun: !receivedAdmission,
             reason: "prompt_stream_timeout",
           });
         }, PROMPT_RUN_SOCKET_FALLBACK_MS);
@@ -1092,13 +1222,36 @@ const WorkbenchProvider = ({ children }) => {
             url: promptStreamUrl,
             payload,
             onMessage: (data) => {
-              if (!receivedSocketMessage) clearFallbackTimer();
-              receivedSocketMessage = true;
+              if (!ownsColumn(index, attempt)) {
+                clearFallbackTimer();
+                resolve(null);
+                return;
+              }
+              if (data?.type === "error" || isPromptRunBusy(data)) {
+                completed = true;
+                clearFallbackTimer();
+                disconnectSocket(`run-${index}`);
+                reject(
+                  new Error(
+                    isPromptRunBusy(data)
+                      ? PROMPT_RUN_BUSY_MESSAGE
+                      : data.message || "Prompt run failed.",
+                  ),
+                );
+                return;
+              }
+
+              if (isRunAcceptedFrame(data) && !receivedAdmission) {
+                receivedAdmission = true;
+                socketAttemptId = data.attempt_id;
+                clearFallbackTimer();
+                onAccepted();
+              }
               setWsData(data);
               if (data?.streaming_status === "all_completed") {
                 completed = true;
                 clearFallbackTimer();
-                closeSocketByIndex(`run-${index}`);
+                disconnectSocket(`run-${index}`);
                 resolve(data);
               }
             },
@@ -1108,7 +1261,7 @@ const WorkbenchProvider = ({ children }) => {
                 { variant: "warning" },
               );
               fallbackToHttpPolling({
-                startRun: !receivedSocketMessage,
+                startRun: !receivedAdmission,
                 reason: typeof err === "string" ? err : "prompt_stream_error",
               });
             },
@@ -1121,7 +1274,7 @@ const WorkbenchProvider = ({ children }) => {
                 cleanup: () => {
                   completed = true;
                   clearFallbackTimer();
-                  closeSocketByIndex(`run-${index}`);
+                  disconnectSocket(`run-${index}`);
                   setLoadingStatusByIndex(index, false);
                 },
                 reject,
@@ -1129,13 +1282,19 @@ const WorkbenchProvider = ({ children }) => {
               if (handled) return;
               if (!completed) {
                 fallbackToHttpPolling({
-                  startRun: !receivedSocketMessage,
+                  startRun: !receivedAdmission,
                   reason: "prompt_stream_closed",
                 });
               }
             },
           });
-          activeSocketsRef.current[`run-${index}`] = socket;
+          activeSocketsRef.current[`run-${index}`] = {
+            socket,
+            abandon: () => {
+              clearFallbackTimer();
+              resolve(null);
+            },
+          };
         } catch (error) {
           fallbackToHttpPolling({
             startRun: true,
@@ -1144,8 +1303,11 @@ const WorkbenchProvider = ({ children }) => {
         }
       });
     },
-    onError: (error, variables) => {
-      const index = variables?.index ?? 0;
+    onSettled: (_data, _error, { index, attempt }) => {
+      if (ownsColumn(index, attempt)) setAttempt(index, null);
+    },
+    onError: (error, { index, attempt }) => {
+      if (!ownsColumn(index, attempt)) return;
       setLoadingStatusByIndex(index, false);
       setResultsByIndex(index, (previous) => ({
         ...previous,
@@ -1329,6 +1491,9 @@ const WorkbenchProvider = ({ children }) => {
   }, [templateFormat]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onRestoreVersion = (version) => {
+    closeSocketByIndex("run-0");
+    closeSocketByIndex("compare-0");
+    setLoadingStatusByIndex(0, false);
     setSelectedVersionByIndex(0, (prev) => {
       return {
         ...prev,
@@ -1542,8 +1707,14 @@ const WorkbenchProvider = ({ children }) => {
   };
 
   const removeFromCompare = (index) => {
-    closeSocketByIndex(`compare-${index}`);
-    closeSocketByIndex(`run-${index}`);
+    // Socket callbacks and polls captured their positions at dispatch. Retire
+    // shifted attempts before their spinners are moved to a different index.
+    selectedVersions.forEach((_, i) => {
+      if (i !== index && !(i > index && attemptsRef.current[i])) return;
+      closeSocketByIndex(`compare-${i}`);
+      closeSocketByIndex(`run-${i}`);
+      setLoadingStatusByIndex(i, false);
+    });
     setSelectedVersions((pre) => {
       const newPre = [...pre];
       newPre.splice(index, 1);
@@ -1594,7 +1765,14 @@ const WorkbenchProvider = ({ children }) => {
     // Runs carry only a version: the backend must have the latest saved model.
     const run = { stopped: false };
     const pending = pendingRunsRef.current;
-    targets.forEach((target) => pending.set(target, run));
+    targets.forEach((target) => {
+      if (attemptsRef.current[target]) {
+        disconnectSocket(`run-${target}`, true);
+        disconnectSocket(`compare-${target}`, true);
+        setAttempt(target, null);
+      }
+      pending.set(target, run);
+    });
     let saveError = null;
     try {
       // Edits typed while a save is in flight queue another save of the same
@@ -1658,59 +1836,46 @@ const WorkbenchProvider = ({ children }) => {
       return;
     }
 
-    // If no index we run all
-    if (index === undefined) {
-      runningVersionIndexMapping.current = selectedVersions.reduce(
-        (acc, version, index) => {
-          acc[version.version] = index;
-          return acc;
-        },
-        {},
-      );
-      // Functional update: do not revert column changes made during the save.
-      setSelectedVersions((current) =>
-        current.map((version) => {
-          if (!version.isDraft) {
-            return { ...version };
-          }
-          return {
-            ...version,
-            isDraft: false,
-          };
-        }),
-      );
-      setResults(
-        selectedVersions?.map(() => ({ output: [], isAnimating: true })),
-      );
-      if (selectedVersions.length > 1) {
-        compareRun();
-      } else {
-        runPromptTemplate({ isRun: true, index: 0 });
-      }
-      return;
+    const dispatched = targets.map((target) => {
+      const version = current[target].version;
+      const attempt = { promptId, version, runId: uuidv4(), pending: true };
+      runningVersionIndexMapping.current[version] = target;
+      setAttempt(target, attempt);
+      return attempt;
+    });
+    if (index === undefined && targets.length > 1) {
+      compareRun(dispatched);
+    } else {
+      runPromptTemplate({ index: index ?? 0, attempt: dispatched[0] });
     }
-
-    setResultsByIndex(index, {
-      output: [],
-      isAnimating: true,
-      outputFormat: "string",
-    });
-    setSelectedVersionByIndex(index, (pre) => {
-      runningVersionIndexMapping.current = {
-        ...(runningVersionIndexMapping.current || {}),
-        [pre.version]: index,
-      };
-      if (!pre.isDraft) {
-        return { ...pre };
-      }
-      return { ...pre, isDraft: false };
-    });
-
-    runPromptTemplate({ isRun: true, index });
   };
+
+  // Shared inputs (variables, format and bulk edits) can change multiple run
+  // payloads. Refuse those writes as a unit instead of queuing a partial save.
+  const blockAdmissionEdit = useCallback(
+    (index) => {
+      const pending = (i) => {
+        const attempt = attemptsRef.current[i];
+        return attempt?.pending && ownsColumn(i, attempt);
+      };
+      const blocked =
+        index === undefined
+          ? selectedVersionsRef.current.some((_, i) => pending(i))
+          : pending(index);
+      if (blocked) {
+        enqueueSnackbar("Wait for the prompt run to start before editing.", {
+          variant: "info",
+          preventDuplicate: true,
+        });
+      }
+      return blocked;
+    },
+    [enqueueSnackbar, ownsColumn],
+  );
 
   const setVariableDataModified = useCallback(
     (...v) => {
+      if (blockAdmissionEdit()) return;
       setVariableData(...v);
       const saveDraftIndexes = prompts.reduce(
         (acc, { prompts: currentPrompts }, i) => {
@@ -1729,20 +1894,27 @@ const WorkbenchProvider = ({ children }) => {
 
       saveAndDraftAll(saveDraftIndexes);
     },
-    [saveAndDraftAll, setVariableData, prompts, templateFormat],
+    [
+      blockAdmissionEdit,
+      saveAndDraftAll,
+      setVariableData,
+      prompts,
+      templateFormat,
+    ],
   );
 
   const setPlaceholdersDataModified = useCallback(
     (data) => {
-      setPlaceholderData(data);
+      if (!blockAdmissionEdit()) setPlaceholderData(data);
     },
-    [setPlaceholderData],
+    [blockAdmissionEdit, setPlaceholderData],
   );
 
   const submitPlaceholders = useCallback(() => {
+    if (blockAdmissionEdit()) return;
     const saveDraftIndexes = prompts.map((_, i) => i);
     saveAndDraftAll(saveDraftIndexes);
-  }, [prompts, saveAndDraftAll]);
+  }, [blockAdmissionEdit, prompts, saveAndDraftAll]);
 
   return (
     <PromptWorkbenchContext.Provider
@@ -1766,6 +1938,9 @@ const WorkbenchProvider = ({ children }) => {
         valuesChanged,
         setValuesChanged,
         promptGeneratingStatus: loadingStatus,
+        admissionPending: selectedVersions.map(
+          (_, i) => attempts[i]?.pending && ownsColumn(i, attempts[i]),
+        ),
         results,
         selectedVersions,
         setSelectedVersionByIndex,
@@ -1778,14 +1953,17 @@ const WorkbenchProvider = ({ children }) => {
         promptName,
         setPromptName,
         setPromptsByIndex: (index, valueOrUpdater) => {
+          if (blockAdmissionEdit(index)) return;
           setPromptsByIndex(index, valueOrUpdater);
           saveAndDraft(index);
         },
         setPlaceholdersByIndex: (index, valueOrUpdater) => {
+          if (blockAdmissionEdit(index)) return;
           setPlaceholdersByIndex(index, valueOrUpdater);
           saveAndDraft(index);
         },
         setModelConfigByIndex: (index, valueOrUpdater, options = {}) => {
+          if (blockAdmissionEdit(index)) return;
           setModelConfigByIndex(index, valueOrUpdater);
           if (!options?.skipSave) {
             saveAndDraft(index);
@@ -1794,6 +1972,7 @@ const WorkbenchProvider = ({ children }) => {
         addToCompare,
         saveAndRun,
         setPrompts: (values, skipIndex) => {
+          if (blockAdmissionEdit()) return;
           setPrompts(values);
           const saveDraftIndexes = selectedVersions.reduce((acc, _, idx) => {
             if (idx !== skipIndex) {
@@ -1804,6 +1983,7 @@ const WorkbenchProvider = ({ children }) => {
           saveAndDraftAll(saveDraftIndexes);
         },
         setPlaceholders: (values, skipIndex) => {
+          if (blockAdmissionEdit()) return;
           setPlaceholders(values);
           const saveDraftIndexes = selectedVersions.reduce((acc, _, idx) => {
             if (idx !== skipIndex) {
@@ -1825,9 +2005,12 @@ const WorkbenchProvider = ({ children }) => {
         setStreamingIdForVersion,
         pushStoppedIds,
         closeSocketByIndex,
-        setModelConfig,
+        setModelConfig: (value) => {
+          if (!blockAdmissionEdit()) setModelConfig(value);
+        },
         templateFormat,
         setTemplateFormat: (v) => {
+          if (blockAdmissionEdit()) return;
           templateFormatUserChanged.current = true;
           setTemplateFormat(v);
         },

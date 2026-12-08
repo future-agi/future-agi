@@ -140,13 +140,13 @@ tools:
     access: write
   - name: run_prompt
     group: prompts
-    description: Run a configured prompt version by supplying version and is_run="prompt". Optionally replace prompt_config or variable_names. Returns an asynchronous receipt; read get_prompt_run with template_version for status and output.
+    description: Run a configured prompt version by supplying version and is_run="prompt". Optionally replace prompt_config or variable_names. Save the returned attempt_id and poll get_prompt_run with that ID and template_version set to the submitted version until completed or failed.
     operation: {method: POST, path: "/model-hub/prompt-templates/{id}/run_template/"}
     access: write
     open_world: true
   - name: get_prompt_run
     group: prompts
-    description: Read workbench prompt execution status and outputs. Supply template_version matching the version returned by run_prompt to read that version, otherwise the API chooses the default/latest version.
+    description: Poll a particular run using its template_version and the attempt_id returned by run_prompt. On completion, output_indices maps returned answers to their original rows. Omitting attempt_id reads version status, not the result of a specific submission.
     operation: {method: GET, path: "/model-hub/prompt-templates/{id}/get-run-status/"}
     access: read
   # evaluations

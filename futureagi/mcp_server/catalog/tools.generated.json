@@ -1911,7 +1911,7 @@
     },
     {
       "name": "run_prompt",
-      "description": "Run a configured prompt version by supplying version and is_run=\"prompt\". Optionally replace prompt_config or variable_names. Returns an asynchronous receipt; read get_prompt_run with template_version for status and output.",
+      "description": "Run a configured prompt version by supplying version and is_run=\"prompt\". Optionally replace prompt_config or variable_names. Save the returned attempt_id and poll get_prompt_run with that ID and template_version set to the submitted version until completed or failed.",
       "group": "prompts",
       "inputSchema": {
         "type": "object",
@@ -1930,6 +1930,11 @@
             "title": "Version",
             "type": "string",
             "minLength": 1
+          },
+          "client_run_id": {
+            "title": "Client run id",
+            "type": "string",
+            "format": "uuid"
           },
           "prompt_config": {
             "type": "array",
@@ -2228,6 +2233,7 @@
           "body": [
             "name",
             "version",
+            "client_run_id",
             "prompt_config",
             "variable_names",
             "placeholders",
@@ -2248,7 +2254,7 @@
     },
     {
       "name": "get_prompt_run",
-      "description": "Read workbench prompt execution status and outputs. Supply template_version matching the version returned by run_prompt to read that version, otherwise the API chooses the default/latest version.",
+      "description": "Poll a particular run using its template_version and the attempt_id returned by run_prompt. On completion, output_indices maps returned answers to their original rows. Omitting attempt_id reads version status, not the result of a specific submission.",
       "group": "prompts",
       "inputSchema": {
         "type": "object",
@@ -2260,6 +2266,10 @@
           },
           "template_version": {
             "type": "string"
+          },
+          "attempt_id": {
+            "type": "string",
+            "format": "uuid"
           }
         },
         "additionalProperties": false,
@@ -2281,7 +2291,8 @@
             "id"
           ],
           "query": [
-            "template_version"
+            "template_version",
+            "attempt_id"
           ],
           "body": []
         }

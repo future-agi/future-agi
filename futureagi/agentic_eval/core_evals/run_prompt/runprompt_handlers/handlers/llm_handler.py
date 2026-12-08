@@ -782,9 +782,9 @@ class LLMHandler(BaseModelHandler):
     def _build_stopped_response(
         self, response_content: str, chunk: Any, start_time: float
     ) -> HandlerResponse:
-        """Build response for stopped streaming."""
+        """Return partial text, or no answer if stopped before the first token."""
         return HandlerResponse(
-            response=response_content,
+            response=None if response_content == "" else response_content,
             start_time=start_time,
             end_time=time.time(),
             model=chunk.model

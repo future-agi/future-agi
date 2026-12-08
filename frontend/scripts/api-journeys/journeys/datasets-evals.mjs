@@ -12726,9 +12726,15 @@ export const datasetEvalJourneys = [
         "Prompt Workbench run submit returned the wrong template id.",
       );
 
+      const attemptId = submitted.attempt_id;
+      assert(
+        isUuid(attemptId),
+        "Prompt run submit did not return an attempt ID.",
+      );
       const runStatus = await waitForPromptTemplateRunCompletion(client, {
         promptId,
         templateVersion: "v1",
+        attemptId,
       });
       assertPromptTemplateRunStatus(runStatus, {
         promptId,
@@ -37423,7 +37429,13 @@ function promptConfig(systemText, userText) {
 
 async function waitForPromptTemplateRunCompletion(
   client,
-  { promptId, templateVersion, timeoutMs = 120000, intervalMs = 3000 },
+  {
+    promptId,
+    templateVersion,
+    attemptId,
+    timeoutMs = 120000,
+    intervalMs = 3000,
+  },
 ) {
   const deadline = Date.now() + timeoutMs;
   let lastStatus = null;
@@ -37432,22 +37444,21 @@ async function waitForPromptTemplateRunCompletion(
       apiPath("/model-hub/prompt-templates/{id}/get-run-status/", {
         id: promptId,
       }),
-      { query: { template_version: templateVersion } },
+      { query: { template_version: templateVersion, attempt_id: attemptId } },
     );
-    const result = lastStatus?.executions_result || {};
-    const outputRows = payloadArray(result.output, "output");
-    const firstOutput = outputRows.find(
-      (value) => typeof value === "string" && value.trim().length > 0,
+    assert(
+      lastStatus?.attempt_id === attemptId,
+      "Prompt Workbench run status returned the wrong attempt ID.",
     );
-    if (firstOutput) return lastStatus;
-
-    const status = String(lastStatus?.status || "").toLowerCase();
-    const errorMessage = lastStatus?.error_message || result?.error_message;
+    const status = String(lastStatus.status || "").toLowerCase();
+    const errorMessage =
+      lastStatus.error_message || lastStatus.executions_result?.error_message;
     if (status === "failed" || errorMessage) {
       throw new Error(
         `Prompt Workbench run failed: ${errorMessage || JSON.stringify(lastStatus)}`,
       );
     }
+    if (status === "completed") return lastStatus;
     await sleep(intervalMs);
   }
   throw new Error(

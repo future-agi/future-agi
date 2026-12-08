@@ -29,7 +29,7 @@ const ResultSection = ({
     }, 0);
   }, [variableData]);
 
-  if (datapointCount <= 1) {
+  if (datapointCount <= 1 && (results?.output?.length ?? 0) <= 1) {
     return (
       <SingleImageViewerProvider>
         <SingleResult
