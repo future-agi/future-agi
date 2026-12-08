@@ -31891,7 +31891,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         queryParameters: {},
         responses: {
           200: {
-            $ref: "#/definitions/SkillsPushResultResponse",
+            $ref: "#/definitions/SkillsPushOutcomeResponse",
           },
           201: {
             $ref: "#/definitions/SkillsPushResultResponse",
@@ -31918,7 +31918,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/SkillsError",
           },
           422: {
-            $ref: "#/definitions/SkillsChecksError",
+            $ref: "#/definitions/SkillsUnprocessableError",
           },
           428: {
             $ref: "#/definitions/SkillsError",
@@ -114723,6 +114723,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
           default: false,
         },
+        expected_head_version: {
+          title: "Expected head version",
+          type: "integer",
+          minimum: 1,
+          "x-nullable": true,
+        },
+        expected_head_digest: {
+          title: "Expected head digest",
+          type: "string",
+          pattern: "^sha256:[0-9a-f]{64}$",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        dry_run: {
+          title: "Dry run",
+          type: "boolean",
+          default: false,
+        },
       },
     },
     SkillsHubRemoveLabelRequest: {
@@ -115658,6 +115676,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SkillsPushOutcomeResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/SkillsHubPushOutcome",
+        },
+      },
+    },
     SkillsPushResultResponse: {
       required: ["status", "result"],
       type: "object",
@@ -116100,6 +116131,87 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/TraceSkillsResult",
+        },
+      },
+    },
+    SkillsUnprocessableError: {
+      required: ["detail"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: false,
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          enum: [
+            "validation_error",
+            "authentication_error",
+            "payment_required",
+            "entitlement_error",
+            "permission_error",
+            "not_found",
+            "conflict",
+            "client_error",
+            "rate_limit",
+            "server_error",
+            "service_unavailable",
+            "timeout",
+            "api_error",
+          ],
+          "x-nullable": true,
+        },
+        code: {
+          title: "Code",
+          type: "string",
+          "x-nullable": true,
+        },
+        detail: {
+          title: "Detail",
+          type: "object",
+          "x-anyOf": [
+            {
+              $ref: "#/definitions/SkillsHubChecksResult",
+            },
+            {
+              type: "object",
+              additionalProperties: false,
+              maxProperties: 0,
+            },
+          ],
+        },
+        result: {
+          title: "Result",
+          type: "string",
+          "x-nullable": true,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          "x-nullable": true,
+        },
+        error: {
+          title: "Error",
+          type: "string",
+          "x-nullable": true,
+        },
+        attr: {
+          title: "Attr",
+          type: "string",
+          "x-nullable": true,
+        },
+        details: {
+          title: "Details",
+          type: "object",
+          additionalProperties: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
+          },
         },
       },
     },
@@ -161212,6 +161324,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
         },
+        latest_digest: {
+          title: "Latest digest",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        candidate_digest: {
+          title: "Candidate digest",
+          type: "string",
+          minLength: 1,
+        },
+        expected_head_digest: {
+          title: "Expected head digest",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
       },
       additionalProperties: false,
     },
@@ -165339,6 +165468,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
           $ref: "#/definitions/SkillsHubChecksResult",
         },
       },
+    },
+    SkillsHubPushOutcome: {
+      type: "object",
+      properties: {},
+      "x-anyOf": [
+        {
+          $ref: "#/definitions/SkillsHubPushResult",
+        },
+        {
+          $ref: "#/definitions/SkillsHubPushPreview",
+        },
+      ],
     },
     SkillsHubPushResult: {
       required: [
@@ -192438,6 +192579,121 @@ export const OPENAPI_CONTRACT = Object.freeze({
         payload_available: {
           title: "Payload available",
           type: "boolean",
+        },
+      },
+    },
+    SkillsHubPushPreview: {
+      required: [
+        "dry_run",
+        "action",
+        "name",
+        "skill_id",
+        "head_version",
+        "head_digest",
+        "release_revision",
+        "candidate_digest",
+        "next_version",
+        "labels",
+        "tags",
+        "file_count",
+        "total_bytes",
+        "changes",
+        "checks",
+      ],
+      type: "object",
+      properties: {
+        dry_run: {
+          title: "Dry run",
+          type: "boolean",
+        },
+        action: {
+          title: "Action",
+          type: "string",
+          enum: ["create", "publish", "unchanged"],
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        skill_id: {
+          title: "Skill id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        head_version: {
+          title: "Head version",
+          type: "integer",
+          "x-nullable": true,
+        },
+        head_digest: {
+          title: "Head digest",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        release_revision: {
+          title: "Release revision",
+          type: "integer",
+        },
+        candidate_digest: {
+          title: "Candidate digest",
+          type: "string",
+          minLength: 1,
+        },
+        next_version: {
+          title: "Next version",
+          type: "integer",
+          "x-nullable": true,
+        },
+        labels: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        tags: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        file_count: {
+          title: "File count",
+          type: "integer",
+        },
+        total_bytes: {
+          title: "Total bytes",
+          type: "integer",
+        },
+        changes: {
+          required: ["added", "removed", "modified", "unchanged"],
+          type: "object",
+          properties: {
+            added: {
+              title: "Added",
+              type: "integer",
+            },
+            removed: {
+              title: "Removed",
+              type: "integer",
+            },
+            modified: {
+              title: "Modified",
+              type: "integer",
+            },
+            unchanged: {
+              title: "Unchanged",
+              type: "integer",
+            },
+          },
+          "x-nullable": true,
+        },
+        checks: {
+          $ref: "#/definitions/SkillsHubChecksResult",
         },
       },
     },
