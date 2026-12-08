@@ -98,6 +98,7 @@ from model_hub.services.dataset_table_snapshot import (
     assert_dataset_table_cells_within_limits,
     assert_dataset_table_response_within_limits,
 )
+from model_hub.services.experiment_agent_versions import resolve_agent_version
 from model_hub.services.lifecycle import bulk_soft_delete
 from model_hub.tasks.experiment_runner import process_experiments
 from model_hub.utils.eval_result_columns import infer_eval_result_column_data_type
@@ -4050,32 +4051,20 @@ class ExperimentsTableV2View(APIView):
             validated_prompt_versions = {}
             validated_agent_versions = {}
             if experiment_type == "llm":
-                from agent_playground.models.graph_version import GraphVersion as GV
-
                 for entry in data["prompt_config"]:
                     is_agent = bool(entry.get("agent_id")) and bool(
                         entry.get("agent_version")
                     )
 
                     if is_agent:
-                        try:
-                            gv = GV.no_workspace_objects.select_related("graph").get(
-                                id=entry["agent_version"],
-                                graph__organization=organization,
-                            )
-                        except GV.DoesNotExist:
-                            return self._gm.bad_request(
-                                f"Agent version {entry['agent_version']} not found."
-                            )
-
-                        if str(gv.graph_id) != str(entry["agent_id"]):
-                            return self._gm.bad_request(
-                                "Selected agent version does not belong to the selected agent."
-                            )
-                        if gv.status == "draft":
-                            return self._gm.bad_request(
-                                f"Agent '{gv.graph.name} v{gv.version_number}' is in draft state and cannot be used in experiments."
-                            )
+                        # The pair must be a live agent of the dataset's
+                        # workspace; a draft raises ValueError (answered 400).
+                        gv = resolve_agent_version(
+                            dataset.id,
+                            entry["agent_id"],
+                            entry["agent_version"],
+                            workspace=getattr(request, "workspace", None),
+                        )
 
                         validated_agent_versions[entry["agent_version"]] = gv
                     else:
@@ -4145,14 +4134,13 @@ class ExperimentsTableV2View(APIView):
 
                 if is_agent:
                     # Agent entry → one EDT + one EAC
-                    from agent_playground.models.graph_version import GraphVersion as GV
-
                     gv = validated_agent_versions.get(entry["agent_version"])
                     if not gv:
-                        gv = GV.no_workspace_objects.select_related("graph").get(
-                            id=entry["agent_version"],
-                            graph_id=entry["agent_id"],
-                            graph__organization=organization,
+                        gv = resolve_agent_version(
+                            dataset.id,
+                            entry["agent_id"],
+                            entry["agent_version"],
+                            workspace=getattr(request, "workspace", None),
                         )
 
                     agent_name = (
@@ -4394,7 +4382,10 @@ class ExperimentsTableV2View(APIView):
             # the column change and the config writes below.
             if "prompt_config" in data:
                 _check_config_entries_before_write(
-                    experiment, data["prompt_config"], organization
+                    experiment,
+                    data["prompt_config"],
+                    organization,
+                    workspace=getattr(request, "workspace", None),
                 )
 
             # --- Update column_id with change detection ---
@@ -4750,17 +4741,20 @@ def _check_config_entries_before_write(
     experiment: Any,
     config_entries: list[dict[str, Any]],
     organization: Any,
+    *,
+    workspace: Any = None,
 ) -> None:
     """Check prompt and agent refs before any V2 experiment update write.
 
     Runs the lookups of _diff_and_update_configs ahead of the column, config
     and eval writes, with the same messages. As there, an entry that keeps its
     stored refs reuses them and only new or changed refs are looked up.
+    Agent refs resolve in the workspace that holds the experiment's dataset;
+    ``workspace`` is the request's workspace and, when given, must be that one.
     Raises ValueError on the first refusal.
     """
     if experiment.experiment_type != "llm":
         return
-    from agent_playground.models.graph_version import GraphVersion as GV
 
     stored_epc_rows = ExperimentPromptConfig.objects.filter(
         experiment_dataset__experiment=experiment,
@@ -4783,22 +4777,12 @@ def _check_config_entries_before_write(
                 str(stored_eac.graph_version_id),
             ):
                 continue
-            gv = (
-                GV.no_workspace_objects.select_related("graph")
-                .filter(
-                    id=entry["agent_version"],
-                    graph_id=entry["agent_id"],
-                    graph__organization=organization,
-                )
-                .first()
+            resolve_agent_version(
+                experiment.dataset_id,
+                entry["agent_id"],
+                entry["agent_version"],
+                workspace=workspace,
             )
-            if gv is None:
-                raise ValueError(f"Agent version {entry['agent_version']} not found.")
-            if gv.status == "draft":
-                raise ValueError(
-                    f"Agent '{gv.graph.name} v{gv.version_number}' is in draft "
-                    "state and cannot be used in experiments."
-                )
             continue
 
         if not entry.get("prompt_id"):
@@ -5195,25 +5179,11 @@ def _diff_and_update_configs(experiment, new_entries, organization):
                     eac.graph_version_id
                 ) != str(entry["agent_version"])
                 if changed:
-                    from agent_playground.models.graph_version import GraphVersion as GV
-
-                    gv = (
-                        GV.no_workspace_objects.select_related("graph")
-                        .filter(
-                            id=entry["agent_version"],
-                            graph_id=entry["agent_id"],
-                            graph__organization=organization,
-                        )
-                        .first()
+                    gv = resolve_agent_version(
+                        experiment.dataset_id,
+                        entry["agent_id"],
+                        entry["agent_version"],
                     )
-                    if gv is None:
-                        raise ValueError(
-                            f"Agent version {entry['agent_version']} not found."
-                        )
-                    if gv.status == "draft":
-                        raise ValueError(
-                            f"Agent '{gv.graph.name} v{gv.version_number}' is in draft state and cannot be used in experiments."
-                        )
 
                     eac.graph_id = entry["agent_id"]
                     eac.graph_version_id = entry["agent_version"]
@@ -5227,26 +5197,13 @@ def _diff_and_update_configs(experiment, new_entries, organization):
                     rerun_agent_ids.append(entry_id)
             else:
                 # NEW agent → create EDT + EAC + output columns
-                from agent_playground.models.graph_version import GraphVersion as GV
                 from model_hub.views.experiment_runner import ExperimentRunner
 
-                gv = (
-                    GV.no_workspace_objects.select_related("graph")
-                    .filter(
-                        id=entry["agent_version"],
-                        graph_id=entry["agent_id"],
-                        graph__organization=organization,
-                    )
-                    .first()
+                gv = resolve_agent_version(
+                    experiment.dataset_id,
+                    entry["agent_id"],
+                    entry["agent_version"],
                 )
-                if gv is None:
-                    raise ValueError(
-                        f"Agent version {entry['agent_version']} not found."
-                    )
-                if gv.status == "draft":
-                    raise ValueError(
-                        f"Agent '{gv.graph.name} v{gv.version_number}' is in draft state and cannot be used in experiments."
-                    )
                 agent_name = (
                     entry.get("name") or f"{gv.graph.name} v{gv.version_number}"
                 )
