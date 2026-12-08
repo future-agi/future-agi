@@ -417,5 +417,33 @@ class B9HeldSinceTheReadIsLeftOut(unittest.TestCase):
         self.assertEqual(merged, [fx.sha(1)])
 
 
+class B11MoreCandidatesThanSearchReturns(unittest.TestCase):
+    """GitHub search returns at most 1,000 results (MAX_PAGES pages). With a
+    bigger backlog of approved pull requests pages() raised in gather, so
+    every tick failed and the loop ended (chaos: 1,000 pull requests a day)."""
+
+    def test_gather_takes_the_first_pages_oldest_first(self):
+        queries = []
+
+        class Reader(train.GitHub):
+            def send(self, method, path, body=None, raw=False):
+                query, variables = body["query"], body["variables"]
+                if "search(" in query:
+                    queries.append(variables["q"])
+                    n = int(variables.get("after") or 0)
+                    return 200, {"data": {"search": {
+                        "pageInfo": {"hasNextPage": True, "endCursor": str(n + 1)},
+                        "nodes": [{"number": n * 100 + 1, "headRefName": "feat/x"}]}}}
+                if "pullRequests(" in query:
+                    return 200, {"data": {"repository": {"pullRequests": {
+                        "pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}}}}
+                return 200, {"data": {"repository": {"dev": {"target": {"oid": fx.DEV}}, "mergeQueue": None}}}
+
+        with mock.patch("sys.stdout"):
+            data = Reader("t", "o/r").gather()
+        self.assertEqual(len(data["repository"]["admitted"]["nodes"]), train.MAX_PAGES)
+        self.assertIn("sort:created-asc", queries[0])
+
+
 if __name__ == "__main__":
     unittest.main()

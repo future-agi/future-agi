@@ -3261,9 +3261,14 @@ class GitHub:
         )
         return sorted(i["number"] for i in out if "pull_request" not in i)
 
-    def pages(self, query: str, pick, first_after: str | None = None, **variables) -> list:
+    def pages(self, query: str, pick, first_after: str | None = None, capped: bool = False,
+              **variables) -> list:
         """Every node of a paginated query from `first_after` on; `pick`
-        finds the connection."""
+        finds the connection. Past MAX_PAGES it raises, unless `capped`:
+        GitHub search returns at most 1,000 results, so a backlog of more
+        approved pull requests than that must not stop every tick (the
+        chaos campaign: at 1,000 a day every tick failed in gather). Then
+        the first MAX_PAGES pages are the candidates, with a warning."""
         nodes, after = [], first_after
         for _ in range(MAX_PAGES):
             page = pick(self.graphql(query, after=after, **variables))
@@ -3271,6 +3276,10 @@ class GitHub:
             if not page["pageInfo"]["hasNextPage"]:
                 return nodes
             after = page["pageInfo"]["endCursor"]
+        if capped:
+            print(f"::warning title=train candidates::more than {len(nodes)} candidates: the first"
+                  f" {MAX_PAGES} pages ride this tick, oldest first", flush=True)
+            return nodes
         raise RuntimeError(f"more than {MAX_PAGES} pages of {query[:60]}")
 
     def gather(self) -> dict:
@@ -3304,7 +3313,8 @@ class GitHub:
             )
         }
         found = self.pages(
-            candidates_query(), lambda d: d["search"], q=f"repo:{self.repo} {CANDIDATES}"
+            candidates_query(), lambda d: d["search"], capped=True,
+            q=f"repo:{self.repo} {CANDIDATES} sort:created-asc",
         )
         repo["admitted"] = {
             "nodes": [

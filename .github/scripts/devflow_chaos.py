@@ -1333,7 +1333,8 @@ def gql(w: World, role, query, v, fault):
         prs = [p for p in sorted(w.prs.values(), key=lambda p: -p.number) if p.state == "OPEN" and T.ROLLUP_LABEL in p.labels]
         return page_of(w, prs, v, lambda p: pr_node(w, p, stale, fault), ("repository", "pullRequests"), 25)
     if "search(query" in query:
-        prs = [p for p in sorted(w.prs.values(), key=lambda p: -p.number)
+        order = (lambda p: p.number) if "sort:created-asc" in str(v.get("q")) else (lambda p: -p.number)
+        prs = [p for p in sorted(w.prs.values(), key=order)
                if p.state == "OPEN" and not p.draft and T.ROLLUP_LABEL not in p.labels and w.review_decision(p) == "APPROVED"]
         if fault == "partial":
             prs = prs[: len(prs) // 3]
