@@ -15,8 +15,12 @@ from unittest import mock
 
 import pytest
 from django.utils.crypto import salted_hmac
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
+    ExportTraceServiceRequest,
+)
 
 from model_hub.models.ai_model import AIModel
+from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.services.clickhouse.v2.deterministic_id import deterministic_end_user_id
 from tracer.utils import pii_scrubber, trace_ingestion
@@ -139,6 +143,43 @@ def _converted(spans, organization, workspace):
             "payload:in", str(organization.id), None, str(workspace.id), "protobuf"
         )
     return captured
+
+
+@pytest.mark.parametrize("redact", [True, False])
+def test_serialized_nested_attributes_reach_both_stored_columns(
+    organization, workspace, user, monkeypatch, redact
+):
+    project = _project(organization, workspace, redaction=redact)
+    request = ExportTraceServiceRequest()
+    resource = request.resource_spans.add()
+    for key, value in (("project_name", project.name), ("project_type", "observe")):
+        resource.resource.attributes.add(key=key).value.string_value = value
+    span_id = bytes.fromhex("00f067aa0ba902b7")
+    span = resource.scope_spans.add().spans.add(
+        trace_id=uuid.uuid4().bytes,
+        span_id=span_id,
+        name="nested attributes",
+        start_time_unix_nano=1_700_000_000_000_000_000,
+        end_time_unix_nano=1_700_000_001_000_000_000,
+    )
+    array = span.attributes.add(key="turns").value.array_value
+    mapping = array.values.add().kvlist_value
+    for key in ("query", "note"):
+        mapping.values.add(key=key).value.string_value = EMAIL
+    payload = request.SerializeToString()
+    monkeypatch.setattr(trace_ingestion.payload_storage, "retrieve", lambda _: payload)
+    monkeypatch.setattr(trace_ingestion, "emit_span_ingestion_usage", mock.Mock())
+    trace_ingestion.bulk_create_observation_span_task._original_func(
+        "nested-attributes",
+        str(organization.pk),
+        str(user.pk),
+        str(workspace.pk),
+        "protobuf",
+    )
+    stored = ObservationSpan.no_workspace_objects.get(project=project, id=span_id.hex())
+    expected = [{"query": TOKEN if redact else EMAIL, "note": EMAIL}]
+    assert stored.span_attributes["turns"] == expected
+    assert stored.eval_attributes["turns"] == expected
 
 
 def _id_token(project, value):

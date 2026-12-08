@@ -34,6 +34,7 @@ from django.utils import timezone
 from drf_yasg import openapi
 from rest_framework import serializers, status
 from rest_framework.decorators import action
+from rest_framework.exceptions import APIException
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
@@ -1905,27 +1906,30 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 f"Error creating bulk observation spans: {get_error_message('FAILED_TO_CREATE_OBS_SPAN_BULK')}"
             )
 
+    def _save_span(self, serializer, **fields):
+        row = {**serializer.validated_data, **fields}
+        if "project" not in row:
+            row["project"] = serializer.instance.project
+        scrub_pii_in_span_rows([row])
+        return serializer.save(**row)
+
+    def perform_update(self, serializer):
+        try:
+            self._save_span(serializer)
+        except Exception as exc:
+            logger.error("span_update_failed", error_type=type(exc).__name__)
+            raise APIException("The span could not be updated.") from None
+
     def create(self, request, *args, **kwargs):
         try:
-            if "id" in self.request.data:
-                serializer = self.get_serializer(data=request.data)
-                if serializer.is_valid():
-                    observation_span = serializer.save(id=request.data["id"])
-
-                    return self._gm.success_response(
-                        {"id": observation_span.id}, status=201
-                    )
-            else:
-                serializer = self.get_serializer(data=request.data)
-                if serializer.is_valid():
-                    observation_span = serializer.save()
-
-                    return self._gm.success_response(
-                        {"id": observation_span.id}, status=201
-                    )
-            return self._gm.bad_request(serializer.errors)
+            serializer = self.get_serializer(data=request.data)
+            if not serializer.is_valid():
+                return self._gm.bad_request(serializer.errors)
+            fields = {"id": request.data["id"]} if "id" in request.data else {}
+            span = self._save_span(serializer, **fields)
+            return self._gm.success_response({"id": span.id}, status=201)
         except Exception as e:
-            logger.exception(f"Error in creating observation span: {str(e)}")
+            logger.error("span_create_failed", error_type=type(e).__name__)
             return self._gm.bad_request(
                 f"Error creating observation span: {get_error_message('FAILED_CREATION_OBSERVATION_SPAN')}"
             )
@@ -1945,7 +1949,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             # Redact the whole request before any span is stored, so a failure
             # here stores none of them. The fields conversion fills from the ids
             # and from other attributes are scrubbed span by span after it.
-            scrub_pii_in_otel_spans(data_arr, organization_id, workspace_id)
+            decisions = scrub_pii_in_otel_spans(data_arr, organization_id, workspace_id)
 
             with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
                 # Every span is converted and scrubbed before the first is
@@ -1960,7 +1964,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                         organization_id,
                         user_id,
                         workspace_id,
-                        pii_scrubbed=True,
+                        pii_settings=decisions,
                     )
                     for data in data_arr
                 ]

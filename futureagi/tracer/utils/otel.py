@@ -1569,7 +1569,9 @@ def _bulk_get_or_create_project_versions(version_keys, projects, organization_id
     return project_versions
 
 
-def _convert_single_span(otel_span, projects, project_versions, organization_id):
+def _convert_single_span(
+    otel_span, projects, project_versions, organization_id, *, pricing_model=None
+):
     """
     Converts a single OTel span dictionary into the target ObservationSpan format.
 
@@ -1664,11 +1666,13 @@ def _convert_single_span(otel_span, projects, project_versions, organization_id)
 
     # Use AttributeRegistry for model name (supports multiple conventions)
     model = get_attribute(attributes, "model_name")
+    if pricing_model is None:
+        pricing_model = model
     cost = calculate_cost(
         attributes=attributes,
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
-        model=model,
+        model=pricing_model,
         organization_id=organization_id,
         project_type=project.trace_type,
     )
@@ -1692,7 +1696,7 @@ def _convert_single_span(otel_span, projects, project_versions, organization_id)
         cost = calculate_cost_from_tokens(
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
-            model=model,
+            model=pricing_model,
             organization_id=organization_id,
             project_type=project.trace_type,
         )
@@ -1769,7 +1773,12 @@ def _convert_single_span(otel_span, projects, project_versions, organization_id)
 
 
 def bulk_convert_otel_spans_to_observation_spans(
-    otel_spans, organization_id=None, user_id=None, workspace_id=None
+    otel_spans,
+    organization_id=None,
+    user_id=None,
+    workspace_id=None,
+    *,
+    pricing_models: dict[int, str] | None = None,
 ):
     """
     Converts a list of OTel span dictionaries to ObservationSpan objects with mapped fields in bulk.
@@ -1788,9 +1797,16 @@ def bulk_convert_otel_spans_to_observation_spans(
         )
 
         # 3. Process each span individually with the pre-fetched data
+        pricing_models = pricing_models or {}
         results = [
-            _convert_single_span(span, projects, project_versions, organization_id)
-            for span in otel_spans
+            _convert_single_span(
+                span,
+                projects,
+                project_versions,
+                organization_id,
+                pricing_model=pricing_models.get(index),
+            )
+            for index, span in enumerate(otel_spans)
         ]
 
         return results
@@ -1798,6 +1814,10 @@ def bulk_convert_otel_spans_to_observation_spans(
     except ResourceLimitError:
         raise
     except Exception as e:
+        if pricing_models:
+            # A pricing error can include the original model name.
+            logger.error("span_conversion_failed", error_type=type(e).__name__)
+            raise ValueError("The span batch could not be converted.") from None
         import traceback
 
         logger.error(

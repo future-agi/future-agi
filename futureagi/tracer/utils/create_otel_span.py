@@ -59,12 +59,7 @@ _ADAPTER_CONTENT_KEY_PREFIXES = (
     "traceloop.entity.input",
     "traceloop.entity.output",
     "traceloop.association.properties",
-    "langfuse.observation.input",
-    "langfuse.observation.output",
-    "langfuse.observation.metadata",
-    "langfuse.trace.input",
-    "langfuse.trace.output",
-    "langfuse.trace.metadata",
+    "langfuse.",
 )
 
 
@@ -147,7 +142,10 @@ def _scrub_adapter_keys(attributes: dict) -> dict:
     case and through nested dicts and lists; the dict is not edited."""
     scrubbed = {}
     for key, value in attributes.items():
-        if isinstance(key, str):
+        # These aliases follow the same identity rules as user.id and session.id.
+        if key in ("langfuse.user.id", "langfuse.session.id"):
+            scrubbed[key] = value
+        elif isinstance(key, str):
             scrubbed[key] = _scrub_adapter_value(key, value)
         else:
             scrubbed[key] = value
@@ -273,26 +271,12 @@ def _redaction_settings(
     return get_pii_settings_for_projects(projects, str(organization_id), workspace_id)
 
 
-def _redacts(
-    span: object, organization_id: UUID | str, workspace_id: UUID | str | None
-) -> bool:
-    """Whether *span*'s project redacts, decided as ``scrub_pii_in_otel_spans``
-    decides it; the setting it read is usually still in the cache."""
-    if not isinstance(span, dict):
-        return False
-    name = _project_name(span)
-    if name is None:
-        return False
-    settings = _redaction_settings([span], organization_id, workspace_id)
-    return settings.get(name, False)
-
-
 def scrub_pii_in_otel_spans(
     spans: object,
     organization_id: UUID | str,
     workspace_id: UUID | str | None = None,
-) -> None:
-    """Redact PII in place in the spans whose project enables PII redaction.
+) -> dict[str, bool]:
+    """Redact spans in place and return the decisions for post-conversion scrubbing.
 
     Applies the batch ingestion scrubber, whose content-key rule covers the keys
     conversion reads into the input and output columns, and also scrubs the
@@ -311,11 +295,11 @@ def scrub_pii_in_otel_spans(
     malformed payloads are left for conversion to reject.
     """
     if not isinstance(spans, list):
-        return
+        return {}
     span_dicts = [span for span in spans if isinstance(span, dict)]
     pii_settings = _redaction_settings(span_dicts, organization_id, workspace_id)
     if not pii_settings:
-        return
+        return {}
     views = [_flat_view(span) for span in span_dicts]
     if any(_unscannable(view, pii_settings) for view in views):
         raise ValueError("resource.attributes must be an object")
@@ -332,6 +316,7 @@ def scrub_pii_in_otel_spans(
             _scrub_link_attributes(span)
     for span, view in zip(span_dicts, views, strict=True):
         _write_back(span, view)
+    return pii_settings
 
 
 # How ``scrub_pii_in_span_rows`` treats each ``ObservationSpan`` field of a row
@@ -648,7 +633,11 @@ def _scrub_row_field(
 # Attributes conversion reads an end user's ids from. Each detected value becomes
 # a keyed token, as in a span id: one end user keeps one id, and different end
 # users keep different ones.
-_END_USER_ID_ATTRIBUTES = (SpanAttributes.USER_ID, SpanAttributes.USER_ID_HASH)
+_END_USER_ID_ATTRIBUTES = (
+    SpanAttributes.USER_ID,
+    SpanAttributes.USER_ID_HASH,
+    "langfuse.user.id",
+)
 
 
 def _scrub_end_user_id(key: str, value: object, sign: Callable[[str], str]) -> object:
@@ -724,6 +713,11 @@ def _scrub_keyed_ids(attributes: dict, sign: Callable[[str], str]) -> dict:
     return _scrub_stored_links(_scrub_end_user_ids(attributes, sign), sign)
 
 
+def redact_span_id(value: object, project_pk: object) -> object:
+    """Use the same project key and length rule for a span and references to it."""
+    return _scrub_link_id(value, _id_signer(project_pk))
+
+
 def redact_end_user_id(value: object, project_pk: object) -> object:
     """*value*, an end user id of a span of *project_pk*, as the OTLP paths and
     bulk create store it (``_scrub_end_user_id``), for a path that derives the
@@ -757,6 +751,34 @@ def project_pii_redaction_enabled(project) -> bool:
         logger.warning("pii_settings_lookup_failed", error_type=type(exc).__name__)
         return True
     return bool(settings.get(name, True))
+
+
+def _redacting_rows(rows: list[dict]) -> list[dict]:
+    decisions: dict = {}
+    targets: list[dict] = []
+    for row in rows:
+        project = row["project"]
+        if project.pk not in decisions:
+            decisions[project.pk] = project_pii_redaction_enabled(project)
+        if decisions[project.pk]:
+            targets.append(row)
+    return targets
+
+
+def scrub_pii_in_trace_rows(rows: list[dict]) -> None:
+    targets = _redacting_rows(rows)
+    if not targets:
+        return
+    require_engines()
+    for row in targets:
+        for field in ("name", "input", "output", "metadata", "tags", "error"):
+            value = row.get(field)
+            if value is not None:
+                scrubbed = scrub_pii_in_value(value, strict=True)
+                if field == "name" and isinstance(scrubbed, str) and scrubbed != value:
+                    column = cast(models.Field, Trace._meta.get_field("name"))
+                    scrubbed = scrubbed[:column.max_length]
+                row[field] = scrubbed
 
 
 def scrub_pii_in_span_rows(rows: list[dict]) -> None:
@@ -800,14 +822,7 @@ def scrub_pii_in_span_rows(rows: list[dict]) -> None:
     a value cannot be scrubbed. In each case the caller must store none of the
     rows; no error ever carries a value.
     """
-    decisions: dict = {}
-    targets: list[dict] = []
-    for row in rows:
-        project = row["project"]
-        if project.pk not in decisions:
-            decisions[project.pk] = project_pii_redaction_enabled(project)
-        if decisions[project.pk]:
-            targets.append(row)
+    targets = _redacting_rows(rows)
     if not targets:
         return
     for row in targets:
@@ -1021,7 +1036,7 @@ def prepare_otel_span(
     user_id: UUID | str | None,
     workspace_id: UUID | str | None = None,
     *,
-    pii_scrubbed: bool = False,
+    pii_settings: dict[str, bool] | None = None,
 ) -> dict:
     """*data*, one span, converted and, for a redacting project, scrubbed: what
     ``store_otel_span`` stores. Writes no trace, span or end user, so a caller
@@ -1029,13 +1044,13 @@ def prepare_otel_span(
     resolves the project, creating it when the name is new. Raises as
     ``scrub_pii_in_otel_spans``, conversion and ``scrub_converted_otel_span`` do.
     """
-    if not pii_scrubbed:
-        scrub_pii_in_otel_spans([data], organization_id, workspace_id)
-    redacting = _redacts(data, organization_id, workspace_id)
+    if pii_settings is None:
+        pii_settings = scrub_pii_in_otel_spans([data], organization_id, workspace_id)
+    name = _project_name(data) if isinstance(data, dict) else None
     parsed_data: dict = convert_otel_span_to_observation_span(
         data, organization_id, user_id, workspace_id
     )
-    if redacting:
+    if name is not None and pii_settings.get(name, False):
         scrub_converted_otel_span(parsed_data)
     return parsed_data
 
@@ -1048,8 +1063,13 @@ def create_single_otel_span(
     *,
     pii_scrubbed: bool = False,
 ):
+    settings = (
+        _redaction_settings([data], organization_id, workspace_id)
+        if pii_scrubbed and isinstance(data, dict)
+        else None
+    )
     parsed_data = prepare_otel_span(
-        data, organization_id, user_id, workspace_id, pii_scrubbed=pii_scrubbed
+        data, organization_id, user_id, workspace_id, pii_settings=settings
     )
     return store_otel_span(parsed_data, organization_id)
 

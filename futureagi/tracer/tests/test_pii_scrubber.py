@@ -904,7 +904,7 @@ def test_a_non_string_project_name_is_scrubbed_and_stored_as_a_string():
     # The third argument holds the batch's scrub results for the later scrubs.
     scrub.assert_called_once_with(spans, {"123": True}, mock.ANY)
     assert spans[0]["project_name"] == "123"
-    converted.assert_called_once_with(spans, "org", "user", "ws")
+    converted.assert_called_once_with(spans, "org", "user", "ws", pricing_models={})
 
 
 # ---------------------------------------------------------------------------

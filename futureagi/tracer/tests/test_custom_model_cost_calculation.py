@@ -13,6 +13,7 @@ from unittest.mock import Mock
 
 import pytest
 from django.core.cache import cache
+from structlog.testing import capture_logs
 
 from accounts.models.organization import Organization
 from accounts.models.user import User
@@ -326,10 +327,31 @@ def test_observe_bulk_rejects_boolean_cost_atomically(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    "redact,rate_error", [(False, False), (True, False), (True, True)]
+)
 def test_otlp_bulk_activity_persists_cost_and_reports_usage(
-    observe_project, session_trace, custom_rate, user, monkeypatch
+    observe_project, session_trace, custom_rate, user, monkeypatch, redact, rate_error
 ):
-    from tracer.utils import trace_ingestion
+    from tracer.utils import pii_scrubber, trace_ingestion
+
+    model = "pricing@example.test"
+    custom_rate.user_model_id = model
+    custom_rate.save(update_fields=["user_model_id"])
+    observe_project.metadata = {"pii_redaction_enabled": redact}
+    observe_project.save(update_fields=["metadata"])
+
+    def detect(*, text, **kwargs):
+        return [object()] if text == model else []
+
+    analyzer = Mock()
+    analyzer.analyze.side_effect = detect
+    anonymizer = Mock()
+    anonymizer.anonymize.return_value.text = "<EMAIL_ADDRESS>"
+    monkeypatch.setattr(pii_scrubber, "_INIT_FAILED", False)
+    monkeypatch.setattr(pii_scrubber, "_analyzer", analyzer)
+    monkeypatch.setattr(pii_scrubber, "_anonymizer", anonymizer)
+    monkeypatch.setattr(pii_scrubber, "_get_operator_config", lambda: {})
 
     def attr(key, kind, value):
         return {"key": key, "value": {kind: value}}
@@ -369,12 +391,33 @@ def test_otlp_bulk_activity_persists_cost_and_reports_usage(
     monkeypatch.setattr(trace_ingestion, "emit_span_ingestion_usage", emit)
     org = str(observe_project.organization_id)
     # Run the actual activity body inside the pytest-managed database transaction.
-    inspect.unwrap(trace_ingestion.bulk_create_observation_span_task)(
-        "rate-test", org, str(user.pk), str(observe_project.workspace_id)
-    )
+    run = inspect.unwrap(trace_ingestion.bulk_create_observation_span_task)
+    args = ("rate-test", org, str(user.pk), str(observe_project.workspace_id))
+    if rate_error:
+        monkeypatch.setattr(
+            CustomAIModel.objects, "get", Mock(side_effect=ValueError(model))
+        )
+        with capture_logs() as logs, pytest.raises(ValueError) as caught:
+            run(*args)
+        assert model not in str(caught.value)
+        assert model not in json.dumps(logs, default=str)
+        assert not ObservationSpan.objects.filter(trace=session_trace).exists()
+        emit.assert_not_called()
+        return
+    with capture_logs() as logs:
+        run(*args)
+    if redact:
+        assert model not in json.dumps(logs, default=str)
     assert dict(
         ObservationSpan.objects.filter(trace=session_trace).values_list("name", "cost")
     ) == {"span-1": 2.5, "span-2": 0, "span-3": 0.75}
+    expected = "<EMAIL_ADDRESS>" if redact else model
+    for span in ObservationSpan.objects.filter(trace=session_trace):
+        assert span.model == expected
+        for attrs in (span.span_attributes, span.eval_attributes):
+            assert expected in attrs.values()
+            if redact:
+                assert model not in json.dumps(attrs)
     emit.assert_called_once_with(
         organization_id=org,
         num_traces=1,

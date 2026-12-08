@@ -23,6 +23,7 @@ from structlog.testing import capture_logs
 from model_hub.models.ai_model import AIModel
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
+from tracer.models.trace import Trace
 from tracer.serializers.observation_span import ObservationSpanSerializer
 from tracer.utils import create_otel_span, pii_scrubber
 from tracer.utils.attribute_accessor import get_span_attributes
@@ -234,6 +235,103 @@ def _post(client, spans: list[dict]):
 
 def _stored(span_id: str) -> ObservationSpan:
     return ObservationSpan.no_workspace_objects.get(id=span_id)
+
+
+@pytest.mark.parametrize("redact", [True, False])
+def test_rest_span_create_and_patch_store_project_content(
+    trace_write_client, project, trace, redact
+):
+    _redaction(project, redact)
+    url = "/tracer/observation-span/"
+    sent = {
+        "id": f"turn-{PHONE}",
+        "project": str(project.pk),
+        "trace": str(trace.pk),
+        "name": f"turn for {EMAIL}",
+        "observation_type": "llm",
+        "input": {"contact": EMAIL},
+    }
+    response = trace_write_client.post(url, sent, format="json")
+    assert response.status_code == 201, response.content
+    value = EMAIL_TOKEN if redact else EMAIL
+    stored_phone = _id_token(project, "PHONE_NUMBER", PHONE) if redact else PHONE
+    span = _stored(f"turn-{stored_phone}")
+    assert span.input == {"contact": value}
+    assert span.name == f"turn for {value}"
+
+    response = trace_write_client.patch(
+        f"{url}{span.id}/", {"output": [EMAIL]}, format="json"
+    )
+    assert response.status_code == 200, response.content
+    span.refresh_from_db()
+    assert span.input == {"contact": value}
+    assert span.output == [value]
+
+
+@pytest.mark.parametrize("redact", [True, False])
+@pytest.mark.parametrize("bulk", [True, False])
+def test_trace_writes_store_project_content(trace_write_client, project, redact, bulk):
+    _redaction(project, redact)
+    url = "/tracer/trace/"
+    sent = {
+        "external_id": "rest-trace",
+        "project": str(project.pk),
+        "name": f"chat for {EMAIL}",
+        "input": {"contact": EMAIL},
+        "output": [EMAIL],
+        "metadata": {"owner": EMAIL},
+        "tags": [EMAIL],
+        "error": {"detail": EMAIL},
+    }
+    if bulk:
+        response = trace_write_client.post(
+            f"{url}bulk_create/", {"traces": [sent]}, format="json"
+        )
+        assert response.status_code == 200, response.content
+    else:
+        response = trace_write_client.post(url, sent, format="json")
+        assert response.status_code == 201, response.content
+    row = Trace.no_workspace_objects.get(project=project, external_id="rest-trace")
+    value = EMAIL_TOKEN if redact else EMAIL
+    assert row.name == f"chat for {value}"
+    assert row.input == {"contact": value}
+    assert row.output == row.tags == [value]
+    assert row.metadata == {"owner": value}
+    assert row.error == {"detail": value}
+    response = trace_write_client.patch(
+        f"{url}{row.pk}/", {"output": {"reply": EMAIL}}, format="json"
+    )
+    assert response.status_code == 200, response.content
+    row.refresh_from_db()
+    assert row.output == {"reply": value}
+    assert row.input == {"contact": value}
+
+
+@pytest.mark.parametrize("route", ["span", "trace", "bulk-trace"])
+def test_rest_create_scrub_failure_stores_nothing_and_logs_only_the_class(
+    trace_write_client, project, trace, route
+):
+    _redaction(project, True)
+    body = {"project": str(project.pk), "name": "scrub check", "input": FAIL_MARKER}
+    if route == "span":
+        body.update(trace=str(trace.pk), observation_type="llm", id="rest-scrub-check")
+        rows = ObservationSpan.no_workspace_objects.filter(id="rest-scrub-check")
+        url, event = "/tracer/observation-span/", "span_create_failed"
+    else:
+        rows = Trace.no_workspace_objects.filter(project=project, name="scrub check")
+        url, event = "/tracer/trace/", "trace_write_failed"
+        if route == "bulk-trace":
+            url, event = f"{url}bulk_create/", "bulk_trace_create_failed"
+            body = {"traces": [{**body, "input": "ordinary"}, body]}
+    with capture_logs() as logs:
+        response = trace_write_client.post(url, body, format="json")
+    assert response.status_code == (500 if route == "trace" else 400)
+    assert not rows.exists()
+    (entry,) = [record for record in logs if record["event"] == event]
+    assert entry["error_type"] == "PIIScrubError"
+    assert not entry.get("exc_info")
+    assert FAIL_MARKER not in json.dumps(entry, default=str)
+    assert FAIL_MARKER.encode() not in response.content
 
 
 def _stored_text(span: ObservationSpan) -> str:

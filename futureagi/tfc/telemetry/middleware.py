@@ -118,7 +118,7 @@ def sensitive_exact_path_pattern(path: str) -> re.Pattern[str]:
 def sensitive_detail_path_pattern(collection: str, segment: str) -> re.Pattern[str]:
     """The detail path below ``collection``: one id matching the ``segment``
     pattern and nothing after it, in the routed forms an exact path has."""
-    stem = re.escape(collection.rstrip("/")) + "/" + segment
+    stem = "(?P<collection>" + re.escape(collection.rstrip("/")) + ")/" + segment
     return re.compile(stem + r"(?:\.[a-z0-9]+)?/?(?:[?#]|$)")
 
 
@@ -155,6 +155,13 @@ def is_sensitive_body_path(path: str, method: str | None = None) -> bool:
     """Whether a ``method`` request to ``path`` must never have its body recorded.
     Without a method, a path that is sensitive for any method counts."""
     return any(pattern.match(path) for pattern in sensitive_body_patterns(method))
+
+
+def _recorded_path(request: HttpRequest) -> str:
+    for methods, pattern in SENSITIVE_UPDATE_BODY_PATHS:
+        if request.method in methods and (match := pattern.match(request.path)):
+            return f"{match['collection']}/:id/"
+    return request.path
 
 
 def _safe_json(value: Any, max_size: int = DEFAULT_MAX_BODY_SIZE) -> str:
@@ -293,7 +300,7 @@ class OTelContextMiddleware:
         structlog.contextvars.bind_contextvars(
             request_id=request_id,
             http_method=request.method,
-            http_path=request.path,
+            http_path=_recorded_path(request),
             client_ip=self._get_client_ip(request),
         )
 
@@ -333,10 +340,11 @@ class OTelContextMiddleware:
         """Capture request details in span."""
         try:
             # Route/path
-            span.set_attribute("http.route", request.path)
+            path = _recorded_path(request)
+            span.set_attribute("http.route", path)
             # Without the query: it can hold a signed link token (unsubscribe
             # links). The masked parameters are recorded just below.
-            span.set_attribute("http.url", request.build_absolute_uri(request.path))
+            span.set_attribute("http.url", request.build_absolute_uri(path))
 
             # Query parameters (masked)
             if request.GET:

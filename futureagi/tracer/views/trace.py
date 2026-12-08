@@ -36,7 +36,7 @@ from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers, status
 from rest_framework.decorators import action
-from rest_framework.exceptions import NotFound
+from rest_framework.exceptions import APIException, NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.renderers import JSONRenderer
 from rest_framework.views import APIView
@@ -199,6 +199,7 @@ from tracer.utils.bounded_csv import (
     BOUNDED_EXPORT_PAGE_SIZE,
     bounded_page_csv_response,
 )
+from tracer.utils.create_otel_span import scrub_pii_in_trace_rows
 from tracer.utils.filters import FilterEngine
 from tracer.utils.helper import (
     eval_output_type_for_config,
@@ -1998,6 +1999,23 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
     _gm = GeneralMethods()
     serializer_class = TraceSerializer
 
+    def _save_trace(self, serializer):
+        row = dict(serializer.validated_data)
+        if "project" not in row:
+            row["project"] = serializer.instance.project
+        try:
+            scrub_pii_in_trace_rows([row])
+            serializer.save(**row)
+        except Exception as exc:
+            logger.error("trace_write_failed", error_type=type(exc).__name__)
+            raise APIException("The trace could not be stored.") from None
+
+    def perform_create(self, serializer):
+        self._save_trace(serializer)
+
+    def perform_update(self, serializer):
+        self._save_trace(serializer)
+
     @staticmethod
     def _to_finite_number(value):
         try:
@@ -3202,13 +3220,14 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 )
                 if relation_error:
                     raise ValueError(relation_error)
+            scrub_pii_in_trace_rows(traces_data)
             traces = [Trace(**trace) for trace in traces_data]
             added_traces = Trace.objects.bulk_create(traces)
             traceIds = [trace.id for trace in added_traces]
 
             return self._gm.success_response({"Trace IDs": traceIds})
         except Exception as e:
-            logger.exception(f"Error in creating bulk trace: {str(e)}")
+            logger.error("bulk_trace_create_failed", error_type=type(e).__name__)
             return self._gm.bad_request(
                 f"Error creating bulk traces: {get_error_message('ERROR_CREATING_TRACES')}"
             )

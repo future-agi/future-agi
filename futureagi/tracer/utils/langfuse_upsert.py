@@ -22,7 +22,7 @@ from tracer.services.clickhouse.v2.deterministic_id import (
     deterministic_trace_session_id,
 )
 from tracer.utils import pii_scrubber
-from tracer.utils.create_otel_span import redact_end_user_id
+from tracer.utils.create_otel_span import redact_end_user_id, redact_span_id
 from tracer.utils.pii_scrubber import PIIScrubError, scrub_pii_in_value
 from tracer.utils.pii_settings import get_pii_settings_for_projects
 
@@ -150,6 +150,7 @@ def redact_langfuse_traces(
         raise PIIScrubError(_PII_ENGINES_UNAVAILABLE)
     try:
         redacted: list[dict] = []
+        span_ids = {}
         for trace in assembled_traces:
             scrubbed = _redacted_fields(trace, _TRACE_PII_FIELDS)
             if scrubbed.get("userId") is not None:
@@ -166,6 +167,20 @@ def redact_langfuse_traces(
                 _redacted_fields(s, _SCORE_PII_FIELDS) if isinstance(s, dict) else s
                 for s in trace.get("scores") or []
             ]
+            for items, fields in (
+                (scrubbed["observations"], ("id", "parentObservationId")),
+                (scrubbed["scores"], ("observationId",)),
+            ):
+                for item in items:
+                    if not isinstance(item, dict):
+                        continue
+                    for field in fields:
+                        value = item.get(field)
+                        if value is None:
+                            continue
+                        if value not in span_ids:
+                            span_ids[value] = redact_span_id(value, project_pk)
+                        item[field] = span_ids[value]
             redacted.append(scrubbed)
     except PIIScrubError:
         raise

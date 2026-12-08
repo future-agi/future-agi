@@ -451,17 +451,14 @@ def test_the_request_workspace_decides_and_reaches_conversion(
     payload = [_span(project)]
     auth_client.set_workspace(other)
 
-    with (
-        mock.patch(f"{VIEW}.prepare_otel_span", side_effect=_as_sent) as convert,
-        mock.patch(f"{VIEW}.store_otel_span", side_effect=_store_stub),
-    ):
+    with mock.patch.object(concurrent.futures, "ThreadPoolExecutor", _InlinePool):
         response = auth_client.post(SINGLE_SPAN_INGEST, payload, format="json")
 
     assert response.status_code == status.HTTP_201_CREATED
-    (data, _organization_id, _user_id, workspace_id), kwargs = convert.call_args
-    assert workspace_id == other.id
-    assert kwargs == {"pii_scrubbed": True}
-    assert (EMAIL in json.dumps(data)) is (redacting == "default")
+    stored = ObservationSpan.no_workspace_objects.get(pk=payload[0]["span_id"])
+    assert stored.project_id == project.pk
+    value = TOKEN if redacting == "request" else EMAIL
+    assert stored.input == f"Contact {value}"
 
 
 @pytest.mark.django_db
@@ -1516,6 +1513,77 @@ class _InlinePool(concurrent.futures.Executor):
         except Exception as exc:  # noqa: BLE001 - handed to the caller
             future.set_exception(exc)
         return future
+
+
+@pytest.mark.django_db
+def test_same_name_batch_uses_one_decision_for_content_and_ids(
+    trace_write_client, organization, workspace, project, project_version, engines
+):
+    observe = _project(organization, workspace, redaction=True, name=project.name)
+    first, second = _span(observe), _span(project)
+    first["span_id"] = f"observe:{EMAIL}"
+    second.update(
+        span_id=f"run:{EMAIL}",
+        project_type="experiment",
+        project_version_id=str(project_version.pk),
+    )
+    for span in (first, second):
+        span["attributes"]["user.id"] = EMAIL
+    with mock.patch.object(concurrent.futures, "ThreadPoolExecutor", _InlinePool):
+        response = trace_write_client.post(
+            SINGLE_SPAN_INGEST, [first, second], format="json"
+        )
+    assert response.status_code == 201, response.content
+    for owner, prefix in ((observe, "observe"), (project, "run")):
+        token = _id_token(owner, EMAIL)
+        stored = ObservationSpan.no_workspace_objects.get(
+            project=owner, id=f"{prefix}:{token}"
+        )
+        assert stored.input == f"Contact {TOKEN}"
+        assert stored.span_attributes["user.id"] == token
+        assert stored.eval_attributes["user.id"] == token
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("bulk", [False, True])
+def test_langfuse_attributes_in_both_stored_copies(
+    trace_write_client, observe_project, session_trace, engines, bulk
+):
+    observe_project.metadata = {"pii_redaction_enabled": True}
+    observe_project.save(update_fields=["metadata"])
+    attributes = {
+        "langfuse.observation.type": "generation",
+        "langfuse.environment": f"test for {EMAIL}",
+        "langfuse.trace.tags": [EMAIL],
+        "langfuse.trace.name": f"chat for {EMAIL}",
+        "langfuse.user.id": EMAIL,
+    }
+    if bulk:
+        row = {
+            "id": "langfuse-attributes",
+            "project": str(observe_project.pk),
+            "trace": str(session_trace.pk),
+            "name": "chat",
+            "observation_type": "llm",
+            "span_attributes": attributes,
+            "eval_attributes": attributes,
+        }
+        response = trace_write_client.post(
+            BULK_INGEST, {"observation_spans": [row]}, format="json"
+        )
+        assert response.status_code == 200, response.content
+    else:
+        row = _span(observe_project)
+        row.update(attributes=attributes, span_id="langfuse-attributes")
+        with mock.patch.object(concurrent.futures, "ThreadPoolExecutor", _InlinePool):
+            response = trace_write_client.post(SINGLE_SPAN_INGEST, [row], format="json")
+        assert response.status_code == 201, response.content
+    stored = ObservationSpan.no_workspace_objects.get(id="langfuse-attributes")
+    for attrs in (stored.span_attributes, stored.eval_attributes):
+        assert attrs["langfuse.user.id"] == _id_token(observe_project, EMAIL)
+        assert attrs["langfuse.trace.tags"] == [TOKEN]
+        assert attrs["langfuse.trace.name"] == f"chat for {TOKEN}"
+        assert attrs["langfuse.environment"] == f"test for {TOKEN}"
 
 
 @pytest.mark.django_db

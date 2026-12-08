@@ -593,6 +593,39 @@ def _id_token(project, value: str) -> str:
 
 
 @pytest.mark.parametrize("redact", [True, False])
+def test_observation_tree_and_score_keep_their_ids_on_repeat_ingestion(
+    monkeypatch, api_client, organization, workspace, redact
+):
+    analyzer = _engines(monkeypatch)
+    analyzer.analyze.side_effect = _find_hits
+    project = _project(organization, workspace, redact=redact)
+    client = _client(api_client, organization, workspace)
+    parent, child = f"parent:{EMAIL}", f"child:{EMAIL}"
+    events = _trace_events("trace-1", parent)
+    events[-1]["body"]["observationId"] = child
+    child_body = {"id": child, "traceId": "trace-1", "parentObservationId": parent}
+    events.append({"id": "child-event", "type": "span-create", "body": child_body})
+    value = _id_token(project, EMAIL) if redact else EMAIL
+    parent_id, child_id = f"parent:{value}", f"child:{value}"
+    identities = []
+    for name in ("first", "second"):
+        child_body["name"] = name
+        response = _post(client, events)
+        assert response.status_code == 207, response.content
+        traces, spans = _stored(organization)
+        (trace,) = traces
+        by_id = {s.pk: s for s in spans}
+        assert by_id.keys() == {parent_id, child_id, "root-trace-1"}
+        assert by_id[parent_id].parent_span_id == "root-trace-1"
+        assert by_id[child_id].parent_span_id == parent_id
+        assert by_id[child_id].name == name
+        (score,) = _stored_scores(traces)
+        assert score.observation_span_id == child_id
+        identities.append((trace.pk, score.pk))
+    assert identities[0] == identities[1]
+
+
+@pytest.mark.parametrize("redact", [True, False])
 def test_the_user_id_gets_the_keyed_token_of_the_otlp_paths_only_when_redacting(
     monkeypatch, api_client, organization, workspace, redact
 ):

@@ -1,11 +1,13 @@
 """Response bodies of routes excluded from body capture are not copied onto OTel spans."""
 
 import json
-from unittest.mock import MagicMock
+from contextvars import copy_context
+from unittest.mock import MagicMock, patch
 
 import pytest
 from django.http import HttpResponse, JsonResponse, StreamingHttpResponse
 from django.test import RequestFactory
+from structlog.contextvars import get_contextvars
 
 from tfc.logging.sentry import _REDACTED, _scrub_event
 from tfc.telemetry.middleware import (
@@ -31,7 +33,8 @@ SPAN_COLLECTION = "/tracer/observation-span/"
 TRACE_COLLECTION = "/tracer/trace/"
 # The detail routes a REST update goes to: a span id is free text, a trace id a UUID.
 TRACE_ID = "3f2b0c1e-5d6a-4b7c-8d9e-0f1a2b3c4d5e"
-SPAN_DETAIL = f"{SPAN_COLLECTION}span_6f1c2a9e/"
+SPAN_ID = "span-555-0100-7788"
+SPAN_DETAIL = f"{SPAN_COLLECTION}{SPAN_ID}/"
 TRACE_DETAIL = f"{TRACE_COLLECTION}{TRACE_ID}/"
 # Each detail route with and without the trailing slash, and with ".json".
 DETAIL_FORMS = [
@@ -307,10 +310,15 @@ def _captured_exchange(method, path, marker):
     request.user = MagicMock(is_authenticated=False)
     response = JsonResponse({"input": marker}, status=400)
     span = MagicMock()
-    middleware = OTelContextMiddleware(lambda req: response)
-    middleware._capture_request(span, request)
-    middleware._capture_response(span, request, response, 1.0)
-    return _attributes(span)
+    context = {}
+
+    def respond(req):
+        context.update(get_contextvars())
+        return response
+
+    with patch("opentelemetry.trace.get_current_span", return_value=span):
+        copy_context().run(OTelContextMiddleware(respond), request)
+    return _attributes(span), context
 
 
 @pytest.mark.parametrize("method", ["PUT", "PATCH"])
@@ -320,8 +328,14 @@ def test_a_span_or_trace_update_body_is_not_captured(settings, method, path):
     settings.OTEL_CAPTURE_REQUEST_BODY = True
     settings.OTEL_CAPTURE_RESPONSE_BODY_ON_ERROR = True
     marker = "SYNTHETIC_SPAN_CONTENT"
-    attributes = _captured_exchange(method, path, marker)
-    assert attributes["http.route"] == path
+    attributes, context = _captured_exchange(method, path, marker)
+    collection = path.split("/")[2]
+    route = f"/tracer/{collection}/:id/"
+    assert attributes["http.route"] == context["http_path"] == route
+    assert attributes["http.url"].endswith(route)
+    for identifier in (SPAN_ID, TRACE_ID):
+        assert identifier not in str(attributes)
+        assert identifier not in str(context)
     assert "http.request.body" not in attributes
     assert "http.response.body" not in attributes
     assert marker not in str(attributes)
@@ -349,8 +363,8 @@ def test_a_detail_read_or_an_action_body_is_still_captured(settings, method, pat
     settings.OTEL_CAPTURE_REQUEST_BODY = True
     settings.OTEL_CAPTURE_RESPONSE_BODY_ON_ERROR = True
     marker = "SYNTHETIC_SPAN_CONTENT"
-    attributes = _captured_exchange(method, path, marker)
-    assert attributes["http.route"] == path
+    attributes, context = _captured_exchange(method, path, marker)
+    assert attributes["http.route"] == context["http_path"] == path
     assert marker in attributes["http.request.body"]
     assert marker in attributes["http.response.body"]
 

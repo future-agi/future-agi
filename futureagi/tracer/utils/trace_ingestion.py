@@ -39,6 +39,7 @@ from tracer.utils.otel import (
 from tracer.utils.parsers import deserialize_trace_payload
 from tracer.utils.pii_scrubber import PIIScrubError, ScrubCache, scrub_pii_in_span_batch
 from tracer.utils.pii_settings import get_pii_settings_for_projects
+from tracer.utils.semantic_conventions import get_attribute
 from tracer.utils.usage_emit import emit_span_ingestion_usage
 
 logger = structlog.get_logger(__name__)
@@ -75,8 +76,14 @@ _INT_VALUE_FIELDS = ("int_value", "intValue")
 
 def _attribute_value(value: dict[str, Any], int_values: bool) -> Any:
     """The value an OTLP ``AnyValue`` dict carries in its first field."""
-    field = list(value.keys())[0]
-    raw = value.get(field)
+    if not value:
+        return None
+    field = next(iter(value))
+    raw = value[field]
+    if field in ("kvlist_value", "kvlistValue"):
+        return _convert_attributes(raw.get("values", []), int_values=int_values)
+    if field in ("array_value", "arrayValue"):
+        return [_attribute_value(item, int_values) for item in raw.get("values", [])]
     if (
         int_values
         and field in _INT_VALUE_FIELDS
@@ -1083,17 +1090,29 @@ def bulk_create_observation_span_task(
             # The batch's scrub results by project name, shared by the scrubs
             # below, so identical text is scanned once.
             pii_caches: dict[str, ScrubCache] = {}
+            pricing_models: dict[int, str] = {}
             if pii_projects:
                 pii_settings = get_pii_settings_for_projects(
                     pii_projects, str(organization_id), workspace_id
                 )
+                # Pricing uses the original identity; storage uses the display value.
+                for index, span in enumerate(otel_data_list):
+                    if pii_settings.get(span.get("project_name")):
+                        attributes = span.get("attributes") or {}
+                        model = get_attribute(attributes, "model_name")
+                        if isinstance(model, str):
+                            pricing_models[index] = model
                 scrub_pii_in_span_batch(otel_data_list, pii_settings, pii_caches)
                 # The name, status message and metadata, as bulk create and the
                 # single-span path scrub them.
                 scrub_otel_span_fields(otel_data_list, pii_settings, pii_caches)
 
             parsed_data_list = bulk_convert_otel_spans_to_observation_spans(
-                otel_data_list, organization_id, user_id, workspace_id
+                otel_data_list,
+                organization_id,
+                user_id,
+                workspace_id,
+                pricing_models=pricing_models,
             )
             if not parsed_data_list:
                 return
