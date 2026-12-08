@@ -122,17 +122,8 @@ const FormTextFieldV2 = React.forwardRef(
                   },
               },
             }}
-            InputLabelProps={{
-              shrink: true,
-              style: {
-                display: "flex",
-                paddingLeft: 2,
-                paddingRight: 2,
-                flexDirection: "row",
-                alignItems: "center",
-                background: "var(--bg-paper)",
-              },
-            }}
+            // The theme places the label above the field on whatever surface is behind it.
+            InputLabelProps={{ shrink: true }}
             {...rest}
           />
         )}
