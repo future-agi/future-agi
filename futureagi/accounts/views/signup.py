@@ -85,7 +85,11 @@ from analytics.utils import (
     track_mixpanel_event,
 )
 from saml2_auth.models import SAMLMetadataModel
-from tfc.constants.email import SHARED_MAIL_PROVIDER_DOMAINS
+from tfc.constants.email import (
+    EmailDomainKind,
+    classify_email_domain,
+    normalize_email_domain,
+)
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.ee_gating import is_oss
@@ -320,13 +324,8 @@ def _signup_ip_bucket(client_ip):
     return str(address)
 
 
-def _signup_email_domain(email):
-    """The lowercased domain of ``email``; internationalised names as punycode."""
-    domain = email.rsplit("@", 1)[-1].lower()
-    try:
-        return domain.encode("idna").decode("ascii")
-    except UnicodeError:
-        return domain
+def _signup_email_domain(email: str) -> str:
+    return normalize_email_domain(email.rsplit("@", 1)[-1])
 
 
 def _reserve_signup_slots(request, email):
@@ -345,7 +344,7 @@ def _reserve_signup_slots(request, email):
     ip_limit = getattr(settings, "SIGNUP_MAX_PER_IP_PER_DAY", 3)
     domain_limit = (
         settings.SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY
-        if domain in SHARED_MAIL_PROVIDER_DOMAINS
+        if classify_email_domain(domain) is EmailDomainKind.SHARED_PROVIDER
         else getattr(settings, "SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY", 5)
     )
     # A private address (10/8, 172.16/12, 192.168/16) is what resolution falls
