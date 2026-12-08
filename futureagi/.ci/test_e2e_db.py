@@ -40,9 +40,16 @@ case "$tool $2" in
     [ "$3 $5" = "--restore-script --" ] || { echo "unexpected: $*" >&2; exit 2; }
     echo "$8" | jq -c 'map_values(. + {planned: true})' > "$9" ;;
   "e2e_db.py verify") case " $FAKE_REFUSED " in *" $(basename "$3") "*) exit 1 ;; esac ;;
+  "e2e_db.py ancestor-keys")
+    [ -z "$FAKE_OLD_POLICY" ] || exit 2
+    [ "$3" = --help ] && exit 0
+    echo "ancestor-keys $3 $4 $5" >> "$FAKE_LOG"
+    if [ -n "$FAKE_ANCESTORS" ]; then printf '%s\n' $FAKE_ANCESTORS; else echo "dump-fallback: $3: no ancestor; migrating from zero"; exit 1; fi ;;
   fetch_migrated_db.py*)
     if [ "$FAKE_CUT_OFF" = "$folder" ]; then kill -9 "$PPID"; exit 1; fi
-    case " $FAKE_NONE " in *" $folder "*) exit 1 ;; esac
+    # The exact key misses for FAKE_NONE's stacks, an ancestor's for FAKE_MISSING.
+    case "$6" in key-*) case " $FAKE_NONE " in *" $folder "*) exit 1 ;; esac ;; esac
+    case " $FAKE_MISSING " in *" $6 "*) exit 1 ;; esac
     mkdir "$2" ;;
   *) echo "unexpected: $*" >&2; exit 2 ;;
 esac
@@ -113,12 +120,14 @@ if args[:2] == ["compose", "run"]:
     # The stack's migrate, stopped before post_migrate: the wrapper's text.
     code = pathlib.Path(os.environ["FAKE_MIGRATE_CODE"]).read_text().rstrip("\n")
     assert args[-2:] == ["-c", code], args[:-1]
-    assert db(name).read_text() == "", "migrate into a database that is not empty"
+    # A migrate forward, on a restored database, gives forward.sql.
+    forward = db(name).read_text() != ""
+    assert not forward or (state / "forward.sql").exists(), "migrate into a database that is not empty"
     count = len(list(state.glob("migrated-*"))) + 1
     (state / f"migrated-{count}").write_text(name)
     if os.environ.get("FAKE_MIGRATE_FAILS"):
         sys.exit(1)
-    source = state / f"migrate-{count}.sql"
+    source = state / ("forward.sql" if forward else f"migrate-{count}.sql")
     if not source.exists():
         source = state / "migrate-1.sql"
     db(name).write_text(source.read_text())
@@ -212,7 +221,7 @@ class Workspace(unittest.TestCase):
 NO_BACKGROUND_GIT = ("-c", "maintenance.auto=false", "-c", "gc.auto=0")
 
 
-class KeyTest(Workspace):
+class RepoWorkspace(Workspace):
     def repo(self):
         root = self.dir / "repo"
         for path, text in {
@@ -272,6 +281,8 @@ class KeyTest(Workspace):
         self.commit(root)
         return {stack: e2e_db.inputs_key(root, stack) for stack in e2e_db.STACKS}
 
+
+class KeyTest(RepoWorkspace):
     SHARED = (
         "futureagi/accounts/migrations/0001_initial.py",
         "futureagi/tfc/settings/settings.py",
@@ -402,6 +413,117 @@ class KeyTest(Workspace):
         for odd in ("", "16.4", "16 (Debian)", "160004\n160004"):
             with self.subTest(odd), self.assertRaises(e2e_db.db_dump.DumpError):
                 e2e_db.recipe(KEY, odd)
+
+
+class AncestorTest(RepoWorkspace):
+    """On a miss: the keys of ancestors HEAD only adds migrations to."""
+
+    MIGRATIONS = "futureagi/accounts/migrations/"
+
+    def rev(self, root):
+        return subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    def add(self, root, path, text="migration"):
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_text(text)
+        self.commit(root)
+        return self.rev(root)
+
+    def test_added_migrations_give_each_ancestors_key_newest_first(self):
+        root = self.repo()
+        first = self.rev(root)
+        second = self.add(root, self.MIGRATIONS + "0002_a.py")
+        self.add(root, self.MIGRATIONS + "0003_b.py")
+        for stack in e2e_db.STACKS:
+            with self.subTest(stack):
+                keys = e2e_db.ancestor_keys(root, stack, second)
+                self.assertEqual(
+                    keys,
+                    [e2e_db.inputs_key(root, stack, rev) for rev in (second, first)],
+                )
+                self.assertNotIn(e2e_db.inputs_key(root, stack), keys)
+        # A commit that changes no migrate input adds no key of its own.
+        self.add(root, "futureagi/accounts/views.py", "other view")
+        self.assertEqual(len(e2e_db.ancestor_keys(root, "distributed", second)), 2)
+
+    def test_any_other_change_to_the_inputs_stops_the_search(self):
+        changes = {
+            "is changed or deleted": (
+                "futureagi/accounts/migrations/0001_initial.py",
+                "two",
+            ),
+            "is added outside a migrations folder": (
+                "futureagi/tfc/settings/other.py",
+                "x",
+            ),
+            "sets run_before": (
+                self.MIGRATIONS + "0002_a.py",
+                "run_before = [('tracer', '0001')]",
+            ),
+        }
+        for why, (path, text) in changes.items():
+            with self.subTest(why):
+                shutil.rmtree(self.dir / "repo", ignore_errors=True)
+                root = self.repo()
+                start = self.rev(root)
+                self.add(root, path, text)
+                with self.assertRaisesRegex(e2e_db.db_dump.DumpError, why):
+                    e2e_db.ancestor_keys(root, "distributed", start)
+        # A folder named migrations in the E2E image layer holds no migration.
+        shutil.rmtree(self.dir / "repo")
+        root = self.repo()
+        start = self.rev(root)
+        self.add(root, "e2e/stack/backend/migrations/0002_a.py")
+        with self.assertRaisesRegex(
+            e2e_db.db_dump.DumpError, "outside a migrations folder"
+        ):
+            e2e_db.ancestor_keys(root, "distributed", start)
+
+    def test_no_more_keys_than_the_fetch_tries(self):
+        root = self.repo()
+        for number in range(2, 7):
+            start = self.add(root, f"{self.MIGRATIONS}000{number}_a.py")
+        self.add(root, self.MIGRATIONS + "0009_a.py")
+        self.assertEqual(
+            len(e2e_db.ancestor_keys(root, "distributed", start)), e2e_db.ANCESTOR_KEYS
+        )
+
+    def test_the_command_line_prints_the_keys_or_says_why_it_migrates_from_zero(self):
+        root = self.repo()
+        start = self.rev(root)
+        self.add(root, self.MIGRATIONS + "0002_a.py")
+        code, printed = run_tool(
+            "ancestor-keys", "distributed", start, "--root", str(root)
+        )
+        self.assertEqual(
+            (code, printed), (0, e2e_db.inputs_key(root, "distributed", start) + "\n")
+        )
+        self.add(root, "futureagi/uv.lock", "other lock")
+        code, printed = run_tool(
+            "ancestor-keys", "distributed", start, "--root", str(root)
+        )
+        self.assertEqual(code, 1)
+        self.assertRegex(
+            printed,
+            r"^dump-fallback: distributed: no ancestor to migrate forward from: "
+            r"against commit [0-9a-f]{12}, futureagi/uv\.lock is changed or deleted; "
+            r"migrating from zero\n$",
+        )
+        # History it cannot read is a miss too, never an error.
+        code, printed = run_tool(
+            "ancestor-keys", "distributed", "f" * 40, "--root", str(root)
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            printed,
+            "dump-fallback: distributed: could not read the history "
+            "(CalledProcessError); migrating from zero\n",
+        )
 
 
 class RecordTest(Workspace):
@@ -810,14 +932,22 @@ class SwitchTest(Workspace):
         "standalone": {"key": "ks", "found": True},
     }
 
-    def decide(self, switch, totals=None, db=None, bridged=tuple(e2e_db.BRIDGES)):
+    def decide(
+        self, switch, totals=None, db=None, bridged=tuple(e2e_db.BRIDGES), forward=True
+    ):
+        """The plan's lines, and each stack's answer (ConsumerTest: the consumers')."""
         lines, result = e2e_db.plan(
             switch,
             totals or self.TOTALS,
             self.BOTH_FOUND if db is None else db,
             bridged,
+            forward,
         )
-        return lines, {stack: entry["restore"] for stack, entry in result.items()}
+        return lines, {
+            stack: entry["restore"]
+            for stack, entry in result.items()
+            if stack not in e2e_db.CONSUMERS
+        }
 
     def test_unset_empty_or_blank_is_off_for_every_stack(self):
         for value in (None, "", " ", ",", " , "):
@@ -921,7 +1051,10 @@ class SwitchTest(Workspace):
         self.assertEqual(code, 0, printed)
         self.assertEqual(
             json.loads(out.read_text()),
-            {"distributed": {"key": "kd", "found": True, "restore": True}},
+            {
+                "distributed": {"key": "kd", "found": True, "restore": True},
+                "error-feed": {"key": "kd", "found": True, "restore": False},
+            },
         )
         # Compact: the workflow finds '"restore":true' in it as text.
         self.assertIn('"restore":true', out.read_text())
@@ -933,6 +1066,102 @@ class SwitchTest(Workspace):
         code, printed = run_tool("plan", "distributed", "not json", "{}", str(out))
         self.assertEqual(code, 1)
         self.assertIn("::error", printed)
+
+    ANCESTOR = {"key": "kd", "found": True, "dump": "ka"}
+
+    def test_an_ancestors_dump_restores_only_where_the_restore_step_can(self):
+        db = {"distributed": self.ANCESTOR}
+        lines, result = e2e_db.plan(
+            "distributed", {"distributed": 8}, db, e2e_db.BRIDGES, True
+        )
+        self.assertEqual(
+            result["distributed"],
+            {"key": "kd", "found": True, "restore": True, "dump": "ka"},
+        )
+        self.assertIn(
+            "distributed: restores an ancestor's saved dump", "\n".join(lines)
+        )
+        # A commit whose legs cannot restore another key's dump: from zero.
+        lines, restores = self.decide("distributed", db=db, forward=False)
+        self.assertEqual(restores["distributed"], False)
+        self.assertIn("cannot restore a dump saved under another key", "\n".join(lines))
+        # The command line reads that from the restore step, as the bridges.
+        out = self.dir / "db.json"
+        script = self.dir / "restore.sh"
+        script.write_text(e2e_db.BRIDGES["distributed"])
+        for given, expected in ((RESTORE, True), (script, False)):
+            with self.subTest(script=given):
+                code, printed = run_tool(
+                    "plan",
+                    "distributed",
+                    '{"distributed": 8}',
+                    json.dumps(db),
+                    str(out),
+                    "--restore-script",
+                    str(given),
+                )
+                self.assertEqual(code, 0, printed)
+                self.assertIs(
+                    json.loads(out.read_text())["distributed"]["restore"], expected
+                )
+
+    def test_an_exact_dump_keeps_the_plans_old_shape(self):
+        # The legs read `dump` only when it is there: an exact dump has none.
+        _lines, result = e2e_db.plan(
+            "distributed", {"distributed": 8}, self.BOTH_FOUND, e2e_db.BRIDGES, True
+        )
+        self.assertEqual(
+            result["distributed"], {"key": "kd", "found": True, "restore": True}
+        )
+
+
+class ConsumerTest(unittest.TestCase):
+    """Error Feed restores the Distributed dump, when the switch names it."""
+
+    def answer(
+        self, switch="error-feed", db=None, bridged=tuple(e2e_db.BRIDGES), forward=True
+    ):
+        db = {"distributed": {"key": "kd", "found": True}} if db is None else db
+        lines, result = e2e_db.plan(switch, {"distributed": 8}, db, bridged, forward)
+        return "\n".join(lines), result["error-feed"]
+
+    def test_error_feed_restores_distributeds_dump_on_its_own_name(self):
+        lines, entry = self.answer()
+        self.assertEqual(entry, {"key": "kd", "found": True, "restore": True})
+        self.assertIn(
+            "error-feed: restores the saved distributed dump on every leg", lines
+        )
+        # Naming Distributed alone does not restore Error Feed's legs.
+        _lines, entry = self.answer("distributed")
+        self.assertIs(entry["restore"], False)
+        # An ancestor's Distributed dump is Error Feed's too.
+        _lines, entry = self.answer(
+            db={"distributed": {"key": "kd", "found": True, "dump": "ka"}}
+        )
+        self.assertEqual(entry["dump"], "ka")
+        self.assertIs(entry["restore"], True)
+
+    def test_error_feed_migrates_from_zero_without_what_its_restore_needs(self):
+        cases = {
+            "no dump": {"db": {"distributed": {"key": "kd", "found": False}}},
+            "no Distributed in this run": {"db": {}},
+            "an old restore step": {"forward": False},
+            "no bridge": {"bridged": ()},
+        }
+        for name, given in cases.items():
+            with self.subTest(name):
+                lines, entry = self.answer(**given)
+                self.assertIs(entry["restore"], False)
+                self.assertIn("error-feed: migrates from zero", lines)
+
+    def test_the_switch_knows_error_feed_and_fetches_distributeds_dump_for_it(self):
+        _lines, entry = self.answer("error-feed")
+        self.assertNotIn("::warning", _lines)
+        self.assertEqual(run_tool("named", "error-feed"), (0, "distributed\n"))
+        self.assertEqual(
+            run_tool("named", "error-feed,distributed,standalone"),
+            (0, "distributed standalone\n"),
+        )
 
 
 class SummaryTest(Workspace):
@@ -1296,6 +1525,31 @@ class RestoreTest(Workspace):
             r"Registered the Temporal search attributes \(EvalTaskOrgId [^)]*\) "
             r"in \d+ s \(try 2 of 12\)\.",
         )
+
+    ANCESTOR = "e2e-migrated-db-v1-distributed-" + "2" * 40
+
+    def test_an_ancestors_dump_is_restored_under_its_own_key(self):
+        self.save(recipe=self.ANCESTOR + "-pg160004")
+        result, _out = self.restore(DUMP_KEY=self.ANCESTOR)
+        self.assertEqual(result, "restored")
+        self.assertEqual(self.database(), self.dump)
+        # Under the leg's own key alone it is for other inputs: from zero.
+        shutil.rmtree(self.record)
+        self.state.joinpath("db-futureagi").unlink()
+        self.save(recipe=self.ANCESTOR + "-pg160004")
+        result, out = self.restore(DUMP_KEY="")
+        self.assertEqual(result, "fell back: the downloaded dump does not verify")
+        self.assertIn(
+            "dump-fallback: the downloaded dump does not verify; migrating from zero",
+            out,
+        )
+        self.assertIsNone(self.database())
+
+    def test_error_feed_restores_with_distributeds_bridge(self):
+        self.save()
+        result, _out = self.restore(STACK="error-feed")
+        self.assertEqual(result, "restored")
+        self.assertEqual(self.registered(), self.NAMES)
 
     def test_a_try_after_a_partial_one_adds_only_what_is_missing(self):
         self.save()
@@ -1678,9 +1932,81 @@ class ControlTest(Workspace):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("The folder for a new record is not empty", result.stdout)
         shutil.rmtree(self.out)
-        result = self.control(E2E_STACK="error-feed")
+        result = self.control(E2E_STACK="nope")
         self.assertNotIn(result.returncode, (0, 3), result.stdout)
         self.assertIn("No scratch migrate is defined", result.stdout)
+
+    # An ancestor's dump: one migration and one seed row fewer than HEAD's.
+    ANCESTOR = "e2e-migrated-db-v1-distributed-" + "2" * 40
+    BASE = samples.sql(rows=samples.ROWS[:1], seeds=samples.SEEDS[:1])
+    # What a forward migrate on it gives: the rest applied after it, so other
+    # ledger ids and order, other generated ids and times.
+    FORWARD = samples.sql(
+        rows=("2\taccounts\t0001\t2026-12-01", "1\ttracer\t0002\t2026-12-02"),
+        seeds=samples.SEEDS_AGAIN,
+    )
+
+    def forward(self, saved, gives, **env):
+        self.save(saved, recipe=self.ANCESTOR + "-pg160004")
+        (self.state / "forward.sql").write_text(gives)
+        env = {"FOUND": "true", "PRODUCE": "false", "DUMP_KEY": self.ANCESTOR, **env}
+        return self.control(**env)
+
+    def test_an_ancestors_dump_migrated_forward_like_a_fresh_migrate_passes(self):
+        result = self.forward(self.BASE, self.FORWARD)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(
+            "migrated forward by distributed, equals a fresh migrate", result.stdout
+        )
+        # A fresh migrate, then the stack's migrate on the restored dump.
+        migrated = [(self.state / f"migrated-{n}").read_text() for n in (1, 2)]
+        self.assertEqual(migrated, ["e2e_scratch_fresh", "e2e_scratch_replay"])
+        self.assertEqual(self.saved_files(), [])
+
+    def test_a_forward_migrate_that_misses_a_seeded_row_exits_3(self):
+        # A seed migration that did not run forward: the schema is the same,
+        # one row of the seeded table is missing.
+        result = self.forward(self.BASE, samples.sql(seeds=samples.SEEDS[:1]))
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertRegex(
+            result.stdout,
+            r"::error title=Saved E2E database dump, migrated forward, differs "
+            r"from a fresh migrate::Differs in: public\.some_seed\.",
+        )
+        self.assertIn(f"saved as {self.ANCESTOR}", result.stdout)
+        self.assertIn("then re-run all jobs of this run", result.stdout)
+        # So is a ledger that lacks a migration a fresh migrate applies.
+        shutil.rmtree(self.record)
+        result = self.forward(self.BASE, samples.sql(rows=samples.ROWS[:1]))
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertIn("public.django_migrations", result.stdout)
+
+    def test_a_dump_for_the_ancestor_is_refused_under_the_legs_own_key(self):
+        # Without DUMP_KEY the record is for other migrate inputs.
+        self.save(self.BASE, recipe=self.ANCESTOR + "-pg160004")
+        result = self.control(FOUND="true", PRODUCE="false")
+        self.assertNotIn(result.returncode, (0, 3), result.stdout)
+        self.assertIn("the saved dump is for other migrate inputs", result.stdout)
+
+    def test_error_feed_migrates_distributeds_dump_forward_with_its_own_service(self):
+        # Error Feed's key is Distributed's: its control always migrates
+        # forward, with the bootstrap service its own compose project defines.
+        self.save(self.BASE)
+        (self.state / "forward.sql").write_text(self.FORWARD)
+        result = self.control(FOUND="true", PRODUCE="false", E2E_STACK="error-feed")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("migrated forward by error-feed", result.stdout)
+        calls = (self.state / "calls").read_text().splitlines()
+        self.assertIn(
+            "compose run --rm --no-deps -T -e PG_DB=e2e_scratch_replay"
+            " --entrypoint python postgres-schema-bootstrap -c <wrapper>",
+            calls,
+        )
+
+    def test_a_forward_control_never_saves_a_record(self):
+        result = self.forward(self.BASE, self.FORWARD, PRODUCE="true")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.saved_files(), [])
 
     def test_a_run_that_neither_compares_nor_saves_does_nothing(self):
         result = self.control(PRODUCE="false")
@@ -1788,11 +2114,36 @@ class WorkflowTest(unittest.TestCase):
                 'python3 -I "$tools/e2e_db.py" plan --help > /dev/null 2>&1; then',
                 'python3 -I "$tools/e2e_db.py" named -- "$E2E_DB_REUSE") "',
                 'python3 -I "$tools/e2e_db.py" key "$stack" --root "$GITHUB_WORKSPACE")',
+                'python3 -I "$tools/e2e_db.py" ancestor-keys --help > /dev/null 2>&1; then',
                 'python3 -I "$tools/fetch_migrated_db.py" "$records/$stack"'
                 ' --workflow .github/workflows/e2e-ci.yml --name "$key" &&',
                 'python3 -I "$tools/e2e_db.py" verify "$records/$stack" "$key"; then',
+                'python3 -I "$tools/e2e_db.py" ancestor-keys "$stack" "$start"'
+                ' --root "$GITHUB_WORKSPACE"); then',
+                'python3 -I "$tools/fetch_migrated_db.py" "$records/$stack"'
+                ' --workflow .github/workflows/e2e-ci.yml --name "$ancestor" &&',
+                'python3 -I "$tools/e2e_db.py" verify "$records/$stack" "$ancestor"; then',
                 'python3 -I "$tools/e2e_db.py" plan --restore-script "$restore" \\',
             ],
+        )
+        # Ancestors only off a dev push, which saves the dumps, and only from
+        # the landed branch: a queue entry's base is often an entry ahead.
+        self.assertIn(
+            "if [[ $DEV_PUSH != true && $GITHUB_RUN_ATTEMPT == 1 && ${E2E_DB_FORWARD:-} == on ]] && python3",
+            step,
+        )
+        self.assertIn("BASE_REF: ${{ github.event.merge_group.base_ref }}\n", step)
+        self.assertIn(
+            'merge_group) start=$(git merge-base HEAD "refs/remotes/origin/${BASE_REF#refs/heads/}")',
+            step,
+        )
+        # Ancestors only in the first minute of a two-minute step: a cut-off
+        # before the plan would take every stack's exact dump with it.
+        self.assertIn("if ((SECONDS >= 60)); then\n", step)
+        self.assertIn("((SECONDS < 60)) || break\n", step)
+        self.assertLess(
+            step.index("if ((SECONDS >= 60)); then\n"),
+            step.index('ancestor-keys "$stack"'),
         )
         # The bridges are read from the restore step the legs run. This job's
         # checkout holds .github/scripts alone (run 46149053953 found no file
@@ -1822,7 +2173,9 @@ class WorkflowTest(unittest.TestCase):
         self.assertNotIn('bash "$restore"', step)
         self.assertNotIn('source "$restore"', step)
         # A dev push fetches for every stack; any other run only for a named one.
-        self.assertIn('if [[ $DEV_PUSH == true || $named == *" $stack "* ]] &&\n', step)
+        self.assertIn(
+            '[[ $DEV_PUSH == true || $named == *" $stack "* ]] || continue\n', step
+        )
         self.assertIn(f"DEV_PUSH: ${{{{ {self.DEV_PUSH} }}}}\n", step)
         self.assertIn("E2E_DB_REUSE: ${{ vars.E2E_DB_REUSE }}\n", step)
         self.assertIn("TOTALS: ${{ steps.shards.outputs.totals }}\n", step)
@@ -1846,8 +2199,10 @@ class WorkflowTest(unittest.TestCase):
         block = textwrap.dedent(step.split("        run: |\n", 1)[1])
         with tempfile.TemporaryDirectory() as folder:
             home = pathlib.Path(folder)
+            log = home / "log"
+            log.touch()
             for name, script in {
-                "git": "#!/bin/sh\necho tool\n",
+                "git": '#!/bin/sh\necho "git $*" >> "$FAKE_LOG"\necho tool\n',
                 "python3": FAKE_FETCH_TOOLS,
             }.items():
                 (home / "bin").mkdir(exist_ok=True)
@@ -1871,6 +2226,7 @@ class WorkflowTest(unittest.TestCase):
                 "STACKS": '["distributed", "standalone"]',
                 "REAL_PYTHON": sys.executable,
                 "REAL_TOOL": str(ROOT / "futureagi/.ci/e2e_db.py"),
+                "FAKE_LOG": str(log),
                 **fake,
             }
             ran = subprocess.run(
@@ -1879,6 +2235,7 @@ class WorkflowTest(unittest.TestCase):
             pairs = [line.split("=", 1) for line in output.read_text().splitlines()]
             # What would be handed to the legs.
             self.kept = {folder.name for folder in (home / "e2e-db-record").iterdir()}
+            self.log = log.read_text()
         # GitHub keeps the last value an output was given.
         written = dict(pairs)
         return ran, json.loads(written.get("db", "{}")), written.get("artifact")
@@ -1953,6 +2310,131 @@ class WorkflowTest(unittest.TestCase):
             },
         )
         self.assertIsNone(handed)
+
+    PULL = {
+        "DEV_PUSH": "false",
+        "GITHUB_EVENT_NAME": "pull_request",
+        "E2E_DB_REUSE": "distributed",
+        "E2E_DB_FORWARD": "on",
+    }
+
+    def test_the_ancestor_path_is_off_unless_the_variable_turns_it_on(self):
+        for value in ("", "off", "true"):
+            with self.subTest(value=value):
+                ran, db, _ = self.fetch_step(
+                    FAKE_NONE="distributed",
+                    FAKE_ANCESTORS="anc-1",
+                    **{**self.PULL, "E2E_DB_FORWARD": value},
+                )
+                self.assertEqual(ran.returncode, 0, ran.stderr)
+                self.assertNotIn("dump", db["distributed"])
+                self.assertNotIn("ancestor-keys", self.log)
+        self.assertIn(
+            "E2E_DB_FORWARD: ${{ vars.E2E_DB_FORWARD }}\n",
+            self.step(
+                self.job("changes"),
+                "Find each stack's saved database dump for this commit",
+            ),
+        )
+
+    def test_a_miss_hands_on_the_newest_ancestors_dump_with_its_key(self):
+        ran, db, handed = self.fetch_step(
+            FAKE_NONE="distributed",
+            FAKE_ANCESTORS="anc-1 anc-2 anc-3",
+            FAKE_MISSING="anc-1",
+            **self.PULL,
+        )
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual(
+            db["distributed"],
+            {"key": "key-distributed", "found": True, "dump": "anc-2", "planned": True},
+        )
+        self.assertEqual(handed, "e2e-db-7-1")
+        self.assertEqual(self.kept, {"distributed"})
+        # From the test merge's base tip; standalone was not named.
+        self.assertIn("ancestor-keys distributed tool --root", self.log)
+        self.assertNotIn("ancestor-keys standalone", self.log)
+        # An exact dump is found first and has no `dump`.
+        ran, db, _ = self.fetch_step(FAKE_ANCESTORS="anc-1", **self.PULL)
+        self.assertEqual(db["distributed"]["found"], True)
+        self.assertNotIn("dump", db["distributed"])
+        self.assertNotIn("ancestor-keys distributed", self.log)
+
+    def test_a_later_attempt_never_migrates_forward(self):
+        # "Re-run all jobs" after shard 3 or the Error Feed control found a
+        # forward migrate wrong must boot from zero, not fail the same way.
+        ran, db, _ = self.fetch_step(
+            FAKE_NONE="distributed",
+            FAKE_ANCESTORS="anc-1",
+            **{**self.PULL, "GITHUB_RUN_ATTEMPT": "2"},
+        )
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertNotIn("dump", db["distributed"])
+        self.assertNotIn("ancestor-keys", self.log)
+        step = self.step(
+            self.job("changes"), "Find each stack's saved database dump for this commit"
+        )
+        self.assertIn("$DEV_PUSH != true && $GITHUB_RUN_ATTEMPT == 1", step)
+        self.assertIn(
+            "if [[ $GITHUB_RUN_ATTEMPT != 1 ]] && jq -e 'has(\"error-feed\")'", step
+        )
+        self.assertIn("jq -c 'del(.[\"error-feed\"])'", step)
+
+    def test_a_queue_entry_reads_the_ancestors_of_the_landed_branch(self):
+        ran, db, _ = self.fetch_step(
+            FAKE_NONE="distributed",
+            FAKE_ANCESTORS="anc-1",
+            **{
+                **self.PULL,
+                "GITHUB_EVENT_NAME": "merge_group",
+                "BASE_REF": "refs/heads/dev",
+            },
+        )
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertIn("git merge-base HEAD refs/remotes/origin/dev", self.log)
+        self.assertEqual(db["distributed"]["dump"], "anc-1")
+
+    def test_no_ancestor_means_from_zero_and_says_why(self):
+        cases = {
+            "every ancestor's dump is missing": {
+                "FAKE_ANCESTORS": "anc-1 anc-2",
+                "FAKE_MISSING": "anc-1 anc-2",
+            },
+            "no ancestor qualifies": {"FAKE_ANCESTORS": ""},
+            "a policy tool from before ancestors": {
+                "FAKE_OLD_POLICY": "1",
+                "FAKE_ANCESTORS": "anc-1",
+            },
+            "a dev push saves instead": {
+                "FAKE_ANCESTORS": "anc-1",
+                "DEV_PUSH": "true",
+                "GITHUB_EVENT_NAME": "push",
+            },
+        }
+        for name, fake in cases.items():
+            with self.subTest(name):
+                ran, db, handed = self.fetch_step(
+                    FAKE_NONE="distributed standalone", **{**self.PULL, **fake}
+                )
+                self.assertEqual(ran.returncode, 0, ran.stderr)
+                self.assertEqual(db["distributed"]["found"], False)
+                self.assertNotIn("dump", db["distributed"])
+                self.assertIsNone(handed)
+                self.assertEqual(self.kept, set())
+        _ran, _db, _ = self.fetch_step(
+            FAKE_NONE="distributed", FAKE_ANCESTORS="", **self.PULL
+        )
+        self.assertIn(b"dump-fallback: distributed: no ancestor", _ran.stdout)
+        _ran, _db, _ = self.fetch_step(
+            FAKE_NONE="distributed",
+            FAKE_ANCESTORS="anc-1",
+            FAKE_MISSING="anc-1",
+            **self.PULL,
+        )
+        self.assertIn(
+            b"dump-fallback: distributed: no saved dump of an ancestor among 1 keys",
+            _ran.stdout,
+        )
 
     def test_a_switch_that_starts_with_a_dash_is_read_as_a_value(self):
         for value in ("-distributed", "--help", "-h", "--"):
@@ -2194,22 +2676,29 @@ class WorkflowTest(unittest.TestCase):
             "RECORD: ${{ runner.temp }}/e2e-db-record/${{ matrix.stack }}\n", control
         )
         self.assertNotRegex(control, r"secrets\.|github\.token|TOKEN")
-        for produce, status, fails in (
-            ("true", 0, False),
-            ("true", 1, True),
-            ("true", 3, True),
-            ("false", 0, False),
-            ("false", 1, False),
-            ("false", 3, True),
+        self.assertIn(f"DUMP_KEY: ${{{{ {self.MINE}.dump }}}}\n", control)
+        # An ancestor's dump (DUMP_KEY) was never compared by a dev push: a
+        # control that cannot run fails that run too.
+        for produce, dump, status, fails in (
+            ("true", "", 0, False),
+            ("true", "", 1, True),
+            ("true", "", 3, True),
+            ("false", "", 0, False),
+            ("false", "", 1, False),
+            ("false", "", 3, True),
+            ("false", "anc", 0, False),
+            ("false", "anc", 1, True),
+            ("false", "anc", 124, True),
+            ("false", "anc", 3, True),
         ):
-            with self.subTest(produce=produce, status=status):
+            with self.subTest(produce=produce, dump=dump, status=status):
                 run, _calls = self.run_step(
                     control,
                     {"futureagi/.ci/e2e-db-control.sh": f"exit {status}\n"},
-                    {"PRODUCE": produce},
+                    {"PRODUCE": produce, "DUMP_KEY": dump},
                 )
                 self.assertEqual(run.returncode != 0, fails, run.stdout)
-                if status == 1 and produce == "false":
+                if status == 1 and produce == "false" and not dump:
                     self.assertIn("::warning", run.stdout)
 
     def test_a_dev_push_fails_a_fallen_back_leg_after_its_suite_and_uploads(self):
@@ -2464,15 +2953,160 @@ class WorkflowTest(unittest.TestCase):
     def test_no_job_gained_a_permission_or_a_dependency(self):
         # queue-forks: a merge group's fork answer for the read-only cache
         # login (merge-queue-runners.test.mjs); it reads no database state.
+        # Whitespace-insensitive: a formatter may wrap a long `needs` list.
+        def flat(text):
+            return " ".join(text.split())
+
         self.assertIn(
-            "    needs: [changes, lock-wheels, queue-forks]\n", self.job("e2e")
+            "needs: [changes, lock-wheels, queue-forks]", flat(self.job("e2e"))
         )
         self.assertNotIn("actions: read", self.job("e2e"))
         self.assertIn(
-            "    needs: [changes, lock-wheels, skill-packages, application-wheels, queue-forks]\n",
-            self.job("skills"),
+            "needs: [changes, lock-wheels, skill-packages, application-wheels, queue-forks]",
+            flat(self.job("skills")),
         )
         self.assertNotIn("actions: read", self.job("skills"))
+
+    EF = "fromJSON(needs.changes.outputs.db || '{}')['error-feed']"
+
+    def test_every_error_feed_leg_restores_before_its_boot(self):
+        job = self.job("error-feed")
+        restore = self.step(job, "Restore the saved database dump")
+        boot = self.step(
+            job, "Boot the entitled stack and verify its images and one-shot services"
+        )
+        download = self.step(job, "Download the saved database dump")
+        self.assertLess(job.index(download), job.index(restore))
+        self.assertLess(job.index(restore), job.index(boot))
+        # After the licence: the entitled compose project needs it.
+        self.assertLess(
+            job.index("Generate a one-day profile licence"), job.index(restore)
+        )
+        for step in (download, restore):
+            self.assertIn(f"if: ${{{{ {self.EF}.restore == true }}}}\n", step)
+        # No zero leg: every leg, whatever its number.
+        self.assertNotIn("matrix.leg", restore)
+        for line in (
+            f"KEY: ${{{{ {self.EF}.key }}}}\n",
+            f"DUMP_KEY: ${{{{ {self.EF}.dump }}}}\n",
+            "STACK: error-feed\n",
+            "ROLE: restore\n",
+            "RECORD: ${{ runner.temp }}/e2e-db-record/distributed\n",
+        ):
+            self.assertIn(line, restore)
+        self.assertIn("bash futureagi/.ci/e2e-db-restore.sh undo", restore)
+
+    def boot(self, ups_fail, result):
+        boot = self.step(
+            self.job("error-feed"),
+            "Boot the entitled stack and verify its images and one-shot services",
+        )
+        # Up to the boot: the image and bootstrap checks are not the point.
+        boot = boot.split("          bin/e2e verify-images", 1)[0]
+        e2e = (
+            'echo "$*" >> "$CALLS"\n'
+            'if [[ $1 == up ]]; then n=$(grep -c "^up" "$CALLS")\n'
+            f"  (( n > {ups_fail} )) || exit 1; fi\n"
+        )
+        restore = 'echo "restore $*" >> "$CALLS"\n'
+        folder = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        (folder / "e2e-db-result").write_text(result)
+        return self.run_step(
+            boot,
+            {
+                "bin/e2e": e2e,
+                "futureagi/.ci/e2e-db-restore.sh": restore,
+                "stubs/sudo": "",
+                "stubs/rg": "",
+            },
+            {
+                "ERROR_FEED_DIR": str(folder),
+                "IMAGE_TAG": "t",
+                "RESULT": str(folder / "e2e-db-result"),
+            },
+        )
+
+    def test_a_failed_boot_on_a_restored_dump_boots_again_from_zero(self):
+        run, calls = self.boot(1, "restored\n")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(
+            [c for c in calls.splitlines() if c.startswith(("up", "restore"))],
+            ["up", "restore undo the boot on the restored dump failed", "up"],
+        )
+        # A leg that did not restore fails as before, with one boot.
+        for result in ("fell back: x\n", "off\n", ""):
+            with self.subTest(result=result):
+                run, calls = self.boot(1, result)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertNotIn("restore undo", calls)
+        # A second boot from zero that fails fails the leg.
+        run, _calls = self.boot(2, "restored\n")
+        self.assertNotEqual(run.returncode, 0)
+
+    def test_the_error_feed_control_runs_on_every_event_and_gates_the_run(self):
+        job = self.job("error-feed-db-control")
+        self.assertIn("    name: Error Feed E2E (db control)\n", job)
+        self.assertIn("    needs: [changes, lock-wheels, queue-forks]\n", job)
+        condition = re.search(r"\n    if: (.*)\n", job).group(1)
+        self.assertIn(f"{self.EF}.restore == true", condition)
+        self.assertIn("needs.changes.outputs.error_feed_needed == 'true'", condition)
+        # Merge queue and dev pushes too: only a draft skips it.
+        self.assertNotIn("merge_group", condition)
+        self.assertNotIn("event_name == 'push'", condition)
+        self.assertIn(
+            "github.event_name != 'pull_request' || !github.event.pull_request.draft",
+            condition,
+        )
+        compare = self.step(
+            job,
+            "Compare the restored and forward-migrated dump with a fresh entitled migrate",
+        )
+        for line in (
+            'FOUND: "true"\n',
+            'PRODUCE: "false"\n',
+            f"DUMP_KEY: ${{{{ {self.EF}.dump }}}}\n",
+            "RECORD: ${{ runner.temp }}/e2e-db-record/distributed\n",
+            "run: timeout 2000 bash futureagi/.ci/e2e-db-control.sh\n",
+        ):
+            self.assertIn(line, compare)
+        # Never at the job: the cache login step alone may continue on error.
+        self.assertNotIn("\n    continue-on-error", job)
+        self.assertEqual(job.count("continue-on-error"), 1)
+        self.assertIn("      E2E_STACK: error-feed\n", job)
+        gate = self.job("e2e-tests")
+        self.assertRegex(gate, r"    needs:\s*\[[^\]]*\berror-feed-db-control\b")
+
+    def test_a_failed_or_missing_error_feed_control_fails_e2e_tests_pass(self):
+        # The Error Feed step of the gate: E2E profile parity leaves it out.
+        step = self.step(
+            self.job("e2e-tests"), "Require the Error Feed result selected by the plan"
+        )
+        self.assertIn(
+            f"RESTORED: ${{{{ needs.changes.outputs.error_feed_needed == 'true' && {self.EF}.restore == true }}}}\n",
+            step,
+        )
+        self.assertIn("CONTROL: ${{ needs.error-feed-db-control.result }}\n", step)
+        for restored, control, passes in (
+            ("true", "success", True),
+            ("false", "skipped", True),
+            ("true", "failure", False),
+            ("true", "cancelled", False),
+            ("true", "skipped", False),
+            ("false", "failure", False),
+        ):
+            with self.subTest(restored=restored, control=control):
+                run, _ = self.run_step(
+                    step,
+                    {},
+                    {
+                        "NEEDED": "true",
+                        "ERROR_FEED": "success",
+                        "RESTORED": restored,
+                        "CONTROL": control,
+                    },
+                )
+                self.assertEqual(run.returncode == 0, passes, run.stdout)
 
 
 if __name__ == "__main__":
