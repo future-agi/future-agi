@@ -6,10 +6,19 @@ import {
 import { FILTER_FOR_HAS_EVAL, toBackendFilters } from "./common";
 import { hasSkillFilter } from "./skillFilters";
 
-export const SKILL_FILTER_PAUSED =
-  "This list is paused because it uses a skill filter and skill traces are off.";
-
-export default function useObserveListScope({ filters, extraFilters, metricFilters, hasEvalFilter }) {
+/**
+ * The filters an Observe list sends, and whether skill traces allow them.
+ *
+ * A list with a skill filter is `blocked` while skill traces are off. It is
+ * paused rather than read without that filter: dropping only the skill items
+ * would widen the read to traces the filter excludes.
+ */
+export default function useObserveListScope({
+  filters,
+  extraFilters,
+  metricFilters,
+  hasEvalFilter,
+}) {
   const skillTracesEnabled = useSkillTracesEnabled();
   const { backendFilters, serialized, requiresSkills } = useMemo(() => {
     const items = toBackendFilters([
@@ -18,15 +27,23 @@ export default function useObserveListScope({ filters, extraFilters, metricFilte
       ...(extraFilters || []),
       ...(metricFilters || []),
     ]);
-    return { backendFilters: items, serialized: JSON.stringify(items), requiresSkills: hasSkillFilter(items) };
+    return {
+      backendFilters: items,
+      serialized: JSON.stringify(items),
+      requiresSkills: hasSkillFilter(items),
+    };
   }, [filters, extraFilters, metricFilters, hasEvalFilter]);
 
-  // A retired datasource or cursor continuation can run after a flag change.
-  // Check again at dispatch; dropping just the predicate would widen the read.
+  // A retired datasource or a cursor continuation can still run after the
+  // flag changes, so the flag is read again when each request is built.
   const requestParams = (includeSkillLinks = false) => {
-    const allowSkills = (requiresSkills || includeSkillLinks) && skillTracesEnabled && isSkillTracesEnabled();
+    const allowSkills =
+      (requiresSkills || includeSkillLinks) &&
+      skillTracesEnabled &&
+      isSkillTracesEnabled();
     if (requiresSkills && !allowSkills) {
-      throw new DOMException(SKILL_FILTER_PAUSED, "AbortError");
+      // The grids treat an AbortError as a cancelled read: no error state.
+      throw new DOMException("Skill filters are unavailable.", "AbortError");
     }
     return {
       filters: serialized,
@@ -34,5 +51,10 @@ export default function useObserveListScope({ filters, extraFilters, metricFilte
     };
   };
 
-  return { backendFilters, skillTracesEnabled, blocked: requiresSkills && !skillTracesEnabled, requestParams };
+  return {
+    backendFilters,
+    skillTracesEnabled,
+    blocked: requiresSkills && !skillTracesEnabled,
+    requestParams,
+  };
 }

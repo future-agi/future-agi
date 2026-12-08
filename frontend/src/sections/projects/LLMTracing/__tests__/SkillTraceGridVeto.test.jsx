@@ -8,6 +8,7 @@ import { OBSERVE_LINK_FILTER_PARAM } from "../common";
 import { hydrateFiltersWithSkills } from "../skillFilters";
 import { setSkillTracesOverride } from "src/sections/skills/runtime/skillTracesFlag";
 import { RAN_AFTER_LOADING_COLUMN_ID, SKILL_AGENT_COLUMN_ID } from "../defaultColumns";
+import { SKILL_FILTER_PAUSED } from "../SkillFilterPausedState";
 import SpanGrid, { RanAfterLoadingCell } from "../SpanGrid";
 import TraceGrid from "../TraceGrid";
 
@@ -71,8 +72,12 @@ it.each([["trace", TraceGrid], ["span", SpanGrid]])("pauses a skill-linked %s li
   expect(readQuery.mock.lastCall[1].params.project_id).toBe("p1");
   expect(JSON.parse(readQuery.mock.lastCall[1].params.filters)).toEqual(linked);
 
+  const gridRenders = grid.mock.calls.length;
   act(() => setSkillTracesOverride(false));
-  expect(screen.getByText(/list is paused because it uses a skill filter/)).toBeVisible();
+  const paused = screen.getByText(SKILL_FILTER_PAUSED.title).closest("[role='status']");
+  expect(paused).toBeVisible();
+  expect(paused).toHaveTextContent(SKILL_FILTER_PAUSED.description);
+  expect(grid.mock.calls.length).toBe(gridRenders);
   // AG Grid can still call the retired datasource after the flag change.
   expect((await read(first)).fail).toHaveBeenCalled();
   expect(readQuery).toHaveBeenCalledTimes(1);

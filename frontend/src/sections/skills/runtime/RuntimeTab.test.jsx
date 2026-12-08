@@ -200,3 +200,26 @@ it('pages Runtime rows and restarts on a different window', () => {
   expect(hooks.runtime.mock.calls.at(-1)[1].cursor).toBeUndefined();
   expect(screen.getByText('Page 1')).toBeInTheDocument();
 });
+
+it('keeps the pager while a later page loads or fails, so the first page stays reachable', () => {
+  const first = success({ ...RUNTIME, nextCursor: 'page-two' });
+  let second = pending();
+  hooks.runtime.mockImplementation((_id, { cursor }) => (cursor ? second : first));
+  const view = show();
+  fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+  expect(screen.getByRole('progressbar', { name: 'Loading runtime data' })).toBeInTheDocument();
+  expect(screen.getByText('Page 2')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Previous page' })).toBeDisabled();
+
+  second = failure('runtime_read_unavailable');
+  view.update(<RuntimeTabHarness productionVersion={4} viewingVersion={4} />);
+  expect(screen.getByRole('button', { name: /Retry/ })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Previous page' }));
+  expect(hooks.runtime.mock.calls.at(-1)[1].cursor).toBeUndefined();
+  expect(screen.getByRole('table', { name: 'Loaded by' })).toBeInTheDocument();
+
+  second = failure('project_not_readable', 403);
+  fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+  expect(screen.queryByRole('button', { name: 'Previous page' })).toBeNull();
+});

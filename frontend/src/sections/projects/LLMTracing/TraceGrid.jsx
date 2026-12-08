@@ -81,7 +81,8 @@ import {
   OBSERVE_LIST_REFRESH_EVENT,
 } from "../observeEvents";
 import { getRandomId } from "src/utils/utils";
-import useObserveListScope, { SKILL_FILTER_PAUSED } from "./useObserveListScope";
+import useObserveListScope from "./useObserveListScope";
+import SkillFilterPausedState from "./SkillFilterPausedState";
 import { SKILLS_COLUMN_ID, SKILL_AGENT_COLUMN_ID } from "./defaultColumns";
 import {
   skillsColumnDef,
@@ -1114,9 +1115,7 @@ const TraceGrid = React.forwardRef(
       );
     }, [openReplaySessionDrawer, currentStep, validatedSteps]);
     const isGridReadPending = gridLoading || transitionLoading;
-    if (blocked) {
-      return <Box ref={gridElementRef} role="status" sx={{ p: 2 }}>{SKILL_FILTER_PAUSED}</Box>;
-    }
+    if (blocked) return <SkillFilterPausedState ref={gridElementRef} />;
 
     return (
       <Box

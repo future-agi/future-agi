@@ -78,7 +78,8 @@ import {
 } from "./observeListPayload";
 import { isExpectedRequestCancellation } from "src/utils/cacheUtils";
 import Iconify from "src/components/iconify";
-import useObserveListScope, { SKILL_FILTER_PAUSED } from "./useObserveListScope";
+import useObserveListScope from "./useObserveListScope";
+import SkillFilterPausedState from "./SkillFilterPausedState";
 import { RAN_AFTER_LOADING_COLUMN_ID } from "./defaultColumns";
 import {
   OBSERVE_SKILL_COPY,
@@ -1071,9 +1072,7 @@ const SpanGrid = React.forwardRef(
     useEffect(() => {
       return () => resetMetricIds();
     }, [resetMetricIds]);
-    if (blocked) {
-      return <Box ref={gridElementRef} role="status" sx={{ p: 2 }}>{SKILL_FILTER_PAUSED}</Box>;
-    }
+    if (blocked) return <SkillFilterPausedState ref={gridElementRef} />;
     return (
       <Box
         ref={gridElementRef}

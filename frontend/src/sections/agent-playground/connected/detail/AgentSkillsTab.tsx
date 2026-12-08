@@ -73,8 +73,12 @@ export default function AgentSkillsTab() {
     window: "7d",
     enabled: Boolean(tracesEnabled && supported && agent?.observeProject?.id),
   });
+  // Only a successful read counts: React Query keeps the last rows through a
+  // later error, and a cached answer must not outlive a flag veto.
   const runtimeRows: RuntimeAgentSkillRow[] =
-    tracesEnabled && runtimeQuery.isSuccess ? (runtimeQuery.data?.rows ?? []) : [];
+    tracesEnabled && runtimeQuery.isSuccess
+      ? (runtimeQuery.data?.rows ?? [])
+      : [];
 
   const viewingOlderVersion = Boolean(
     version && agent?.activeVersionId && version.id !== agent.activeVersionId,

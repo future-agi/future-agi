@@ -158,17 +158,27 @@ function DetailContent({ skill, preview }) {
   } else if (!traces || params.has("version") || params.has("path")) {
     tab = "files";
   }
+  // With no tab in the URL, the page lands on Runtime when the skill has loads
+  // in the default window, and on Files otherwise. It decides once per scoped
+  // visit: later reads, filter changes and flag changes update the panels,
+  // never the tab the user is on or the URL.
   const selectingDefault = tab === null;
   const runtimeData = useRuntimeTabData(skill.id, {
     enabled: selectingDefault || tab === "runtime",
     selectingDefault,
   });
-  // Choose once for this scoped visit. Filter changes and background reads
-  // update the Runtime panel, not the user's tab or the URL.
-  const { query } = runtimeData;
-  const pausedWithoutData = query.fetchStatus === "paused" && query.data === undefined;
-  if (selectingDefault && (query.isSuccess || query.isError || pausedWithoutData)) {
-    setLandingTab(query.isSuccess && query.data?.summary?.loads > 0 ? "runtime" : "files");
+  const probe = runtimeData.query;
+  if (landingTab === null && requestedTab === null && !traces) {
+    // Files is already showing, so skill traces turning on later keeps it.
+    setLandingTab("files");
+  } else if (selectingDefault) {
+    // A probe paused offline before its first answer counts as unavailable.
+    const paused = probe.fetchStatus === "paused" && probe.data === undefined;
+    if (probe.isSuccess || probe.isError || paused) {
+      setLandingTab(
+        probe.isSuccess && probe.data?.summary?.loads > 0 ? "runtime" : "files",
+      );
+    }
   }
   const production = skill.labels.find((label) => label.name === "production");
   const otherDrafts = (skill.drafts || []).filter((draft) => !draft.isMine);

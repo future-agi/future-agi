@@ -2,8 +2,15 @@ import { useEffect, useState } from "react";
 import posthog from "posthog-js";
 import { organizationFlagsPending } from "src/utils/PostHog/organizationFlags";
 
-// PostHog can enable skill traces or explicitly disable them with false.
-// Without a flag, VITE_SKILL_TRACES=on/true/1 enables traces; the default is off.
+// The `skillTraces` UI flag, decided in this order:
+//   1. a test or preview override (setSkillTracesOverride);
+//   2. the PostHog flag set to false turns skill traces off, even on a build
+//      that turns them on;
+//   3. the build setting VITE_SKILL_TRACES=on|true|1 turns them on;
+//   4. the PostHog flag set to true turns them on, except while the flags for
+//      a newly selected organization are still loading: the answer PostHog
+//      holds then may be the previous organization's.
+// With neither the build setting nor the PostHog flag, skill traces are off.
 //
 // posthog-js is read directly (not through src/utils/PostHog) so this module
 // loads no app config: many suites mock src/config-global partially, and the

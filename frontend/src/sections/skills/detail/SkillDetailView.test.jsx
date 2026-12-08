@@ -910,6 +910,19 @@ describe("skill detail landing tab", () => {
     expectSelected("Files");
   });
 
+  it("keeps Files when skill traces turn on after Files is already showing", () => {
+    setSkillTracesOverride(false);
+    runtime.usage.mockReturnValue(withLoads(2));
+    show();
+    expectSelected("Files");
+    act(() => setSkillTracesOverride(true));
+    expect(screen.getByRole("tab", { name: "Runtime" })).toBeVisible();
+    expectSelected("Files");
+    expect(screen.queryByRole("progressbar", { name: "Loading skill details" })).toBeNull();
+    expect(runtime.usage.mock.calls.every(([options]) => !options.enabled)).toBe(true);
+    expect(screen.getByLabelText("URL").textContent).toBe(baseUrl);
+  });
+
   it.each(["", "?tab=runtime"])("hides a mounted Runtime panel on a veto at %s", (search) => {
     runtime.usage.mockReturnValue(withLoads(1));
     show(search);

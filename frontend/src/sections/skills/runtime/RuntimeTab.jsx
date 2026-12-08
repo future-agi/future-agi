@@ -74,9 +74,10 @@ export default function RuntimeTab({ runtimeData, skill, versions = [], producti
   const [agent, setAgent] = useState(null);
   const { windowValue, setWindowValue, projectIds, setProjectIds, paging, query } = runtimeData;
   const errorKind = query.isError ? runtimeErrorKind(query.error) : null;
-  // React Query retains data across refetch errors. A later failure is not
-  // evidence that access has been restored after a denial.
+  // Only a successful read is shown. React Query keeps the last page through
+  // a later error, and after a denial that page is no longer the user's to see.
   const data = query.isSuccess ? query.data : undefined;
+  // Close the agent panel with the rows it came from; it does not reopen.
   if (!data && agent) setAgent(null);
   const rows = data?.rows ?? [];
   const agentRows = rows.filter((row) => row.agent);
@@ -132,9 +133,13 @@ export default function RuntimeTab({ runtimeData, skill, versions = [], producti
 
           <RuntimeNotes coverage={data.coverage} truncated={data.truncated} incomplete={incomplete} noEvals={noEvals} />
           <AboutRuntimeData />
-          <RuntimePagination paging={paging} query={query} />
           <AgentPanel open={Boolean(agent)} onClose={() => setAgent(null)} agent={agent} window={windowValue} />
         </>
+      )}
+      {/* The pager stays while a later page loads or fails, so the first page is
+          still reachable; a denial hides it, and only a successful page offers Next. */}
+      {errorKind !== 'denied' && (
+        <RuntimePagination paging={paging} query={{ data, isFetching: query.isFetching, isPending: query.isPending }} />
       )}
     </Stack>
   );
