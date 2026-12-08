@@ -19,6 +19,7 @@ from accounts.models import OrgApiKey
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.services.key_acting import clear_key_acting
 from accounts.tests.test_rbac_regressions import (
     _jwt_client,
     _make_workspace_user,
@@ -32,6 +33,16 @@ from tfc.middleware.workspace_context import clear_workspace_context
 pytestmark = pytest.mark.django_db
 
 ID_ENDING_IN_2FA = "00000000-0000-4000-8000-0000000002fa"
+NOT_A_MEMBER = "You're not a member of this organization."
+
+
+@pytest.fixture(autouse=True)
+def _no_key_acting_value():
+    """Each test starts and ends with no key acting value, so a key request made
+    here leaves none behind for a later test in the same process."""
+    clear_key_acting()
+    yield
+    clear_key_acting()
 
 
 def _org_only_user(organization, level, role):
@@ -177,12 +188,11 @@ def test_a_removed_members_own_key_reads_only_its_workspace(organization, worksp
     key = OrgApiKey.objects.create(
         name="left behind", organization=organization, type="user", user=member
     )
+    # Removal from the organization keeps the membership rows, turned off.
     OrganizationMembership.no_workspace_objects.filter(user=member).update(
         is_active=False
     )
-    WorkspaceMembership.no_workspace_objects.filter(user=member).update(
-        is_active=False, deleted=True
-    )
+    WorkspaceMembership.no_workspace_objects.filter(user=member).update(is_active=False)
     other = Workspace.objects.create(
         name="Other team",
         organization=organization,
@@ -221,6 +231,42 @@ def test_a_removed_members_own_key_reads_only_its_workspace(organization, worksp
     assert not WorkspaceMembership.no_workspace_objects.filter(
         user=member, is_active=True
     ).exists()
+
+
+def test_a_removed_members_own_key_is_refused_once_its_workspace_row_is_deleted(
+    organization, workspace
+):
+    member = _make_workspace_user(
+        organization,
+        workspace,
+        org_role=OrganizationRoles.MEMBER,
+        org_level=Level.MEMBER,
+        ws_role=OrganizationRoles.WORKSPACE_MEMBER,
+        ws_level=Level.WORKSPACE_MEMBER,
+        prefix="removed-key-deleted-row",
+    )
+    key = OrgApiKey.objects.create(
+        name="left behind", organization=organization, type="user", user=member
+    )
+    # Removed from the key's workspace first, then from the organization.
+    WorkspaceMembership.no_workspace_objects.filter(user=member).update(
+        is_active=False, deleted=True
+    )
+    OrganizationMembership.no_workspace_objects.filter(user=member).update(
+        is_active=False
+    )
+    client = APIClient()
+    client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+    clear_workspace_context()
+
+    response = client.get("/simulate/agent-definitions/")
+
+    assert response.status_code == 403, response.content
+    assert response.data["detail"] == NOT_A_MEMBER
+    assert not OrganizationMembership.no_workspace_objects.filter(
+        user=member, is_active=True
+    ).exists()
+    assert not WorkspaceMembership.no_workspace_objects.filter(user=member).exists()
 
 
 def _lower_self_granted_admins():

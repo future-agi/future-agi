@@ -1085,8 +1085,11 @@ class WorkspaceMembershipView(APIView):
                         "Cannot remove the last admin from workspace"
                     )
 
-            # Soft delete membership
+            # Soft delete membership: off and deleted, as the other
+            # workspace-only removals do, so the workspace stays closed to the
+            # member after any later removal from the organization.
             membership.is_active = False
+            membership.deleted = True
             membership.save()
 
         return self._gm.success_response(

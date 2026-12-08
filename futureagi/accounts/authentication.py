@@ -556,9 +556,10 @@ class APIKeyAuthentication(BaseAuthentication):
         """Bind the workspace taken from a key whose user has left its organization.
 
         Any workspace or organization the request names (header, query, URL or
-        body) must be that one, and a write needs the Member level. ``body`` is
-        the request's data when the caller already holds it; otherwise a JSON or
-        urlencoded body is read from the raw request. Writes no row and no cache.
+        body) must be that one, and a write needs the Member level both in the
+        organization and in that workspace. ``body`` is the request's data when
+        the caller already holds it; otherwise a JSON or urlencoded body is read
+        from the raw request. Writes no row and no cache.
         """
         from tfc.middleware.workspace_context import set_workspace_context
 
@@ -567,7 +568,11 @@ class APIKeyAuthentication(BaseAuthentication):
         match = getattr(request, "resolver_match", None)
         key_scope.check_selectors(getattr(match, "kwargs", None))
         key_scope.check_selectors(_raw_body_data(request) if body is None else body)
-        if _is_workspace_write(request) and key_scope.acting.level < Level.MEMBER:
+        acting = key_scope.acting
+        if _is_workspace_write(request) and (
+            acting.level < Level.MEMBER
+            or acting.workspace_level < Level.WORKSPACE_MEMBER
+        ):
             raise workspace_write_denied(request)
 
         request.workspace = key_scope.workspace

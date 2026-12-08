@@ -439,11 +439,14 @@ class User(AbstractBaseUser, PermissionsMixin):
 
         if not self.can_access_organization(org):
             # A key whose user has left the organization reaches only the
-            # workspace taken from the key.
+            # workspace taken from the key, while its level there grants a role.
+            from tfc.constants.levels import Level
+
             acting = key_acting_for(self.pk, org.pk)
             return (
                 acting is not None
                 and workspace.pk == acting.workspace_id
+                and acting.workspace_level >= Level.WORKSPACE_VIEWER
                 and workspace.is_active
                 and not workspace.deleted
             )
@@ -463,7 +466,8 @@ class User(AbstractBaseUser, PermissionsMixin):
         acting = key_acting_for(self.pk, org.pk)
         if acting is not None and self.get_membership(org) is None:
             # A key whose user has left the organization holds, in the
-            # workspace taken from the key only, the role of its capped level.
+            # workspace taken from the key only, the role of its workspace
+            # level, never above its organization level.
             if (
                 workspace.pk != acting.workspace_id
                 or not workspace.is_active
@@ -472,9 +476,12 @@ class User(AbstractBaseUser, PermissionsMixin):
                 return None
             from tfc.constants.levels import Level
 
-            if acting.level >= Level.MEMBER:
+            acting_level = min(acting.level, acting.workspace_level)
+            if acting_level >= Level.WORKSPACE_MEMBER:
                 return OrganizationRoles.WORKSPACE_MEMBER
-            return OrganizationRoles.WORKSPACE_VIEWER
+            if acting_level >= Level.WORKSPACE_VIEWER:
+                return OrganizationRoles.WORKSPACE_VIEWER
+            return None
         org_role = self.get_organization_role(org)
 
         if org_role and self.has_global_workspace_access(org):

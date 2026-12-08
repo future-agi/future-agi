@@ -173,8 +173,10 @@ def _authenticate_and_set_context(
     organization = org_api_key.organization
     # A user or MCP key whose user holds only a preserved membership of the
     # key's organization acts at that level, capped at Member, in the workspace
-    # taken from the key; any other workspace or organization the request names
-    # is refused.
+    # taken from the key; below Admin only where a workspace membership was
+    # kept, and at no more than its level. Any other workspace or organization
+    # the request names is refused; without a kept workspace membership the
+    # key is refused below as no member.
     try:
         key_scope = resolve_key_scope(org_api_key, user)
         if key_scope is not None:

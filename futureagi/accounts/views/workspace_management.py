@@ -2735,6 +2735,7 @@ class ManageTeamView(APIView):
                         workspace=workspace, user=member, is_active=True
                     )
                     workspace_membership.is_active = False
+                    workspace_membership.deleted = True
                     workspace_membership.save()
                     return self._gm.success_response(
                         {
@@ -2779,6 +2780,7 @@ class ManageTeamView(APIView):
                             )
                         )
                         workspace_membership.is_active = False
+                        workspace_membership.deleted = True
                         workspace_membership.save()
                         return self._gm.success_response(
                             {

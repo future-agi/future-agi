@@ -3,10 +3,12 @@
 A user or MCP key whose account is active but holds no active membership of
 the key's organization keeps working: at the level of its preserved
 membership, capped at Member, and only in the workspace taken from the key.
-Key authentication sets the value once every key check has passed. The request
-middleware and the MCP entry point only clear it when a request starts and
-restore it when the request ends. The membership helpers on ``User`` read it
-only for the user and organization it names.
+Below organization Admin the user must also keep a membership row of that
+workspace that is not deleted, and the key acts there at no more than that
+row's level. Key authentication sets the value once every key check has
+passed. The request middleware and the MCP entry point only clear it when a
+request starts and restore it when the request ends. The membership helpers on
+``User`` read it only for the user and organization it names.
 """
 
 from __future__ import annotations
@@ -37,12 +39,17 @@ _ORGANIZATION_NAMES = frozenset({"organization", "organizations"})
 
 
 class KeyActing(NamedTuple):
-    """The user a key acts as, where, and at which organization level."""
+    """The user a key acts as, where, and at which levels.
+
+    ``level`` is the organization level, capped at Member. ``workspace_level``
+    is the level in the workspace ``workspace_id``, never above ``level``.
+    """
 
     user_id: UUID
     organization_id: UUID
     level: int
     workspace_id: UUID
+    workspace_level: int
 
 
 ACTING: ContextVar[KeyActing | None] = ContextVar("key_acting", default=None)
@@ -140,6 +147,33 @@ class KeyScope(NamedTuple):
         return None
 
 
+def _kept_workspace_level(
+    user: User, workspace: Workspace, organization_level: int, level: int
+) -> int | None:
+    """The level a removed member's key acts at in ``workspace``, or ``None``.
+
+    ``organization_level`` is the preserved membership's level and ``level``
+    that level capped at Member. An organization Admin or Owner reached every
+    workspace, so acts at ``level``. Below Admin the user must keep a
+    membership row of ``workspace`` that is not deleted, active or not; the
+    level is that row's, capped at Member and at ``level``. ``None`` when there
+    is no such row or the row grants nothing.
+    """
+    from accounts.models.workspace import WorkspaceMembership
+
+    if organization_level >= Level.ADMIN:
+        return level
+    row = WorkspaceMembership.no_workspace_objects.filter(
+        user_id=user.pk, workspace_id=workspace.pk, deleted=False
+    ).first()
+    if row is None:
+        return None
+    workspace_level: int = min(row.level_or_legacy, Level.WORKSPACE_MEMBER, level)
+    if workspace_level < Level.WORKSPACE_VIEWER:
+        return None
+    return workspace_level
+
+
 def resolve_key_scope(key: OrgApiKey, user: User) -> KeyScope | None:
     """The scope ``key`` acts in when its user has left the key's organization.
 
@@ -149,8 +183,11 @@ def resolve_key_scope(key: OrgApiKey, user: User) -> KeyScope | None:
     no member, including one whose membership row was deleted. Otherwise the
     key acts at the preserved level capped at Member, in its bound workspace
     or, when unbound, the organization's existing default workspace; refused
-    when that workspace cannot be used. Reads only: no row and no cache is
-    written.
+    when that workspace cannot be used. Below organization Admin the user must
+    also keep a membership row of that workspace that is not deleted, or the
+    result is ``None`` and the usual resolution refuses the key; the key then
+    acts there at no more than that row's level. Reads only: no row and no
+    cache is written.
     """
     from accounts.models.organization_membership import OrganizationMembership
     from accounts.models.workspace import Workspace
@@ -172,7 +209,8 @@ def resolve_key_scope(key: OrgApiKey, user: User) -> KeyScope | None:
     )
     if row is None or row.is_active:
         return None
-    level: int = min(row.level_or_legacy, Level.MEMBER)
+    organization_level: int = row.level_or_legacy
+    level: int = min(organization_level, Level.MEMBER)
     if level < Level.VIEWER:
         # A role without a level grants nothing; the usual resolution refuses it.
         return None
@@ -185,5 +223,11 @@ def resolve_key_scope(key: OrgApiKey, user: User) -> KeyScope | None:
         ).first()
     if workspace is None:
         raise PermissionDenied(BOUND_KEY_WORKSPACE_UNAVAILABLE)
-    acting = KeyActing(user.pk, key.organization_id, level, workspace.pk)
+    workspace_level = _kept_workspace_level(user, workspace, organization_level, level)
+    if workspace_level is None:
+        # No workspace membership kept there; the usual resolution refuses it.
+        return None
+    acting = KeyActing(
+        user.pk, key.organization_id, level, workspace.pk, workspace_level
+    )
     return KeyScope(acting, workspace)

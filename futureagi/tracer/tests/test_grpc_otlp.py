@@ -310,8 +310,13 @@ class TestGRPCAPIKeyUser:
         authenticated, _ = self._authenticate(key)
 
         assert authenticated == user
+        # An Owner needs no workspace membership and acts at the Member cap.
         assert get_key_acting() == KeyActing(
-            user.pk, key.organization_id, Level.MEMBER, key.workspace_id
+            user.pk,
+            key.organization_id,
+            Level.MEMBER,
+            key.workspace_id,
+            Level.WORKSPACE_MEMBER,
         )
 
     @pytest.mark.parametrize("case", list(SYSTEM_KEY_CASES))

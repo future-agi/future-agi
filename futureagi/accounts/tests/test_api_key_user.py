@@ -93,8 +93,13 @@ def test_key_of_removed_member_acts_at_member_level_in_its_workspace(
     authenticated, _ = authenticate(key)
 
     assert authenticated == user
+    # An Owner needs no workspace membership and acts at the Member cap there.
     assert get_key_acting() == KeyActing(
-        user.pk, key.organization_id, Level.MEMBER, key.workspace_id
+        user.pk,
+        key.organization_id,
+        Level.MEMBER,
+        key.workspace_id,
+        Level.WORKSPACE_MEMBER,
     )
 
 

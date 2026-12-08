@@ -2,10 +2,11 @@
 
 A removed member keeps an active account and a preserved membership of the key's
 organization: inactive and not deleted. Their user keys act at that membership's
-level, capped at Member, only in the workspace taken from the key. Member,
-invite, API key, workspace and organization management stay closed to them, and
-no request creates or reactivates a membership row. System keys keep their own
-rule.
+level, capped at Member, only in the workspace taken from the key. Below
+organization Admin they act there only while a membership row of that workspace
+is kept, not deleted, and at no more than its level. Member, invite, API key,
+workspace and organization management stay closed to them, and no request
+creates or reactivates a membership row. System keys keep their own rule.
 """
 
 from datetime import timedelta
@@ -35,8 +36,12 @@ from accounts.services.key_acting import (
     reset_key_acting,
     set_key_acting,
 )
+from accounts.services.workspace_membership import create_workspace_membership
 from accounts.tests._api_key_tenant import SYSTEM_KEY_CASES, system_key_tenant
 from accounts.tests.test_rbac_regressions import _jwt_client, _make_workspace_user
+from mcp_server import mcp_app
+from mcp_server.api_executor import APIExecutionError, ensure_urlconf_loaded
+from mcp_server.generated_registry import registry
 from model_hub.models.develop_dataset import Dataset
 from tfc.constants.levels import Level
 from tfc.middleware.workspace_context import clear_workspace_context
@@ -47,6 +52,7 @@ CREATE_DATASET = "/model-hub/develops/create-empty-dataset/"
 LIST_DATASETS = "/model-hub/develops/get-datasets/"
 SECRET_KEYS = "/accounts/key/get_secret_keys/"
 USER_INFO = "/accounts/user-info/"
+ORGANIZATION_REMOVE = "/accounts/organization/members/remove/"
 NOT_A_MEMBER = "You're not a member of this organization."
 KEY_ACTING_MIDDLEWARE = "tfc.middleware.key_acting.KeyActingMiddleware"
 
@@ -114,6 +120,31 @@ def _member(organization, workspace, *, level=Level.MEMBER, prefix="removed"):
     )
 
 
+def _workspace_viewer(organization, workspace, *, prefix):
+    """An active organization Member who holds Workspace Viewer in ``workspace``."""
+    return _make_workspace_user(
+        organization,
+        workspace,
+        org_role=Level.LEVEL_TO_ORG_STRING[Level.MEMBER],
+        org_level=Level.MEMBER,
+        ws_role=Level.to_ws_role(Level.WORKSPACE_VIEWER),
+        ws_level=Level.WORKSPACE_VIEWER,
+        prefix=prefix,
+    )
+
+
+def _join(user, workspace):
+    """Add ``user``, an active member, to ``workspace`` as a Workspace Member."""
+    clear_workspace_context()
+    return create_workspace_membership(
+        workspace=workspace,
+        user=user,
+        role=Level.to_ws_role(Level.WORKSPACE_MEMBER),
+        level=Level.WORKSPACE_MEMBER,
+        is_active=True,
+    )
+
+
 def _key(organization, user, workspace=None):
     """A user key of ``user``, bound to ``workspace`` or, without one, unbound."""
     clear_workspace_context()
@@ -138,6 +169,57 @@ def _remove(user, organization):
     WorkspaceMembership.no_workspace_objects.filter(
         user=user, workspace__organization=organization
     ).update(is_active=False)
+
+
+def _remove_from_organization(owner, member):
+    """Remove ``member`` from the organization through the members endpoint."""
+    response = _send(owner, "delete", ORGANIZATION_REMOVE, {"user_id": str(member.id)})
+    assert response.status_code == status.HTTP_200_OK, response.data
+
+
+def _remove_from_workspace(owner, member, workspace):
+    """Remove ``member`` from ``workspace`` only, through the workspace endpoint."""
+    path = f"/accounts/workspace/{workspace.id}/members/remove/"
+    response = _send(owner, "delete", path, {"user_id": str(member.id)})
+    assert response.status_code == status.HTTP_200_OK, response.data
+
+
+def _remove_from_team_workspace(owner, member, workspace):
+    """Remove ``member`` from ``workspace`` only, through the team endpoint."""
+    path = f"/accounts/team/users/{member.id}/?workspace_id={workspace.id}"
+    response = _send(owner, "delete", path)
+    assert response.status_code == status.HTTP_200_OK, response.data
+    return response
+
+
+def _delete_workspace_member(owner, member, workspace):
+    """Remove ``member`` from ``workspace`` only, through the member endpoint."""
+    path = f"/accounts/workspaces/{workspace.id}/members/{member.id}/"
+    response = _send(owner, "delete", path)
+    assert response.status_code == status.HTTP_200_OK, response.data
+    return response
+
+
+def _mcp_write(key, name):
+    """Write a dataset named ``name`` with ``key`` through the MCP entry.
+
+    ``None`` when the entry refuses the key; otherwise the status of the one
+    tool call made, 200 when it wrote.
+    """
+    clear_workspace_context()
+    ensure_urlconf_loaded()
+    try:
+        context = mcp_app._authenticate_and_set_context(key.api_key, key.secret_key)
+        if context is None:
+            return None
+        tool = registry.get("create_dataset")
+        try:
+            mcp_app.executor.execute_sync(tool, {"new_dataset_name": name}, context)
+        except APIExecutionError as error:
+            return error.status_code
+        return status.HTTP_200_OK
+    finally:
+        mcp_app._clear_context()
 
 
 def _memberships(user):
@@ -280,6 +362,8 @@ def test_a_removed_members_unbound_key_acts_in_the_existing_default_workspace(
 ):
     second = _workspace(organization, user, "Second workspace")
     member = _member(organization, second)
+    # A Member needs a kept membership of the default workspace to act there.
+    _join(member, workspace)
     key = _key(organization, member)
     _remove(member, organization)
     before = _memberships(member)
@@ -318,10 +402,11 @@ NAMED_BY = {
 
 @pytest.mark.parametrize("how", list(NAMED_BY))
 def test_a_removed_members_unbound_key_refuses_another_workspace_it_names(
-    organization, user, how
+    organization, workspace, user, how
 ):
     second = _workspace(organization, user, "Second workspace")
     member = _member(organization, second)
+    _join(member, workspace)
     key = _key(organization, member)
     _remove(member, organization)
     client = _key_client(key)
@@ -356,6 +441,198 @@ def test_a_removed_members_unbound_key_is_refused_without_a_default_workspace(
     assert refused.data["detail"] == BOUND_KEY_WORKSPACE_UNAVAILABLE
     assert workspaces.count() == count
     assert not _written("Written with no default workspace")
+
+
+@pytest.mark.parametrize("default_row", ["never held", "removed", "member deleted"])
+def test_a_removed_members_unbound_key_needs_a_kept_default_workspace_row(
+    organization, workspace, user, default_row
+):
+    second = _workspace(organization, user, "Second workspace")
+    member = _member(organization, second)
+    key = _key(organization, member)
+    owner = _session(user, organization, workspace)
+    if default_row == "removed":
+        _join(member, workspace)
+        _remove_from_workspace(owner, member, workspace)
+    elif default_row == "member deleted":
+        _join(member, workspace)
+        _delete_workspace_member(owner, member, workspace)
+    _remove_from_organization(owner, member)
+    client = _key_client(key)
+    before = _memberships(member)
+
+    read = _send(client, "get", LIST_DATASETS)
+    write = _create_dataset(client, "Written without a default workspace row")
+
+    assert read.status_code == status.HTTP_403_FORBIDDEN, read.data
+    assert read.data["detail"] == NOT_A_MEMBER
+    assert write.status_code == status.HTTP_403_FORBIDDEN, write.data
+    assert write.data["detail"] == NOT_A_MEMBER
+    assert not _written("Written without a default workspace row")
+    assert _memberships(member) == before
+
+
+def test_a_removed_workspace_viewers_unbound_key_reads_but_does_not_write(
+    organization, workspace, user
+):
+    viewer = _workspace_viewer(organization, workspace, prefix="default-viewer")
+    key = _key(organization, viewer)
+    _dataset(organization, workspace, "In the default workspace")
+    _remove_from_organization(_session(user, organization, workspace), viewer)
+    client = _key_client(key)
+    before = _memberships(viewer)
+
+    read = _send(client, "get", LIST_DATASETS)
+    write = _create_dataset(client, "Written by a default workspace viewer")
+
+    assert read.status_code == status.HTTP_200_OK, read.data
+    assert "In the default workspace" in _dataset_names(read)
+    assert write.status_code == status.HTTP_403_FORBIDDEN, write.data
+    assert write.data["detail"] == WORKSPACE_WRITE_DENIED
+    assert not _written("Written by a default workspace viewer")
+    assert _memberships(viewer) == before
+
+
+def test_a_key_refused_after_workspace_removal_stays_refused_after_organization_removal(
+    organization, workspace, user
+):
+    removed_from = _workspace(organization, user, "Removed from")
+    kept = _workspace(organization, user, "Kept")
+    member = _member(organization, removed_from)
+    _join(member, kept)
+    key = _key(organization, member, removed_from)
+    kept_key = _key(organization, member, kept)
+    owner = _session(user, organization, workspace)
+    client = _key_client(key)
+    _remove_from_workspace(owner, member, removed_from)
+    refused_as_member = _send(client, "get", LIST_DATASETS)
+
+    _remove_from_organization(owner, member)
+    before = _memberships(member)
+    read = _send(client, "get", LIST_DATASETS)
+    write = _create_dataset(client, "Written after both removals")
+    over_mcp = _mcp_write(key, "Written over MCP after both removals")
+    kept_read = _send(_key_client(kept_key), "get", LIST_DATASETS)
+
+    assert refused_as_member.status_code == status.HTTP_403_FORBIDDEN
+    assert refused_as_member.data["detail"] == BOUND_KEY_WORKSPACE_UNAVAILABLE
+    assert read.status_code == status.HTTP_403_FORBIDDEN, read.data
+    assert read.data["detail"] == NOT_A_MEMBER
+    assert write.status_code == status.HTTP_403_FORBIDDEN, write.data
+    assert write.data["detail"] == NOT_A_MEMBER
+    assert over_mcp is None
+    assert not _written("Written after both removals")
+    assert not _written("Written over MCP after both removals")
+    # The workspace whose membership was kept still works for that key.
+    assert kept_read.status_code == status.HTTP_200_OK, kept_read.data
+    assert _memberships(member) == before
+
+
+def test_a_workspace_viewers_key_still_only_reads_after_organization_removal(
+    organization, workspace, user
+):
+    viewed = _workspace(organization, user, "Viewed")
+    viewer = _workspace_viewer(organization, viewed, prefix="workspace-viewer")
+    key = _key(organization, viewer, viewed)
+    _dataset(organization, viewed, "In the viewed workspace")
+    client = _key_client(key)
+    write_as_member = _create_dataset(client, "Written while a member")
+
+    _remove_from_organization(_session(user, organization, workspace), viewer)
+    before = _memberships(viewer)
+    read = _send(client, "get", LIST_DATASETS)
+    write = _create_dataset(client, "Written after removal")
+    over_mcp = _mcp_write(key, "Written over MCP after removal")
+
+    assert write_as_member.status_code == status.HTTP_403_FORBIDDEN
+    assert read.status_code == status.HTTP_200_OK, read.data
+    assert "In the viewed workspace" in _dataset_names(read)
+    assert write.status_code == status.HTTP_403_FORBIDDEN, write.data
+    assert write.data["detail"] == WORKSPACE_WRITE_DENIED
+    assert over_mcp == status.HTTP_403_FORBIDDEN
+    assert not _written("Written while a member")
+    assert not _written("Written after removal")
+    assert not _written("Written over MCP after removal")
+    assert _memberships(viewer) == before
+
+
+TEAM_REMOVAL_MESSAGES = {
+    "member": "Member removed from workspace",
+    "invited member": "Invited member removed from workspace",
+}
+
+
+@pytest.mark.parametrize("joined_as", list(TEAM_REMOVAL_MESSAGES))
+def test_a_team_workspace_removal_deletes_the_row_and_the_key_stays_refused(
+    organization, workspace, user, joined_as
+):
+    removed_from = _workspace(organization, user, "Removed from")
+    member = _member(organization, removed_from, prefix="team")
+    if joined_as == "invited member":
+        # Linked to another organization, so the team endpoint reads this
+        # organization's membership as an invited one.
+        elsewhere = Organization.objects.create(name=f"Own org {uuid4().hex[:8]}")
+        User.objects.filter(pk=member.pk).update(organization=elsewhere)
+    key = _key(organization, member, removed_from)
+    owner = _session(user, organization, workspace)
+
+    removed = _remove_from_team_workspace(owner, member, removed_from)
+    row = WorkspaceMembership._base_manager.get(user=member, workspace=removed_from)
+    _remove_from_organization(owner, member)
+    before = _memberships(member)
+    client = _key_client(key)
+    read = _send(client, "get", LIST_DATASETS)
+    write = _create_dataset(client, "Written after a team removal")
+
+    result = removed.data["result"]
+    assert result["message"].startswith(TEAM_REMOVAL_MESSAGES[joined_as])
+    assert result["removed_from"] == "workspace_only"
+    assert (row.is_active, row.deleted) == (False, True)
+    assert read.status_code == status.HTTP_403_FORBIDDEN, read.data
+    assert read.data["detail"] == NOT_A_MEMBER
+    assert write.status_code == status.HTTP_403_FORBIDDEN, write.data
+    assert write.data["detail"] == NOT_A_MEMBER
+    assert not _written("Written after a team removal")
+    assert _memberships(member) == before
+
+
+def test_a_workspace_member_delete_deletes_the_row_and_the_key_stays_refused(
+    organization, workspace, user
+):
+    removed_from = _workspace(organization, user, "Removed from")
+    kept = _workspace(organization, user, "Kept")
+    member = _member(organization, removed_from, prefix="member-delete")
+    _join(member, kept)
+    key = _key(organization, member, removed_from)
+    kept_key = _key(organization, member, kept)
+    owner = _session(user, organization, workspace)
+    client = _key_client(key)
+
+    removed = _delete_workspace_member(owner, member, removed_from)
+    row = WorkspaceMembership._base_manager.get(user=member, workspace=removed_from)
+    refused_as_member = _send(client, "get", LIST_DATASETS)
+    _remove_from_organization(owner, member)
+    before = _memberships(member)
+    read = _send(client, "get", LIST_DATASETS)
+    write = _create_dataset(client, "Written after a member delete")
+    over_mcp = _mcp_write(key, "Written over MCP after a member delete")
+    kept_read = _send(_key_client(kept_key), "get", LIST_DATASETS)
+
+    message = removed.data["result"]["message"]
+    assert message == "User removed from workspace successfully"
+    assert (row.is_active, row.deleted) == (False, True)
+    assert refused_as_member.status_code == status.HTTP_403_FORBIDDEN
+    assert refused_as_member.data["detail"] == BOUND_KEY_WORKSPACE_UNAVAILABLE
+    assert read.status_code == status.HTTP_403_FORBIDDEN, read.data
+    assert read.data["detail"] == NOT_A_MEMBER
+    assert write.status_code == status.HTTP_403_FORBIDDEN, write.data
+    assert write.data["detail"] == NOT_A_MEMBER
+    assert over_mcp is None
+    assert not _written("Written after a member delete")
+    assert not _written("Written over MCP after a member delete")
+    # The workspace whose membership was kept still works for that key.
+    assert kept_read.status_code == status.HTTP_200_OK, kept_read.data
+    assert _memberships(member) == before
 
 
 def _delete_key(key, member, organization):
@@ -554,7 +831,10 @@ def test_the_acting_level_names_one_user_in_one_organization(organization, user)
     elsewhere, elsewhere_workspace = _owner_elsewhere(user)
     rows = (_memberships(member), _memberships(colleague))
 
-    token = set_key_acting(KeyActing(member.pk, organization.pk, Level.MEMBER, own.pk))
+    acting = KeyActing(
+        member.pk, organization.pk, Level.MEMBER, own.pk, Level.WORKSPACE_MEMBER
+    )
+    token = set_key_acting(acting)
     try:
         assert member.get_membership_level(organization) == Level.MEMBER
         assert member.can_access_workspace(own) is True
