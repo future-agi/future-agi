@@ -1835,6 +1835,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                         getattr(request, "organization", None)
                         or request.user.organization
                     ).id,
+                    workspace=observation_span["project"].workspace,
                 )
 
                 observation_span["cost"] = cost
