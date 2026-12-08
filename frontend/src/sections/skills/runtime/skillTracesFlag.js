@@ -21,6 +21,10 @@ import { organizationFlagsPending } from "src/utils/PostHog/organizationFlags";
 
 export const SKILL_TRACES_FLAG = "skillTraces";
 
+// How long a page that lands on a tab by this flag waits for PostHog to
+// deliver this organization's flags before it treats skill traces as off.
+export const SKILL_TRACES_FLAG_WAIT_MS = 4000;
+
 const ON_VALUES = new Set(["on", "true", "1"]);
 let override = null;
 const listeners = new Set();
@@ -32,6 +36,27 @@ function buildSetting() {
   } catch {
     return false;
   }
+}
+
+function posthogLoaded() {
+  try {
+    return Boolean(posthog?.__loaded);
+  } catch {
+    return false;
+  }
+}
+
+function hasOrganizationGroup() {
+  try {
+    return Boolean(posthog.getGroups?.()?.organization);
+  } catch {
+    return false;
+  }
+}
+
+// Off is final unless PostHog is running and may still turn the flag on.
+function answerIsFinal() {
+  return override !== null || !posthogLoaded();
 }
 
 /** Synchronous read, for helpers that are not hooks (for example traces.js). */
@@ -78,4 +103,73 @@ export function useSkillTracesEnabled() {
     };
   }, []);
   return enabled;
+}
+
+/**
+ * `{ enabled, ready }`, for a page that makes a one-time choice from the flag.
+ * `ready` is false only while PostHog is running but has not yet delivered
+ * the flags for the signed-in organization. It turns true when the flag is
+ * on, when a flags answer arrives for the organization with nothing owed, or
+ * after SKILL_TRACES_FLAG_WAIT_MS, and then stays true.
+ *
+ * posthog-js calls a new onFeatureFlags subscriber at once with the answer it
+ * already holds. Right after sign-in that is the previous identity's answer,
+ * so it does not count while an organization switch is waiting for its flags.
+ */
+export function useSkillTracesFlag() {
+  const [state, setState] = useState(() => {
+    const enabled = isSkillTracesEnabled();
+    return { enabled, ready: enabled || answerIsFinal() };
+  });
+
+  useEffect(() => {
+    let active = true;
+    let flagsArrived = false;
+    const settle = (timedOut = false) => {
+      if (!active) return;
+      const enabled = isSkillTracesEnabled();
+      // The latch is read again: this subscriber may hear a flags answer
+      // before the one that clears it.
+      const settled =
+        timedOut ||
+        enabled ||
+        answerIsFinal() ||
+        (flagsArrived &&
+          hasOrganizationGroup() &&
+          !organizationFlagsPending());
+      setState((previous) => {
+        const ready = previous.ready || settled;
+        return previous.enabled === enabled && previous.ready === ready
+          ? previous
+          : { enabled, ready };
+      });
+    };
+    let subscribing = false;
+    const onFlags = () => {
+      // A stale answer replayed during subscribe is not the organization's.
+      if (subscribing && organizationFlagsPending()) return;
+      flagsArrived = true;
+      settle();
+    };
+    listeners.add(settle);
+    let unsubscribe;
+    try {
+      subscribing = true;
+      unsubscribe = posthogLoaded() ? posthog.onFeatureFlags(onFlags) : undefined;
+    } catch {
+      unsubscribe = undefined;
+    } finally {
+      subscribing = false;
+    }
+    const timer = setTimeout(() => settle(true), SKILL_TRACES_FLAG_WAIT_MS);
+    settle();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      listeners.delete(settle);
+      if (typeof unsubscribe === "function") unsubscribe();
+    };
+  }, []);
+
+  return state;
 }

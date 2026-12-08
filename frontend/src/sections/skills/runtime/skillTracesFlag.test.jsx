@@ -6,14 +6,17 @@ import {
 } from "src/utils/PostHog/organizationFlags";
 import {
   SKILL_TRACES_FLAG,
+  SKILL_TRACES_FLAG_WAIT_MS,
   isSkillTracesEnabled,
   setSkillTracesOverride,
   useSkillTracesEnabled,
+  useSkillTracesFlag,
 } from "./skillTracesFlag";
 
 const sdk = vi.hoisted(() => ({
   __loaded: true,
   getFeatureFlag: vi.fn(),
+  getGroups: vi.fn(),
   onFeatureFlags: vi.fn(),
 }));
 vi.mock("posthog-js", () => ({ default: sdk }));
@@ -21,6 +24,7 @@ vi.mock("posthog-js", () => ({ default: sdk }));
 beforeEach(() => {
   sdk.__loaded = true;
   sdk.getFeatureFlag.mockReset();
+  sdk.getGroups.mockReset();
   sdk.onFeatureFlags.mockReset();
 });
 afterEach(() => {
@@ -115,5 +119,95 @@ describe("skill traces flag", () => {
     expect(result.current).toBe(false);
     unmount();
     expect(unsubscribe).toHaveBeenCalledOnce();
+  });
+});
+
+// `ready` tells a settled off from an answer that has not arrived yet, so a
+// page that chooses a landing tab once does not choose it from a stale off.
+describe("useSkillTracesFlag", () => {
+  const handlers = new Set();
+  const deliverFlags = () => [...handlers].forEach((handler) => handler());
+  beforeEach(() => {
+    handlers.clear();
+    // Hosted builds: off unless PostHog turns it on for the organization.
+    vi.stubEnv("VITE_SKILL_TRACES", "off");
+    sdk.getGroups.mockReturnValue({ organization: "org-1" });
+    // As posthog-js: a new subscriber hears the answer it already holds.
+    sdk.onFeatureFlags.mockImplementation((callback) => {
+      handlers.add(callback);
+      callback();
+      return () => handlers.delete(callback);
+    });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it.each([
+    ["an override", () => setSkillTracesOverride(false)],
+    ["an uninitialized SDK", () => { sdk.__loaded = false; }],
+  ])("is ready at once with %s, even while flags are owed", (_reason, arrange) => {
+    arrange();
+    markOrganizationFlagsPending();
+    const { result, unmount } = renderHook(useSkillTracesFlag);
+    expect(result.current).toEqual({ enabled: false, ready: true });
+    unmount();
+  });
+
+  it("decides at once from a returning user's flags when nothing is owed", () => {
+    const { result, unmount } = renderHook(useSkillTracesFlag);
+    expect(result.current).toEqual({ enabled: false, ready: true });
+    unmount();
+  });
+
+  it("waits through the replayed answer after sign-in, then follows a fresh on", () => {
+    markOrganizationFlagsPending();
+    const { result, unmount } = renderHook(useSkillTracesFlag);
+    expect(result.current).toEqual({ enabled: false, ready: false });
+    sdk.getFeatureFlag.mockReturnValue(true);
+    act(() => deliverFlags());
+    expect(result.current).toEqual({ enabled: true, ready: true });
+    unmount();
+  });
+
+  it("settles as off when the organization's answer leaves traces off", () => {
+    markOrganizationFlagsPending();
+    const { result, unmount } = renderHook(useSkillTracesFlag);
+    expect(result.current.ready).toBe(false);
+    act(() => deliverFlags());
+    expect(result.current).toEqual({ enabled: false, ready: true });
+    unmount();
+  });
+
+  it("stops waiting after the time limit when no answer arrives", () => {
+    vi.useFakeTimers();
+    markOrganizationFlagsPending();
+    const { result, unmount } = renderHook(useSkillTracesFlag);
+    act(() => {
+      vi.advanceTimersByTime(SKILL_TRACES_FLAG_WAIT_MS - 1);
+    });
+    expect(result.current.ready).toBe(false);
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(result.current).toEqual({ enabled: false, ready: true });
+    unmount();
+  });
+
+  it("does not settle on the organization's answer heard before the latch clears", () => {
+    vi.useFakeTimers();
+    // Mounted before sign-in: the replayed answer has no organization group.
+    sdk.getGroups.mockReturnValue({});
+    const { result, unmount } = renderHook(useSkillTracesFlag);
+    expect(result.current.ready).toBe(false);
+    sdk.getGroups.mockReturnValue({ organization: "org-1" });
+    markOrganizationFlagsPending();
+    sdk.getFeatureFlag.mockReturnValue(true);
+    // This subscriber hears the answer first, while the latch is still set.
+    act(() => deliverFlags());
+    expect(result.current).toEqual({ enabled: false, ready: false });
+    act(() => {
+      vi.advanceTimersByTime(SKILL_TRACES_FLAG_WAIT_MS);
+    });
+    expect(result.current).toEqual({ enabled: true, ready: true });
+    unmount();
   });
 });

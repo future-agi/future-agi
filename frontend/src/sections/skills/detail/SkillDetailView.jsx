@@ -66,7 +66,7 @@ import RuntimeTab from "../runtime/RuntimeTab";
 import useRuntimeTabData from "../runtime/useRuntimeTabData";
 import HeaderMoveChip from "../runtime/MoveStateChip";
 import CheckTracing from "../runtime/CheckTracing";
-import { useSkillTracesEnabled } from "../runtime/skillTracesFlag";
+import { useSkillTracesFlag } from "../runtime/skillTracesFlag";
 
 // URL values stay stable ("dependents", "usage"); only the labels change (UX-18).
 // With `skillTraces` on, Runtime (URL value "runtime") sits between Linked contexts and
@@ -148,30 +148,36 @@ function DetailContent({ skill, preview }) {
   const [archiveRevision, setArchiveRevision] = useState(null);
   const [downloading, setDownloading] = useState(false);
   const [operationError, setOperationError] = useState(null);
-  const traces = useSkillTracesEnabled();
+  const { enabled: traces, ready: tracesReady } = useSkillTracesFlag();
   const tabValues = traces ? TRACES_TABS : BASE_TABS;
   const [landingTab, setLandingTab] = useState(null);
   const requestedTab = params.get("tab");
   let tab = landingTab;
   if (requestedTab !== null) {
     tab = tabValues.includes(requestedTab) ? requestedTab : "files";
-  } else if (!traces || params.has("version") || params.has("path")) {
+  } else if (
+    params.has("version") ||
+    params.has("path") ||
+    (!traces && (tracesReady || landingTab !== null))
+  ) {
     tab = "files";
   }
   // With no tab in the URL, the page lands on Runtime when the skill has loads
   // in the default window, and on Files otherwise. It decides once per scoped
   // visit: later reads, filter changes and flag changes update the panels,
-  // never the tab the user is on or the URL.
+  // never the tab the user is on or the URL. While the organization's flags
+  // are still loading (right after sign-in), "off" is not yet an answer, so
+  // the landing waits without a usage read.
   const selectingDefault = tab === null;
   const runtimeData = useRuntimeTabData(skill.id, {
-    enabled: selectingDefault || tab === "runtime",
+    enabled: traces && (selectingDefault || tab === "runtime"),
     selectingDefault,
   });
   const probe = runtimeData.query;
-  if (landingTab === null && requestedTab === null && !traces) {
+  if (landingTab === null && requestedTab === null && !traces && tracesReady) {
     // Files is already showing, so skill traces turning on later keeps it.
     setLandingTab("files");
-  } else if (selectingDefault) {
+  } else if (selectingDefault && traces) {
     // A probe paused offline before its first answer counts as unavailable.
     const paused = probe.fetchStatus === "paused" && probe.data === undefined;
     if (probe.isSuccess || probe.isError || paused) {

@@ -16,6 +16,11 @@ import { enqueueSnackbar } from "notistack";
 import axios from "src/utils/axios";
 import VersionsTab from "../versions/VersionsTab";
 import { setSkillTracesOverride } from "../runtime/skillTracesFlag";
+import {
+  clearOrganizationFlagsPending,
+  markOrganizationFlagsPending,
+  organizationFlagsPending,
+} from "src/utils/PostHog/organizationFlags";
 import SkillDetailView from "./SkillDetailView";
 
 const access = vi.hoisted(() => ({
@@ -23,6 +28,16 @@ const access = vi.hoisted(() => ({
   archivedReady: false,
   canAdmin: true,
 }));
+// posthog-js as the hosted app sees it. Not initialized unless a test says so,
+// which is how the real module behaves in this suite.
+const ph = vi.hoisted(() => ({
+  __loaded: false,
+  handlers: new Set(),
+  getFeatureFlag: vi.fn(),
+  getGroups: vi.fn(),
+  onFeatureFlags: vi.fn(),
+}));
+vi.mock("posthog-js", () => ({ default: ph }));
 vi.mock("src/api/skills/context-dependents", () => ({
   useContextDependents: vi.fn(() => ({ data: undefined })),
 }));
@@ -932,6 +947,68 @@ describe("skill detail landing tab", () => {
     expect(screen.queryByRole("tab", { name: "Runtime" })).toBeNull();
     expect(runtime.usage.mock.lastCall[0].enabled).toBe(false);
     expect(screen.getByLabelText("URL").textContent).toBe(baseUrl + search);
+  });
+
+  // Hosted builds ship with skill traces off and PostHog turns them on per
+  // organization. Right after sign-in PostHog still holds the signed-out
+  // answer until the flags for the new organization group come back.
+  describe("while the organization's PostHog flags are still loading", () => {
+    const deliverFlags = () => [...ph.handlers].forEach((handler) => handler());
+    beforeEach(() => {
+      setSkillTracesOverride(null);
+      vi.stubEnv("VITE_SKILL_TRACES", "off");
+      ph.__loaded = true;
+      ph.handlers.clear();
+      ph.getFeatureFlag.mockReset().mockReturnValue(undefined);
+      ph.getGroups.mockReset().mockReturnValue({ organization: "org-1" });
+      // As posthog-js: a new subscriber hears the answer it already holds.
+      ph.onFeatureFlags.mockReset().mockImplementation((callback) => {
+        ph.handlers.add(callback);
+        callback();
+        return () => ph.handlers.delete(callback);
+      });
+      // What identifyPostHogUser does when sign-in switches the organization.
+      markOrganizationFlagsPending();
+    });
+    afterEach(() => {
+      cleanup();
+      clearOrganizationFlagsPending();
+      ph.__loaded = false;
+      ph.handlers.clear();
+      vi.unstubAllEnvs();
+    });
+
+    it("waits instead of choosing Files, then lands on Runtime when the answer turns traces on", () => {
+      runtime.usage.mockReturnValue(withLoads(2));
+      show();
+      expect(organizationFlagsPending()).toBe(true);
+      expect(screen.getByRole("progressbar", { name: "Loading skill details" })).toBeVisible();
+      expect(screen.queryByRole("tab", { selected: true })).toBeNull();
+      expect(screen.queryByText("Published file viewer")).toBeNull();
+      expect(runtime.usage.mock.calls.every(([options]) => !options.enabled)).toBe(true);
+
+      ph.getFeatureFlag.mockReturnValue(true);
+      act(() => deliverFlags());
+      expect(organizationFlagsPending()).toBe(false);
+      expectSelected("Runtime");
+      expect(runtime.usage.mock.lastCall[0].enabled).toBe(true);
+      expect(screen.getByLabelText("URL").textContent).toBe(baseUrl);
+    });
+
+    it("chooses Files once the answer leaves traces off, and keeps it when they turn on later", () => {
+      runtime.usage.mockReturnValue(withLoads(2));
+      show();
+      expect(screen.getByRole("progressbar", { name: "Loading skill details" })).toBeVisible();
+      act(() => deliverFlags());
+      expectSelected("Files");
+
+      ph.getFeatureFlag.mockReturnValue(true);
+      act(() => deliverFlags());
+      expect(screen.getByRole("tab", { name: "Runtime" })).toBeVisible();
+      expectSelected("Files");
+      expect(runtime.usage.mock.calls.every(([options]) => !options.enabled)).toBe(true);
+      expect(screen.getByLabelText("URL").textContent).toBe(baseUrl);
+    });
   });
 });
 
