@@ -2,6 +2,7 @@ import base64
 import json
 import os
 import re
+import string
 import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -24,6 +25,14 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from agentic_eval.core.utils.jinja_utils import (
+    SpacedPlaceholderPositionError,
+    SpacedPlaceholderUnclassifiableError,
+    bind_spaced_placeholders,
+    bind_spaced_placeholders_as_text,
+    render_variables,
+    replace_placeholders_literally,
+)
 from model_hub.serializers.decision_models import (
     DecisionModelGroupSerializer,
     ModelListQuerySerializer,
@@ -579,6 +588,65 @@ DEFAULT_TEMPLATE_FORMAT = TEMPLATE_FORMAT_JINJA2
 # Jinja2 environment (reusable, sandboxed for security)
 _jinja2_env = SandboxedEnvironment()
 
+# Largest number allowed in an f-string format spec (width or precision).
+_MAX_FORMAT_SPEC_NUMBER = 1000
+
+
+class _PlainFieldFormatter(string.Formatter):
+    """``str.format`` that only places context values as text.
+
+    A replacement field is a context key, matched exactly. Any other field,
+    including one that names an attribute or an item of a value or a
+    positional argument, is a missing name. Numbers in a format spec are
+    capped.
+    """
+
+    def get_field(self, field_name, args, kwargs):
+        if field_name in kwargs:
+            return kwargs[field_name], field_name
+        raise KeyError(field_name)
+
+    def format_field(self, value, format_spec):
+        numbers = re.findall(r"\d+", format_spec)
+        if any(int(number) > _MAX_FORMAT_SPEC_NUMBER for number in numbers):
+            raise ValueError("f-string template format spec is too large")
+        return super().format_field(value, format_spec)
+
+
+_plain_field_formatter = _PlainFieldFormatter()
+
+
+def _mustache_get_key(key, scopes, warn=False):
+    """Mustache key lookup over data only: dict keys and list indexes.
+
+    Replaces chevron's lookup (chevron is used only here), which also reads
+    attributes of a value. Each scope is tried in turn, as in chevron, and a
+    key found nowhere renders as "". 0 and False are returned as themselves.
+    """
+    if key == ".":
+        return scopes[0]
+    for scope in scopes:
+        value = scope
+        for child in key.split("."):
+            if isinstance(value, dict) and child in value:
+                value = value[child]
+            elif (
+                isinstance(value, list) and child.isdigit() and int(child) < len(value)
+            ):
+                value = value[int(child)]
+            else:
+                break
+        else:
+            if callable(value):
+                return ""
+            if isinstance(value, (int, float)) and not value:
+                return value
+            return value or ""
+    return ""
+
+
+chevron.renderer._get_key = _mustache_get_key
+
 
 def render_template(
     template_str: str, context: dict, template_format: str = None
@@ -602,28 +670,36 @@ def render_template(
         template_format = DEFAULT_TEMPLATE_FORMAT
 
     if template_format == TEMPLATE_FORMAT_FSTRING:
-        return template_str.format(**context)
+        return _plain_field_formatter.vformat(template_str, (), context)
 
     elif template_format == TEMPLATE_FORMAT_MUSTACHE:
-        return chevron.render(template_str, context)
+        # Keys are looked up as data only (_mustache_get_key). Partials are
+        # not supported, so nothing is read from disk.
+        return str(chevron.render(template_str, context, partials_path=None))
 
     elif template_format == TEMPLATE_FORMAT_JINJA2:
-        # Pre-process: handle variable names with spaces (Jinja2 doesn't allow them)
-        import re
-
-        processed = template_str
+        # Names with spaces are not Jinja identifiers. Their values are bound
+        # as render data, so text inside a value is never parsed as template.
         safe_ctx = dict(context)
-        raw_vars = re.findall(r"\{\{\s*([^{}]+?)\s*\}\}", processed)
-        for var_name in raw_vars:
-            stripped = var_name.strip()
-            if " " in stripped and stripped in safe_ctx:
-                processed = processed.replace(
-                    "{{" + var_name + "}}", str(safe_ctx.pop(stripped))
-                )
-                processed = processed.replace(
-                    "{{ " + stripped + " }}", str(context.get(stripped, ""))
-                )
-        return _jinja2_env.from_string(processed).render(**safe_ctx)
+        try:
+            processed, bindings = bind_spaced_placeholders(
+                template_str, safe_ctx, env=_jinja2_env
+            )
+        except SpacedPlaceholderPositionError as exc:
+            raise ValueError(
+                "A variable whose name contains spaces can only be used on its "
+                "own, as {{Variable Name}}."
+            ) from exc
+        except SpacedPlaceholderUnclassifiableError:
+            # A template Jinja cannot read is sent as plain text with the
+            # values filled in, never compiled.
+            processed, bindings = bind_spaced_placeholders_as_text(
+                template_str, safe_ctx
+            )
+            return replace_placeholders_literally(processed, safe_ctx, bindings)
+        return _jinja2_env.from_string(processed).render(
+            **render_variables(safe_ctx, bindings, _jinja2_env)
+        )
 
     else:
         raise ValueError(
