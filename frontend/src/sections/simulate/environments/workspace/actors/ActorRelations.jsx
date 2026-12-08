@@ -27,7 +27,11 @@ export default function ActorRelations({ cast }) {
   return (
     <SectionCard title={R.title} subtitle={R.subtitle}>
       <Box sx={{ overflowX: "auto" }}>
-        <Table size="small">
+        {/* The card's own border closes the table, so the last row draws no line of its own. */}
+        <Table
+          size="small"
+          sx={{ "& tbody tr:last-child td": { borderBottom: 0 } }}
+        >
           <TableHead>
             <TableRow>
               {Object.values(R.columns).map((label) => (
