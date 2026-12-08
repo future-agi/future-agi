@@ -150,20 +150,25 @@ export default function RunDetail({
   const { runs: optimizationRuns, isLoading: optimizationsLoading } =
     useOptimizationRuns(executionId);
   const hasTrials = optimizationRuns.length > 0;
+  const selfImprovementOpen = useSelfImprovementOpen();
   const showReportTab = Boolean(env?.composition || env?.benchmarkRelease);
   // The open tab lives in `?runTab=` (the workspace keeps its own in `?tab=`),
   // so a reload or a shared link lands on it. Test runs is the bare URL; a tab
   // this run doesn't offer falls back to it.
   const [searchParams, setSearchParams] = useSearchParams();
+  const linkedTab = searchParams.get(RUN_TAB_PARAM);
+  // A Trials link waits on its tab while the runs load, instead of opening Test
+  // runs and then jumping. A closed beta keeps the tab disabled, so not offered.
+  const showTrials =
+    hasTrials || (optimizationsLoading && linkedTab === "trials");
   const offered = {
     tasks: true,
-    trials: hasTrials,
+    trials: showTrials && selfImprovementOpen,
     analytics: true,
     evaluate: backed,
     report: showReportTab,
     logs: true,
   };
-  const linkedTab = searchParams.get(RUN_TAB_PARAM);
   const tab = offered[linkedTab] ? linkedTab : "tasks";
   const setTab = (next) =>
     setSearchParams(
@@ -236,7 +241,6 @@ export default function RunDetail({
   const rerunInRun = useRerunCallsInRun(executionId);
   const access = useSimulationAccess();
 
-  const selfImprovementOpen = useSelfImprovementOpen();
   const { allowed: fixAllowed } = useFeatureAllowed(CAPABILITY.FIX_MY_AGENT);
   // Keep the client bound: `useQueryClient().invalidateQueries` detached from
   // the client throws on `this.#queryCache` in react-query v5.
@@ -868,13 +872,15 @@ export default function RunDetail({
               value="tasks"
               label={identity ? `Test runs (${stats.total})` : "Test runs"}
             />
-            {hasTrials && (
+            {showTrials && (
               <Tab
                 value="trials"
                 disabled={!selfImprovementOpen}
                 label={
                   <>
-                    Trials ({optimizationRuns.length})
+                    {hasTrials
+                      ? `Trials (${optimizationRuns.length})`
+                      : "Trials"}
                     {!selfImprovementOpen && <BetaChip />}
                   </>
                 }
@@ -963,7 +969,7 @@ export default function RunDetail({
             </>
           )}
 
-          {tab === "trials" && hasTrials && (
+          {tab === "trials" && showTrials && (
             <SectionCard
               title="Self-improvement runs"
               subtitle="Optimizations launched against this run"

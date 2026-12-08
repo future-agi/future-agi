@@ -2052,12 +2052,16 @@ describe("RunDetail", () => {
     expect(locationText()).toContain("foo=1");
   });
 
-  it("opens Test runs for a tab this run doesn't offer", () => {
+  it("opens Test runs for a tab this run doesn't offer, or offers only disabled", () => {
+    const { unmount } = renderDetail({ initialEntries: ["/?runTab=trials"] });
+    const testRuns = () => screen.getByRole("tab", { name: /^Test runs/ });
+    expect(testRuns()).toHaveAttribute("aria-selected", "true");
+    unmount();
+
+    useOptimizationRuns.mockReturnValue({ runs: [OPT_RUN], isLoading: false });
+    useSelfImprovementOpen.mockReturnValue(false);
     renderDetail({ initialEntries: ["/?runTab=trials"] });
-    expect(screen.getByRole("tab", { name: /^Test runs/ })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    expect(testRuns()).toHaveAttribute("aria-selected", "true");
   });
 
   it("lets the calls table feed the header only while it is shown", async () => {
