@@ -231,6 +231,30 @@ describe("Use with my agent", () => {
     ).toBeInTheDocument();
     expect(run()).toHaveTextContent("Run the 2 measurable cases");
     expect(run()).toBeEnabled();
+    expect(run()).toHaveClass("MuiButton-contained");
+  });
+
+  it("keeps Run as the main action and says how few cases count when most can't be measured", async () => {
+    useHarnessReleaseFit.mockReturnValue({
+      data: {
+        ...FIT,
+        total: 10,
+        unmeasured: Array.from({ length: 9 }, (_, i) => ({
+          key: `case-${i}`,
+          title: `Case ${i}`,
+        })),
+      },
+      isError: false,
+    });
+    render();
+
+    expect(run()).toHaveTextContent("Run the 1 measurable case");
+    expect(run()).toBeEnabled();
+    expect(run()).toHaveClass("MuiButton-contained");
+    fireEvent.mouseOver(run());
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Only 1 of 10 cases can be measured.",
+    );
   });
 
   it("shows the matched pairs on request and counts a changed pairing again", () => {
