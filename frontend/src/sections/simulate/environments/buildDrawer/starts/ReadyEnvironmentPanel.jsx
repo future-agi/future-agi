@@ -612,9 +612,14 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
     fitQuery.isFetching ||
     Boolean(blocked) ||
     submitting;
+  // Fewer than half the cases measurable: Run stays the primary action; its tooltip says how few count.
+  const fewMeasurable =
+    verdict === "partial" && Boolean(fit) && measurable * 2 < fit.total;
   const runTip = none
     ? "Nothing can be measured yet. Pair a world tool, or choose another world."
-    : "";
+    : fewMeasurable
+      ? `Only ${measurable} of ${plural(fit.total, "case")} can be measured.`
+      : "";
 
   return (
     <StartCard title="Use it with your agent">
