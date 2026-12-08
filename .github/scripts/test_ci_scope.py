@@ -1,6 +1,8 @@
 """Exercise complete Git object diffs and the immutable policy loader offline."""
 
 import ast
+import hashlib
+import io
 import json
 import os
 import re
@@ -10,6 +12,7 @@ import subprocess
 import tempfile
 import textwrap
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -69,6 +72,252 @@ def rehearsal_modules():
     return sorted(seen)
 
 
+# The static gate's whole-repository scan. Backend CI's required update-safety
+# job runs both on every pull request with a diff (pinned by
+# test_the_static_gates_repository_scan_runs_in_backend_ci_on_every_pr), so
+# their reads do not need the pull request list.
+UPDATE_CI_STATIC_GATE = {
+    "deploy/tests/test_update_safety_gate.py",
+    "scripts/check_update_safety.py",
+}
+# Tests read this planner's lists as data; its patterns name no file it reads.
+UPDATE_CI_POLICY = ".github/scripts/ci_scope.py"
+# Directories the update code names as a component, image or service, or as a
+# scratch fixture, not as a tree it reads.
+UPDATE_CI_NAMES = {
+    "agentcc-gateway",
+    "api_contracts",
+    "docs",
+    "fi-collector",
+    "frontend",
+    "futureagi",
+    "futureagi/code-executor",
+}
+# Glob literals that are workflow text a test pins, not files it reads.
+UPDATE_CI_PINNED_TEXT = {
+    ("deploy/tests/update_e2e/test_acceptance_ci.py", pattern)
+    for pattern in ("**/*.py", "**/*.go", "**/*.sql", "**/*.sh")
+}
+# Inputs the push list never covered either. The pull request list does not
+# widen for them; a merge group covers .github/, the nightly run the rest.
+UPDATE_CI_PUSH_GAPS = (
+    ".github/workflows/*",
+    "*.md",
+    ".release-please-manifest.json",
+    "CITATION.cff",
+    "LICENSE",
+    "frontend/.env.example",
+    "frontend/README.md",
+    "frontend/docker-compose.yml",
+)
+
+
+def update_ci_ordinary_inputs():
+    """{tracked path: sources} for Update CI's ordinary jobs, and the
+    exemptions the derivation used.
+
+    The seeds are what the jobs gated on the ordinary output run: each tracked
+    file their steps name, the modules their unittest discovery finds, the
+    unit chunks and the local actions. Python seeds pull in what they import
+    and every tracked .py file they name, at any depth. Each Python module
+    then names inputs four ways: a string or a `/` chain that is a tracked
+    file, a tracked directory joined with another of its strings, a glob or
+    rglob from the repository root, and a glob literal (a git pathspec).
+
+    Not seen: a path built in an f-string or by os.walk/iterdir, a glob with a
+    computed pattern, and reads inside shell or YAML inputs. UPDATE_CI_NAMES
+    would also hide a future whole-tree read of a named directory.
+    """
+    tracked = subprocess.run(
+        [GIT, "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True
+    ).stdout.splitlines()
+    files = set(tracked)
+    directories = {
+        path.rsplit("/", depth)[0]
+        for path in tracked
+        for depth in range(1, path.count("/") + 1)
+    }
+    workflow = (SCRIPTS.parent / "workflows/update-ci.yml").read_text()
+    jobs = re.findall(r"\n  ([a-z0-9-]+):\n", workflow.split("\njobs:\n", 1)[1])
+    ordinary = [
+        job
+        for job in jobs
+        if "needs.changes.outputs.ordinary != 'false'" in workflow_job(workflow, job)
+    ]
+    assert set(ordinary) == {
+        "safety", "unit", "compose", "e2e", "daemon-storage", "backup"
+    }, ordinary
+    inputs = {}
+    used = {"names": set(), "pinned": set()}
+
+    def read(path, source):
+        inputs.setdefault(path, set()).add(source)
+
+    queue = []
+    for job in ordinary:
+        body = workflow_job(workflow, job)
+        for token in re.findall(r"[\w./-]+", body):
+            if token in files:
+                queue.append(token)
+        for directory, pattern in re.findall(
+            r"discover -s (\S+) -p ['\"]?([^'\"\s]+)", body
+        ):
+            pattern = re.sub(r"\$\{[^}]*\}", "*", pattern)
+            queue += [
+                p.relative_to(ROOT).as_posix() for p in (ROOT / directory).glob(pattern)
+            ]
+        for action in re.findall(r"uses: \./(\S+)", body):
+            queue += [path for path in tracked if path.startswith(action + "/")]
+    chunks = "deploy/tests/update_unit_chunks.py"
+    if chunks in queue:
+        queue += [
+            f"deploy/tests/{name}.py"
+            for name in runpy.run_path(str(ROOT / chunks))["modules"]()
+        ]
+    assert len(queue) > 100, queue
+    seeds = set(queue)
+    seen = set()
+    while queue:
+        path = queue.pop()
+        if path in seen:
+            continue
+        seen.add(path)
+        read(path, "update-ci.yml" if path in seeds else "executed")
+        if (
+            not path.endswith(".py")
+            or path in UPDATE_CI_STATIC_GATE
+            or path == UPDATE_CI_POLICY
+        ):
+            continue
+        tree = ast.parse((ROOT / path).read_text())
+        strings, chains, assigned = set(), set(), {}
+        nested = {
+            id(node.left)
+            for node in ast.walk(tree)
+            if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div)
+        }
+
+        def chain(node):
+            parts = []
+            while isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+                if not (
+                    isinstance(node.right, ast.Constant)
+                    and isinstance(node.right.value, str)
+                ):
+                    return None
+                parts.insert(0, node.right.value)
+                node = node.left
+            return "/".join(parts) if parts else None
+
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                strings.add(node.value.removeprefix("./").strip("/"))
+                # A path inside a command or a sentence.
+                strings.update(
+                    token
+                    for token in re.findall(r"[\w./-]+", node.value)
+                    if token.strip("/") in files
+                )
+            elif isinstance(node, ast.BinOp) and id(node) not in nested:
+                joined = chain(node)
+                if joined:
+                    chains.add(joined)
+            if (
+                isinstance(node, ast.Assign)
+                and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
+            ):
+                assigned[node.targets[0].id] = chain(node.value)
+        for name in strings | chains:
+            if name in files:
+                read(name, path)
+                if name.endswith(".py"):
+                    queue.append(name)
+        # Imports: the module's own package, and deploy/tests and scripts on
+        # sys.path as unittest discovery and the scripts set it.
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                found = [(alias.name, []) for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level:
+                package = Path(path).parent
+                for _ in range(node.level - 1):
+                    package = package.parent
+                module = ".".join(package.parts) + (
+                    "." + node.module if node.module else ""
+                )
+                found = [(module, [alias.name for alias in node.names])]
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                found = [(node.module, [alias.name for alias in node.names])]
+            else:
+                continue
+            for module, names in found:
+                for prefix in ("", "deploy/tests/", "deploy/tests/update_e2e/", "scripts/"):
+                    base = prefix + module.replace(".", "/")
+                    for candidate in [
+                        base + ".py",
+                        base + "/__init__.py",
+                        *(base + "/" + name + ".py" for name in names),
+                    ]:
+                        if candidate in files:
+                            queue.append(candidate)
+        # Walks from the repository root (ROOT, a root parameter, or a name
+        # bound to a ROOT / ... chain); rglob("*") only walks scratch trees.
+        walks = set()
+        for node in ast.walk(tree):
+            if not (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in ("glob", "rglob")
+                and node.args
+                and isinstance(node.args[0], ast.Constant)
+                and node.args[0].value != "*"
+            ):
+                continue
+            receiver = node.func.value
+            if isinstance(receiver, ast.Name) and receiver.id in ("ROOT", "root"):
+                base = ""
+            elif isinstance(receiver, ast.Name):
+                base = assigned.get(receiver.id)
+            else:
+                base = chain(receiver)
+            if base is None or base and base not in directories:
+                continue
+            walks.add(base)
+            pattern = ("**/" if node.func.attr == "rglob" else "") + node.args[0].value
+            pattern = f"{base}/{pattern}" if base else pattern
+            for tracked_path in tracked:
+                if scope["glob_match"](pattern, tracked_path):
+                    read(tracked_path, path)
+        for name in strings | chains:
+            if "*" in name and "/" in name and not re.search(r"\s", name):
+                matched = [t for t in tracked if scope["glob_match"](name, t)]
+                if matched and (path, name) in UPDATE_CI_PINNED_TEXT:
+                    used["pinned"].add((path, name))
+                elif matched:
+                    for tracked_path in matched:
+                        read(tracked_path, path)
+            if name not in directories or name in walks:
+                continue
+            joined = [f"{name}/{other}" for other in strings | chains]
+            joined = [other for other in joined if other in files]
+            for other in joined:
+                read(other, path)
+            # Neither joined nor a prefix of a longer name: the whole tree,
+            # unless it only names a component.
+            longer = any(
+                other.startswith(name + "/") for other in strings | chains
+            )
+            if joined or longer:
+                continue
+            if name in UPDATE_CI_NAMES:
+                used["names"].add(name)
+                continue
+            for tracked_path in tracked:
+                if tracked_path.startswith(name + "/"):
+                    read(tracked_path, path)
+    return inputs, used
+
+
 def workflow_job(workflow, job):
     return re.split(
         r"\n  [a-z0-9-]+:\n", workflow.split(f"\n  {job}:\n", 1)[1], maxsplit=1
@@ -120,15 +369,37 @@ class UpdateCiAdmission(unittest.TestCase):
 
     def test_which_paths_select_the_ordinary_jobs(self):
         relevant = scope["update_ci_relevant"]
+        group = scope["update_ci_group_relevant"]
         for path in (
-            "futureagi/tracer/models.py",
             "bin/update",
             "deploy/update/apply.py",
-            "fi-collector/main.go",
+            "deploy/tests/test_update_plan.py",
+            "scripts/check_update_safety.py",
+            "scripts/update_rehearsal_spool.py",
             "docker-compose.yml",
+            "futureagi/Dockerfile",
+            "futureagi/tracer/migrations/0200_x.py",
+            "futureagi/tracer/models/project.py",
+            "futureagi/tfc/host_updates/status.py",
             ".github/workflows/update-ci.yml",
         ):
             self.assertTrue(relevant({path.encode()}), path)
+            self.assertTrue(group({path.encode()}), path)
+        # Product source the ordinary jobs do not read: a pull request leaves
+        # it to Backend CI, but the push list and a merge group keep it.
+        for path in (
+            "futureagi/tracer/models.py",
+            "futureagi/tracer/views/observation_span.py",
+            "futureagi/tracer/models/dashboard.py",
+            "fi-collector/main.go",
+            "agentcc-gateway/internal/server.go",
+            "scripts/check-staged-safety.mjs",
+            "sdk/python/x.py",
+            "migrations/x.sql",
+            "tools/x.sh",
+        ):
+            self.assertFalse(relevant({path.encode()}), path)
+            self.assertTrue(group({path.encode()}), path)
         for path in (
             "frontend/src/app.jsx",
             "README.md",
@@ -136,6 +407,147 @@ class UpdateCiAdmission(unittest.TestCase):
             "e2e/flows/a.spec.ts",
         ):
             self.assertFalse(relevant({path.encode()}), path)
+            self.assertFalse(group({path.encode()}), path)
+
+    def test_the_pull_request_list_only_narrows_the_push_list(self):
+        # Every pattern it keeps is a push pattern, or it names only paths a
+        # push pattern covers: the pull request list never selects a path the
+        # push list does not.
+        push, pr = scope["UPDATE_CI_PATHS"], scope["UPDATE_CI_PR_PATHS"]
+        dropped = scope["UPDATE_CI_PR_DROPPED"]
+        self.assertTrue(dropped <= set(push))
+        self.assertFalse(dropped & set(pr))
+        tracked = subprocess.run(
+            [GIT, "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True
+        ).stdout.split(b"\0")[:-1]
+        for pattern in pr:
+            if pattern in push:
+                continue
+            with self.subTest(pattern=pattern):
+                named = [
+                    path
+                    for path in tracked
+                    if scope["glob_match"](pattern, path.decode())
+                ]
+                self.assertTrue(named, "names no tracked file")
+                for path in named:
+                    self.assertTrue(scope["update_ci_group_relevant"]({path}), path)
+
+    def test_every_ordinary_update_input_is_on_the_pull_request_list(self):
+        # Derived from the jobs' code: what they run, what that imports, and
+        # every tracked path that code names, walks or globs.
+        inputs, used = update_ci_ordinary_inputs()
+        relevant = scope["update_ci_relevant"]
+        for module in (
+            "deploy/tests/test_update_plan.py",
+            "deploy/tests/update_e2e/backup_ci.py",
+            "deploy/tests/update_e2e/native_storage_probe.py",
+            "deploy/update/apply.py",
+            "scripts/update-safety-base.sh",
+            "scripts/update_rehearsal_spool.py",
+            ".github/actions/setup-helm-tools/action.yml",
+        ):
+            self.assertIn(module, inputs)
+        for read in (
+            "futureagi/tracer/models/trace_session.py",
+            "futureagi/tracer/migrations/0001_initial.py",
+            "futureagi/Dockerfile",
+            "deploy/update/deployment-files.txt",
+        ):
+            self.assertIn(read, inputs)
+        gaps = []
+        for path, sources in sorted(inputs.items()):
+            with self.subTest(path=path):
+                if relevant({path.encode()}):
+                    continue
+                # Only an input the push list never covered may stay off.
+                self.assertFalse(
+                    any(
+                        scope["glob_match"](pattern, path)
+                        for pattern in scope["UPDATE_CI_PATHS"]
+                    ),
+                    f"read by {sorted(sources)}; add it to UPDATE_CI_PR_PATHS",
+                )
+                self.assertTrue(
+                    any(
+                        scope["glob_match"](gap, path) for gap in UPDATE_CI_PUSH_GAPS
+                    ),
+                    f"read by {sorted(sources)}; add it to UPDATE_CI_PR_PATHS",
+                )
+                gaps.append(path)
+        # No stale exemption or addition.
+        for gap in UPDATE_CI_PUSH_GAPS:
+            self.assertTrue(
+                any(scope["glob_match"](gap, path) for path in gaps), gap
+            )
+        self.assertEqual(used["names"], UPDATE_CI_NAMES)
+        self.assertEqual(used["pinned"], UPDATE_CI_PINNED_TEXT)
+        for pattern in scope["UPDATE_CI_PR_PATHS"]:
+            if pattern in scope["UPDATE_CI_PATHS"]:
+                continue
+            with self.subTest(addition=pattern):
+                self.assertTrue(
+                    any(scope["glob_match"](pattern, path) for path in inputs)
+                )
+
+    def test_the_static_gates_repository_scan_runs_in_backend_ci_on_every_pr(self):
+        # The pull request list leaves the gate's whole-repository scan to
+        # Backend CI: its required update-safety job runs the same module and
+        # the same --static checks whenever the pull request has a diff.
+        safety = workflow_job(self.WORKFLOW, "safety")
+        commands = [
+            line.strip()
+            for line in safety.splitlines()
+            if "scripts/" in line or "deploy/tests" in line
+        ]
+        self.assertEqual(
+            commands,
+            [
+                "base=$(bash scripts/update-safety-base.sh)",
+                "run: python -m unittest discover -s deploy/tests -p test_update_safety_gate.py -v",
+                'python -I scripts/check_update_safety.py --static --base "$UPDATE_SAFETY_BASE" --json \\',
+            ],
+        )
+        backend = (SCRIPTS.parent / "workflows/backend-ci.yml").read_text()
+        job = workflow_job(backend, "update-safety")
+        self.assertIn("needs.changes.outputs.update_safety == 'true'", job)
+        self.assertIn("-p test_update_safety_gate.py", job)
+        self.assertIn("check_update_safety.py \\\n            --static --django", job)
+        required = workflow_job(backend, "backend-tests")
+        self.assertIn("        update-safety,\n", required)
+        self.assertNotIn("paths:", backend.split("\njobs:", 1)[0])
+        # Any diff selects it, also one Backend CI leaves to the merge queue.
+        with tempfile.TemporaryDirectory() as directory:
+            original = os.getcwd()
+            os.chdir(directory)
+            try:
+                git = lambda *a: subprocess.check_output(["git", *a], text=True).strip()
+                git("init", "-q", "-b", "dev")
+                git("config", "user.name", "fixture")
+                git("config", "user.email", "fixture@example.invalid")
+                Path("README.md").write_text("a")
+                git("add", "-A")
+                git("commit", "-qm", "base")
+                base = git("rev-parse", "HEAD")
+                for path in ("futureagi/tracer/x.py", "frontend/app.jsx"):
+                    git("checkout", "-qB", "work", base)
+                    Path(path).parent.mkdir(parents=True, exist_ok=True)
+                    Path(path).write_text("b")
+                    git("add", "-A")
+                    git("commit", "-qm", "change")
+                    head = git("rev-parse", "HEAD")
+                    git("checkout", "-q", "dev")
+                    git("reset", "-q", "--hard", base)
+                    git("merge", "-q", "--no-ff", "work", "-m", "event merge")
+                    tested = git("rev-parse", "HEAD")
+                    with self.subTest(path=path):
+                        result = plan(
+                            "pull_request", tested, base, head, "", backend_to_queue=True
+                        )
+                        self.assertTrue(result["flags"]["update_safety"])
+                        self.assertFalse(result["flags"]["ordinary_update"])
+            finally:
+                os.chdir(original)
 
     def test_an_ordinary_pull_request_into_dev_with_no_matching_file_runs_nothing(self):
         # The decision for the Real jobs ...
@@ -171,10 +583,26 @@ class UpdateCiAdmission(unittest.TestCase):
                 tested = git("rev-parse", "HEAD")
                 flags = plan("pull_request", tested, base, head, "")["flags"]
                 self.assertFalse(flags["ordinary_update"])
-                # A backend file in the same pull request selects them.
+                # Backend source alone leaves them to Backend CI ...
                 git("checkout", "-q", "work")
                 Path("futureagi").mkdir()
                 Path("futureagi/x.py").write_text("c")
+                git("add", "-A")
+                git("commit", "-qm", "backend")
+                head = git("rev-parse", "HEAD")
+                git("checkout", "-q", "dev")
+                git("reset", "-q", "--hard", base)
+                git("merge", "-q", "--no-ff", "work", "-m", "event merge")
+                tested = git("rev-parse", "HEAD")
+                self.assertFalse(
+                    plan("pull_request", tested, base, head, "")["flags"][
+                        "ordinary_update"
+                    ]
+                )
+                # ... and a migration in the same pull request selects them.
+                git("checkout", "-q", "work")
+                Path("futureagi/app/migrations").mkdir(parents=True)
+                Path("futureagi/app/migrations/0002_x.py").write_text("d")
                 git("add", "-A")
                 git("commit", "-qm", "backend")
                 head = git("rev-parse", "HEAD")
@@ -710,7 +1138,8 @@ class CandidateScope(unittest.TestCase):
             (None, "bin/update", True),
             (None, "scripts/update-rehearsal-decision.sh", True),
             (None, "docker-compose.yml", True),
-            # Backend source is on the pull request list (futureagi/**, **/*.py).
+            # Backend source is on the push list (futureagi/**, **/*.py),
+            # though not on the pull request list.
             (None, "futureagi/tracer/views/observation_span.py", True),
             # Every CI definition, whether the pull request list names it or not.
             (None, ".github/workflows/e2e-ci.yml", True),
@@ -773,7 +1202,7 @@ class CandidateScope(unittest.TestCase):
         base = self.commit()
         for own, expected in (
             ("frontend/src/app.jsx", False),
-            ("futureagi/tracer/models.py", True),
+            ("futureagi/tracer/migrations/0200_x.py", True),
         ):
             self.git("checkout", "-q", "-B", "work", base)
             self.write(own)
@@ -2027,6 +2456,729 @@ class CandidateScope(unittest.TestCase):
         unrelated = self.commit()
         self.git("checkout", "-q", "--detach", merge)
         self.assertIsNone(run(unrelated, head))
+
+
+def receipt_script():
+    """The candidate-receipt step's script from backend-ci.yml."""
+    workflow = (SCRIPTS.parent / "workflows/backend-ci.yml").read_text()
+    job = workflow_job(workflow, "candidate-receipt")
+    script = job.split("        run: |\n", 1)[1].split("\n      - uses:", 1)[0]
+    return textwrap.dedent(script)
+
+
+class BackendCarry(unittest.TestCase):
+    """A push that only merges dev keeps the previous head's green verdict."""
+
+    setUp = CandidateScope.setUp
+    git = CandidateScope.git
+    write = CandidateScope.write
+    commit = CandidateScope.commit
+    LINES = "".join(f"line {n}\n" for n in range(20))
+    # The pull request's own patch. A Metrics input (#7543), so both runs
+    # select the Metrics legs and a receipt without them cannot excuse one.
+    PATCH = "futureagi/tracer/views.py"
+
+    def candidate(self, tip, head):
+        """The event merge GitHub tests: head merged onto the base tip."""
+        self.git("checkout", "-qB", "candidate", tip)
+        self.git("merge", "-q", "--no-ff", head, "-m", "event merge")
+        return self.git("rev-parse", "HEAD")
+
+    def first_run(self, *paths):
+        """The previous head, and its plan and receipt as Backend CI records them."""
+        self.write(self.PATCH, self.LINES)
+        self.git("checkout", "-q", "dev")
+        self.base = self.commit()
+        self.git("checkout", "-qB", "work", self.base)
+        self.write(self.PATCH, "changed\n" + self.LINES[7:])
+        for path in paths:
+            self.write(path, "pr")
+        before = self.commit()
+        tested = self.candidate(self.base, before)
+        first = plan("pull_request", tested, self.base, before, "", backend_to_queue=True)
+        return before, self.record(first, tested, before)
+
+    def record(self, first, tested, before, metrics="true"):
+        """Run the workflow's receipt step against a fake gh; return the receipt."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            gh = tmp / "gh"
+            gh.write_text('#!/bin/sh\nprintf "%s\\n" "$FAKE_COMMIT"\n')
+            gh.chmod(0o755)
+            commit = {
+                "parents": [{"sha": self.base}, {"sha": before}],
+                "commit": {"tree": {"sha": "tree"}},
+            }
+            env = {
+                "PATH": f"{tmp}:{os.environ['PATH']}",
+                "FAKE_COMMIT": json.dumps(commit),
+                "RUNNER_TEMP": str(tmp),
+                "GITHUB_REPOSITORY": "o/r",
+                "GITHUB_SHA": tested,
+                "GITHUB_RUN_ID": "11",
+                "GITHUB_RUN_ATTEMPT": "1",
+                "KIND": "backend",
+                "SCOPE": "internal",
+                "PR": "7",
+                "HEAD_SHA": before,
+                "BASE_REF": "dev",
+                "PLAN": json.dumps(first),
+                "METRICS": metrics,
+            }
+            subprocess.run(
+                ["bash", "-ec", receipt_script()], env=env, capture_output=True, check=True
+            )
+            return json.loads((tmp / "ci-candidate/receipt.json").read_text())
+
+    def merge_dev(self, before, dev_file="futureagi/other/models.py", dev_data="dev"):
+        """dev moves on; the author merges it. Returns (tip, new head, candidate)."""
+        self.git("checkout", "-q", "dev")
+        self.write(dev_file, dev_data)
+        tip = self.commit()
+        self.git("checkout", "-q", "work")
+        self.git("merge", "-q", "--no-ff", "dev", "-m", "Merge dev")
+        head = self.git("rev-parse", "HEAD")
+        return tip, head, self.candidate(tip, head)
+
+    @staticmethod
+    def previous(before, receipt, **change):
+        return {
+            "before": before,
+            "run_id": 11,
+            "run_attempt": 1,
+            "pr": 7,
+            "receipt": receipt,
+            **change,
+        }
+
+    def second_run(self, tip, head, tested, previous, **kwargs):
+        kwargs.setdefault("backend_to_queue", True)
+        return plan("pull_request", tested, tip, head, "", previous=previous, **kwargs)
+
+    def assert_full(self, result):
+        self.assertIsNone(result["backend_carried_from"])
+        self.assertTrue(result["flags"]["backend"])
+        self.assertTrue(result["flags"]["metrics"])
+
+    def test_a_pure_dev_merge_keeps_the_verdict_and_only_the_backend_suite(self):
+        before, receipt = self.first_run()
+        self.assertEqual(receipt["metrics"], True)
+        self.assertRegex(receipt["own_diff_sha256"], "^[0-9a-f]{64}$")
+        tip, head, tested = self.merge_dev(before)
+        carried = self.second_run(tip, head, tested, self.previous(before, receipt))
+        self.assertEqual(carried["backend_carried_from"], 11)
+        self.assertEqual(carried["own_diff_sha256"], receipt["own_diff_sha256"])
+        self.assertFalse(carried["flags"]["backend"])
+        self.assertFalse(carried["flags"]["metrics"])
+        full = self.second_run(tip, head, tested, None)
+        self.assert_full(full)
+        for key, value in full["flags"].items():
+            if key not in ("backend", "metrics"):
+                self.assertEqual(carried["flags"][key], value, key)
+
+    def test_a_run_without_a_metrics_input_carries_a_receipt_without_the_legs(self):
+        # #7543 leaves the Metrics legs out of this pull request's runs, so
+        # its green receipt says metrics: false and still excuses the push.
+        self.PATCH = "futureagi/app/views.py"
+        before, receipt = self.first_run()
+        receipt = {**receipt, "metrics": False}
+        tip, head, tested = self.merge_dev(before)
+        carried = self.second_run(tip, head, tested, self.previous(before, receipt))
+        self.assertEqual(carried["backend_carried_from"], 11)
+        self.assertFalse(carried["flags"]["backend"])
+        self.assertFalse(carried["flags"]["metrics"])
+        self.assertTrue(carried["metrics_left_to_queue"])
+
+    def test_any_doubt_about_the_receipt_runs_the_suite(self):
+        before, receipt = self.first_run()
+        tip, head, tested = self.merge_dev(before)
+        for change in (
+            {"own_diff_sha256": "0" * 64},
+            {"own_diff_sha256": None},
+            {"head_sha": tip},
+            {"scope": "oss"},
+            {"pr": 8},
+            {"base_ref": "main"},
+            {"run_id": 12},
+            {"run_attempt": 2},
+            {"kind": "e2e"},
+            {"schema": 2},
+            # A run that skipped the Metrics legs cannot excuse one that needs them.
+            {"metrics": False},
+            {"metrics": None},
+        ):
+            with self.subTest(change=change):
+                previous = self.previous(before, {**receipt, **change})
+                self.assert_full(self.second_run(tip, head, tested, previous))
+        for previous in (None, self.previous(before, "not a receipt")):
+            with self.subTest(previous=previous):
+                self.assert_full(self.second_run(tip, head, tested, previous))
+        with self.subTest(case="no backend_to_queue: ci:full, a switch or not dev"):
+            result = self.second_run(
+                tip, head, tested, self.previous(before, receipt), backend_to_queue=False
+            )
+            self.assert_full(result)
+
+    def test_a_change_to_the_pull_requests_own_patch_runs_the_suite(self):
+        before, receipt = self.first_run()
+        with self.subTest(case="dev edits a file the pull request changes"):
+            tip, head, tested = self.merge_dev(
+                before, self.PATCH, self.LINES[:-7] + "dev line\n"
+            )
+            self.assertEqual(
+                self.git("show", f"{head}:{self.PATCH}").splitlines()[0],
+                "changed",
+            )
+            self.assert_full(
+                self.second_run(tip, head, tested, self.previous(before, receipt))
+            )
+
+    def test_a_merge_that_also_edits_or_a_later_commit_runs_the_suite(self):
+        before, receipt = self.first_run()
+        tip, head, tested = self.merge_dev(before)
+        previous = self.previous(before, receipt)
+        # The cases below keep the own patch byte-identical except the
+        # edited merge: only the shape of the push stops them.
+        with self.subTest(case="an empty commit after the merge"):
+            self.git("checkout", "-q", "work")
+            self.git("commit", "-q", "--allow-empty", "-m", "later")
+            later = self.git("rev-parse", "HEAD")
+            self.assert_full(
+                self.second_run(tip, later, self.candidate(tip, later), previous)
+            )
+        with self.subTest(case="a merge that also edits the patch"):
+            self.git("checkout", "-qB", "work", before)
+            self.git("merge", "-q", "--no-ff", "--no-commit", "dev")
+            self.write(self.PATCH, "edited in the merge\n")
+            evil = self.commit()
+            self.assert_full(
+                self.second_run(tip, evil, self.candidate(tip, evil), previous)
+            )
+        with self.subTest(case="a merge of a branch that is not dev"):
+            self.git("checkout", "-qB", "side", self.base)
+            self.git("commit", "-q", "--allow-empty", "-m", "not on dev")
+            self.git("checkout", "-qB", "work", before)
+            self.git("merge", "-q", "--no-ff", "side", "-m", "Merge side")
+            other = self.git("rev-parse", "HEAD")
+            self.assert_full(
+                self.second_run(tip, other, self.candidate(tip, other), previous)
+            )
+        with self.subTest(case="dev merged with the previous head as second parent"):
+            self.git("checkout", "-qB", "work", tip)
+            self.git("merge", "-q", "--no-ff", before, "-m", "Merge work into dev")
+            flipped = self.git("rev-parse", "HEAD")
+            self.assert_full(
+                self.second_run(tip, flipped, self.candidate(tip, flipped), previous)
+            )
+        with self.subTest(case="an amended head with dev merged in"):
+            self.git("checkout", "-qB", "work", before)
+            self.git("commit", "-q", "--amend", "-m", "amended")
+            self.git("merge", "-q", "--no-ff", "dev", "-m", "Merge dev")
+            amended = self.git("rev-parse", "HEAD")
+            self.assert_full(
+                self.second_run(tip, amended, self.candidate(tip, amended), previous)
+            )
+        with self.subTest(case="a rebase onto dev"):
+            self.git("checkout", "-qB", "work", tip)
+            self.write(self.PATCH, "changed\n" + self.LINES[7:])
+            rebased = self.commit()
+            self.assert_full(
+                self.second_run(tip, rebased, self.candidate(tip, rebased), previous)
+            )
+
+    def test_a_pull_request_with_a_migration_runs_the_suite(self):
+        before, receipt = self.first_run("futureagi/app/migrations/0002_x.py")
+        tip, head, tested = self.merge_dev(before)
+        self.assert_full(
+            self.second_run(tip, head, tested, self.previous(before, receipt))
+        )
+
+    def test_merge_groups_and_pushes_never_carry(self):
+        before, receipt = self.first_run()
+        tip, head, tested = self.merge_dev(before)
+        previous = self.previous(before, receipt)
+        self.git("checkout", "-q", "--detach", tested)
+        for event, base in (("merge_group", tip), ("push", tested)):
+            with self.subTest(event=event):
+                result = plan(
+                    event, tested, base, tested, "", backend_to_queue=True, previous=previous
+                )
+                self.assertIsNone(result["backend_carried_from"])
+                self.assertIsNone(result["own_diff_sha256"])
+                self.assertTrue(result["flags"]["backend"])
+
+    def test_the_workflow_wires_the_carry_and_reports_it(self):
+        workflow = (SCRIPTS.parent / "workflows/backend-ci.yml").read_text()
+        changes = workflow_job(workflow, "changes")
+        self.assertIn("\n      actions: read #", changes)
+        # A carried run records no receipt, so carries never chain.
+        receipt = workflow_job(workflow, "candidate-receipt")
+        self.assertIn(" && needs.changes.outputs.backend == 'true' }}\n", receipt)
+        self.assertIn(
+            "name: " + scope["BACKEND_RECEIPT"].format("${{ github.run_attempt }}"),
+            receipt,
+        )
+        step = changes.split("      - name: Plan from the event base", 1)[1]
+        step = step.split("\n      - ", 1)[0]
+        for line in (
+            "BACKEND_CARRY: ${{ vars.BACKEND_CARRY }}",
+            "BEFORE_SHA: ${{ github.event.before }}",
+            "PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}",
+            "PR_NUMBER: ${{ github.event.pull_request.number }}",
+            "GH_TOKEN: ${{ github.token }}",
+        ):
+            self.assertIn(f"          {line}\n", step)
+        script = workflow_job(workflow, "backend-tests").split("        run: |\n")[1]
+        summary = textwrap.dedent(script.split("          jq -e '\n", 1)[0])
+        for scope_json, expected in (
+            ('{"backend_carried_from": 11}', "passed the full suite in run 11"),
+            ('{"backend_carried_from": null}', "not selected"),
+        ):
+            with self.subTest(scope=scope_json), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "summary.md"
+                env = {"PATH": os.environ["PATH"], "SCOPE": scope_json, "BACKEND": "false"}
+                subprocess.run(
+                    ["bash", "-ec", summary],
+                    env={**env, "GITHUB_STEP_SUMMARY": str(out)},
+                    check=True,
+                )
+                self.assertIn(expected, out.read_text())
+
+    def test_an_unreadable_plan_records_a_receipt_no_push_can_match(self):
+        before, _ = self.first_run()
+        tested = self.git("rev-parse", "HEAD")
+        for plan_json in ({"reason": "legacy policy base"}, ""):
+            with self.subTest(plan=plan_json):
+                receipt = self.record(plan_json, tested, before, metrics="")
+                self.assertIsNone(receipt["own_diff_sha256"])
+                self.assertIs(receipt["metrics"], False)
+
+
+class CarryCandidate(unittest.TestCase):
+    """main() reads a receipt only for Backend CI's push to an internal PR into dev."""
+
+    ENV = {
+        "GITHUB_EVENT_NAME": "pull_request",
+        "GITHUB_WORKFLOW": "Backend CI",
+        "GITHUB_REPOSITORY": "o/r",
+        "PR_HEAD_REPO": "o/r",
+        "GITHUB_HEAD_REF": "feat/TH-1-x",
+        "PR_NUMBER": "7",
+        "BEFORE_SHA": "a" * 40,
+    }
+
+    def run_candidate(self, change, backend_to_queue=True, found=None, fails=False):
+        calls = []
+
+        def fake(api, repo, before):
+            calls.append((repo, before))
+            if fails:
+                raise RuntimeError("API down")
+            return found
+
+        env = {key: value for key, value in {**self.ENV, **change}.items() if value is not None}
+        with (
+            patch.dict(scope["carry_candidate"].__globals__, previous_receipt=fake),
+            patch("sys.stderr"),
+        ):
+            return scope["carry_candidate"](env, backend_to_queue), calls
+
+    def test_reads_only_for_an_internal_push_into_dev(self):
+        found = {"before": "a" * 40, "run_id": 1, "run_attempt": 1, "receipt": {}}
+        result, calls = self.run_candidate({}, found=found)
+        self.assertEqual(calls, [("o/r", "a" * 40)])
+        self.assertEqual(result, {**found, "pr": 7})
+        for change, backend_to_queue in (
+            ({}, False),
+            ({"GITHUB_EVENT_NAME": "merge_group"}, True),
+            ({"GITHUB_EVENT_NAME": "push"}, True),
+            # opened, reopened and ready_for_review payloads name no before.
+            ({"BEFORE_SHA": None}, True),
+            ({"GITHUB_WORKFLOW": "Retarget proof"}, True),
+            ({"GITHUB_WORKFLOW": "E2E CI"}, True),
+            ({"PR_HEAD_REPO": "fork/r"}, True),
+            ({"PR_HEAD_REPO": None}, True),
+            ({"GITHUB_HEAD_REF": "chore/devflow-train-20261208-1"}, True),
+            ({"GITHUB_HEAD_REF": None}, True),
+            ({"BACKEND_CARRY": "off"}, True),
+            ({"PR_NUMBER": ""}, True),
+            ({"BEFORE_SHA": "0" * 40}, True),
+            ({"BEFORE_SHA": ""}, True),
+        ):
+            with self.subTest(change=change, backend_to_queue=backend_to_queue):
+                result, calls = self.run_candidate(change, backend_to_queue, found)
+                self.assertIsNone(result)
+                self.assertEqual(calls, [])
+
+    def test_a_failed_or_empty_read_runs_the_suite(self):
+        self.assertIsNone(self.run_candidate({}, fails=True)[0])
+        self.assertIsNone(self.run_candidate({}, found=None)[0])
+
+    def test_main_hands_the_receipt_to_the_plan(self):
+        seen = []
+
+        def fake_plan(*args, **kwargs):
+            seen.append(kwargs["previous"])
+            return {"flags": {}}
+
+        env = {
+            **self.ENV,
+            "GITHUB_SHA": "1" * 40,
+            "BASE_SHA": "2" * 40,
+            "HEAD_SHA": "3" * 40,
+            "GITHUB_BASE_REF": "dev",
+            "CI_FULL_LABEL": "false",
+        }
+        with (
+            tempfile.NamedTemporaryFile() as output,
+            patch.dict(os.environ, {**env, "GITHUB_OUTPUT": output.name}, clear=True),
+            patch.dict(scope["main"].__globals__, plan=fake_plan),
+            patch.dict(
+                scope["carry_candidate"].__globals__,
+                previous_receipt=lambda *a: {"receipt": {}},
+            ),
+            patch("builtins.print"),
+        ):
+            scope["main"]()
+            os.environ["CI_FULL_LABEL"] = "true"
+            scope["main"]()
+        self.assertEqual(seen, [{"receipt": {}, "pr": 7}, None])
+
+
+class PreviousReceipt(unittest.TestCase):
+    HEAD = "b" * 40
+
+    def api(self, runs, artifacts=None, blob=None, digest=None):
+        receipt = {"schema": 1, "head_sha": self.HEAD}
+        if blob is None:
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, "w") as archive:
+                archive.writestr("receipt.json", json.dumps(receipt))
+            blob = buffer.getvalue()
+        if artifacts is None:
+            artifacts = [
+                {
+                    "id": 5,
+                    "name": "ci-candidate-backend-attempt-2",
+                    "expired": False,
+                    "digest": digest or "sha256:" + hashlib.sha256(blob).hexdigest(),
+                }
+            ]
+        calls = []
+
+        def api(endpoint):
+            calls.append(endpoint)
+            if "/workflows/backend-ci.yml/runs?" in endpoint:
+                return json.dumps({"workflow_runs": runs}).encode()
+            if endpoint.endswith("/artifacts?name=ci-candidate-backend-attempt-2"):
+                return json.dumps({"artifacts": artifacts}).encode()
+            if endpoint.endswith("/artifacts/5/zip"):
+                return blob
+            raise AssertionError(endpoint)
+
+        return api, calls, receipt
+
+    def run_(self, created, conclusion="success", status="completed", head=None, event="pull_request"):
+        return {
+            "id": int(created),
+            "head_sha": head or self.HEAD,
+            "event": event,
+            "created_at": f"2026-12-08T10:00:0{created}Z",
+            "status": status,
+            "conclusion": conclusion,
+            "run_attempt": 2,
+        }
+
+    def read(self, api):
+        return scope["previous_receipt"](api, "o/r", self.HEAD)
+
+    def test_the_newest_green_run_with_one_verified_receipt(self):
+        api, calls, receipt = self.api([self.run_(1, "failure"), self.run_(3)])
+        self.assertEqual(
+            self.read(api),
+            {"before": self.HEAD, "run_id": 3, "run_attempt": 2, "receipt": receipt},
+        )
+        self.assertIn(f"head_sha={self.HEAD}", calls[0])
+        self.assertIn("event=pull_request", calls[0])
+        self.assertIn("/runs/3/artifacts?", calls[1])
+
+    def test_anything_else_is_no_receipt(self):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("receipt.json", "{}")
+            archive.writestr("extra", "x")
+        two_files = buffer.getvalue()
+        for name, args in (
+            ("no run", ([],)),
+            ("the newest run failed", ([self.run_(3), self.run_(4, "failure")],)),
+            ("the newest run was cancelled", ([self.run_(4, "cancelled")],)),
+            ("the newest run is going", ([self.run_(4, None, "in_progress")],)),
+            ("another head", ([self.run_(4, head="c" * 40)],)),
+            ("another event", ([self.run_(4, event="push")],)),
+            ("no receipt", ([self.run_(4)], [])),
+            (
+                "an expired receipt",
+                (
+                    [self.run_(4)],
+                    [{"id": 5, "name": "ci-candidate-backend-attempt-2", "expired": True, "digest": ""}],
+                ),
+            ),
+            ("a digest mismatch", ([self.run_(4)], None, None, "sha256:" + "0" * 64)),
+            ("two files", ([self.run_(4)], None, two_files)),
+        ):
+            with self.subTest(name):
+                api, _, _ = self.api(*args)
+                self.assertIsNone(self.read(api))
+
+
+def e2e_step(name):
+    """(env lines, dedented script) of one E2E CI step, by its name."""
+    text = (SCRIPTS.parent / "workflows/e2e-ci.yml").read_text()
+    step = text.split(f"      - name: {name}\n", 1)[1]
+    step = re.split(r"\n      - (?:name|id|uses):", step, maxsplit=1)[0]
+    return step, textwrap.dedent(step.split("        run: |\n", 1)[1])
+
+
+class ErrorFeedToRollup(unittest.TestCase):
+    """An ordinary pull request into dev runs the Error Feed legs only for its own paths."""
+
+    setUp = CandidateScope.setUp
+    git = CandidateScope.git
+    write = CandidateScope.write
+    commit = CandidateScope.commit
+
+    SHARED = (
+        "futureagi/accounts/models/user.py",
+        "futureagi/tracer/models/project.py",
+        "futureagi/tracer/services/clickhouse/v2/queries.py",
+        "futureagi/tfc/middleware/workspace.py",
+        "futureagi/tfc/temporal/drop_in/workflow.py",
+        "frontend/src/routes/paths.js",
+        "fi-collector/main.go",
+        "agentcc-gateway/router.go",
+    )
+    OWN = (
+        "futureagi/tracer/services/grouping/publish.py",
+        "futureagi/tracer/views/feed/escalation_settings.py",
+        "futureagi/tracer/services/feed_alerts/events.py",
+        "frontend/src/pages/dashboard/error-feed/list.jsx",
+        "e2e/flows/error-feed/triage.spec.ts",
+        "e2e/error-feed-cases.json",
+        # Global inputs: images, locks, settings, schema, harness, CI.
+        "futureagi/uv.lock",
+        "futureagi/tfc/settings/base.py",
+        "futureagi/tracer/migrations/0200_x.py",
+        "futureagi/accounts/migrations/0100_x.py",
+        "futureagi/tracer/services/clickhouse/v2/schema/spans.sql",
+        # Carved out of shared globs: what registers the feature or boots a stack.
+        "futureagi/tracer/urls.py",
+        "futureagi/tfc/capabilities/registry.py",
+        "futureagi/tfc/capabilities/compat.py",
+        "futureagi/tfc/temporal/schedules/tracer.py",
+        "futureagi/tfc/temporal/common/activity_pools.py",
+        "futureagi/tfc/temporal/common/registry.py",
+        "futureagi/tfc/management/commands/bootstrap_install.py",
+        "futureagi/tracer/services/clickhouse/v2/observed_catalog/schema.sql",
+        "futureagi/tracer/services/clickhouse/v2/apply_schema.py",
+        "futureagi/tracer/services/clickhouse/v2/schema_topology.py",
+        "futureagi/tracer/services/clickhouse/oss_native_bootstrap.py",
+        "futureagi/tracer/services/clickhouse/oss_outbox_cdc.py",
+        "e2e/lib/env.ts",
+        "e2e/stack/e2e.env",
+        ".github/workflows/e2e-ci.yml",
+        ".github/scripts/ci_scope.py",
+    )
+
+    def plan_for(self, path, event="pull_request", to_rollup=True):
+        self.git("checkout", "-qB", "work", self.base)
+        self.write(path)
+        head = self.commit()
+        if event == "merge_group":
+            return plan(event, head, self.base, head, "", error_feed_to_rollup=to_rollup)
+        self.git("checkout", "-qB", "candidate", self.base)
+        self.git("merge", "-q", "--no-ff", "work", "-m", "event merge")
+        tested = self.git("rev-parse", "HEAD")
+        return plan(event, tested, self.base, head, "", error_feed_to_rollup=to_rollup)
+
+    def test_shared_code_is_left_to_the_rollup_and_the_queue(self):
+        for path in self.SHARED:
+            with self.subTest(path=path):
+                left = self.plan_for(path)
+                self.assertFalse(left["flags"]["error_feed_needed"])
+                self.assertTrue(left["error_feed_left_to_rollup"])
+                # Today's list still selects it everywhere else.
+                for event, to_rollup in (("pull_request", False), ("merge_group", True)):
+                    full = self.plan_for(path, event, to_rollup)
+                    self.assertTrue(full["flags"]["error_feed_needed"], event)
+                    self.assertFalse(full["error_feed_left_to_rollup"], event)
+
+    def test_the_features_own_paths_and_global_inputs_keep_the_legs(self):
+        for path in self.OWN:
+            with self.subTest(path=path):
+                result = self.plan_for(path)
+                self.assertTrue(result["flags"]["error_feed_needed"])
+                self.assertFalse(result["error_feed_left_to_rollup"])
+        unrelated = self.plan_for("docs/guide.md")
+        self.assertFalse(unrelated["flags"]["error_feed_needed"])
+        self.assertFalse(unrelated["error_feed_left_to_rollup"])
+
+    def test_unknown_impact_keeps_the_legs(self):
+        def unreadable(base, tip):
+            raise ValueError("unavailable")
+
+        with patch.dict(plan.__globals__, changes=unreadable):
+            result = self.plan_for(self.SHARED[0])
+        self.assertTrue(result["flags"]["error_feed_needed"])
+        self.assertFalse(result["error_feed_left_to_rollup"])
+
+    def test_the_pull_request_list_is_todays_list_less_the_shared_code(self):
+        broad = scope["ERROR_FEED_PATHS"]
+        narrow = scope["ERROR_FEED_PR_PATHS"]
+        shared = scope["ERROR_FEED_SHARED"]
+        # Every shared entry is a current entry: a stale one would hide nothing.
+        self.assertEqual([p for p in shared if p not in broad], [])
+        # Every current entry is classified: shared or on the pull request list.
+        self.assertEqual([p for p in broad if p not in shared and p not in narrow], [])
+        # The pull request list never selects a tracked file today's list does not.
+        tracked = subprocess.check_output(
+            ["git", "-C", str(ROOT), "ls-files", "-z"], text=True
+        ).split("\0")
+        match = scope["glob_match"]
+        wider = [
+            path
+            for path in tracked
+            if path
+            and any(match(p, path) for p in narrow)
+            and not any(match(p, path) for p in broad)
+        ]
+        self.assertEqual(wider, [])
+
+    def test_only_e2e_cis_ordinary_pull_request_into_dev_narrows(self):
+        ordinary = {
+            "GITHUB_EVENT_NAME": "pull_request",
+            "GITHUB_WORKFLOW": "E2E CI",
+            "GITHUB_BASE_REF": "dev",
+            "ERROR_FEED_FULL_LABEL": "false",
+            "GITHUB_REPOSITORY": "o/r",
+            "PR_HEAD_REPO": "o/r",
+            "GITHUB_HEAD_REF": "feat/TH-1-x",
+        }
+        decide = scope["error_feed_to_rollup"]
+        self.assertTrue(decide(ordinary))
+        for change in (
+            {"GITHUB_EVENT_NAME": "merge_group"},
+            {"GITHUB_EVENT_NAME": "push"},
+            {"GITHUB_WORKFLOW": "Retarget proof"},
+            {"GITHUB_WORKFLOW": "Backend CI"},
+            {"GITHUB_BASE_REF": "main"},
+            {"ERROR_FEED_FULL_LABEL": "true"},
+            {"ERROR_FEED_FULL_LABEL": ""},
+            {"ERROR_FEED_FULL_LABEL": None},
+            # Backend CI's label variable does not count.
+            {"ERROR_FEED_FULL_LABEL": None, "CI_FULL_LABEL": "false"},
+            {"PR_HEAD_REPO": "fork/r"},
+            {"PR_HEAD_REPO": None},
+            {"GITHUB_REPOSITORY": None, "PR_HEAD_REPO": None},
+            {"GITHUB_HEAD_REF": "chore/devflow-train-20261208-1"},
+            {"GITHUB_HEAD_REF": None},
+        ):
+            with self.subTest(change=change):
+                env = {**ordinary, **change}
+                env = {key: value for key, value in env.items() if value is not None}
+                self.assertFalse(decide(env))
+
+        seen = []
+
+        def fake(*args, **kwargs):
+            seen.append(kwargs["error_feed_to_rollup"])
+            return {"flags": {}}
+
+        env = {**ordinary, "GITHUB_SHA": "1" * 40, "BASE_SHA": "2" * 40, "HEAD_SHA": "3" * 40}
+        with (
+            tempfile.NamedTemporaryFile() as output,
+            patch.dict(os.environ, {**env, "GITHUB_OUTPUT": output.name}, clear=True),
+            patch.dict(scope["main"].__globals__, plan=fake),
+            patch("builtins.print"),
+        ):
+            scope["main"]()
+            os.environ["PR_HEAD_REPO"] = "fork/r"
+            scope["main"]()
+        self.assertEqual(seen, [True, False])
+
+    def test_e2e_tests_pass_requires_exactly_the_planned_error_feed_result(self):
+        _, gate = e2e_step("Require the Error Feed result selected by the plan")
+
+        def passes(needed, result):
+            env = {
+                "PATH": os.environ["PATH"],
+                "NEEDED": str(needed).lower(),
+                "ERROR_FEED": result,
+                "RESTORED": "false",
+                "CONTROL": "skipped",
+            }
+            run = subprocess.run(["bash", "-ec", gate], env=env, capture_output=True)
+            return run.returncode == 0
+
+        left = self.plan_for(self.SHARED[0])["flags"]["error_feed_needed"]
+        needed = self.plan_for(self.OWN[0])["flags"]["error_feed_needed"]
+        self.assertTrue(passes(left, "skipped"))
+        for result in ("success", "failure", "cancelled"):
+            self.assertFalse(passes(left, result), result)
+        self.assertTrue(passes(needed, "success"))
+        for result in ("skipped", "failure", "cancelled"):
+            self.assertFalse(passes(needed, result), result)
+
+    def test_the_legs_and_their_control_follow_the_planned_flag(self):
+        text = (SCRIPTS.parent / "workflows/e2e-ci.yml").read_text()
+        for job in ("error-feed", "error-feed-db-control"):
+            with self.subTest(job=job):
+                block = workflow_job(text, job)
+                condition = re.search(r"(?m)^    if: (.*)$", block)[1]
+                self.assertIn("needs.changes.outputs.error_feed_needed == 'true'", condition)
+        self.assertIn(
+            "error_feed_needed: ${{ steps.filter.outputs.error_feed_needed || 'true' }}",
+            workflow_job(text, "changes"),
+        )
+
+    def test_the_changes_job_reads_ci_full_live_and_fails_closed(self):
+        step, script = e2e_step("The ci:full label, from the event or the pull request now")
+        self.assertIn("        if: github.event_name == 'pull_request'\n", step)
+        self.assertIn(
+            "EVENT_FULL: ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') }}",
+            step,
+        )
+        plan_step, _ = e2e_step("Plan from the event base and complete candidate diff")
+        self.assertIn("ERROR_FEED_FULL_LABEL: ${{ steps.full.outputs.full }}\n", plan_step)
+        # E2E CI never sets CI_FULL_LABEL: its backend flags keep their plan.
+        self.assertNotIn("CI_FULL_LABEL:", plan_step.replace("ERROR_FEED_FULL_LABEL:", ""))
+        self.assertIn(
+            "PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}\n",
+            plan_step,
+        )
+        for event, event_full, live, status, expected in (
+            ("pull_request", "false", "backend", 0, "full=false"),
+            ("pull_request", "false", "backend\nci:full", 0, "full=true"),
+            ("pull_request", "true", "backend", 1, "full=true"),
+            # A failed read keeps today's list.
+            ("pull_request", "false", "", 1, "full=true"),
+        ):
+            with self.subTest(event=event, live=live, status=status), tempfile.TemporaryDirectory() as tmp:
+                tmp = Path(tmp)
+                gh = tmp / "gh"
+                gh.write_text('#!/bin/sh\nprintf "%s\\n" "$FAKE_LIVE"\nexit $FAKE_EXIT\n')
+                gh.chmod(0o755)
+                env = {
+                    "PATH": f"{tmp}:{os.environ['PATH']}",
+                    "FAKE_LIVE": live,
+                    "FAKE_EXIT": str(status),
+                    "GITHUB_OUTPUT": str(tmp / "out"),
+                    "GITHUB_EVENT_NAME": event,
+                    "GITHUB_REPOSITORY": "o/r",
+                    "EVENT_FULL": event_full,
+                    "PR": "7",
+                }
+                subprocess.run(["bash", "-ec", script], env=env, capture_output=True, check=True)
+                self.assertIn(expected + "\n", (tmp / "out").read_text())
 
 
 # Paths outside the backend that its sources name without reading them.

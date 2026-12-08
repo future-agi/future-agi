@@ -5,10 +5,13 @@ can contain newlines and need not be UTF-8. Unknown inputs widen the plan.
 """
 
 import hashlib
+import io
 import json
 import os
 import re
 import subprocess
+import sys
+import zipfile
 from functools import cache
 from pathlib import Path
 
@@ -45,21 +48,9 @@ BACKEND_READS = (
     "frontend/src/sections/evals/components/SimulationTestMode.jsx",
     "frontend/src/sections/evals/constant.js",
 )
-# The Metrics suite's inputs. Its modules live in futureagi/tracer/tests
-# (METRICS_SUITE_MODULES in its conftest.py), so the suite owns the tracer
-# app, plus the frontend fixtures its tests compare against. The licensing
-# and usage paths its requires_ee cases exercise stay too: a pull request a
-# person enqueues alone gets no other internal run before the queue, which
-# runs without the private package. The rest are global: what every backend
-# test loads or runs on. A pull request into dev that changes none of these
-# leaves the Metrics legs to its rollup and the merge queue.
-METRICS_INPUTS = (
-    "futureagi/tracer/**",
-    "frontend/src/sections/dashboards/__tests__/fixtures/**",
-    "frontend/src/sections/derived-metrics/__tests__/fixtures/**",
-    "futureagi/ee/usage/**",
-    "futureagi/tfc/capabilities/**",
-    "futureagi/tfc/licensing/**",
+# What every backend test loads or runs on: a change here reaches every test.
+# ci_impact.py reads this tuple too.
+GLOBAL_INPUTS = (
     "deploy/clickhouse/**",
     "futureagi/conftest.py",
     "futureagi/pytest.ini",
@@ -74,6 +65,22 @@ METRICS_INPUTS = (
     ".github/workflows/backend-ci.yml",
     ".github/scripts/ci_scope.py",
 )
+# The Metrics suite's inputs. Its modules live in futureagi/tracer/tests
+# (METRICS_SUITE_MODULES in its conftest.py), so the suite owns the tracer
+# app, plus the frontend fixtures its tests compare against. The licensing
+# and usage paths its requires_ee cases exercise stay too: a pull request a
+# person enqueues alone gets no other internal run before the queue, which
+# runs without the private package. The rest are the global inputs. A pull
+# request into dev that changes none of these leaves the Metrics legs to its
+# rollup and the merge queue.
+METRICS_INPUTS = (
+    "futureagi/tracer/**",
+    "frontend/src/sections/dashboards/__tests__/fixtures/**",
+    "frontend/src/sections/derived-metrics/__tests__/fixtures/**",
+    "futureagi/ee/usage/**",
+    "futureagi/tfc/capabilities/**",
+    "futureagi/tfc/licensing/**",
+) + GLOBAL_INPUTS
 # The batch train's rollup branches (devflow_approval.TRAIN_BRANCH_PREFIX).
 # Trusting the name only adds tests: a rollup runs the full suite.
 ROLLUP_PREFIX = "chore/devflow-train-"
@@ -82,10 +89,13 @@ PIN_INPUTS = {
     b"futureagi/code-executor/requirements.sandbox.txt",
 }
 SUITES = ("backend", "metrics", "any", "collector", "ordinary_update")
-# The paths for which a pull request runs Update CI's ordinary jobs. It is the
-# workflow's push path list (test_ci_scope.py keeps the two equal). Pull
-# requests start the workflow on dev's list, this list without the host-update
-# API contracts, so neither list starts Update CI for more than dev did.
+# The artifact Backend CI's candidate-receipt job uploads on a green run.
+BACKEND_RECEIPT = "ci-candidate-backend-attempt-{}"
+# The workflow's push path list (test_ci_scope.py keeps the two equal). A merge
+# group selects Update CI's ordinary jobs on it (update_ci_group_relevant).
+# Pull requests start the workflow on dev's list, this list without the
+# host-update API contracts, and select the ordinary jobs on
+# UPDATE_CI_PR_PATHS below.
 UPDATE_CI_PATHS = (
     "bin/update",
     "deploy/update/**",
@@ -135,6 +145,45 @@ UPDATE_CI_PATHS = (
     "futureagi/scripts/property_catalog_oss/**",
     "futureagi/tracer/services/clickhouse/v2/observed_catalog/**",
     ".gitattributes",
+)
+# What a pull request selects Update CI's ordinary jobs on: what those jobs
+# read. The push list without its whole-language and whole-product globs, plus
+# the product files the update tests read by name. test_ci_scope.py derives the
+# jobs' inputs from their code and fails on one this list drops.
+# The static gate also scans every tracked file (scripts/check_update_safety.py
+# --static and test_update_safety_gate.py). Backend CI's required update-safety
+# job runs both on every pull request with a diff, so the pull request's own
+# Update CI run does not repeat that scan for backend-only changes.
+UPDATE_CI_PR_DROPPED = {
+    "**/*.py",
+    "**/*.go",
+    "**/*.sql",
+    "**/*.sh",
+    "scripts/**",
+    "fi-collector/**",
+    "agentcc-gateway/**",
+    "futureagi/**",
+}
+UPDATE_CI_PR_PATHS = tuple(
+    path for path in UPDATE_CI_PATHS if path not in UPDATE_CI_PR_DROPPED
+) + (
+    "scripts/*update*",
+    ".github/scripts/ci_scope.py",
+    "agentcc-gateway/.gitignore",
+    "futureagi/.env.example",
+    "futureagi/.gitignore",
+    "futureagi/docker-compose*.yml",
+    "futureagi/entrypoint.sh",
+    "futureagi/manage.py",
+    # test_update_usage_pending_scope.py reads every migration.
+    "futureagi/**/migrations/*.py",
+    # Product files the update tests read from the checkout.
+    "futureagi/ee/usage/models/usage.py",
+    "futureagi/tfc/host_updates/status.py",
+    "futureagi/tracer/models/observation_span.py",
+    "futureagi/tracer/models/project.py",
+    "futureagi/tracer/models/trace.py",
+    "futureagi/tracer/models/trace_session.py",
 )
 
 
@@ -222,24 +271,85 @@ e2e/package.json e2e/yarn.lock e2e/playwright.config.ts e2e/tsconfig.json
 .github/scripts/ci_scope.py .github/workflows/e2e-ci.yml
 """.split()
 
+# Shared code the Error Feed legs also exercise: the tracer models and
+# ClickHouse services, accounts and tfc plumbing, the frontend shell and the
+# other services. An ordinary pull request into dev leaves these to its
+# rollup and the merge queue, which run the legs on ERROR_FEED_PATHS.
+ERROR_FEED_SHARED = """
+futureagi/tracer/apps.py
+futureagi/tracer/models/project.py futureagi/tracer/models/observation_span.py
+futureagi/tracer/models/custom_eval_config.py futureagi/tracer/models/instant_eval.py
+futureagi/tracer/models/observability_provider.py futureagi/model_hub/models/evals_metric.py
+futureagi/tracer/queries/__init__.py futureagi/tracer/utils/semantic_conventions.py
+futureagi/tracer/services/clickhouse/** futureagi/tracer/ee_boundary.py
+futureagi/agentic_eval/core/database/ch_vector.py futureagi/agentic_eval/core/embeddings/embedding_manager.py
+futureagi/integrations/models/** futureagi/integrations/services/credentials.py futureagi/integrations/services/slack_service.py
+futureagi/tfc/temporal/**
+futureagi/accounts/authentication.py futureagi/accounts/urls.py futureagi/accounts/utils.py
+futureagi/accounts/management/commands/create_user.py futureagi/accounts/apps.py
+futureagi/accounts/models/** futureagi/accounts/signals/**
+futureagi/accounts/services/default_workspace.py futureagi/accounts/services/workspace*.py
+futureagi/accounts/services/organization_access.py futureagi/accounts/services/member_role_service.py
+futureagi/accounts/services/token_service.py futureagi/accounts/services/simulate_access.py
+futureagi/accounts/templates/** futureagi/accounts/serializers/**
+futureagi/accounts/views/user.py futureagi/accounts/views/keys.py futureagi/accounts/views/signup.py
+futureagi/accounts/views/workspace.py futureagi/accounts/views/rbac_views.py
+futureagi/tfc/constants/** futureagi/tfc/permissions/** futureagi/tfc/middleware/**
+futureagi/tfc/utils/api_contracts.py futureagi/tfc/utils/api_serializers.py futureagi/tfc/utils/api_errors.py
+futureagi/tfc/utils/general_methods.py futureagi/tfc/utils/error_codes.py futureagi/tfc/utils/base_model.py
+futureagi/tfc/utils/email.py futureagi/tfc/utils/audit.py futureagi/tfc/urls.py futureagi/tfc/ee_loader.py futureagi/tfc/ee_gating.py
+futureagi/tfc/capabilities/**
+futureagi/tracer/views/_license.py futureagi/tfc/licensing/types.py futureagi/ee/licensing/** futureagi/ee/usage/**
+frontend/src/components/ComplexFilter/numeric-input.ts
+frontend/src/routes/** frontend/src/components/capability-gate/** frontend/src/hooks/useCapabilities.*
+frontend/src/components/custom-dialog/** frontend/src/components/FormTextField/** frontend/src/api/contracts/api-surface*
+frontend/src/contexts/OrganizationContext.* frontend/src/contexts/WorkspaceContext.* frontend/src/auth/context/jwt/**
+frontend/src/components/tooltip/** frontend/src/components/iconify/** frontend/src/utils/axios.js
+frontend/src/components/page-header/** frontend/src/components/svg-color/** frontend/src/components/snackbar/**
+frontend/src/api/project/observe-project-list.js frontend/src/utils/queryReadState.* frontend/src/config/runtime_limits.js
+futureagi/tracer/views/project.py futureagi/tracer/queries/projects.py futureagi/tracer/serializers/project.py
+fi-collector/** agentcc-gateway/** futureagi/code-executor/**
+""".split()
+# What starts the legs on an ordinary pull request into dev: the feature's
+# own code, screens, flows and cases, and the global inputs every leg builds
+# or boots from (images, lock files, settings, migrations, the e2e harness,
+# this policy and the workflow). The list adds back, from the shared globs,
+# the files that register the feature (URLs, its capability, its Temporal
+# schedule, pool and activities) and what a stack boot installs (BOOT_INPUTS
+# and BOOT_FILES: the ClickHouse schema and catalogs, the bootstrap).
+ERROR_FEED_PR_PATHS = [p for p in ERROR_FEED_PATHS if p not in ERROR_FEED_SHARED] + """
+futureagi/tfc/capabilities/registry.py futureagi/tfc/capabilities/compat.py
+futureagi/tfc/temporal/schedules/tracer.py futureagi/tfc/temporal/common/activity_pools.py
+futureagi/tfc/temporal/common/registry.py
+futureagi/tracer/services/clickhouse/v2/schema/** futureagi/tracer/services/clickhouse/v2/observed_catalog/**
+futureagi/tracer/services/clickhouse/v2/apply_schema*.py futureagi/tracer/services/clickhouse/v2/schema_topology.py
+futureagi/tracer/services/clickhouse/oss_cdc_install.py futureagi/tracer/services/clickhouse/oss_cdc_bootstrap.py
+futureagi/tracer/services/clickhouse/oss_native_bootstrap.py futureagi/tracer/services/clickhouse/oss_outbox_cdc.py
+""".split()
+
 
 def update_ci_relevant(paths):
-    """Whether a pull request touches anything Update CI's ordinary jobs cover."""
+    """Whether a pull request touches anything Update CI's ordinary jobs read."""
     return any(
         glob_match(pattern, path.decode("utf-8", "surrogateescape"))
         for path in paths
-        for pattern in UPDATE_CI_PATHS
+        for pattern in UPDATE_CI_PR_PATHS
     )
 
 
 def update_ci_group_relevant(paths):
     """Whether a merge group needs Update CI's ordinary jobs.
 
-    The pull request list, and every CI definition: a workflow, action or
-    script under .github/ (this file included) can change what any job runs.
+    The push list, and every CI definition: a workflow, action or script
+    under .github/ (this file included) can change what any job runs.
     """
-    return update_ci_relevant(paths) or any(
-        path.startswith(b".github/") for path in paths
+    return any(
+        path.startswith(b".github/")
+        or any(
+            glob_match(pattern, path.decode("utf-8", "surrogateescape"))
+            for pattern in UPDATE_CI_PATHS
+        )
+        for path in paths
     )
 
 
@@ -356,6 +466,107 @@ def changes(base, head):
     return set(data.split(b"\0")[:-1])
 
 
+def own_diff(start, head):
+    """sha256 of the pull request's own change, from its merge base to its head.
+
+    The raw tree diff names the mode and the whole blob before and after for
+    every path the pull request touches, so an equal hash means each of those
+    files is byte-identical on both sides, and the set of paths is the same.
+    """
+    return hashlib.sha256(
+        git("diff-tree", "-r", "-z", "--raw", "--full-index", "--no-renames", start, head)
+    ).hexdigest()
+
+
+def carry_source(previous, base, head, digest, metrics):
+    """The green run whose backend verdict this push keeps, else None.
+
+    Only when the new head is one merge of the previous head with a commit
+    of the base branch, and the pull request's own patch is byte-identical
+    to the one that run tested with the private package. The new candidate
+    then differs from the tested one only in files the pull request does
+    not touch, all from dev, and the merge queue tests those.
+    """
+    receipt = previous["receipt"]
+    before = previous["before"]
+    if not isinstance(receipt, dict):
+        return None
+    expected = {
+        "schema": 1,
+        "kind": "backend",
+        "scope": "internal",
+        "pr": previous["pr"],
+        "head_sha": before,
+        "base_ref": "dev",
+        "own_diff_sha256": digest,
+        "run_id": previous["run_id"],
+        "run_attempt": previous["run_attempt"],
+    }
+    if any(receipt.get(key) != value for key, value in expected.items()):
+        return None
+    # A run that skipped the Metrics legs cannot excuse a run that needs them.
+    # A pull request with no Metrics input skips them (METRICS_INPUTS).
+    if metrics and receipt.get("metrics") is not True:
+        return None
+    parents = git("show", "-s", "--format=%P", head).decode().split()
+    if (
+        len(parents) != 2
+        or parents[0] != before
+        or subprocess.call(["git", "merge-base", "--is-ancestor", parents[1], base])
+        != 0
+    ):
+        return None
+    return previous["run_id"]
+
+
+def previous_receipt(api, repo, before):
+    """The receipt of the newest Backend CI pull request run on `before`.
+
+    None unless that run ended green in its latest attempt and recorded
+    exactly one receipt whose bytes match the artifact digest.
+    """
+    root = f"repos/{repo}/actions"
+    runs = json.loads(
+        api(
+            f"{root}/workflows/backend-ci.yml/runs"
+            f"?event=pull_request&head_sha={before}&per_page=20"
+        )
+    )["workflow_runs"]
+    run = max(
+        (r for r in runs if r["head_sha"] == before and r["event"] == "pull_request"),
+        key=lambda r: (r["created_at"], r["id"]),
+        default=None,
+    )
+    if run is None or (run["status"], run["conclusion"]) != ("completed", "success"):
+        return None
+    name = BACKEND_RECEIPT.format(int(run["run_attempt"]))
+    listing = json.loads(api(f"{root}/runs/{int(run['id'])}/artifacts?name={name}"))
+    found = [a for a in listing["artifacts"] if a["name"] == name and not a["expired"]]
+    if len(found) != 1:
+        return None
+    raw = api(f"{root}/artifacts/{int(found[0]['id'])}/zip")
+    if found[0]["digest"] != "sha256:" + hashlib.sha256(raw).hexdigest():
+        return None
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        if archive.namelist() != ["receipt.json"]:
+            return None
+        receipt = json.loads(archive.read("receipt.json"))
+    if not isinstance(receipt, dict):
+        return None
+    return {
+        "before": before,
+        "run_id": int(run["id"]),
+        "run_attempt": int(run["run_attempt"]),
+        "receipt": receipt,
+    }
+
+
+def gh_api(endpoint):
+    return subprocess.run(
+        ["gh", "api", endpoint], capture_output=True, check=True, timeout=20
+    ).stdout
+
+
 def landed_changes(landed, head):
     """A merge group's paths since the target branch's landed tip, or None.
 
@@ -445,6 +656,8 @@ def plan(
     group_scope=False,
     backend_to_queue=False,
     rollup=False,
+    previous=None,
+    error_feed_to_rollup=False,
 ):
     sha(tested)
     if git("rev-parse", "HEAD").decode().strip() != tested:
@@ -453,6 +666,7 @@ def plan(
     candidate = event in ("merge_group", "pull_request")
     start = None
     paths = None
+    digest = None
     if candidate:
         sha(base)
         sha(head)
@@ -489,6 +703,11 @@ def plan(
                 )
             except (subprocess.CalledProcessError, ValueError):
                 pass
+            if event == "pull_request" and paths is not None:
+                try:
+                    digest = own_diff(start, head)
+                except subprocess.CalledProcessError:
+                    pass  # No hash: this run records none and carries none.
     proposed = paths is None or bool(paths - METADATA)
     active = mode == "qualified" and candidate
     # No metadata-only narrowing until a trusted repository variable opts in.
@@ -519,12 +738,32 @@ def plan(
     )
     if metrics_left:
         flags["metrics"] = False
+    # main() hands a receipt only to a pull request into dev from this
+    # repository: not a fork, not a rollup, no ci:full. A migration keeps the
+    # run: a dev merge can add a second latest migration to the same app,
+    # which only the plan job checks.
+    carried = None
+    if (
+        previous is not None
+        and backend_to_queue
+        and event == "pull_request"
+        and flags["backend"]
+        and digest is not None
+        and not any(b"/migrations/" in path for path in paths)
+    ):
+        try:
+            carried = carry_source(previous, base, head, digest, flags["metrics"])
+        except (subprocess.CalledProcessError, KeyError, TypeError, ValueError):
+            carried = None
+    if carried is not None:
+        flags["backend"] = flags["metrics"] = False
     tooling, built = (True, True) if paths is None else rehearsal_inputs(paths)
     # Group member labels are not available here. A group may carry a forced
     # Standalone proof even for metadata-only changes.
     flags["any"] |= event == "merge_group" or standalone
     if event == "pull_request" and paths is not None:
-        # What the workflow's path filter decided before; unknown impact runs.
+        # Only what the ordinary jobs read (UPDATE_CI_PR_PATHS), within the
+        # workflow's own pull_request path filter; unknown impact runs.
         flags["ordinary_update"] = flags["ordinary_update"] and update_ci_relevant(
             paths
         )
@@ -540,13 +779,26 @@ def plan(
             paths | landed_paths
         ):
             flags["ordinary_update"] = False
-    flags.update(
-        error_feed_needed=paths is None
-        or any(
+    def touches(patterns):
+        return any(
             glob_match(pattern, path.decode("utf-8", "surrogateescape"))
             for path in paths
-            for pattern in ERROR_FEED_PATHS
-        ),
+            for pattern in patterns
+        )
+
+    error_feed = paths is None or touches(ERROR_FEED_PATHS)
+    # error_feed_to_rollup: main() says this is an ordinary pull request into
+    # dev (this repository, not a rollup, no ci:full). It runs the legs only
+    # for ERROR_FEED_PR_PATHS; its rollup and merge group run them in full.
+    error_feed_left = (
+        error_feed_to_rollup
+        and event == "pull_request"
+        and paths is not None
+        and error_feed
+        and not touches(ERROR_FEED_PR_PATHS)
+    )
+    flags.update(
+        error_feed_needed=error_feed and not error_feed_left,
         update_safety=paths is None or bool(paths),
         executor_base=candidate and (paths is None or bool(paths & PIN_INPUTS)),
         tooling=tooling,
@@ -572,6 +824,11 @@ def plan(
         "forced_standalone": standalone or event == "merge_group",
         "backend_left_to_queue": backend_left,
         "metrics_left_to_queue": metrics_left,
+        # The pull request's own patch, for the receipt; None when unknown.
+        "own_diff_sha256": digest,
+        # The run whose green backend verdict this push keeps, else None.
+        "backend_carried_from": carried,
+        "error_feed_left_to_rollup": error_feed_left,
         "flags": flags,
         "reason": (
             "full control"
@@ -605,7 +862,67 @@ def merge_queue_only_e2e(flags, event, base_ref, opt_in, standalone):
     return False
 
 
+def carry_candidate(env, backend_to_queue):
+    """The previous head's green receipt when this push may keep it, else None.
+
+    Only Backend CI's own run for a push to a pull request from this
+    repository into dev, not a rollup, without ci:full and with neither
+    switch set (BACKEND_FULL_ON_PULL_REQUESTS=on, BACKEND_CARRY=off). Only
+    a push (synchronize) payload names the previous head in BEFORE_SHA. It
+    reads nothing in any other case. A failed read runs the suite.
+    """
+    before = env.get("BEFORE_SHA", "")
+    if not (
+        backend_to_queue
+        and env.get("GITHUB_EVENT_NAME") == "pull_request"
+        and env.get("GITHUB_WORKFLOW") == "Backend CI"
+        and env.get("GITHUB_REPOSITORY")
+        and env.get("PR_HEAD_REPO") == env["GITHUB_REPOSITORY"]
+        and not env.get("GITHUB_HEAD_REF", ROLLUP_PREFIX).startswith(ROLLUP_PREFIX)
+        and env.get("BACKEND_CARRY") != "off"
+        and re.fullmatch(r"[1-9][0-9]*", env.get("PR_NUMBER", ""))
+        and re.fullmatch(r"[0-9a-f]{40}", before)
+        and before != "0" * 40
+    ):
+        return None
+    try:
+        found = previous_receipt(gh_api, env["GITHUB_REPOSITORY"], before)
+    except Exception as exc:  # noqa: BLE001 - an unread receipt runs the suite
+        sys.stderr.write(f"Backend carry: no receipt read ({type(exc).__name__})\n")
+        return None
+    return found and {**found, "pr": int(env["PR_NUMBER"])}
+
+
+def error_feed_to_rollup(env):
+    """Whether this is an ordinary pull request into dev for the Error Feed legs.
+
+    E2E CI's own run of a pull request from this repository, not a rollup
+    branch (the train's prefix, as in devflow_approval.py), whose live labels
+    were read and carry no ci:full. A fork, a rollup, ci:full, a failed label
+    read, another base or event, or another caller keeps today's list. Only
+    E2E CI reads error_feed_needed, and it sets ERROR_FEED_FULL_LABEL, not
+    CI_FULL_LABEL, so its backend flags keep their plan.
+    """
+    return (
+        env.get("GITHUB_EVENT_NAME") == "pull_request"
+        and env.get("GITHUB_WORKFLOW") == "E2E CI"
+        and env.get("GITHUB_BASE_REF") == "dev"
+        and env.get("ERROR_FEED_FULL_LABEL") == "false"
+        and bool(env.get("GITHUB_REPOSITORY"))
+        and env.get("PR_HEAD_REPO") == env.get("GITHUB_REPOSITORY")
+        and not env.get("GITHUB_HEAD_REF", ROLLUP_PREFIX).startswith(ROLLUP_PREFIX)
+    )
+
+
 def main():
+    # Only Backend CI (alone or called by Retarget proof) reads the ci:full
+    # label and says "false"; any other caller, or a failed label read,
+    # keeps the backend suite.
+    backend_to_queue = (
+        os.environ.get("GITHUB_BASE_REF") == "dev"
+        and os.environ.get("CI_FULL_LABEL") == "false"
+        and os.environ.get("BACKEND_FULL_ON_PULL_REQUESTS") != "on"
+    )
     p = plan(
         os.environ["GITHUB_EVENT_NAME"],
         os.environ["GITHUB_SHA"],
@@ -615,14 +932,18 @@ def main():
         os.environ.get("STANDALONE_LABEL") == "true",
         os.environ.get("LANDED_BASE_SHA", ""),
         group_scope=os.environ.get("MERGE_GROUP_SCOPE") == "on",
-        # Only Backend CI (alone or called by Retarget proof) reads the
-        # ci:full label and says "false"; any other caller, or a failed label
-        # read, keeps the backend suite.
-        backend_to_queue=os.environ.get("GITHUB_BASE_REF") == "dev"
-        and os.environ.get("CI_FULL_LABEL") == "false"
-        and os.environ.get("BACKEND_FULL_ON_PULL_REQUESTS") != "on",
+        backend_to_queue=backend_to_queue,
         rollup=os.environ.get("GITHUB_HEAD_REF", "").startswith(ROLLUP_PREFIX),
+        previous=carry_candidate(os.environ, backend_to_queue),
+        error_feed_to_rollup=error_feed_to_rollup(os.environ),
     )
+    if p.get("error_feed_left_to_rollup"):
+        print(
+            "::notice title=Error Feed E2E::Not run on this pull request: it changes"
+            " only code the Error Feed legs share with other features. Its rollup and"
+            " the merge queue run them. To run them here, add the ci:full label"
+            " and re-run all E2E CI jobs, or push a commit."
+        )
     p["e2e_in_merge_queue_only"] = merge_queue_only_e2e(
         p["flags"],
         os.environ["GITHUB_EVENT_NAME"],

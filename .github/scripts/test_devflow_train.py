@@ -2766,8 +2766,6 @@ class FakeGitHub:
         self.calls.append(("FORGET", sha, None))
 
 
-
-
 class QueueWipe(unittest.TestCase):
     """TH-13800 (7 and 8 Dec 2026): pausing the queue ruleset empties the
     queue with no removal event. A rollup the train had enqueued is enqueued
@@ -3214,6 +3212,7 @@ class LiveStatus(unittest.TestCase):
             mock.patch("sys.stdout"),
         ):
             self.assertEqual(train.run_cmd(train.parse_args(["tick"])), 0)
+
 
 def backend_runs(*prs, repo="o/r", metrics="success", run="success", attempt=1):
     """Routes for Live.solo's full-run read: one Backend CI run on each pull
