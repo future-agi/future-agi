@@ -132,7 +132,7 @@ func safeInspectionError(err *models.APIError) *models.APIError {
 				safe.Message = "Provider circuit is open"
 			}
 		}
-	case "input_guardrail_unsupported", "output_guardrail_unsupported", "stream_guardrail_unsupported", "content_blocked", "guardrail_unavailable":
+	case "input_guardrail_unsupported", "output_guardrail_unsupported", "stream_guardrail_unsupported", "content_blocked", "guardrail_unavailable", "guardrail_misconfigured":
 		safe.Code = err.Code
 		safe.Type = models.ErrTypeGuardrail
 		safe.Message = err.Code + ": request refused by guardrail policy"

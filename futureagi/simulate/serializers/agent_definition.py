@@ -9,6 +9,7 @@ from simulate.models import AgentDefinition, AgentVersion
 from simulate.models.agent_definition import AgentTypeChoices
 from simulate.serializers.requests.agent_definition import (
     validate_agent_edit_changes,
+    validate_connect_fields,
     validate_livekit_url_value,
 )
 from simulate.serializers.websocket_fields import (
@@ -468,6 +469,14 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
 
         if self.instance is not None:
             _merged_websocket(attrs, self.instance)
+        else:
+            # Checked as the agent is stored: an omitted type is the model's default.
+            stored = dict(attrs)
+            if not stored.get("agent_type"):
+                stored["agent_type"] = AgentDefinition._meta.get_field(
+                    "agent_type"
+                ).get_default()
+            validate_connect_fields(stored, prompt_field="description")
         return attrs
 
     @primary_required
@@ -483,7 +492,7 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
         version = instance.latest_version
         if not version:
             version = instance.create_version(
-                description="",
+                description=instance.description or "",
                 commit_message="Initial version",
                 status="draft",
                 organization_id=instance.organization_id,

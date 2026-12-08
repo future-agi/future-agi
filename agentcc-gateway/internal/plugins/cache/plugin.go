@@ -113,6 +113,9 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	key := BuildCacheKey(scope, namespace, rc.Request)
 	rc.Metadata["cache_key"] = key
 	rc.Metadata[cacheInitializedMetadata] = "true"
+	if rc.FallbackModel != "" {
+		rc.Metadata[cacheFallbackMetadata] = rc.FallbackModel
+	}
 	semantic := p.semanticStore != nil && fp == ""
 	if semantic {
 		// Fixed now so ProcessResponse stores under it even on force-refresh or
@@ -222,6 +225,13 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 
 	key, ok := rc.Metadata["cache_key"]
 	if !ok || key == "" {
+		return pipeline.ResultContinue()
+	}
+
+	// The key was built for the fallback model bound at lookup. When a later
+	// check put another fallback in its place, the response is not that
+	// model's and is not stored under its key.
+	if bound := rc.Metadata[cacheFallbackMetadata]; bound != "" && bound != rc.FallbackModel {
 		return pipeline.ResultContinue()
 	}
 
@@ -340,9 +350,13 @@ const keyPoliciesMetadata = "cache_key_policies"
 // early exits; RequestContext.Release also clears metadata before pool reuse.
 const cacheInitializedMetadata = "cache_request_initialized"
 
+// cacheFallbackMetadata records the fallback model a lookup's key was built
+// for, so a response served by another one is not stored under that key.
+const cacheFallbackMetadata = "cache_fallback_model"
+
 func clearCacheMetadata(rc *models.RequestContext) {
 	for _, key := range []string{
-		"cache_key", keyPoliciesMetadata, cacheInitializedMetadata,
+		"cache_key", keyPoliciesMetadata, cacheInitializedMetadata, cacheFallbackMetadata,
 		"cache_semantic_partition", "cache_similarity", "cache_status",
 		"edge_cache", "edge_cache_control", "edge_cache_vary", "edge_cache_etag",
 	} {
