@@ -55,7 +55,7 @@ def _seed(builder, *, slice_start=REQUEST_START, slice_end=END, limit=200):
         limit=limit,
     )
     _render_driver_sql(sql, params)
-    cte = sql.split("SELECT trace_id, id AS root_span_id", 1)[0]
+    cte = sql.split("SELECT trace_id, start_time", 1)[0]
     return sql, cte, params
 
 

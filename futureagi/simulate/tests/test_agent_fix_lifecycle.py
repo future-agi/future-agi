@@ -1,0 +1,951 @@
+"""Lifecycle, completion notifications, out-of-budget continue, stale re-check,
+and disposition menu for Epochs."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import tarfile
+import uuid
+from datetime import timedelta
+from decimal import Decimal
+from unittest.mock import MagicMock, patch
+
+import pytest
+from django.contrib.auth import get_user_model
+from django.db import connection
+from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
+from temporalio import activity
+from temporalio.testing import WorkflowEnvironment
+from temporalio.worker import UnsandboxedWorkflowRunner, Worker
+
+from accounts.models.organization_membership import OrganizationMembership
+from model_hub.models.ai_model import AIModel
+from simulate.models import (
+    AgentFixCandidate,
+    AgentFixIssueJob,
+    AgentFixRun,
+    EvidenceImport,
+    HarnessAgentVersionRuntime,
+    HostedHarnessJob,
+)
+from simulate.pydantic_schemas.agent_fix import (
+    BUDGET_CREDITS_MAX,
+    CandidateOutcome,
+    Ending,
+    EngineReport,
+    FixStep,
+    StoppedAtBudget,
+)
+from simulate.pydantic_schemas.agent_fix_issue import IssueJobEnding, IssueLaunch
+from simulate.selectors.agent_fix import (
+    agent_moved_on,
+    estimated_seconds_remaining,
+    fix_runs_for_read,
+    is_continuable,
+    recheck_preview,
+)
+from simulate.selectors.agent_fix_verify import preload_epoch_context
+from simulate.services.agent_fix_engine import (
+    apply_report,
+    candidate_patch,
+    store_candidate_patch,
+)
+from simulate.services.agent_fix_github import open_pull_request
+from simulate.services.agent_fix_issue import _set_ending
+from simulate.services.agent_fix_notify import (
+    notify_fix_run_completed,
+    notify_issue_job_ended,
+)
+from simulate.services.agent_fix_runs import (
+    close_fix_run,
+    continue_fix_run,
+    require_shippable,
+    set_fix_run_disposition,
+)
+from simulate.services.agent_fix_verify import (
+    RECHECK_BASELINE_LABEL,
+    RECHECK_CANDIDATE_LABEL,
+    advance_verify_change,
+    prepare_recheck_candidate,
+    start_recheck_fix_run,
+)
+from simulate.services.hosted_harness import HostedHarnessError
+from simulate.temporal.constants import QUEUE_RUNNER
+from simulate.temporal.types.agent_fix import (
+    AgentFixCloseInput,
+    AgentFixVerifyInput,
+    AgentFixVerifyLook,
+)
+from simulate.temporal.workflows.agent_fix_verify_workflow import AgentFixVerifyWorkflow
+from simulate.tests.test_agent_fix_api import BASE
+from simulate.tests.test_agent_fix_api import browser_client as browser_client
+from simulate.tests.test_agent_fix_api import entitled as entitled
+from simulate.tests.test_agent_fix_services import (
+    KEYS,
+    _check,
+    _fix_run,
+    _receipts,
+    _run,
+)
+from simulate.tests.test_agent_fix_services import (
+    any_suite_may_launch as any_suite_may_launch,
+)
+from simulate.tests.test_agent_fix_services import (  # noqa: F401 - fixtures
+    environment as environment,
+)
+from simulate.tests.test_agent_fix_services import source_run as source_run
+from simulate.tests.test_agent_fix_services import temporal as temporal
+from simulate.tests.test_agent_fix_services import versioning_on as versioning_on
+from simulate.tests.test_agent_fix_verify import _add_candidate_version
+from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fixture
+    storage as storage,
+)
+from tfc.utils.email_unsubscribe import CATEGORY_LABELS, EPOCH_COMPLETION
+from tracer.models.project import Project
+from tracer.models.trace_error_analysis import TraceErrorGroup
+
+pytestmark = pytest.mark.django_db
+
+
+def _tar_gz(files: dict[str, bytes]) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as archive:
+        for name, data in files.items():
+            info = tarfile.TarInfo(name=f"source/{name}")
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def _attach_winner(
+    fix_run: AgentFixRun,
+    environment: HostedHarnessJob,
+    *,
+    outcome: str = CandidateOutcome.WINNER.value,
+    base_files: dict[str, bytes] | None = None,
+    cand_files: dict[str, bytes] | None = None,
+    pull_request_url: str = "",
+) -> AgentFixCandidate:
+    cand_ver = _add_candidate_version(environment, description="candidate v")
+    base = base_files or {"agent.py": b"line1\nline2\nline3\n"}
+    changed = cand_files or {"agent.py": b"line1\nline2_fixed\nline3\n"}
+    patch_bytes = candidate_patch(base, changed, [])
+    patch_key = store_candidate_patch(fix_run, 1, patch_bytes)
+    return AgentFixCandidate.no_workspace_objects.create(
+        fix_run=fix_run,
+        attempt=1,
+        agent_version=cand_ver,
+        patch_object_key=patch_key,
+        summary="Fix greeting handling",
+        outcome=outcome,
+        pull_request_url=pull_request_url,
+        verdict={
+            "accepted": outcome == CandidateOutcome.WINNER.value,
+            "reason": "passed every tier"
+            if outcome == CandidateOutcome.WINNER.value
+            else "screen only",
+            "must_pass_regressions": [],
+            "tiers": [
+                {"name": "target", "status": "passed", "detail": "2/2"},
+                {"name": "held-back", "status": "passed", "detail": "1/1"},
+                {"name": "must-pass", "status": "passed", "detail": "1/1"},
+            ],
+        },
+    )
+
+
+class TestTimeEstimateAndNotifications:
+    def test_estimated_seconds_remaining_is_honest_before_and_after_first_check(
+        self, source_run, user
+    ):
+        fix = _fix_run(source_run, state=AgentFixRun.State.RUNNING, created_by=user)
+        fix.step = FixStep.SEARCH.value
+        fix.plan = {
+            "target": 2,
+            "held_back": 1,
+            "must_pass": 1,
+            "protected": 1,
+            "max_candidates": 4,
+            "repeats": 2,
+            "baseline_spread_pts": 0,
+        }
+        fix.started_at = timezone.now() - timedelta(minutes=2)
+        fix.save(update_fields=["step", "plan", "started_at"])
+
+        loaded = fix_runs_for_read(
+            AgentFixRun.no_workspace_objects.filter(id=fix.id)
+        ).first()
+        assert loaded is not None
+        assert estimated_seconds_remaining(loaded) is None
+
+        # Complete one check run taking 90 seconds -> median 90s * remaining steps, clamped to deadline.
+        now = timezone.now()
+        check = _check(fix, label="c1-screen")
+        HostedHarnessJob.no_workspace_objects.filter(id=check.id).update(
+            state=HostedHarnessJob.State.COMPLETED,
+            created_at=now - timedelta(seconds=90),
+            terminal_at=now,
+        )
+        loaded = fix_runs_for_read(
+            AgentFixRun.no_workspace_objects.filter(id=fix.id)
+        ).first()
+        assert loaded is not None
+        est = estimated_seconds_remaining(loaded)
+        assert est is not None
+        assert 0 < est <= int(fix.request["max_minutes"] * 60)
+
+        # Once terminal, estimate returns None.
+        AgentFixRun.no_workspace_objects.filter(id=fix.id).update(
+            state=AgentFixRun.State.READY, finished_at=now
+        )
+        loaded = fix_runs_for_read(
+            AgentFixRun.no_workspace_objects.filter(id=fix.id)
+        ).first()
+        assert loaded is not None
+        assert estimated_seconds_remaining(loaded) is None
+
+    def test_notify_toggle_endpoint_and_409_on_finished(
+        self, browser_client, entitled, source_run, user
+    ):
+        fix = _fix_run(source_run, state=AgentFixRun.State.RUNNING, created_by=user)
+
+        # Toggle ON
+        resp = browser_client.post(f"{BASE}/{fix.id}/notify/", {}, format="json")
+        assert resp.status_code == 200, resp.data
+        assert resp.data == {"notify_me": True}
+        fix.refresh_from_db()
+        assert str(user.id) in fix.notify_user_ids
+
+        # Detail reflects notify_me=True
+        detail = browser_client.get(f"{BASE}/{fix.id}/")
+        assert detail.status_code == 200
+        assert detail.data["notify_me"] is True
+
+        # Toggle OFF
+        resp2 = browser_client.post(f"{BASE}/{fix.id}/notify/", {}, format="json")
+        assert resp2.status_code == 200
+        assert resp2.data == {"notify_me": False}
+
+        # Finished epoch refuses subscribing with 409
+        AgentFixRun.no_workspace_objects.filter(id=fix.id).update(
+            state=AgentFixRun.State.READY, finished_at=timezone.now()
+        )
+        refused = browser_client.post(
+            f"{BASE}/{fix.id}/notify/", {"enabled": True}, format="json"
+        )
+        assert refused.status_code == 409
+        assert refused.data["error"] == "fix_run_finished"
+
+    def test_atomic_single_send_active_membership_check_and_fail_open(
+        self, source_run, user, organization
+    ):
+        assert EPOCH_COMPLETION in CATEGORY_LABELS
+        user_model = get_user_model()
+        removed_user = user_model.objects.create_user(
+            email=f"removed-{uuid.uuid4().hex[:8]}@example.com",
+            password="pw",
+            organization=organization,
+        )
+        # Deactivated org membership must be excluded at send time (even if legacy user.organization matches).
+        OrganizationMembership.no_workspace_objects.create(
+            organization=organization,
+            user=removed_user,
+            is_active=False,
+            deleted=False,
+        )
+        OrganizationMembership.no_workspace_objects.get_or_create(
+            organization=organization,
+            user=user,
+            defaults={"is_active": True, "deleted": False},
+        )
+
+        fix = _fix_run(source_run, state=AgentFixRun.State.RUNNING, created_by=user)
+        fix.notify_user_ids = [str(user.id), str(removed_user.id)]
+        fix.save(update_fields=["notify_user_ids"])
+
+        with patch(
+            "simulate.services.agent_fix_notify.email_helper", return_value=1
+        ) as send_mail:
+            close_fix_run(fix.id, AgentFixRun.State.READY)
+            # Second close / retry MUST NOT send again because notified_at was claimed atomically.
+            close_fix_run(fix.id, AgentFixRun.State.READY)
+            assert notify_fix_run_completed(fix.id) == 0
+
+        assert send_mail.call_count == 1
+        kwargs = send_mail.call_args.kwargs
+        assert kwargs["to_email_list"] == [user.email]
+        assert kwargs["notification_category"] == EPOCH_COMPLETION
+        fix.refresh_from_db()
+        assert fix.notified_at is not None
+
+        # Fail-open when email_helper raises
+        fix2 = _fix_run(source_run, state=AgentFixRun.State.RUNNING, created_by=user)
+        fix2.notify_user_ids = [str(user.id)]
+        fix2.save(update_fields=["notify_user_ids"])
+        with patch(
+            "simulate.services.agent_fix_notify.email_helper",
+            side_effect=RuntimeError("smtp down"),
+        ):
+            closed = close_fix_run(fix2.id, AgentFixRun.State.NO_IMPROVEMENT)
+        assert closed.state == AgentFixRun.State.NO_IMPROVEMENT
+
+    def test_issue_job_pre_epoch_ending_notifies_once(
+        self, environment, user, organization
+    ):
+        project = Project.objects.create(
+            name="notify-proj",
+            organization=organization,
+            workspace=environment.workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+        )
+        issue = TraceErrorGroup.objects.create(
+            cluster_id=f"c-{uuid.uuid4().hex[:8]}",
+            project=project,
+            error_type="investigation_finding",
+            title="Greeting breaks",
+        )
+        imp = EvidenceImport.no_workspace_objects.create(
+            organization=organization,
+            workspace=environment.workspace,
+            environment=environment,
+            source_kind=EvidenceImport.SourceKind.SESSION,
+            project=project,
+            source_issue=issue,
+            created_by=user,
+        )
+        job = AgentFixIssueJob.no_workspace_objects.create(
+            organization=organization,
+            workspace=environment.workspace,
+            environment=environment,
+            evidence_import=imp,
+            created_by=user,
+            launch=IssueLaunch(
+                surfaces=["prompt"],
+                budget_credits=500,
+                notify_user_ids=[str(user.id)],
+            ).model_dump(mode="json"),
+        )
+        OrganizationMembership.no_workspace_objects.get_or_create(
+            organization=organization,
+            user=user,
+            defaults={"is_active": True, "deleted": False},
+        )
+        with (
+            patch(
+                "simulate.services.agent_fix_notify.email_helper", return_value=1
+            ) as send_mail,
+        ):
+            with TestCase.captureOnCommitCallbacks(execute=True):
+                _set_ending(
+                    job,
+                    IssueJobEnding(
+                        code="issue_epoch_not_reproduced",
+                        message="Did not reproduce.",
+                    ),
+                )
+            # Call directly again -> already claimed via ending["notified_at"]
+            assert notify_issue_job_ended(job.id) == 0
+
+        assert send_mail.call_count == 1
+        assert send_mail.call_args.kwargs["notification_category"] == EPOCH_COMPLETION
+
+
+class TestBudgetPreservationAndContinue:
+    def test_out_of_budget_allows_verified_winner_and_refuses_screen_only_finalist(
+        self, environment, source_run, user, storage
+    ):
+        fix = _fix_run(
+            source_run, state=AgentFixRun.State.OUT_OF_BUDGET, created_by=user
+        )
+        winner = _attach_winner(fix, environment, outcome=CandidateOutcome.WINNER.value)
+        # Verified winner on OUT_OF_BUDGET is shippable!
+        require_shippable(winner, override_reason="")
+
+        fix_finalist = _fix_run(
+            source_run, state=AgentFixRun.State.OUT_OF_BUDGET, created_by=user
+        )
+        finalist = _attach_winner(
+            fix_finalist, environment, outcome=CandidateOutcome.FINALIST.value
+        )
+        # Screen-only finalist is preserved (not discarded) on close, but NEVER shippable.
+        close_fix_run(fix_finalist.id, AgentFixRun.State.OUT_OF_BUDGET)
+        finalist.agent_version.refresh_from_db()
+        assert finalist.agent_version.deleted is False
+        with pytest.raises(HostedHarnessError) as exc_info:
+            require_shippable(finalist, override_reason="")
+        assert exc_info.value.status_code == 422
+        assert exc_info.value.code == "fix_candidate_not_proven"
+
+        # Closed (dismissed/superseded) verified winner cannot ship until reopened.
+        set_fix_run_disposition(fix, closed_as="dismissed", user=user)
+        winner.refresh_from_db()
+        with pytest.raises(HostedHarnessError) as closed_exc:
+            require_shippable(winner, override_reason="")
+        assert closed_exc.value.status_code == 409
+        assert closed_exc.value.code == "fix_run_closed"
+        set_fix_run_disposition(fix, closed_as=None, user=user)
+        winner.refresh_from_db()
+        require_shippable(winner, override_reason="")
+
+    def test_engine_report_persists_stopped_at_budget(self, source_run, user):
+        fix = _fix_run(source_run, state=AgentFixRun.State.RUNNING, created_by=user)
+        apply_report(
+            fix,
+            EngineReport(
+                stage="done",
+                ending=Ending.OUT_OF_BUDGET,
+                summary="Stopped at budget after trying 2 of 4 candidates.",
+                stopped_at_budget=StoppedAtBudget(tried=2, of=4),
+            ),
+        )
+        fix.refresh_from_db()
+        assert fix.state == AgentFixRun.State.OUT_OF_BUDGET
+        assert fix.report["stopped_at_budget"] == {"tried": 2, "of": 4}
+
+    def test_continue_enforces_row_lock_lineage_cap_and_credit_check(
+        self,
+        browser_client,
+        entitled,
+        source_run,
+        user,
+        temporal,
+        any_suite_may_launch,
+    ):
+        fix = _fix_run(
+            source_run,
+            state=AgentFixRun.State.OUT_OF_BUDGET,
+            budget_usd=10.0,
+            created_by=user,
+        )
+        AgentFixRun.no_workspace_objects.filter(id=fix.id).update(
+            spent_usd=Decimal("8.50")
+        )
+
+        # Cap over BUDGET_CREDITS_MAX refused with 400
+        too_high = browser_client.post(
+            f"{BASE}/{fix.id}/continue/",
+            {"budget_credits": BUDGET_CREDITS_MAX + 1},
+            format="json",
+        )
+        assert too_high.status_code == 400
+
+        # Budget <= current lineage budget refused with 400
+        with patch(
+            "simulate.services.agent_fix_runs.require_agent_fix_usage"
+        ) as credit_check:
+            too_low = browser_client.post(
+                f"{BASE}/{fix.id}/continue/",
+                {"budget_credits": 1000},
+                format="json",
+            )
+            assert too_low.status_code == 400
+            assert too_low.data["error"] == "fix_budget_too_low"
+            credit_check.assert_called_once()
+
+        # Valid continuation raises total to 2500 credits ($25) -> child gets remaining $16.50
+        with patch(
+            "simulate.services.agent_fix_runs.require_agent_fix_usage"
+        ) as credit_check:
+            ok = browser_client.post(
+                f"{BASE}/{fix.id}/continue/",
+                {"budget_credits": 2500, "notify_me": True},
+                format="json",
+            )
+        assert ok.status_code == 201, ok.data
+        credit_check.assert_called_once()
+        assert ok.data["retried_from_id"] == str(fix.id)
+        assert ok.data["request"]["budget_credits"] == 1650.0
+        assert ok.data["request"]["continued_from_budget_credits"] == 1000.0
+        assert ok.data["request"]["lineage_budget_credits"] == 2500.0
+        assert ok.data["lineage_budget_credits"] == 2500.0
+        assert ok.data["notify_me"] is True
+
+        # Second continue on same original refused (no dual children)
+        child = AgentFixRun.no_workspace_objects.get(id=ok.data["id"])
+        AgentFixRun.no_workspace_objects.filter(id=child.id).update(
+            state=AgentFixRun.State.READY,
+            started_at=timezone.now(),
+            finished_at=timezone.now(),
+        )
+        with patch("simulate.services.agent_fix_runs.require_agent_fix_usage"):
+            dup = browser_client.post(
+                f"{BASE}/{fix.id}/continue/",
+                {"budget_credits": 3000},
+                format="json",
+            )
+        assert dup.status_code == 409
+        assert dup.data["error"] in ("fix_not_continuable", "fix_already_continued")
+
+        # Chained continuation respects cumulative lineage cap across lineage
+        AgentFixRun.no_workspace_objects.filter(id=child.id).update(
+            state=AgentFixRun.State.OUT_OF_BUDGET,
+            spent_usd=Decimal("10.00"),
+            request={
+                **child.request,
+                "lineage_budget_usd": float(BUDGET_CREDITS_MAX / 100),
+            },
+        )
+        child.refresh_from_db()
+        assert is_continuable(child) is False
+        with pytest.raises(HostedHarnessError):
+            continue_fix_run(child, budget_credits=BUDGET_CREDITS_MAX + 100, user=user)
+
+    def test_continue_counts_check_run_spend_on_first_gen_epoch(
+        self,
+        source_run,
+        user,
+        temporal,
+        any_suite_may_launch,
+    ):
+        fix = _fix_run(
+            source_run,
+            state=AgentFixRun.State.RUNNING,
+            budget_usd=10.0,
+            created_by=user,
+        )
+        check_run = _check(fix, label="c1-screen")
+        HostedHarnessJob.no_workspace_objects.filter(id=check_run.id).update(
+            state=HostedHarnessJob.State.COMPLETED,
+            fix_cost_usd=Decimal("9.50"),
+        )
+        AgentFixRun.no_workspace_objects.filter(id=fix.id).update(
+            state=AgentFixRun.State.OUT_OF_BUDGET,
+            spent_usd=Decimal("0.50"),
+            finished_at=timezone.now(),
+        )
+        fix.refresh_from_db()
+
+        # Raising total from $10 to $15 after $0.50 model + $9.50 check run gives $5.00, not $14.50.
+        with patch("simulate.services.agent_fix_runs.require_agent_fix_usage"):
+            child = continue_fix_run(fix, budget_credits=1500, user=user)
+        assert Decimal(str(child.request["budget_usd"])) == Decimal("5.0")
+        assert Decimal(str(child.request["lineage_budget_usd"])) == Decimal("15.0")
+
+
+class TestStaleRecheckAndDisposition:
+    def test_disposition_supersede_dismiss_reopen_and_refusals(
+        self, browser_client, entitled, environment, source_run, user, storage
+    ):
+        fix = _fix_run(source_run, state=AgentFixRun.State.READY, created_by=user)
+        _attach_winner(fix, environment)
+
+        # Mark superseded keeps state=READY intact
+        sup = browser_client.post(
+            f"{BASE}/{fix.id}/disposition/",
+            {"closed_as": "superseded"},
+            format="json",
+        )
+        assert sup.status_code == 200, sup.data
+        assert sup.data["state"] == AgentFixRun.State.READY
+        assert sup.data["closed_as"] == "superseded"
+        assert sup.data["closed_at"] is not None
+
+        # Mark dismissed
+        dis = browser_client.post(
+            f"{BASE}/{fix.id}/disposition/",
+            {"closed_as": "dismissed"},
+            format="json",
+        )
+        assert dis.status_code == 200
+        assert dis.data["closed_as"] == "dismissed"
+
+        # Reopen restores original ending cleanly
+        reopen = browser_client.post(
+            f"{BASE}/{fix.id}/disposition/",
+            {"closed_as": None},
+            format="json",
+        )
+        assert reopen.status_code == 200
+        assert reopen.data["state"] == AgentFixRun.State.READY
+        assert reopen.data["closed_as"] is None
+        assert reopen.data["closed_at"] is None
+        assert reopen.data["closed_by"] is None
+
+        # Active epoch refuses disposition with 409
+        running = _fix_run(source_run, state=AgentFixRun.State.RUNNING, created_by=user)
+        with pytest.raises(HostedHarnessError) as active_exc:
+            set_fix_run_disposition(running, closed_as="dismissed", user=user)
+        assert active_exc.value.status_code == 409
+        assert active_exc.value.code == "fix_run_active"
+
+        # Already shipped (PR opened) refuses disposition with 409
+        shipped = _fix_run(source_run, state=AgentFixRun.State.READY, created_by=user)
+        _attach_winner(
+            shipped,
+            environment,
+            pull_request_url="https://github.com/acme/bot/pull/42",
+        )
+        with pytest.raises(HostedHarnessError) as shipped_exc:
+            set_fix_run_disposition(shipped, closed_as="dismissed", user=user)
+        assert shipped_exc.value.status_code == 409
+        assert shipped_exc.value.code == "fix_already_shipped"
+
+    def test_list_has_zero_n_plus_1_for_agent_moved_on_and_lineage(
+        self, browser_client, entitled, environment, source_run, user, storage
+    ):
+        # Move environment default to a newer version so agent_moved_on=True.
+        v2 = _add_candidate_version(environment, description="newer v2")
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            agent_version=v2
+        )
+
+        # Seed 1 epoch and measure query count
+        first = _fix_run(source_run, state=AgentFixRun.State.READY, created_by=user)
+        _attach_winner(first, environment)
+        with CaptureQueriesContext(connection) as q_one:
+            r1 = browser_client.get(f"{BASE}/?environment_id={environment.id}")
+        assert r1.status_code == 200
+        assert r1.data["results"][0]["agent_moved_on"] is True
+        assert r1.data["results"][0]["current_agent_version"]["id"] == str(v2.id)
+
+        # Seed 4 more epochs (all stale, closed_by/continuable/current_agent_version exercised)
+        # -> query count stays identical (0 N+1 introduced on list reads).
+        for idx in range(4):
+            nxt = _fix_run(
+                source_run,
+                state=AgentFixRun.State.OUT_OF_BUDGET
+                if idx % 2 == 0
+                else AgentFixRun.State.READY,
+                created_by=user,
+                closed_as="dismissed" if idx == 1 else "",
+                closed_by=user if idx == 1 else None,
+            )
+            _attach_winner(nxt, environment)
+        with CaptureQueriesContext(connection) as q_five:
+            r5 = browser_client.get(f"{BASE}/?environment_id={environment.id}")
+        assert r5.status_code == 200
+        assert len(r5.data["results"]) == 5
+        assert len(q_five) <= len(q_one), (
+            f"1-row={len(q_one)} 5-row={len(q_five)}\n"
+            + "\n".join(
+                f"[{i}] {q['sql'][:180]}" for i, q in enumerate(q_five.captured_queries)
+            )
+        )
+
+        # Also verify preload_epoch_context batches lineage_spent_by_run in bounded queries
+        # across a 4-deep continuation chain regardless of chain depth.
+        chain: list[AgentFixRun] = []
+        parent = first
+        AgentFixRun.no_workspace_objects.filter(id=first.id).update(
+            spent_usd=Decimal("1.00")
+        )
+        for _ in range(3):
+            step = _fix_run(
+                source_run,
+                state=AgentFixRun.State.OUT_OF_BUDGET,
+                retried_from=parent,
+                created_by=user,
+            )
+            AgentFixRun.no_workspace_objects.filter(id=step.id).update(
+                spent_usd=Decimal("2.00")
+            )
+            chain.append(step)
+            parent = step
+        loaded_chain = list(
+            fix_runs_for_read(
+                AgentFixRun.no_workspace_objects.filter(
+                    id__in=[row.id for row in chain]
+                )
+            )
+        )
+        with CaptureQueriesContext(connection) as q_lineage:
+            ctx = preload_epoch_context(loaded_chain)
+        assert ctx["lineage_spent_by_run"][chain[-1].id] == Decimal("7.00")
+        assert len(q_lineage) <= 6
+
+    def test_recheck_never_runs_git_in_http_thread_and_handles_clean_apply_and_conflict(
+        self, browser_client, entitled, environment, source_run, user, storage
+    ):
+        base_files = {"agent.py": b"line1\nline2\nline3\n"}
+        cand_files = {"agent.py": b"line1\nline2_fixed\nline3\n"}
+        orig = _fix_run(source_run, state=AgentFixRun.State.READY, created_by=user)
+        _attach_winner(orig, environment, base_files=base_files, cand_files=cand_files)
+
+        # Move environment default to v2 with a non-conflicting change on line 4
+        v2 = _add_candidate_version(
+            environment,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.GITHUB,
+            source={
+                "repository": "acme/bot",
+                "ref": "refs/heads/main",
+                "commit_sha": "b" * 40,
+            },
+            description="moved on v2",
+        )
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            agent_version=v2
+        )
+        orig.refresh_from_db()
+        assert agent_moved_on(orig) is True
+
+        # Detail read includes recheck_preview (2 steps since no baseline run exists on v2 yet)
+        detail = browser_client.get(f"{BASE}/{orig.id}/")
+        assert detail.status_code == 200
+        assert detail.data["recheck_preview"]["reuses_baseline"] is False
+        assert detail.data["recheck_preview"]["steps"] == 2
+
+        # POST /recheck/ MUST NOT call subprocess.run in HTTP thread
+        with (
+            patch(
+                "simulate.services.agent_fix_verify.start_agent_fix_verify_workflow"
+            ) as start_wf,
+            patch("simulate.services.agent_fix_verify.require_harness_call_usage"),
+            patch(
+                "simulate.services.agent_fix_verify.subprocess.run",
+                side_effect=AssertionError("git must NEVER run in HTTP request thread"),
+            ),
+        ):
+            with TestCase.captureOnCommitCallbacks(execute=True):
+                resp = browser_client.post(
+                    f"{BASE}/{orig.id}/recheck/", {}, format="json"
+                )
+
+        assert resp.status_code == 201, resp.data
+        start_wf.assert_called_once()
+        assert start_wf.call_args.kwargs.get("needs_recheck_prepare") is True
+        recheck_id = resp.data["id"]
+
+        # Now run Temporal activity prepare_recheck_candidate on a NON-conflicting v2 tree
+        v2_clean_archive = _tar_gz({"agent.py": b"line1\nline2\nline3\nline4_new\n"})
+        with (
+            patch(
+                "simulate.services.agent_fix_verify.acquire_source_archive",
+                return_value=(v2_clean_archive, "b" * 40),
+            ),
+            patch(
+                "simulate.services.agent_fix_agents.VersionedSourceAgent.check",
+                return_value="passed",
+            ),
+        ):
+            terminal = prepare_recheck_candidate(recheck_id)
+        assert terminal is False
+
+        recheck = AgentFixRun.no_workspace_objects.prefetch_related(
+            "candidates__agent_version"
+        ).get(id=recheck_id)
+        assert recheck.stage == "recheck_verify"
+        assert recheck.request["recheck"]["rebased_base_commit"] == "b" * 40
+        cand = recheck.candidates.get(attempt=1)
+        assert cand.patch_object_key
+
+        # Temporal retry safety: if an earlier attempt saved the candidate but raised
+        # before stage became "recheck_verify", the retry re-runs kind.check before advancing.
+        AgentFixRun.no_workspace_objects.filter(id=recheck_id).update(
+            stage="recheck_prepare"
+        )
+        with patch(
+            "simulate.services.agent_fix_agents.VersionedSourceAgent.check",
+            return_value="passed",
+        ) as retry_check:
+            assert prepare_recheck_candidate(recheck_id) is False
+        retry_check.assert_called_once()
+        recheck.refresh_from_db()
+        assert recheck.stage == "recheck_verify"
+
+        # Now test CONFLICT path on a second re-check where v2 modified the exact same line
+        close_fix_run(recheck.id, AgentFixRun.State.STOPPED)
+        with (
+            patch("simulate.services.agent_fix_verify.start_agent_fix_verify_workflow"),
+            patch("simulate.services.agent_fix_verify.require_harness_call_usage"),
+        ):
+            recheck_conflict = start_recheck_fix_run(orig, user=user)
+
+        v2_conflict_archive = _tar_gz(
+            {"agent.py": b"completely\ndifferent_conflict\ncontent\n"}
+        )
+        with patch(
+            "simulate.services.agent_fix_verify.acquire_source_archive",
+            return_value=(v2_conflict_archive, "c" * 40),
+        ):
+            terminal_conflict = prepare_recheck_candidate(str(recheck_conflict.id))
+        assert terminal_conflict is True
+        recheck_conflict.refresh_from_db()
+        assert recheck_conflict.state == AgentFixRun.State.FAILED
+        assert recheck_conflict.failure["code"] == "fix_patch_conflict"
+        assert "agent.py" in recheck_conflict.failure["conflicting_files"]
+
+    def test_recheck_baseline_reuse_two_step_and_github_pr(
+        self, environment, source_run, user, storage
+    ):
+        orig = _fix_run(source_run, state=AgentFixRun.State.READY, created_by=user)
+        _attach_winner(orig, environment)
+
+        v2 = _add_candidate_version(
+            environment,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.GITHUB,
+            source={
+                "repository": "acme/bot",
+                "ref": "refs/heads/main",
+                "commit_sha": "d" * 40,
+            },
+            description="v2 github",
+        )
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=v2.id
+        ).update(agent_payload={"source_access": {"installation_id": "123"}})
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            agent_version=v2
+        )
+        environment.refresh_from_db()
+
+        # Create a matching user run on v2 with the same suite/env version and judged scenarios -> reused!
+        matching_run = _run(environment, key="v2-baseline")
+        HostedHarnessJob.no_workspace_objects.filter(id=matching_run.id).update(
+            agent_version=v2,
+            suite_version=orig.suite_version or source_run.suite_version,
+            environment_version=environment.environment_version,
+        )
+        _receipts(
+            matching_run,
+            {KEYS[0]: {"refunded": False}, KEYS[1]: {"refunded": True}},
+        )
+        orig.refresh_from_db()
+        preview = recheck_preview(orig)
+        assert preview is not None
+        assert preview["reuses_baseline"] is True
+        assert preview["steps"] == 1
+
+        # Start re-check -> reuses matching_run
+        with (
+            patch("simulate.services.agent_fix_verify.start_agent_fix_verify_workflow"),
+            patch("simulate.services.agent_fix_verify.require_harness_call_usage"),
+        ):
+            recheck = start_recheck_fix_run(orig, user=user)
+        assert recheck.source_run_id == matching_run.id
+        assert recheck.request["recheck"]["reused_baseline_run_id"] == str(
+            matching_run.id
+        )
+
+        # Prepare candidate, advance 1 step, finish as WINNER, then open_pull_request succeeds!
+        def _pass_preflight(_self, version):
+            HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                agent_version_id=version.id
+            ).update(preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED)
+            return "passed"
+
+        v2_clean = _tar_gz({"agent.py": b"line1\nline2\nline3\n"})
+        with (
+            patch(
+                "simulate.services.agent_fix_verify.acquire_source_archive",
+                return_value=(v2_clean, "d" * 40),
+            ),
+            patch(
+                "simulate.services.agent_fix_agents.VersionedSourceAgent.check",
+                new=_pass_preflight,
+            ),
+        ):
+            assert prepare_recheck_candidate(str(recheck.id)) is False
+
+        with patch(
+            "simulate.services.agent_fix_verify.start_hosted_harness_gateway_workflow"
+        ):
+            done = advance_verify_change(str(recheck.id))
+        recheck.refresh_from_db()
+        assert done is False, (
+            f"unexpectedly closed: state={recheck.state} failure={recheck.failure}"
+        )
+
+        cand_run = HostedHarnessJob.no_workspace_objects.get(
+            fix_run=recheck, fix_label=RECHECK_CANDIDATE_LABEL
+        )
+        assert not HostedHarnessJob.no_workspace_objects.filter(
+            fix_run=recheck, fix_label=RECHECK_BASELINE_LABEL
+        ).exists()
+        HostedHarnessJob.no_workspace_objects.filter(id=cand_run.id).update(
+            state=HostedHarnessJob.State.COMPLETED,
+            terminal_at=timezone.now(),
+        )
+        _receipts(
+            cand_run,
+            {KEYS[0]: {"refunded": True}, KEYS[1]: {"refunded": True}},
+        )
+
+        with patch("simulate.services.agent_fix_notify.email_helper", return_value=1):
+            assert advance_verify_change(str(recheck.id)) is True
+
+        recheck.refresh_from_db()
+        assert recheck.state == AgentFixRun.State.READY
+        winner = recheck.candidates.get(attempt=1)
+        assert winner.outcome == CandidateOutcome.WINNER.value
+
+        # GitHub PR opening uses rebased_base_commit even when source_run carries a stale commit.
+        stale_payload = dict(matching_run.payload or {})
+        stale_payload["source"] = {
+            **dict(stale_payload.get("source") or {}),
+            "commit_sha": "a" * 40,
+        }
+        HostedHarnessJob.no_workspace_objects.filter(id=matching_run.id).update(
+            payload=stale_payload
+        )
+        token_ctx = MagicMock()
+        token_ctx.__enter__.return_value = "ghs_test_token"
+        token_ctx.__exit__.return_value = False
+        provider = MagicMock()
+        provider.credential.return_value = token_ctx
+        with (
+            patch(
+                "simulate.services.agent_fix_github.GitHubAppTokenProvider.from_settings",
+                return_value=provider,
+            ),
+            patch(
+                "simulate.services.agent_fix_github._base_branch",
+                return_value="main",
+            ),
+            patch(
+                "simulate.services.agent_fix_github._ref_head",
+                return_value="d" * 40,
+            ),
+            patch("simulate.services.agent_fix_github._push") as push_mock,
+            patch(
+                "simulate.services.agent_fix_github._pull_request",
+                return_value="https://github.com/acme/bot/pull/99",
+            ) as open_pr,
+        ):
+            url = open_pull_request(winner, user=user)
+        assert url == "https://github.com/acme/bot/pull/99"
+        push_mock.assert_called_once()
+        assert push_mock.call_args.args[1] == "d" * 40
+        open_pr.assert_called_once()
+
+    def test_verify_workflow_runs_prepare_activity_when_needs_recheck_prepare(self):
+        calls: list[str] = []
+
+        @activity.defn(name="prepare_agent_fix_recheck")
+        async def fake_prepare(inp: AgentFixVerifyInput) -> AgentFixVerifyLook:
+            calls.append(f"prepare:{inp.fix_run_id}")
+            return AgentFixVerifyLook(done=False)
+
+        @activity.defn(name="advance_agent_fix_verify")
+        async def fake_advance(inp: AgentFixVerifyInput) -> AgentFixVerifyLook:
+            calls.append(f"advance:{inp.fix_run_id}")
+            return AgentFixVerifyLook(done=True)
+
+        @activity.defn(name="close_agent_fix_run")
+        async def fake_close(inp: AgentFixCloseInput) -> None:
+            calls.append(f"close:{inp.fix_run_id}:{inp.state}")
+
+        async def _run_wf():
+            async with await WorkflowEnvironment.start_time_skipping() as env:
+                async with Worker(
+                    env.client,
+                    task_queue=QUEUE_RUNNER,
+                    workflows=[AgentFixVerifyWorkflow],
+                    activities=[fake_prepare, fake_advance, fake_close],
+                    workflow_runner=UnsandboxedWorkflowRunner(),
+                ):
+                    await env.client.execute_workflow(
+                        AgentFixVerifyWorkflow.run,
+                        AgentFixVerifyInput(
+                            fix_run_id="run-123",
+                            needs_recheck_prepare=True,
+                        ),
+                        id=f"test-recheck-wf-{uuid.uuid4()}",
+                        task_queue=QUEUE_RUNNER,
+                    )
+
+        asyncio.run(_run_wf())
+        assert calls == ["prepare:run-123", "advance:run-123"]

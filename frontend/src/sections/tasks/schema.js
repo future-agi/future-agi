@@ -7,6 +7,7 @@
 export {
   NewTaskValidationSchema,
   getNewTaskFilters,
+  samplingRequestFilterFields,
   extractAttributeFilters,
   getTaskFilterApiKey,
 } from "src/sections/common/EvalsTasks/NewTaskDrawer/validation";

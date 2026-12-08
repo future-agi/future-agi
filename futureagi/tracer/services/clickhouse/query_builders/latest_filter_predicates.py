@@ -402,8 +402,31 @@ def is_internal_trace_root_filter(item: dict[str, Any]) -> bool:
     return col_type == _INTERNAL_ROOT_METRIC_TYPE and key == "observation_type"
 
 
+TRACE_SIMULATION_EXCLUSION_FILTER = {
+    "column_id": "simulation_marked",
+    "filter_config": {
+        "col_type": _INTERNAL_ROOT_METRIC_TYPE,
+        "filter_type": "boolean",
+        "filter_op": "equals",
+        "filter_value": False,
+    },
+    "_eval_task_trace_root": True,
+}
+
+TRACE_SIMULATION_ONLY_FILTER = {
+    "column_id": "simulation_marked",
+    "filter_config": {
+        "col_type": _INTERNAL_ROOT_METRIC_TYPE,
+        "filter_type": "boolean",
+        "filter_op": "equals",
+        "filter_value": True,
+    },
+    "_eval_task_trace_root": True,
+}
+
+
 def is_internal_simulator_call_filter(item: dict[str, Any]) -> bool:
-    """Whether ``item`` is the private Voice "exclude simulation calls" leaf."""
+    """Whether ``item`` is the private Voice simulation-call filter leaf."""
 
     if not isinstance(item, dict) or item.get("_eval_task_trace_root") is not True:
         return False
@@ -412,13 +435,137 @@ def is_internal_simulator_call_filter(item: dict[str, Any]) -> bool:
     return col_type == _INTERNAL_ROOT_METRIC_TYPE and key == "simulator_call"
 
 
-def simulator_call_root_predicate() -> tuple[str, dict[str, Any]]:
-    """Match a CH25 span that is a voice-call root placed by a simulator.
+def is_internal_simulation_marked_filter(item: dict[str, Any]) -> bool:
+    """Whether ``item`` is the private trace simulation-mark filter leaf."""
 
-    The Voice list applies the same ``simulator_call_sql`` to each latest
-    conversation root and drops those traces; graphs drop a trace when this
-    matches its live root. With no simulator numbers configured nothing
-    matches, rather than rendering an empty ``IN ()``.
+    if not isinstance(item, dict) or item.get("_eval_task_trace_root") is not True:
+        return False
+    key, config = _parts(item)
+    col_type = str(config.get("col_type") or config.get("colType") or "").upper()
+    return col_type == _INTERNAL_ROOT_METRIC_TYPE and key == "simulation_marked"
+
+
+def internal_boolean_filter_value(item: dict[str, Any]) -> bool:
+    """Return the boolean target value of an internal simulation filter leaf."""
+    _, config = _parts(item)
+    raw = config.get("filter_value", config.get("filterValue"))
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, str):
+        return raw.strip().lower() in {"true", "1", "yes"}
+    return bool(raw)
+
+
+def simulation_row_sql(*, mode: str) -> str:
+    """Row predicate for excluding or isolating canonically marked spans (v1 tokens)."""
+    from tracer.services.simulation_visibility import (
+        SIMULATION_FILTER_EXCLUDE,
+        SIMULATION_FILTER_ONLY,
+        marked_row_sql,
+        unmarked_row_sql,
+    )
+
+    if mode == SIMULATION_FILTER_EXCLUDE:
+        return unmarked_row_sql(map_column="span_attr_str")
+    if mode == SIMULATION_FILTER_ONLY:
+        return marked_row_sql(map_column="span_attr_str")
+    raise ValueError(f"Unsupported simulation_row_sql mode: {mode!r}")
+
+
+def with_simulation_filter(
+    where_fragment: str,
+    *,
+    simulation_filter: str,
+    table: str | None = None,
+    project_filter_sql: str | None = None,
+    child_start_param: str | None = None,
+) -> str:
+    """Append the canonical trace-level simulation predicate to a legacy ``AND ...`` fragment.
+
+    When ``table`` and ``project_filter_sql`` are supplied, evaluates simulation
+    marks across all live spans of each trace so an unmarked root with a marked
+    child matches the same trace-level semantics as bounded lists and graphs.
+    """
+    from tracer.services.simulation_visibility import (
+        SIMULATION_FILTER_EXCLUDE,
+        SIMULATION_FILTER_ONLY,
+        marked_row_sql,
+        unmarked_row_sql,
+    )
+
+    if simulation_filter not in (SIMULATION_FILTER_EXCLUDE, SIMULATION_FILTER_ONLY):
+        return where_fragment
+    if table and project_filter_sql:
+        marked_sql = marked_row_sql(map_column="span_attr_str")
+        time_floor = (
+            f" AND start_time >= %({child_start_param})s" if child_start_param else ""
+        )
+        subquery = (
+            f"SELECT DISTINCT trace_id FROM {table} "
+            f"WHERE {project_filter_sql} AND is_deleted = 0{time_floor} "
+            f"AND {marked_sql}"
+        )
+        if simulation_filter == SIMULATION_FILTER_EXCLUDE:
+            return (
+                f"{where_fragment}\n"
+                f"          AND {unmarked_row_sql(map_column='span_attr_str')}\n"
+                f"          AND trace_id NOT IN ({subquery})"
+            )
+        return f"{where_fragment}\n          AND trace_id IN ({subquery})"
+    return (
+        f"{where_fragment}\n          AND {simulation_row_sql(mode=simulation_filter)}"
+    )
+
+
+def simulation_filter_plan(mode: str, *, scope: str) -> LatestFilterPredicate:
+    """Latest-state plan excluding or isolating canonically marked traces/spans.
+
+    Never joins the request's public filter list so cursor shape, batch size,
+    and seed-lane selection remain purely functions of user filters.
+    """
+    from tracer.services.simulation_visibility import (
+        SIMULATION_FILTER_EXCLUDE,
+        SIMULATION_FILTER_ONLY,
+        marked_row_sql,
+    )
+
+    if mode not in (SIMULATION_FILTER_EXCLUDE, SIMULATION_FILTER_ONLY):
+        raise ValueError(f"Unsupported simulation_filter_plan mode: {mode!r}")
+    if scope == "any":
+        marked_expr = marked_row_sql(map_column="span_attr_str")
+        return LatestFilterPredicate(
+            aggregates=(
+                f"argMax(toUInt8({marked_expr}), _peerdb_version) "
+                "AS _latest_sim_marked_value",
+            ),
+            predicate="_latest_sim_marked_value = 1",
+            seed_predicate=marked_expr,
+            params={},
+            scope="any",
+            exclude_group_matches=(mode == SIMULATION_FILTER_EXCLUDE),
+        )
+    row_expr = simulation_row_sql(mode=mode)
+    alias = (
+        "_latest_sim_unmarked_value"
+        if mode == SIMULATION_FILTER_EXCLUDE
+        else "_latest_sim_marked_value"
+    )
+    return LatestFilterPredicate(
+        aggregates=(f"argMax(toUInt8({row_expr}), _peerdb_version) AS {alias}",),
+        predicate=f"{alias} = 1",
+        seed_predicate=row_expr,
+        params={},
+        scope=scope,
+    )
+
+
+def simulator_call_root_predicate() -> tuple[str, dict[str, Any]]:
+    """Match a CH25 span that is a voice-call root from a simulator.
+
+    Matches both canonical simulation marks (``fi.simulation.origin`` /
+    ``fi.simulator.call_execution_id``) and configured simulator phone numbers.
+    When no simulator numbers are configured, only the lightweight attribute/
+    resource mark predicate is emitted (no ``raw_log`` parse and no empty ``IN ()``).
     """
 
     from tracer.services.clickhouse.query_builders.voice_call_list import (
@@ -428,20 +575,24 @@ def simulator_call_root_predicate() -> tuple[str, dict[str, Any]]:
     from tracer.services.clickhouse.v2.query_builders.filters import (
         rewrite_v1_sql_to_v2,
     )
+    from tracer.services.simulation_visibility import resource_mark_sql
+    from tracer.services.simulator_phones import all_simulator_phone_numbers
 
-    if not VAPI_PHONE_NUMBERS:
-        return "0", {}
+    phones = all_simulator_phone_numbers(VAPI_PHONE_NUMBERS)
     simulator_call = simulator_call_sql(
         provider="provider",
         raw_log_json="JSONExtractRaw(span_attributes_raw, 'raw_log')",
         raw_log_text="JSONExtractString(span_attributes_raw, 'raw_log')",
         span_attr_str="span_attr_str",
+        resource_marked=resource_mark_sql(schema="v1"),
+        include_phone_numbers=bool(phones),
     )
     predicate = rewrite_v1_sql_to_v2(
         "(parent_span_id IS NULL OR parent_span_id = '') "
         f"AND observation_type = 'conversation' AND {simulator_call}"
     )
-    return predicate, {"simulator_phone_numbers": tuple(VAPI_PHONE_NUMBERS)}
+    params = {"simulator_phone_numbers": tuple(phones)} if phones else {}
+    return predicate, params
 
 
 def _normalize_value(
@@ -451,12 +602,18 @@ def _normalize_value(
         str(config.get("filter_op") or config.get("filterOp") or "")
     )
     raw = config.get("filter_value", config.get("filterValue"))
+    empty_is_value = coerce is _strict_text and operation in {
+        "equals",
+        "not_equals",
+        "in",
+        "not_in",
+    }
     if operation in {"is_null", "is_not_null"}:
         return operation, None
     if operation in {"in", "not_in"}:
         if not isinstance(raw, list) or not raw:
             raise UnsupportedFilterShapeError(f"{operation} requires values")
-        if any(value is None or value == "" for value in raw):
+        if any(value is None or (value == "" and not empty_is_value) for value in raw):
             raise UnsupportedFilterShapeError(f"{operation} requires non-empty values")
         return operation, tuple(coerce(value) for value in raw)
     if operation in {"between", "not_between"}:
@@ -465,7 +622,7 @@ def _normalize_value(
         if any(value is None or value == "" for value in raw):
             raise UnsupportedFilterShapeError(f"{operation} requires non-empty values")
         return operation, tuple(coerce(value) for value in raw)
-    if raw is None or raw == "":
+    if raw is None or (raw == "" and not empty_is_value):
         raise UnsupportedFilterShapeError(f"{operation} requires a value")
     return operation, coerce(raw)
 
@@ -489,29 +646,24 @@ def _missing_typed_map_default_can_match(
 
     if operation == "is_not_null":
         return False
-    if map_column == "span_attr_str":
-        # Value normalization rejects empty operands for these operations, so
-        # the missing-key default (empty string) cannot satisfy them. Keep
-        # ordering/range operations conservative because their collation
-        # semantics are delegated to ClickHouse.
-        return operation not in {
-            "equals",
-            "in",
-            "contains",
-            "starts_with",
-            "ends_with",
-        }
-    if map_column not in {"span_attr_num", "span_attr_bool"}:
+    if map_column not in {"span_attr_str", "span_attr_num", "span_attr_bool"}:
         return True
 
     bound_value_param = value_param or f"latest_filter_param_{index}"
     value = params.get(bound_value_param)
-    default: object = 0.0 if map_column == "span_attr_num" else False
+    default = {"span_attr_str": "", "span_attr_num": 0.0, "span_attr_bool": False}[
+        map_column
+    ]
     try:
         if operation == "equals":
             return default == value
         if operation == "in":
             return default in value
+        if map_column == "span_attr_str":
+            # Empty equality/membership can match a missing lookup's default.
+            # Other accepted text needles are non-empty; keep text ordering
+            # conservative because ClickHouse decides its collation.
+            return operation not in {"contains", "starts_with", "ends_with"}
         if operation == "between":
             low = params[f"{bound_value_param}_low"]
             high = params[f"{bound_value_param}_high"]
@@ -924,7 +1076,7 @@ def _mixed_typed_attribute_plan(
             raise UnsupportedFilterShapeError(
                 "attribute value type must be string, number, or boolean"
             )
-        if raw_value is None or raw_value == "":
+        if raw_value is None or (raw_value == "" and storage_type != "string"):
             raise UnsupportedFilterShapeError(f"{operation} requires non-empty values")
         grouped_values.setdefault(storage_type, []).append(raw_value)
 
@@ -1062,8 +1214,8 @@ def _mixed_typed_attribute_plan(
         # The picker adds storage provenance and suffixed parameters, but its
         # positive membership semantics are otherwise identical to scalar IN.
         # Narrow each storage branch by value unless a missing Map key's
-        # physical default (numeric zero or false) could satisfy it. Unsafe
-        # branches retain key presence, so a mixed picker stays exhaustive
+        # physical default (empty text, numeric zero or false) could satisfy it.
+        # Unsafe branches retain key presence, so a mixed picker stays exhaustive
         # without forcing every safe long-string branch back to key-only.
         raw_graph_value_witness_predicate = f"({' OR '.join(typed_graph_witnesses)})"
         raw_witness_rank = 0
@@ -1550,12 +1702,50 @@ def compile_span_attribute_row_predicate(
     return f"({source_exists}) AND ({core})", params
 
 
+def filters_compare_empty_text(filters: list[Any] | None) -> bool:
+    """True when any filter compares a text value against stored empty text.
+
+    Empty-text operands are newly accepted, so they have no historical statement
+    shape to preserve: they always take the latest-winner replay, which keeps a
+    superseded empty value from matching. This mirrors the compiler's own
+    acceptance rule (``empty_is_value`` in ``_normalize_value``): a text or
+    string leaf whose operator is equals, not_equals, in or not_in. Every other
+    filter keeps the historical whole-second SQL byte for byte.
+    """
+    for item in filters or []:
+        if not isinstance(item, dict):
+            continue
+        config = item.get("filter_config", item.get("filterConfig")) or {}
+        if not isinstance(config, dict):
+            continue
+        value = config.get("filter_value", config.get("filterValue"))
+        # The compiler's own type normalization ("str", "Text", ...). Column
+        # family is not gated: the legacy attribute fallback for other
+        # families accepts empty text through the same coercion.
+        filter_type = normalize_span_attribute_filter_type(
+            str(config.get("filter_type") or config.get("filterType") or ""),
+            value,
+        )
+        if filter_type not in ("", "text", "string"):
+            continue
+        operation = normalize_filter_op(
+            str(config.get("filter_op") or config.get("filterOp") or "")
+        )
+        if operation not in {"equals", "not_equals", "in", "not_in"}:
+            continue
+        if value == "" or (isinstance(value, list | tuple) and "" in value):
+            return True
+    return False
+
+
 def compile_exact_graph_filter_predicates(
     filters: list[dict[str, Any]],
     *,
     project_id: str,
     observe_type: str,
     annotation_label_ids: list[str] | tuple[str, ...] | None = None,
+    exact_trace_membership: bool = False,
+    trace_membership_identity_scope: str = "",
 ) -> tuple[str, dict[str, Any]]:
     """Compile exact graph filters, including overflow JSON arrays/maps.
 
@@ -1565,9 +1755,13 @@ def compile_exact_graph_filter_predicates(
     domains (missing/null/wrong-type never masquerade as an empty value).
 
     Span graphs apply each structured predicate to the contributing physical
-    row. Trace graphs wrap each predicate in its own latest-live full-window
-    trace-membership selector, matching the scalar any-span contract even when
-    separate filters are satisfied by different sibling spans.
+    row. Trace graphs can wrap each predicate in its own latest-live
+    full-window trace-membership selector, matching the scalar any-span
+    contract even when separate filters are satisfied by different sibling
+    spans. The default ``exact_trace_membership=False`` retains the historical
+    direct scalar subquery, so whole-second requests keep dev's statement.
+    Callers opt in to the replay only for fractional bounds or an empty-text
+    operand (``filters_compare_empty_text``).
     """
 
     normalized_observe_type = str(observe_type or "trace").strip().lower()
@@ -1577,13 +1771,15 @@ def compile_exact_graph_filter_predicates(
     # Lazy imports avoid the base-filter <-> v2-filter module cycle.
     from tracer.services.clickhouse.v2.query_builders.filters import (
         ClickHouseFilterBuilderV2,
+        ExactGraphTraceFilterBuilderV2,
         rewrite_v1_sql_to_v2,
     )
 
     ordinary_filters: list[dict[str, Any]] = []
     structured_filters: list[tuple[int, dict[str, Any]]] = []
     trace_root_filters: list[tuple[int, dict[str, Any]]] = []
-    exclude_simulator_calls = False
+    simulator_call_modes: list[bool] = []
+    simulation_marked_modes: list[bool] = []
     for index, item in enumerate(filters or []):
         if not isinstance(item, dict):
             raise UnsupportedFilterShapeError("filter must be an object")
@@ -1595,7 +1791,10 @@ def compile_exact_graph_filter_predicates(
             trace_root_filters.append((index, item))
             continue
         if is_internal_simulator_call_filter(item):
-            exclude_simulator_calls = True
+            simulator_call_modes.append(internal_boolean_filter_value(item))
+            continue
+        if is_internal_simulation_marked_filter(item):
+            simulation_marked_modes.append(internal_boolean_filter_value(item))
             continue
         col_type = config.get("col_type") or config.get("colType")
         raw_value = config.get("filter_value", config.get("filterValue"))
@@ -1618,19 +1817,27 @@ def compile_exact_graph_filter_predicates(
                 continue
         ordinary_filters.append(item)
 
-    query_mode = (
-        ClickHouseFilterBuilderV2.QUERY_MODE_SPAN
-        if normalized_observe_type == "span"
-        else ClickHouseFilterBuilderV2.QUERY_MODE_TRACE
+    use_exact_trace_membership = (
+        normalized_observe_type == "trace" and exact_trace_membership
     )
-    builder = ClickHouseFilterBuilderV2(
-        table="spans",
-        project_id=project_id,
-        query_mode=query_mode,
-        span_date_scope=True,
-        annotation_label_ids=list(annotation_label_ids or ()),
-        annotation_label_set_known=annotation_label_ids is not None,
+    builder_cls = (
+        ExactGraphTraceFilterBuilderV2
+        if use_exact_trace_membership
+        else ClickHouseFilterBuilderV2
     )
+    builder_kwargs: dict[str, Any] = {
+        "table": "spans",
+        "project_id": project_id,
+        "query_mode": normalized_observe_type,
+        "span_date_scope": True,
+        "annotation_label_ids": list(annotation_label_ids or ()),
+        "annotation_label_set_known": annotation_label_ids is not None,
+    }
+    if use_exact_trace_membership:
+        builder_kwargs["trace_membership_identity_scope"] = (
+            trace_membership_identity_scope
+        )
+    builder = builder_cls(**builder_kwargs)
     ordinary_clause, params = builder.translate(ordinary_filters)
     clauses = [ordinary_clause] if ordinary_clause else []
     params = dict(params)
@@ -1683,13 +1890,14 @@ def compile_exact_graph_filter_predicates(
         )
         params.update(root_plan.params)
 
-    if exclude_simulator_calls:
-        # The Voice list's simulator toggle: drop every row of a trace whose
-        # live root is a simulator call.
+    for want_simulated in simulator_call_modes:
+        # The Voice list's simulation filter: exclude (False) or isolate (True)
+        # every row of a trace whose live root is a simulator call.
         simulator_root, simulator_params = simulator_call_root_predicate()
+        membership_op = "IN" if want_simulated else "NOT IN"
         clauses.append(
             f"""
-            trace_id NOT IN (
+            trace_id {membership_op} (
                 SELECT DISTINCT trace_id
                 FROM ({latest_span_membership_source_sql(predicate=simulator_root)})
                 WHERE matched
@@ -1698,11 +1906,29 @@ def compile_exact_graph_filter_predicates(
         )
         params.update(simulator_params)
 
+    for want_simulated in simulation_marked_modes:
+        from tracer.services.simulation_visibility import marked_row_sql
+
+        marked_span = marked_row_sql(map_column="attrs_string")
+        if normalized_observe_type == "span":
+            clauses.append(marked_span if want_simulated else f"NOT {marked_span}")
+        else:
+            membership_op = "IN" if want_simulated else "NOT IN"
+            clauses.append(
+                f"""
+            trace_id {membership_op} (
+                SELECT DISTINCT trace_id
+                FROM ({latest_span_membership_source_sql(predicate=marked_span)})
+                WHERE matched
+            )
+            """
+            )
+
     return " AND ".join(f"({clause})" for clause in clauses), params
 
 
 def latest_span_membership_source_sql(
-    *, predicate: str = "1", identity_scope: str = ""
+    *, predicate: str = "1", identity_scope: str = "", adjacent_days: bool = False
 ) -> str:
     """Stream live, in-window physical winners for internal graph membership.
 
@@ -1712,7 +1938,11 @@ def latest_span_membership_source_sql(
     a plain FINAL/WHERE or optimizer setting alone can revive an older part.
     This buffers one tuple per row, not the complete window in groupArray.
     """
-    return f"""
+    if not adjacent_days:
+        # Keep the annotation membership statement byte-identical to the
+        # historical source. The exact bound renderer replaces only the two
+        # snapshot placeholders when a caller supplies fractional datetimes.
+        return f"""
         SELECT winner.1 AS trace_id, winner.2 AS id, winner.5 AS matched
         FROM (
             SELECT tuple(trace_id, id, start_time, is_deleted,
@@ -1728,6 +1958,30 @@ def latest_span_membership_source_sql(
         ARRAY JOIN [membership_state] AS winner
         WHERE winner.3 >= %(snapshot_start_date)s
           AND winner.3 < %(snapshot_end_date)s AND winner.4 = 0
+    """
+
+    start = "%(snapshot_start_date)s"
+    end = "%(snapshot_end_date)s"
+    replay_start = f"toDateTime64({start}, 6, 'UTC')"
+    replay_end = f"toDateTime64({end}, 6, 'UTC')"
+    # Ordinary scalar trace filters historically allow a sibling witness one
+    # day on either side. Widen the replay and the winner check alike.
+    start = replay_start = f"{replay_start} - INTERVAL 1 DAY"
+    end = replay_end = f"{replay_end} + INTERVAL 1 DAY"
+    return f"""
+        SELECT winner.1 AS trace_id, winner.2 AS id, winner.5 AS matched
+        FROM (
+            SELECT tuple(trace_id, id, start_time, is_deleted,
+                         toUInt8({predicate})) AS membership_state
+            FROM spans FINAL
+            PREWHERE project_id = toUUID(%(project_id)s)
+              AND toStartOfHour(start_time) >= toStartOfHour({replay_start})
+              AND toStartOfHour(start_time) < {replay_end}
+              {identity_scope}
+        )
+        ARRAY JOIN [membership_state] AS winner
+        WHERE winner.3 >= {start}
+          AND winner.3 < {end} AND winner.4 = 0
     """
 
 
@@ -2166,7 +2420,7 @@ _CANDIDATE_RESIDUAL_KEYS = {
     "my_annotations",
     *ClickHouseFilterBuilder._ENDUSER_STRING_COLUMNS,
 }
-_CANDIDATE_RESIDUAL_TYPES = {"ANNOTATION", "EVAL_METRIC"}
+_CANDIDATE_RESIDUAL_TYPES = {"ANNOTATION", "EVAL_METRIC", "SKILL"}
 
 
 def _is_candidate_residual_filter(item: dict[str, Any]) -> bool:
@@ -2188,6 +2442,21 @@ def partition_trace_filter_plans(
 ) -> tuple[list[LatestFilterPredicate], list[dict[str, Any]]]:
     """Split scalar latest predicates from candidate-scoped relational ones."""
 
+    from tracer.services.clickhouse.query_builders.filters import (
+        is_skill_filter,
+        validate_skill_filter_groups,
+    )
+
+    if any(
+        is_skill_filter(item) and item.get("column_id") == "skill.in_scope"
+        for item in filters
+    ):
+        raise UnsupportedFilterShapeError("skill.in_scope is span-grain only")
+
+    try:
+        validate_skill_filter_groups(filters)
+    except ValueError as exc:
+        raise UnsupportedFilterShapeError(str(exc)) from exc
     supported: list[dict[str, Any]] = []
     residual: list[dict[str, Any]] = []
     for item in filters:
@@ -2214,6 +2483,14 @@ def partition_span_filter_plans(
 ) -> tuple[list[LatestFilterPredicate], list[dict[str, Any]]]:
     """Span equivalent of :func:`partition_trace_filter_plans`."""
 
+    from tracer.services.clickhouse.query_builders.filters import (
+        validate_skill_filter_groups,
+    )
+
+    try:
+        validate_skill_filter_groups(filters)
+    except ValueError as exc:
+        raise UnsupportedFilterShapeError(str(exc)) from exc
     supported: list[dict[str, Any]] = []
     residual: list[dict[str, Any]] = []
     for item in filters:
@@ -2276,6 +2553,7 @@ def targets_trace_filter_domain(filters: list[dict[str, Any]]) -> bool:
             in {
                 "ANNOTATION",
                 "EVAL_METRIC",
+                "SKILL",
                 "SPAN_ATTRIBUTE",
                 "SYSTEM_METRIC",
                 "TRACE_END_USER",
@@ -2308,6 +2586,7 @@ def targets_span_filter_domain(filters: list[dict[str, Any]]) -> bool:
             in {
                 "ANNOTATION",
                 "EVAL_METRIC",
+                "SKILL",
                 "SPAN_ATTRIBUTE",
                 "SYSTEM_METRIC",
                 "TRACE_END_USER",
@@ -2320,18 +2599,25 @@ def targets_span_filter_domain(filters: list[dict[str, Any]]) -> bool:
 
 __all__ = [
     "LatestFilterPredicate",
+    "TRACE_SIMULATION_EXCLUSION_FILTER",
+    "TRACE_SIMULATION_ONLY_FILTER",
     "UnsupportedFilterShapeError",
     "compile_exact_graph_filter_predicates",
     "compile_span_attribute_row_predicate",
     "compile_span_filter_plans",
     "compile_trace_filter_plans",
+    "internal_boolean_filter_value",
+    "is_internal_simulation_marked_filter",
     "is_internal_simulator_call_filter",
     "is_internal_trace_root_filter",
     "partition_span_filter_plans",
     "partition_trace_filter_plans",
+    "simulation_filter_plan",
+    "simulation_row_sql",
     "simulator_call_root_predicate",
     "supports_span_filters",
     "supports_trace_filters",
     "targets_span_filter_domain",
     "targets_trace_filter_domain",
+    "with_simulation_filter",
 ]

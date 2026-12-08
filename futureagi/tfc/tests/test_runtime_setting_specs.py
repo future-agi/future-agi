@@ -21,6 +21,17 @@ from tfc.settings.runtime_setting_specs import (
 )
 
 
+def test_sampling_attribute_semantics_rollout_is_dark_by_default():
+    spec = RUNTIME_NUMERIC_SETTING_SPECS["EVAL_SAMPLING_ATTRIBUTE_SEMANTICS"]
+    assert (spec.default, spec.minimum, spec.maximum) == (1, 1, 1)
+    with pytest.raises(ValueError, match="EVAL_SAMPLING_ATTRIBUTE_SEMANTICS"):
+        values = load_numeric_settings(
+            RUNTIME_NUMERIC_SETTING_SPECS,
+            source={"EVAL_SAMPLING_ATTRIBUTE_SEMANTICS": "2"},
+        )
+        validate_runtime_numeric_settings(values)
+
+
 def test_all_runtime_numeric_defaults_are_valid():
     values = load_numeric_settings(RUNTIME_NUMERIC_SETTING_SPECS, source={})
 
@@ -48,6 +59,17 @@ def test_numeric_settings_accept_mapping_and_object_overrides():
     assert values["DASHBOARD_FILTER_VALUE_MAX_PAGE_SIZE"] == 25
     assert values["DASHBOARD_FILTER_VALUE_FINITE_MAX"] == 250
     assert values["DASHBOARD_FILTER_VALUE_LEGACY_MAX"] == 500
+
+
+def test_span_export_row_cap_has_a_bounded_integer_override():
+    name = "TRACER_SPAN_EXPORT_MAX_ROWS"
+    spec = INTERACTIVE_READ_SETTING_SPECS[name]
+    assert spec.parse(name) == 1_000
+    assert spec.parse(name, "3") == 3
+    assert spec.parse(name, "5000") == 5_000
+    for invalid in ("0", "5001"):
+        with pytest.raises(ValueError, match=name):
+            spec.parse(name, invalid)
 
 
 def test_population_worker_budget_is_separate_and_can_be_lowered():

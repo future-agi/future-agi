@@ -12,6 +12,7 @@ services:
       - "127.0.0.1:${OTLPBENCH_CI_CH_PORT:-18147}:8123"
     volumes:
       - ../../futureagi/.ci/clickhouse-storage-policy.xml:/etc/clickhouse-server/config.d/benchmark-storage.xml:ro
+      - ../../deploy/clickhouse/config.d/zz-access-control.xml:/etc/clickhouse-server/config.d/zz-access-control.xml:ro
       - benchmark-data:/var/lib/clickhouse
     mem_limit: 2g
     cpus: 2

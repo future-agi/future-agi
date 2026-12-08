@@ -731,8 +731,9 @@ class TestFinalizeTestExecutionActivity:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
-    async def test_finalize_test_execution_triggers_eval_summary(self, test_execution):
-        """Test that finalize triggers eval summary task on completion."""
+    async def test_finalize_test_execution_queues_no_eval_summary(self, test_execution):
+        """Finalize completes the run and queues no summary: the summary is
+        made only when a person asks for it."""
         from simulate.temporal.activities.test_execution import finalize_test_execution
         from simulate.temporal.types.activities import FinalizeInput
 
@@ -753,7 +754,8 @@ class TestFinalizeTestExecutionActivity:
                 )
             )
 
-            mock_task.apply_async.assert_called_once()
+            mock_task.apply_async.assert_not_called()
+            mock_task.assert_not_called()
 
 
 # ============================================================================
@@ -940,99 +942,284 @@ class TestFetchAndPersistCallResultActivity:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("usage", "keep_existing"),
+        [
+            pytest.param(
+                {"tts": {"characters": 200}, "stt": {"duration": 120}},
+                False,
+                id="updated-usage",
+            ),
+            pytest.param({}, True, id="removed-usage"),
+            pytest.param({"stt": {"duration": 120}}, True, id="missing-stage"),
+            pytest.param({"tts": {"model": "test-tts"}}, True, id="missing-quantity"),
+            pytest.param({"tts": {"characters": 0}}, False, id="observed-zero"),
+        ],
+    )
+    async def test_livekit_breakdown_uses_priced_usage(
+        self, call_execution, usage, keep_existing
+    ):
+        from temporalio.testing import ActivityEnvironment
+
+        from ee.voice.services.livekit import LivekitService
+        from ee.voice.services.livekit.config import LiveKitConfig
+        from ee.voice.services.livekit.pricing import calculate_call_costs
+        from ee.voice.temporal.activities.voice_large import (
+            fetch_and_persist_call_result,
+        )
+        from simulate.temporal.types.activities import FetchAndPersistCallResultInput
+
+        row = CallExecution.objects.filter(pk=call_execution.pk)
+
+        async def store_usage(snapshot):
+            await row.aupdate(provider_call_data={"livekit": {"usage": snapshot}})
+
+        initial = {"tts": {"characters": 100}}
+        initial_cost = float(calculate_call_costs(initial)["tts"])
+        existing = {"tts": {**initial["tts"], "cost": initial_cost}}
+        await row.aupdate(
+            provider_call_data={"livekit": {"usage": initial}},
+            customer_cost_breakdown=existing,
+        )
+        extract_costs = LivekitService.extract_costs
+
+        async def interleave_usage_updates(engine, call_id):
+            # Recording extraction has finished. Only the cost read sees this usage.
+            await store_usage(usage)
+            costs = await extract_costs(engine, call_id)
+            await store_usage({"tts": {"characters": 300}})
+            return costs
+
+        with (
+            patch.object(LiveKitConfig, "from_env"),
+            patch.object(LivekitService, "extract_costs", interleave_usage_updates),
+        ):
+            result = await ActivityEnvironment().run(
+                fetch_and_persist_call_result,
+                FetchAndPersistCallResultInput(
+                    call_id=str(call_execution.pk),
+                    provider_call_id="livekit-call",
+                    status="COMPLETED",
+                    provider="livekit",
+                    call_type=CallType.INBOUND,
+                ),
+            )
+
+        assert result.success, result.error
+        await call_execution.arefresh_from_db()
+        expected = calculate_call_costs(usage)
+        breakdown = {
+            stage: {**quantities, "cost": float(expected[stage])}
+            for stage, quantities in usage.items()
+        }
+        assert call_execution.customer_cost_breakdown == (
+            existing if keep_existing else breakdown
+        )
+        total_cents = round(float(expected["total"]) * 100)
+        assert call_execution.cost_cents == total_cents
+        assert call_execution.customer_cost_cents == total_cents
+        for stage in ("stt", "tts", "llm"):
+            assert getattr(call_execution, f"{stage}_cost_cents") == round(
+                float(expected[stage]) * 100
+            )
+        assert call_execution.vapi_cost_cents == 0
+        storage_cents = round(float(expected["storage"]) * 100, 4)
+        assert call_execution.storage_cost_cents == storage_cents
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("bulk_reset", [False, True], ids=["save", "bulk"])
+    @pytest.mark.parametrize(
+        ("usage", "status"),
+        [
+            pytest.param({}, CallExecution.CallStatus.FAILED, id="empty-usage"),
+            pytest.param(
+                {"stt": {"duration": 120}},
+                CallExecution.CallStatus.CANCELLED,
+                id="fewer-stages",
+            ),
+        ],
+    )
+    async def test_livekit_rerun_breakdown_is_attempt_scoped(
+        self, call_execution, bulk_reset, usage, status
+    ):
+        from temporalio.testing import ActivityEnvironment
+
+        from ee.voice.services.livekit import LivekitService
+        from ee.voice.services.livekit.config import LiveKitConfig
+        from ee.voice.services.livekit.pricing import calculate_call_costs
+        from ee.voice.temporal.activities.voice_large import (
+            fetch_and_persist_call_result,
+        )
+        from simulate.services.call_rerun import clear_call_for_rerun
+        from simulate.temporal.types.activities import FetchAndPersistCallResultInput
+
+        prior_usage = {
+            "stt": {"duration": 60},
+            "llm": {"prompt_tokens": 100, "completion_tokens": 50},
+            "tts": {"characters": 200},
+        }
+        prior_costs = calculate_call_costs(prior_usage)
+        call_execution.status = CallExecution.CallStatus.COMPLETED
+        call_execution.provider_call_data = {"livekit": {"usage": prior_usage}}
+        call_execution.customer_cost_breakdown = {
+            stage: {**quantities, "cost": float(prior_costs[stage])}
+            for stage, quantities in prior_usage.items()
+        }
+        call_execution.customer_cost_cents = round(float(prior_costs["total"]) * 100)
+        await call_execution.asave()
+
+        if bulk_reset:
+            call_execution.reset_to_default(save=False)
+            await CallExecution.objects.abulk_update(
+                [call_execution], [*CallExecution.RESET_FIELDS, "call_metadata"]
+            )
+        else:
+            await sync_to_async(clear_call_for_rerun)(call_execution)
+        await call_execution.arefresh_from_db()
+        customer_cost_cents_after_reset = call_execution.customer_cost_cents
+        await CallExecution.objects.filter(pk=call_execution.pk).aupdate(
+            provider_call_data={"livekit": {"usage": usage}}
+        )
+
+        with (
+            patch.object(LiveKitConfig, "from_env"),
+            patch.object(LivekitService, "_create_api", return_value=AsyncMock()),
+        ):
+            result = await ActivityEnvironment().run(
+                fetch_and_persist_call_result,
+                FetchAndPersistCallResultInput(
+                    call_id=str(call_execution.pk),
+                    provider_call_id="livekit-rerun",
+                    status=status,
+                    provider="livekit",
+                    call_type=CallType.INBOUND,
+                ),
+            )
+
+        assert result.success, result.error
+        await call_execution.arefresh_from_db()
+        costs = calculate_call_costs(usage)
+        assert call_execution.customer_cost_breakdown == (
+            {
+                stage: {**quantities, "cost": float(costs[stage])}
+                for stage, quantities in usage.items()
+            }
+            or None
+        )
+        assert customer_cost_cents_after_reset is None
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.asyncio
     async def test_fetch_and_persist_call_result_updates_call_execution(
         self, call_execution
     ):
-        """Test that fetch_and_persist_call_result updates CallExecution fields."""
-        fetch_and_persist_call_result = _ee_voice_large().fetch_and_persist_call_result
+        """VAPI still reports the provider's own cost entries."""
+        activity = _ee_voice_large().fetch_and_persist_call_result
+        from temporalio.testing import ActivityEnvironment
+
+        from ee.voice.services.types.voice import RecordingUrls
+        from ee.voice.services.vapi_service import VapiService
         from simulate.temporal.types.activities import FetchAndPersistCallResultInput
-        from tfc.temporal.common.heartbeat import Heartbeater
 
-        # Mock the VoiceServiceManager and Heartbeater
-        mock_call_data = MagicMock()
-        mock_call_data.status = "ended"
-        mock_call_data.call_id = "vapi-call-123"
-        mock_call_data.duration_seconds = 120.5
-        mock_call_data.cost = 0.05
-        mock_call_data.ended_reason = "customer-ended-call"
-        mock_call_data.transcript_available = True
-        mock_call_data.recording_available = True
-        mock_call_data.recording_url = "https://example.com/recording.mp3"
-        mock_call_data.summary = "Test call summary"
-        mock_call_data.messages = [{"role": "user", "content": "Hello"}]
-        mock_call_data.raw_log = {"vapi": {"id": "vapi-123"}}
-        mock_call_data.cost_breakdown = {"vapi": {"llm": 0.03, "tts": 0.02}}
-        mock_call_data.performance_metrics = {}
-        mock_call_data.analysis_data = {}
-        mock_call_data.assistant_id = "asst-test-123"
-        mock_call_data.customer_phone_number = "+1234567890"
-        mock_call_data.call_type = "inbound"
-        mock_call_data.started_at = "2024-01-01T10:00:00Z"
-        mock_call_data.ended_at = "2024-01-01T10:02:00Z"
-        mock_call_data.transcript = {"vapi": {"transcripts": []}}
-
+        call_execution.provider_call_data = {
+            "vapi": {
+                "cost": 0.05,
+                "costBreakdown": {"tts": 0.05},
+                "costs": [{"type": "voice", "characters": 100, "cost": 0.05}],
+            }
+        }
+        await call_execution.asave(update_fields=["provider_call_data"])
         with (
-            patch("temporalio.activity.info"),
-            patch("temporalio.activity.heartbeat"),
+            patch.dict(os.environ, {"VAPI_API_KEY": "test-key"}),
             patch.object(
-                Heartbeater,
-                "__aenter__",
-                new=AsyncMock(return_value=MagicMock(details=None)),
+                VapiService, "fetch_and_store_call_data", return_value=(1, True, True)
             ),
-            patch.object(Heartbeater, "__aexit__", new=AsyncMock(return_value=None)),
-            patch(
-                "ee.voice.services.voice_service_manager.VoiceServiceManager"
-            ) as mock_vsm_class,
+            patch.object(
+                VapiService,
+                "extract_and_persist_recordings",
+                return_value=RecordingUrls(),
+            ),
         ):
-            mock_vsm = MagicMock()
-            mock_vsm.get_call_async = AsyncMock(return_value=mock_call_data)
-            mock_vsm.get_recording_urls = MagicMock(return_value={})
-            # Production now calls fetch_and_store_call_data which returns
-            # a (message_count, has_agent_message, has_customer_message) tuple.
-            mock_vsm.fetch_and_store_call_data = AsyncMock(return_value=(1, True, True))
-            # extract_and_persist_recordings returns an object with optional
-            # *_url attributes; use a MagicMock with all set to None.
-            mock_recordings = MagicMock(
-                recording_url=None,
-                stereo_recording_url=None,
-                customer_recording_url=None,
-                assistant_recording_url=None,
-                provider_call_data=None,
-            )
-            mock_vsm.extract_and_persist_recordings = AsyncMock(
-                return_value=mock_recordings
-            )
-            # extract_costs returns an object with cost components.
-            mock_costs = MagicMock(
-                total=None,
-                stt=None,
-                llm=None,
-                tts=None,
-                transport=None,
-                storage=None,
-            )
-            mock_vsm.extract_costs = AsyncMock(return_value=mock_costs)
-            mock_vsm_class.return_value = mock_vsm
-
-            result = await fetch_and_persist_call_result(
+            result = await ActivityEnvironment().run(
+                activity,
                 FetchAndPersistCallResultInput(
                     call_id=str(call_execution.id),
                     provider_call_id="vapi-call-123",
                     status="COMPLETED",
                     provider="vapi",
                     call_type=CallType.INBOUND,
-                )
+                ),
             )
 
-        assert result.success is True
+        assert result.success, result.error
         assert result.message_count == 1
         assert result.has_agent_message is True
         assert result.has_customer_message is True
+        await call_execution.arefresh_from_db()
+        assert call_execution.customer_cost_breakdown == {
+            "tts": {"characters": 100, "cost": 0.05}
+        }
+        assert call_execution.customer_cost_cents == call_execution.tts_cost_cents == 5
 
-        # Activity persists call data (transcript, recordings, costs); the
-        # CallExecution.status transition itself is handled by the workflow,
-        # not by this activity.
-        await sync_to_async(call_execution.refresh_from_db)()
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "status_code",
+        [
+            429,
+            500,
+            pytest.param(None, id="tls-ca"),
+            pytest.param(KeyError("call"), id="malformed-missing-key"),
+            pytest.param(TypeError("bad type"), id="malformed-wrong-type"),
+            pytest.param(AttributeError("no attr"), id="malformed-no-attr"),
+        ],
+    )
+    async def test_failed_vapi_read_raises_before_storing_artifacts(
+        self, call_execution, status_code
+    ):
+        from requests import HTTPError, Response
+        from temporalio.testing import ActivityEnvironment
+
+        activity = _ee_voice_large().fetch_and_persist_call_result
+        from ee.voice.exceptions import VapiApiError, VapiCallDataFetchError
+        from ee.voice.services.vapi_service import VapiService
+        from simulate.temporal.types.activities import FetchAndPersistCallResultInput
+
+        if isinstance(status_code, Exception):
+            # A malformed or partial payload that fails normalization.
+            error = status_code
+        elif status_code == 429:
+            response = Response()
+            response.status_code = status_code
+            error = HTTPError(response=response)
+        elif status_code is None:
+            error = OSError("TLS CA bundle not found")
+        else:
+            error = VapiApiError("Provider unavailable", status_code, "get call")
+        original_status = call_execution.status
+        with (
+            patch.dict(os.environ, {"VAPI_API_KEY": "test-key"}),
+            patch.object(VapiService, "get_call", side_effect=error) as get_call,
+            pytest.raises(VapiCallDataFetchError),
+        ):
+            await ActivityEnvironment().run(
+                activity,
+                FetchAndPersistCallResultInput(
+                    call_id=str(call_execution.pk),
+                    provider_call_id="vapi-call",
+                    provider="vapi",
+                    call_type=CallType.INBOUND,
+                    status=CallExecution.CallStatus.ANALYZING,
+                    duration_seconds=120,
+                ),
+            )
+
+        get_call.assert_called_once()
+        await call_execution.arefresh_from_db()
+        assert call_execution.status == original_status
+        assert call_execution.duration_seconds == 120
+        assert not await call_execution.transcripts.aexists()
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
@@ -1763,6 +1950,91 @@ class TestCallExecutionWorkflowIntegration:
                 activity_name == name or activity_name in name
                 for name in activity_names
             ), f"Activity {activity_name} should be registered"
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.asyncio
+    @pytest.mark.requires_ee
+    @pytest.mark.parametrize("exhausted", [False, True], ids=["result", "retry-limit"])
+    async def test_failed_fetch_stops_evaluations(self, exhausted, call_execution):
+        from temporalio.exceptions import ActivityError, ApplicationError
+        from temporalio.testing import ActivityEnvironment
+
+        from simulate.temporal.activities.small import update_call_status
+
+        mod = _ee_call_execution_workflow()
+        status = CallExecution.CallStatus
+        linked = await CreateCallExecution.objects.acreate(
+            phone_number_id="phone-id",
+            to_number="+15555550100",
+            system_prompt="",
+            metadata={},
+            voice_settings={},
+            call_execution=call_execution,
+            status=CreateCallExecution.CallStatus.ONGOING,
+        )
+        responses = {
+            "check_call_balance": mod.CheckBalanceOutput(sufficient=True),
+            "prepare_call": mod.PrepareCallOutput(is_outbound=False, provider="vapi"),
+            "initiate_call": {"success": True, "provider_call_id": "vapi-call"},
+            "monitor_call_until_complete": mod.MonitorCallOutput(
+                success=True, status=status.ANALYZING, duration_seconds=120
+            ),
+        }
+        statuses = []
+        fetches = []
+
+        async def execute(name, arg, **kwargs):
+            if name == "update_call_status":
+                statuses.append(arg.status)
+                return await ActivityEnvironment().run(update_call_status, arg)
+            if name == "fetch_and_persist_call_result":
+                fetches.append(arg)
+                if exhausted:
+                    cause = ApplicationError(
+                        "Unavailable", type="VapiCallDataFetchError"
+                    )
+                    raise ActivityError(
+                        "Fetch failed",
+                        scheduled_event_id=1,
+                        started_event_id=2,
+                        identity="worker",
+                        activity_type=name,
+                        activity_id="fetch",
+                        retry_state=None,
+                    ) from cause
+                return mod.FetchAndPersistCallResultOutput(success=False)
+            return responses.get(name)
+
+        with patch.object(mod, "workflow") as runtime:
+            runtime.patched.return_value = True
+            runtime.info.return_value.workflow_id = "workflow"
+            runtime.execute_activity = AsyncMock(side_effect=execute)
+            runtime.wait_condition = AsyncMock()
+            runtime.start_activity = AsyncMock()
+            result = await mod.CallExecutionWorkflow().run(
+                mod.CallExecutionInput(
+                    call_id=str(call_execution.pk),
+                    org_id="org",
+                    workspace_id="workspace",
+                    test_workflow_id="parent",
+                    test_execution_id=str(call_execution.test_execution_id),
+                )
+            )
+
+        assert len(fetches) == 1
+        assert fetches[0].duration_seconds == 120
+        assert result.status == statuses[-1] == status.FAILED
+        assert status.COMPLETED not in statuses
+        runtime.start_activity.assert_not_called()
+        calls = runtime.execute_activity.await_args_list
+        assert sum(call.args[0] == "deduct_call_cost" for call in calls) == 1
+        assert calls[-1].args[0] == "signal_call_completed"
+        assert calls[-1].args[1].failed
+        await call_execution.arefresh_from_db()
+        await linked.arefresh_from_db()
+        assert call_execution.status == status.FAILED
+        assert call_execution.ended_reason == result.error
+        assert linked.status == CreateCallExecution.CallStatus.FAILED
 
     def test_workflow_input_types_are_valid(self):
         """Test that CallExecutionInput dataclass has all required fields."""

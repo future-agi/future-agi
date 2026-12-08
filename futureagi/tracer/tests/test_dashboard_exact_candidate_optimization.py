@@ -5,6 +5,7 @@ chdb tables only; no network services, authentication, rollups, or production da
 """
 
 import json
+import re
 import socket
 from collections import defaultdict
 from copy import deepcopy
@@ -24,6 +25,7 @@ from tracer.services import exact_aggregation_cache
 from tracer.services.clickhouse.v2.query_builders.dashboard import (
     DashboardQueryBuilderV2,
 )
+from tracer.tests.test_span_physical_identity_latest import engine as engine
 from tracer.views import dashboard as view
 from tracer.views.dashboard import (
     DashboardExactReadError,
@@ -1256,10 +1258,20 @@ def test_native_disjoint_groups_against_unfiltered_whole_final(
 
 
 @pytest.fixture
-def root_final_native(tmp_path):
-    from tracer.tests.test_span_physical_identity_latest import engine
-
-    yield from engine.__wrapped__(tmp_path)
+def root_final_native(request):
+    run, insert = request.getfixturevalue("engine")
+    # Per-metric exact reads pack a complete dashboard winner, not just the
+    # filter and metric columns. Mirror the remaining stored fields of schema 002.
+    run("""ALTER TABLE spans
+        ADD COLUMN org_id Nullable(UUID), ADD COLUMN trace_session_id Nullable(UUID),
+        ADD COLUMN prompt_version_id Nullable(UUID), ADD COLUMN prompt_label_id Nullable(UUID),
+        ADD COLUMN custom_eval_config_id Nullable(UUID),
+        ADD COLUMN gen_ai_system LowCardinality(String), ADD COLUMN gen_ai_operation LowCardinality(String),
+        ADD COLUMN operation_name LowCardinality(String), ADD COLUMN input_gcs_url Nullable(String),
+        ADD COLUMN output_gcs_url Nullable(String), ADD COLUMN tags String DEFAULT '[]',
+        ADD COLUMN eval_status LowCardinality(String), ADD COLUMN semconv_source LowCardinality(String),
+        ADD COLUMN updated_at DateTime64(6, 'UTC') DEFAULT start_time""")
+    return run, insert
 
 
 @pytest.mark.parametrize(
@@ -1421,3 +1433,83 @@ def test_native_dashboard_fallback_resolves_winners_before_exact_time(
         if roots:
             assert values  # This fixture never relies on an all-NULL average.
             assert actual[0]["value"] == sum(values) / len(values)
+
+
+@pytest.mark.parametrize(
+    "key,kind,operation,value,expected",
+    [
+        ("metadata.retry_count", "number", "greater_than", 2, ("three", "seven")),
+        ("metadata.retry_count", "number", "less_than", 3, ("zero", "two")),
+        ("metadata.retry_count", "number", "between", [2, 3], ("two", "three")),
+        ("metadata.vip", "boolean", "equals", True, ("two", "seven")),
+        ("metadata.vip", "boolean", "equals", False, ("three",)),
+    ],
+)
+def test_native_dashboard_dotted_metadata_scalars_filter_typed_maps(
+    root_final_native, key, kind, operation, value, expected
+):
+    """TH-11542: ingest-derived ``metadata.<key>`` scalars filter by typed Map."""
+    run, insert = root_final_native
+    start, end = END.replace(minute=15), END.replace(minute=30)
+    # name: (attrs_number, attrs_bool, attrs_string, latency_ms). Missing keys,
+    # text-typed values and undotted keys must never match (Map defaults 0/false).
+    seeds = {
+        "zero": ({"metadata.retry_count": 0}, {}, {}, 10),
+        "two": ({"metadata.retry_count": 2}, {"metadata.vip": 1}, {}, 20),
+        "three": ({"metadata.retry_count": 3}, {"metadata.vip": 0}, {}, 40),
+        "seven": ({"metadata.retry_count": 7}, {"metadata.vip": 1}, {}, 80),
+        "missing": ({}, {}, {}, 160),
+        "wrong-type": ({}, {}, {"metadata.retry_count": "2", "metadata.vip": "1"}, 320),
+        "undotted": ({"retry_count": 1}, {"vip": 1}, {}, 640),
+    }
+    for name, (numbers, flags, strings, latency) in seeds.items():
+        insert(
+            project_id=PROJECT,
+            id=name,
+            start_time=END.replace(minute=20),
+            attrs_number=numbers,
+            attrs_bool=flags,
+            attrs_string=strings,
+            latency_ms=latency,
+        )
+    body = _config(filtered=False)
+    body.update(
+        breakdowns=[],
+        time_range={"custom_start": start.isoformat(), "custom_end": end.isoformat()},
+        filters=[
+            {
+                "column_id": key,
+                "filter_config": {
+                    "col_type": "SPAN_ATTRIBUTE",
+                    "filter_type": kind,
+                    "filter_op": operation,
+                    "filter_value": value,
+                },
+            }
+        ],
+        metrics=[
+            {
+                "id": "latency",
+                "name": "latency",
+                "type": "system_metric",
+                "source": "traces",
+                "aggregation": "avg",
+                "filters": [],
+            }
+        ],
+    )
+    builder = _builder(body)
+    sql, params = builder.build_metric_query(builder.metrics[0])
+    typed_map = {"number": "attrs_number", "boolean": "attrs_bool"}[kind]
+    symbol = {"greater_than": ">", "less_than": "<", "between": "BETWEEN"}
+    tail = r"AND%\((\w+)\)s" if operation == "between" else ""
+    match = re.search(
+        rf"{typed_map}\[%\((\w+)\)s\]{symbol.get(operation, '=')}%\((\w+)\)s{tail}",
+        "".join(sql.split()),
+    )
+    assert match and params[match[1]] == key
+    bounds = [params[name] for name in match.groups()[1:]]
+    assert bounds == (value if operation == "between" else [value])
+    actual = run(sql, params)
+    assert len(actual) == 1
+    assert actual[0]["value"] == sum(seeds[n][3] for n in expected) / len(expected)

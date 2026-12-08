@@ -1,10 +1,12 @@
 import json
 import re
-from typing import Any
+from typing import Any, cast
 
 import jsonschema
 from jsonpath_ng import parse
 from jsonschema import validate
+from referencing import Registry
+from referencing.exceptions import NoSuchResource, Unresolvable
 
 
 class JsonHelper:
@@ -69,12 +71,24 @@ class JsonHelper:
         return response_json
 
 
+def _no_external(uri: str):
+    raise NoSuchResource(uri)
+
+
+# Schemas resolve local fragments, $defs and the bundled JSON Schema
+# meta-schemas only; any other $ref is reported as unresolvable instead of
+# being fetched. The installed referencing stubs omit its attrs initializer.
+_OFFLINE_REGISTRY = cast(Any, Registry)(retrieve=_no_external)
+
+
 def validate_json(json_data, schema):
     try:
-        validate(instance=json_data, schema=schema)
+        validate(instance=json_data, schema=schema, registry=_OFFLINE_REGISTRY)
         return True, None
     except jsonschema.exceptions.ValidationError as err:
         return False, str(err)
+    except Unresolvable as err:
+        return False, f"Unresolvable schema reference: {getattr(err, 'ref', err)}"
 
 
 def extract_json_path(json_data, json_path):

@@ -1,3 +1,5 @@
+from typing import Any
+
 import structlog
 from django.db import connection
 from rest_framework.parsers import JSONParser
@@ -26,7 +28,9 @@ from sdk.serializers.contracts import (
 from sdk.utils.api_errors import sdk_validation_error_response
 from simulate.models import CallExecution, TestExecution
 from simulate.models.run_test import RunTest
+from simulate.models.test_execution import EvalExplanationSummaryStatus
 from simulate.selectors.runs import user_executions
+from simulate.services.scoring_status import summary_status_as_read
 from simulate.utils.eval_summary import (
     _build_template_statistics,
     _calculate_final_template_summaries,
@@ -42,6 +46,25 @@ from tfc.utils.pagination import ExtendedPageNumberPagination
 logger = structlog.get_logger(__name__)
 
 
+def _summary_fields(execution) -> dict:
+    """The run's stored summary, its status, and whether anyone asked for it.
+
+    The summary is made only when a person presses Refresh in the app.
+    "pending" means nobody has asked since the run's verdicts last changed:
+    any stored summary is from before then, and none is on its way. A summary
+    left running by a job that is gone reads "failed", so a script stops
+    waiting for it.
+    """
+    status = summary_status_as_read(execution)
+    return {
+        "eval_explanation_summary": execution.eval_explanation_summary,
+        "eval_explanation_summary_status": status,
+        "eval_explanation_summary_requested": (
+            status != EvalExplanationSummaryStatus.PENDING
+        ),
+    }
+
+
 def _compute_latency_percentiles_sql(execution_id):
     """Compute latency percentiles using SQL instead of loading all values into memory."""
     query = """
@@ -51,6 +74,7 @@ def _compute_latency_percentiles_sql(execution_id):
         ROUND(PERCENTILE_CONT(0.99) WITHIN GROUP (ORDER BY avg_agent_latency_ms)::numeric, 1) AS p99
     FROM simulate_call_execution
     WHERE test_execution_id = %s
+      AND deleted = false
       AND avg_agent_latency_ms IS NOT NULL
     """
     with connection.cursor() as cursor:
@@ -387,10 +411,7 @@ class SimulationRunsView(APIView):
         }
 
         if include_summary:
-            result["eval_explanation_summary"] = execution.eval_explanation_summary
-            result["eval_explanation_summary_status"] = (
-                execution.eval_explanation_summary_status
-            )
+            result.update(_summary_fields(execution))
 
         return self._gm.success_response(result)
 
@@ -607,10 +628,7 @@ class SimulationAnalyticsView(APIView):
         }
 
         if include_summary:
-            result["eval_explanation_summary"] = execution.eval_explanation_summary
-            result["eval_explanation_summary_status"] = (
-                execution.eval_explanation_summary_status
-            )
+            result.update(_summary_fields(execution))
 
         output = AnalyticsResponseSerializer(result).data
         return self._gm.success_response(output)
@@ -659,7 +677,7 @@ class SimulationAnalyticsView(APIView):
                 metric_keys[metric] = key
                 used_keys.add(key)
 
-        eval_averages = {}
+        eval_averages: dict[str, Any] = {}
         for (
             _metric_id,
             metric_name,
@@ -670,7 +688,9 @@ class SimulationAnalyticsView(APIView):
         ) in eval_rows:
             if output_type in ("Pass/Fail", "score"):
                 field_name = metric_keys[(_metric_id, metric_name, output_type, "avg")]
-                eval_averages[field_name] = float(avg_value) if avg_value else 0
+                eval_averages[field_name] = (
+                    float(avg_value) if avg_value is not None else None
+                )
             elif output_type == "choices" and choice_value is not None:
                 base_name = metric_keys[
                     (_metric_id, metric_name, output_type, "choices")

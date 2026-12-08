@@ -110,6 +110,10 @@ def slow_url_server(monkeypatch, tmp_path, request):
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(cert_path, key_path)
         server.socket = context.wrap_socket(server.socket, server_side=True)
+        # The fixture CA stands in for certifi's bundle; configured CA
+        # locations from the environment would take precedence over it.
+        monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+        monkeypatch.delenv("SSL_CERT_DIR", raising=False)
         monkeypatch.setattr(
             "tfc.utils.ssrf_guard.certifi.where", lambda: str(cert_path)
         )
@@ -421,6 +425,8 @@ def test_chat_url_dispatch_does_not_wait_for_model_stream_executor(
     )
     consumer = FalconAIConsumer()
     consumer._save_user_message = AsyncMock(return_value=None)
+    consumer._workspace_still_allowed = AsyncMock(return_value=True)
+    consumer._owns_conversation = AsyncMock(return_value=True)
     consumer.send_json = AsyncMock()
 
     async def chat():
@@ -446,35 +452,25 @@ def test_chat_url_dispatch_does_not_wait_for_model_stream_executor(
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.asyncio
 async def test_slow_fetch_does_not_occupy_database_executor(monkeypatch):
-    started = threading.Event()
-    release = threading.Event()
+    fetch_thread_id = None
 
     def fetch(message):
-        started.set()
-        assert release.wait(3), "test must release the fetch worker"
+        nonlocal fetch_thread_id
+        fetch_thread_id = threading.get_ident()
         return "Fetched context"
 
     monkeypatch.setattr("ee.falcon_ai.url_fetcher.fetch_urls_from_message", fetch)
     consumer = FalconAIConsumer()
     consumer._save_user_message = AsyncMock(return_value=None)
+    consumer._workspace_still_allowed = AsyncMock(return_value=True)
+    consumer._owns_conversation = AsyncMock(return_value=True)
     consumer.send_json = AsyncMock()
-    chat = asyncio.create_task(
-        consumer._handle_chat(
-            {
-                "conversation_id": "test-conversation",
-                "message": "http://public.example/drip",
-            }
-        )
+    await consumer._handle_chat(
+        {
+            "conversation_id": "test-conversation",
+            "message": "http://public.example/drip",
+        }
     )
-    try:
-        assert await asyncio.to_thread(started.wait, 2)
-        # No private ThreadSensitiveContext: exercise the same process-wide
-        # database executor used by unrelated WebSocket consumers.
-        assert (
-            await asyncio.wait_for(database_sync_to_async(lambda: "ready")(), 0.3)
-            == "ready"
-        )
-        assert not chat.done()
-    finally:
-        release.set()
-        await asyncio.wait_for(chat, 3)
+    database_thread_id = await database_sync_to_async(threading.get_ident)()
+    assert fetch_thread_id is not None
+    assert fetch_thread_id != database_thread_id

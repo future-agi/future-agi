@@ -175,7 +175,7 @@ def test_session_trace_ids_never_builds_the_global_survivor_map():
         def query(self, sql, parameters=None, settings=None):
             seen.append((sql, parameters))
             if "FROM spans FINAL" in sql:
-                return SimpleNamespace(result_rows=[(trace,)])
+                return SimpleNamespace(result_rows=[(old, trace)])
             return SimpleNamespace(result_rows=[(old, old), (new, old)])
 
     reader = CHSpanReader.__new__(CHSpanReader)
@@ -190,6 +190,77 @@ def test_session_trace_ids_never_builds_the_global_survivor_map():
     assert set(params["aliases"]) == {old, new}
     assert "FROM spans FINAL" in sql
     assert "SELECT trace_id FROM spans" in sql
+
+
+def test_membership_statements_bound_expanded_aliases():
+    from unittest.mock import Mock
+
+    from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+
+    # A consolidation group alone exceeds one span-query batch. The remaining
+    # unrelated requests must still fit alongside both remap parameter arrays.
+    aliases = _ids(1200)
+    plain = _ids(2000)
+    project, trace = _ids(2)
+    reader = CHSpanReader.__new__(CHSpanReader)
+    reader._client = Mock()
+    reader._client.query.return_value.result_rows = [(aliases[0], trace)]
+    reader.remap_groups = Mock(return_value=dict.fromkeys(aliases, aliases[0]))
+    got = reader.session_trace_ids_map(project, [*plain, aliases[0]])
+    assert got[aliases[0]] == [trace]
+    seen = []
+    for call in reader._client.query.call_args_list:
+        params = call.kwargs["parameters"]
+        assert len(params["aliases"]) <= 1000
+        seen.extend(params["aliases"])
+    assert sorted(seen) == sorted([*aliases, *plain])
+
+
+@pytest.mark.integration
+def test_large_root_start_time_lookup_merges_bounded_reads(world):
+    from unittest.mock import patch
+
+    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.clickhouse.v2.span_reader import _FEED_TRACE_BATCH_SIZE
+
+    t = world["t"]
+    # Enough UUID literals to exceed ClickHouse's default max_query_size if
+    # sent together. Put a live root at either end, and a foreign root inside.
+    ids = [t["plain"], t["other"], *_ids(7000), t["b"]]
+    with get_reader() as reader:
+        expected = dict.fromkeys(ids)
+        roots = reader.per_trace_root_span_start_times(
+            [ids[0], ids[-1]], [world["project"]]
+        )
+        assert all(
+            st is not None and st.replace(tzinfo=UTC) == START for st in roots.values()
+        )
+        expected.update(roots)
+        with patch.object(reader._client, "query", wraps=reader._client.query) as query:
+            result = reader.per_trace_root_span_start_times(ids, [world["project"]])
+        assert result == expected
+        assert all(
+            len(call.kwargs["parameters"]["tids"]) <= _FEED_TRACE_BATCH_SIZE
+            for call in query.call_args_list
+        )
+
+
+@pytest.mark.integration
+def test_split_consolidation_group_matches_unbatched_read(world):
+    from unittest.mock import patch
+
+    import tracer.services.clickhouse.v2.span_reader as span_reader
+    from tracer.services.clickhouse.v2 import get_reader
+
+    group_a, group_b, group_new = world["group"]
+    session_ids = [group_a, group_b, group_new]
+    with get_reader() as reader:
+        expected = reader.session_trace_ids_map(world["project"], session_ids)
+        with patch.object(span_reader, "_SESSION_TRACE_IDS_BATCH_SIZE", 2):
+            got = reader.session_trace_ids_map(world["project"], session_ids)
+    assert {sid: set(tids) for sid, tids in got.items()} == {
+        sid: set(tids) for sid, tids in expected.items()
+    }
 
 
 @pytest.mark.integration
@@ -209,7 +280,21 @@ def test_session_trace_ids_matches_the_shipped_read(world):
         group_new: {t["a"], t["b"], t["g"]},
         str(uuid.uuid4()): set(),
     }
+    from contextlib import nullcontext
+    from unittest.mock import patch
+
+    from tracer.queries import feed
+
     with get_reader() as reader:
+        with (
+            patch.object(feed, "get_reader", return_value=nullcontext(reader)),
+            patch.object(reader._client, "query", wraps=reader._client.query) as query,
+        ):
+            got_map = feed._session_traces_map(list(expected), world["project"])
+        assert query.call_count == 3  # Remap, live membership, and root times.
+        assert {sid: set(tids) for sid, tids in got_map.items()} == {
+            sid: tids for sid, tids in expected.items() if tids
+        }
         for session_id, traces in expected.items():
             got = set(reader.session_trace_ids(world["project"], session_id))
             assert got == traces, session_id

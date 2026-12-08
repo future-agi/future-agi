@@ -20,6 +20,9 @@ const (
 	// keyTypeCodingAgent is a coding agent's key: it makes only its fix loop's
 	// API calls and never sends traces.
 	keyTypeCodingAgent = "coding_agent"
+	// keyTypeRLTrainer is an RL trainer's key: it calls only the RL front door
+	// and never sends traces.
+	keyTypeRLTrainer = "rl_trainer"
 
 	// resourceMarkKey is written on every routed resource so that downstream
 	// conversion treats the spans as simulated; its value is resourceMarkValue.
@@ -227,6 +230,9 @@ func (a *Authenticator) RouteSimulation(
 		// retry authenticates again.
 		a.cache.addProjectsScoped(cacheKey, result, resolved)
 	}
+	// The hidden project, newly mapped or already known, is marked in use, so
+	// the PII settings refresh keeps reading its setting.
+	a.pii.touch(projectID, true, a.now())
 
 	for i := 0; i < rss.Len(); i++ {
 		attrs := rss.At(i).Resource().Attributes()

@@ -22,7 +22,10 @@ import TagEditor from "./TagEditor";
 import { buildProjectListApiFilters } from "./common";
 import { toValidDate } from "src/utils/format-time";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
-import { readObserveProjectPage } from "src/api/project/observe-project-list";
+import {
+  OBSERVE_PROJECTS_DEFAULT_VIEW,
+  observeProjectsPageQuery,
+} from "src/api/project/observe-project-list";
 
 // ── Helpers ──
 
@@ -44,6 +47,24 @@ function getHealthColor(lastActive, theme) {
   return theme.palette.text.disabled;
 }
 
+function isCurrentUtcHour(value, now = new Date()) {
+  const parsed = toValidDate(value);
+  return (
+    parsed !== null &&
+    parsed.getUTCFullYear() === now.getUTCFullYear() &&
+    parsed.getUTCMonth() === now.getUTCMonth() &&
+    parsed.getUTCDate() === now.getUTCDate() &&
+    parsed.getUTCHours() === now.getUTCHours()
+  );
+}
+
+function formatLastActive(value, { hourly = false } = {}) {
+  const parsed = toValidDate(value);
+  if (!parsed) return null;
+  if (hourly && isCurrentUtcHour(parsed)) return "Within the last hour";
+  return formatDistanceToNow(parsed, { addSuffix: true });
+}
+
 // ── API ──
 
 // ── Component ──
@@ -63,8 +84,10 @@ const ObserveListView = forwardRef(
     const navigate = useNavigate();
     const theme = useTheme();
 
-    const [page, setPage] = useState(0);
-    const [pageSize, setPageSize] = useState(25);
+    const [page, setPage] = useState(OBSERVE_PROJECTS_DEFAULT_VIEW.page);
+    const [pageSize, setPageSize] = useState(
+      OBSERVE_PROJECTS_DEFAULT_VIEW.pageSize,
+    );
     const [sorting, setSorting] = useState([{ id: "last_active", desc: true }]);
     const [rowSelection, setRowSelection] = useState({});
 
@@ -91,32 +114,17 @@ const ObserveListView = forwardRef(
       error,
       refetch,
     } = useQuery({
-      queryKey: [
-        "observe-projects",
-        {
-          search: debouncedSearch,
-          page,
-          pageSize,
-          sortBy,
-          sortOrder,
-          apiFilters,
-        },
-      ],
-      queryFn: ({ signal }) =>
-        readObserveProjectPage({
-          signal,
-          params: {
-            name: debouncedSearch || null,
-            page_number: page,
-            page_size: pageSize,
-            sort_by: sortBy,
-            sort_direction: sortOrder,
-            ...(apiFilters && { filters: apiFilters }),
-          },
-        }),
-      retry: false,
+      // Same builder as the page wrapper's count, so the first view is one
+      // request shared by both.
+      ...observeProjectsPageQuery({
+        search: debouncedSearch,
+        page,
+        pageSize,
+        sortBy,
+        sortOrder,
+        apiFilters,
+      }),
       placeholderData: keepPreviousData,
-      staleTime: 30_000,
     });
 
     const items = apiData?.rows || [];
@@ -212,7 +220,20 @@ const ObserveListView = forwardRef(
           header: "Tags",
           size: 150,
           enableSorting: false,
-          cell: ({ row }) => <TagEditor projectId={row.original.id} />,
+          // The list row already carries the project's tags; passing them
+          // stops each row from reading /tracer/project/:id/ on its own.
+          // A failed list refresh keeps the last rows, so their tags may be
+          // out of date: the cell says so and pauses edits.
+          cell: ({ row }) => (
+            <TagEditor
+              projectId={row.original.id}
+              projectName={row.original.name}
+              tags={Array.isArray(row.original.tags) ? row.original.tags : []}
+              variant="list"
+              listRefreshFailed={isError}
+              onRetryList={() => refetch()}
+            />
+          ),
         },
         {
           // id matches the data field so getValue() resolves; fall back to
@@ -231,8 +252,9 @@ const ObserveListView = forwardRef(
               );
             }
             // Validity-aware fallback: an unparseable last_active must not win over a valid updated_at.
+            const activityDate = toValidDate(getValue());
             const parsed =
-              toValidDate(getValue()) ?? toValidDate(row.original?.updated_at);
+              activityDate ?? toValidDate(row.original?.updated_at);
             const color = getHealthColor(parsed, theme);
             if (!parsed) return null;
             return (
@@ -247,14 +269,18 @@ const ObserveListView = forwardRef(
                   }}
                 />
                 <Typography variant="body2" noWrap sx={{ fontSize: 12 }}>
-                  {formatDistanceToNow(parsed, { addSuffix: true })}
+                  {formatLastActive(parsed, {
+                    hourly:
+                      activityDate !== null &&
+                      row.original.activity_query_exact === false,
+                  })}
                 </Typography>
               </Box>
             );
           },
         },
       ],
-      [theme],
+      [theme, isError, refetch],
     );
 
     /* Nothing traced yet — not a search or filter that matched nothing. */

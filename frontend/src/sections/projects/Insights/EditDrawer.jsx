@@ -13,6 +13,7 @@ import {
 } from "@mui/material";
 import { useQueryClient } from "@tanstack/react-query";
 import Iconify from "src/components/iconify";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import ScopeFilterBar from "src/sections/projects/ScopeFilterBar";
 import { insightsKeys, patchConfig } from "./insightsApi";
 import { formatCount } from "./insightsFormat";
@@ -82,11 +83,13 @@ export default function EditDrawer({
   open,
   projectId,
   config,
+  hasRun = false,
   scopeLabel,
   onClose,
   onRunNow,
 }) {
   const queryClient = useQueryClient();
+  const { inHub } = useInsightsHub();
   const [draft, setDraft] = useState(() => fromConfig(config));
   const [result, setResult] = useState(null); // {missed: [...]}
   const saving = useCancellable("The report could not be saved.");
@@ -145,7 +148,7 @@ export default function EditDrawer({
           }}
         >
           <Box sx={{ flex: 1 }}>
-            <Typography variant="subtitle1" component="h2">
+            <Typography variant="m2" component="h2" fontWeight={600}>
               Edit report
             </Typography>
             <Typography variant="caption" color="text.secondary">
@@ -153,7 +156,7 @@ export default function EditDrawer({
             </Typography>
           </Box>
           <IconButton aria-label="Close" onClick={onClose} size="small">
-            <Iconify icon="mdi:close" width={18} />
+            <Iconify icon="solar:close-linear" width={18} />
           </IconButton>
         </Stack>
         <Box sx={{ flex: 1, overflowY: "auto", px: 2.5, py: 2.5 }}>
@@ -325,7 +328,12 @@ export default function EditDrawer({
                 <Alert
                   severity="success"
                   action={
-                    <Button color="inherit" size="small" onClick={onRunNow}>
+                    <Button
+                      variant="outlined"
+                      color="inherit"
+                      size="small"
+                      onClick={onRunNow}
+                    >
                       Run now
                     </Button>
                   }
@@ -351,13 +359,15 @@ export default function EditDrawer({
           }}
         >
           <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>
-            {problem}
+            {/* In the hub, a saved edit never touches the run on screen. */}
+            {problem || (inHub && hasRun ? "This run stays as it is." : "")}
           </Typography>
           <Button color="inherit" onClick={onClose}>
             Close
           </Button>
           <Button
             variant="contained"
+            color="primary"
             onClick={save}
             disabled={busy || Boolean(problem)}
           >
@@ -373,6 +383,7 @@ EditDrawer.propTypes = {
   open: PropTypes.bool.isRequired,
   projectId: PropTypes.string,
   config: PropTypes.object.isRequired,
+  hasRun: PropTypes.bool,
   scopeLabel: PropTypes.string,
   onClose: PropTypes.func.isRequired,
   onRunNow: PropTypes.func.isRequired,

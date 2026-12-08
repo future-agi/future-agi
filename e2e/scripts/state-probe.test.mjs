@@ -83,11 +83,57 @@ for (const [name, options, expectedHost, expectedDatabase] of [
       headers: {
         "X-ClickHouse-User": "default",
         "X-ClickHouse-Key": "attached-password",
+        connection: "close",
       },
     });
     assert.deepEqual(calls[1].init.headers, calls[0].init.headers);
     assert.equal(calls[1].url.origin, source);
     assert.equal(calls[1].url.searchParams.get("database"), "source_db");
+  });
+}
+
+// fetch's own shape for a failed request: TypeError("fetch failed", { cause }).
+const fetchFailed = (code) =>
+  new TypeError("fetch failed", {
+    cause: Object.assign(new Error("other side closed"), { code }),
+  });
+
+for (const [name, failures, outcome] of [
+  ["retries a read once when the socket closed under it", ["UND_ERR_SOCKET"], 2],
+  ["retries a read once after a connection reset", ["ECONNRESET"], 2],
+  [
+    "gives up after the one retry",
+    ["UND_ERR_SOCKET", "UND_ERR_SOCKET"],
+    "UND_ERR_SOCKET",
+  ],
+  ["does not retry a refused connection", ["ECONNREFUSED"], "ECONNREFUSED"],
+]) {
+  test(`probe ${name}`, async (t) => {
+    const probe = new StateProbe({
+      api: {},
+      chUrl: source,
+      chDatabase: "source_db",
+      chPassword: "attached-password",
+      pgUrl: "postgresql://unused:unused@localhost:1/unused",
+    });
+    t.after(() => probe.dispose());
+    const queued = [...failures];
+    const calls = [];
+    t.mock.method(globalThis, "fetch", async (url, init) => {
+      calls.push(init);
+      const code = queued.shift();
+      if (code) throw fetchFailed(code);
+      return new Response('{"id":"1"}\n');
+    });
+    const read = probe.ch("SELECT id FROM spans");
+    if (typeof outcome === "number") {
+      assert.deepEqual(await read, [{ id: "1" }]);
+      assert.equal(calls.length, outcome);
+      assert.deepEqual(calls[1], calls[0]);
+    } else {
+      await assert.rejects(read, (err) => err.cause?.code === outcome);
+      assert.equal(calls.length, outcome === "ECONNREFUSED" ? 1 : 2);
+    }
   });
 }
 

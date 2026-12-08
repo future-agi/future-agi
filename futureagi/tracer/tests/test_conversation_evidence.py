@@ -242,6 +242,33 @@ def test_dossier_keeps_the_call_once_with_timed_turns_and_tool_activity():
     assert not {"+15550100", "+15550101"} & set(json.dumps(dossier).split('"'))
 
 
+def test_dossier_of_a_redacted_call_labels_no_masked_value_as_a_call_number():
+    # A redacting project stores both call numbers, and any other number the
+    # scrubber masked, as the same token.
+    raw_log = {
+        **RAW_LOG,
+        "from_number": "<PHONE_NUMBER>",
+        "to_number": "<PHONE_NUMBER>",
+        "retell_llm_dynamic_variables": {
+            "greeting_line": "Hello, this is the scheduler.",
+            "transfer_phone": "<PHONE_NUMBER>",
+        },
+        "collected_dynamic_variables": {"callback_phone": "<PHONE_NUMBER>"},
+    }
+
+    dossier = conversation_dossier(_span(attrs={"raw_log": json.dumps(raw_log)}))
+
+    # The masked transfer target stays masked: it is not a participant's number.
+    assert dossier["variables"] == {
+        "configured": {
+            "greeting_line": "Hello, this is the scheduler.",
+            "transfer_phone": "<PHONE_NUMBER>",
+        },
+        "collected": {"callback_phone": "<PHONE_NUMBER>"},
+    }
+    assert "[number of a call participant]" not in json.dumps(dossier)
+
+
 def test_dossier_carries_the_provider_log_issues_when_the_log_was_read():
     issues = [{"at": 12.5, "level": "error", "message": "model response timed out"}]
     read = conversation_dossier(

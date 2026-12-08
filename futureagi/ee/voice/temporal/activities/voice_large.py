@@ -31,7 +31,7 @@ from asgiref.sync import sync_to_async
 from django.db import close_old_connections
 from temporalio import activity
 
-from ee.voice.exceptions import VapiApiError
+from ee.voice.exceptions import VapiApiError, VapiCallDataFetchError
 from simulate.models.test_execution import CallExecution, TestExecution
 from simulate.semantics import CallType
 from simulate.temporal.types.activities import (
@@ -213,6 +213,9 @@ async def initiate_call(input: InitiateCallInput) -> InitiateCallOutput:
                 # and Bland dispatch through one call. Each engine's
                 # create_outbound_call returns a payload with an "id" key.
                 from tracer.models.observability_provider import ProviderChoices
+                from tracer.services.simulation_mark import (
+                    simulation_provider_metadata,
+                )
 
                 try:
                     user_vsm = VoiceServiceManager(
@@ -227,9 +230,12 @@ async def initiate_call(input: InitiateCallInput) -> InitiateCallOutput:
                         from_phone_number=user_phone,
                         to_phone_number=setup_result.phone_number,
                         metadata={
+                            **metadata,
                             "test_type": "outbound_simulation",
                             "call_id": input.call_id,
-                            **metadata,
+                            **simulation_provider_metadata(
+                                call_execution_id=str(input.call_id)
+                            ),
                         },
                     )
                     provider_call_id = trigger_response.get("id")
@@ -415,6 +421,25 @@ async def monitor_call_until_complete(input: MonitorCallInput) -> MonitorCallOut
         )
 
 
+def _can_replace_livekit_breakdown(usage: dict, existing: dict) -> bool:
+    """A retry can add measurements, but must not drop a previously priced quantity."""
+    measured = False
+    for stage, quantities in (
+        ("stt", {"duration"}),
+        ("llm", {"prompt_tokens", "completion_tokens"}),
+        ("tts", {"characters"}),
+    ):
+        previous = existing.get(stage, {})
+        current = usage.get(stage, {})
+        if not previous and not current:
+            continue
+        observed = quantities.intersection(current)
+        if not observed or not quantities.intersection(previous).issubset(observed):
+            return False
+        measured = True
+    return measured
+
+
 @activity.defn(name="fetch_and_persist_call_result")
 async def fetch_and_persist_call_result(
     input: FetchAndPersistCallResultInput,
@@ -490,18 +515,24 @@ async def fetch_and_persist_call_result(
                 f"fetching and storing call data for {input.call_id}",
             )
 
-            (
-                message_count,
-                has_agent_message,
-                has_customer_message,
-            ) = await voice_manager.fetch_and_store_call_data(
-                call_execution_id=input.call_id,
-                provider_call_id=input.provider_call_id,
-                status=input.status,
-                duration_seconds=input.duration_seconds,
-                end_reason=input.end_reason,
-                provider_data=input.provider_data,
-            )
+            async def store_call_data(provider_call_id):
+                return await voice_manager.fetch_and_store_call_data(
+                    call_execution_id=input.call_id,
+                    provider_call_id=provider_call_id,
+                    status=input.status,
+                    duration_seconds=input.duration_seconds,
+                    end_reason=input.end_reason,
+                    provider_data=input.provider_data,
+                )
+
+            try:
+                stored = await store_call_data(input.provider_call_id)
+            except VapiCallDataFetchError:
+                if not input.allow_missing_provider_data:
+                    raise
+                # Failed/cancelled call cleanup must still persist its terminal status.
+                stored = await store_call_data("")
+            message_count, has_agent_message, has_customer_message = stored
 
             activity.logger.info(
                 f"Stored call data for {input.call_id}: "
@@ -625,10 +656,9 @@ async def fetch_and_persist_call_result(
                 provider_data = call.provider_call_data or {}
                 cost_breakdown = {}
 
-                if "livekit" in provider_data:
-                    usage = provider_data["livekit"].get("usage", {})
+                if costs.usage_snapshot is not None:
                     for category in ("stt", "llm", "tts"):
-                        cat_data = usage.get(category, {})
+                        cat_data = costs.usage_snapshot.get(category, {})
                         cost_value = getattr(costs, category, 0.0)
                         if cat_data or cost_value:
                             cost_breakdown[category] = {
@@ -647,7 +677,12 @@ async def fetch_and_persist_call_result(
                     )
                     cost_breakdown = vapi_metrics.cost_breakdown or {}
 
-                if cost_breakdown:
+                if cost_breakdown and (
+                    costs.usage_snapshot is None
+                    or _can_replace_livekit_breakdown(
+                        costs.usage_snapshot, call.customer_cost_breakdown or {}
+                    )
+                ):
                     call.customer_cost_breakdown = cost_breakdown
                     update_fields.append("customer_cost_breakdown")
 
@@ -752,6 +787,10 @@ async def fetch_and_persist_call_result(
             success=False,
             error=f"Call not found: {input.call_id}",
         )
+
+    except VapiCallDataFetchError:
+        # Only retry the provider read, not errors after transcript insertion.
+        raise
 
     except Exception as e:
         activity.logger.error(f"Failed to fetch and persist call result: {str(e)}")

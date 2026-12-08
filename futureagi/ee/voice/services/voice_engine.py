@@ -185,17 +185,21 @@ class VoiceServiceBlueprint(ABC):
                         logger.info(
                             f"Max retries ({max_retries}) exceeded for rate limit"
                         )
-                        raise Exception("Rate limit exceeded.")
+                        raise requests.HTTPError(
+                            "Rate limit exceeded.", response=response
+                        )
 
                 return response
 
             except Exception as e:
                 if attempt == max_retries - 1:
-                    logger.error(f"Error in API request: {str(e)}")
+                    logger.error("voice_request_failed", error_type=type(e).__name__)
                     raise
                 else:
                     logger.warning(
-                        f"Attempt {attempt + 1} failed: {str(e)}. Retrying..."
+                        "voice_request_retry",
+                        attempt=attempt + 1,
+                        error_type=type(e).__name__,
                     )
                     time.sleep(retry_delay)
 

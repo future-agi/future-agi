@@ -7,6 +7,7 @@ from pydantic import Field
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.formatting import key_value_block, section
 from ai_tools.registry import register_tool
+from ai_tools.tools.tracing._scope import project_scope_q
 
 
 class SubmitTraceFindingInput(PydanticBaseModel):
@@ -106,11 +107,12 @@ class SubmitTraceFindingTool(BaseTool):
                 f"Invalid impact '{params.impact}'. Must be HIGH, MEDIUM, or LOW."
             )
 
-        # Verify trace access
+        # Verify trace access: the trace's project must be in the caller's
+        # organization and workspace; a trace outside them answers like an
+        # unknown id.
         try:
             trace = Trace.objects.select_related("project").get(
-                id=params.trace_id,
-                project__organization=context.organization,
+                project_scope_q(context), id=params.trace_id
             )
         except Trace.DoesNotExist:
             return ToolResult.not_found("Trace", str(params.trace_id))
@@ -124,6 +126,7 @@ class SubmitTraceFindingTool(BaseTool):
                     analysis = TraceErrorAnalysis.objects.get(
                         id=params.analysis_id,
                         trace=trace,
+                        project=trace.project,
                     )
                 except TraceErrorAnalysis.DoesNotExist:
                     # Invalid analysis_id — create a new one

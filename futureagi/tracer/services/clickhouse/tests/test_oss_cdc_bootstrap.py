@@ -52,7 +52,26 @@ ADDS = {
         "JSONExtractString(JSONExtractString(config), 'dataset_id')",
     ),
 }
-MIGRATION_NAMES = ("cdc_001_catalog_target_fields.sql", "cdc_002_usage_eval_fields.sql")
+AGENT_FIELDS = {
+    ("simulate_agent_definition", "found_checked_at"): (
+        "Nullable(DateTime64(6))",
+        "",
+        "",
+    ),
+    ("simulate_agent_definition", "production_project_id"): ("Nullable(UUID)", "", ""),
+    ("simulate_agent_definition", "source_checked_at"): (
+        "Nullable(DateTime64(6))",
+        "",
+        "",
+    ),
+}
+EVAL_FIELDS = list(ADDS)[3:]
+ADDS.update(AGENT_FIELDS)
+MIGRATION_NAMES = (
+    "cdc_001_catalog_target_fields.sql",
+    "cdc_002_usage_eval_fields.sql",
+    "cdc_003_agent_definition_fields.sql",
+)
 # Deliberately synthetic transport headers, NOT claimed ClickHouse inference of
 # the packaged views. Keep independent of install()'s physical metadata and of
 # production parsing. Only a later real server probe can qualify actual types.
@@ -515,8 +534,10 @@ def test_exact_create_upgrade_dependent_order_and_postverify_then_noop():
         + [("CREATE", "schema_versions")]
         + [("ADD", t, c) for t, c in list(ADDS)[:3]]
         + [("RECORD", upgrade.MIGRATION_NAME)]
-        + [("ADD", t, c) for t, c in list(ADDS)[3:]]
+        + [("ADD", t, c) for t, c in EVAL_FIELDS]
         + [("RECORD", "cdc_002_usage_eval_fields.sql")]
+        + [("ADD", t, c) for t, c in AGENT_FIELDS]
+        + [("RECORD", MIGRATION_NAMES[2])]
         + [("CREATE", n) for n in DEPENDENT_NAMES]
     )
     first_write = next(i for i, e in enumerate(client.events) if e[0] == "CREATE")
@@ -545,7 +566,7 @@ def test_known_old_columns_only_get_named_upgrade(ledger):
 def test_complete_physical_schema_with_no_record_is_recorded_once():
     client = MemoryClient(complete=True)
     assert run(client).upgrade_applied
-    assert len([w for w in client.writes if w[0] == "RECORD"]) == 2
+    assert len([w for w in client.writes if w[0] == "RECORD"]) == 3
     assert not run(client).upgrade_applied
 
 
@@ -1533,7 +1554,7 @@ def test_recorded_first_migration_does_not_block_missing_second_fields(present_m
     client = MemoryClient(complete=True, ledger=True)
     second = "cdc_002_usage_eval_fields.sql"
     del client.versions[second]
-    eval_fields = list(ADDS)[3:]
+    eval_fields = EVAL_FIELDS
     for bit, (table, column) in enumerate(eval_fields):
         if not present_mask & (1 << bit):
             del client.columns[table][column]
@@ -1557,14 +1578,14 @@ def test_one_recorded_migration_does_not_mask_the_others_missing_column(migratio
     client = MemoryClient(complete=True, ledger=True)
     other = next(name for name in MIGRATION_NAMES if name != migration)
     del client.versions[other]
-    key = list(ADDS)[0 if migration == MIGRATION_NAMES[0] else 3]
+    key = next(iter(upgrade.MIGRATIONS[migration]))
     del client.columns[key[0]][key[1]]
     with pytest.raises(core.BootstrapError, match="missing/unexpected columns"):
         run(client)
     assert client.writes == []
 
 
-@pytest.mark.parametrize("column", [key[1] for key in list(ADDS)[3:]])
+@pytest.mark.parametrize("column", [key[1] for key in EVAL_FIELDS])
 def test_second_migration_failure_preserves_first_record_and_never_creates_dependents(
     column,
 ):
@@ -1593,7 +1614,7 @@ def test_wrong_second_migration_hash_blocks_even_the_first_add():
     assert client.writes == []
 
 
-@pytest.mark.parametrize("column", [key[1] for key in list(ADDS)[3:]])
+@pytest.mark.parametrize("column", [key[1] for key in EVAL_FIELDS])
 def test_ignored_eval_add_is_detected_and_never_retried_behind_a_record(column):
     client = MemoryClient(old=True)
     client.remove("dataset_cells")
@@ -1630,7 +1651,9 @@ def test_lost_eval_history_ack_is_reconciled_before_explicit_retry(stored):
     client.insert = original_insert
     assert run(client).created == ("dataset_cells",)
     new_adds = [event for event in client.writes[len(before) :] if event[0] == "ADD"]
-    assert new_adds == ([] if stored else [("ADD", t, c) for t, c in list(ADDS)[3:]])
+    assert new_adds == ([] if stored else [("ADD", t, c) for t, c in EVAL_FIELDS]) + [
+        ("ADD", t, c) for t, c in AGENT_FIELDS
+    ]
 
 
 def source_client():
@@ -1646,7 +1669,7 @@ def source_client():
     for name in LANDING_NAMES:
         fields = []
         for column in core._table(client.create[name])[0]:
-            if column.startswith("_peerdb_") or (name, column) in list(ADDS)[3:]:
+            if column.startswith("_peerdb_") or (name, column) in EVAL_FIELDS:
                 continue
             data_type = {
                 "id": "Int64" if name == "usage_apicalllog" else "UUID",
@@ -1654,7 +1677,7 @@ def source_client():
                 "target_speaks_first": "Nullable(Bool)",
                 "prompt_tokens": "Nullable(Int32)",
                 "pass_rate": "Nullable(Decimal(5,2))",
-            }.get(column, "String")
+            }.get(column, AGENT_FIELDS.get((name, column), ("String",))[0])
             fields.append((column, data_type))
         profiles[name] = core.SourceTable(tuple(fields), ("id",))
         # Actual metadata is separate from the production inspection generator.
@@ -1701,11 +1724,13 @@ def test_source_owned_applies_only_derived_columns_then_dependents_and_repeat_no
     assert result == core.BootstrapResult(tuple(DEPENDENT_NAMES), True)
     assert client.writes == [
         ("CREATE", "schema_versions"),
-        *[("ADD", t, c) for t, c in list(ADDS)[3:]],
+        *[("ADD", t, c) for t, c in EVAL_FIELDS],
         ("RECORD", MIGRATION_NAMES[1]),
+        *[("ADD", t, c) for t, c in AGENT_FIELDS],
+        ("RECORD", MIGRATION_NAMES[2]),
         *[("CREATE", name) for name in DEPENDENT_NAMES],
     ]
-    assert set(client.versions) == {MIGRATION_NAMES[1]}
+    assert set(client.versions) == set(MIGRATION_NAMES[1:])
     for name, columns in source_before.items():
         assert all(client.columns[name][c] == shape for c, shape in columns.items())
     before = list(client.writes)
@@ -1907,3 +1932,63 @@ def test_source_owned_source_read_failure_has_no_canonical_fallback():
     with pytest.raises(PermissionError):
         run_source(client)
     assert client.writes == []
+
+
+def _add_040_span_columns(client, names=None):
+    for name in names or core._TRAJECTORY_SPAN_COLUMNS:
+        typ, kind, expr = core._column(
+            core._tokens(core._TRAJECTORY_SPAN_COLUMNS[name])
+        )
+        client.columns["spans"][name] = (" ".join(typ), kind, " ".join(expr))
+
+
+def test_spans_with_all_six_hand_applied_040_columns_are_accepted():
+    """An operator may apply 040 by hand; the next OSS boot must still pass."""
+    client = MemoryClient(complete=True, ledger=True)
+    client.mappings = tuple((f"mirror_{name}", name) for name in LANDING_NAMES)
+    _add_040_span_columns(client)
+    assert run(client) == core.BootstrapResult((), False)
+    assert client.writes == []
+
+
+@pytest.mark.parametrize(
+    "names", [("payload_encoding",), tuple(core._TRAJECTORY_SPAN_COLUMNS)[:5]]
+)
+def test_spans_with_partial_040_columns_fail_closed(names):
+    client = MemoryClient(complete=True, ledger=True)
+    client.mappings = tuple((f"mirror_{name}", name) for name in LANDING_NAMES)
+    _add_040_span_columns(client, names)
+    with pytest.raises(core.BootstrapError, match="partial 040"):
+        run(client)
+    assert client.writes == []
+
+
+def test_spans_040_column_with_a_different_definition_fails_closed():
+    client = MemoryClient(complete=True, ledger=True)
+    client.mappings = tuple((f"mirror_{name}", name) for name in LANDING_NAMES)
+    _add_040_span_columns(client)
+    client.columns["spans"]["payload_encoding"] = ("String", "DEFAULT", "'x'")
+    with pytest.raises(core.BootstrapError, match="spans"):
+        run(client)
+    assert client.writes == []
+
+
+@pytest.mark.parametrize("field", [c for _, c in AGENT_FIELDS])
+def test_incompatible_agent_source_type_blocks_all_writes(field):
+    client = source_client()
+    snapshot = client.inspect_source()
+    name = "simulate_agent_definition"
+    table = snapshot.tables[name]
+    snapshot.tables[name] = core.SourceTable(
+        tuple((c, "String" if c == field else t) for c, t in table.columns),
+        table.primary_key,
+    )
+    del client.columns[name][field]
+    client.inspect_source = lambda: snapshot
+    before = copy.deepcopy((client.columns, client.versions))
+    with pytest.raises(
+        core.BootstrapError, match=f"{name}.{field}: expected PostgreSQL mapping"
+    ):
+        run_source(client)
+    assert client.writes == []
+    assert (client.columns, client.versions) == before

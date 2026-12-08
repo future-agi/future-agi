@@ -182,9 +182,14 @@ class ReleaseImageAssemblyTests(unittest.TestCase):
         self.assertEqual(build["runs-on"],
                          "${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}")
         self.assertEqual(build["strategy"]["matrix"]["arch"], "${{ fromJSON(inputs.arches) }}")
-        exports = [step for step in self.steps
+        uploads = [step for step in self.steps
                    if step.get("uses", "").startswith("actions/upload-artifact@")]
+        # Besides the digests, each leg uploads only its image scan report.
+        exports = [step for step in uploads
+                   if step["with"]["name"].startswith("digests_")]
         self.assertEqual(len(exports), 1)
+        self.assertEqual([step["with"]["name"] for step in uploads if step not in exports],
+                         ["image-scan-${{ inputs.cache-scope }}${{ inputs.tag-suffix }}-${{ matrix.arch }}"])
         self.assertEqual(exports[0]["with"]["name"],
                          "digests_${{ inputs.cache-scope }}${{ inputs.tag-suffix }}_${{ matrix.arch }}")
         self.assertEqual(exports[0]["with"]["if-no-files-found"], "error")

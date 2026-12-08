@@ -408,3 +408,161 @@ export function buildTraceGraph(spanTree) {
 
   return graph;
 }
+
+// ---------------------------------------------------------------------------
+// Observed order (TH-11549)
+// ---------------------------------------------------------------------------
+
+const OBSERVED_TIMESTAMP_PATTERN =
+  /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}(?::?\d{2})?)?$/i;
+
+/** Normalise a matched zone suffix to "Z" or "+HH:MM" / "-HH:MM". */
+function normalizeObservedZone(zone) {
+  if (!zone) return "Z";
+  if (zone.toUpperCase() === "Z") return "Z";
+  const sign = zone[0];
+  const digits = zone.slice(1).replace(":", "");
+  const hours = digits.slice(0, 2);
+  const minutes = digits.length > 2 ? digits.slice(2, 4) : "00";
+  return `${sign}${hours}:${minutes}`;
+}
+
+/**
+ * Parse an ISO-like timestamp string into epoch microseconds.
+ * Date.parse keeps milliseconds only, so the fraction is parsed separately.
+ * Fraction digits past 6 are truncated. A missing zone is read as UTC.
+ */
+function toEpochMicros(value) {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const match = OBSERVED_TIMESTAMP_PATTERN.exec(trimmed);
+  if (!match) return null;
+  const [, date, time, fraction, zone] = match;
+  const ms = Date.parse(`${date}T${time}${normalizeObservedZone(zone)}`);
+  if (!Number.isFinite(ms)) return null;
+  const micros = fraction ? Number(fraction.slice(0, 6).padEnd(6, "0")) : 0;
+  return ms * 1000 + micros;
+}
+
+/** Start/end in epoch microseconds; a missing end falls back to latency_ms. */
+function observedTiming(span) {
+  const start = toEpochMicros(span?.start_time);
+  if (start === null) return { start: null, end: null };
+  let end = toEpochMicros(span?.end_time);
+  if (
+    end === null &&
+    Number.isFinite(span?.latency_ms) &&
+    span.latency_ms >= 0
+  ) {
+    end = start + Math.round(span.latency_ms * 1000);
+  }
+  return { start, end };
+}
+
+/** Start ascending (null starts last), then span id by code unit. */
+function compareObserved(a, b) {
+  if (a.start !== b.start) {
+    if (a.start === null) return 1;
+    if (b.start === null) return -1;
+    return a.start - b.start;
+  }
+  if (a.spanId < b.spanId) return -1;
+  if (a.spanId > b.spanId) return 1;
+  return 0;
+}
+
+/**
+ * Collect sibling groups by parent ENTRY identity, in pre-order: the
+ * top-level array is one group, then each entry's children array is its own
+ * group. Span ids are never used to group, so the children of two id-less
+ * parents stay apart, and the children of a null-id span never join the top
+ * level. Children are walked with the same rule as flattenTree.
+ */
+function collectSiblingGroups(entries, groups = []) {
+  if (!entries) return groups;
+  groups.push(entries);
+  for (const entry of entries) {
+    if (entry?.children?.length) collectSiblingGroups(entry.children, groups);
+  }
+  return groups;
+}
+
+/**
+ * Per-trace observed sibling order (TH-11549); must match backend TH-11498.
+ *
+ * Siblings are the children of one parent entry in the span tree (the
+ * top-level array is its own group); grouping is by entry identity, not by
+ * parent span id, so id-less or null-id parents never merge groups. Within a
+ * group, children keyed with the same node-key function as buildTraceGraph
+ * are ordered by (start_time, span id); in explicit mode, spans without
+ * graph.node.id are dropped before adjacency. An edge links child i to child
+ * i+1 only when end(i) <= start(i+1); overlapping or untimed pairs get no
+ * edge. Edges never cross tree levels.
+ *
+ * @param {Array} spanTree — The same span tree passed to buildTraceGraph
+ * @returns {Array<{ source: string, target: string, transition_count: number,
+ *   trace_count: 1, is_self_loop: boolean,
+ *   ordering_basis: "observed_start_order" }>}
+ */
+export function buildObservedOrderEdges(spanTree) {
+  if (!Array.isArray(spanTree)) {
+    throw new Error("Trace graph requires a span-tree array");
+  }
+
+  const flatSpans = flattenTree(spanTree);
+  const hasExplicitGraph = flatSpans.some((item) => getGraphNodeId(item.span));
+  const nodeIdForItem = hasExplicitGraph
+    ? (item) => getGraphNodeId(item.span)
+    : (item) => spanGroupKey(item.span);
+
+  // One group per parent entry (see collectSiblingGroups). Unkeyed spans are
+  // dropped here, before adjacency; their own children still form a group.
+  const groups = collectSiblingGroups(spanTree).map((entries) => {
+    const group = [];
+    for (const entry of entries) {
+      const span = getSpan(entry);
+      const key = nodeIdForItem({ span, entry });
+      if (!key) continue;
+      group.push({
+        key,
+        spanId: String(span.id ?? ""),
+        ...observedTiming(span),
+      });
+    }
+    return group;
+  });
+
+  const edgeMap = new Map();
+  groups.forEach((group) => {
+    group.sort(compareObserved);
+    for (let i = 0; i < group.length - 1; i += 1) {
+      const prev = group[i];
+      const next = group[i + 1];
+      if (
+        prev.start === null ||
+        prev.end === null ||
+        next.start === null ||
+        prev.end > next.start
+      ) {
+        continue;
+      }
+      const edgeKey = JSON.stringify([prev.key, next.key]);
+      let edge = edgeMap.get(edgeKey);
+      if (!edge) {
+        edge = {
+          source: prev.key,
+          target: next.key,
+          transition_count: 0,
+          trace_count: 1,
+          is_self_loop: prev.key === next.key,
+          ordering_basis: "observed_start_order",
+        };
+        edgeMap.set(edgeKey, edge);
+      }
+      edge.transition_count += 1;
+    }
+  });
+
+  return Array.from(edgeMap.values());
+}

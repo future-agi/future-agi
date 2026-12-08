@@ -122,3 +122,17 @@ def test_model_list_decisions_returns_grouped_connection_contract(auth_client):
         row["type"] == "decision" and row["connections"]
         for row in result.data["results"]
     )
+
+
+def test_model_list_decisions_honors_page(auth_client):
+    path = "/model-hub/api/models_list/"
+    first = auth_client.get(path, {"model_type": "decision"})
+    second = auth_client.get(path, {"model_type": "decision", "page": 2})
+
+    assert first.status_code == second.status_code == 200
+    assert first.data["current_page"] == 1
+    assert second.data["current_page"] == 2
+    assert first.data["count"] == second.data["count"]
+    first_names = {row["model_name"] for row in first.data["results"]}
+    second_names = {row["model_name"] for row in second.data["results"]}
+    assert first_names and second_names and first_names.isdisjoint(second_names)

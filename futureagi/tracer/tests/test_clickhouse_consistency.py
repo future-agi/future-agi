@@ -1,5 +1,6 @@
 """Schema-aware health checks: declared requirements, not discovered optionality."""
 
+import time
 from datetime import UTC, datetime, timedelta
 from unittest.mock import ANY, Mock
 
@@ -417,6 +418,28 @@ def create_cdc(client, table, *, synced=True):
     )
 
 
+def wait_for_columns(client, table, columns, limit_s=10):
+    """Wait until system.columns, the checker's schema source, lists ``columns``."""
+    deadline = time.monotonic() + limit_s
+    while True:
+        visible = {
+            row[0]
+            for row in client.execute(
+                "SELECT name FROM system.columns "
+                "WHERE database = currentDatabase() AND table = %(table)s",
+                {"table": table},
+            )
+        }
+        if columns <= visible:
+            return
+        if time.monotonic() > deadline:
+            pytest.fail(
+                f"precondition: {table} columns {sorted(columns - visible)} "
+                f"not visible within {limit_s}s"
+            )
+        time.sleep(0.1)
+
+
 def create_native(client):
     # Use the packaged native CREATEs, not a renamed CDC table.
     from pathlib import Path
@@ -488,11 +511,16 @@ class TestRealClickHouseHealth:
         assert "UNKNOWN_IDENTIFIER" not in caplog.text
 
     def test_retired_trace_tables_are_not_queried_and_missing_eval_is_unhealthy(
-        self, configure, real_clients, caplog
+        self, configure, real_clients, caplog, monkeypatch
     ):
+        # Schema outcomes, not timing: a loaded server that answers slowly
+        # (degraded) must not stand in for them. Budgets are tested elsewhere.
+        monkeypatch.setattr(consistency.ConsistencyChecker, "QUERY_TIMEOUT_MS", 20_000)
+        monkeypatch.setattr(consistency.ConsistencyChecker, "CHECK_TIMEOUT_SECONDS", 30)
         legacy, native, clients = real_clients
         create_native(native)
         create_cdc(native, "tracer_eval_logger")
+        wait_for_columns(native, "tracer_eval_logger", CDC_COLUMNS)
         checker = configure(*clients, retired=True)
         health = checker.get_health_status()
         assert health.status == "healthy"
@@ -507,6 +535,7 @@ class TestRealClickHouseHealth:
         )
         assert "UNKNOWN_TABLE" not in caplog.text
         create_cdc(native, "tracer_eval_logger")
+        wait_for_columns(native, "tracer_eval_logger", CDC_COLUMNS)
         assert checker.get_health_status().status == "healthy"
 
     def test_cdc_missing_column_and_recovery(self, configure, real_clients):

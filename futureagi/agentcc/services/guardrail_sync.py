@@ -12,7 +12,7 @@ from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 logger = structlog.get_logger(__name__)
 
 
-def sync_guardrail_policies(org, user=None):
+def sync_guardrail_policies(org, user=None, *, push=True):
     """
     Collect all active guardrail policies for the org, merge their checks
     into a single guardrail config, create a new org config version, and
@@ -45,9 +45,10 @@ def sync_guardrail_policies(org, user=None):
                     "_scope": policy.scope,
                 }
 
+    # The gateway contract has no guardrails.enabled; an empty map means "no
+    # org-wide checks" and keeps the org's payload valid.
     merged_guardrails = {
-        "enabled": len(merged_checks) > 0,
-        "checks": list(merged_checks.values()),
+        "checks": list(merged_checks.values()) if merged_checks else {},
     }
 
     with transaction.atomic():
@@ -75,10 +76,19 @@ def sync_guardrail_policies(org, user=None):
         # explicit user saves from the org config UI should create new versions.
         active_config.guardrails = merged_guardrails
         active_config.save(update_fields=["guardrails", "updated_at"])
+        if push:
+            # Checked as every other org-config save is, before the commit, so
+            # a config the gateway cannot take is not kept. A caller passing
+            # push=False validates the config itself after further changes.
+            from agentcc.services.config_push import validate_org_config
+
+            validate_org_config(active_config)
 
     # Push to gateway
     from agentcc.services.config_push import push_org_config
 
+    if not push:
+        return active_config
     synced = push_org_config(str(org.id), active_config)
     if synced:
         logger.info(

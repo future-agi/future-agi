@@ -33,6 +33,17 @@ const (
 // routes authenticate with, and refusing pages keeps a gateway key from being embedded in one.
 func speechOriginAllowed(r *http.Request) bool { return r.Header.Get("Origin") == "" }
 
+// platformSpeechMetadata is the key metadata entry, set only by the platform, that lets a key
+// limited to its org's providers use the platform's speech credentials. The auth plugin copies a
+// key's metadata entry "auth_platform_speech" here. The control plane reserves the auth_ prefix,
+// so callers cannot set it, and sends "true" only for keys the platform marked.
+const platformSpeechMetadata = "key_auth_platform_speech"
+
+// platformSpeechKey reports whether rc's key carries the platform's speech marker.
+func platformSpeechKey(rc *models.RequestContext) bool {
+	return rc.Metadata[platformSpeechMetadata] == "true"
+}
+
 var speechUpgrader = websocket.Upgrader{
 	ReadBufferSize:  32 << 10,
 	WriteBufferSize: 32 << 10,
@@ -119,7 +130,9 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 	defer cancel()
 	err = h.engine.Process(dialCtx, rc, func(ctx context.Context, rc *models.RequestContext) error {
 		// The vendor is reached on the platform's credential, which customer keys must not use.
-		if h.orgProvidersOnly(ctx, rc) {
+		// A key the platform marked for its own speech (the hosted harness's simulated caller)
+		// may; the platform alone sets that metadata, and it is billed and logged as usual.
+		if h.orgProvidersOnly(ctx, rc) && !platformSpeechKey(rc) {
 			return models.ErrForbidden(fmt.Sprintf(
 				"%s is relayed with the platform's credentials, which this API key cannot use", vendor))
 		}
@@ -127,7 +140,7 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 			return models.ErrForbidden("API key does not have access to provider: " + rc.Provider)
 		}
 		if rc.Model != "" {
-			if err := h.speechModelAllowed(rc, rc.Model); err != nil {
+			if err := h.keyModelAllowed(rc, rc.Model); err != nil {
 				return err
 			}
 		}
@@ -135,11 +148,19 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 		if !ok {
 			// Bind configured speech checks when the pipeline plugin is
 			// unavailable. Resolve implementations before opening the upstream
-			// session.
-			plugin = guardrails.NewPlugin(h.guardrailEngine, nil, nil, h.policyStore, h.tenantStore)
+			// session. The stand-in receives no config changes, so the
+			// session follows the tenant store for revision changes.
+			plugin = guardrails.NewStandInPlugin(h.guardrailEngine, h.policyStore, h.tenantStore)
+		}
+		// Key-policy checks bind only where the relay reads text: synthesis input
+		// before the vendor, transcripts after it. The turns protocol has no
+		// transcript parser yet, so it reads neither.
+		readable := guardrails.RealtimeText{
+			guardrails.StagePre:  session.Kind == speech.Synthesis,
+			guardrails.StagePost: session.Kind == speech.Transcription && path != "/stt/turns/websocket",
 		}
 		var policyErr *models.APIError
-		speechPolicy, policyErr = plugin.BindRealtime(rc)
+		speechPolicy, policyErr = plugin.BindRealtime(rc, readable)
 		if policyErr != nil {
 			return policyErr
 		}
@@ -173,7 +194,7 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 
 	// Cartesia synthesis names its model in each request, so it is checked as it arrives.
 	session.AdmitModel = func(model string) error {
-		err := h.speechModelAllowed(rc, model)
+		err := h.keyModelAllowed(rc, model)
 		if err != nil {
 			rc.AddError(err)
 		}
@@ -197,6 +218,13 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 	if session.Kind == speech.Transcription && speechPolicy.Has(guardrails.StagePost) {
 		relayConfig.FilterProvider = inspector.Provider
 	}
+	// The session is bound to one revision of the org's guardrail config. Once
+	// a newer published revision changes what the session binds from
+	// (RealtimePolicy.Current), both directions refuse their next frame,
+	// including on a session that bound no checks, and the client reconnects
+	// to bind the new revision.
+	relayConfig.FilterClient = refuseAfterPolicyChange(speechPolicy, relayConfig.FilterClient)
+	relayConfig.FilterProvider = refuseAfterPolicyChange(speechPolicy, relayConfig.FilterProvider)
 	realtime.NewRelay(relaySession, relayConfig, slog.Default()).Start()
 	expire.Stop()
 	relaySession.Close("relay_done")
@@ -217,10 +245,10 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 	h.engine.RunPostPlugins(context.WithoutCancel(r.Context()), rc)
 }
 
-// speechModelAllowed applies the key's model restrictions (its own model list and its access
-// groups) to a speech model. The auth plugin checks only a model known when the request
-// arrives, which a Cartesia synthesis connection never has.
-func (h *Handlers) speechModelAllowed(rc *models.RequestContext, model string) error {
+// keyModelAllowed applies the key's model restrictions (its own model list and its access
+// groups) to a model. The auth plugin checks only a model known when the request arrives,
+// which a Cartesia synthesis connection never has, and never a model fallback.
+func (h *Handlers) keyModelAllowed(rc *models.RequestContext, model string) error {
 	if key := h.lookupRequestKey(rc); key != nil && !key.CanAccessModel(model) {
 		return models.ErrForbidden("API key does not have access to model: " + model)
 	}
@@ -249,6 +277,21 @@ func speechClientKey(r *http.Request) string {
 		return key
 	}
 	return r.URL.Query().Get("api_key")
+}
+
+// refuseAfterPolicyChange wraps a relay filter so that every frame first checks
+// that the session's bound guardrail revision is still current; next, if nil,
+// passes the frame through unchanged.
+func refuseAfterPolicyChange(policy *guardrails.RealtimePolicy, next func(int, []byte) ([]realtime.Frame, error)) func(int, []byte) ([]realtime.Frame, error) {
+	return func(messageType int, data []byte) ([]realtime.Frame, error) {
+		if err := policy.Current(); err != nil {
+			return nil, err
+		}
+		if next == nil {
+			return []realtime.Frame{{MessageType: messageType, Data: data}}, nil
+		}
+		return next(messageType, data)
+	}
 }
 
 // speechDialError reports a refused upstream handshake with the vendor's own message. A request

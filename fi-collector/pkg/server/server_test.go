@@ -629,7 +629,7 @@ type stubPricer struct {
 	cost      float64
 }
 
-func (s *stubPricer) TokenCost(ctx context.Context, orgID, model string, p, c int32) (float64, bool) {
+func (s *stubPricer) TokenCost(ctx context.Context, orgID, model string, p, c int32, projectID string) (float64, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.calls++
@@ -637,8 +637,8 @@ func (s *stubPricer) TokenCost(ctx context.Context, orgID, model string, p, c in
 	return s.cost, true
 }
 
-func (s *stubPricer) OpenRouterTokenCost(ctx context.Context, orgID, model string, p, c int32) (float64, bool) {
-	return s.TokenCost(ctx, orgID, model, p, c)
+func (s *stubPricer) OpenRouterTokenCost(ctx context.Context, orgID, model string, p, c int32, projectID string) (float64, bool) {
+	return s.TokenCost(ctx, orgID, model, p, c, projectID)
 }
 
 func (s *stubPricer) snapshot() (calls int, lastOrgID string) {
@@ -918,6 +918,74 @@ func TestDrainAggregatesCuratedAcrossPayloads(t *testing.T) {
 	}
 	if sessRows != 2 {
 		t.Errorf("trace_sessions rows: got %d want 2", sessRows)
+	}
+}
+
+// TestDrainKeepsSameTraceIDPerProject: the traces table is keyed (project_id,
+// id), so one trace id exported to two projects within one drain must land as
+// two traces rows (one per project), while a repeat in the same project still
+// collapses. The same user/session names in both projects derive different
+// end_user / session ids, so those stay one row per project too.
+func TestDrainKeepsSameTraceIDPerProject(t *testing.T) {
+	const projA = "11111111-1111-4111-8111-111111111111"
+	const projB = "33333333-3333-4333-8333-333333333333"
+	const org = "22222222-2222-4222-8222-222222222222"
+
+	var mu sync.Mutex
+	rowsByTable := map[string]int{}
+	insertsByTable := map[string]int{}
+	chSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query().Get("query")
+		table := ""
+		if i := strings.Index(q, "INSERT INTO "); i >= 0 {
+			rest := q[i+len("INSERT INTO "):]
+			if j := strings.IndexByte(rest, ' '); j >= 0 {
+				table = rest[:j]
+			}
+		}
+		body := make([]byte, 1<<16)
+		n, _ := r.Body.Read(body)
+		rows := strings.Count(strings.TrimSpace(string(body[:n])), "\n") + 1
+		if n == 0 {
+			rows = 0
+		}
+		mu.Lock()
+		insertsByTable[table]++
+		rowsByTable[table] = rows
+		mu.Unlock()
+		w.WriteHeader(200)
+	}))
+	defer chSrv.Close()
+
+	w, err := chwriter.New(chwriter.Config{
+		URL: chSrv.URL, Database: "default", Table: "spans",
+		MaxRetries: 1, InitialBackoff: time.Millisecond, MaxBackoff: time.Millisecond,
+		RequestTimeout: 2 * time.Second, DeadLetterFile: t.TempDir() + "/dl.jsonl",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(Config{GRPCAddr: "", HTTPAddr: "", BatchMaxRows: 1_000_000, BatchMaxAge: time.Hour}, w, nil, nil, nil)
+
+	// Same trace id (idByte 0x01) in project A, then project B, then A again.
+	for _, proj := range []string{projA, projB, projA} {
+		rows, ids, err := chexp.ConvertWithIdentities(context.Background(), makeObserveTraces(proj, org, "userA", "sessX", 0x01), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.enqueue(rows, ids)
+	}
+	s.drainNow(context.Background())
+
+	mu.Lock()
+	defer mu.Unlock()
+	for _, tbl := range []string{"traces", "end_users", "trace_sessions"} {
+		if insertsByTable[tbl] != 1 {
+			t.Fatalf("expected exactly 1 %s insert (drain-scoped), got %d", tbl, insertsByTable[tbl])
+		}
+		if rowsByTable[tbl] != 2 {
+			t.Errorf("%s rows: got %d want 2 (one per project)", tbl, rowsByTable[tbl])
+		}
 	}
 }
 

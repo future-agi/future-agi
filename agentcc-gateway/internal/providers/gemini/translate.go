@@ -239,6 +239,10 @@ func toolName(tool models.Tool) string {
 // has one job and many callers, and a validation error does not belong in its
 // return values.
 func RejectUnsupportedTools(tools []models.Tool) *models.APIError {
+	return rejectUnsupportedTools(tools, true)
+}
+
+func rejectUnsupportedTools(tools []models.Tool, warnMixed bool) *models.APIError {
 	var unsupported []models.Tool
 	served := 0
 	for _, tool := range tools {
@@ -258,11 +262,11 @@ func RejectUnsupportedTools(tools []models.Tool) *models.APIError {
 		return nil
 	case served == 0:
 		return UnsupportedToolError(unsupported[0])
-	default:
+	case warnMixed:
 		slog.Warn("gemini: tool entries this provider cannot serve were left out of the request",
-			"dropped", len(unsupported), "kept", served, "first", toolName(unsupported[0]))
-		return nil
+			"dropped", len(unsupported), "kept", served, "first", unsupported[0].Capability())
 	}
+	return nil
 }
 
 type geminiFuncDecl struct {
@@ -493,12 +497,19 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 
 	gr.GenerationConfig = gc
 
+	// The provider validates the restriction before translation.
+	allowed, _ := models.ParseAllowedToolsChoice(req.ToolChoice)
+	tools := req.Tools
+	if allowed != nil {
+		tools, _ = allowed.Filter(tools)
+	}
+
 	// Translate tools. A tool Gemini runs itself goes in its own entry of the
 	// tools array, beside the entry holding the caller's functions.
-	if len(req.Tools) > 0 {
+	if len(tools) > 0 {
 		var decls []geminiFuncDecl
 		var serverTools []geminiToolDeclarations
-		for _, t := range req.Tools {
+		for _, t := range tools {
 			if t.IsFunction() {
 				decls = append(decls, geminiFuncDecl{
 					Name:                 t.Function.Name,
@@ -524,7 +535,13 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 	}
 
 	// Translate tool_choice → toolConfig.functionCallingConfig.
-	if len(req.ToolChoice) > 0 {
+	if allowed != nil {
+		mode := "AUTO"
+		if allowed.Mode == "required" {
+			mode = "ANY"
+		}
+		gr.ToolConfig = &geminiToolConfig{FunctionCallingConfig: &geminiFunctionCallingConfig{Mode: mode}}
+	} else if len(req.ToolChoice) > 0 {
 		if tc := translateToolChoice(req.ToolChoice); tc != nil {
 			gr.ToolConfig = &geminiToolConfig{FunctionCallingConfig: tc}
 		}
@@ -952,18 +969,7 @@ func translateResponse(resp *geminiResponse, model string) *models.ChatCompletio
 		}
 	}
 
-	if resp.UsageMetadata != nil {
-		result.Usage = &models.Usage{
-			PromptTokens:     resp.UsageMetadata.PromptTokenCount,
-			CompletionTokens: resp.UsageMetadata.CandidatesTokenCount + resp.UsageMetadata.ThoughtsTokenCount,
-			TotalTokens:      resp.UsageMetadata.TotalTokenCount,
-		}
-		if cached := resp.UsageMetadata.CachedContentTokenCount; cached != nil {
-			details, _ := json.Marshal(map[string]int{"cached_tokens": *cached})
-			raw := json.RawMessage(details)
-			result.Usage.PromptTokensDetails = &raw
-		}
-	}
+	result.Usage = usageFromMetadata(resp.UsageMetadata)
 
 	return result
 }
@@ -988,6 +994,14 @@ func mapGeminiFinishReason(reason string) string {
 	case "SAFETY":
 		return "content_filter"
 	case "RECITATION":
+		return "content_filter"
+	case "BLOCKLIST":
+		return "content_filter"
+	case "PROHIBITED_CONTENT":
+		return "content_filter"
+	case "SPII":
+		return "content_filter"
+	case "IMAGE_SAFETY":
 		return "content_filter"
 	case "OTHER":
 		return "stop"
@@ -1065,9 +1079,11 @@ func buildURL(baseURL, model string, stream bool) string {
 	return fmt.Sprintf("%s/v1beta/models/%s:generateContent", baseURL, model)
 }
 
-// isVertexAI detects Vertex AI base URLs.
+// isVertexAI detects Vertex AI base URLs: the global and regional
+// *aiplatform.googleapis.com hosts, and the eu/us multi-region
+// aiplatform.{eu|us}.rep.googleapis.com hosts.
 func isVertexAI(baseURL string) bool {
-	return strings.Contains(baseURL, "aiplatform.googleapis.com")
+	return strings.Contains(baseURL, "aiplatform.googleapis.com") || vertexMultiRegionURL(baseURL)
 }
 
 // buildVertexURL constructs the Vertex AI URL format.
@@ -1218,4 +1234,25 @@ func audioMimeToFormat(mimeType string) string {
 	default:
 		return "pcm16" // Gemini default
 	}
+}
+
+// usageFromMetadata builds the gateway's usage from Gemini's usage metadata,
+// for the streamed and the non-streamed reply alike. The prompt count stays
+// whole; a cached count Gemini sent, zero included, is kept as
+// prompt_tokens_details.cached_tokens.
+func usageFromMetadata(m *geminiUsageMetadata) *models.Usage {
+	if m == nil {
+		return nil
+	}
+	usage := &models.Usage{
+		PromptTokens:     m.PromptTokenCount,
+		CompletionTokens: m.CandidatesTokenCount + m.ThoughtsTokenCount,
+		TotalTokens:      m.TotalTokenCount,
+	}
+	if cached := m.CachedContentTokenCount; cached != nil {
+		details, _ := json.Marshal(map[string]int{"cached_tokens": *cached})
+		raw := json.RawMessage(details)
+		usage.PromptTokensDetails = &raw
+	}
+	return usage
 }

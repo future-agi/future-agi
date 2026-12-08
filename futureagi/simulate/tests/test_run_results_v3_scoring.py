@@ -9,7 +9,12 @@ import pytest
 from django.db import connection
 
 from simulate.models import CallExecution
-from simulate.services.run_results_v3 import _eval_outcome, call_outcome, eval_rows
+from simulate.services.run_results_v3 import (
+    _eval_outcome,
+    call_outcome,
+    eval_rows,
+    sub_goal_entries,
+)
 from simulate.services.run_results_v3_queries import (
     _configured_eval_verdict,
     run_calls_queryset,
@@ -20,15 +25,20 @@ from simulate.services.run_results_v3_scoring import (
     resolve_eval_scoring_spec,
 )
 
+# A finished two-call Run, for the runs list counts.
+from simulate.tests.test_rerun_calls_in_run import calls, finished_run  # noqa: F401
 
-def _config(output_type: str):
+
+def _config(output_type: str, *, required: bool = False):
     template = SimpleNamespace(
         output_type_normalized=output_type,
         choice_scores=None,
         config={"output": "Pass/Fail" if output_type == "pass_fail" else "score"},
         pass_threshold=0.5,
     )
-    return SimpleNamespace(eval_template=template, config={"reverse_output": True})
+    return SimpleNamespace(
+        eval_template=template, config={"reverse_output": True, "required": required}
+    )
 
 
 def test_score_compilation_is_scoped_to_expression_and_resolved_alias():
@@ -112,7 +122,9 @@ def test_score_compilation_distinguishes_evaluators_types_and_choice_weights():
     ("stored_output", "expected"),
     [("Passed", "passed"), ("Failed", "failed")],
 )
-def test_reversed_pass_fail_uses_stored_final_verdict(stored_output, expected):
+def test_reversed_pass_fail_uses_stored_final_verdict(
+    settings, stored_output, expected
+):
     config = _config("pass_fail")
     result = {
         "status": "completed",
@@ -127,6 +139,41 @@ def test_reversed_pass_fail_uses_stored_final_verdict(stored_output, expected):
         status=CallExecution.CallStatus.COMPLETED,
         eval_outputs={"eval-1": result},
     )
+    assert call_outcome(call, {"eval-1": config}) == expected
+    settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = True
+    assert call_outcome(call, {"eval-1": config}) == expected
+    required = _config("pass_fail", required=True)
+    assert call_outcome(call, {"eval-1": required}) == expected
+    other = {"status": "completed", "output_type": "Pass/Fail", "output": "Passed"}
+    call.eval_outputs = {"eval-1": result, "eval-2": other}
+    assert call_outcome(call, {"eval-1": config, "eval-2": required}) == "passed"
+
+
+@pytest.mark.parametrize(
+    ("required_rule", "required", "expected"),
+    [
+        (False, True, "inconclusive"),
+        (True, False, "inconclusive"),
+        (True, True, "inconclusive"),
+    ],
+)
+def test_an_errored_required_eval_leaves_a_passed_call_inconclusive(
+    settings, required_rule, required, expected
+):
+    settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = required_rule
+    call = SimpleNamespace(
+        call_metadata={"harness_outcome_status": "passed"},
+        status=CallExecution.CallStatus.COMPLETED,
+        eval_outputs={
+            "eval-1": {
+                "status": "failed",
+                "output_type": "Pass/Fail",
+                "output": None,
+            }
+        },
+    )
+    config = _config("pass_fail", required=required)
+
     assert call_outcome(call, {"eval-1": config}) == expected
 
 
@@ -326,13 +373,33 @@ def test_sql_scoring_matches_python(
         ("analyzing", "in_progress"),
         ("completed", "inconclusive"),
         ("failed", "error"),
-        ("cancelled", "error"),
+        ("cancelled", "cancelled"),
     ],
 )
 def test_call_outcome_distinguishes_lifecycle_from_terminal_verdict(
     execution_status, expected
 ):
     call = SimpleNamespace(call_metadata={}, status=execution_status, eval_outputs={})
+    assert call_outcome(call, {}) == expected
+
+
+@pytest.mark.parametrize(
+    "harness_status,expected",
+    [
+        # A user stop: the receipt arrives errored, the call is cancelled with ended_reason user_canceled.
+        ("errored", "cancelled"),
+        (None, "cancelled"),
+        # A skipped scenario is stored cancelled too, but nobody stopped it.
+        ("skipped", "error"),
+    ],
+)
+def test_a_call_the_user_stopped_is_cancelled_not_an_error(harness_status, expected):
+    call = SimpleNamespace(
+        call_metadata={"harness_outcome_status": harness_status},
+        status=CallExecution.CallStatus.CANCELLED,
+        ended_reason="user_canceled",
+        eval_outputs={},
+    )
     assert call_outcome(call, {}) == expected
 
 
@@ -347,3 +414,167 @@ def test_active_call_ignores_previous_harness_verdict(execution_status):
     )
     expected = "queued" if execution_status in {"pending", "queued"} else "in_progress"
     assert call_outcome(call, {}) == expected
+
+
+@pytest.mark.django_db
+def test_live_eval_specs_by_run_test_reads_each_run_tests_live_evals(
+    organization, workspace
+):
+    from model_hub.models.evals_metric import EvalTemplate
+    from simulate.models import RunTest, SimulateEvalConfig
+    from simulate.services.run_results_v3_scoring import live_eval_specs_by_run_test
+
+    template = EvalTemplate.objects.create(
+        name="by-run-test",
+        organization=organization,
+        workspace=workspace,
+        config={"output": "score"},
+        output_type_normalized="percentage",
+        pass_threshold=0.7,
+    )
+    graded, other, bare = (
+        RunTest.objects.create(
+            name=name, organization=organization, workspace=workspace
+        )
+        for name in ("graded", "other", "bare")
+    )
+    kept = SimulateEvalConfig.objects.create(
+        name="kept", eval_template=template, run_test=graded, mapping={}
+    )
+    SimulateEvalConfig.objects.create(
+        name="removed", eval_template=template, run_test=graded, deleted=True
+    )
+    elsewhere = SimulateEvalConfig.objects.create(
+        name="elsewhere", eval_template=template, run_test=other, mapping={}
+    )
+
+    specs = live_eval_specs_by_run_test([graded.id, other.id, bare.id])
+
+    assert {key: list(value) for key, value in specs.items()} == {
+        graded.id: [str(kept.id)],
+        other.id: [str(elsewhere.id)],
+        bare.id: [],
+    }
+    assert specs[graded.id][str(kept.id)].spec.threshold == 0.7
+
+
+@pytest.mark.parametrize("harness_status", ["passed", None])
+def test_a_worker_s_own_failed_check_never_fails_the_call(harness_status):
+    checks = {
+        "task": {
+            "kind": "checkpoint",
+            "name": "task",
+            "output": "Passed",
+            "status": "completed",
+            "source": "harness",
+            "output_type": "Pass/Fail",
+        },
+        "worker": {
+            "kind": "checkpoint",
+            "name": "worker check",
+            "output": "Failed",
+            "status": "completed",
+            "source": "harness",
+            "output_type": "Pass/Fail",
+            "subject": "worker:order_lookup",
+        },
+    }
+    call = SimpleNamespace(
+        call_metadata={"harness_outcome_status": harness_status}
+        if harness_status
+        else {},
+        status=CallExecution.CallStatus.COMPLETED,
+        eval_outputs=checks,
+    )
+    assert call_outcome(call, {}) == "passed"
+
+
+@pytest.mark.django_db
+def test_the_runs_list_counts_a_stopped_call_as_cancelled_not_errored(
+    finished_run,  # noqa: F811
+    calls,  # noqa: F811
+):
+    from simulate.services.harness_environment import receipt_outcome_counts
+    from simulate.tests.test_run_resume import _result
+
+    stopped, skipped = calls
+    for call, status in ((stopped, "errored"), (skipped, "skipped")):
+        call.status = CallExecution.CallStatus.CANCELLED
+        call.ended_reason = "user_canceled" if status == "errored" else None
+        call.call_metadata = {**call.call_metadata, "harness_outcome_status": status}
+        call.save(update_fields=["status", "ended_reason", "call_metadata"])
+        _result(finished_run, call, status=status)
+
+    assert receipt_outcome_counts([finished_run.id])[finished_run.id]["by_status"] == {
+        "cancelled": 1,
+        "skipped": 1,
+    }
+
+
+@pytest.mark.django_db
+def test_the_runs_list_counts_a_call_stopped_before_its_receipt_as_cancelled(
+    finished_run,  # noqa: F811
+    calls,  # noqa: F811
+):
+    from simulate.services.harness_environment import receipt_outcome_counts
+
+    # Neither call has a receipt: one was stopped before the guest sealed it, the other is a skipped case.
+    stopped, skipped = calls
+    stopped.status = CallExecution.CallStatus.CANCELLED
+    stopped.call_metadata = {}
+    stopped.save(update_fields=["status", "call_metadata"])
+    skipped.status = CallExecution.CallStatus.CANCELLED
+    skipped.call_metadata = {"harness_outcome_status": "skipped"}
+    skipped.save(update_fields=["status", "call_metadata"])
+
+    assert receipt_outcome_counts([finished_run.id])[finished_run.id]["by_status"] == {
+        "cancelled": 1
+    }
+
+
+@pytest.mark.django_db
+def test_the_runs_list_counts_a_trial_failed_only_by_unverified_checks_as_no_score_not_failed(
+    finished_run,  # noqa: F811
+    calls,  # noqa: F811
+):
+    from simulate.models import TestExecution
+    from simulate.services.harness_environment import receipt_outcome_counts
+    from simulate.services.run_outcome import receipt_counts, run_outcome
+    from simulate.tests.test_run_resume import _result
+
+    # Both receipts are sealed failed; only the second call's checks its proof never verified failed it.
+    agent_failed, unverified = calls
+    for call, graded in ((agent_failed, "failed"), (unverified, "no_score")):
+        call.status = CallExecution.CallStatus.COMPLETED
+        call.call_metadata = {**call.call_metadata, "harness_outcome_status": graded}
+        call.save(update_fields=["status", "call_metadata"])
+        _result(finished_run, call, status="failed")
+
+    tally = receipt_outcome_counts([finished_run.id])[finished_run.id]
+    assert tally["by_status"] == {"failed": 1, "no_score": 1}
+    # Outside the pass rate: the run is judged on the agent's own failure alone, 0 of 1.
+    counts = receipt_counts(tally)
+    assert (counts["failed"], counts["skipped"], counts["no_score"]) == (1, 0, 1)
+    outcome = run_outcome(status=TestExecution.ExecutionStatus.COMPLETED, counts=counts)
+    assert (outcome["outcome_status"], outcome["scored"]) == ("failed", 1)
+
+
+def test_a_worker_s_own_check_names_its_worker_and_the_task_s_does_not():
+    task, own = sub_goal_entries(
+        [
+            {"name": "refund_issued", "verdict": "fail"},
+            {"name": "read_only", "verdict": "fail", "subject": "worker:order_lookup"},
+        ]
+    )
+    assert (task["subject_kind"], task.get("worker_id")) == ("task", None)
+    assert (own["subject_kind"], own["worker_id"]) == ("worker", "order_lookup")
+    # Shown by the worker's recorded name, else its id; a task's check by its own name.
+    assert (task["display_name"], own["display_name"]) == (
+        "refund_issued",
+        "read_only (order_lookup)",
+    )
+    named = sub_goal_entries(
+        [{"name": "read_only", "verdict": "fail", "subject": "worker:order_lookup"}],
+        {"order_lookup": "Order-lookup worker"},
+    )
+    assert named[0]["display_name"] == "read_only (Order-lookup worker)"

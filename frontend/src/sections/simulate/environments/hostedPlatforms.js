@@ -63,7 +63,10 @@ export const HOSTED_PLATFORMS_BY_TYPE = {
       isLiveKit: true,
       idLabel: "Agent name",
       idPlaceholder: "returns-line-agent",
+      idHelper:
+        "Enter it exactly as it appears in your LiveKit dashboard, including case.",
       keyLabel: "LiveKit API key",
+      keyPlaceholder: "APIxxxxxxxxxxxx",
     },
   ],
   [AGENT_TYPES.CHAT]: [

@@ -639,13 +639,17 @@ function AlertRuleForm({ rule, draft, onClose }) {
                 values.length ? labels(values) : placeholder("Any status")
               }
             >
-              {["escalating", "for_review", "acknowledged", "resolved"].map(
-                (value) => (
-                  <MenuItem key={value} value={value}>
-                    {optionLabel(value)}
-                  </MenuItem>
-                ),
-              )}
+              {[
+                "escalating",
+                "reopened",
+                "for_review",
+                "acknowledged",
+                "resolved",
+              ].map((value) => (
+                <MenuItem key={value} value={value}>
+                  {optionLabel(value)}
+                </MenuItem>
+              ))}
             </Select>
             {fieldErrors.statuses && (
               <FormHelperText>{fieldErrors.statuses}</FormHelperText>

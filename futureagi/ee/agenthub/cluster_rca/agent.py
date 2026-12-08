@@ -455,6 +455,12 @@ class ClusterAnalysisAgent:
         self._counter_lock = threading.Lock()
         self._finding_counter = 0
         self._investigation_complete = False
+        # Whether the synthesis on this run is the deterministic last-resort
+        # text from ``_fallback_synthesis``. That one is the only synthesis the
+        # run did not reason its way to, so it is the only one the persist gate
+        # refuses: a model-authored synthesis is a conclusion even when a
+        # budget or cost ceiling is what pushed it to write it.
+        self._synthesis_is_last_resort = False
         self.on_event: EventCallback = on_event or _noop_event
         # Cooperative-cancel signal (set by the consumer's explicit-Stop
         # handler). None when the caller doesn't wire cancellation.
@@ -718,12 +724,14 @@ class ClusterAnalysisAgent:
         formed the cluster. Scoping by trace alone would silently drop the
         single most important signal for a session cluster, so OR in the
         cluster's sessions when there are any.
+
+        Member ids alone do not scope the read: another project can hold the
+        same trace or session id with its own eval rows, so every row is also
+        bound to self.project_id (``selectors.eval_rows_for_project_q``).
         """
-        q = Q(trace_id__in=trace_uuids)
-        session_uuids = self._cluster_session_uuids(cluster_uuid)
-        if session_uuids:
-            q |= Q(trace_session_id__in=session_uuids)
-        return q
+        return selectors.eval_rows_for_project_q(
+            self.project_id, trace_uuids, self._cluster_session_uuids(cluster_uuid)
+        )
 
     def _resolve_alias(self, ref: str | None) -> str | None:
         """Reverse-resolve a label / cluster CharField / raw UUID to its UUID.
@@ -1025,6 +1033,8 @@ class ClusterAnalysisAgent:
             terminated_reason=terminated_reason,
             error=last_error,
             cost_usd=self.total_cost_usd,
+            investigation_complete=terminated_reason == "synthesis_submitted",
+            synthesis_is_last_resort=self._synthesis_is_last_resort,
         )
 
     def _force_synthesis(self, messages: list[dict], turn: int) -> None:
@@ -1126,6 +1136,10 @@ class ClusterAnalysisAgent:
             confidence=Confidence.LOW,
             evidence_trace_ids=evidence,
         )
+        # The one synthesis the run did not reason its way to. Set here rather
+        # than inferred from ``terminated_reason`` downstream, so a model-authored
+        # forced conclusion is never mistaken for this text.
+        self._synthesis_is_last_resort = True
         self._investigation_complete = True
         self.on_event("synthesis", asdict(self.synthesis))
 
@@ -2493,9 +2507,11 @@ class ClusterAnalysisAgent:
             spans_skeleton.append(entry)
 
         # ---- Notable attributes (ClickHouse per-trace lookup). Graceful no-op.
+        # Pinned to self.project_id, like the spans read above: the same trace
+        # id can carry another project's spans.
         notable_attributes: dict[str, Any] = {}
         try:
-            for attr in list_attributes_for_trace(trace_uuid):
+            for attr in list_attributes_for_trace(self.project_id, trace_uuid):
                 if len(attr.values) == 1:
                     notable_attributes[attr.key] = attr.values[0]
                 else:
@@ -2513,7 +2529,7 @@ class ClusterAnalysisAgent:
 
         # ---- Deterministic eval_scores join.
         eval_scores: list[dict[str, Any]] = []
-        eval_rows = selectors.trace_eval_results(trace_uuid)
+        eval_rows = selectors.trace_eval_results(self.project_id, trace_uuid)
         for er in eval_rows:
             score: Any = (
                 er.output_float

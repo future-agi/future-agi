@@ -37,10 +37,14 @@ from django.utils.dateparse import parse_datetime
 
 from simulate.models import CallExecution, SimulateEvalConfig, TestExecution
 from simulate.services.harness_evals import regrade_mapping
+from simulate.services.regrade_snapshot import (
+    GRADING_SNAPSHOT_KEY,
+    merge_grading_snapshot,
+)
 
 # The one predicate for "this call already holds a sealed verdict for this
 # config" (``simulate/utils/verdicts.py::has_stored_verdict``).
-from simulate.utils.verdicts import has_stored_verdict
+from simulate.utils.verdicts import has_stored_verdict, pending_placeholder
 
 logger = structlog.get_logger(__name__)
 
@@ -335,6 +339,7 @@ def _dispatch_batch_after_commit(
     test_execution_id: str,
     previous: dict[str, dict[str, dict[str, Any]]] | None = None,
     run_reopened: bool = False,
+    previous_grading_snapshot: Any = _ABSENT,
 ) -> None:
     """The ``transaction.on_commit`` callback: dispatch the whole batch in
     order, stopping at the first hand-off failure.
@@ -410,6 +415,27 @@ def _dispatch_batch_after_commit(
                     ),
                     test_execution_id=test_execution_id,
                 )
+            if index == 0 and previous_grading_snapshot is not _ABSENT:
+                try:
+                    with transaction.atomic():
+                        locked_exec = (
+                            TestExecution.objects.select_for_update()
+                            .only("id", "execution_metadata")
+                            .get(id=test_execution_id)
+                        )
+                        exec_meta = (
+                            dict(locked_exec.execution_metadata)
+                            if isinstance(locked_exec.execution_metadata, dict)
+                            else {}
+                        )
+                        exec_meta[GRADING_SNAPSHOT_KEY] = previous_grading_snapshot
+                        locked_exec.execution_metadata = exec_meta
+                        locked_exec.save(update_fields=["execution_metadata"])
+                except Exception:  # noqa: BLE001 - best-effort snapshot restore
+                    logger.exception(
+                        "harness_run_eval_snapshot_restore_failed",
+                        test_execution_id=test_execution_id,
+                    )
             return
 
 
@@ -605,7 +631,7 @@ def queue_evals_for_finished_calls(
                 # lands, the way the native rerun views mark theirs.
                 metadata["eval_started"] = True
                 metadata[EVAL_COMPLETED_KEY] = False
-                outputs[config_id] = {"status": "pending"}
+                outputs[config_id] = pending_placeholder(outputs.get(config_id))
                 stamped[config_id].append(str(call_execution.id))
                 per_call.setdefault(str(call_execution.id), []).append(config_id)
                 queued_here = True
@@ -639,6 +665,33 @@ def queue_evals_for_finished_calls(
                 status=TestExecution.ExecutionStatus.COMPLETED,
             ).update(status=TestExecution.ExecutionStatus.EVALUATING)
         )
+        # If this run already carries a grading snapshot, record the newly
+        # queued configs' hashes so later edits to them surface as drift.
+        previous_grading_snapshot: Any = _ABSENT
+        if to_stamp:
+            locked_exec = (
+                TestExecution.objects.select_for_update()
+                .only("id", "execution_metadata")
+                .get(id=test_execution.id)
+            )
+            exec_meta = (
+                dict(locked_exec.execution_metadata)
+                if isinstance(locked_exec.execution_metadata, dict)
+                else None
+            )
+            if exec_meta is not None and GRADING_SNAPSHOT_KEY in exec_meta:
+                queued_configs = [
+                    cfg
+                    for cfg, cid in zip(eval_configs, config_ids, strict=True)
+                    if stamped[cid]
+                ]
+                if queued_configs:
+                    previous_grading_snapshot = exec_meta[GRADING_SNAPSHOT_KEY]
+                    exec_meta[GRADING_SNAPSHOT_KEY] = merge_grading_snapshot(
+                        previous_grading_snapshot, queued_configs
+                    )
+                    locked_exec.execution_metadata = exec_meta
+                    locked_exec.save(update_fields=["execution_metadata"])
 
         # Scheduled here, while the stamp is still inside this transaction,
         # but not RUN here: `transaction.on_commit` defers this until the
@@ -658,7 +711,11 @@ def queue_evals_for_finished_calls(
             # line with `func.__qualname__`, which a partial does not have.
             def _dispatch_this_batch():
                 _dispatch_batch_after_commit(
-                    batch, execution_id, previous, run_reopened
+                    batch,
+                    execution_id,
+                    previous,
+                    run_reopened,
+                    previous_grading_snapshot,
                 )
 
             transaction.on_commit(_dispatch_this_batch, robust=True)

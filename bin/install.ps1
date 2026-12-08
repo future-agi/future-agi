@@ -206,9 +206,14 @@ if ((Get-EnvValue 'OSS_RETURN_PASSWORD_RESET_LINK') -eq 'true') {
   Warn "OSS_RETURN_PASSWORD_RESET_LINK=true hands password-reset links to anyone who can reach the API, so anyone can take over any account. Delete it from .env unless every user of this host is trusted (INSTALLATION.md > Reset a password)."
 }
 
+# Any off switch wins, as in the app (tfc/deployment_telemetry/config.py).
 function Test-TelemetryOff {
-  $value = Get-ComposeEnvValue 'FUTURE_AGI_TELEMETRY_DISABLED'
-  return ("$value" -match '^(1|true|yes|on)$')
+  $dnt = "$(Get-ComposeEnvValue 'DO_NOT_TRACK')".Trim()
+  $analytics = "$(Get-ComposeEnvValue 'FUTURE_AGI_ANALYTICS')".Trim().ToLower()
+  $disabled = "$(Get-ComposeEnvValue 'FUTURE_AGI_TELEMETRY_DISABLED')".Trim()
+  if ($dnt -and $dnt -ne '0') { return $true }
+  if ($analytics -and $analytics -notmatch '^(1|true|yes|on)$') { return $true }
+  return ($disabled -match '^(1|true|yes|on)$')
 }
 
 # What deployment telemetry sends, before any account (and so any admin
@@ -889,6 +894,7 @@ function Save-ReadinessDiagnostics {
       'property-catalog-runtime-volume-init',
       'property-catalog-topic-init',
       'property-catalog-clickhouse-bootstrap',
+      'metrics-schema-bootstrap',
       'fi-collector',
       'fi-property-catalog-consumer',
       'backend'
@@ -1023,7 +1029,7 @@ while ($true) {
     $migrationsApplied = Get-AppliedMigrationCount
     if ($migrationsApplied -gt $lastMigrationsApplied) {
       $lastMigrationsApplied = $migrationsApplied
-      Say "  migrations in progress ($migrationsApplied applied), extending the readiness window"
+      Say "  migrations in progress ($migrationsApplied migration attempts seen), extending the readiness window"
       $deadline = $now.AddSeconds($readyTimeout)
       if ($deadline -gt $hardDeadline) { $deadline = $hardDeadline }
     }

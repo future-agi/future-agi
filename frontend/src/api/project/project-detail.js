@@ -1,15 +1,25 @@
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 
+// One cache entry per project for GET /tracer/project/{id}/. Every reader of
+// that response (the project pages and the header tag editor) uses this key
+// and fetcher, so a page load sends one request instead of one per reader.
+export const projectDetailQueryKey = (projectId) => [
+  "project-detail",
+  projectId,
+];
+
+export const fetchProjectDetail = (projectId) =>
+  axios.get(endpoints.project.projectExperimentDetail(projectId));
+
 export const useGetProjectDetails = (
   projectId,
   enabled = true,
   keepPrevious = false,
 ) => {
   return useQuery({
-    queryKey: ["project-detail", projectId],
-    queryFn: () =>
-      axios.get(endpoints.project.projectExperimentDetail(projectId)),
+    queryKey: projectDetailQueryKey(projectId),
+    queryFn: () => fetchProjectDetail(projectId),
     select: (d) => d?.data?.result,
     enabled: enabled,
     staleTime: 1 * 60 * 1000, // 1 min stale time

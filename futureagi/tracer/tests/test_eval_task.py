@@ -10,6 +10,7 @@ import uuid
 import pytest
 from rest_framework import status
 
+from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
 from tracer.models.custom_eval_config import CustomEvalConfig
@@ -781,6 +782,65 @@ class TestEvalTaskDeleteAPI:
 
         other_logger.refresh_from_db()
         assert other_logger.deleted is False
+
+    def test_bulk_delete_leaves_another_organization_task_results(
+        self, auth_client, user, project, eval_task, trace, observation_span
+    ):
+        """Ids from another organization in the same request change nothing."""
+        other_org = Organization.objects.create(name="Other bulk delete org")
+        other_workspace = Workspace.no_workspace_objects.create(
+            name="Other bulk delete workspace",
+            organization=other_org,
+            is_default=True,
+            is_active=True,
+            created_by=user,
+        )
+        other_project = Project.no_workspace_objects.create(
+            name="Other bulk delete project",
+            organization=other_org,
+            workspace=other_workspace,
+            model_type=project.model_type,
+            trace_type="observe",
+        )
+        other_task = EvalTask.no_workspace_objects.create(
+            project=other_project,
+            name="Other organization task",
+            status=EvalTaskStatus.COMPLETED,
+        )
+        other_task_logger = EvalTaskLogger.objects.create(
+            eval_task=other_task,
+            status=EvalTaskStatus.COMPLETED,
+        )
+        # The result row is matched on its task id alone.
+        other_result = EvalLogger.objects.create(
+            trace=trace,
+            observation_span=observation_span,
+            eval_task_id=str(other_task.id),
+        )
+        own_result = EvalLogger.objects.create(
+            trace=trace,
+            observation_span=observation_span,
+            eval_task_id=str(eval_task.id),
+        )
+
+        response = auth_client.post(
+            "/tracer/eval-task/mark_eval_tasks_deleted/",
+            {"eval_task_ids": [str(eval_task.id), str(other_task.id)]},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+
+        own_result = EvalLogger.all_objects.get(id=own_result.id)
+        assert own_result.deleted is True
+
+        other_task = EvalTask.all_objects.get(id=other_task.id)
+        assert other_task.deleted is False
+        assert other_task.status == EvalTaskStatus.COMPLETED
+        other_task_logger = EvalTaskLogger.all_objects.get(id=other_task_logger.id)
+        assert other_task_logger.deleted is False
+        other_result = EvalLogger.all_objects.get(id=other_result.id)
+        assert other_result.deleted is False
+        assert other_result.deleted_at is None
 
     def test_bulk_delete_rejects_running_tasks(self, auth_client, project):
         """Running tasks cannot be bulk-deleted; they must be paused first."""

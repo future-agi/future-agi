@@ -14,6 +14,7 @@ def start_imagine_analysis(
     trace_id: str,
     org_id: str,
     prompt: str,
+    project_id: str = "",
     task_queue: str = "tasks_xl",
 ) -> str:
     """Start an analysis workflow. Returns workflow ID.
@@ -30,6 +31,7 @@ def start_imagine_analysis(
             trace_id=trace_id,
             org_id=org_id,
             prompt=prompt,
+            project_id=project_id,
         ),
         workflow_id=workflow_id,
         task_queue=task_queue,

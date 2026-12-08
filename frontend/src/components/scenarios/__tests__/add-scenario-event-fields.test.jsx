@@ -6,23 +6,18 @@ import AddScenarioModal from "../AddScenarioModal";
 import { Events } from "src/utils/Mixpanel";
 
 const mocks = vi.hoisted(() => {
-  vi.stubEnv("VITE_MIXPANEL_TOKEN", "synthetic-project-token");
   return {
     get: vi.fn(),
     post: vi.fn(),
     enqueueSnackbar: vi.fn(),
-    mixpanel: {
-      init: vi.fn(),
-      track: vi.fn(),
-      register: vi.fn(),
-      get_config: vi.fn(),
-      set_config: vi.fn(),
-      stop_session_recording: vi.fn(),
-    },
+    posthog: { capture: vi.fn() },
   };
 });
 
-vi.mock("mixpanel-browser", () => ({ default: mocks.mixpanel }));
+vi.mock("src/utils/PostHog/posthog", async (importOriginal) => ({
+  ...(await importOriginal()),
+  trackPostHogEvent: mocks.posthog.capture,
+}));
 vi.mock("src/utils/axios", () => ({
   default: { get: mocks.get, post: mocks.post },
   endpoints: {
@@ -97,18 +92,18 @@ describe("scenario creation event fields", () => {
         kind: "dataset",
       });
       expect(onClose).toHaveBeenCalledTimes(1);
-      expect(mocks.mixpanel.track.mock.calls).toHaveLength(1);
-      expect(mocks.mixpanel.track.mock.calls[0][0]).toBe(
+      expect(mocks.posthog.capture.mock.calls).toHaveLength(1);
+      expect(mocks.posthog.capture.mock.calls[0][0]).toBe(
         Events.scenarioCreateClicked,
       );
-      expect(mocks.mixpanel.track.mock.calls[0][1]).toEqual({
+      expect(mocks.posthog.capture.mock.calls[0][1]).toEqual({
         form_fields: {
           dataset_id: "dataset-17",
           kind: "dataset",
           has_description: hasDescription,
         },
       });
-      const allEvents = JSON.stringify(mocks.mixpanel.track.mock.calls);
+      const allEvents = JSON.stringify(mocks.posthog.capture.mock.calls);
       expect(allEvents).not.toContain(scenarioName);
       expect(allEvents).not.toContain(scenarioDescription);
     },
