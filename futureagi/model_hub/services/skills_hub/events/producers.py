@@ -1,16 +1,25 @@
-"""Outbox producers for Skills versions, release requests, archive and restore.
+"""Outbox producers for Skills versions, release execution, archive and restore.
 
 Each producer runs inside the transaction that makes its change, after the
 caller has authorized it and while the caller's locks are held. It writes
 nothing when no enabled endpoint in the skill's workspace subscribes to its
 type, and its rows roll back with the change.
 
+Any workspace admin can subscribe an endpoint to every type, so release-request
+events expose only member-readable skill facts: the skill, the label, the
+released version and how the label moved, all of which any workspace member
+reads on the skill and its label history once the label has moved. Request
+metadata stays participant-only: the request id, revision and status,
+decisions, reviewers, evidence and the packet are readable only by the author
+and the assigned reviewers, so submitting, deciding and renewing a request
+write no event.
+
 Payloads are metadata only: ids, version numbers, digests, counts and fixed
 categories. They never carry file bodies or paths, version notes, review
 comments, external-pipeline links or text, raw version provenance, or actor
 ids, names or emails. Builders read only rows reached through the caller's
-scoped skill or request, and a missing row becomes a null block rather than an
-error, so a payload cannot fail the change it describes.
+scoped skill, and a missing row becomes a null block rather than an error, so
+a payload cannot fail the change it describes.
 """
 
 from __future__ import annotations
@@ -18,12 +27,7 @@ from __future__ import annotations
 import uuid
 
 from model_hub.models.skills_hub import HubSkill, HubSkillLabel, HubSkillVersion
-from model_hub.models.skills_hub_r3 import (
-    HubSkillReleaseDecision,
-    HubSkillReleasePacket,
-    HubSkillReleaseRecipient,
-    HubSkillReleaseRequest,
-)
+from model_hub.models.skills_hub_r3 import HubSkillReleasePacket
 from model_hub.models.skills_hub_v12 import HubSkillContextOperation
 from model_hub.models.skills_hub_webhooks import HubSkillWebhookEvent
 from model_hub.services.skills_hub.events import outbox
@@ -88,43 +92,14 @@ def _versions(skill: HubSkill, numbers: tuple[int | None, ...]) -> dict:
     }
 
 
-def _move(skill: HubSkill, from_number: int | None, to_number: int | None) -> dict:
-    """Version blocks, digest-only change counts and direction, as label moves."""
-    versions = _versions(skill, (from_number, to_number))
-    before = versions.get(from_number) if from_number is not None else None
-    after = versions.get(to_number) if to_number is not None else None
+def _released_block(version: HubSkillVersion | None) -> dict | None:
+    """The version a label points at, as any workspace member reads it."""
+    if version is None:
+        return None
     return {
-        "from": outbox._version_block(before),
-        "to": outbox._version_block(after),
-        "changes": outbox._change_counts(
-            outbox._file_index(before), outbox._file_index(after)
-        ),
-        "compare": {
-            "identical": bool(
-                before is not None
-                and after is not None
-                and before.digest == after.digest
-            ),
-            "direction": outbox._direction(from_number, to_number),
-        },
-    }
-
-
-def _transition(packet: object) -> dict:
-    transition = packet.get("transition") if isinstance(packet, dict) else None
-    return transition if isinstance(transition, dict) else {}
-
-
-def _label(transition: dict) -> str | None:
-    label = transition.get("label")
-    return label if isinstance(label, str) else None
-
-
-def _request_block(request: HubSkillReleaseRequest) -> dict:
-    return {
-        "id": str(request.pk),
-        "revision": request.revision,
-        "status": request.status,
+        "version": version.number,
+        "version_id": str(version.pk),
+        "digest": version.digest,
     }
 
 
@@ -161,134 +136,50 @@ def enqueue_version_created(
     )
 
 
-def build_release_submitted_payload(
-    *,
-    skill: HubSkill,
-    request: HubSkillReleaseRequest,
-    packet: HubSkillReleasePacket,
-    renewal: bool,
-) -> dict:
-    body = packet.packet if isinstance(packet.packet, dict) else {}
-    transition = _transition(body)
-    evidence = body.get("evidence")
-    reviewer_count = HubSkillReleaseRecipient.objects.filter(
-        organization_id=request.organization_id,
-        workspace_id=request.workspace_id,
-        request_id=request.pk,
-    ).count()
-    return {
-        "skill": skill_block(skill),
-        "label": _label(transition),
-        "release_request": _request_block(request),
-        "packet_fingerprint": packet.fingerprint,
-        **_move(
-            skill,
-            _number(transition.get("expected_version")),
-            _number(transition.get("version")),
-        ),
-        "reviewer_count": reviewer_count,
-        "evidence_count": len(evidence) if isinstance(evidence, list) else 0,
-        "has_external_pipeline": body.get("external_pipeline") is not None,
-        "renewal": renewal,
-    }
-
-
-def enqueue_release_submitted(
-    *,
-    skill: HubSkill,
-    request: HubSkillReleaseRequest,
-    packet: HubSkillReleasePacket,
-    renewal: bool = False,
-) -> HubSkillWebhookEvent | None:
-    """Producer for each new packet revision: a submission or a renewal."""
-    return outbox.enqueue_skill_event(
-        organization_id=skill.organization_id,
-        workspace_id=skill.workspace_id,
-        skill=skill,
-        event_type=outbox.RELEASE_REQUEST_SUBMITTED,
-        source_id=packet.pk,
-        build_payload=lambda: build_release_submitted_payload(
-            skill=skill, request=request, packet=packet, renewal=renewal
-        ),
-    )
-
-
-def build_release_decided_payload(
-    *,
-    skill: HubSkill,
-    request: HubSkillReleaseRequest,
-    packet: HubSkillReleasePacket,
-    decision: HubSkillReleaseDecision,
-) -> dict:
-    transition = _transition(packet.packet)
-    to_number = _number(transition.get("version"))
-    candidate = _versions(skill, (to_number,)).get(to_number)
-    return {
-        "skill": skill_block(skill),
-        "label": _label(transition),
-        "release_request": _request_block(request),
-        "decision_id": str(decision.pk),
-        "decision": decision.decision,
-        "packet_fingerprint": packet.fingerprint,
-        "to": outbox._version_block(candidate),
-    }
-
-
-def enqueue_release_decided(
-    *,
-    skill: HubSkill,
-    request: HubSkillReleaseRequest,
-    packet: HubSkillReleasePacket,
-    decision: HubSkillReleaseDecision,
-) -> HubSkillWebhookEvent | None:
-    """Producer for each reviewer decision. The comment never leaves the row."""
-    return outbox.enqueue_skill_event(
-        organization_id=skill.organization_id,
-        workspace_id=skill.workspace_id,
-        skill=skill,
-        event_type=outbox.RELEASE_REQUEST_DECIDED,
-        source_id=decision.pk,
-        build_payload=lambda: build_release_decided_payload(
-            skill=skill, request=request, packet=packet, decision=decision
-        ),
-    )
-
-
 def build_release_executed_payload(
     *,
     skill: HubSkill,
-    request: HubSkillReleaseRequest,
-    packet: HubSkillReleasePacket,
-    approval: HubSkillReleaseDecision,
-    label_event_id: uuid.UUID | None,
+    label: str,
+    from_number: int | None,
+    to_number: int | None,
 ) -> dict:
-    transition = _transition(packet.packet)
+    """The label move as any workspace member reads it on the skill afterwards.
+
+    ``from_number`` and ``to_number`` are the label's positions before and after
+    the execution, which the label history shows to every member. Nothing from
+    the request, its packet or its decisions is passed in, so none can leak.
+    """
+    versions = _versions(skill, (from_number, to_number))
+    before = versions.get(from_number) if from_number is not None else None
+    after = versions.get(to_number) if to_number is not None else None
     return {
-        "skill": skill_block(skill),
-        "label": _label(transition),
-        "release_request": _request_block(request),
-        "decision_id": str(approval.pk),
-        "packet_fingerprint": packet.fingerprint,
-        **_move(
-            skill,
-            _number(transition.get("expected_version")),
-            _number(transition.get("version")),
-        ),
-        "release_revision": skill.release_revision,
-        "label_event_id": str(label_event_id) if label_event_id is not None else None,
-        "noop": label_event_id is None,
+        "skill": {"id": str(skill.pk), "name": skill.name},
+        "label": label,
+        "version": _released_block(after),
+        "compare": {
+            "identical": bool(
+                before is not None
+                and after is not None
+                and before.digest == after.digest
+            ),
+            "direction": outbox._direction(from_number, to_number),
+        },
     }
 
 
 def enqueue_release_executed(
     *,
     skill: HubSkill,
-    request: HubSkillReleaseRequest,
     packet: HubSkillReleasePacket,
-    approval: HubSkillReleaseDecision,
-    label_event_id: uuid.UUID | None,
+    label: str,
+    from_number: int | None,
+    to_number: int | None,
 ) -> HubSkillWebhookEvent | None:
-    """Producer for the one execution of a packet; a no-op has no label event."""
+    """Producer for the one execution of a packet, a no-op included.
+
+    The packet only makes the event unique per execution: it is the source id,
+    which is never part of the payload.
+    """
     return outbox.enqueue_skill_event(
         organization_id=skill.organization_id,
         workspace_id=skill.workspace_id,
@@ -297,10 +188,9 @@ def enqueue_release_executed(
         source_id=packet.pk,
         build_payload=lambda: build_release_executed_payload(
             skill=skill,
-            request=request,
-            packet=packet,
-            approval=approval,
-            label_event_id=label_event_id,
+            label=label,
+            from_number=from_number,
+            to_number=to_number,
         ),
     )
 

@@ -7,7 +7,7 @@ outside any transaction, in ``events.delivery``.
 
 Each producer has its own type in ``EVENT_TYPES``, its own payload builder and
 a ``source_id`` that is unique per event type: the label event here, and the
-version, release packet, decision, archive and restore producers in
+version, release execution (its packet), archive and restore producers in
 ``events.producers``. An endpoint receives only the types it subscribes to;
 endpoints that do not choose get ``DEFAULT_EVENT_TYPES``.
 """
@@ -35,17 +35,17 @@ from tfc.routers import force_primary
 
 LABEL_MOVED = "skill.label.moved"
 VERSION_CREATED = "skill.version.created"
-RELEASE_REQUEST_SUBMITTED = "skill.release_request.submitted"
-RELEASE_REQUEST_DECIDED = "skill.release_request.decided"
 RELEASE_REQUEST_EXECUTED = "skill.release_request.executed"
 ARCHIVED = "skill.archived"
 RESTORED = "skill.restored"
+# Release-request submissions and decisions have no type. Their metadata is
+# readable only by the request's author and assigned reviewers, while any
+# workspace admin can subscribe an endpoint. Subscribing to a type not listed
+# here is refused, and a stored subscription to one never matches a producer.
 EVENT_TYPES: frozenset[str] = frozenset(
     {
         LABEL_MOVED,
         VERSION_CREATED,
-        RELEASE_REQUEST_SUBMITTED,
-        RELEASE_REQUEST_DECIDED,
         RELEASE_REQUEST_EXECUTED,
         ARCHIVED,
         RESTORED,
@@ -197,6 +197,9 @@ def _direction(from_number: int | None, to_number: int | None) -> str:
         return "removal"
     if from_number is None:
         return "initial"
+    if to_number == from_number:
+        # A release of the version the label already points at moves nothing.
+        return "none"
     return "rollback" if to_number < from_number else "forward"
 
 

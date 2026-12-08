@@ -29,11 +29,7 @@ from model_hub.models.skills_hub_v12 import (
     HubSkillContextQuarantine,
 )
 from model_hub.services.skills_hub.errors import SkillsHubError
-from model_hub.services.skills_hub.events.producers import (
-    enqueue_release_decided,
-    enqueue_release_executed,
-    enqueue_release_submitted,
-)
+from model_hub.services.skills_hub.events.producers import enqueue_release_executed
 from model_hub.services.skills_hub.labels import _set_label_locked, _validate_name
 from model_hub.services.skills_hub.r3.human_review import evidence_reference
 from model_hub.services.skills_hub.types import Actor
@@ -519,7 +515,7 @@ def submit_release_request(
         request.revision += 1
         request.status = "pending"
         request.save(update_fields=["revision", "status", "updated_at"])
-    packet_row = HubSkillReleasePacket.objects.create(
+    HubSkillReleasePacket.objects.create(
         **_scope(principal),
         request=request,
         revision=request.revision,
@@ -532,7 +528,6 @@ def submit_release_request(
         HubSkillReleaseRecipient.objects.get_or_create(
             request=request, recipient_id=user_id, defaults=_scope(principal)
         )
-    enqueue_release_submitted(skill=skill, request=request, packet=packet_row)
     return _receipt(
         lookup,
         digest,
@@ -743,9 +738,6 @@ def decide_release_request(
         else "approved"
     )
     request.save(update_fields=["status", "updated_at"])
-    enqueue_release_decided(
-        skill=request.skill, request=request, packet=packet, decision=row
-    )
     return _receipt(
         lookup,
         digest,
@@ -882,12 +874,14 @@ def execute_release_request(
     # the actual executor and event, including no-op releases with no fabricated event.
     request.status = "released"
     request.save(update_fields=["status", "updated_at"])
+    # expected_version was checked against the live label under lock above, so
+    # both numbers are label positions every member reads in the label history.
     enqueue_release_executed(
         skill=skill,
-        request=request,
         packet=packet,
-        approval=approval,
-        label_event_id=event.pk if event else None,
+        label=transition["label"],
+        from_number=transition["expected_version"],
+        to_number=transition["version"],
     )
     executor = User.objects.get(pk=principal.user_id)
     return _receipt(
@@ -1252,7 +1246,7 @@ def renew_release_request(
     request.revision += 1
     request.status = "pending"
     request.save(update_fields=["revision", "status", "updated_at"])
-    packet_row = HubSkillReleasePacket.objects.create(
+    HubSkillReleasePacket.objects.create(
         **_scope(principal),
         request=request,
         revision=request.revision,
@@ -1264,14 +1258,6 @@ def renew_release_request(
     # reviewers still see it as unread.
     request.hub_skill_recipients.filter(recipient_id=principal.user_id).update(
         last_seen_revision=request.revision
-    )
-    # A renewal is the next pending revision, so receivers see it as a
-    # submission before any decision on it. The skill row is already locked.
-    enqueue_release_submitted(
-        skill=_skill(principal, request.skill_id, renewed["subject_kind"]),
-        request=request,
-        packet=packet_row,
-        renewal=True,
     )
     return _receipt(
         lookup,

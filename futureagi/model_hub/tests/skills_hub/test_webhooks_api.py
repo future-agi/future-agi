@@ -185,6 +185,21 @@ def test_create_rejects_bad_input_without_storing(admin, body, code):
     assert not HubSkillWebhookEndpoint.objects.exists()
 
 
+@pytest.mark.parametrize(
+    "withdrawn",
+    ["skill.release_request.submitted", "skill.release_request.decided"],
+)
+def test_create_refuses_participant_only_release_request_types(admin, withdrawn):
+    """Request metadata is readable only by the author and reviewers, so no
+    endpoint can subscribe to it, alone or beside a supported type."""
+    assert withdrawn not in EVENT_TYPES
+    for chosen in ([withdrawn], ["skill.release_request.executed", withdrawn]):
+        response = create(admin, {"url": URL, "event_types": chosen})
+        assert response.status_code == 400, response.data
+        assert response.data["code"] == "invalid_webhook_events"
+    assert not HubSkillWebhookEndpoint.objects.exists()
+
+
 def test_create_without_event_types_subscribes_to_label_moves_only(admin):
     """Not choosing never opts an endpoint into types added later."""
     created = create(admin, {"url": URL})
