@@ -99382,6 +99382,7 @@ export const SimulateApiLivekitPhoneResolutionReadResponse = zod.object({
   call_metadata: zod.record(zod.string(), zod.object({}).passthrough()),
   provider_call_data: zod.record(zod.string(), zod.object({}).passthrough()),
   status: zod.string().min(1),
+  call_token: zod.string().min(1).optional(),
 });
 
 /**

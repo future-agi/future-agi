@@ -41925,6 +41925,8 @@ export interface LiveKitPhoneResolutionResponseApi {
   provider_call_data: LiveKitPhoneResolutionResponseApiProviderCallData;
   /** @minLength 1 */
   status: string;
+  /** @minLength 1 */
+  call_token?: string;
 }
 
 export interface LiveKitTemporalSignalRequestApi {
