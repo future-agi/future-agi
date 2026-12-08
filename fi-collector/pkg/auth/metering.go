@@ -12,6 +12,8 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+const planLookupTimeout = 2 * time.Second
+
 var checkQuotaLua = `
 local key = KEYS[1]
 local limit = tonumber(ARGV[1])
@@ -95,9 +97,6 @@ func (m *Metering) CheckUsage(ctx context.Context, orgID, eventType string, amou
 	if m == nil {
 		return CheckResult{Allowed: true}
 	}
-	// Share one budget across plan lookup, quota script and pause flag.
-	ctx, cancel := context.WithTimeout(ctx, redisRequestTimeout)
-	defer cancel()
 
 	dimension, ok := eventTypeToDimension[eventType]
 	if !ok {
@@ -113,10 +112,12 @@ func (m *Metering) CheckUsage(ctx context.Context, orgID, eventType string, amou
 			period := time.Now().UTC().Format("2006-01")
 			usageKey := fmt.Sprintf("usage:%s:%s:%s", orgID, dimension, period)
 
-			result, err := checkQuota.Run(ctx, m.rdb, []string{usageKey},
+			quotaCtx, cancel := context.WithTimeout(ctx, redisRequestTimeout)
+			result, err := checkQuota.Run(quotaCtx, m.rdb, []string{usageKey},
 				fmt.Sprintf("%d", allowance),
 				fmt.Sprintf("%d", amount),
 			).Int64()
+			cancel()
 			if err != nil {
 				m.log.Warn("quota check lua failed, refusing", "err", err, "org", orgID)
 				return quotaUnavailable(dimension)
@@ -135,7 +136,9 @@ func (m *Metering) CheckUsage(ctx context.Context, orgID, eventType string, amou
 	// Check budget pause flag. No key (redis.Nil) means not paused; any other
 	// error leaves the flag unknown, so the action is refused.
 	pauseKey := fmt.Sprintf("pause:%s:%s", orgID, dimension)
-	paused, err := m.rdb.Get(ctx, pauseKey).Result()
+	pauseCtx, cancel := context.WithTimeout(ctx, redisRequestTimeout)
+	paused, err := m.rdb.Get(pauseCtx, pauseKey).Result()
+	cancel()
 	if err != nil && !errors.Is(err, redis.Nil) {
 		m.log.Warn("budget pause check failed, refusing", "err", err, "org", orgID)
 		return quotaUnavailable(dimension)
@@ -156,7 +159,9 @@ func (m *Metering) CheckUsage(ctx context.Context, orgID, eventType string, amou
 func (m *Metering) getCachedPlan(ctx context.Context, orgID string) string {
 	cacheKey := fmt.Sprintf("plan:%s", orgID)
 
-	cached, err := m.rdb.Get(ctx, cacheKey).Result()
+	getCtx, cancel := context.WithTimeout(ctx, redisRequestTimeout)
+	cached, err := m.rdb.Get(getCtx, cacheKey).Result()
+	cancel()
 	if err == nil && cached != "" {
 		return cached
 	}
@@ -169,15 +174,21 @@ func (m *Metering) getCachedPlan(ctx context.Context, orgID string) string {
 		WHERE organization_id = $1 AND deleted = false LIMIT 1`
 
 	var plan string
-	err = m.pg.QueryRow(ctx, q, orgID).Scan(&plan)
+	pgCtx, pgCancel := context.WithTimeout(ctx, planLookupTimeout)
+	err = m.pg.QueryRow(pgCtx, q, orgID).Scan(&plan)
+	pgCancel()
 	if err != nil {
-		if err != pgx.ErrNoRows {
+		if !errors.Is(err, pgx.ErrNoRows) {
 			m.log.Warn("plan lookup failed", "err", err, "org", orgID)
+			// Apply the fallback to this check, but retry the lookup next time.
+			return "free"
 		}
 		plan = "free"
 	}
 
-	_ = m.rdb.SetEx(ctx, cacheKey, plan, 5*time.Minute).Err()
+	setCtx, setCancel := context.WithTimeout(ctx, redisRequestTimeout)
+	_ = m.rdb.SetEx(setCtx, cacheKey, plan, 5*time.Minute).Err()
+	setCancel()
 
 	return plan
 }
