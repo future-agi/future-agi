@@ -45,8 +45,12 @@ from agent_playground.utils.graph import (
     annotate_graph_list_fields,
     get_exposed_ports_for_versions,
     get_global_variable_names_for_versions,
+    get_versions_with_allowed_links,
 )
-from agent_playground.utils.graph_validation import would_create_graph_reference_cycle
+from agent_playground.utils.graph_validation import (
+    can_reference_graph,
+    would_create_graph_reference_cycle,
+)
 from agent_playground.utils.version_content import update_version_content
 from common.utils.pagination import paginate_queryset
 from model_hub.models.choices import DatasetSourceChoices
@@ -654,10 +658,14 @@ class GraphViewSet(ModelViewSet):
         can be used as `ref_graph_version` without creating a cycle.
 
         Filters:
-        - Same organization (and workspace, if present)
+        - Same organization (and workspace, if present) as the request
+        - Graphs the current graph may reference: its organization, and its
+          workspace when it has one (the same rule the write path applies)
         - Excludes the current graph
         - Excludes graphs with only draft versions
         - Excludes graphs that would create a reference cycle
+        - Excludes versions holding a nested link the current graph may not
+          use, and graphs left with no listed version
         """
         try:
             current_graph = self.get_object()
@@ -666,7 +674,9 @@ class GraphViewSet(ModelViewSet):
 
             candidate_graphs = (
                 Graph.no_workspace_objects.filter(
-                    organization=organization, is_template=False
+                    organization=organization,
+                    organization_id=current_graph.organization_id,
+                    is_template=False,
                 )
                 .exclude(id=current_graph.id)
                 .prefetch_related(
@@ -682,11 +692,19 @@ class GraphViewSet(ModelViewSet):
 
             if workspace:
                 candidate_graphs = candidate_graphs.filter(workspace=workspace)
+            if current_graph.workspace_id is not None:
+                candidate_graphs = candidate_graphs.filter(
+                    workspace_id=current_graph.workspace_id
+                )
 
             result = []
             valid_candidates = []
 
             for candidate in candidate_graphs:
+                # Skip graphs the write path would refuse for this graph
+                if not can_reference_graph(current_graph, candidate):
+                    continue
+
                 # Skip if no non-draft versions
                 if (
                     not hasattr(candidate, "non_draft_versions")
@@ -708,13 +726,21 @@ class GraphViewSet(ModelViewSet):
             for candidate in valid_candidates:
                 all_version_ids.extend([v.id for v in candidate.non_draft_versions])
 
-            # Batch-fetch exposed ports for all versions
-            exposed_ports_map = get_exposed_ports_for_versions(all_version_ids)
+            # Only list versions whose nested links the current graph may
+            # also use, so every listed version passes activation.
+            usable_version_ids = get_versions_with_allowed_links(all_version_ids)
 
-            # Build response with all versions
+            # Batch-fetch exposed ports for the listed versions
+            exposed_ports_map = get_exposed_ports_for_versions(
+                [vid for vid in all_version_ids if vid in usable_version_ids]
+            )
+
+            # Build response with all listed versions
             for candidate in valid_candidates:
                 versions_data = []
                 for version in candidate.non_draft_versions:
+                    if version.id not in usable_version_ids:
+                        continue
                     versions_data.append(
                         {
                             "id": version.id,
@@ -723,6 +749,10 @@ class GraphViewSet(ModelViewSet):
                             "exposed_ports": exposed_ports_map.get(version.id, []),
                         }
                     )
+
+                # Skip graphs left with no version the current graph may use
+                if not versions_data:
+                    continue
 
                 result.append(
                     {

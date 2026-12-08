@@ -2,6 +2,23 @@ from rest_framework import serializers
 
 from agent_playground.models.choices import RESERVED_NAME_RE, PortDirection
 from agent_playground.models.port import Port
+from agent_playground.utils.graph_validation import node_reference_unusable
+
+
+def redact_port_data(data: dict) -> dict:
+    """
+    Blank the fields of a serialized port that come from a referenced graph.
+
+    The port keeps its own id, key, direction and required flag so the
+    response shape stays the same; name, schema, defaults, metadata and the
+    linked port id are emptied.
+    """
+    data["display_name"] = ""
+    data["data_schema"] = {}
+    data["default_value"] = None
+    data["metadata"] = {}
+    data["ref_port_id"] = None
+    return data
 
 
 class PortCreateSerializer(serializers.Serializer):
@@ -54,6 +71,14 @@ class PortReadSerializer(serializers.ModelSerializer):
             "ref_port_id",
         ]
         read_only_fields = fields
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if node_reference_unusable(getattr(instance, "node", None)):
+            # Ports of a subgraph node mirror the referenced graph; only
+            # describe them when this node's graph may use that graph.
+            redact_port_data(data)
+        return data
 
 
 class PortWriteSerializer(serializers.Serializer):

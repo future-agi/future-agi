@@ -241,13 +241,21 @@ class GraphAnalyzer:
         Analyze a GraphVersion and build its topology.
 
         Raises:
-            GraphValidationError: If graph has no nodes, no start nodes, or cycles
+            GraphValidationError: If graph has no nodes, no start nodes, cycles,
+                or a module node references a graph version that is not
+                available to this graph (directly or through a nested link)
         """
         from agent_playground.models import Edge, GraphVersion, Node, Port
+        from agent_playground.utils.graph_validation import (
+            REFERENCE_NOT_FOUND_MESSAGE,
+            can_reference_graph,
+            nested_references_allowed,
+        )
 
         # Load GraphVersion
+        versions = GraphVersion.no_workspace_objects.select_related("graph")
         try:
-            GraphVersion.no_workspace_objects.get(id=graph_version_id)
+            graph_version = versions.get(id=graph_version_id)
         except GraphVersion.DoesNotExist:
             raise GraphValidationError(
                 f"GraphVersion not found: {graph_version_id}",
@@ -257,13 +265,36 @@ class GraphAnalyzer:
         # Load nodes with templates and ref_graph_versions
         nodes_qs = Node.no_workspace_objects.filter(
             graph_version_id=graph_version_id,
-        ).select_related("node_template", "ref_graph_version")
+        ).select_related("node_template", "ref_graph_version__graph")
 
         nodes: dict[UUID, Node] = {node.id: node for node in nodes_qs}
 
         if not nodes:
             raise GraphValidationError(
                 "Graph has no nodes",
+                graph_version_id=graph_version_id,
+            )
+
+        # Module nodes may only run graph versions available to this graph,
+        # and every link nested inside those versions must be allowed for
+        # the graph that holds it.
+        ref_version_ids: set[UUID] = set()
+        for node in nodes.values():
+            if node.ref_graph_version_id is None:
+                continue
+            ref_version = node.ref_graph_version
+            if ref_version is None or not can_reference_graph(
+                graph_version.graph, ref_version.graph
+            ):
+                raise GraphValidationError(
+                    REFERENCE_NOT_FOUND_MESSAGE,
+                    graph_version_id=graph_version_id,
+                )
+            ref_version_ids.add(ref_version.id)
+
+        if ref_version_ids and not nested_references_allowed(ref_version_ids):
+            raise GraphValidationError(
+                REFERENCE_NOT_FOUND_MESSAGE,
                 graph_version_id=graph_version_id,
             )
 

@@ -441,6 +441,51 @@ class TestPortReadSerializerRefPort:
         serializer = PortReadSerializer(subgraph_port)
         assert serializer.data["ref_port_id"] == str(child_port.id)
 
+    def test_port_of_out_of_scope_link_keeps_only_local_fields(
+        self, db, graph_version, other_org_active_graph_version, node_template
+    ):
+        """Ports mirroring a graph outside the node's scope are blanked."""
+        child_node = Node.no_workspace_objects.create(
+            graph_version=other_org_active_graph_version,
+            node_template=node_template,
+            type=NodeType.ATOMIC,
+            name="Other Child Node",
+            config={},
+        )
+        child_port = Port.no_workspace_objects.create(
+            node=child_node,
+            key="input1",
+            display_name="input1",
+            direction=PortDirection.INPUT,
+        )
+        linked_node = Node.no_workspace_objects.create(
+            graph_version=graph_version,
+            ref_graph_version=other_org_active_graph_version,
+            type=NodeType.SUBGRAPH,
+            name="Linked Node",
+            config={},
+        )
+        linked_port = Port(
+            node=linked_node,
+            key="custom",
+            display_name="other_question",
+            direction=PortDirection.INPUT,
+            data_schema={"type": "string", "title": "other_question"},
+            ref_port=child_port,
+        )
+        linked_port.save()
+
+        data = PortReadSerializer(linked_port).data
+
+        assert data["id"] == str(linked_port.id)
+        assert data["key"] == "custom"
+        assert data["direction"] == PortDirection.INPUT
+        assert data["display_name"] == ""
+        assert data["data_schema"] == {}
+        assert data["default_value"] is None
+        assert data["metadata"] == {}
+        assert data["ref_port_id"] is None
+
     def test_ref_port_id_in_fields(self):
         """ref_port_id is listed in serializer fields."""
         serializer = PortReadSerializer()

@@ -21,9 +21,14 @@ from unittest import mock
 import pytest
 from asgiref.sync import sync_to_async
 from django.db import close_old_connections
+from temporalio import activity
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
+from accounts.models.organization import Organization
+from accounts.models.workspace import Workspace
 from agent_playground.models import (
+    ExecutionData,
+    Graph,
     GraphExecution,
     NodeExecution,
     Port,
@@ -33,8 +38,11 @@ from agent_playground.models.choices import (
     NodeExecutionStatus,
 )
 from agent_playground.services.engine.output_sink import get_sink
+from tfc.temporal.agent_playground import activities as playground_activities
 from tfc.temporal.agent_playground.activities import ALL_ACTIVITIES
 from tfc.temporal.agent_playground.types import (
+    AnalyzeGraphInput,
+    AnalyzeGraphOutput,
     ExecuteGraphInput,
     ExecuteNodeStandaloneInput,
     OutputSinkConfig,
@@ -81,12 +89,49 @@ def _child_executions_exist(graph_version):
     ).exists()
 
 
+@sync_to_async
+def _output_payloads(graph_execution, node_name):
+    """Valid output payloads of one node in a run, keyed by routing key."""
+    execution_data = ExecutionData.no_workspace_objects.filter(
+        node_execution__graph_execution=graph_execution,
+        node_execution__node__name=node_name,
+        port__direction="output",
+    ).select_related("port")
+    return {ed.port.routing_key: ed.payload for ed in execution_data if ed.is_valid}
+
+
+@sync_to_async
+def _refresh(instance):
+    """Reload a model instance from the database."""
+    instance.refresh_from_db()
+    return instance
+
+
+@sync_to_async
+def _other_org_and_workspace(user):
+    """Create a second organization with one workspace."""
+    other_org = Organization.objects.create(name=f"Other Org {uuid.uuid4().hex[:8]}")
+    other_workspace = Workspace.objects.create(
+        name=f"Other Workspace {uuid.uuid4().hex[:8]}",
+        organization=other_org,
+        is_active=True,
+        created_by=user,
+    )
+    return other_org, other_workspace
+
+
 # =============================================================================
 # Workflow runner helper
 # =============================================================================
 
 
-async def run_workflow(env, graph_version, input_payload=None, max_concurrent_nodes=10):
+async def run_workflow(
+    env,
+    graph_version,
+    input_payload=None,
+    max_concurrent_nodes=10,
+    activities=None,
+):
     """Helper to run the GraphExecutionWorkflow and return its result."""
     if input_payload is None:
         input_payload = {}
@@ -99,7 +144,7 @@ async def run_workflow(env, graph_version, input_payload=None, max_concurrent_no
         env.client,
         task_queue=TASK_QUEUE,
         workflows=[GraphExecutionWorkflow],
-        activities=ALL_ACTIVITIES,
+        activities=activities or ALL_ACTIVITIES,
         workflow_runner=UnsandboxedWorkflowRunner(),
     ):
         result = await env.client.execute_workflow(
@@ -121,6 +166,47 @@ async def run_workflow(env, graph_version, input_payload=None, max_concurrent_no
     await sync_to_async(close_old_connections)()
 
     return result, graph_execution
+
+
+def _activities_moving_graph_after_analysis(
+    analyzed_version_id, graph_id, organization, workspace
+):
+    """
+    All activities, with the analysis step moving ``graph_id`` into
+    ``organization`` / ``workspace`` right after ``analyzed_version_id`` has
+    been analysed.
+
+    The analyzer refuses a reference that is already unusable, so a run only
+    reaches module setup with such a reference when it changes after analysis.
+    The real analysis still runs; only the move is added.
+    """
+
+    def _analyze_then_move(graph_version_id: str) -> dict:
+        result = playground_activities._analyze_graph_sync(graph_version_id)
+        is_analyzed_version = graph_version_id == str(analyzed_version_id)
+        if is_analyzed_version and result["status"] == "SUCCESS":
+            Graph.no_workspace_objects.filter(id=graph_id).update(
+                organization=organization,
+                workspace=workspace,
+            )
+            close_old_connections()
+        return result
+
+    @activity.defn(name="analyze_graph_activity")
+    async def analyze_then_move_activity(
+        input: AnalyzeGraphInput,
+    ) -> AnalyzeGraphOutput:
+        result = await sync_to_async(_analyze_then_move, thread_sensitive=False)(
+            input.graph_version_id
+        )
+        return AnalyzeGraphOutput(**result)
+
+    others = [
+        defn
+        for defn in ALL_ACTIVITIES
+        if defn is not playground_activities.analyze_graph_activity
+    ]
+    return [*others, analyze_then_move_activity]
 
 
 # =============================================================================
@@ -446,6 +532,133 @@ class TestModuleNodes:
 
         # Verify child graph execution was created
         assert await _child_executions_exist(child_version)
+
+    async def test_module_node_routes_child_output_to_parent(
+        self, workflow_environment, organization, workspace, user
+    ):
+        """An allowed reference runs the child and routes its output back."""
+        from tfc.temporal.agent_playground.tests.conftest import GraphBuilder
+
+        child_builder = GraphBuilder(organization, workspace, user)
+        child_builder.set_name("Routed Child")
+        x = child_builder.add_node("X", inputs=["input1"], outputs=["output1"])
+        y = child_builder.add_node("Y", inputs=["data"], outputs=["data_out"])
+        child_builder.add_edge(x, "output1", y, "data")
+        child_version = await sync_to_async(child_builder.build)(activate=True)
+
+        parent_builder = GraphBuilder(organization, workspace, user)
+        parent_builder.set_name("Routed Parent")
+        a = parent_builder.add_node("A", inputs=["user_input"], outputs=["response"])
+        m = parent_builder.add_module_node(
+            "Module_M",
+            ref_graph_version=child_version,
+            inputs=["input1"],
+            outputs=["data_out"],
+        )
+        b = parent_builder.add_node("B", inputs=["text"], outputs=["text_out"])
+        parent_builder.add_edge(a, "response", m, "input1")
+        parent_builder.add_edge(m, "data_out", b, "text")
+        parent_version = await sync_to_async(parent_builder.build)(activate=True)
+
+        result, execution = await run_workflow(
+            workflow_environment, parent_version, {"user_input": "routed value"}
+        )
+
+        assert result.status == "SUCCESS"
+        assert await _output_payloads(execution, "Module_M") == {
+            "data_out": "routed value"
+        }
+        assert await _output_payloads(execution, "B") == {"text_out": "routed value"}
+
+    async def test_module_node_with_other_org_reference_never_dispatches(
+        self, workflow_environment, organization, workspace, user
+    ):
+        """A reference outside the parent's scope fails the run before dispatch."""
+        from tfc.temporal.agent_playground.tests.conftest import GraphBuilder
+
+        other_org, other_workspace = await _other_org_and_workspace(user)
+        child_builder = GraphBuilder(other_org, other_workspace, user)
+        child_builder.set_name("Other Org Child")
+        child_builder.add_node("X", inputs=["input1"], outputs=["output1"])
+        child_version = await sync_to_async(child_builder.build)(activate=True)
+
+        parent_builder = GraphBuilder(organization, workspace, user)
+        parent_builder.set_name("Parent With Other Org Link")
+        parent_builder.add_module_node(
+            "Module_M",
+            ref_graph_version=child_version,
+            inputs=["input1"],
+            outputs=["output1"],
+        )
+        parent_version = await sync_to_async(parent_builder.build)(activate=True)
+
+        result, execution = await run_workflow(
+            workflow_environment, parent_version, {"input1": "hello"}
+        )
+
+        assert result.status == "FAILED"
+        assert result.error == "Referenced graph version not found"
+        assert not await _child_executions_exist(child_version)
+        assert await _get_node_executions(execution) == {}
+
+        execution = await _refresh(execution)
+        assert execution.status == GraphExecutionStatus.FAILED
+        assert execution.completed_at is not None
+        assert execution.error_message == "Referenced graph version not found"
+
+    async def test_module_reference_moved_after_analysis_fails_at_setup(
+        self, workflow_environment, organization, workspace, user
+    ):
+        """
+        A reference that stops being usable after analysis is refused when the
+        module node is set up: no child run starts and the downstream node is
+        skipped.
+        """
+        from tfc.temporal.agent_playground.tests.conftest import GraphBuilder
+
+        child_builder = GraphBuilder(organization, workspace, user)
+        child_builder.set_name("Moved Child")
+        child_builder.add_node("X", inputs=["input1"], outputs=["output1"])
+        child_version = await sync_to_async(child_builder.build)(activate=True)
+
+        parent_builder = GraphBuilder(organization, workspace, user)
+        parent_builder.set_name("Parent Of Moved Child")
+        m = parent_builder.add_module_node(
+            "Module_M",
+            ref_graph_version=child_version,
+            inputs=["input1"],
+            outputs=["output1"],
+        )
+        b = parent_builder.add_node("B", inputs=["text"], outputs=["text_out"])
+        parent_builder.add_edge(m, "output1", b, "text")
+        parent_version = await sync_to_async(parent_builder.build)(activate=True)
+
+        other_org, other_workspace = await _other_org_and_workspace(user)
+        result, execution = await run_workflow(
+            workflow_environment,
+            parent_version,
+            {"input1": "hello"},
+            activities=_activities_moving_graph_after_analysis(
+                parent_version.id,
+                child_version.graph_id,
+                other_org,
+                other_workspace,
+            ),
+        )
+
+        assert result.status == "FAILED"
+
+        node_execs = await _get_node_executions(execution)
+        module_execution = node_execs["Module_M"]
+        assert module_execution.status == NodeExecutionStatus.FAILED
+        assert module_execution.error_message == "Referenced graph version not found"
+        assert module_execution.completed_at is not None
+        assert node_execs["B"].status == NodeExecutionStatus.SKIPPED
+        assert not await _child_executions_exist(child_version)
+
+        execution = await _refresh(execution)
+        assert execution.status == GraphExecutionStatus.FAILED
+        assert execution.completed_at is not None
 
 
 # =============================================================================

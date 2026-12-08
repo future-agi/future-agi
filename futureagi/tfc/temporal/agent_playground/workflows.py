@@ -60,6 +60,16 @@ NODE_EXECUTION_RETRY_POLICY = RetryPolicy(
 
 
 # =============================================================================
+# Patch IDs
+# =============================================================================
+
+# A run that stops at analysis or input setup records its FAILED status via
+# finalize_graph_execution_activity. Runs whose history has no marker for this
+# patch replay without that activity call.
+FAIL_BEFORE_START_PATCH = "graph-execution-fail-before-start-finalize-v1"
+
+
+# =============================================================================
 # Helper Functions
 # =============================================================================
 
@@ -108,13 +118,8 @@ class GraphExecutionWorkflow:
         )
 
         if get_result_field(analyze_result, "status") == "FAILED":
-            return ExecuteGraphOutput(
-                graph_execution_id=self._graph_execution_id,
-                status="FAILED",
-                output_payload={},
-                error=get_result_field(
-                    analyze_result, "error", "Graph analysis failed"
-                ),
+            return await self._fail_before_start(
+                get_result_field(analyze_result, "error", "Graph analysis failed")
             )
 
         module_node_ids = set(get_result_field(analyze_result, "module_node_ids", []))
@@ -135,13 +140,8 @@ class GraphExecutionWorkflow:
         )
 
         if get_result_field(inject_result, "status") == "FAILED":
-            return ExecuteGraphOutput(
-                graph_execution_id=self._graph_execution_id,
-                status="FAILED",
-                output_payload={},
-                error=get_result_field(
-                    inject_result, "error", "Input injection failed"
-                ),
+            return await self._fail_before_start(
+                get_result_field(inject_result, "error", "Input injection failed")
             )
 
         # Convert OutputSinkConfig dataclasses to plain dicts for Temporal
@@ -343,6 +343,32 @@ class GraphExecutionWorkflow:
             status=final_status,
             output_payload=output_payload,
             error=final_error,
+        )
+
+    async def _fail_before_start(self, error: str | None) -> ExecuteGraphOutput:
+        """
+        Record the execution as FAILED when it stops before any node runs.
+
+        Runs whose history has no ``FAIL_BEFORE_START_PATCH`` marker return
+        the same output without the finalize activity call.
+        """
+        if workflow.patched(FAIL_BEFORE_START_PATCH):
+            await workflow.execute_activity(
+                "finalize_graph_execution_activity",
+                FinalizeGraphExecutionInput(
+                    graph_execution_id=self._graph_execution_id,
+                    status="FAILED",
+                    output_payload={},
+                    error=error,
+                ),
+                start_to_close_timeout=timedelta(minutes=2),
+                retry_policy=SETUP_RETRY_POLICY,
+            )
+        return ExecuteGraphOutput(
+            graph_execution_id=self._graph_execution_id,
+            status="FAILED",
+            output_payload={},
+            error=error,
         )
 
     async def _execute_module_node(

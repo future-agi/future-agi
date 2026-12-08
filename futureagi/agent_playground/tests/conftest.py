@@ -322,6 +322,69 @@ def active_template_graph_version(db, template_graph):
 
 
 # =============================================================================
+# Graphs outside the test graph's organization or workspace
+# =============================================================================
+
+
+@pytest.fixture
+def other_org_active_graph_version(db):
+    """Create an active GraphVersion owned by a second organization."""
+    other_org = Organization.objects.create(name="Second Organization")
+    other_user = User.objects.create_user(
+        email="second-org-owner@example.com",
+        password="testpassword123",
+        name="Second Org Owner",
+        organization=other_org,
+    )
+    OrganizationMembership.no_workspace_objects.get_or_create(
+        user=other_user,
+        organization=other_org,
+        defaults={"is_active": True},
+    )
+    other_workspace = Workspace.objects.create(
+        name="Second Org Workspace",
+        organization=other_org,
+        is_active=True,
+        created_by=other_user,
+    )
+    other_graph = Graph.no_workspace_objects.create(
+        organization=other_org,
+        workspace=other_workspace,
+        name="Second Org Graph",
+        created_by=other_user,
+    )
+    return GraphVersion.no_workspace_objects.create(
+        graph=other_graph,
+        version_number=1,
+        status=GraphVersionStatus.ACTIVE,
+        tags=[],
+    )
+
+
+@pytest.fixture
+def sibling_workspace_active_graph_version(db, organization, user):
+    """Create an active GraphVersion in another workspace of the same org."""
+    sibling_workspace = Workspace.objects.create(
+        name="Sibling Workspace",
+        organization=organization,
+        is_active=True,
+        created_by=user,
+    )
+    sibling_graph = Graph.no_workspace_objects.create(
+        organization=organization,
+        workspace=sibling_workspace,
+        name="Sibling Workspace Graph",
+        created_by=user,
+    )
+    return GraphVersion.no_workspace_objects.create(
+        graph=sibling_graph,
+        version_number=1,
+        status=GraphVersionStatus.ACTIVE,
+        tags=[],
+    )
+
+
+# =============================================================================
 # NodeTemplate fixtures
 # =============================================================================
 

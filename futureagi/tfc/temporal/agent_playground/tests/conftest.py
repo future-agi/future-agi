@@ -3,6 +3,7 @@ Pytest fixtures for agent_playground Temporal e2e tests.
 
 Provides:
 - WorkflowEnvironment (in-memory Temporal server)
+- Options for time-skipping test servers (CI's binary when set)
 - Mock node runners (echo, fail, slow)
 - GraphBuilder for programmatically creating graph structures
 
@@ -11,9 +12,11 @@ because the Temporal in-memory server + worker threads + DB connections lifecycl
 is incompatible with xdist's parallel process model.
 """
 
+import os
 import time
 import uuid
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -200,6 +203,20 @@ async def workflow_environment():
     env = await WorkflowEnvironment.start_local()
     yield env
     await env.shutdown()
+
+
+@pytest.fixture
+def temporal_test_server_options():
+    """Use CI's verified binary; preserve the SDK default for local test runs."""
+    path = os.environ.get("TEMPORAL_TEST_SERVER")
+    if path is None:
+        return {}
+    if not Path(path).is_file() or not os.access(path, os.X_OK):
+        raise pytest.UsageError(
+            f"TEMPORAL_TEST_SERVER is not an executable file: {path!r}"
+        )
+    # The SDK guarantees that existing_path never attempts a download.
+    return {"test_server_existing_path": path}
 
 
 # =============================================================================

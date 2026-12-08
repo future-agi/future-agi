@@ -5,8 +5,10 @@ from unittest.mock import PropertyMock
 
 import pytest
 
-from agent_playground.models.choices import NodeType, PortDirection
+from agent_playground.models.choices import GraphVersionStatus, NodeType, PortDirection
 from agent_playground.models.edge import Edge
+from agent_playground.models.graph import Graph
+from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.node import Node
 from agent_playground.models.port import Port
 from agent_playground.models.prompt_template_node import PromptTemplateNode
@@ -549,6 +551,101 @@ class TestNodeReadSerializerInputMappings:
         """Subgraph node with no input ports returns None."""
         serializer = NodeReadSerializer(subgraph_node)
         assert serializer.data["input_mappings"] is None
+
+    @staticmethod
+    def _map_from_link_node(graph_version, subgraph_node, ref_version, port_name):
+        """Feed ``subgraph_node`` from a subgraph node linking to ``ref_version``."""
+        from agent_playground.models.node_connection import NodeConnection
+
+        source_node = Node(
+            graph_version=graph_version,
+            ref_graph_version=ref_version,
+            type=NodeType.SUBGRAPH,
+            name="LinkSource",
+            config={},
+            position={},
+        )
+        source_node.save(skip_validation=True)
+        source_port = Port(
+            node=source_node,
+            key="custom",
+            display_name=port_name,
+            direction=PortDirection.OUTPUT,
+            data_schema={"type": "string"},
+        )
+        source_port.save(skip_validation=True)
+        target_port = Port.no_workspace_objects.create(
+            node=subgraph_node,
+            key="custom",
+            display_name="context",
+            direction=PortDirection.INPUT,
+            data_schema={"type": "string"},
+        )
+        NodeConnection.no_workspace_objects.create(
+            graph_version=graph_version,
+            source_node=source_node,
+            target_node=subgraph_node,
+        )
+        Edge.no_workspace_objects.create(
+            graph_version=graph_version,
+            source_port=source_port,
+            target_port=target_port,
+        )
+
+    def test_mapping_from_other_org_link_has_no_value(
+        self,
+        db,
+        graph_version,
+        subgraph_node,
+        other_org_active_graph_version,
+    ):
+        """An input fed by a link to another organization shows value None."""
+        self._map_from_link_node(
+            graph_version,
+            subgraph_node,
+            other_org_active_graph_version,
+            "linked_only_output",
+        )
+
+        data = NodeReadSerializer(subgraph_node).data
+
+        assert data["input_mappings"] == [{"key": "context", "value": None}]
+        assert "linked_only_output" not in str(data)
+
+    def test_mapping_from_allowed_link_names_source_port(
+        self,
+        db,
+        organization,
+        workspace,
+        user,
+        graph_version,
+        subgraph_node,
+    ):
+        """An input fed by a link in the graph's own scope names its source."""
+        allowed_graph = Graph.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            name="Allowed Linked Graph",
+            created_by=user,
+        )
+        allowed_version = GraphVersion.no_workspace_objects.create(
+            graph=allowed_graph,
+            version_number=1,
+            status=GraphVersionStatus.ACTIVE,
+            tags=[],
+        )
+        self._map_from_link_node(
+            graph_version,
+            subgraph_node,
+            allowed_version,
+            "allowed_output",
+        )
+
+        data = NodeReadSerializer(subgraph_node).data
+
+        assert data["input_mappings"] == [
+            {"key": "context", "value": "LinkSource.allowed_output"},
+        ]
 
 
 class TestNodeWriteSerializer:

@@ -5,7 +5,12 @@ from agent_playground.models.choices import GraphVersionStatus, PortDirection
 from agent_playground.models.edge import Edge
 from agent_playground.models.graph import Graph
 from agent_playground.models.graph_version import GraphVersion
+from agent_playground.models.node import Node
 from agent_playground.models.port import Port
+from agent_playground.utils.graph_validation import (
+    can_reference_graph_version,
+    nested_references_allowed,
+)
 
 
 def get_exposed_ports_for_versions(version_ids: list) -> dict:
@@ -16,18 +21,27 @@ def get_exposed_ports_for_versions(version_ids: list) -> dict:
     - Input ports with no incoming edges (entry points)
     - Output ports with no outgoing edges (exit points)
 
+    Ports of a subgraph node mirror the graph version that node links to.
+    They are left out unless the node's own graph may use that version,
+    including every link nested inside it (``can_reference_graph_version``).
+
     Returns a dict mapping version_id -> list of port dicts.
 
-    Executes exactly 2 queries:
+    Executes 2 queries:
     1. All ports for the given versions
     2. All edges for the given versions (to determine connected ports)
+    plus the nested-link lookups for each distinct subgraph link that has
+    an exposed port.
     """
     if not version_ids:
         return {}
 
     all_ports = list(
         Port.no_workspace_objects.filter(node__graph_version_id__in=version_ids)
-        .select_related("node")
+        .select_related(
+            "node__graph_version__graph",
+            "node__ref_graph_version__graph",
+        )
         .order_by("node__name", "key")
     )
 
@@ -42,6 +56,19 @@ def get_exposed_ports_for_versions(version_ids: list) -> dict:
         connected_output_port_ids.add(source_id)
         connected_input_port_ids.add(target_id)
 
+    link_usable: dict = {}
+
+    def _node_link_usable(node) -> bool:
+        if node.ref_graph_version_id is None:
+            return True
+        owner_graph = node.graph_version.graph
+        link = (owner_graph.id, node.ref_graph_version_id)
+        if link not in link_usable:
+            link_usable[link] = can_reference_graph_version(
+                owner_graph, node.ref_graph_version
+            )
+        return link_usable[link]
+
     result: dict = {}
     for port in all_ports:
         is_unconnected_input = (
@@ -54,6 +81,8 @@ def get_exposed_ports_for_versions(version_ids: list) -> dict:
         )
 
         if is_unconnected_input or is_unconnected_output:
+            if not _node_link_usable(port.node):
+                continue
             version_id = port.node.graph_version_id
             bucket = result.setdefault(version_id, {"seen": set(), "ports": []})
             if port.display_name not in bucket["seen"]:
@@ -74,11 +103,41 @@ def get_exposed_ports_for_versions(version_ids: list) -> dict:
 
 
 def get_global_variable_names_for_versions(version_ids: list) -> dict:
-    """Get global variable names (unconnected input port display_names) per version. 2 queries."""
+    """
+    Get global variable names (exposed input port display_names) per version.
+
+    Uses ``get_exposed_ports_for_versions``, so ports of subgraph nodes whose
+    link may not be used by their graph are not listed.
+    """
     exposed = get_exposed_ports_for_versions(version_ids)
     return {
         vid: [p["display_name"] for p in ports if p["direction"] == PortDirection.INPUT]
         for vid, ports in exposed.items()
+    }
+
+
+def get_versions_with_allowed_links(version_ids: list) -> set:
+    """
+    Return the IDs in ``version_ids`` whose subgraph links, including every
+    link nested inside them, are allowed for the graph that holds each link.
+
+    Versions without subgraph links are returned after one query; only
+    versions that hold links are followed with ``nested_references_allowed``.
+    """
+    if not version_ids:
+        return set()
+
+    linked_version_ids = set(
+        Node.no_workspace_objects.filter(
+            graph_version_id__in=version_ids,
+            ref_graph_version__isnull=False,
+        ).values_list("graph_version_id", flat=True)
+    )
+    return {
+        version_id
+        for version_id in version_ids
+        if version_id not in linked_version_ids
+        or nested_references_allowed([version_id])
     }
 
 
