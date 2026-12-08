@@ -103,11 +103,15 @@ export function button(theme) {
       //     boxShadow: "0 0 0 0.5px currentColor",
       //   },
       // }),
-      "& .MuiButton-startIcon, & .MuiButton-endIcon": {
-        // height: theme.spacing(2),
-        // width: theme.spacing(2),
+      "& .MuiButton-startIcon": {
         marginLeft: 0,
         marginRight: 6,
+        "& .svg-color": { height: 16, width: 16 },
+        "& svg": { height: 16, width: 16 },
+      },
+      "& .MuiButton-endIcon": {
+        marginLeft: 6,
+        marginRight: 0,
         "& .svg-color": { height: 16, width: 16 },
         "& svg": { height: 16, width: 16 },
       },
@@ -240,7 +244,13 @@ export function button(theme) {
         },
       };
 
-    return [defaultStyle, ...colorStyle, disabledState, size, outlinedNeutral || {}];
+    return [
+      defaultStyle,
+      ...colorStyle,
+      disabledState,
+      size,
+      outlinedNeutral || {},
+    ];
   };
 
   return {

@@ -36,6 +36,7 @@ import {
 } from "./traceTable.constants";
 import { EvalCell, TraceCell } from "./traceRowCells";
 import TraceGroupHeaderRow from "./TraceGroupHeaderRow";
+import { humanizeIdentifier } from "../../../humanizeKey";
 
 // The theme hides every border on a table's last row, which here is the head
 // row and the final call row. The column dividers are cell left borders, so put
@@ -313,7 +314,7 @@ export default function TraceTable({
                       ...(action && { flex: 1, minWidth: 0 }),
                     }}
                   >
-                    {e.name}
+                    {humanizeIdentifier(e.name)}
                   </Typography>
                 );
                 return (

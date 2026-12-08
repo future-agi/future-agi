@@ -15,6 +15,7 @@ import {
   useLaunchFix,
 } from "src/api/simulate-environments/fixRuns";
 
+import { humanizeIdentifier } from "../humanizeKey";
 import SideDrawer from "../../components/SideDrawer";
 import { ChipsInput, LaunchBudget, LaunchGuards, Row } from "./LaunchLimits";
 import MayChangeRow from "./MayChangeRow";
@@ -27,6 +28,7 @@ import {
   blockerOf,
   costLimitOf,
   countsLine,
+  erroredRunStats,
   heldBackNote,
   initialAllowedModels,
   isTraced,
@@ -324,6 +326,8 @@ export function LaunchFixSetup({
   const agentModelMode = options.agent_constraints?.model?.mode ?? null;
   const approvedModels = approvedModelsOf(options);
   const agentLocksModel = lockable && agentModelMode === "locked";
+  const { failedCount, unmeasuredCount, allUnmeasured } =
+    erroredRunStats(options);
   const error = launchError({
     targets,
     protectedKeys,
@@ -335,6 +339,9 @@ export function LaunchFixSetup({
     approvedModels,
     costLimit,
     testKeys: testSplitKeys(options),
+    failedCount,
+    unmeasuredCount,
+    allUnmeasured,
   });
   // A wrong model lock or cost limit keeps More settings open, where it's fixed.
   const guardError = guardsError({
@@ -351,8 +358,10 @@ export function LaunchFixSetup({
   const next = blocker ? blockerAction(blocker.code, envId, blocker) : null;
   const variations = variationsNote(targets.length, limits, agent?.kind);
   const heldBack = heldBackOf(options, targets);
-  const nameOf = (key) =>
-    options.scenarios.find((one) => one.key === key)?.name || key;
+  const nameOf = (key) => {
+    const raw = options.scenarios.find((one) => one.key === key)?.name || key;
+    return humanizeIdentifier(raw);
+  };
   const ship = options.ship;
   const shipAction = ship?.blocked
     ? blockerAction(ship.blocked.code, envId)
@@ -588,6 +597,7 @@ export function LaunchFixSetup({
           value={surfaces}
           onChange={setSurfaces}
           modelMode={agentModelMode ?? "locked"}
+          modelVerifiable={lockable || tracesUnreadable(options)}
           agentId={agent?.id ?? null}
           onEditAgentRules={onClose}
         />
@@ -652,6 +662,15 @@ export function LaunchFixSetup({
                       : isTraced(options)
                         ? NO_MODELS_NOTE
                         : UNTRACED_NOTE
+            }
+            costNote={
+              tracesUnreadable(options)
+                ? null
+                : callsUnmeasured(options) ||
+                    !isTraced(options) ||
+                    options.defaults.agent_cost_metered === false
+                  ? "Can't verify without tracing"
+                  : null
             }
             models={models}
             onModels={setModels}

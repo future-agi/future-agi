@@ -237,8 +237,8 @@ describe("TraceTable — sub-goal verdicts", () => {
     );
     const cells = activeRow().querySelectorAll("td");
     expect(cells[cells.length - 1]).toHaveTextContent(
-      // A worker's own check reads as the server names it, with the worker's name, never its id.
-      /pin_verified.*exact_greeting.*read_only \(Order-lookup worker\)/,
+      // A worker's own check reads humanized with the worker's name, never its id.
+      /Pin verified.*Exact greeting.*Read only \(Order-lookup worker\)/,
     );
   });
 
@@ -431,7 +431,7 @@ describe("TraceTable — column group band", () => {
     const heads = [
       ...document.querySelectorAll("thead tr:last-of-type th"),
     ].map((th) => th.textContent.trim());
-    expect(heads.slice(-2)).toEqual(["pin_verified", "Tone"]);
+    expect(heads.slice(-2)).toEqual(["Pin verified", "Tone"]);
   });
 });
 
@@ -898,7 +898,7 @@ describe("TraceTable — eval header action", () => {
       }),
     );
 
-    expect(within(evalHeader("pin_verified")).queryByRole("button")).toBeNull();
+    expect(within(evalHeader("Pin verified")).queryByRole("button")).toBeNull();
     expect(within(evalHeader("Tone")).getByRole("button")).toBeInTheDocument();
     expect(renderEvalHeaderAction).not.toHaveBeenCalledWith(
       expect.objectContaining({ id: "sg-1" }),

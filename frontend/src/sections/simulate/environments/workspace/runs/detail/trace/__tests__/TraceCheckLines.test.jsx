@@ -72,9 +72,9 @@ describe("TraceCheckLines", () => {
       <TraceCheckLines subGoals={goals([false, true, true, true, true])} />,
     );
 
-    expect(screen.getAllByText(/^goal_/)).toHaveLength(3);
+    expect(screen.getAllByText(/^Goal /)).toHaveLength(3);
     await userEvent.click(screen.getByRole("button", { name: "Show all" }));
-    expect(screen.getAllByText(/^goal_/)).toHaveLength(5);
+    expect(screen.getAllByText(/^Goal /)).toHaveLength(5);
     expect(screen.getByRole("button", { name: "Hide" })).toBeInTheDocument();
   });
 

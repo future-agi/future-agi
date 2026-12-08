@@ -31,11 +31,11 @@ describe("PlanFactRows", () => {
   it("opens the Evaluations tab's picker from the plan and closes back to it", async () => {
     const user = userEvent.setup();
     render(<PlanFactRows env={ENV} evaluations={EVALS} />);
-    expect(screen.getByText("conversation_coherence")).toBeInTheDocument();
+    expect(screen.getByText("Conversation coherence")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Add evaluation" }));
     await user.click(screen.getByRole("button", { name: "Close picker" }));
     expect(screen.queryByRole("button", { name: "Close picker" })).toBeNull();
-    expect(screen.getByText("conversation_coherence")).toBeInTheDocument();
+    expect(screen.getByText("Conversation coherence")).toBeInTheDocument();
   });
 
   it("offers no Add to someone who can't edit the environment", () => {

@@ -564,7 +564,7 @@ describe("RunCompare", () => {
     await loaded();
     fireEvent.mouseOver(screen.getAllByText("1/2 sub-goals")[0]);
     const tip = await screen.findByRole("tooltip");
-    expect(within(tip).getByText("refund_created")).toBeInTheDocument();
+    expect(within(tip).getByText("Refund created")).toBeInTheDocument();
     // Each verdict is named, as on the run detail.
     expect(
       within(tip).getByRole("img", { name: "Passed" }),

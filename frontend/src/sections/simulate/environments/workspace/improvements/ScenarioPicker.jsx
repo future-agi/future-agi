@@ -4,7 +4,14 @@ import { Box, Checkbox, InputBase, Stack, Typography } from "@mui/material";
 
 import Iconify from "src/components/iconify";
 
-import { scenarioStatus } from "./launchFormView";
+import { humanizeIdentifier } from "../humanizeKey";
+import { erroredRunStats, scenarioStatus } from "./launchFormView";
+
+const SOURCE_RUN_BLOCKED_CODES = new Set([
+  "fix_source_errored",
+  "fix_source_eval_only_failures",
+  "fix_source_unjudged",
+]);
 
 const link = {
   typography: "s3",
@@ -55,9 +62,16 @@ function ScenarioList({
   const [q, setQ] = useState("");
   const set = new Set(chosen);
   const query = q.trim().toLowerCase();
-  const shown = items.filter(
-    (s) => !query || s.name.toLowerCase().includes(query),
-  );
+  const shown = items.filter((s) => {
+    if (!query) return true;
+    const label = humanizeIdentifier(s.name || s.key).toLowerCase();
+    return (
+      label.includes(query) ||
+      String(s.name || "")
+        .toLowerCase()
+        .includes(query)
+    );
+  });
   const isSuggested =
     suggested.length === chosen.length && suggested.every((k) => set.has(k));
   const allOn = items.length > 0 && chosen.length === items.length;
@@ -171,7 +185,7 @@ function ScenarioList({
                   noWrap
                   sx={{ typography: "s2", flex: 1, minWidth: 0 }}
                 >
-                  {s.name}
+                  {humanizeIdentifier(s.name || s.key)}
                 </Typography>
                 <Typography
                   sx={{
@@ -226,6 +240,21 @@ export default function ScenarioPicker({
     (s) => s.passed === true && s.split !== "test" && !targets.includes(s.key),
   );
   const onLockedVersion = options.held_back_from === "locked_version";
+  const { unmeasuredCount, allUnmeasured, hasUnmeasuredWithoutFailures } =
+    erroredRunStats(options);
+  const sourceBlockedMessage =
+    options.blocked?.code &&
+    SOURCE_RUN_BLOCKED_CODES.has(options.blocked.code) &&
+    options.blocked.message
+      ? options.blocked.message
+      : null;
+  const fixableEmptyText =
+    sourceBlockedMessage ||
+    (allUnmeasured
+      ? `All ${unmeasuredCount} ${unmeasuredCount === 1 ? "scenario" : "scenarios"} in this run errored or could not be scored, so there are no failing cases to fix. Inspect the run and run it again.`
+      : hasUnmeasuredWithoutFailures
+        ? `${unmeasuredCount} ${unmeasuredCount === 1 ? "scenario" : "scenarios"} errored or could not be scored, and no scenario failed a check. Inspect the run and run it again before starting an epoch.`
+        : "Nothing is failing, so there's nothing to fix.");
   return (
     <Stack spacing={2} sx={{ mt: 1.25 }}>
       <ScenarioList
@@ -243,7 +272,7 @@ export default function ScenarioPicker({
           onTargets(keys);
           onProtected(protectedKeys.filter((k) => !keys.includes(k)));
         }}
-        emptyText="Nothing is failing, so there's nothing to fix."
+        emptyText={fixableEmptyText}
       />
       <ScenarioList
         testId="cases-protect"

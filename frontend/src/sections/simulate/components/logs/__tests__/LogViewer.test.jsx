@@ -222,7 +222,11 @@ describe("sandboxLogUtils", () => {
 
     const excerpt = errorExcerptOf(log, 1, 1);
     expect(excerpt?.step.id).toBe("run");
-    expect(excerpt?.lines.map((l) => l.id)).toEqual(["run-2", "run-3", "run-4"]);
+    expect(excerpt?.lines.map((l) => l.id)).toEqual([
+      "run-2",
+      "run-3",
+      "run-4",
+    ]);
 
     expect(errorTurnsOf(log)).toEqual({
       1: "preset-line",
@@ -404,10 +408,18 @@ describe("mapSandboxLog and downloadSandboxLog", () => {
     expect(shouldPollSandboxLog(null, true, "pending")).toBe(5000);
     expect(shouldPollSandboxLog(null, false, "pending")).toBe(false);
     expect(
-      shouldPollSandboxLog({ live: true, outcome: "running" }, false, "success"),
+      shouldPollSandboxLog(
+        { live: true, outcome: "running" },
+        false,
+        "success",
+      ),
     ).toBe(5000);
     expect(
-      shouldPollSandboxLog({ live: false, outcome: "running" }, true, "success"),
+      shouldPollSandboxLog(
+        { live: false, outcome: "running" },
+        true,
+        "success",
+      ),
     ).toBe(false);
     expect(
       shouldPollSandboxLog({ live: true, outcome: "passed" }, true, "success"),
@@ -424,19 +436,39 @@ describe("mapSandboxLog and downloadSandboxLog", () => {
 
     // Transient error while live backs off (10s -> 15s) instead of stopping permanently.
     expect(
-      shouldPollSandboxLog({ live: true, outcome: "running" }, true, "error", 1),
+      shouldPollSandboxLog(
+        { live: true, outcome: "running" },
+        true,
+        "error",
+        1,
+      ),
     ).toBe(10000);
     expect(
-      shouldPollSandboxLog({ live: true, outcome: "running" }, true, "error", 2),
+      shouldPollSandboxLog(
+        { live: true, outcome: "running" },
+        true,
+        "error",
+        2,
+      ),
     ).toBe(15000);
     expect(
-      shouldPollSandboxLog({ live: true, outcome: "running" }, true, "error", 4),
+      shouldPollSandboxLog(
+        { live: true, outcome: "running" },
+        true,
+        "error",
+        4,
+      ),
     ).toBe(15000);
     expect(shouldPollSandboxLog(null, true, "error", 1)).toBe(10000);
     expect(shouldPollSandboxLog(null, true, "error", 2)).toBe(15000);
     expect(shouldPollSandboxLog(null, false, "error", 1)).toBe(false);
     expect(
-      shouldPollSandboxLog({ live: false, outcome: "passed" }, true, "error", 1),
+      shouldPollSandboxLog(
+        { live: false, outcome: "passed" },
+        true,
+        "error",
+        1,
+      ),
     ).toBe(false);
   });
 
@@ -461,8 +493,20 @@ describe("mapSandboxLog and downloadSandboxLog", () => {
           label: "Run trials",
           status: "done",
           lines: [
-            { id: "l-1", t: 1000, level: "info", source: "system", text: "Line 1" },
-            { id: "l-2", t: 2000, level: "info", source: "system", text: "Line 2" },
+            {
+              id: "l-1",
+              t: 1000,
+              level: "info",
+              source: "system",
+              text: "Line 1",
+            },
+            {
+              id: "l-2",
+              t: 2000,
+              level: "info",
+              source: "system",
+              text: "Line 2",
+            },
           ],
         },
       ],
@@ -478,7 +522,13 @@ describe("mapSandboxLog and downloadSandboxLog", () => {
           label: "Run trials",
           status: "done",
           lines: [
-            { id: "l-3", t: 3000, level: "info", source: "system", text: "Line 3" },
+            {
+              id: "l-3",
+              t: 3000,
+              level: "info",
+              source: "system",
+              text: "Line 3",
+            },
           ],
         },
         {
@@ -486,7 +536,13 @@ describe("mapSandboxLog and downloadSandboxLog", () => {
           label: "Clean up",
           status: "done",
           lines: [
-            { id: "l-4", t: 4000, level: "info", source: "system", text: "Line 4" },
+            {
+              id: "l-4",
+              t: 4000,
+              level: "info",
+              source: "system",
+              text: "Line 4",
+            },
           ],
         },
       ],
@@ -859,7 +915,9 @@ describe("LogViewer", () => {
 
   it("shows non-blocking retry status banner when error occurs with stale log data", () => {
     const log = makeSampleLog({ live: true });
-    render(<LogViewer log={log} error={new Error("503 Service Unavailable")} />);
+    render(
+      <LogViewer log={log} error={new Error("503 Service Unavailable")} />,
+    );
     expect(screen.getByRole("status")).toHaveTextContent(
       "Could not refresh — retrying.",
     );
@@ -954,6 +1012,52 @@ describe("LogExcerpt", () => {
     expect(
       screen.getByText("Build stopped by user during install."),
     ).toBeInTheDocument();
+  });
+
+  it("never renders 'Failed at Failure' and sentence-cases single-line synthetic failure prose", () => {
+    render(
+      <LogExcerpt
+        log={{
+          steps: [
+            {
+              id: "failure",
+              label: "Failure",
+              status: "failed",
+              lines: [
+                {
+                  id: "f-1",
+                  t: 0,
+                  level: "error",
+                  text: "the platform could not write variations of the failing cases",
+                },
+              ],
+            },
+          ],
+        }}
+      />,
+    );
+    const box = screen.getByTestId("log-excerpt");
+    expect(within(box).queryByText("Failed at Failure")).toBeNull();
+    expect(within(box).getByText("Failure details")).toBeInTheDocument();
+    expect(
+      within(box).getByText(
+        "The platform could not write variations of the failing cases.",
+      ),
+    ).toBeInTheDocument();
+    expect(box.querySelector("pre")).toBeNull();
+  });
+
+  it("shows recorded-logs empty message on finished runs with unavailableReason not_started", () => {
+    render(
+      <LogViewer
+        log={{ available: false, unavailableReason: "not_started", steps: [] }}
+        finished
+      />,
+    );
+    expect(
+      screen.getByText("No sandbox logs were recorded for this run."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("This sandbox hasn't started yet.")).toBeNull();
   });
 });
 

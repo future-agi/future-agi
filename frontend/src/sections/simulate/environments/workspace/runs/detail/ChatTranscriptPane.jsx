@@ -19,6 +19,11 @@ import { DEFAULT_ROLE_LABELS } from "src/components/VoiceDetailDrawerV2/constant
 import { isOtherRole } from "src/components/VoiceDetailDrawerV2/transcriptUtils";
 import { seriesColor } from "src/theme/data-colors";
 import { OutcomeReason } from "./chatDrawerCells";
+import {
+  SANITIZED_TURN,
+  sanitizeToolPayload,
+  sanitizeTranscriptDetailed,
+} from "./transcriptSanitize";
 
 // `task`: a scenario's start message no person or actor sent.
 const ROLE_LABEL = {
@@ -26,6 +31,7 @@ const ROLE_LABEL = {
   customer: "Customer",
   task: "Task",
   tool: "Tool call",
+  system: "System",
 };
 const TOOL_SERIES = 1;
 
@@ -46,6 +52,7 @@ function ToolCall({ call }) {
   const fn = call?.function || call?.name || call;
   const name = typeof fn === "object" ? fn?.name : fn;
   const args = typeof fn === "object" ? fn?.arguments : call?.arguments;
+  const formattedArgs = args ? sanitizeToolPayload(args) : "";
   return (
     <Stack
       direction="row"
@@ -73,14 +80,60 @@ function ToolCall({ call }) {
         }}
       >
         {name || "tool"}
-        {args
-          ? `(${typeof args === "string" ? args : JSON.stringify(args)})`
-          : "()"}
+        {formattedArgs ? `(${formattedArgs})` : "()"}
       </Typography>
     </Stack>
   );
 }
 ToolCall.propTypes = { call: PropTypes.any };
+
+function ThinkingDisclosure({ text }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Box sx={{ mt: 0.5 }}>
+      <ButtonBase
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        sx={{
+          gap: 0.5,
+          typography: "s3",
+          color: "text.tertiary",
+          "&:hover": { color: "text.secondary" },
+        }}
+      >
+        <Iconify
+          icon={
+            open
+              ? "solar:alt-arrow-down-linear"
+              : "solar:alt-arrow-right-linear"
+          }
+          width={12}
+        />
+        {open ? "Hide reasoning" : "Show reasoning"}
+      </ButtonBase>
+      {open && (
+        <Typography
+          data-testid="transcript-thinking"
+          sx={{
+            mt: 0.5,
+            px: 1.25,
+            py: 0.75,
+            borderRadius: "4px",
+            bgcolor: "background.neutral",
+            typography: "s3",
+            color: "text.secondary",
+            whiteSpace: "pre-wrap",
+            wordBreak: "break-word",
+          }}
+        >
+          {text}
+        </Typography>
+      )}
+    </Box>
+  );
+}
+ThinkingDisclosure.propTypes = { text: PropTypes.string.isRequired };
 
 // The left pane: the conversation, in order, filterable by speaker and text.
 // Tool calls hang under the turn that issued them so a "said, not done" gap is
@@ -98,14 +151,44 @@ export default function ChatTranscriptPane({
   const [roleFilter, setRoleFilter] = useState("all");
   const [query, setQuery] = useState("");
   const rowRefs = useRef({});
+  // Sanitize turns defensively only when a direct caller passed unsanitized
+  // text (turns from `mapCallDetail` carry `SANITIZED_TURN` so we never run
+  // a second pass over tool JSON outputs).
+  const normalizedTurns = turns.flatMap((turn) => {
+    if (!turn?.text || turn[SANITIZED_TURN]) return [turn];
+    const { handled, messages } = sanitizeTranscriptDetailed(turn.text);
+    if (!handled) return [turn];
+    if (messages.length === 0) return [];
+    return messages.map((entry, idx) => {
+      const mergedToolCalls = [
+        ...(idx === 0 && Array.isArray(turn.toolCalls) ? turn.toolCalls : []),
+        ...(entry.toolCalls || []),
+      ];
+      const role = entry.role || turn.role;
+      const toolLabel =
+        role === "tool"
+          ? turn.toolLabel ||
+            (entry.toolName ? `Tool result · ${entry.toolName}` : null)
+          : turn.toolLabel;
+      return {
+        ...turn,
+        role,
+        text: entry.text,
+        thinking: entry.thinking || turn.thinking,
+        toolCalls: mergedToolCalls.length ? mergedToolCalls : null,
+        toolLabel,
+      };
+    });
+  });
+
   // Turn n starts at the caller's nth message; turn 0, before the caller spoke, is the top.
   const focusIndex = !focusTurn
     ? -1
     : focusTurn.turn < 1
-      ? turns.length
+      ? normalizedTurns.length
         ? 0
         : -1
-      : turns.reduce(
+      : normalizedTurns.reduce(
           (found, s, i) =>
             found.index >= 0 || s.role !== "customer"
               ? found
@@ -125,7 +208,7 @@ export default function ChatTranscriptPane({
     roleFilter === "others" && !participants.length ? "all" : roleFilter;
 
   let agentTurnCount = 0;
-  const shown = turns
+  const shown = normalizedTurns
     .map((s, index) => {
       const isAgent = s.role === "agent" || s.role === "assistant";
       const agentTurnIdx = isAgent ? agentTurnCount++ : -1;
@@ -138,7 +221,11 @@ export default function ChatTranscriptPane({
           : activeFilter !== "all" && s.role !== activeFilter
       )
         return false;
-      if (query && !s.text?.toLowerCase().includes(query.toLowerCase()))
+      if (
+        query &&
+        !s.text?.toLowerCase().includes(query.toLowerCase()) &&
+        !s.thinking?.toLowerCase().includes(query.toLowerCase())
+      )
         return false;
       return true;
     });
@@ -258,11 +345,19 @@ export default function ChatTranscriptPane({
               </Box>
             ) : (
               s.text && (
-                <Typography sx={{ typography: "s1", mt: 0.25 }}>
+                <Typography
+                  sx={{
+                    typography: "s1",
+                    mt: 0.25,
+                    whiteSpace: "pre-wrap",
+                    wordBreak: "break-word",
+                  }}
+                >
                   {s.text}
                 </Typography>
               )
             )}
+            {s.thinking && <ThinkingDisclosure text={s.thinking} />}
             {Array.isArray(s.toolCalls) &&
               s.toolCalls.map((c, ci) => <ToolCall key={ci} call={c} />)}
             {s.agentTurnIdx >= 0 &&
@@ -325,6 +420,7 @@ ChatTranscriptPane.propTypes = {
       actorRole: PropTypes.string,
       channel: PropTypes.string,
       text: PropTypes.string,
+      thinking: PropTypes.string,
       toolCalls: PropTypes.any,
       toolLabel: PropTypes.string,
     }),
