@@ -990,6 +990,11 @@ class SimGitHub(T.GitHub):
         return status, json.loads(json.dumps(out)) if out is not None else None
 
 
+if "send" not in vars(T.GitHub):
+    # A train from before GitHub.send (no retry seam): answer request itself.
+    SimGitHub.request = SimGitHub.send
+
+
 def world_api(self: World, role, method, path, body, raw=False, fault=None):
     """Route one request. Returns (status, body)."""
     u_ = urllib.parse.urlsplit(path)
