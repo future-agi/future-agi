@@ -1081,8 +1081,17 @@ const AddProviderDialog = ({
     if (timeoutSeconds !== null) config.default_timeout = timeoutSeconds;
     if (maxConcurrent) config.max_concurrent = Number(maxConcurrent);
     if (isEditMode) {
-      if (replacementWeight === null) config.keep_weight = true;
-      else config.weight = Number(replacementWeight);
+      if (replacementWeight === null) {
+        config.keep_weight = true;
+      } else {
+        // If a JSON number would change the digits, the API accepts numeric
+        // text and converts it to float64 only for the gateway push.
+        const numericWeight = Number(replacementWeight);
+        config.weight =
+          String(numericWeight) === replacementWeight
+            ? numericWeight
+            : replacementWeight;
+      }
     }
 
     const providerName =

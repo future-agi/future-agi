@@ -1004,11 +1004,8 @@ def test_a_dialog_save_does_not_route_a_provider_its_weight_keeps_out(
     assert name not in _assemble_providers(str(organization.id))
     _, shown = _config_entry(auth_client, name)
 
-    response = auth_client.post(
-        UPDATE_PROVIDER_URL,
-        _dialog_save(name, {**shown, "models": ["model-c"]}),
-        format="json",
-    )
+    edit = _dialog_save(name, {**shown, "models": ["model-c"]})
+    response = auth_client.post(UPDATE_PROVIDER_URL, edit, format="json")
 
     assert response.status_code == 400, response.json()
     body = response.json()
@@ -1019,6 +1016,20 @@ def test_a_dialog_save_does_not_route_a_provider_its_weight_keeps_out(
     gateway.set_org_config.assert_not_called()
     assert _saved(cred) == before
     assert name not in _assemble_providers(str(organization.id))
+
+    # Retry the same model edit with the exact digits from the repair field.
+    replacement = "9007199254740993"
+    del edit["config"]["keep_weight"]
+    edit["config"]["weight"] = replacement
+    retry = auth_client.post(UPDATE_PROVIDER_URL, edit, format="json")
+
+    assert retry.status_code == 200, retry.json()
+    saved = _saved(cred)
+    assert saved["extra_config"]["weight"] == replacement
+    assert saved["models_list"] == ["model-c"]
+    pushed = _pushed(gateway, organization, name)
+    assert pushed["weight"] == float(replacement)
+    assert pushed["models"] == ["model-c"]
 
 
 @pytest.mark.parametrize(
