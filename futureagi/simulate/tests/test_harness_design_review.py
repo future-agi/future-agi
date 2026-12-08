@@ -942,3 +942,75 @@ def test_merge_untestable_rules_preserves_explicit_reason_and_drops_stale_tool_r
             "removed": False,
         }
     ]
+
+
+@pytest.mark.django_db
+def test_alk_hash_rule_id_maps_to_platform_rule_id_without_duplication(waiting):
+    from simulate.services.harness_design_review import (
+        _merge_untestable_rules,
+        extract_runtime_untestable_rules,
+    )
+    from simulate.services.harness_environment import _contract_untestable_rules
+
+    rule_text = "Run check_otp before any refund"
+    waiting.stage_outputs = [
+        {
+            "kind": "environment",
+            "data": {
+                "untestable_rules": [
+                    {
+                        "rule_id": "rule-0123456789ab",
+                        "rule": rule_text,
+                        "reason": "No OTP channel in test world",
+                    }
+                ]
+            },
+        }
+    ]
+    contract = {
+        **copy.deepcopy(CONTRACT),
+        "dependencies": [
+            {
+                "name": "twilio",
+                "engine": "https",
+                "reached": {"url": "https://api.twilio.com"},
+                "used_by": ["check_otp"],
+            }
+        ],
+    }
+
+    # Contract section: pre-detected unsupported tool + ALK hash-id runtime entry
+    # must merge into a single platform rule-1 entry.
+    contract_entries = _contract_untestable_rules(waiting, contract)
+    assert contract_entries == [
+        {
+            "id": "rule-1",
+            "text": rule_text,
+            "reason": "References unsupported tool check_otp; No OTP channel in test world",
+        }
+    ]
+
+    # Design review: runtime extraction + merge must also resolve to rule-1 once.
+    view = {
+        "rules": [{"id": "rule-1", "text": rule_text, "removed": False}],
+        "tools": [{"id": "check_otp", "name": "check_otp", "removed": False}],
+        "tables": [],
+        "unsupported": [{"tool": "check_otp", "reaches": ["twilio"]}],
+        "untestable_rules": [],
+    }
+    runtime = extract_runtime_untestable_rules(waiting, view["rules"])
+    assert runtime == [
+        {
+            "id": "rule-1",
+            "text": rule_text,
+            "reason": "No OTP channel in test world",
+        }
+    ]
+    assert _merge_untestable_rules(view, runtime) == [
+        {
+            "id": "rule-1",
+            "text": rule_text,
+            "reason": "References unsupported tool check_otp; No OTP channel in test world",
+            "removed": False,
+        }
+    ]

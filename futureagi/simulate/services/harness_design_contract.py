@@ -127,7 +127,7 @@ def normalize_untestable_rule(
         text = str(rules_by_id[rule_id]["text"])
     if not text:
         return None
-    if not rule_id:
+    if not rule_id or rule_id not in rules_by_id:
         matched = rules_by_text.get(text.casefold())
         if matched:
             rule_id = str(matched["id"])

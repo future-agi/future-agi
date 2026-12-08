@@ -1957,7 +1957,13 @@ def _contract_untestable_rules(
     ]
     pre = detect_untestable_rules(contract, contract_rules, unsupported_tools(contract))
     runtime = extract_runtime_untestable_rules(job, contract_rules)
-    return merge_untestable_rules([*pre, *runtime])
+    rules_by_id = {rule["id"]: rule for rule in contract_rules}
+    rules_by_text = {rule["text"].strip().casefold(): rule for rule in contract_rules}
+    return merge_untestable_rules(
+        [*pre, *runtime],
+        rules_by_id=rules_by_id,
+        rules_by_text=rules_by_text,
+    )
 
 
 def _catalogue_entries(catalogue: Any) -> list[dict[str, Any]]:
