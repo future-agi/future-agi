@@ -49,6 +49,74 @@ def _apply(org, actor, target_user, **levels) -> ToolResult | None:
     return None
 
 
+class _Refused(Exception):
+    """Carries the tool's error out of its transaction, which rolls back."""
+
+    def __init__(self, result: ToolResult):
+        super().__init__(result.content)
+        self.result: ToolResult = result
+
+
+_PENDING_INVITE_REFUSED = (
+    "This user has a pending invite you can't change here. Resend or change "
+    "it on the Members page."
+)
+
+
+def _apply_org_level(org, actor, target_user, org_level) -> None:
+    """An organization role change through the service the Members page uses
+    also rewrites any pending invite for the account's address: its level,
+    and for Admin or above its workspace seats. Each such invite must be one
+    the actor may change, by the rule the invite tool applies, or nothing is
+    written. Each one rewritten then records the actor as its inviter, as an
+    invite the actor writes does, so its accept writes the memberships as
+    invited by them.
+
+    Lock order: the account, then its pending invites, both before the
+    invites are weighed; then the service writes the membership and the
+    workspace seats, and rewrites the invites already held. That is the
+    order the invite tool takes for an address with an account (the
+    account, the pending invite, the membership, the seats), so the two
+    meet on the account row first and never wait on each other in a
+    cycle. The service alone takes the account, the membership, the seats,
+    then the invites; it takes the account first as well, so it and this
+    tool also meet there first."""
+    from accounts.models.organization_invite import (
+        InviteStatus,
+        OrganizationInvite,
+    )
+    from accounts.services.organization_access import membership_level
+    from ai_tools.tools.users._pending_invites import may_replace_pending_invite
+
+    pending_invites = OrganizationInvite.objects.filter(
+        organization=org,
+        target_email__iexact=target_user.email,
+        status=InviteStatus.PENDING,
+    )
+    actor_level = membership_level(actor, org)
+    weighed = list(pending_invites.select_for_update().order_by("id"))
+    if not all(
+        may_replace_pending_invite(actor, actor_level, invite) for invite in weighed
+    ):
+        raise _Refused(
+            ToolResult.error(_PENDING_INVITE_REFUSED, error_code="PERMISSION_DENIED")
+        )
+    refused = _apply(org, actor, target_user, org_level=org_level)
+    if refused is not None:
+        raise _Refused(refused)
+    weighed_pks = [invite.pk for invite in weighed]
+    # One written since the lock was not weighed. The service above
+    # rewrites every pending invite for the address, that one too,
+    # so the change is refused and nothing of it is kept.
+    if pending_invites.exclude(pk__in=weighed_pks).exists():
+        raise _Refused(
+            ToolResult.error(_PENDING_INVITE_REFUSED, error_code="PERMISSION_DENIED")
+        )
+    # Only the invites weighed above: one written after that check
+    # was never weighed, so it keeps its inviter.
+    OrganizationInvite.objects.filter(pk__in=weighed_pks).update(invited_by=actor)
+
+
 @register_tool
 class UpdateUserRoleTool(BaseTool):
     name = "update_user_role"
@@ -60,13 +128,9 @@ class UpdateUserRoleTool(BaseTool):
     input_model = UpdateUserRoleInput
 
     def execute(self, params: UpdateUserRoleInput, context: ToolContext) -> ToolResult:
-        from accounts.models.user import User
-        from accounts.models.workspace import Workspace, WorkspaceMembership
-        from accounts.services.organization_access import (
-            is_organization_admin,
-            membership_level,
-        )
-        from tfc.constants.levels import Level
+        from django.db import transaction
+
+        from accounts.services.organization_access import is_organization_admin
 
         org = context.organization
         actor = context.user
@@ -78,11 +142,26 @@ class UpdateUserRoleTool(BaseTool):
                 error_code="PERMISSION_DENIED",
             )
 
-        # Find the target user
         try:
-            target_user = User.objects.get(id=params.user_id, organization=org)
+            with transaction.atomic():
+                return self._update_role(params, org, actor)
+        except _Refused as refusal:
+            return refusal.result
+
+    def _update_role(self, params: UpdateUserRoleInput, org, actor) -> ToolResult:
+        from accounts.models.user import User
+        from accounts.models.workspace import Workspace, WorkspaceMembership
+        from accounts.services.organization_access import membership_level
+        from tfc.constants.levels import Level
+
+        # Even a pending invite here does not expose an account homed elsewhere.
+        # Resolve under the first lock so every check sees the same home and email.
+        try:
+            target_user = User.objects.select_for_update(no_key=True).get(
+                id=params.user_id, organization=org
+            )
         except User.DoesNotExist:
-            return ToolResult.not_found("User", str(params.user_id))
+            return ToolResult.error("User not found.", error_code="NOT_FOUND")
 
         # Prevent changing own role to a lower level
         if target_user.id == actor.id:
@@ -108,11 +187,9 @@ class UpdateUserRoleTool(BaseTool):
                     error_code="VALIDATION_ERROR",
                 )
             old_role = Level.to_org_string(membership_level(target_user, org))
-            refused = _apply(
-                org, actor, target_user, org_level=Level.from_string(params.new_role)
+            _apply_org_level(
+                org, actor, target_user, Level.from_string(params.new_role)
             )
-            if refused is not None:
-                return refused
 
             info = key_value_block(
                 [
