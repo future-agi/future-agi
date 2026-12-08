@@ -1810,8 +1810,8 @@ def test_a_coding_agent_reads_each_cause_in_plain_words_beside_its_code():
     )
     # Exit 78 with no recorded cause: words only, with a next step and no code.
     assert coding_agent_failure_message({**failure, "cause": "unknown"}) == (
-        "We couldn't run this agent version in its environment, and the run recorded no "
-        "cause. Run it again; if it repeats, start the agent on your own machine and check "
+        "We couldn't run this agent version in its environment. "
+        "Run it again; if it repeats, start the agent on your own machine and check "
         "that it comes up."
     )
     # Without one, the fixed label for its code.
