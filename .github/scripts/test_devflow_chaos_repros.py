@@ -185,19 +185,33 @@ class B1StartupFailureNeverWaitsForever(unittest.TestCase):
     ]
 
     def test_finished_runs_with_a_missing_check_are_stalled(self):
-        now = train.iso_seconds("2026-12-08T11:20:00Z")
-        self.assertIn("Python lint", train.stalled(self.RUNS, now))
-        self.assertIsNone(train.stalled(self.RUNS, train.iso_seconds("2026-12-08T10:50:00Z")), "too soon")
+        since = train.iso_seconds("2026-12-08T10:40:00Z")  # the last required check finished
+        self.assertIn("Python lint", train.stalled(self.RUNS, train.iso_seconds("2026-12-08T11:20:00Z"), since))
+        self.assertIsNone(train.stalled(self.RUNS, train.iso_seconds("2026-12-08T10:50:00Z"), since), "too soon")
         running = self.RUNS + [{"name": "E2E CI", "status": "in_progress", "updated_at": "2026-12-08T10:00:00Z"}]
-        self.assertIsNone(train.stalled(running, now), "a run can still report")
-        self.assertIsNone(train.stalled([], now), "no run yet")
+        self.assertIsNone(train.stalled(running, train.iso_seconds("2026-12-08T11:20:00Z"), since), "a run can still report")
+        self.assertIsNone(train.stalled([], train.iso_seconds("2026-12-08T11:20:00Z")), "no run yet")
 
-    def test_a_stalled_rollup_is_rebuilt(self):
-        checks = [fx.run("Backend Tests Pass", "FAILURE"), fx.run("E2E Tests Pass")]  # lint missing
+    def test_a_body_edit_run_does_not_reset_the_clock(self):
+        # ask_approval edits the body every 30 min; that starts other runs.
+        edited = self.RUNS + [{"name": "Test integrity", "status": "completed", "conclusion": "success",
+                               "updated_at": "2026-12-08T11:15:00Z"}]
+        since = train.iso_seconds("2026-12-08T10:40:00Z")
+        self.assertIsNotNone(train.stalled(edited, train.iso_seconds("2026-12-08T11:20:00Z"), since))
+
+    def test_a_stalled_rollup_with_no_red_is_rebuilt(self):
+        checks = [fx.run("Backend Tests Pass"), fx.run("E2E Tests Pass")]  # lint: startup_failure
         rollup = fx.rollup_node(9001, [(1, fx.sha(1))], checks=checks)
         self.assertTrue(train.stalled_candidate(train.rollup_view(rollup, fx.cfg(), fx.REQUIRED)))
         act = action(plan_one([rollup], [fx.pr_node(1)], stalled={9001: "lint never started"}), 9001)
         self.assertEqual((act["action"], act["drop"]), ("rebuild", []))
+
+    def test_a_red_next_to_a_stalled_check_is_acted_on(self):
+        checks = [fx.run("Backend Tests Pass", "FAILURE"), fx.run("E2E Tests Pass")]  # lint: startup_failure
+        rollup = fx.rollup_node(9002, [(1, fx.sha(1)), (2, fx.sha(2))], checks=checks)
+        act = action(plan_one([rollup], [fx.pr_node(1), fx.pr_node(2)], stalled={9002: "lint never started"},
+                              failures={9002: "test"}), 9002)
+        self.assertEqual(act["action"], "split")
 
 
 class B2CancelledRunsAreReRun(unittest.TestCase):
