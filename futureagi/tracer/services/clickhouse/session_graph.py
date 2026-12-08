@@ -22,6 +22,7 @@ from tracer.services.clickhouse.bounded_graph_reads import (
 from tracer.services.clickhouse.exact_graph_reads import (
     ExactGraphReadError,
     read_exact_session_system_graph,
+    session_graph_needs_member_usage,
     session_graph_reads_lean_roots,
     session_graph_root_estimate_sql,
 )
@@ -102,7 +103,8 @@ _SESSION_IDENTITY_ONLY_METRICS = frozenset(
 # and the session's first and last timestamps (avg_duration). The rollup's
 # cost and token sum states add every physically inserted copy of a span and
 # can never be retracted, so they must never be published; those metrics take
-# the exact snapshot below, which reads each span's latest version.
+# the exact snapshot below, which sums the billable usage of every live member
+# span's latest version, as the Sessions list does.
 _SESSION_ROLLUP_METRICS = frozenset(
     {
         "traffic",
@@ -697,7 +699,11 @@ def _fetch_system_metric_graph(
 
 
 def _session_graph_root_estimate(
-    *, analytics: Any, project_id: str, filters: list[dict[str, Any]]
+    *,
+    analytics: Any,
+    project_id: str,
+    filters: list[dict[str, Any]],
+    member_rows: bool = False,
 ) -> int | None:
     """Estimated live-root candidates of the window, or ``None`` if unknown.
 
@@ -705,10 +711,14 @@ def _session_graph_root_estimate(
     read by the shared ``spans`` estimate reducer. A statement that fails, is
     stopped, or answers in an unexpected shape is ``None``: never guess inline.
     An empty answer with the estimate's columns is zero rows; an empty window
-    sends nothing and is zero.
+    sends nothing and is zero. ``member_rows`` counts every live member span
+    of the window instead of the roots, for a statement with the member usage
+    pass.
     """
 
-    built = session_graph_root_estimate_sql(project_id=project_id, filters=filters)
+    built = session_graph_root_estimate_sql(
+        project_id=project_id, filters=filters, member_rows=member_rows
+    )
     if built is None:
         return 0
     query, params = built
@@ -830,14 +840,25 @@ def _inline_session_latency_graph(
     deadline = ReadDeadline.start(inline_wall_ms)
     capped = WallCappedAnalytics(analytics, deadline, floor_ms=floor_ms)
     max_estimated_rows = int(settings.SESSION_GRAPH_INLINE_MAX_ESTIMATED_ROWS)
+    # Only latency reaches this path (``fetch_session_graph_ch``), but a
+    # total_cost/total_tokens filter still adds the member usage pass, which
+    # reads every live member span of the window: cost those, not the roots,
+    # so a heavy window declines the inline read.
+    member_rows = session_graph_needs_member_usage(
+        metric_id=metric_id, filters=filters
+    )
     estimated_rows = _session_graph_root_estimate(
-        analytics=capped, project_id=project_id, filters=filters
+        analytics=capped,
+        project_id=project_id,
+        filters=filters,
+        member_rows=member_rows,
     )
     if estimated_rows is None or estimated_rows > max_estimated_rows:
         logger.info(
             "session_graph_inline_declined",
             estimated_rows=estimated_rows,
             max_estimated_rows=max_estimated_rows,
+            member_rows=member_rows,
         )
         return None
     try:

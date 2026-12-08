@@ -503,6 +503,69 @@ def test_other_session_metrics_are_unchanged(scheduled):
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
+    "metric_id",
+    [
+        "cost",
+        "total_cost",
+        "tokens",
+        "total_tokens",
+        "prompt_tokens",
+        "completion_tokens",
+        "input_tokens",
+        "output_tokens",
+    ],
+)
+def test_cost_and_token_charts_never_run_the_member_pass_inline(scheduled, metric_id):
+    analytics = _Analytics()
+
+    _fetch(analytics, [WINDOW], metric_id=metric_id)
+
+    assert analytics.calls == []
+    assert [call.namespace for call in scheduled] == [NAMESPACE]
+
+
+USAGE_FILTER_SHAPES = {
+    "total_cost": [WINDOW, _system("total_cost", "number", "less_than", 10)],
+    "total_tokens": [WINDOW, _system("total_tokens", "number", "greater_than", 1)],
+}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("shape", USAGE_FILTER_SHAPES)
+def test_a_usage_filtered_latency_chart_costs_member_rows_not_roots(scheduled, shape):
+    analytics = _Analytics()
+
+    payload = _fetch(analytics, USAGE_FILTER_SHAPES[shape])
+
+    (estimate,) = analytics.estimates()
+    sql = " ".join(estimate.query.split())
+    assert "parent_span_id = ''" not in sql
+    for predicate in (
+        "project_id = toUUID(%(project_id)s)",
+        "is_deleted = 0",
+        "isNotNull(trace_session_id)",
+    ):
+        assert predicate in sql, predicate
+    (graph,) = analytics.graphs()
+    assert "session_member_usage AS (" in graph.query
+    assert payload["query_status"] == "complete"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("shape", USAGE_FILTER_SHAPES)
+def test_a_heavy_member_window_declines_the_inline_read(scheduled, shape):
+    analytics = _Analytics(estimate=_estimate(2_000_001))
+
+    payload = _fetch(analytics, USAGE_FILTER_SHAPES[shape])
+
+    assert len(analytics.estimates()) == 1
+    assert analytics.graphs() == []
+    assert [call.namespace for call in scheduled] == [NAMESPACE]
+    assert payload["query_status"] == "pending"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
     "error",
     [
         ServerException("stopped", code=ErrorCodes.TIMEOUT_EXCEEDED),

@@ -295,8 +295,9 @@ class SessionTimeSeriesQueryBuilder(BaseQueryBuilder):
 # There is deliberately no cost or token entry. The rollup's sum states add
 # every physically inserted copy of a span, so a repeat delivery or a newer
 # version of a span is counted again and can never be taken back. Those graphs
-# are exact snapshots over each span's latest version; a sum metric routed here
-# raises ValueError instead of being served.
+# are exact snapshots that sum the billable usage of every live member span's
+# latest version, as the Sessions list does; a sum metric routed here raises
+# ValueError instead of being served.
 _ROLLUP_METRIC_PLAN: dict[str, tuple[str, str, str]] = {
     "traffic": ("", "count()", "traffic_count"),
     "session_count": ("", "count()", "session_count"),

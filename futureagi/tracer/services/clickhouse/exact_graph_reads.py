@@ -65,6 +65,10 @@ from tracer.services.clickhouse.query_builders.session_filters import (
     build_session_id_filter_clause,
 )
 from tracer.services.clickhouse.query_builders.time_series import graph_cost_flags_sql
+from tracer.services.clickhouse.query_builders.trace_usage import (
+    source_summary_sql,
+    usage_coverage_sql,
+)
 from tracer.services.clickhouse.query_builders.user_list import (
     MembershipTerm,
     UserListQueryBuilder,
@@ -281,6 +285,9 @@ EXACT_GRAPH_READ_SETTINGS = {
     # thread, result, and refresh-admission limits remain independently
     # enforced. The byte ceiling is intentionally much larger than memory: it
     # limits total scan work without rejecting large, low-memory aggregations.
+    # The one exception is the Sessions statement that carries the member
+    # usage pass: it sends its own row cap per statement (see
+    # ``_session_member_rows_to_read_cap``), not through this dict.
     "max_bytes_to_read": EXACT_GRAPH_MAX_BYTES_TO_READ,
     # The same observed seven-day read peaked at 1,055,221,165 bytes.  Preserve
     # measured headroom while spilling compact aggregation/sort state early;
@@ -477,14 +484,20 @@ def _execute_direct_exact_graph_query(
     started: float,
     settings: dict[str, Any],
     wall_ms: int | None = None,
+    **server_caps: int,
 ) -> Any:
-    """Execute a direct publication read inside its refresh's remaining wall."""
+    """Execute a direct publication read inside its refresh's remaining wall.
+
+    ``server_caps`` (``server_execution_cap_ms``/``server_rows_to_read_cap``)
+    are forwarded only when given, for executors that accept them.
+    """
 
     return analytics.execute_ch_query(
         query,
         params,
         timeout_ms=_remaining_exact_graph_timeout_ms(started, wall_ms=wall_ms),
         settings=settings,
+        **server_caps,
     )
 
 
@@ -2997,6 +3010,84 @@ def _session_filters_need_message_aggregates(filters: list[dict[str, Any]]) -> b
     )
 
 
+# Session cost and token values come from the member usage pass: the billable
+# usage of every live member span (latest version) of the session, reduced as
+# the Sessions list does. Roots alone undercount whenever the LLM children
+# carry the usage (traceAI agent roots, OpenRouter Broadcast roots, ...).
+_SESSION_MEMBER_USAGE_METRICS = frozenset(
+    {
+        "tokens",
+        "total_tokens",
+        "prompt_tokens",
+        "input_tokens",
+        "completion_tokens",
+        "output_tokens",
+        "cost",
+        "total_cost",
+    }
+)
+_SESSION_COST_METRICS = frozenset({"cost", "total_cost"})
+# Post-aggregate filters whose HAVING column is a member usage sum.
+_SESSION_MEMBER_USAGE_FILTER_COLUMNS = frozenset({"total_cost", "total_tokens"})
+# ``max_rows_to_read`` for a statement carrying the member usage pass. That
+# statement reads the window's spans more than once (candidates, the root
+# aggregate's FINAL pass, the member FINAL pass and any filter replay). The
+# largest valid window on record is 207,479,677 physical rows over twelve
+# months, so ten such reads fit under the default; anything beyond it fails
+# the refresh (a read-budget error) instead of publishing a number.
+EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ_DEFAULT = 2_000_000_000
+_SESSION_MEMBER_MAX_ROWS_TO_READ_RANGE = (1_000_000, 50_000_000_000)
+
+
+def _session_filters_need_member_usage(filters: list[dict[str, Any]]) -> bool:
+    """Whether a post-aggregate filter selects on a member usage sum."""
+
+    return any(
+        not _is_raw_attribute_filter(item)
+        and str(item.get("column_id") or item.get("columnId") or "")
+        in _SESSION_MEMBER_USAGE_FILTER_COLUMNS
+        for item in filters
+    )
+
+
+def session_graph_needs_member_usage(
+    *, metric_id: str | None, filters: list[dict[str, Any]]
+) -> bool:
+    """Whether the Sessions statement for this chart carries the member pass.
+
+    True for a cost or token chart, and for any chart filtered on a session's
+    total cost or total tokens. The source builder, the graph reader and the
+    inline estimate all decide with this one predicate.
+    """
+
+    if str(metric_id or "") in _SESSION_MEMBER_USAGE_METRICS:
+        return True
+    return _session_filters_need_member_usage(filters)
+
+
+def _session_member_rows_to_read_cap() -> int:
+    """The row cap sent with a statement that carries the member usage pass.
+
+    ``EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ`` overrides the default when
+    it is an integer inside the reviewed range; any other value keeps the
+    default, so a bad override never removes the bound.
+    """
+
+    minimum, maximum = _SESSION_MEMBER_MAX_ROWS_TO_READ_RANGE
+    configured = getattr(
+        settings,
+        "EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ",
+        EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ_DEFAULT,
+    )
+    try:
+        value = int(configured)
+    except (TypeError, ValueError):
+        return EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ_DEFAULT
+    if isinstance(configured, bool) or not minimum <= value <= maximum:
+        return EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ_DEFAULT
+    return value
+
+
 def _session_having_clause(
     filters: list[dict[str, Any]], params: dict[str, Any]
 ) -> str:
@@ -3488,6 +3579,7 @@ def _session_aggregate_source_sql(
     candidate_trace_ids_param: str | None = None,
     use_scalar_witness: bool = False,
     lean_graph_source: bool = False,
+    member_usage: bool = False,
 ) -> tuple[str, dict[str, Any]]:
     """Build one full-window, remap-resolved per-session source.
 
@@ -3498,6 +3590,16 @@ def _session_aggregate_source_sql(
     ``snapshot_*`` parameters are deliberately distinct from an outer graph
     partition's dates so a session can never be split at an output-bucket
     boundary.
+
+    ``member_usage`` adds the member usage pass (``_session_member_usage_sql``)
+    and with it ``session_total_cost``, ``session_total_tokens``,
+    ``session_prompt_tokens`` and ``session_completion_tokens``: the billable
+    usage of every live member span's latest version, as the Sessions list
+    sums it. A total_cost/total_tokens filter turns it on by itself. Without
+    it those four columns are absent rather than root-only sums, so no caller
+    can read an undercounted cost or token total; membership-only callers
+    (``_session_trace_membership_sql``, latency and count charts) skip the
+    extra ``spans FINAL`` pass.
 
     ``lean_graph_source`` (the Sessions graph statement) returns the same
     rows with fewer ``spans FINAL`` passes. The candidate ids are read once,
@@ -3797,14 +3899,22 @@ def _session_aggregate_source_sql(
         source_where_clauses.append(session_id_clause)
     session_id_fragment = "WHERE " + " AND ".join(source_where_clauses)
     having_clause = _session_having_clause(filters, params)
-    having_clauses: list[str] = []
-    if anchor_by_session_start:
-        having_clauses.append(
-            "session_start >= fromUnixTimestamp64Micro(%(start_date_us)s) AND session_start < fromUnixTimestamp64Micro(%(end_date_us)s)"
-        )
-    if having_clause:
-        having_clauses.append(having_clause)
-    having_fragment = "HAVING " + " AND ".join(having_clauses) if having_clauses else ""
+    anchor_having = (
+        "session_start >= fromUnixTimestamp64Micro(%(start_date_us)s) AND session_start < fromUnixTimestamp64Micro(%(end_date_us)s)"
+        if anchor_by_session_start
+        else ""
+    )
+    # A total_cost/total_tokens filter selects on a member usage sum, so it
+    # turns the member pass on whatever the caller asked for.
+    needs_member_usage = member_usage or _session_filters_need_member_usage(filters)
+    # With the member pass, the HAVING on cost/tokens (and every other
+    # aggregate filter, to keep one clause) applies after the usage join.
+    root_having_clauses = [anchor_having] if anchor_having else []
+    if having_clause and not needs_member_usage:
+        root_having_clauses.append(having_clause)
+    having_fragment = (
+        "HAVING " + " AND ".join(root_having_clauses) if root_having_clauses else ""
+    )
     needs_message_aggregates = _session_filters_need_message_aggregates(filters)
     message_aggregate_select = (
         ",\n        argMin(rs.input, rs.start_time) AS first_message,"
@@ -3817,30 +3927,16 @@ def _session_aggregate_source_sql(
         if include_trace_ids
         else ""
     )
-    source = f"""
-    WITH{candidate_physical_session_ids},
-    {session_map_ctes},
-    candidate_sessions AS (
-        SELECT DISTINCT
-            if(candidate_remap.survivor_id IS NULL OR
-               candidate_remap.survivor_id =
-                   toUUID('00000000-0000-0000-0000-000000000000'),
-               physical_session_id,
-               candidate_remap.survivor_id) AS session_id
-        FROM candidate_session_remap_candidate_ids AS candidate_session_ids
-        LEFT JOIN ts_survivor_map AS candidate_remap
-          ON physical_session_id = candidate_remap.any_id
-    ){membership_ctes}
+    # Root spans alone define membership, start/end/duration, latency, trace
+    # count and error flags. Cost and token sums are not computed here: roots
+    # alone undercount them, so only the member pass below exposes them.
+    root_aggregate = f"""
     SELECT
         {resolved_session_id} AS session_id,
         min(rs.start_time) AS session_start,
         max(if(rs.end_time < rs.start_time, rs.start_time, rs.end_time))
             AS session_end,
         avg(rs.latency_ms) AS session_avg_latency,
-        sum(rs.total_tokens) AS session_total_tokens,
-        sum(rs.prompt_tokens) AS session_prompt_tokens,
-        sum(rs.completion_tokens) AS session_completion_tokens,
-        sum(rs.cost) AS session_total_cost,
         uniqExact(rs.trace_id) AS session_traces,
         max(toUInt8(upper(rs.status) IN ('ERROR', 'ERRORED', 'FAILED')))
             AS session_has_error,
@@ -3856,7 +3952,193 @@ def _session_aggregate_source_sql(
     GROUP BY session_id
     {having_fragment}
     """
+    session_select = root_aggregate
+    if needs_member_usage:
+        member_usage_ctes, session_select = _session_member_usage_sql(
+            root_aggregate=root_aggregate,
+            root_datetime_fragment=root_datetime_fragment,
+            having_clause=having_clause,
+            include_messages=needs_message_aggregates,
+            include_trace_ids=include_trace_ids,
+        )
+        membership_ctes += member_usage_ctes
+    source = f"""
+    WITH{candidate_physical_session_ids},
+    {session_map_ctes},
+    candidate_sessions AS (
+        SELECT DISTINCT
+            if(candidate_remap.survivor_id IS NULL OR
+               candidate_remap.survivor_id =
+                   toUUID('00000000-0000-0000-0000-000000000000'),
+               physical_session_id,
+               candidate_remap.survivor_id) AS session_id
+        FROM candidate_session_remap_candidate_ids AS candidate_session_ids
+        LEFT JOIN ts_survivor_map AS candidate_remap
+          ON physical_session_id = candidate_remap.any_id
+    ){membership_ctes}{session_select}"""
     return source, params
+
+
+def _session_member_usage_sql(
+    *,
+    root_aggregate: str,
+    root_datetime_fragment: str,
+    having_clause: str,
+    include_messages: bool,
+    include_trace_ids: bool,
+) -> tuple[str, str]:
+    """The member usage CTEs and the root aggregate joined onto them.
+
+    The Sessions list sums the billable usage of every live member span
+    (latest version) of a session, not only its roots. This pass reads the
+    same latest-version rows as the roots (``_latest_session_rows_sql``),
+    with the same snapshot window, live-row and session-id tests, but WITHOUT
+    the root predicate. A member is kept only when its resolved session is a
+    candidate of this statement; the LEFT JOIN onto the root aggregate then
+    keeps only the selected sessions. Candidates rather than
+    ``selected_sessions`` keep the span-level filter pipeline from being
+    replayed a second time.
+
+    Members resolve their session through their own finite remap map, built
+    from every session id any span version of the window carries (one narrow
+    non-FINAL read). Unlike the candidate map, that map does not depend on
+    how the candidates were found, so the lean and the exact-candidate
+    statements attribute a member to the same session; it also touches at
+    least the candidate map's groups, so it is the closer of the two to the
+    list's full survivor map. A member resolved to a session that has no
+    selected live root is dropped by the join, as in the list.
+
+    Each (session, trace) is reduced by the list's own reducer
+    (``usage_aggregate_sql`` via ``_member_trace_usage_select``): wrapper and
+    source summaries and repeated ids are skipped, and an unknown billable
+    cost makes the trace's cost NULL. Per session, cost is NULL when any
+    trace's cost is NULL, as in the list; tokens are plain sums. A session
+    with no member usage row reads 0 cost and 0 tokens: no billable span is
+    a known zero, not an unknown.
+
+    Every column a caller reads keeps its name. Only ``session_total_cost``
+    becomes ``Nullable(Float64)``. ``include_trace_ids``, the message
+    aggregates, ``use_scalar_witness`` and ``lean_graph_source`` all live in
+    the root aggregate or the CTEs before it, so they pass through unchanged.
+    The aggregate filters (``having_clause``) move after the join because a
+    total_cost/total_tokens filter must read the member sums.
+    """
+
+    member_attrs = "member_rs.attrs_string"
+    member_resolved_session_id = resolved_id_expr(
+        "member_rs.trace_session_id", "member_ts_remap"
+    )
+    session_member_rows = f"""
+            SELECT *
+            FROM (
+                {_latest_session_rows_sql()}
+            ) AS snapshot_members
+            WHERE snapshot_members.start_time >= fromUnixTimestamp64Micro(%(snapshot_start_date_us)s)
+              AND snapshot_members.start_time < fromUnixTimestamp64Micro(%(snapshot_end_date_us)s)
+              {root_datetime_fragment}
+              AND snapshot_members.is_deleted = 0
+              AND snapshot_members.trace_session_id !=
+                  toUUID('00000000-0000-0000-0000-000000000000')
+    """
+    coverage = usage_coverage_sql(
+        attrs=member_attrs, prefix="member_rs.", include_summary=True
+    )
+    trace_usage = SessionListQueryBuilderV2._member_trace_usage_select(
+        "session_member_usage_rows"
+    )
+    member_map_ctes = _finite_survivor_map_ctes(
+        remap_table="trace_session_id_remap",
+        candidate_relation="member_physical_session_ids",
+        candidate_column="physical_session_id",
+        prefix="member_session_remap",
+        map_name="member_ts_survivor_map",
+        candidate_array=True,
+    )
+    member_usage_ctes = f""",
+    member_physical_session_ids AS (
+        SELECT DISTINCT trace_session_id AS physical_session_id
+        FROM spans
+        PREWHERE project_id = toUUID(%(project_id)s)
+          AND toStartOfHour(start_time) >= %(snapshot_scan_start_date)s
+          AND toStartOfHour(start_time) < %(snapshot_scan_end_date)s
+        WHERE trace_session_id !=
+            toUUID('00000000-0000-0000-0000-000000000000')
+    ),{member_map_ctes},
+    session_member_usage_rows AS (
+        SELECT
+            member_rs.project_id AS project_id,
+            {member_resolved_session_id} AS member_session_id,
+            member_rs.trace_id AS trace_id,
+            member_rs.id AS latest_id,
+            member_rs.parent_span_id AS latest_parent_span_id,
+            member_rs.name AS latest_name,
+            member_rs.observation_type AS latest_observation_type,
+            ifNull(member_rs.prompt_tokens, 0) AS latest_prompt_tokens,
+            ifNull(member_rs.completion_tokens, 0) AS latest_completion_tokens,
+            ifNull(member_rs.cost, 0) AS latest_cost,
+            ifNull(member_rs.total_tokens, 0) AS latest_total_tokens,
+            {coverage} AS latest_usage_coverage,
+            {source_summary_sql(attrs=member_attrs)}
+                AS latest_source_summary_present
+        FROM (
+            {session_member_rows}
+        ) AS member_rs
+        LEFT JOIN member_ts_survivor_map AS member_ts_remap
+          ON member_rs.trace_session_id = member_ts_remap.any_id
+        WHERE {member_resolved_session_id} IN (
+            SELECT session_id FROM candidate_sessions
+        )
+    ),
+    session_member_trace_usage AS ({trace_usage}),
+    session_member_usage AS (
+        SELECT
+            member_session_id,
+            toUInt8(1) AS member_usage_present,
+            if(countIf(isNull(usage_cost)) > 0,
+               CAST(NULL, 'Nullable(Float64)'), sum(usage_cost)) AS member_total_cost,
+            sum(usage_total_tokens) AS member_total_tokens,
+            sum(usage_prompt_tokens) AS member_prompt_tokens,
+            sum(usage_completion_tokens) AS member_completion_tokens
+        FROM session_member_trace_usage
+        GROUP BY member_session_id
+    )"""
+    passthrough = ""
+    if include_messages:
+        passthrough += (
+            ",\n        root_sessions.first_message AS first_message,"
+            "\n        root_sessions.last_message AS last_message"
+        )
+    if include_trace_ids:
+        passthrough += ",\n        root_sessions.session_trace_ids AS session_trace_ids"
+    # ``member_usage_present`` tells "no member usage row" (0) from an unknown
+    # cost (NULL) under either ``join_use_nulls`` setting.
+    joined = f"""
+    SELECT
+        root_sessions.session_id AS session_id,
+        root_sessions.session_start AS session_start,
+        root_sessions.session_end AS session_end,
+        root_sessions.session_avg_latency AS session_avg_latency,
+        ifNull(member_usage.member_total_tokens, 0) AS session_total_tokens,
+        ifNull(member_usage.member_prompt_tokens, 0) AS session_prompt_tokens,
+        ifNull(member_usage.member_completion_tokens, 0)
+            AS session_completion_tokens,
+        if(member_usage.member_usage_present = 1,
+           member_usage.member_total_cost,
+           CAST(0, 'Nullable(Float64)')) AS session_total_cost,
+        root_sessions.session_traces AS session_traces,
+        root_sessions.session_has_error AS session_has_error,
+        root_sessions.session_duration AS session_duration{passthrough}
+    FROM ({root_aggregate}) AS root_sessions
+    LEFT JOIN session_member_usage AS member_usage
+      ON root_sessions.session_id = member_usage.member_session_id
+    """
+    if not having_clause:
+        return member_usage_ctes, joined
+    return member_usage_ctes, f"""
+    SELECT *
+    FROM ({joined}) AS session_member_usage_rows_filtered
+    WHERE {having_clause}
+    """
 
 
 def _session_trace_membership_sql(
@@ -5078,7 +5360,7 @@ def session_graph_reads_lean_roots(
 
 
 def session_graph_root_estimate_sql(
-    *, project_id: str, filters: list[dict[str, Any]]
+    *, project_id: str, filters: list[dict[str, Any]], member_rows: bool = False
 ) -> tuple[str, dict[str, Any]] | None:
     """``EXPLAIN ESTIMATE`` of the lean Sessions statement's root read.
 
@@ -5089,19 +5371,23 @@ def session_graph_root_estimate_sql(
     picks it) cannot exclude. It is therefore an upper bound rounded up to
     whole granules of the rows present when it runs. ``None`` for an empty window:
     the reader then sends no statement at all.
+
+    ``member_rows`` (``session_graph_needs_member_usage``) drops the root
+    predicate: a statement with the member usage pass also reads every live
+    member span of the window, so the estimate counts members, not roots.
     """
 
     start_date, end_date, empty = _snapshot_window(filters)
     if empty:
         return None
+    root_predicate = "" if member_rows else "\n          AND parent_span_id = ''"
     return (
-        """
+        f"""
         EXPLAIN ESTIMATE
         SELECT trace_session_id
         FROM spans
         WHERE project_id = toUUID(%(project_id)s)
-          AND is_deleted = 0
-          AND parent_span_id = ''
+          AND is_deleted = 0{root_predicate}
           AND start_time >= fromUnixTimestamp64Micro(%(start_date_us)s)
           AND start_time < fromUnixTimestamp64Micro(%(end_date_us)s)
           AND isNotNull(trace_session_id)
@@ -5132,6 +5418,15 @@ def read_exact_session_system_graph(
     numbers) inline on that wall with the shared exact settings - one thread,
     as other interactive reads - for a scope whose root estimate is
     affordable (``session_graph``).
+
+    Cost and token charts (and any chart filtered on total cost or tokens)
+    carry the member usage pass, so their values match the Sessions list.
+    Such a statement is sent with ``server_rows_to_read_cap`` and an explicit
+    ``server_execution_cap_ms`` when the executor accepts them; an overflow is
+    a read-budget error that fails the refresh, never a published number. A
+    cost bucket is unknown (``None``) when any of its sessions has an unknown
+    cost, as a session's cost is unknown in the list when any of its traces
+    is: a partial sum is never published as the total.
     """
 
     started = monotonic()
@@ -5161,8 +5456,17 @@ def read_exact_session_system_graph(
         "input_tokens": "sum(session_prompt_tokens)",
         "completion_tokens": "sum(session_completion_tokens)",
         "output_tokens": "sum(session_completion_tokens)",
-        "cost": "avg(session_total_cost)",
-        "total_cost": "sum(session_total_cost)",
+        # A session's cost is NULL when any of its billable spans has an
+        # unknown cost (the list's rule); a bucket holding such a session is
+        # unknown too, instead of a known-only partial avg/sum.
+        "cost": (
+            "if(countIf(isNull(session_total_cost)) > 0, "
+            "CAST(NULL, 'Nullable(Float64)'), avg(session_total_cost))"
+        ),
+        "total_cost": (
+            "if(countIf(isNull(session_total_cost)) > 0, "
+            "CAST(NULL, 'Nullable(Float64)'), sum(session_total_cost))"
+        ),
         "traffic": "count()",
         "session_count": "count()",
         "error_rate": "avg(session_has_error) * 100.0",
@@ -5171,6 +5475,26 @@ def read_exact_session_system_graph(
     }.get(metric_id)
     if session_value is None:
         raise ValueError("Unsupported session system metric")
+    member_usage = session_graph_needs_member_usage(
+        metric_id=metric_id, filters=filters
+    )
+    # Only an executor that accepts the keyword gets the row cap (the worker's
+    # ``WallCappedAnalytics`` over ``AnalyticsQueryService``). Its wrapper
+    # already sends what is left of the wall as ``max_execution_time``; the
+    # explicit cap below repeats it for the statement with the member pass.
+    send_member_caps = member_usage and bool(
+        getattr(analytics, "supports_server_rows_to_read_cap", False)
+    )
+
+    def member_caps(statement_ceiling_ms: int | None = None) -> dict[str, int]:
+        if not send_member_caps:
+            return {}
+        return {
+            "server_execution_cap_ms": _remaining_exact_graph_timeout_ms(
+                started, statement_ceiling_ms, wall_ms=wall_ms
+            ),
+            "server_rows_to_read_cap": _session_member_rows_to_read_cap(),
+        }
 
     def build_query(*, use_scalar_witness: bool) -> tuple[str, dict[str, Any]]:
         session_source, query_params = _session_aggregate_source_sql(
@@ -5182,6 +5506,7 @@ def read_exact_session_system_graph(
             anchor_by_session_start=True,
             use_scalar_witness=use_scalar_witness,
             lean_graph_source=True,
+            member_usage=member_usage,
         )
         query_params = {
             **query_params,
@@ -5259,12 +5584,14 @@ def read_exact_session_system_graph(
                     started, _SESSION_SCALAR_WITNESS_TIMEOUT_MS, wall_ms=wall_ms
                 ),
                 settings=witness_settings,
+                **member_caps(_SESSION_SCALAR_WITNESS_TIMEOUT_MS),
             )
         except Exception as exc:
             if not is_read_budget_error(exc):
                 raise
             # No witness IDs or partial graph rows escape the failed statement.
             # Rebuild the original unpruned source under the SAME refresh wall.
+            # A row-cap overflow fails this retry too and surfaces as an error.
             query, query_params = build_query(use_scalar_witness=False)
             query_count += 1
             result = _execute_direct_exact_graph_query(
@@ -5274,6 +5601,7 @@ def read_exact_session_system_graph(
                 started=started,
                 settings=graph_settings,
                 wall_ms=wall_ms,
+                **member_caps(),
             )
     else:
         result = _execute_direct_exact_graph_query(
@@ -5283,16 +5611,19 @@ def read_exact_session_system_graph(
             started=started,
             settings=graph_settings,
             wall_ms=wall_ms,
+            **member_caps(),
         )
     rows = list(result.data or [])
     columns = list(result.columns or [])
-    values: dict[datetime, tuple[float, int]] = {}
+    unknown_allowed = metric_id in _SESSION_COST_METRICS
+    values: dict[datetime, tuple[float | None, int]] = {}
     for row in rows:
         key = _bucket_key(_row_value(row, columns, "time_bucket", None))
         if key is None:
             continue
+        raw_value = _row_value(row, columns, "value", 0)
         values[key] = (
-            float(_row_value(row, columns, "value", 0) or 0),
+            None if raw_value is None and unknown_allowed else float(raw_value or 0),
             int(_row_value(row, columns, "primary_traffic", 0) or 0),
         )
     points = []
@@ -5303,7 +5634,8 @@ def read_exact_session_system_graph(
         points.append(
             {
                 "timestamp": timestamp.isoformat(),
-                "value": round(value, 9),
+                # ``None``: an unknown cost in the bucket (see ``session_value``).
+                "value": None if value is None else round(value, 9),
                 "primary_traffic": traffic,
             }
         )
@@ -5334,6 +5666,7 @@ __all__ = [
     "read_exact_session_system_graph",
     "read_exact_system_graph",
     "read_exact_user_system_graph",
+    "session_graph_needs_member_usage",
     "session_graph_reads_lean_roots",
     "session_graph_root_estimate_sql",
 ]

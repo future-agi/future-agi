@@ -272,10 +272,17 @@ def test_numeric_range_keeps_latest_alias_membership_and_all_roots(
     expected = {}
     for session in {canonical(r) for r in roots}:
         rows = [r for r in roots if canonical(r) == session]
+        # Usage sums every live member span of the session, not only roots.
+        members = [
+            r
+            for r in live
+            if r["trace_session_id"] not in (None, str(UUID(int=0)))
+            and canonical(r) == session
+        ]
         expected[session] = (
             sum(int(r["latency_ms"]) for r in rows) / len(rows),
-            sum(int(r["total_tokens"]) for r in rows),
-            sum(r["cost"] for r in rows),
+            sum(int(r["total_tokens"]) for r in members),
+            sum(r["cost"] for r in members),
             len({r["trace_id"] for r in rows}),
         )
     gold = (
@@ -310,6 +317,7 @@ def test_numeric_range_keeps_latest_alias_membership_and_all_roots(
                 include_trace_ids=False,
                 anchor_by_session_start=True,
                 use_scalar_witness=True,
+                member_usage=True,
             )
         assert ("session_scalar_witness_ids AS (" in sql) == (build is CANDIDATE)
         rows = run(sql, {**params, "start_date": LO, "end_date": HI})
