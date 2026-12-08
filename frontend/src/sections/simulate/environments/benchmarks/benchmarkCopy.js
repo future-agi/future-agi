@@ -79,14 +79,20 @@ export function paritySummaryOf(parity) {
   return `${matched} of ${total} tasks score the same as upstream${refPart}, including ${knownLabel}`;
 }
 
-export function lockedParitySummaryOf(parity) {
+// The counts behind a locked release's "Matched" badge, without the verdict.
+export function lockedParityDetailOf(parity) {
   if (!parity) return "";
   const matched = parity.matched ?? 0;
   const total = parity.total ?? 0;
   const known = parity.knownFailures ?? 0;
   const knownLabel =
     known === 1 ? "1 known failure" : `${known} known failures`;
-  return `Matched · ${matched} of ${total}, including ${knownLabel}`;
+  return `${matched} of ${total}, including ${knownLabel}`;
+}
+
+export function lockedParitySummaryOf(parity) {
+  if (!parity) return "";
+  return `Matched · ${lockedParityDetailOf(parity)}`;
 }
 
 export const BENCHMARK_CATEGORIES = [

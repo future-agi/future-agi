@@ -3,7 +3,6 @@ import {
   Alert,
   Box,
   Button,
-  Chip,
   CircularProgress,
   Stack,
   Typography,
@@ -11,16 +10,51 @@ import {
 import Iconify from "src/components/iconify";
 import {
   BENCHMARK_COPY,
-  benchmarkJobStatusLabelOf,
   parityProgressCopyOf,
   paritySummaryOf,
   subsetNoticeOf,
   verificationModeLabelOf,
 } from "./benchmarkCopy";
+import StatusBadge from "src/components/status-badge/StatusBadge";
+import { BenchmarkJobStatusBadge, ParityResult } from "./BenchmarkStatusBadges";
 import GraderDeterminismCallout from "./GraderDeterminismCallout";
 import VerificationModeValue from "./VerificationModeValue";
 
 const RESULT_LABEL = { pass: "Pass", fail: "Fail" };
+
+// The live line while the parity job runs: spinner, what it's doing, and the
+// job's stage as a status badge. Same panel the Lock step uses.
+function ParityProgress({ message, jobStatus, sx }) {
+  return (
+    <Stack
+      direction="row"
+      alignItems="center"
+      spacing={1.25}
+      role="status"
+      aria-live="polite"
+      sx={{
+        px: 1.5,
+        py: 1,
+        border: "1px solid",
+        borderColor: "divider",
+        borderRadius: "8px",
+        bgcolor: "action.hover",
+        ...sx,
+      }}
+    >
+      <CircularProgress size={16} aria-label="Running score parity check" />
+      <Typography sx={{ typography: "s2", color: "text.primary" }}>
+        {message}
+      </Typography>
+      <BenchmarkJobStatusBadge status={jobStatus} />
+    </Stack>
+  );
+}
+ParityProgress.propTypes = {
+  message: PropTypes.node,
+  jobStatus: PropTypes.string,
+  sx: PropTypes.object,
+};
 
 function FactRow({ label, children }) {
   return (
@@ -72,7 +106,6 @@ export default function ParityCheckStep({
   onApplyFix,
 }) {
   const parityJobStatus = importDetail?.parityJobStatus || null;
-  const parityJobStatusLabel = benchmarkJobStatusLabelOf(parityJobStatus);
   const parityProgressMessage = parityProgressCopyOf(parityJobStatus);
 
   if (checking && !importDetail?.parity) {
@@ -96,28 +129,31 @@ export default function ParityCheckStep({
             {error}
           </Alert>
         )}
-        <Stack
-          alignItems="center"
-          justifyContent="center"
-          spacing={1.5}
-          role="status"
-          aria-live="polite"
-          sx={{ py: 6 }}
-        >
-          <CircularProgress size={24} aria-label="Running score parity check" />
-          <Stack direction="row" alignItems="center" spacing={1}>
-            <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-              {parityProgressMessage}
-            </Typography>
-            {parityJobStatusLabel && (
-              <Chip
-                size="small"
-                variant="outlined"
-                label={parityJobStatusLabel}
-              />
+        <ParityProgress
+          message={parityProgressMessage}
+          jobStatus={parityJobStatus}
+        />
+        {importDetail?.upstream && (
+          <Box
+            sx={{
+              border: "1px solid",
+              borderColor: "divider",
+              borderRadius: "8px",
+            }}
+          >
+            <FactRow label="Upstream">
+              {importDetail.upstreamRevision
+                ? `${importDetail.upstream} @ ${importDetail.upstreamRevision}`
+                : importDetail.upstream}
+            </FactRow>
+            {importDetail.graderLabel && (
+              <FactRow label="Grader">{importDetail.graderLabel}</FactRow>
             )}
-          </Stack>
-        </Stack>
+            <FactRow label="Score parity">
+              <StatusBadge status="checking" variant="badge" size="sm" />
+            </FactRow>
+          </Box>
+        )}
       </Stack>
     );
   }
@@ -226,20 +262,12 @@ export default function ParityCheckStep({
         </FactRow>
         <FactRow label="Score parity">
           {parity ? (
-            <>
-              <Box
-                component="span"
-                sx={{
-                  fontWeight: 600,
-                  color: isMatched ? "status.success.fg" : "status.danger.fg",
-                }}
-              >
-                {isMatched ? "Matched" : "Not matched"}
-              </Box>
-              {` — ${paritySummaryOf(parity)}`}
-            </>
+            <ParityResult
+              isMatched={isMatched}
+              detail={paritySummaryOf(parity)}
+            />
           ) : (
-            "Not checked yet"
+            <StatusBadge status="not_started" label="Not checked yet" />
           )}
         </FactRow>
         {verificationLabel && (
@@ -351,34 +379,11 @@ export default function ParityCheckStep({
       {parity && (
         <Box>
           {checking && (
-            <Stack
-              direction="row"
-              alignItems="center"
-              spacing={1.25}
-              role="status"
-              aria-live="polite"
-              sx={{
-                px: 1.5,
-                py: 1,
-                mb: 1.25,
-                border: "1px solid",
-                borderColor: "divider",
-                borderRadius: "8px",
-                bgcolor: "action.hover",
-              }}
-            >
-              <CircularProgress size={16} aria-label="Running parity check" />
-              <Typography sx={{ typography: "s2", color: "text.primary" }}>
-                {parityProgressMessage}
-              </Typography>
-              {parityJobStatusLabel && (
-                <Chip
-                  size="small"
-                  variant="outlined"
-                  label={parityJobStatusLabel}
-                />
-              )}
-            </Stack>
+            <ParityProgress
+              message={parityProgressMessage}
+              jobStatus={parityJobStatus}
+              sx={{ mb: 1.25 }}
+            />
           )}
           <Stack
             direction="row"
@@ -471,13 +476,14 @@ export default function ParityCheckStep({
                       </Box>
                       <Box
                         component="td"
-                        sx={{
-                          ...cellSx,
-                          textAlign: "right",
-                          color: off ? "status.danger.fg" : "text.secondary",
-                        }}
+                        sx={{ ...cellSx, textAlign: "right" }}
                       >
-                        {off ? "No" : "Yes"}
+                        <StatusBadge
+                          role={off ? "danger" : "success"}
+                          label={off ? "No" : "Yes"}
+                          variant="badge"
+                          size="sm"
+                        />
                       </Box>
                     </Box>
                   );

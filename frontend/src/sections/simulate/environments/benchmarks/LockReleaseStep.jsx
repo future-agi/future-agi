@@ -3,7 +3,6 @@ import {
   Alert,
   Box,
   Button,
-  Chip,
   CircularProgress,
   Stack,
   TextField,
@@ -11,14 +10,18 @@ import {
 } from "@mui/material";
 import {
   BENCHMARK_COPY,
-  benchmarkJobStatusLabelOf,
   formatRepeatsMetric,
-  lockedParitySummaryOf,
+  lockedParityDetailOf,
   lockProgressCopyOf,
   splitCountsOf,
   subsetNoticeOf,
   verificationModeLabelOf,
 } from "./benchmarkCopy";
+import {
+  BenchmarkJobStatusBadge,
+  ParityResult,
+  TestOnlyBadge,
+} from "./BenchmarkStatusBadges";
 import GraderDeterminismCallout from "./GraderDeterminismCallout";
 import VerificationModeValue from "./VerificationModeValue";
 
@@ -84,7 +87,6 @@ export default function LockReleaseStep({
     importDetail?.parity?.verificationMode,
   );
   const lockJobStatus = importDetail?.lockJobStatus || null;
-  const lockJobStatusLabel = benchmarkJobStatusLabelOf(lockJobStatus);
   const lockProgressMessage = lockProgressCopyOf(lockJobStatus);
 
   const isLockJobFailed =
@@ -123,9 +125,7 @@ export default function LockReleaseStep({
           <Typography sx={{ typography: "s2", color: "text.primary" }}>
             {lockProgressMessage}
           </Typography>
-          {lockJobStatusLabel && (
-            <Chip size="small" variant="outlined" label={lockJobStatusLabel} />
-          )}
+          <BenchmarkJobStatusBadge status={lockJobStatus} />
         </Stack>
       )}
 
@@ -195,11 +195,7 @@ export default function LockReleaseStep({
                 spacing={1}
                 flexWrap="wrap"
               >
-                <Chip
-                  size="small"
-                  variant="outlined"
-                  label={BENCHMARK_COPY.testOnlyLabel}
-                />
+                <TestOnlyBadge />
                 <Typography sx={{ typography: "s2", color: "text.secondary" }}>
                   {importDetail?.rlMessage || BENCHMARK_COPY.testOnlyMessage}
                 </Typography>
@@ -234,12 +230,10 @@ export default function LockReleaseStep({
         <SpecRow label="License">{importDetail?.license}</SpecRow>
 
         <SpecRow label="Score parity">
-          <Box
-            component="span"
-            sx={{ color: "status.success.fg", fontWeight: 500 }}
-          >
-            {lockedParitySummaryOf(importDetail?.parity)}
-          </Box>
+          <ParityResult
+            isMatched
+            detail={lockedParityDetailOf(importDetail?.parity)}
+          />
         </SpecRow>
 
         {verificationLabel && (

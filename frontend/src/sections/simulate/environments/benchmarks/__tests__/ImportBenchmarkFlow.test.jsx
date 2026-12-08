@@ -462,8 +462,9 @@ describe("ImportBenchmarkDialog (4-step T26 flow)", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Apache-2.0")).toBeInTheDocument();
     expect(screen.getByText("1 (pass@1)")).toBeInTheDocument();
+    expect(screen.getByText("Matched")).toBeInTheDocument();
     expect(
-      screen.getByText("Matched · 20 of 20, including 1 known failure"),
+      screen.getByText("20 of 20, including 1 known failure"),
     ).toBeInTheDocument();
 
     // Lock release -> navigates to locked environment workspace.
@@ -896,6 +897,11 @@ describe("ImportBenchmarkDialog (4-step T26 flow)", () => {
     );
 
     expect(screen.getByText("Provisioning E2B sandbox…")).toBeInTheDocument();
+    // The job's stage is a status badge, not a grey outlined chip.
+    expect(screen.getByTestId("benchmark-job-status")).toHaveTextContent(
+      "Provisioning",
+    );
+    expect(document.querySelector(".MuiChip-root")).toBeNull();
 
     rerender(
       <ParityCheckStep
