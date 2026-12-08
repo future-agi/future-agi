@@ -68,6 +68,13 @@ def _ch_time(moment: datetime) -> str:
     return moment.strftime("%Y-%m-%d %H:%M:%S.%f")
 
 
+def _trace_id(name: str) -> str:
+    """A trace id as spans store it, the dashed UUID text, stable per *name*:
+    the table's ``trace_name`` column is materialized from
+    ``toUUID(trace_id)``, so an insert of any other text fails."""
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"collector-end-users/{name}"))
+
+
 class _Lent:
     """The test's client, lent to the resolver; the fixture closes it."""
 
@@ -146,7 +153,7 @@ class _Live:
             "observation_type": "llm",
             "service_name": "svc",
             "start_time": _ch_time(start),
-            "trace_id": trace_id or f"trace-{span_id}",
+            "trace_id": _trace_id(trace_id or span_id),
             "id": span_id,
             "name": "call",
             "input": "question",
@@ -281,7 +288,7 @@ class _Live:
         key = {
             "observation_type": "llm",
             "service_name": "svc",
-            "trace_id": f"trace-{span_id}",
+            "trace_id": _trace_id(span_id),
             "id": span_id,
             "k_start_us": START_US,
             "read_version": 1_000,
@@ -421,7 +428,7 @@ def test_a_restamp_copies_every_column_but_the_end_user_and_runs_once(live):
     key = {
         "observation_type": "llm",
         "service_name": "svc",
-        "trace_id": "trace-s1",
+        "trace_id": _trace_id("s1"),
         "id": "s1",
         "k_start_us": START_US,
         "read_version": 1_000,
@@ -556,7 +563,7 @@ def test_two_unlocked_restamps_sent_together_write_one_id_at_most_twice(live):
         {
             "observation_type": "llm",
             "service_name": "svc",
-            "trace_id": "trace-s1",
+            "trace_id": _trace_id("s1"),
             "id": "s1",
             "k_start_us": START_US,
             "read_version": 1_000,

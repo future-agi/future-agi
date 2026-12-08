@@ -930,8 +930,9 @@ def test_the_collector_end_user_defaults_validate_and_are_registered_once():
     assert len(COLLECTOR_END_USER_SETTING_SPECS) == 23
     for name in COLLECTOR_END_USER_SETTING_SPECS:
         assert name.startswith(_COLLECTOR_PREFIX)
-        assert RUNTIME_NUMERIC_SETTING_SPECS[name] is (
-            COLLECTOR_END_USER_SETTING_SPECS[name]
+        assert (
+            RUNTIME_NUMERIC_SETTING_SPECS[name]
+            is (COLLECTOR_END_USER_SETTING_SPECS[name])
         )
     assert values[f"{_COLLECTOR_PREFIX}PASS_DEADLINE_S"] == 200
     assert values[f"{_COLLECTOR_PREFIX}LOCK_LEASE_S"] == 300

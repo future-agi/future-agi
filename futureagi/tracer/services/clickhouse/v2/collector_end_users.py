@@ -103,7 +103,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Any
+from typing import Any, TypeGuard
 
 import structlog
 from django.conf import settings
@@ -367,11 +367,9 @@ _LEASE_FALLBACK_LOCK = threading.RLock()
 
 
 def _redis_cache_client() -> Any | None:
-    """django-redis' client adapter, or None for a local cache."""
-    try:
-        return cache.client
-    except AttributeError:
-        return None
+    """django-redis' client adapter, or None for a local cache, which has no
+    ``client``. Read by name: ``BaseCache`` does not declare it."""
+    return getattr(cache, "client", None)
 
 
 def acquire_lease(key: str, token: str, *, lease_s: int) -> bool:
@@ -492,8 +490,15 @@ def fenced_state_write(
 
 
 # ─── Client ──────────────────────────────────────────────────────────────────
-_restamp_client = None
-_restamp_client_lock = threading.Lock()
+class _ClientHolder:
+    """The resolver's shared client, built once per process under ``lock``."""
+
+    def __init__(self) -> None:
+        self.client: Any = None
+        self.lock = threading.Lock()
+
+
+_shared_client = _ClientHolder()
 
 
 def _new_restamp_client(session_id: str | None = None):
@@ -518,24 +523,31 @@ def _get_restamp_client():
     """The resolver's own client, built once: its receive timeout outlasts every
     statement's ``max_execution_time``, so the server aborts a statement before
     the client gives up on it. Not the 15 s live-mirror client."""
-    global _restamp_client
-    if _restamp_client is not None:
-        return _restamp_client
-    with _restamp_client_lock:
-        if _restamp_client is None:
-            _restamp_client = _new_restamp_client()
-    return _restamp_client
+    client = _shared_client.client
+    if client is not None:
+        return client
+    with _shared_client.lock:
+        if _shared_client.client is None:
+            _shared_client.client = _new_restamp_client()
+        return _shared_client.client
+
+
+def _close_quietly(client: Any) -> None:
+    """Close *client*; closing is best effort, so a failure is only logged,
+    by its class."""
+    try:
+        client.close()
+    except Exception as exc:  # noqa: BLE001 - closing is best effort
+        logger.debug(
+            "collector_end_user_client_close_failed", error_type=type(exc).__name__
+        )
 
 
 def _reset_restamp_client() -> None:
-    global _restamp_client
-    with _restamp_client_lock:
-        try:
-            if _restamp_client is not None:
-                _restamp_client.close()
-        except Exception:  # noqa: BLE001 - closing is best effort
-            pass
-        _restamp_client = None
+    with _shared_client.lock:
+        if _shared_client.client is not None:
+            _close_quietly(_shared_client.client)
+        _shared_client.client = None
 
 
 def _error_code(exc: BaseException) -> int | None:
@@ -601,10 +613,7 @@ class _Run:
 
     def close(self) -> None:
         if self._session_client is not None:
-            try:
-                self._session_client.close()
-            except Exception:  # noqa: BLE001 - closing is best effort
-                pass
+            _close_quietly(self._session_client)
             self._session_client = None
 
     def _reset(self) -> None:
@@ -741,7 +750,8 @@ class _Run:
             )
             return list(result.result_rows)
 
-        return self.statement(send, gauge=gauge)
+        rows: list[tuple] = self.statement(send, gauge=gauge)
+        return rows
 
     def command(
         self,
@@ -834,14 +844,15 @@ _FRAGMENTS: dict[str, str] = {
     ),
 }
 # Traces of the project with any marked span within a day of {day}: the
-# collector withholds end users for every span of such a trace.
-_FRAGMENTS["SIM_TRACES"] = (
-    "SELECT DISTINCT trace_id FROM spans"
-    " PREWHERE project_id = {p:UUID}"
-    " AND toDate(start_time) BETWEEN subtractDays({day:Date}, 1)"
-    " AND addDays({day:Date}, 1)"
-    " WHERE " + _FRAGMENTS["SIM"]
-)
+# collector withholds end users for every span of such a trace. A template like
+# the others: ``_sql`` fills ``<<SIM>>``.
+_FRAGMENTS["SIM_TRACES"] = """
+SELECT DISTINCT trace_id FROM spans
+PREWHERE project_id = {p:UUID}
+  AND toDate(start_time) BETWEEN subtractDays({day:Date}, 1)
+  AND addDays({day:Date}, 1)
+WHERE <<SIM>>
+"""
 _FRAGMENTS["CANDIDATE"] = (
     "end_user_id IS NULL AND "
     + _FRAGMENTS["STAMP_EXISTS"]
@@ -1232,7 +1243,7 @@ class _Project:
     project_id: str
     org: str
     redacting: bool
-    derive_cache: dict[str, Any] = field(default_factory=dict)
+    derive_cache: dict[str, CuratedEndUser | None] = field(default_factory=dict)
     scrub_cache: dict = field(default_factory=dict)
     sessions: set = field(default_factory=set)
     candidate_cost: float = 0.0
@@ -1756,7 +1767,8 @@ def _resolve_project(
 
     written = 0
     lo = int(floor_us)
-    position = [str(start[0]), int(start[1])] if start else None
+    # [start_time day (ISO text), key hash (int)]
+    position: list[Any] | None = [str(start[0]), int(start[1])] if start else None
     try:
         while lo < ceiling_us:
             hi = min(lo + slice_us, int(ceiling_us))
@@ -1836,7 +1848,7 @@ def _prepare_run(run: _Run) -> None:
         run.sync_replica()
 
 
-def _is_int(value: Any) -> bool:
+def _is_int(value: Any) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
@@ -2103,7 +2115,8 @@ def _run_pass(run: _Run) -> None:
             run.count(reason, project_id=project_id)
             new_pending.pop(project_id, None)
             continue
-        if kind == "held":
+        # Only an "ok" preparation carries a context; any other is held.
+        if kind == "held" or pctx is None:
             run.count("skipped_" + reason, project_id=project_id)
             new_pending[project_id] = [project_floor, reason, since, start]
             continue
@@ -2366,7 +2379,8 @@ def _gauge_attempt(
         else:
             counts["intentional_project"] += candidates
         return counts, 0, None, True
-    if kind == "held":
+    # Only an "ok" preparation carries a context; any other is held.
+    if kind == "held" or pctx is None:
         counts["held_" + reason] += candidates
         return counts, 0, None, True
     position = sweep.cursor.get(project_id)
@@ -2376,7 +2390,7 @@ def _gauge_attempt(
         # again once the position wraps round.
         counts["unclassified"] += candidates
         return counts, 0, None, True
-    after = position[2] if at is not None and unit == at else 0
+    after = position[2] if position is not None and unit == at else 0
     knobs = run.knobs
     project_left = knobs["GAUGE_CLASSIFY_KEYS_PER_PROJECT"] - sweep.classified.get(
         project_id, 0
@@ -2776,7 +2790,8 @@ def _resolve_range(
         if kind == "skip":
             run.count(reason, project_id=project_id)
             continue
-        if kind == "held":
+        # Only an "ok" preparation carries a context; any other is held.
+        if kind == "held" or pctx is None:
             run.count("skipped_" + reason, project_id=project_id)
             continue
         finished, floor, reason, _position = _resolve_project(
@@ -3199,4 +3214,3 @@ def _retire_ids(
     if missing > 0:
         run.count("retire_shortfall", missing, project_id=project_id)
     return max(0, missing)
-

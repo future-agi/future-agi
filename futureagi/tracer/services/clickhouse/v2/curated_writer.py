@@ -395,22 +395,22 @@ _EU_ROWS_STRUCTURE = (
 # other path (live, or a tombstone) between a caller's read and this insert is
 # never replaced. ``first_seen`` and ``version`` travel as integer microseconds
 # and are converted on the server, so ``version`` is exactly 1 µs below
-# ``first_seen``.
-_INSERT_RESOLVED_END_USERS_SQL = (
-    "INSERT INTO end_users ("
-    + ", ".join(_END_USER_COLUMNS)
-    + ")\n"
-    "SELECT r.project_id, r.end_user_id, r.organization_id, r.user_id,\n"
-    "       r.user_id_type, r.user_id_hash, r.metadata,\n"
-    "       fromUnixTimestamp64Micro(r.first_seen_us, 'UTC'),\n"
-    "       fromUnixTimestamp64Micro(r.version_us, 'UTC'),\n"
-    "       0\n"
-    "FROM _eu_rows AS r\n"
-    "WHERE (r.project_id, r.end_user_id) NOT IN (\n"
-    "    SELECT project_id, end_user_id FROM end_users FINAL\n"
-    "    PREWHERE project_id = {p:UUID}\n"
-    "    WHERE end_user_id IN (SELECT end_user_id FROM _eu_rows))"
-)
+# ``first_seen``. The column list is the fixed ``_END_USER_COLUMNS``; the
+# doubled braces are the server-side ``{p:UUID}`` parameter.
+_END_USER_COLUMN_LIST = ", ".join(_END_USER_COLUMNS)
+_INSERT_RESOLVED_END_USERS_SQL = f"""
+INSERT INTO end_users ({_END_USER_COLUMN_LIST})
+SELECT r.project_id, r.end_user_id, r.organization_id, r.user_id,
+       r.user_id_type, r.user_id_hash, r.metadata,
+       fromUnixTimestamp64Micro(r.first_seen_us, 'UTC'),
+       fromUnixTimestamp64Micro(r.version_us, 'UTC'),
+       0
+FROM _eu_rows AS r
+WHERE (r.project_id, r.end_user_id) NOT IN (
+    SELECT project_id, end_user_id FROM end_users FINAL
+    PREWHERE project_id = {{p:UUID}}
+    WHERE end_user_id IN (SELECT end_user_id FROM _eu_rows))
+"""  # noqa: S608 - fixed column names; every value is a parameter or external data
 
 
 def insert_curated_end_users(

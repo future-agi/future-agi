@@ -478,7 +478,7 @@ def test_the_publisher_starts_one_daemon_thread_and_no_cache_call_inline(
 
     wake = threading.Event()
     monkeypatch.setattr(fp, "threading", SimpleNamespace(Thread=_Thread))
-    monkeypatch.setattr(fp, "_publisher", None)
+    monkeypatch.setattr(fp, "_publisher", [])
     monkeypatch.setattr(fp, "_process_roles", set())
     monkeypatch.setattr(fp, "_wake", wake)
 
@@ -511,7 +511,7 @@ def test_the_resolver_never_confirms_its_key_against_its_own_publication(
             return None
 
     monkeypatch.setattr(fp, "threading", SimpleNamespace(Thread=_Thread))
-    monkeypatch.setattr(fp, "_publisher", None)
+    monkeypatch.setattr(fp, "_publisher", [])
     monkeypatch.setattr(fp, "_process_roles", set())
     monkeypatch.setattr(fp, "_wake", threading.Event())
     settings.SECRET_KEY = KEY_A
@@ -942,7 +942,7 @@ def test_the_command_refuses_without_engines_in_every_resolve_mode(
 
 
 def _attribute_row(**values):
-    row = {name: "" for name in resolver._ATTRIBUTE_FIELDS}
+    row = dict.fromkeys(resolver._ATTRIBUTE_FIELDS, "")
     for name in resolver._ATTRIBUTE_FIELDS:
         if "_has_" in name:
             row[name] = 0

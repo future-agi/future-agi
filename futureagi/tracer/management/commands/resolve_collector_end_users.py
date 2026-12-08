@@ -135,6 +135,12 @@ def _project_label(project_id: object) -> str | None:
         return None
 
 
+def _setting_int(name: str) -> int:
+    """The numeric setting *name*, read by name: settings import sets each of
+    the resolver's knobs from its spec and validates them as a group."""
+    return int(getattr(settings, name))
+
+
 def _micros(moment: datetime | None) -> int | None:
     """*moment* as integer microseconds since the epoch, exactly."""
     if moment is None:
@@ -214,7 +220,7 @@ class Command(BaseCommand):
         acquired = resolver.acquire_lease(
             resolver.LOCK_KEY,
             token,
-            lease_s=settings.TRACER_COLLECTOR_END_USER_LOCK_LEASE_S,
+            lease_s=_setting_int("TRACER_COLLECTOR_END_USER_LOCK_LEASE_S"),
         )
         if not acquired:
             raise CommandError("another resolve pass is running")
@@ -281,7 +287,7 @@ class Command(BaseCommand):
             raise CommandError("--since must be before --until")
         # A first check on this host's clock; the resolver checks again against
         # the ClickHouse clock before it reads.
-        lag = timedelta(seconds=settings.TRACER_COLLECTOR_END_USER_LAG_S)
+        lag = timedelta(seconds=_setting_int("TRACER_COLLECTOR_END_USER_LAG_S"))
         if until and until > datetime.now(UTC) - lag:
             raise CommandError("--until must be at most now minus the lag")
 

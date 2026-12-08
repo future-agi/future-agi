@@ -79,7 +79,8 @@ PARITY_READ_FAILED = "read_failed"
 _lock = threading.Lock()
 _wake = threading.Event()
 _process_roles: set[str] = set()
-_publisher: threading.Thread | None = None
+# The publisher thread, once started: at most one entry per process.
+_publisher: list[threading.Thread] = []
 
 
 def id_signer_fp_key(role: str) -> str:
@@ -221,20 +222,19 @@ def start_fingerprint_publisher(role: str) -> None:
     ``id_signer_parity`` never counts this process's own publication as a
     signing peer's. Does no cache call on the caller's thread and never raises.
     """
-    global _publisher
     try:
         id_signer_fp_key(role)
         with _lock:
             added = role not in _process_roles
             _process_roles.add(role)
-            if _publisher is None:
+            if not _publisher:
                 publisher = threading.Thread(
                     target=_publish_forever,
                     name="id-signer-fp-publisher",
                     daemon=True,
                 )
                 publisher.start()
-                _publisher = publisher
+                _publisher.append(publisher)
             elif added:
                 _wake.set()
     except Exception as exc:  # noqa: BLE001 - publishing is best effort
