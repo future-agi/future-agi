@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections import Counter, defaultdict
 from typing import Any
 from uuid import UUID
@@ -47,6 +48,7 @@ from simulate.services.harness_versioning import archives, drafts
 from simulate.services.hosted_harness import HostedHarnessError
 from tracer.models.project import Project
 from tracer.selectors.observe_evidence import SourceKind, observe_evidence
+from tracer.utils.pii_scrubber import _FINDABLE_ENTITIES, _TOKEN_NAMES
 
 # The turns a peek shows; the rest are counted.
 PEEK_TURNS = 6
@@ -64,6 +66,18 @@ ENTITY_GROUPS = {
     "US_BANK_NUMBER": "account_numbers",
     "US_SSN": "account_numbers",
 }
+_REDACTION_TOKEN_ENTITIES: dict[str, str] = {
+    **{
+        _TOKEN_NAMES.get(entity, f"<{entity}>"): entity for entity in _FINDABLE_ENTITIES
+    },
+    "<ADDRESS>": "ADDRESS",
+}
+_REDACTION_TOKEN_RE = re.compile(
+    "|".join(
+        re.escape(token)
+        for token in sorted(_REDACTION_TOKEN_ENTITIES, key=len, reverse=True)
+    )
+)
 # What the drafting view says once drafting stopped, by why it stopped.
 STOPPED_MESSAGES: dict[str, str] = {
     EvidenceImport.StopReason.USER: "You stopped drafting.",
@@ -310,7 +324,11 @@ def case_detail(
             # No source records the starting state yet, so it is never observed.
             else "synthetic"
         ),
-        "redaction_counts": _redaction_counts(case, evidence) if evidence else [],
+        "redaction_counts": (
+            _redaction_counts(case, evidence, evidence_import=evidence_import)
+            if evidence
+            else []
+        ),
         "tools": _tools(evidence, world) if evidence else [],
     }
 
@@ -382,9 +400,56 @@ def _draft(case: EvidenceImportCase, world: dict[str, Any]) -> dict[str, Any] | 
     }
 
 
-def _redaction_counts(case, evidence) -> list[dict[str, Any]]:
+def _stored_redaction_counts(
+    case: EvidenceImportCase,
+    evidence: Any,
+    evidence_import: EvidenceImport,
+) -> list[dict[str, Any]]:
+    """Personal data categories replaced when a transcript was stored at ingest.
+
+    Stored transcripts already contain ``<TOKEN>`` placeholders, so re-scanning
+    them for raw PII finds nothing. Count known redaction tokens in the stored
+    case (gated by ``EvidenceImport.redaction.total`` so literal placeholders in
+    an unredacted transcript are not misreported), and fall back to the import
+    total when a single-case transcript's redacted span was truncated out.
+    """
+    redaction = evidence_import.redaction
+    total = int(redaction.get("total") or 0) if isinstance(redaction, dict) else 0
+    if total <= 0:
+        return []
+    stored = _stored(case)
+    texts = [text for *_, text in _texts([case], {case.source_id: evidence})]
+    if stored is not None and stored.name:
+        texts.append(stored.name)
+    counts: Counter[str] = Counter()
+    examples: dict[str, str] = {}
+    for text in texts:
+        for match in _REDACTION_TOKEN_RE.finditer(text or ""):
+            token = match.group(0)
+            group = ENTITY_GROUPS.get(_REDACTION_TOKEN_ENTITIES[token], "other")
+            counts[group] += 1
+            examples.setdefault(group, token)
+    if counts:
+        return [
+            {"entity": group, "count": count, "replacement": examples[group]}
+            for group, count in counts.most_common()
+        ]
+    if evidence_import.cases.count() == 1:
+        return [{"entity": "other", "count": total, "replacement": "<REDACTED>"}]
+    return []
+
+
+def _redaction_counts(
+    case: EvidenceImportCase,
+    evidence: Any,
+    *,
+    evidence_import: EvidenceImport | None = None,
+) -> list[dict[str, Any]]:
     """How many values of each kind redaction replaces in the source, with one
     replacement it puts in; never a value it replaced."""
+    resolved_import = evidence_import or case.evidence_import
+    if is_transcript(resolved_import):
+        return _stored_redaction_counts(case, evidence, resolved_import)
     values = _texts([case], {case.source_id: evidence})
     found, _method, _reason = _analysed([text for *_, text in values])
     counts: Counter[str] = Counter()

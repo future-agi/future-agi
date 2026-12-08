@@ -7,6 +7,8 @@ from unittest import mock
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
+from minio.error import S3Error
+from structlog.testing import capture_logs
 
 from model_hub.models.choices import StatusType
 from model_hub.models.develop_dataset import Files, KnowledgeBaseFile
@@ -15,6 +17,7 @@ from simulate.services import harness_source_generation, harness_sources
 from simulate.services import harness_source_reviews as reviews
 from simulate.services.harness_source_summary import resolve_legacy_filenames
 from simulate.services.harness_versioning import archives, assembly, drafts, versions
+from simulate.services.harness_versioning.draft_pieces import piece_files
 from simulate.services.harness_versioning.versions import record_authoring
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.tests.test_harness_unpinned_runs import _held
@@ -2115,4 +2118,64 @@ def test_world_snapshot_is_read_from_the_environment_files(user, workspace, requ
     # The fixture builds have no world manifest, like environments made before snapshots.
     assert (
         _REAL_WORLD_SNAPSHOT_MISSING(_built(user, workspace, "snapshot-read")) is True
+    )
+
+
+def _no_such_key(resource: str = "/bucket/missing.tar.gz"):
+    return S3Error(
+        code="NoSuchKey",
+        message="The specified key does not exist.",
+        resource=resource,
+        request_id="req-1",
+        host_id="host-1",
+        response=SimpleNamespace(status=404),
+    )
+
+
+@pytest.mark.django_db
+def test_piece_files_and_sources_endpoint_handle_missing_minio_archive_key(
+    user, workspace, request, auth_client, monkeypatch
+):
+    request.getfixturevalue("_storage_fixture")
+    environment = _built(user, workspace, "missing-archive")
+
+    monkeypatch.setattr(
+        archives,
+        "get_archive",
+        lambda key: (_ for _ in ()).throw(_no_such_key(key)),
+    )
+
+    with capture_logs() as piece_logs, pytest.raises(HostedHarnessError) as refused:
+        piece_files(environment, "environment", environment.environment_version)
+
+    assert (refused.value.code, refused.value.status_code) == (
+        "version_archive_missing",
+        409,
+    )
+    assert any(
+        entry.get("event") == "harness_version_archive_missing"
+        and entry.get("environment_id") == str(environment.id)
+        and entry.get("archive_object_key")
+        == environment.environment_version.archive_object_key
+        for entry in piece_logs
+    )
+
+    with capture_logs() as summary_logs:
+        response = auth_client.get(
+            f"/simulate/api/harness-environments/{environment.id}/sources/"
+        )
+
+    assert response.status_code == 200, response.content
+    assert response.json() == {
+        "draft": False,
+        "snapshot_digest": None,
+        "sources": [],
+        "validation_status": None,
+    }
+    assert any(
+        entry.get("event") == "harness_source_summary_archive_missing"
+        and entry.get("environment_id") == str(environment.id)
+        and entry.get("archive_object_key")
+        == environment.environment_version.archive_object_key
+        for entry in summary_logs
     )

@@ -128,8 +128,13 @@ from simulate.services.hosted_harness_ingestion import (
 )
 from simulate.services.run_compare import REGRESSED, verdict
 from simulate.services.run_results_v3_scoring import (
+    ERRORED_CALL_STATUSES,
+    HARNESS_ERROR,
+    HARNESS_INCONCLUSIVE,
+    HARNESS_NO_SCORE,
     LiveEvals,
     judge_stored_eval,
+    judged_by_required_evals,
     live_eval_specs,
 )
 from simulate.services.run_traces_v3 import CallUsage, run_traces_source, run_usage
@@ -496,10 +501,8 @@ def judged_sub_goals(receipt: Mapping[str, Any]) -> dict[str, bool | None]:
     failure = (
         receipt.get("failure") if isinstance(receipt.get("failure"), Mapping) else None
     )
-    if (
-        receipt.get("status") == "errored"
-        and failure is not None
-        and failure.get("domain") != "agent"
+    if receipt.get("status") == "errored" and (
+        failure is None or failure.get("domain") != "agent"
     ):
         return {}
     # A worker's own check is reported beside the task's verdict, never folded into it: it does not fail the scenario.
@@ -785,10 +788,66 @@ def _calls_json(calls: Any) -> str:
     return json.dumps(named, separators=(",", ":"), ensure_ascii=False, default=str)
 
 
-def scenario_results(source_run: HostedHarnessJob) -> list[LaunchScenario]:
-    """Each scenario of a finished run with the sub-goals that did not hold in any of its
-    trials, in the suite's order. ``passed`` is the scenario's result over its trials
-    (``scenario_result``): None when nothing of it was judged."""
+def _eval_outcome(
+    eval_outputs: Any,
+    live_evals: LiveEvals,
+    *,
+    required_ids: frozenset[str],
+    use_required: bool,
+) -> str | None:
+    """Platform-eval verdict for one call execution: ``"failed"`` when any governing
+    live eval failed, ``"error"`` when none failed but one errored, else ``None``."""
+    if not live_evals or not isinstance(eval_outputs, Mapping):
+        return None
+    has_error = False
+    for eval_id, eval_data in eval_outputs.items():
+        key = str(eval_id)
+        live = live_evals.get(key)
+        if live is None:
+            continue
+        if use_required and key not in required_ids:
+            continue
+        judgement = judge_stored_eval(eval_data, live.spec)
+        if judgement.outcome == "failed":
+            return "failed"
+        if judgement.outcome == "error":
+            has_error = True
+    return "error" if has_error else None
+
+
+def _execution_errored(execution: HostedHarnessExecution, receipt: Any) -> bool:
+    """Whether a trial ended on a non-agent error before it could be graded."""
+    failure = (
+        receipt.get("failure")
+        if isinstance(receipt, Mapping) and isinstance(receipt.get("failure"), Mapping)
+        else None
+    )
+    agent_failed = failure is not None and failure.get("domain") == "agent"
+    call_status = str(execution.call_execution.status or "").strip().lower()
+    if call_status in ERRORED_CALL_STATUSES and not agent_failed:
+        return True
+    metadata = execution.call_execution.call_metadata
+    harness_status = (
+        str(metadata.get("harness_outcome_status") or "").strip().lower()
+        if isinstance(metadata, Mapping)
+        else ""
+    )
+    if harness_status in HARNESS_ERROR and not agent_failed:
+        return True
+    receipt_status = (
+        str(receipt.get("status") or "").strip().lower()
+        if isinstance(receipt, Mapping)
+        else ""
+    )
+    return receipt_status in HARNESS_ERROR and not agent_failed
+
+
+def _scenario_results_with_errors(
+    source_run: HostedHarnessJob,
+) -> tuple[list[LaunchScenario], bool]:
+    """Each scenario of a finished run with its failing sub-goals, overall verdict
+    (incorporating governing platform evals and unmeasured/errored trials), and
+    whether any execution ended on a non-agent error."""
     from simulate.services.run_reliability_v3 import scenario_result
 
     executions = (
@@ -796,8 +855,16 @@ def scenario_results(source_run: HostedHarnessJob) -> list[LaunchScenario]:
         .select_related("call_execution", "source_scenario")
         .order_by("source_scenario__number", "source_scenario__scenario_key")
     )
+    live_evals = (
+        live_eval_specs(source_run.run_test_id)
+        if source_run.run_test_id is not None
+        else LiveEvals()
+    )
+    required_eval_ids = live_evals.required_ids()
+    use_required_evals = judged_by_required_evals(required_eval_ids)
     results: dict[str, LaunchScenario] = {}
     outcomes: dict[str, list[str | None]] = defaultdict(list)
+    has_errored = False
     for execution in executions:
         scenario = execution.source_scenario
         result = results.setdefault(
@@ -814,14 +881,81 @@ def scenario_results(source_run: HostedHarnessJob) -> list[LaunchScenario]:
         for name, held in judged.items():
             if held is False and name not in result.failing_sub_goals:
                 result.failing_sub_goals.append(name)
-        held_all = [held for held in judged.values() if held is not None]
-        outcomes[scenario.scenario_key].append(
-            ("passed" if all(held_all) else "failed") if held_all else None
+        errored = _execution_errored(execution, receipt)
+        if errored:
+            has_errored = True
+        eval_outcome = _eval_outcome(
+            execution.call_execution.eval_outputs,
+            live_evals,
+            required_ids=required_eval_ids,
+            use_required=use_required_evals,
         )
+        receipt_status = (
+            str(receipt.get("status") or "").strip().lower()
+            if isinstance(receipt, Mapping)
+            else ""
+        )
+        if False in judged.values() or eval_outcome == "failed":
+            trial_outcome: str | None = "failed"
+        elif (
+            errored
+            or not judged
+            or None in judged.values()
+            or receipt_status in HARNESS_NO_SCORE
+            or receipt_status in HARNESS_INCONCLUSIVE
+            or eval_outcome == "error"
+        ):
+            trial_outcome = None
+        else:
+            trial_outcome = "passed"
+        outcomes[scenario.scenario_key].append(trial_outcome)
     for key, result in results.items():
         verdict = scenario_result(outcomes[key])
         result.passed = None if verdict == "not_scored" else verdict == "passed"
-    return list(results.values())
+    return list(results.values()), has_errored
+
+
+def scenario_results(source_run: HostedHarnessJob) -> list[LaunchScenario]:
+    """Each scenario of a finished run with the sub-goals that did not hold in any of its
+    trials, in the suite's order. ``passed`` is the scenario's result over its trials
+    (``scenario_result``): None when nothing of it was judged."""
+    scenarios, _has_errored = _scenario_results_with_errors(source_run)
+    return scenarios
+
+
+def _source_run_result_blocker(
+    scenarios: Sequence[LaunchScenario], *, has_errored: bool
+) -> HostedHarnessError | None:
+    """When a finished run has no failing scenario checks to target, explain why if
+    scenarios errored, failed only on platform evals, or went unjudged; None when every
+    scenario genuinely passed (or the run had no scenarios)."""
+    if not scenarios or any(one.failing_sub_goals for one in scenarios):
+        return None
+    if all(one.passed is True for one in scenarios):
+        return None
+    if has_errored:
+        message = (
+            "Every scenario in this run errored before it could be graded, so there"
+            " are no failures to fix. Check the run's errors and run it again."
+            if all(one.passed is None for one in scenarios)
+            else "No scenarios failed in this run, and some errored before they could"
+            " be graded. Check the run's errors and run it again."
+        )
+        return HostedHarnessError("fix_source_errored", message, status_code=422)
+    if any(one.passed is False for one in scenarios):
+        return HostedHarnessError(
+            "fix_source_eval_only_failures",
+            "Scenarios in this run failed only on platform evals, not scenario checks,"
+            " so an epoch has no failing checks to fix. Add or tighten scenario checks"
+            " and run again.",
+            status_code=422,
+        )
+    return HostedHarnessError(
+        "fix_source_unjudged",
+        "No scenarios in this run were graded with a pass or fail, so there are no"
+        " failures to fix. Run it again once grading works.",
+        status_code=422,
+    )
 
 
 # A check run whose TestExecution ended: its evals are not grading, and a winner's grading
@@ -2111,7 +2245,15 @@ def launch_blocker(
         return HostedHarnessError(
             "fix_source_not_a_run", "Epoch starts from a run", status_code=422
         )
-    if blocked := agent_blocker(environment) or unversioned_blocker(environment):
+    if blocked := agent_blocker(environment):
+        return blocked
+    if (
+        environment.environment_version_id is None
+        and environment.state != HostedHarnessJob.State.COMPLETED
+    ):
+        if blocked := environment_state_blocker(environment):
+            return blocked
+    if blocked := unversioned_blocker(environment):
         return blocked
     if blocked := active_fix_blocker(environment):
         return blocked
@@ -2633,7 +2775,15 @@ def variations_blocker(source_run: HostedHarnessJob) -> HostedHarnessError | Non
         )
     # As launch_blocker says it: a run on an environment with no agent version is
     # unpinned too, and running it again would not change that.
-    if blocked := agent_blocker(environment) or unversioned_blocker(environment):
+    if blocked := agent_blocker(environment):
+        return blocked
+    if (
+        environment.environment_version_id is None
+        and environment.state != HostedHarnessJob.State.COMPLETED
+    ):
+        if blocked := environment_state_blocker(environment):
+            return blocked
+    if blocked := unversioned_blocker(environment):
         return blocked
     if source_run.suite_version_id is None or source_run.environment_version_id is None:
         return HostedHarnessError(
@@ -2770,7 +2920,7 @@ def launch_options(source_run: HostedHarnessJob) -> LaunchOptions:
         .filter(id=version_id)
         .first()
     )
-    scenarios = scenario_results(source_run)
+    scenarios, has_errored = _scenario_results_with_errors(source_run)
     # A scenario an evidence import added offers Run Epoch from that evidence.
     origins = (
         evidence_origins(environment, [one.key for one in scenarios])
@@ -2839,6 +2989,8 @@ def launch_options(source_run: HostedHarnessJob) -> LaunchOptions:
         # the agent untraced.
         usage = {}
         blocked = blocked or exc
+    if blocked is None:
+        blocked = _source_run_result_blocker(scenarios, has_errored=has_errored)
     default_minutes = (
         constraints.max_minutes
         if constraints.max_minutes is not None
