@@ -197,9 +197,10 @@ _TRAINER_SIDE_CODES = [
 
 def _counted(queryset):
     """The evaluations that use up a place under the caps: every one exposed, except one that
-    failed on the platform's side alone (no trial graded or coverage shortfall from platform
-    failures, and no code that names the trainer's side). That one gives its place back; it
-    still counts in ``test_exposures``."""
+    failed on the platform's side before any checkpoint saw a test prompt (no trial graded or
+    coverage shortfall from platform failures, no code that names the trainer's side, and no
+    trial with ``checkpoint_asked_at`` set), or a ``policy_only`` evaluation that failed before
+    any trial started. Those give their place back; they still count in ``test_exposures``."""
     min_coverage = int(settings.RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT)
     insufficient_coverage = Q(graded=0) | (
         ~Q(stop_reason="evaluation_timeout")
