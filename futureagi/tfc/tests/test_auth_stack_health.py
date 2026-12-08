@@ -271,9 +271,9 @@ def test_auth_health_is_unavailable_when_a_cache_write_is_not_read_back(anon_cli
 def test_auth_health_rejects_a_previous_probes_cached_marker(anon_client):
     with patch("tfc.views.health.cache", wraps=cache) as probe_cache:
         assert anon_client.get(URL).status_code == 200
-        first_key = probe_cache.set.call_args.args[0]
-        stale_marker = cache.get(first_key)
-        assert stale_marker is not None
+        # The first probe deletes its key, so take its marker from the write.
+        stale_marker = probe_cache.set.call_args.args[1]
+        assert stale_marker
 
         # Drop the next write and serve the last successful probe's value.
         probe_cache.set.return_value = None
