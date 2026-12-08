@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { parse } from 'yaml';
 
-// Exercise the actual github-script step with API doubles, like the release
-// admission tests, without a checkout, network, or package install.
-const workflow = readFileSync(new URL('../workflows/admission.yml', import.meta.url), 'utf8');
-const step = workflow.split('\n        id: gate\n')[1];
-const script = step.match(/\n          script: \|\n((?:            [^\n]*\n|\n)+)/)[1];
+// Exercise the actual github-script step with API doubles, like
+// admission-release.test.mjs, without a checkout, network, or package install.
+const workflow = parse(readFileSync(new URL('../../.github/workflows/admission.yml', import.meta.url), 'utf8'));
+const gate = workflow.jobs.gate.steps.find(step => step.id === 'gate');
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-const runGate = new AsyncFunction('github', 'context', 'core', 'process', 'require', script);
+const runGate = new AsyncFunction('github', 'context', 'core', 'process', 'require', gate.with.script);
 
 async function check(body, items = []) {
   const gets = [], searches = [];
