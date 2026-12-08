@@ -98,10 +98,16 @@ def _skill_rows(rows, catalog, project_id):
             if version and version.digest == row["skill_digest"]
             else "mismatch"
         )
+        # One row per agent and request: the file-read batches of one agent's
+        # load merge, while another agent loading the same skill keeps its row.
         key = (
             row["skill_id"],
             row["skill_version_id"],
             row["trace_id"],
+            row["service_name"],
+            row["agent_name"],
+            row["requested_label"],
+            row["requested_version"],
             row["evidence"],
             digest,
         )
@@ -118,6 +124,8 @@ def _skill_rows(rows, catalog, project_id):
                 "agent_key": [str(project_id), row["service_name"], row["agent_name"]],
                 "evidence": row["evidence"],
                 "digest_status": digest,
+                # One row is one logical load (trace, version, evidence);
+                # further file-read batches only add span ids and root_file.
                 "loads": 1,
                 "root_file": False,
                 "span_ids": [],

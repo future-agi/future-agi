@@ -9,8 +9,11 @@ import pytest
 from tracer.serializers.observation_span import ObservationSpanSerializer
 from tracer.services.clickhouse.v2.adapter import adapt
 from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
+from tracer.utils.otel import (
+    _convert_single_span,
+    convert_otel_span_to_observation_span,
+)
 from tracer.utils.otlp_file_evidence import sanitize_otlp_json
-from tracer.utils.otel import _convert_single_span
 from tracer.utils.skill_files_read import (
     DROPPED_COUNT_KEY,
     ORDINAL_KEY,
@@ -201,3 +204,47 @@ def test_only_contract_values_reach_storage(path):
     assert ch.attrs_number[UNMANAGED_COUNT_KEY] == 1
     for attrs in (row["span_attributes"], row["eval_attributes"], ch.attrs_string):
         assert "fi.skill.files_read.path" not in attrs
+
+
+def test_single_span_conversion_keeps_only_contract_values():
+    # A text-form batch is not evidence even though it decodes to a valid one,
+    # and a JSON value that decodes into the namespace is checked again.
+    attributes = {
+        ORDINAL_KEY: "[1]",
+        UNMANAGED_COUNT_KEY: 2,
+        "fi.skill.files_read.path": PATHS[0],
+        "fi.skill": json.dumps({"files_read": {"path": PATHS[0]}}),
+    }
+    private = {"fi.skill.files_read.path": PATHS[0], "normal": "kept"}
+    span = {
+        "span_id": "03" * 8,
+        "trace_id": "04" * 16,
+        "name": "skill.load",
+        "project_name": "test",
+        "project_type": "observe",
+        "start_time": 1792024600000000000,
+        "end_time": 1792024600000000000,
+        "status": "UNSET",
+        "attributes": attributes,
+        "resource": {"attributes": private},
+        # No instrumentation scope: no profile filters these events first.
+        "events": [{"name": "read", "attributes": private}],
+    }
+    project = SimpleNamespace(
+        id="44444444-4444-4444-8444-444444444444", trace_type="observe"
+    )
+    with (
+        patch("tracer.utils.otel.get_or_create_project", return_value=project),
+        patch("tracer.utils.otel.get_or_create_project_version", return_value=None),
+        patch("tracer.utils.otel.calculate_cost_from_tokens", return_value=0),
+    ):
+        converted = convert_otel_span_to_observation_span(
+            span, organization_id="11111111-1111-4111-8111-111111111111"
+        )
+    row = converted["observation_span"]
+    assert row["resource_attributes"] == {"normal": "kept"}
+    assert row["span_events"] == [{"name": "read", "attributes": {"normal": "kept"}}]
+    for attrs in (row["span_attributes"], row["eval_attributes"]):
+        assert attrs[UNMANAGED_COUNT_KEY] == 2
+        assert ORDINAL_KEY not in attrs and "fi.skill" not in attrs
+        assert PATHS[0] not in json.dumps(attrs, default=str)

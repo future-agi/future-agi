@@ -5795,6 +5795,14 @@ def fetch_children_span_ids(root_span: ObservationSpan):
         return []
 
 
+def _stored_span_events(value):
+    """Drop file-read evidence and keep the value's form (JSON text or list)."""
+    if value is None:
+        return None
+    events = stored_events(value)
+    return json.dumps(events) if isinstance(value, str) else events
+
+
 def fetch_children(root_span: ObservationSpan):
     try:
         close_old_connections()
@@ -5813,7 +5821,7 @@ def fetch_children(root_span: ObservationSpan):
                 "total_tokens": row[5],
                 "latency_ms": row[6],
                 "completion_tokens": row[7],
-                "span_events": row[8],
+                "span_events": _stored_span_events(row[8]),
                 "trace_id": row[9],
                 "cost": row[10],
             }
@@ -5845,7 +5853,7 @@ def fetch_children(root_span: ObservationSpan):
             "total_tokens": root_span.total_tokens,
             "latency_ms": root_span.latency_ms,
             "completion_tokens": root_span.completion_tokens,
-            "span_events": root_span.span_events,
+            "span_events": _stored_span_events(root_span.span_events),
             "total_evals_count": eval_counts.get(root_span.id, 0),
             "total_annotations_count": annotation_counts.get(root_span.trace.id, 0),
             "trace_id": str(root_span.trace.id),

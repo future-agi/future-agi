@@ -378,6 +378,11 @@ class ObservationSpanSerializer(serializers.ModelSerializer):
                 }
             )
 
+        # Create and update store the same bounded file-read evidence as
+        # bulk_create: no file names or other emitter text in event attributes.
+        if attrs.get("span_events") is not None:
+            attrs["span_events"] = stored_events(attrs["span_events"])
+
         return attrs
 
     def get_provider_logo(self, obj):
