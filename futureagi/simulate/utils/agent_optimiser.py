@@ -22,6 +22,7 @@ from simulate.models import (
     SimulateEvalConfig,
     TestExecution,
 )
+from simulate.services.run_results_v3_scoring import live_eval_specs
 from simulate.utils.eval_explaination_summary import (
     _get_eval_configs,
 )
@@ -311,7 +312,9 @@ def prepare_simulation_analysis_input(test_execution_id: str) -> dict | None:
             allowed_eval_template_ids=allowed_eval_template_ids,
         )
         # Calculate aggregate metrics
-        aggregate_metrics = calculate_aggregate_metrics(call_executions)
+        aggregate_metrics = calculate_aggregate_metrics(
+            call_executions, live_evals=live_eval_specs(test_execution.run_test_id)
+        )
 
         simulation_type = _resolve_simulation_type(test_execution, scenarios)
         logger.info(
@@ -365,8 +368,10 @@ def prepare_simulation_analysis_input(test_execution_id: str) -> dict | None:
         return input_data
 
     except Exception as e:
-        logger.exception(
-            f"Failed to prepare simulation analysis input for {test_execution_id}: {str(e)}"
+        logger.error(
+            "sim_analysis_input_failed",
+            test_execution_id=test_execution_id,
+            error_type=type(e).__name__,
         )
         return None
 
