@@ -528,8 +528,23 @@ def _built_playable(request, env_name: str) -> Playable | None:
     return None
 
 
-def _pin_from_request(request) -> tuple[str | None, str | None]:
-    lock_id = (request.headers.get("X-Lock-Id") or "").strip() or None
+def normalize_lock_id(raw: str | None) -> str | None:
+    """Normalize an ``X-Lock-Id`` header to lowercase canonical UUID, or refuse 409 ``lock_mismatch``."""
+    value = (raw or "").strip()
+    if not value:
+        return None
+    try:
+        return str(uuid.UUID(value))
+    except ValueError as exc:
+        raise _refuse(
+            "lock_mismatch",
+            f"Environment is not on locked version {value!r}.",
+            409,
+        ) from exc
+
+
+def pin_from_request(request) -> tuple[str | None, str | None]:
+    lock_id = normalize_lock_id(request.headers.get("X-Lock-Id"))
     release_digest = (request.headers.get("X-Release-Digest") or "").strip() or None
     return lock_id, release_digest
 
@@ -542,7 +557,8 @@ def verify_playable_pin(
 ) -> None:
     """Refuse 409 ``lock_mismatch`` when caller-pinned lock id or release digest differs."""
     if lock_id is not None:
-        if playable.lock is None or str(playable.lock.id) != lock_id:
+        normalized_lock_id = normalize_lock_id(lock_id)
+        if playable.lock is None or str(playable.lock.id).lower() != normalized_lock_id:
             raise _refuse(
                 "lock_mismatch",
                 f"Environment {playable.public_name!r} is not on locked version {lock_id!r}.",
@@ -594,7 +610,7 @@ def resolve_playable(request, env_name: str | None) -> Playable:
                     410,
                 ) from exc
             raise
-    lock_id, release_digest = _pin_from_request(request)
+    lock_id, release_digest = pin_from_request(request)
     verify_playable_pin(playable, lock_id=lock_id, release_digest=release_digest)
     return playable
 
@@ -1148,7 +1164,7 @@ def tools_listing(playable: Playable, fmt: str | None = None) -> dict[str, Any]:
     if playable.built_lock is not None:
         data = rl_built.published_tools(playable.built_lock)
         raw_tools = [dict(t) for t in data["tools"]]
-        speech_name = data["speech_tool"]
+        speech_name: str | None = data["speech_tool"] or None
     else:
         release = playable.environment_release
         if release is None:
@@ -1157,30 +1173,73 @@ def tools_listing(playable: Playable, fmt: str | None = None) -> dict[str, Any]:
                 "The environment this session trained on is no longer offered; open a new session.",
                 410,
             )
-        release_tools = [
-            t
-            for t in (release.tools or [])
-            if isinstance(t, Mapping) and isinstance(t.get("name"), str)
-        ]
-        raw_tools = [
+        manifest = release.manifest if isinstance(release.manifest, Mapping) else {}
+        published = manifest.get("published_tools")
+        if isinstance(published, Mapping) and isinstance(published.get("tools"), list):
+            raw_tools = [
+                {
+                    "name": str(t["name"]),
+                    "description": str(t.get("description") or ""),
+                    "input_schema": _normalize_input_schema(t),
+                }
+                for t in published["tools"]
+                if isinstance(t, Mapping) and isinstance(t.get("name"), str)
+            ]
+            raw_speech = published.get("speech_tool")
+            speech_name = (
+                str(raw_speech) if isinstance(raw_speech, str) and raw_speech else None
+            )
+        else:
+            handlers = manifest.get("handlers")
+            handler_names = (
+                set(handlers) if isinstance(handlers, (list, dict)) else None
+            )
+            release_tools = [
+                t
+                for t in (release.tools or [])
+                if isinstance(t, Mapping)
+                and isinstance(t.get("name"), str)
+                and not t.get("hollow")
+                and t.get("executed", True) is not False
+                and (handler_names is None or t["name"] in handler_names)
+            ]
+            raw_tools = [
+                {
+                    "name": str(t["name"]),
+                    "description": str(t.get("description") or ""),
+                    "input_schema": _normalize_input_schema(t),
+                }
+                for t in release_tools
+            ]
+            has_speech = (
+                manifest.get("has_customer", True) is not False
+                and manifest.get("modality") != "tool_only"
+            )
+            if "speech_tool" in manifest:
+                raw_speech = manifest.get("speech_tool")
+                speech_name = (
+                    str(raw_speech)
+                    if isinstance(raw_speech, str) and raw_speech
+                    else None
+                )
+            elif has_speech:
+                taken = {t["name"] for t in release_tools}
+                if handler_names:
+                    taken |= {str(h) for h in handler_names}
+                speech_name = _speech_tool_name(taken)
+            else:
+                speech_name = None
+    if speech_name:
+        raw_tools.append(
             {
-                "name": str(t["name"]),
-                "description": str(t.get("description") or ""),
-                "input_schema": _normalize_input_schema(t),
+                "name": speech_name,
+                "description": _SPEECH_DESCRIPTION,
+                "input_schema": _SPEECH_SCHEMA,
             }
-            for t in release_tools
-        ]
-        speech_name = _speech_tool_name(t["name"] for t in release_tools)
-    # Path A sandbox_server.py always configures customer=StageCustomer.for_scenario.
-    raw_tools.append(
-        {
-            "name": speech_name,
-            "description": _SPEECH_DESCRIPTION,
-            "input_schema": _SPEECH_SCHEMA,
-        }
-    )
-    terminal = {
-        "name": _terminal_tool_name(t["name"] for t in raw_tools),
+        )
+    terminal_name: str = _terminal_tool_name(t["name"] for t in raw_tools)
+    terminal: dict[str, Any] = {
+        "name": terminal_name,
         "arg": None,
         "description": _TERMINAL_DESCRIPTION,
     }
@@ -1193,13 +1252,13 @@ def tools_listing(playable: Playable, fmt: str | None = None) -> dict[str, Any]:
             for t in raw_tools
         ]
         shaped.append(
-            _in_format(terminal["name"], terminal["description"], _NO_ARGUMENTS, asked)
+            _in_format(terminal_name, _TERMINAL_DESCRIPTION, _NO_ARGUMENTS, asked)
         )
         return {"format": asked, "tools": shaped, "terminal_tool": terminal}
     provider = {
         real: alias
         for alias, real in _provider_tool_names(
-            [*(t["name"] for t in raw_tools), terminal["name"]]
+            [*(t["name"] for t in raw_tools), terminal_name]
         ).items()
     }
     shaped = [
@@ -1207,14 +1266,12 @@ def tools_listing(playable: Playable, fmt: str | None = None) -> dict[str, Any]:
         for t in raw_tools
     ]
     shaped.append(
-        _in_format(
-            provider[terminal["name"]], terminal["description"], _NO_ARGUMENTS, asked
-        )
+        _in_format(provider[terminal_name], _TERMINAL_DESCRIPTION, _NO_ARGUMENTS, asked)
     )
     return {
         "format": asked,
         "tools": shaped,
-        "terminal_tool": {**terminal, "name": provider[terminal["name"]]},
+        "terminal_tool": {**terminal, "name": provider[terminal_name]},
     }
 
 
@@ -1438,7 +1495,7 @@ def boot(session_id) -> None:
                 "environment_release",
                 "suite_release__environment",
             ).get(id=session_id)
-            built = session.locked_version_id is not None and rl_built.is_built(
+            built = session.locked_version is not None and rl_built.is_built(
                 session.locked_version
             )
             try:
@@ -1459,12 +1516,14 @@ def boot(session_id) -> None:
                 has_provider_ref = bool(current["provider_ref"])
                 if not _is_retryable_boot_error(exc, has_provider_ref=has_provider_ref):
                     raise
+                backoff = _TRANSIENT_BOOT_BACKOFF_SECONDS[attempt]
                 remaining = (
                     BOOT_SECONDS
                     - (timezone.now() - current["boot_started_at"]).total_seconds()
                 )
                 needed = (
-                    provider.create_timeout_seconds
+                    backoff
+                    + provider.create_timeout_seconds
                     + (BUILT_SERVE_SECONDS if built else 120)
                     + _READY_TIMEOUT_SECONDS
                     + 60
@@ -1486,7 +1545,7 @@ def boot(session_id) -> None:
                 )
                 if not _forget_sandbox_for_retry(session_id):
                     raise
-                time.sleep(_TRANSIENT_BOOT_BACKOFF_SECONDS[attempt])
+                time.sleep(backoff)
     except Exception as exc:
         # A boot that failed after exhausting retries (or with a non-retryable error)
         # records its failure code and cleans up any sandbox.

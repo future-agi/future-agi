@@ -67,7 +67,7 @@ def _playable(request, env_name: str | None) -> rl_sessions.Playable:
         session = rl_sessions.live_session(request, _sid(request))
         _session_environment(request, session, env_name)
         playable = rl_sessions.Playable.of_session(session)
-        lock_id, release_digest = rl_sessions._pin_from_request(request)
+        lock_id, release_digest = rl_sessions.pin_from_request(request)
         rl_sessions.verify_playable_pin(
             playable, lock_id=lock_id, release_digest=release_digest
         )
@@ -161,7 +161,7 @@ class ToolsView(_OrsView):
             _session_environment(request, session, env_name)
             if session.state == RlSession.State.READY:
                 playable = rl_sessions.Playable.of_session(session)
-                lock_id, release_digest = rl_sessions._pin_from_request(request)
+                lock_id, release_digest = rl_sessions.pin_from_request(request)
                 rl_sessions.verify_playable_pin(
                     playable, lock_id=lock_id, release_digest=release_digest
                 )

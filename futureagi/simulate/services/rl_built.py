@@ -23,6 +23,7 @@ from typing import Any
 
 import structlog
 from django.core.cache import cache
+from django.db.models import Q
 from minio.error import S3Error
 
 from simulate.models import HarnessAgentVersionRuntime
@@ -262,8 +263,17 @@ def _filter_unserved_to_lock(
 
 
 def remember_unserved(lock: HarnessLockedVersion, unserved: Mapping[str, str]) -> None:
-    """Keep which of the lock's scenarios a sandbox said it cannot serve, each with why."""
-    cache.set(_unserved_key(lock), dict(unserved), _UNSERVED_SECONDS)
+    """Keep which of the lock's scenarios a sandbox said it cannot serve, each with why.
+
+    Writes both Redis and ``lock.rl_unserved`` for the active bundle so a live sandbox
+    report overrides any earlier certify-time data.
+    """
+    bundle = _bundle_key(lock)
+    payload = dict(unserved)
+    cache.set(_unserved_key(lock, bundle), payload, _UNSERVED_SECONDS)
+    HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).update(
+        rl_unserved={"bundle": bundle, "unserved": payload}
+    )
 
 
 def persist_certify_data(lock: HarnessLockedVersion) -> None:
@@ -309,27 +319,31 @@ def persist_certify_data(lock: HarnessLockedVersion) -> None:
 def unserved(lock: HarnessLockedVersion) -> Mapping[str, str]:
     """The scenarios of this lock and bundle that cannot be served, with why.
 
-    Checks the lock's persisted ``rl_unserved`` (when matching the active bundle), then
-    the READY ``HarnessAssembledBundle.rl_certify_data`` (writing back to lock + Redis),
-    and finally Redis ``_UNSERVED_CACHE`` for legacy locks. Never reads archives.
+    Checks Redis first (so live sandbox ``remember_unserved`` reports win), then the lock's
+    persisted ``rl_unserved`` (when matching the active bundle), and finally the READY
+    ``HarnessAssembledBundle.rl_certify_data`` (warming Redis and filling the lock row if
+    absent or for a different bundle). Never reads archives.
     """
     bundle = _bundle_key(lock)
+    cached = cache.get(_unserved_key(lock, bundle))
+    if isinstance(cached, dict):
+        return {str(k): str(v) for k, v in cached.items()}
     stored = lock.rl_unserved
     if (
         isinstance(stored, dict)
         and stored.get("bundle") == bundle
         and isinstance(stored.get("unserved"), dict)
     ):
-        return stored["unserved"]
+        return {str(k): str(v) for k, v in stored["unserved"].items()}
     data = _assembled_certify_data(lock, bundle)
     if isinstance(data, dict) and isinstance(data.get("unserved"), dict):
         filtered = _filter_unserved_to_lock(lock, data["unserved"])
-        HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).update(
-            rl_unserved={"bundle": bundle, "unserved": filtered}
-        )
+        HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).filter(
+            Q(rl_unserved__isnull=True) | ~Q(rl_unserved__bundle=bundle)
+        ).update(rl_unserved={"bundle": bundle, "unserved": filtered})
         cache.set(_unserved_key(lock, bundle), filtered, _UNSERVED_SECONDS)
         return filtered
-    return cache.get(_unserved_key(lock, bundle)) or {}
+    return {}
 
 
 def published_tools(lock: HarnessLockedVersion) -> dict[str, Any]:
@@ -360,9 +374,9 @@ def published_tools(lock: HarnessLockedVersion) -> dict[str, Any]:
         and isinstance(pt.get("speech_tool"), str)
     ):
         payload = {"tools": list(pt["tools"]), "speech_tool": pt["speech_tool"]}
-        HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).update(
-            rl_published_tools={"bundle": bundle, **payload}
-        )
+        HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).filter(
+            Q(rl_published_tools__isnull=True) | ~Q(rl_published_tools__bundle=bundle)
+        ).update(rl_published_tools={"bundle": bundle, **payload})
         cache.set(_tools_key(lock, bundle), payload, _TOOLS_SECONDS)
         return payload
     raise HostedHarnessError(
