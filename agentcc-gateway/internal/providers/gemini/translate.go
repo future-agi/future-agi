@@ -448,7 +448,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 		if msg.Role == "tool" && len(gr.Contents) > 0 {
 			last := &gr.Contents[len(gr.Contents)-1]
 			if hasFunctionResponsePart(last) {
-				last.Parts = append(last.Parts, gc.Parts...)
+				last.Parts = insertFunctionResponseParts(last.Parts, gc.Parts)
 				lastWasInlineSystem = false
 				continue
 			}
@@ -456,11 +456,16 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 
 		// If a mid-conversation system message just started or extended a user
 		// turn, merge the immediately following user turn into it so role
-		// alternation stays valid.
+		// alternation stays valid. Keep functionResponse parts leading the turn
+		// ahead of inline system text.
 		if lastWasInlineSystem && gc.Role == "user" && len(gr.Contents) > 0 {
 			last := &gr.Contents[len(gr.Contents)-1]
 			if last.Role == "user" {
-				last.Parts = append(last.Parts, gc.Parts...)
+				if msg.Role == "tool" {
+					last.Parts = insertFunctionResponseParts(last.Parts, gc.Parts)
+				} else {
+					last.Parts = append(last.Parts, gc.Parts...)
+				}
 				lastWasInlineSystem = false
 				continue
 			}
@@ -641,6 +646,20 @@ func hasFunctionResponsePart(c *geminiContent) bool {
 		}
 	}
 	return false
+}
+
+// insertFunctionResponseParts places incoming functionResponse parts directly
+// after any leading functionResponse parts and ahead of trailing text parts.
+func insertFunctionResponseParts(existing []geminiPart, incoming []geminiPart) []geminiPart {
+	idx := 0
+	for idx < len(existing) && existing[idx].FunctionResponse != nil {
+		idx++
+	}
+	merged := make([]geminiPart, 0, len(existing)+len(incoming))
+	merged = append(merged, existing[:idx]...)
+	merged = append(merged, incoming...)
+	merged = append(merged, existing[idx:]...)
+	return merged
 }
 
 func translateMessage(msg models.Message, toolCallNames map[string]string) geminiContent {

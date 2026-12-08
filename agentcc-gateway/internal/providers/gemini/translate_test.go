@@ -328,6 +328,59 @@ func TestTranslateRequest_ParallelToolResultsWithMidConversationSystemStayInSing
 	}
 }
 
+func TestTranslateRequest_MidConversationSystemBetweenToolCallAndToolResult(t *testing.T) {
+	req := &models.ChatCompletionRequest{
+		Model: "gemini-2.5-flash",
+		Messages: []models.Message{
+			{Role: "system", Content: mustJSON("Base system prompt.")},
+			{Role: "user", Content: mustJSON("Inspect both files.")},
+			{
+				Role: "assistant",
+				ToolCalls: []models.ToolCall{
+					{
+						ID:   "call_1",
+						Type: "function",
+						Function: models.FunctionCall{
+							Name:      "read_file",
+							Arguments: `{"path":"a.py"}`,
+						},
+					},
+					{
+						ID:   "call_2",
+						Type: "function",
+						Function: models.FunctionCall{
+							Name:      "read_file",
+							Arguments: `{"path":"b.py"}`,
+						},
+					},
+				},
+			},
+			{Role: "system", Content: mustJSON("Inline reminder.")},
+			{Role: "tool", ToolCallID: "call_1", Content: mustJSON("a")},
+			{Role: "tool", ToolCallID: "call_2", Content: mustJSON("b")},
+		},
+	}
+
+	gr, _ := translateRequest(req)
+
+	if gr.SystemInstruction == nil || len(gr.SystemInstruction.Parts) != 1 || gr.SystemInstruction.Parts[0].Text != "Base system prompt." {
+		t.Fatalf("SystemInstruction = %+v, want leading system prompt only", gr.SystemInstruction)
+	}
+	if len(gr.Contents) != 3 {
+		t.Fatalf("contents length = %d, want 3", len(gr.Contents))
+	}
+	turn := gr.Contents[2]
+	if turn.Role != "user" || len(turn.Parts) != 3 {
+		t.Fatalf("contents[2] = %+v, want 1 user turn with 2 leading functionResponses + 1 reminder", turn)
+	}
+	if turn.Parts[0].FunctionResponse == nil || turn.Parts[1].FunctionResponse == nil {
+		t.Fatalf("expected leading functionResponse parts, got %+v", turn.Parts)
+	}
+	if turn.Parts[2].Text != "Inline reminder." {
+		t.Errorf("contents[2].Parts[2].Text = %q, want %q", turn.Parts[2].Text, "Inline reminder.")
+	}
+}
+
 func TestTranslateRequest_RoleMapping_AssistantToModel(t *testing.T) {
 	req := &models.ChatCompletionRequest{
 		Model: "gemini-1.5-pro",

@@ -23,6 +23,7 @@ from simulate.services.hosted_sandbox import (
     SandboxCommand,
     SandboxCommandLogs,
     SandboxCommandRequest,
+    SandboxNotFoundError,
     SandboxProviderError,
 )
 from simulate.tests.e2b_commands import E2BBackedSandbox
@@ -32,8 +33,8 @@ class _AsyncReadingProcess:
     def __init__(
         self,
         *,
-        polls: list[SandboxCommand | Exception],
-        logs: list[str | Exception],
+        polls: list[SandboxCommand | BaseException],
+        logs: list[str | BaseException],
         on_poll: Callable[[int], None] | None = None,
     ) -> None:
         self._polls = list(polls)
@@ -69,7 +70,7 @@ class _AsyncReadingProcess:
         if self._on_poll is not None:
             self._on_poll(index)
         item = self._polls[min(index, len(self._polls) - 1)]
-        if isinstance(item, Exception):
+        if isinstance(item, BaseException):
             raise item
         return item
 
@@ -81,7 +82,7 @@ class _AsyncReadingProcess:
         index = self.log_reads
         self.log_reads += 1
         item = self._logs[min(index, len(self._logs) - 1)]
-        if isinstance(item, Exception):
+        if isinstance(item, BaseException):
             raise item
         return SandboxCommandLogs(output=item)
 
@@ -203,6 +204,7 @@ def test_run_reading_streams_live_progress_before_completion_and_flushes_final(
     session_id, req = process.started_requests[0]
     assert session_id == READING_SESSION
     assert req.run_async is True
+    assert req.suppress_input_echo is True
     assert ENTRYPOINT in req.command
     assert READ_ARGS in req.command
     assert process.deleted_sessions == [READING_SESSION]
@@ -539,3 +541,214 @@ def test_persist_reading_diagnostics_preserves_exit_status_and_redaction_secrets
     assert captured[0]["exit_code"] == 1
     assert captured[0]["entrypoint_log"] == "full-log-body"
     assert captured[0]["secret_values"] == ("secret-1",)
+
+
+def test_run_reading_recovers_from_transient_status_poll_errors(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(agent_reading_sandbox, "_POLL_INTERVAL_SECONDS", 0.0)
+    monkeypatch.setattr(
+        agent_reading_sandbox, "_LIVE_DIAGNOSTICS_INTERVAL_SECONDS", 0.0
+    )
+
+    process = _AsyncReadingProcess(
+        polls=[
+            SandboxCommand(cmd_id="cmd-reading-1", exit_code=None, status="running"),
+            SandboxProviderError("502 Bad Gateway"),
+            RuntimeError("connection reset"),
+            SandboxCommand(cmd_id="cmd-reading-1", exit_code=None, status="running"),
+            SandboxProviderError("503 Service Unavailable"),
+            SandboxCommand(cmd_id="cmd-reading-1", exit_code=0, status="finished"),
+        ],
+        logs=[
+            "[step 1] started\n",
+            "[step 1] started\n[step 2] resumed\n",
+            "[step 1] started\n[step 2] resumed\n[step 3] done\n",
+        ],
+    )
+    sandbox = _AsyncReadingSandbox(process)
+    state = _patch_fast_sandbox(monkeypatch, sandbox, timeout=60)
+    events: list[ReadingProgress] = []
+
+    run = agent_reading_sandbox.run_reading(
+        b"archive",
+        {"job_id": "job-transient"},
+        args=READ_ARGS,
+        labels={},
+        collect=lambda completed: completed,
+        on_progress=events.append,
+    )
+
+    assert run.exit_code == 0
+    assert run.full_output == "[step 1] started\n[step 2] resumed\n[step 3] done\n"
+    assert process.deleted_sessions == [READING_SESSION]
+    assert state["cleaned"] is True
+    assert [e.command_status for e in events] == ["running", "running", "finished"]
+
+
+def test_run_reading_aborts_after_max_consecutive_poll_errors_and_sandbox_not_found(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(agent_reading_sandbox, "_POLL_INTERVAL_SECONDS", 0.0)
+    monkeypatch.setattr(
+        agent_reading_sandbox, "_LIVE_DIAGNOSTICS_INTERVAL_SECONDS", 0.0
+    )
+    monkeypatch.setattr(agent_reading_sandbox, "_MAX_CONSECUTIVE_POLL_ERRORS", 3)
+
+    process = _AsyncReadingProcess(
+        polls=[
+            SandboxCommand(cmd_id="cmd-reading-1", exit_code=None, status="running"),
+            SandboxProviderError("502 Bad Gateway"),
+            SandboxProviderError("502 Bad Gateway"),
+            SandboxProviderError("502 Bad Gateway"),
+        ],
+        logs=["[step 1] before outage\n"],
+    )
+    sandbox = _AsyncReadingSandbox(process)
+    state = _patch_fast_sandbox(monkeypatch, sandbox, timeout=60)
+    events: list[ReadingProgress] = []
+
+    with pytest.raises(SandboxProviderError, match="502 Bad Gateway"):
+        agent_reading_sandbox.run_reading(
+            b"archive",
+            {"job_id": "job-outage"},
+            args=READ_ARGS,
+            labels={},
+            collect=lambda completed: completed,
+            on_progress=events.append,
+        )
+
+    assert process.poll_count == 4
+    assert state["cleaned"] is True
+    assert [e.command_status for e in events] == ["running", "failed"]
+    assert events[-1].output == "[step 1] before outage\n"
+
+    # SandboxNotFoundError aborts immediately on the first failure without retrying.
+    gone_process = _AsyncReadingProcess(
+        polls=[SandboxNotFoundError("sandbox deleted")],
+        logs=[""],
+    )
+    gone_sandbox = _AsyncReadingSandbox(gone_process)
+    _patch_fast_sandbox(monkeypatch, gone_sandbox, timeout=60)
+
+    with pytest.raises(SandboxNotFoundError):
+        agent_reading_sandbox.run_reading(
+            b"archive",
+            {"job_id": "job-gone"},
+            args=READ_ARGS,
+            labels={},
+            collect=lambda completed: completed,
+        )
+
+    assert gone_process.poll_count == 1
+
+
+def test_diagnostics_recorder_retries_terminal_capture_in_collect_when_final_flush_fails(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(agent_reading_sandbox, "_POLL_INTERVAL_SECONDS", 0.0)
+    monkeypatch.setattr(
+        agent_reading_sandbox, "_LIVE_DIAGNOSTICS_INTERVAL_SECONDS", 0.0
+    )
+
+    calls: list[dict[str, Any]] = []
+    saved: list[dict[str, Any] | None] = []
+
+    def _flaky_persist(**kwargs: Any) -> dict[str, Any] | None:
+        calls.append(kwargs)
+        # Call 1 (running): succeeds. Call 2 (final flush on exit): transient S3 failure.
+        # Call 3 (ensure_final in collect): succeeds with terminal metadata.
+        if len(calls) == 2:
+            return None
+        return {
+            "object_key": "harness-diagnostics/org/connect/ver.json.gz",
+            "sha256": f"sha-{len(calls)}",
+            "command_status": kwargs["command_status"],
+            "exit_code": kwargs["exit_code"],
+        }
+
+    monkeypatch.setattr(
+        agent_reading_sandbox, "persist_ephemeral_diagnostics", _flaky_persist
+    )
+
+    process = _AsyncReadingProcess(
+        polls=[
+            SandboxCommand(cmd_id="cmd-reading-1", exit_code=None, status="running"),
+            SandboxCommand(cmd_id="cmd-reading-1", exit_code=0, status="finished"),
+        ],
+        logs=[
+            "[step 1] reading\n",
+            "[step 1] reading\n[step 2] complete\n",
+        ],
+    )
+    sandbox = _AsyncReadingSandbox(process)
+    _patch_fast_sandbox(monkeypatch, sandbox, timeout=60)
+
+    recorder = agent_reading_sandbox._DiagnosticsRecorder(
+        scope="connect",
+        organization_id="org-1",
+        resource_id="ver-1",
+        save_meta=saved.append,
+    )
+
+    def _collect(run: SandboxRun) -> SandboxRun:
+        recorder.ensure_final(run)
+        return run
+
+    result = agent_reading_sandbox.run_reading(
+        b"archive",
+        {"job_id": "job-retry-final"},
+        args=READ_ARGS,
+        labels={},
+        collect=_collect,
+        on_progress=recorder.on_progress,
+    )
+
+    assert result.exit_code == 0
+    assert recorder.terminal_saved is True
+    assert len(calls) == 3
+    assert [c["command_status"] for c in calls] == ["running", "finished", "finished"]
+    assert recorder.meta is not None
+    assert recorder.meta["command_status"] == "finished"
+    assert recorder.meta["exit_code"] == 0
+    assert saved[-1] == recorder.meta
+
+
+def test_run_reading_cancellation_flushes_cached_output_without_remote_log_rpc(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(agent_reading_sandbox, "_POLL_INTERVAL_SECONDS", 0.0)
+    monkeypatch.setattr(
+        agent_reading_sandbox, "_LIVE_DIAGNOSTICS_INTERVAL_SECONDS", 0.0
+    )
+
+    class _Cancelled(BaseException):
+        pass
+
+    process = _AsyncReadingProcess(
+        polls=[
+            SandboxCommand(cmd_id="cmd-reading-1", exit_code=None, status="running"),
+            _Cancelled("cancelled"),
+        ],
+        logs=["[step 1] cached output\n"],
+    )
+    sandbox = _AsyncReadingSandbox(process)
+    state = _patch_fast_sandbox(monkeypatch, sandbox, timeout=60)
+    events: list[ReadingProgress] = []
+
+    with pytest.raises(_Cancelled):
+        agent_reading_sandbox.run_reading(
+            b"archive",
+            {"job_id": "job-cancel"},
+            args=READ_ARGS,
+            labels={},
+            collect=lambda completed: completed,
+            on_progress=events.append,
+        )
+
+    # Exactly 1 remote log read happened (during the running poll), NOT a second
+    # blocking RPC during cancellation cleanup.
+    assert process.log_reads == 1
+    assert state["cleaned"] is True
+    assert [e.command_status for e in events] == ["running", "failed"]
+    assert events[-1].output == "[step 1] cached output\n"
