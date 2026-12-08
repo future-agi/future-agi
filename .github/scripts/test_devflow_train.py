@@ -4337,5 +4337,384 @@ class ReviewFixes(unittest.TestCase):
             self.assertRegex(ref, r"@[0-9a-f]{40}$")
 
 
+class FakeMerge:
+    """merge(base, head) over named units: a state is "a+b+c", and a head
+    conflicts with a state that holds a unit it clashes with."""
+
+    def __init__(self, *clashes):
+        self.clashes = {frozenset(pair) for pair in clashes}
+
+    def __call__(self, base, head):
+        if any(frozenset((unit, head)) in self.clashes for unit in base.split("+")):
+            return None
+        return f"{base}+{head}"
+
+
+class FakeMerger:
+    """GitMerger's interface over FakeMerge: nothing to fetch."""
+
+    def __init__(self, *clashes):
+        self.fake = FakeMerge(*clashes)
+
+    def fetch(self, commits):
+        pass
+
+    def merge(self, base, head):
+        return self.fake(base, head)
+
+
+class ConflictCheck(unittest.TestCase):
+    """TH-13800: a batch member that would conflict with the queue, an open
+    rollup or an earlier member leaves its batch before the rollup is built."""
+
+    def test_a_sibling_batch_of_the_same_tick_is_ahead_of_the_next(self):
+        out = train.defer_conflicts(
+            ("dev", "dev"), [], [[(1, "m1"), (2, "m2"), (3, "m3")], [(4, "m4"), (5, "m5"), (6, "m6")]],
+            FakeMerge(("m2", "m5")), 1,
+        )
+        self.assertEqual(out["batches"], [[1, 2, 3], [4, 6]])
+        self.assertEqual(out["deferred"], {5: "#2 (this tick's batch)"})
+
+    def test_an_in_flight_unit_charges_the_member_and_a_clashing_unit_is_skipped(self):
+        ahead = [("queued #9", "q9"), ("queued #8", "q8"), ("open rollup #70", "r70")]
+        # q8 clashes with the built groups: the queue skips it, so it blames nothing.
+        merge = FakeMerge(("q9", "m3"), ("tip", "q8"), ("q8", "m1"), ("r70", "m2"))
+        out = train.defer_conflicts(
+            ("the queue's built groups", "tip"), ahead, [[(1, "m1"), (2, "m2"), (3, "m3")]], merge
+        )
+        self.assertEqual(out["deferred"], {2: "open rollup #70", 3: "queued #9"})
+        self.assertEqual(out["batches"], [[1]])
+        out = train.defer_conflicts(("dev", "tip"), [], [[(1, "m1")]], FakeMerge(("tip", "m1")))
+        self.assertEqual(out, {"batches": [], "deferred": {1: "dev"}, "dropped": []})
+
+    def test_member_order_decides_which_of_a_clashing_pair_stays(self):
+        out = train.defer_conflicts(("dev", "dev"), [], [[(2, "m2"), (1, "m1")]], FakeMerge(("m1", "m2")))
+        self.assertEqual((out["batches"], out["deferred"]), ([[2]], {1: "#2 (this tick's batch)"}))
+
+    def test_a_batch_below_the_minimum_is_dropped_and_blames_no_later_batch(self):
+        batches = [[(1, "m1"), (2, "m2"), (3, "m3")], [(4, "m4"), (5, "m5"), (6, "m6")]]
+        out = train.defer_conflicts(
+            ("dev", "dev"), [("queued #9", "q9")], batches, FakeMerge(("q9", "m3"), ("m1", "m4")), 3
+        )
+        # Without #3 the first batch is too small; #4 then lands behind no #1.
+        self.assertEqual(out, {"batches": [[4, 5, 6]], "deferred": {3: "queued #9"}, "dropped": [1, 2]})
+
+    def test_a_clean_plan_comes_back_unchanged(self):
+        batches = [[(1, "m1"), (2, "m2")], [(3, "m3")]]
+        out = train.defer_conflicts(("dev", "dev"), [("queued #9", "q9")], batches, FakeMerge())
+        self.assertEqual(out, {"batches": [[1, 2], [3]], "deferred": {}, "dropped": []})
+
+    def queue_payload(self):
+        payload = data(
+            [pr_node(n) for n in (1, 2, 3, 10)] + [pr_node(n, isInMergeQueue=True) for n in (11, 120)],
+            [rollup_node(70, [(10, sha(10))]), rollup_node(71, [(11, sha(11))], in_queue=True)],
+        )
+
+        def entry(pos, state, number, group=None):
+            return {"position": pos, "state": state, "jump": False, "solo": False,
+                    "headCommit": {"oid": group} if group else None,
+                    "pullRequest": {"number": number, "headRefOid": sha(number), "files": {"nodes": []}}}
+
+        payload["repository"]["mergeQueue"]["entries"]["nodes"] = [
+            entry(1, "AWAITING_CHECKS", 71, "g71"),
+            entry(2, "UNMERGEABLE", 99),
+            entry(3, "AWAITING_CHECKS", 98, "g98"),
+            entry(4, "QUEUED", 97),
+            entry(5, "QUEUED", 120),
+        ]
+        return payload
+
+    def test_queue_units_start_at_the_last_built_group(self):
+        result = train.plan(self.queue_payload(), REQUIRED, cfg())
+        result["batches"], result["solo"] = [[1, 2], [3, 120]], [{"pr": 5, "head_sha": sha(5)}]
+        tip, ahead = train.queue_units(self.queue_payload()["repository"], result)
+        self.assertEqual(tip, ("the queue's built groups (through #98)", "g98"))
+        # Not #99 (UNMERGEABLE), not #120 (batched: an adoptee), not #71 (in a built group).
+        self.assertEqual(
+            ahead, [("queued #97", sha(97)), ("open rollup #70", sha(70)), ("solo #5", sha(5))]
+        )
+        payload = self.queue_payload()
+        for e in payload["repository"]["mergeQueue"]["entries"]["nodes"]:
+            e["headCommit"] = None
+        self.assertEqual(train.queue_units(payload["repository"], result)[0], ("dev", DEV))
+
+    def test_an_unmergeable_rollup_is_rebuilt_only_with_the_check_on(self):
+        now = 1_800_000_000
+
+        def act(mode, seen):
+            payload = data([pr_node(10)], [rollup_node(70, [(10, sha(10))], in_queue=True)], now=now)
+            payload["unmergeable_since"] = {70: now - seen}
+            return train.plan(payload, REQUIRED, cfg(conflict_check=mode))["rollup_actions"][0]
+
+        self.assertEqual(act("off", 600), {"action": "wait", "rollup": 70})
+        self.assertEqual(act("on", 60), {"action": "wait", "rollup": 70}, "under 3 min: GitHub may settle")
+        self.assertEqual(
+            act("on", 600),
+            {"action": "rebuild", "drop": [], "why": "unmergeable in the merge queue for 10 min", "rollup": 70},
+        )
+        logged = act("log", 600)
+        self.assertEqual(logged["action"], "wait")
+        self.assertIn("would rebuild", logged["why"])
+
+    def test_track_unmergeable_keeps_the_first_sighting_and_forgets_a_recovery(self):
+        entries = [{"state": "UNMERGEABLE", "pullRequest": {"number": 70}},
+                   {"state": "QUEUED", "pullRequest": {"number": 71}}]
+        self.assertEqual(train.track_unmergeable({70: 5.0, 71: 5.0}, entries, 9.0), {70: 5.0})
+        self.assertEqual(train.track_unmergeable({}, entries, 9.0), {70: 9.0})
+
+    def test_a_deferred_member_waits_until_dev_or_its_head_moves(self):
+        payload = data([pr_node(n) for n in (1, 2, 3)])
+        payload["conflict_deferred"] = {2: (sha(2), DEV, "queued #9")}
+        out = train.plan(payload, REQUIRED, cfg())
+        self.assertEqual(out["batches"], [[1], [3]])
+        self.assertIn("conflicts with queued #9", out["excluded"][2])
+        for moved in ({2: (sha(2), sha(1), "queued #9")}, {2: (sha(22), DEV, "queued #9")}):
+            payload["conflict_deferred"] = moved
+            self.assertEqual(train.plan(payload, REQUIRED, cfg())["batches"], [[1], [2], [3]])
+
+    def checked(self, mode, merger):
+        payload = data([pr_node(n) for n in (1, 2, 3, 4)])
+        result = train.plan(payload, REQUIRED, cfg(min_batch=2, max_rollups=2))
+        self.assertEqual(result["batches"], [[1, 2], [3, 4]])
+        check = cfg(min_batch=2, conflict_check=mode, git_dir="")
+        return result, train.check_conflicts(result, payload["repository"], check, merger)
+
+    def test_on_defers_and_log_changes_nothing(self):
+        result, found = self.checked("on", FakeMerger((sha(1), sha(3))))
+        self.assertEqual(result["batches"], [[1, 2]])
+        self.assertIn("conflicts with #1 (this tick's batch)", result["excluded"][3])
+        self.assertIn("fell below 2", result["excluded"][4])
+        self.assertEqual((found["deferred"], found["dropped"]), ({3: "#1 (this tick's batch)"}, [4]))
+        result, found = self.checked("log", FakeMerger((sha(1), sha(3))))
+        self.assertEqual(result["batches"], [[1, 2], [3, 4]])
+        self.assertEqual(result["excluded"], {})
+        self.assertEqual(found["deferred"], {3: "#1 (this tick's batch)"})
+
+    def test_a_failing_oracle_changes_nothing(self):
+        class Broken(FakeMerger):
+            def merge(self, base, head):
+                raise train.GitError("git merge-tree exited 128: bad object")
+
+        class Timeout(FakeMerger):
+            def fetch(self, commits):
+                import subprocess
+
+                raise subprocess.TimeoutExpired("git fetch", 120)
+
+        # None: no clone (DEVFLOW_TRAIN_GIT_DIR unset), so GitMerger raises.
+        for merger in (Broken(), Timeout(), None):
+            with self.subTest(merger=type(merger).__name__):
+                result, found = self.checked("on", merger)
+                self.assertIsNone(found)
+                self.assertEqual(result["batches"], [[1, 2], [3, 4]])
+                self.assertEqual(result["excluded"], {})
+
+    def test_off_is_todays_plan_and_runs_no_git(self):
+        for value in ("", "true", "ON", "Log"):
+            with mock.patch.dict(os.environ, {"DEVFLOW_TRAIN_CONFLICT_CHECK": value}):
+                self.assertEqual(train.Config().conflict_check, "off", value)
+        for value in ("log", "on"):
+            with mock.patch.dict(os.environ, {"DEVFLOW_TRAIN_CONFLICT_CHECK": value}):
+                self.assertEqual(train.Config().conflict_check, value)
+        payload = data([pr_node(n) for n in (1, 2, 3)])
+        want = train.plan(json.loads(json.dumps(payload)), REQUIRED, cfg())
+        live = train.Live("o/r", RedReader({}, []), FakeGitHub({}), cfg())
+        live.open_rollup = lambda members, parent=None: {}
+        with mock.patch.object(train, "GitMerger", side_effect=AssertionError("git ran")), \
+                mock.patch.object(train, "check_conflicts", side_effect=AssertionError("check ran")):
+            out = train.tick(RedReader(payload, []), REQUIRED, cfg(), live)
+        public = {k: v for k, v in out.items() if not k.startswith("_") and k not in ("failures", "api")}
+        self.assertEqual(
+            json.dumps(public, sort_keys=True),
+            json.dumps({k: v for k, v in want.items() if not k.startswith("_")}, sort_keys=True),
+        )
+        self.assertEqual((live.unmergeable, live.conflict_deferred), ({}, {}))
+
+    def test_an_on_tick_remembers_the_deferral_for_the_next_plan(self):
+        payload = data([pr_node(n) for n in (1, 2, 3)])
+        live = train.Live("o/r", RedReader({}, []), FakeGitHub({}), cfg())
+        live.open_rollup = lambda members, parent=None: {}
+        on = cfg(conflict_check="on", max_rollups=1, max_batch=3)
+        with mock.patch.object(train, "GitMerger", return_value=FakeMerger((sha(1), sha(2)))):
+            out = train.tick(RedReader(payload, []), REQUIRED, on, live)
+            self.assertEqual(out["batches"], [[1, 3]])
+            self.assertEqual(live.conflict_deferred[2][:3], (sha(2), DEV, "#1 (this tick's batch)"))
+            out = train.tick(RedReader(payload, []), REQUIRED, on, live)
+            # Same dev and head: the plan leaves #2 out, and #1 and #3 are clean.
+            self.assertEqual(out["batches"], [[1, 3]])
+            self.assertEqual(out["conflict_check"]["deferred"], {})
+            self.assertIn("conflicts with #1", out["excluded"][2])
+            moved = json.loads(json.dumps(payload))
+            moved["repository"]["dev"]["target"]["oid"] = sha(9001)
+            out = train.tick(RedReader(moved, []), REQUIRED, on, live)
+        # Dev moved: #2 is tried again, and deferred again on the new dev.
+        self.assertEqual(out["conflict_check"]["deferred"], {2: "#1 (this tick's batch)"})
+        self.assertEqual(live.conflict_deferred[2][:3], (sha(2), sha(9001), "#1 (this tick's batch)"))
+
+    def live_tick(self, payload, merger, live, **over):
+        on = cfg(conflict_check="on", **over)
+        with mock.patch.object(train, "GitMerger", return_value=merger):
+            return train.tick(RedReader(payload, []), REQUIRED, on, live)
+
+    def new_live(self):
+        # The App answers every write (an enqueue, a label) with an empty body.
+        app = RedReader({}, [("graphql", {"data": {}}), ("repos/", {})])
+        live = train.Live("o/r", app, FakeGitHub({}), cfg())
+        live.open_rollup = lambda members, parent=None: {}
+        live.close = lambda rollup, why: None
+        return live
+
+    def test_a_tick_tests_members_against_the_queue_and_the_open_rollups(self):
+        payload = self.queue_payload()
+        merger = FakeMerger((sha(97), sha(1)), ("g98", sha(2)), (sha(70), sha(3)))
+        out = self.live_tick(payload, merger, self.new_live())
+        self.assertEqual(
+            out["conflict_check"]["deferred"],
+            {1: "queued #97", 2: "the queue's built groups (through #98)", 3: "open rollup #70"},
+        )
+        self.assertFalse({1, 2, 3} & {pr for b in out["batches"] for pr in b})
+
+    def test_a_tick_rebuilds_an_own_rollup_unmergeable_for_three_minutes(self):
+        payload = self.queue_payload()
+        entry = payload["repository"]["mergeQueue"]["entries"]["nodes"][0]
+        entry["state"], entry["headCommit"] = "UNMERGEABLE", None  # rollup #71
+        live = self.new_live()
+        out = self.live_tick(payload, FakeMerger(), live)
+        acts = {a["rollup"]: a["action"] for a in out["rollup_actions"]}
+        self.assertEqual(acts[71], "wait", "first sighting: GitHub may still settle")
+        live.unmergeable[71] -= 600
+        out = self.live_tick(payload, FakeMerger(), live)
+        act = next(a for a in out["rollup_actions"] if a["rollup"] == 71)
+        self.assertEqual((act["action"], act["drop"]), ("rebuild", []))
+        self.assertIn("unmergeable in the merge queue", act["why"])
+
+    def test_a_deferral_is_tested_again_once_its_unit_leaves_the_queue(self):
+        payload = self.queue_payload()
+        live = self.new_live()
+        self.live_tick(payload, FakeMerger((sha(97), sha(1))), live)
+        self.assertEqual(live.conflict_deferred[1][2], "queued #97")
+        out = self.live_tick(payload, FakeMerger((sha(97), sha(1))), live)
+        self.assertIn("conflicts with queued #97", out["excluded"][1])
+        nodes = payload["repository"]["mergeQueue"]["entries"]["nodes"]
+        nodes[:] = [e for e in nodes if e["pullRequest"]["number"] != 97]  # dequeued, dev unchanged
+        out = self.live_tick(payload, FakeMerger((sha(97), sha(1))), live)
+        self.assertNotIn(1, live.conflict_deferred)
+        self.assertIn(1, {pr for b in out["batches"] for pr in b})
+
+    def test_the_minimum_is_clamped_to_the_batch_size_like_plan_batches(self):
+        payload = data([pr_node(n) for n in (1, 2, 3, 4)])
+        over = {"min_batch": 3, "max_batch": 2, "max_rollups": 2}
+        out = self.live_tick(payload, FakeMerger(), self.new_live(), **over)
+        self.assertEqual(out["batches"], [[1, 2], [3, 4]])
+
+    def test_queue_units_leave_out_closing_rollups_and_add_split_halves(self):
+        result = train.plan(self.queue_payload(), REQUIRED, cfg())
+        result["batches"], result["solo"] = [], []
+        nodes = self.queue_payload()["repository"]
+        nodes["mergeQueue"]["entries"]["nodes"][3]["pullRequest"]["number"] = 70  # #70 QUEUED
+        for act in result["rollup_actions"]:
+            if act["rollup"] == 70:
+                act.update(action="split", halves=[[10]])
+        _, ahead = train.queue_units(nodes, result)
+        # Not "queued #70" (it closes this tick) and not "open rollup #70".
+        self.assertEqual(ahead, [("queued #120", sha(120)), ("#10 (split from rollup #70)", sha(10))])
+        del nodes["mergeQueue"]["entries"]["nodes"][4]["pullRequest"]["headRefOid"]
+        with self.assertRaises(KeyError):
+            train.queue_units(nodes, result)
+
+    def test_a_deferred_adoptee_stays_in_the_queue(self):
+        adoption = Adoption("test_defaults")
+        payload = adoption.payload()
+        self.assertEqual([a["pr"] for a in train.plan(payload, REQUIRED, adoption.config())["adopt"]], [120, 119])
+        payload["conflict_deferred"] = {120: (sha(120), DEV, "queued #9")}
+        out = train.plan(payload, REQUIRED, adoption.config())
+        self.assertEqual([a["pr"] for a in out["adopt"]], [119, 118])
+
+    def test_the_queue_query_reads_the_group_commit_and_the_head(self):
+        query = train.queue_query()
+        self.assertIn("headCommit { oid committedDate }", query)
+        self.assertIn("pullRequest { number headRefOid", query)
+
+    def test_the_workflow_passes_the_flag_and_clones_without_credentials(self):
+        wf = (SCRIPTS.parent / "workflows" / "devflow-train.yml").read_text()
+        env = wf.split("\nenv:\n", 1)[1].split("\njobs:\n", 1)[0]
+        self.assertIn("DEVFLOW_TRAIN_CONFLICT_CHECK: ${{ vars.DEVFLOW_TRAIN_CONFLICT_CHECK }}", env)
+        live = wf.split("\n  live:\n", 1)[1].split("\n  approve:\n", 1)[0]
+        step = live.split("- name: Clone dev for the conflict check", 1)[1].split("- name:", 1)[0]
+        self.assertIn("--bare --filter=blob:none", step)
+        self.assertIn("continue-on-error: true", step)
+        for secret in ("secrets.", "GH_TOKEN", "token"):
+            self.assertNotIn(secret, step)
+        run_step = live.split("- name: Run the train", 1)[1]
+        self.assertIn("DEVFLOW_TRAIN_GIT_DIR: ${{ runner.temp }}/train-git", run_step)
+        plan = wf.split("\n  plan:\n", 1)[1].split("\n  live:\n", 1)[0]
+        self.assertNotIn("git clone", plan)
+
+
+class GitMergeTree(unittest.TestCase):
+    """GitMerger on a real, local, bare repository: no network."""
+
+    def setUp(self):
+        import subprocess
+        import tempfile
+
+        version = subprocess.run(["git", "--version"], capture_output=True, text=True).stdout
+        found = re.search(r"(\d+)\.(\d+)", version)
+        if not found or (int(found[1]), int(found[2])) < (2, 38):
+            self.skipTest(f"git merge-tree --write-tree needs git 2.38: {version.strip()}")
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.merger = train.GitMerger(tmp.name)
+        self.merger.git("init", "--quiet", "--bare", tmp.name)
+
+    def commit(self, parent, **files):
+        import subprocess
+
+        def plumb(*args, text=""):
+            return subprocess.run(["git", *args], input=text, env=self.merger.env(),
+                                  capture_output=True, text=True, check=True).stdout.strip()
+
+        rows = "".join(
+            f"100644 blob {plumb('hash-object', '-w', '--stdin', text=body)}\t{name}.txt\n"
+            for name, body in files.items()
+        )
+        tree = plumb("mktree", text=rows)
+        return plumb("commit-tree", tree, "-m", "c", *(["-p", parent] if parent else []))
+
+    def test_a_conflict_is_none_and_a_clean_merge_chains(self):
+        base = self.commit(None, a="1\n2\n3\n")
+        left = self.commit(base, a="left\n2\n3\n")
+        right = self.commit(base, a="right\n2\n3\n")
+        other = self.commit(base, a="1\n2\n3\n", b="new\n")
+        self.assertIsNone(self.merger.merge(left, right))
+        both = self.merger.merge(left, other)
+        self.assertRegex(both, r"^[0-9a-f]{40}$")
+        self.assertEqual(self.merger.git("ls-tree", "--name-only", both).stdout.split(), ["a.txt", "b.txt"])
+        self.assertIsNone(self.merger.merge(both, right), "the merged state still clashes with right")
+        found = train.defer_conflicts(
+            ("dev", base), [("queued #9", left)], [[(1, other), (2, right)]], self.merger.merge
+        )
+        self.assertEqual(found, {"batches": [[1]], "deferred": {2: "queued #9"}, "dropped": []})
+
+    def test_a_missing_commit_is_an_error_not_a_conflict(self):
+        base = self.commit(None, a="1\n")
+        with self.assertRaises(train.GitError):
+            self.merger.merge(base, sha(7))
+
+    def test_past_the_budget_git_does_not_run(self):
+        merger = train.GitMerger(self.merger.git_dir, budget=0)
+        with self.assertRaisesRegex(train.GitError, "budget"):
+            merger.git("--version")
+
+    def test_git_runs_with_no_token_and_no_user_config(self):
+        with mock.patch.dict(os.environ, {"GH_TOKEN": "secret", "TRAIN_APP_PRIVATE_KEY": "key",
+                                          "GIT_CONFIG_PARAMETERS": "'http.extraheader=x'"}):
+            env = self.merger.env()
+        self.assertFalse({"GH_TOKEN", "TRAIN_APP_PRIVATE_KEY", "GIT_CONFIG_PARAMETERS"} & set(env))
+        self.assertEqual((env["GIT_TERMINAL_PROMPT"], env["GIT_CONFIG_GLOBAL"]), ("0", os.devnull))
+        with self.assertRaises(train.GitError):
+            train.GitMerger("")
+
+
 if __name__ == "__main__":
     unittest.main()
