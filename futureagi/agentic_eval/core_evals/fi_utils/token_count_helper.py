@@ -1,7 +1,7 @@
 from typing import Any
 
-import tiktoken
 import structlog
+import tiktoken
 
 logger = structlog.get_logger(__name__)
 
