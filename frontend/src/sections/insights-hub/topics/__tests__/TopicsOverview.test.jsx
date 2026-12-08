@@ -679,13 +679,16 @@ describe("TopicsOverview toolbar", () => {
     expect(url.textContent).toBe("?lens=want&sort=name");
   });
 
-  it("keeps a linked search on the page when switching lenses", () => {
+  it("keeps a linked search on the page when changing lens or sort", () => {
     renderWithUrl("?lens=want&q=zzz&sort=name");
     expect(screen.getByText("No topic name contains “zzz”")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: /^How it feels/ }));
     expect(screen.getByText("No topic name contains “zzz”")).toBeVisible();
     expect(screen.getByRole("textbox", { name: FIND })).toHaveValue("zzz");
     expect(screen.getByTestId("url").textContent).toBe("?lens=feel&sort=name");
+    fireEvent.click(screen.getByRole("button", { name: "Sort: Name A–Z" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Most sessions" }));
+    expect(screen.getByTestId("url").textContent).toBe("?lens=feel");
   });
 
   it("clears the search on Escape", () => {
