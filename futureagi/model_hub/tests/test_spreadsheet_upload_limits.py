@@ -65,6 +65,23 @@ def test_ground_truth_xlsx_with_missing_first_row():
 
 
 @pytest.mark.unit
+def test_ground_truth_xlsx_generated_header_preserves_named_column():
+    book = Workbook(write_only=True)
+    sheet = book.create_sheet()
+    sheet.append(["column_1"])
+    sheet.append(["approved", 7])
+    upload = BytesIO()
+    book.save(upload)
+    book.close()
+    upload.seek(0)
+
+    columns, rows = parse_ground_truth_file(upload, "sample.xlsx")
+
+    assert columns == ["column_1", "column_1_1"]
+    assert rows == [{"column_1": "approved", "column_1_1": 7}]
+
+
+@pytest.mark.unit
 def test_xlsx_bounds_implicit_cells_before_loading(workbook_file, monkeypatch):
     sheet = (
         b'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'

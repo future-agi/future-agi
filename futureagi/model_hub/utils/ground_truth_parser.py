@@ -106,10 +106,23 @@ def _parse_excel(file_obj) -> tuple[list[str], list[dict]]:
         raise ValueError("Excel file has headers but no data rows.")
 
     width = max(map(len, rows))
-    header = tuple(rows[0]) + (None,) * (width - len(rows[0]))
-    columns = [
-        str(c).strip() if c is not None else f"column_{i}" for i, c in enumerate(header)
-    ]
+    named = {i: str(c).strip() for i, c in enumerate(rows[0]) if c is not None}
+    reserved = set(named.values())
+    if len(reserved) != len(named):
+        raise ValueError("Excel file has duplicate column names.")
+
+    columns = []
+    for i in range(width):
+        if i in named:
+            columns.append(named[i])
+            continue
+        name = f"column_{i}"
+        suffix = 1
+        while name in reserved:
+            name = f"column_{i}_{suffix}"
+            suffix += 1
+        reserved.add(name)
+        columns.append(name)
 
     data = []
     for row in rows[1:]:
