@@ -373,6 +373,8 @@ STALE_RUN_STATES = ("queued", "in_progress", "waiting", "pending", "requested")
 # Pages of 100 unfinished runs read per status: a 16-wide queue keeps 200 or
 # more live merge_group runs, newest first, ahead of the stale ones.
 STALE_RUN_PAGES = 5
+# Pages of 100 comments read for a pull request with more than 50.
+OLD_COMMENT_PAGES = 3
 # Pages of the fresh queue read; more entries than this reads as unknown.
 QUEUE_OID_PAGES = 5
 
@@ -2930,7 +2932,7 @@ PR_FIELDS = """
   files(first: 100) { nodes { path changeType } }
   reviews(last: 50) { nodes { state authorAssociation submittedAt body commit { oid } author { __typename login } editor { login } } }
   commits(last: 1) { nodes { commit { oid statusCheckRollup { id state } } } }
-  comments(last: 50) { nodes { databaseId body author { __typename login } } }
+  comments(last: 50) { totalCount nodes { databaseId body author { __typename login } } }
   timelineItems(last: 20, itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT]) {
     nodes { __typename ... on RemovedFromMergeQueueEvent { reason createdAt actor { __typename login } } }
   }
@@ -3418,6 +3420,37 @@ class GitHub:
                 except merge_chain.NotAChain:
                     self.chains[head] = None
             node["_chain"] = self.chains[head]
+
+    def attach_old_comments(self, data: dict):
+        """Bot comments older than the last 50 (PR_FIELDS), read over REST
+        only for a pull request with more: every train marker (solo, red,
+        conflict, clash, adopted) is a comment, and one pushed out of the
+        last 50 would let the train act on that head again. At most
+        OLD_COMMENT_PAGES pages; a failed read keeps the last 50."""
+        for node in data["repository"]["admitted"]["nodes"]:
+            comments = node.get("comments") or {}
+            nodes = comments.get("nodes") or []
+            if (comments.get("totalCount") or 0) <= len(nodes):
+                continue
+            seen, older = {c.get("databaseId") for c in nodes}, []
+            try:
+                for page in range(1, OLD_COMMENT_PAGES + 1):
+                    out = self.call(
+                        "GET", f"repos/{self.repo}/issues/{node['number']}/comments?per_page=100&page={page}"
+                    ) or []
+                    older += [
+                        {"databaseId": c.get("id"), "body": c.get("body") or "",
+                         "author": {"__typename": (c.get("user") or {}).get("type") or "User",
+                                    "login": bot_login((c.get("user") or {}).get("login"))}}
+                        for c in out
+                        if (c.get("user") or {}).get("type") == "Bot" and c.get("id") not in seen
+                    ]
+                    if len(out) < 100:
+                        break
+            except WRITE_ERRORS as err:
+                print(f"::warning title=train comments #{node['number']}::older comments not read: {err}", flush=True)
+                continue
+            comments["nodes"] = older + nodes
 
     def attach_rename_sources(self, data: dict):
         """The old path of each renamed file, which GraphQL does not give: a
@@ -4821,6 +4854,7 @@ def attach(reader: GitHub, data: dict, required: list, cfg: Config):
     """Everything plan() reads beyond the GraphQL pages, members first."""
     reader.attach_chains(data, cfg.train_login)
     reader.attach_members(data)
+    reader.attach_old_comments(data)
     reader.attach_rename_sources(data)
     reader.attach_reviewer_permissions(data)
     reader.attach_permissions(data)

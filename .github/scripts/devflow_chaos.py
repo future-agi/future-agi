@@ -1023,6 +1023,13 @@ def world_api(self: World, role, method, path, body, raw=False, fault=None):
             if text is None:
                 return 404, {"message": "Not Found"}
             return 200, {"content": base64.b64encode(text.encode()).decode()}
+        if seg[0] == "issues" and len(seg) == 3 and seg[2] == "comments":
+            pr = self.prs.get(int(seg[1]))
+            page, per = int(q.get("page", 1)), int(q.get("per_page", 30))
+            items = (pr.comments if pr else [])[(page - 1) * per: page * per]
+            return 200, [{"id": c["databaseId"], "body": c["body"],
+                          "user": {"login": c["author"]["login"] + ("[bot]" if c["author"]["__typename"] == "Bot" else ""),
+                                   "type": c["author"]["__typename"]}} for c in items]
         if seg[0] == "issues" and len(seg) == 1:
             want = q.get("labels")
             state = q.get("state", "open")
@@ -1424,7 +1431,7 @@ def pr_node(w: World, pr: PR, stale: bool, fault) -> dict:
         "files": {"nodes": [{"path": f, "changeType": c} for f, c in pr.files[:100]]},
         "reviews": {"nodes": pr.reviews[-50:]},
         "commits": {"nodes": [{"commit": {"oid": head, "statusCheckRollup": {"id": f"SCR_{head}", "state": state} if state else None}}]},
-        "comments": {"nodes": pr.comments[-50:]},
+        "comments": {"totalCount": len(pr.comments), "nodes": pr.comments[-50:]},
         "timelineItems": {"nodes": pr.timeline[-20:]},
     }
 
