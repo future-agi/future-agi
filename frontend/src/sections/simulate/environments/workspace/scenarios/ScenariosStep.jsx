@@ -65,6 +65,7 @@ import {
   HANDOFF_PARAMS,
   readHandoff,
 } from "../../evidence/sourcePanel";
+import { SCENARIO_PARAM } from "../helpers/useWorkspaceTab";
 import PropTypes from "prop-types";
 import {
   publishScenarioSelection,
@@ -498,6 +499,26 @@ export default function ScenariosStep({
   const drawerRow = openRow
     ? pageData.rows.find((one) => one.id === openRow.id) ?? openRow
     : null;
+  // `?scenario=<key>` (Review changes' Open) opens that scenario, wherever the list's page is.
+  // A review change names the scenario's folder, which is its name, else its key.
+  const openKey = searchParams.get(SCENARIO_PARAM);
+  const openLookup = useHarnessScenarios({
+    jobId: openKey ? env?.id : null,
+    search: openKey ?? "",
+    pageSize: 10,
+  });
+  useEffect(() => {
+    if (!openKey || !openLookup.isFetched || openLookup.isPlaceholderData)
+      return;
+    const row = openLookup.data?.rows?.find(
+      (one) => one.name === openKey || one.scenarioKey === openKey,
+    );
+    if (row) setOpenRow(row);
+    const next = new URLSearchParams(searchParams);
+    next.delete(SCENARIO_PARAM);
+    setSearchParams(next, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once the lookup for this key answers
+  }, [openKey, openLookup.isFetched, openLookup.isPlaceholderData]);
   const retryLoad = () => {
     if (pageData.isError) pageData.refetch();
     if (suiteQuery.isError) suiteQuery.refetch();
