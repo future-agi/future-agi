@@ -161,10 +161,15 @@ class _Checkpoint:
             return SimpleNamespace(
                 status_code=200, raw=SimpleNamespace(read=read), close=lambda: None
             )
-        payload = __import__("json").dumps({"choices": [{"message": step}]}).encode()
+        if isinstance(step, bytes):
+            # A raw body, sent as is.
+            payload = step
+        else:
+            payload = __import__("json").dumps({"choices": [{"message": step}]}).encode()
+        body = __import__("io").BytesIO(payload)
         return SimpleNamespace(
             status_code=self.status,
-            raw=SimpleNamespace(read=lambda size, decode_content=True: payload[:size]),
+            raw=SimpleNamespace(read=lambda size, decode_content=True: body.read(size)),
             close=lambda: None,
         )
 
@@ -439,6 +444,54 @@ def test_bad_checkpoint_output_is_ungraded(trainer, lock, provider, checkpoint, 
 
     trial.refresh_from_db()
     assert (trial.state, trial.ungraded_code) == ("ungraded", "checkpoint_bad_output")
+
+
+def _call(function):
+    return {"content": None, "tool_calls": [{"id": "c1", "type": "function", "function": function}]}
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        pytest.param(_call({"name": "say", "arguments": {"message": "Hi"}}), id="object_arguments"),
+        pytest.param(_call("say"), id="function_not_a_dict"),
+        pytest.param({"content": None, "tool_calls": "say"}, id="tool_calls_not_a_list"),
+        pytest.param(b"[" * 500000, id="deeply_nested_body"),
+    ],
+)
+def test_unparseable_checkpoint_output_is_the_checkpoints_fault(
+    trainer, lock, provider, checkpoint, kicked, step
+):
+    # Output that does not parse is the trainer's side: ungraded at once as bad output, never
+    # retried or settled as a platform failure (which would give the test place back).
+    checkpoint.script = [step]
+    evaluation = _evaluation(_start(trainer))
+    trial = _claim(evaluation)[0]
+
+    rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+
+    trial.refresh_from_db()
+    assert (trial.state, trial.ungraded_code) == ("ungraded", "checkpoint_bad_output")
+    assert trial.attempts == 0
+
+
+def test_deeply_nested_tool_arguments_are_answered_as_invalid(
+    trainer, lock, provider, checkpoint, kicked
+):
+    # Arguments too deep to parse get the same tool error as any unparseable arguments; the
+    # episode goes on and is not a platform failure.
+    checkpoint.script = [_call({"name": "say", "arguments": "[" * 500000}), {"content": None}]
+    evaluation = _evaluation(_start(trainer))
+    trial = _claim(evaluation)[0]
+
+    rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+
+    trial.refresh_from_db()
+    assert trial.state != "pending"
+    assert trial.ungraded_code != "sandbox_failed"
+    assert len(checkpoint.seen) == 2
+    tool_replies = [m for m in checkpoint.seen[1]["body"]["messages"] if m["role"] == "tool"]
+    assert [json.loads(m["content"]) for m in tool_replies] == [{"error": "invalid_arguments"}]
 
 
 def test_an_ungraded_episode_is_not_graded(trainer, lock, provider, checkpoint, kicked):

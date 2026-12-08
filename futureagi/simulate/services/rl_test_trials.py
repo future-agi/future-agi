@@ -625,6 +625,37 @@ def _finished(answer: dict[str, Any] | None) -> bool:
     )
 
 
+def _message_parts(message: dict[str, Any]) -> tuple[Any, list[dict[str, Any]]]:
+    """The content and tool calls of a checkpoint message, or ``checkpoint_bad_output`` when its
+    shape is not a chat completion's: the trainer's side, never a platform failure."""
+    raw_calls = message.get("tool_calls")
+    if raw_calls is not None and not isinstance(raw_calls, list):
+        raise _CheckpointFault("checkpoint_bad_output")
+    calls = [call for call in raw_calls or [] if isinstance(call, dict)]
+    for call in calls:
+        function = call.get("function")
+        if function is not None and not isinstance(function, dict):
+            raise _CheckpointFault("checkpoint_bad_output")
+        arguments = (function or {}).get("arguments")
+        if arguments is not None and not isinstance(arguments, str):
+            raise _CheckpointFault("checkpoint_bad_output")
+    try:
+        # The message is sent back on the next turn, so it must encode.
+        json.dumps(message)
+    except (ValueError, TypeError, RecursionError) as exc:
+        raise _CheckpointFault("checkpoint_bad_output") from exc
+    return message.get("content"), calls
+
+
+def _arguments(function: dict[str, Any]) -> dict[str, Any] | None:
+    """A tool call's arguments, or None when they do not parse to an object."""
+    try:
+        arguments = json.loads(function.get("arguments") or "{}")
+    except (ValueError, RecursionError):
+        return None
+    return arguments if isinstance(arguments, dict) else None
+
+
 def _content_text(content: Any) -> str:
     if isinstance(content, str):
         return content
@@ -885,7 +916,7 @@ def _ask(
                 raise _CheckpointFault("checkpoint_bad_output")
             try:
                 message = json.loads(raw)["choices"][0]["message"]
-            except (ValueError, KeyError, IndexError, TypeError) as exc:
+            except (ValueError, KeyError, IndexError, TypeError, RecursionError) as exc:
                 raise _CheckpointFault("checkpoint_bad_output") from exc
             if not isinstance(message, dict):
                 raise _CheckpointFault("checkpoint_bad_output")
@@ -1083,16 +1114,13 @@ def _play(
         episode.session = _touch(episode.session)
         try:
             message = _ask(evaluation, key, trial, messages, tools)
+            content, tool_calls = _message_parts(message)
         except _CheckpointFault as fault:
             if customer_spoke:
                 # A customer turn ran, so the episode is charged once; its reward is not
                 # the checkpoint's, so it is not counted.
                 episode.call(terminal, {})
             raise _Ungraded(fault.code) from fault
-        content = message.get("content")
-        tool_calls = [
-            call for call in message.get("tool_calls") or [] if isinstance(call, dict)
-        ]
         messages.append(
             {
                 "role": "assistant",
@@ -1122,11 +1150,8 @@ def _play(
                 raise _Ungraded("evaluation_timeout")
             function = call.get("function") or {}
             tool = str(function.get("name") or "")
-            try:
-                arguments = json.loads(function.get("arguments") or "{}")
-            except ValueError:
-                arguments = None
-            if not isinstance(arguments, dict):
+            arguments = _arguments(function)
+            if arguments is None:
                 messages.append(
                     {
                         "role": "tool",
