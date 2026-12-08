@@ -115,7 +115,7 @@ class FakeSandbox:
         self.paths.append(path)
         # ALK's sandbox serves /health without the token; every other route needs it.
         if path == "health":
-            return _Response(200, {"status": "ok"})
+            return _Response(200, {"status": "ok", "isolation": "per_user"})
         if headers.get("Authorization") != f"Bearer {self.token}":
             return _Response(401, {"detail": "invalid token"})
         if path == "rl/serve":
