@@ -183,6 +183,23 @@ describe("EvalCreatePage permissions", () => {
     expect(mocks.axiosGet).not.toHaveBeenCalled();
   });
 
+  it("shows neither the form nor the permission message while the session loads", () => {
+    mocks.useParams.mockReturnValue({});
+    mocks.useAuthContext.mockReturnValue({ role: undefined, loading: true });
+    render(<EvalCreatePage />);
+
+    expect(
+      screen.queryByText(
+        "You don't have permission to create or edit evaluations.",
+      ),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Save Evaluation" }),
+    ).not.toBeInTheDocument();
+    expect(mocks.axiosPost).not.toHaveBeenCalled();
+    expect(mocks.axiosGet).not.toHaveBeenCalled();
+  });
+
   it("takes a viewer back to the evaluations list", async () => {
     const user = userEvent.setup();
     mocks.useParams.mockReturnValue({});
