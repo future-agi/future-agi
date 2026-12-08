@@ -72,6 +72,252 @@ def rehearsal_modules():
     return sorted(seen)
 
 
+# The static gate's whole-repository scan. Backend CI's required update-safety
+# job runs both on every pull request with a diff (pinned by
+# test_the_static_gates_repository_scan_runs_in_backend_ci_on_every_pr), so
+# their reads do not need the pull request list.
+UPDATE_CI_STATIC_GATE = {
+    "deploy/tests/test_update_safety_gate.py",
+    "scripts/check_update_safety.py",
+}
+# Tests read this planner's lists as data; its patterns name no file it reads.
+UPDATE_CI_POLICY = ".github/scripts/ci_scope.py"
+# Directories the update code names as a component, image or service, or as a
+# scratch fixture, not as a tree it reads.
+UPDATE_CI_NAMES = {
+    "agentcc-gateway",
+    "api_contracts",
+    "docs",
+    "fi-collector",
+    "frontend",
+    "futureagi",
+    "futureagi/code-executor",
+}
+# Glob literals that are workflow text a test pins, not files it reads.
+UPDATE_CI_PINNED_TEXT = {
+    ("deploy/tests/update_e2e/test_acceptance_ci.py", pattern)
+    for pattern in ("**/*.py", "**/*.go", "**/*.sql", "**/*.sh")
+}
+# Inputs the push list never covered either. The pull request list does not
+# widen for them; a merge group covers .github/, the nightly run the rest.
+UPDATE_CI_PUSH_GAPS = (
+    ".github/workflows/*",
+    "*.md",
+    ".release-please-manifest.json",
+    "CITATION.cff",
+    "LICENSE",
+    "frontend/.env.example",
+    "frontend/README.md",
+    "frontend/docker-compose.yml",
+)
+
+
+def update_ci_ordinary_inputs():
+    """{tracked path: sources} for Update CI's ordinary jobs, and the
+    exemptions the derivation used.
+
+    The seeds are what the jobs gated on the ordinary output run: each tracked
+    file their steps name, the modules their unittest discovery finds, the
+    unit chunks and the local actions. Python seeds pull in what they import
+    and every tracked .py file they name, at any depth. Each Python module
+    then names inputs four ways: a string or a `/` chain that is a tracked
+    file, a tracked directory joined with another of its strings, a glob or
+    rglob from the repository root, and a glob literal (a git pathspec).
+
+    Not seen: a path built in an f-string or by os.walk/iterdir, a glob with a
+    computed pattern, and reads inside shell or YAML inputs. UPDATE_CI_NAMES
+    would also hide a future whole-tree read of a named directory.
+    """
+    tracked = subprocess.run(
+        [GIT, "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True
+    ).stdout.splitlines()
+    files = set(tracked)
+    directories = {
+        path.rsplit("/", depth)[0]
+        for path in tracked
+        for depth in range(1, path.count("/") + 1)
+    }
+    workflow = (SCRIPTS.parent / "workflows/update-ci.yml").read_text()
+    jobs = re.findall(r"\n  ([a-z0-9-]+):\n", workflow.split("\njobs:\n", 1)[1])
+    ordinary = [
+        job
+        for job in jobs
+        if "needs.changes.outputs.ordinary != 'false'" in workflow_job(workflow, job)
+    ]
+    assert set(ordinary) == {
+        "safety", "unit", "compose", "e2e", "daemon-storage", "backup"
+    }, ordinary
+    inputs = {}
+    used = {"names": set(), "pinned": set()}
+
+    def read(path, source):
+        inputs.setdefault(path, set()).add(source)
+
+    queue = []
+    for job in ordinary:
+        body = workflow_job(workflow, job)
+        for token in re.findall(r"[\w./-]+", body):
+            if token in files:
+                queue.append(token)
+        for directory, pattern in re.findall(
+            r"discover -s (\S+) -p ['\"]?([^'\"\s]+)", body
+        ):
+            pattern = re.sub(r"\$\{[^}]*\}", "*", pattern)
+            queue += [
+                p.relative_to(ROOT).as_posix() for p in (ROOT / directory).glob(pattern)
+            ]
+        for action in re.findall(r"uses: \./(\S+)", body):
+            queue += [path for path in tracked if path.startswith(action + "/")]
+    chunks = "deploy/tests/update_unit_chunks.py"
+    if chunks in queue:
+        queue += [
+            f"deploy/tests/{name}.py"
+            for name in runpy.run_path(str(ROOT / chunks))["modules"]()
+        ]
+    assert len(queue) > 100, queue
+    seeds = set(queue)
+    seen = set()
+    while queue:
+        path = queue.pop()
+        if path in seen:
+            continue
+        seen.add(path)
+        read(path, "update-ci.yml" if path in seeds else "executed")
+        if (
+            not path.endswith(".py")
+            or path in UPDATE_CI_STATIC_GATE
+            or path == UPDATE_CI_POLICY
+        ):
+            continue
+        tree = ast.parse((ROOT / path).read_text())
+        strings, chains, assigned = set(), set(), {}
+        nested = {
+            id(node.left)
+            for node in ast.walk(tree)
+            if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div)
+        }
+
+        def chain(node):
+            parts = []
+            while isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+                if not (
+                    isinstance(node.right, ast.Constant)
+                    and isinstance(node.right.value, str)
+                ):
+                    return None
+                parts.insert(0, node.right.value)
+                node = node.left
+            return "/".join(parts) if parts else None
+
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                strings.add(node.value.removeprefix("./").strip("/"))
+                # A path inside a command or a sentence.
+                strings.update(
+                    token
+                    for token in re.findall(r"[\w./-]+", node.value)
+                    if token.strip("/") in files
+                )
+            elif isinstance(node, ast.BinOp) and id(node) not in nested:
+                joined = chain(node)
+                if joined:
+                    chains.add(joined)
+            if (
+                isinstance(node, ast.Assign)
+                and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
+            ):
+                assigned[node.targets[0].id] = chain(node.value)
+        for name in strings | chains:
+            if name in files:
+                read(name, path)
+                if name.endswith(".py"):
+                    queue.append(name)
+        # Imports: the module's own package, and deploy/tests and scripts on
+        # sys.path as unittest discovery and the scripts set it.
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                found = [(alias.name, []) for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level:
+                package = Path(path).parent
+                for _ in range(node.level - 1):
+                    package = package.parent
+                module = ".".join(package.parts) + (
+                    "." + node.module if node.module else ""
+                )
+                found = [(module, [alias.name for alias in node.names])]
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                found = [(node.module, [alias.name for alias in node.names])]
+            else:
+                continue
+            for module, names in found:
+                for prefix in ("", "deploy/tests/", "deploy/tests/update_e2e/", "scripts/"):
+                    base = prefix + module.replace(".", "/")
+                    for candidate in [
+                        base + ".py",
+                        base + "/__init__.py",
+                        *(base + "/" + name + ".py" for name in names),
+                    ]:
+                        if candidate in files:
+                            queue.append(candidate)
+        # Walks from the repository root (ROOT, a root parameter, or a name
+        # bound to a ROOT / ... chain); rglob("*") only walks scratch trees.
+        walks = set()
+        for node in ast.walk(tree):
+            if not (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in ("glob", "rglob")
+                and node.args
+                and isinstance(node.args[0], ast.Constant)
+                and node.args[0].value != "*"
+            ):
+                continue
+            receiver = node.func.value
+            if isinstance(receiver, ast.Name) and receiver.id in ("ROOT", "root"):
+                base = ""
+            elif isinstance(receiver, ast.Name):
+                base = assigned.get(receiver.id)
+            else:
+                base = chain(receiver)
+            if base is None or base and base not in directories:
+                continue
+            walks.add(base)
+            pattern = ("**/" if node.func.attr == "rglob" else "") + node.args[0].value
+            pattern = f"{base}/{pattern}" if base else pattern
+            for tracked_path in tracked:
+                if scope["glob_match"](pattern, tracked_path):
+                    read(tracked_path, path)
+        for name in strings | chains:
+            if "*" in name and "/" in name and not re.search(r"\s", name):
+                matched = [t for t in tracked if scope["glob_match"](name, t)]
+                if matched and (path, name) in UPDATE_CI_PINNED_TEXT:
+                    used["pinned"].add((path, name))
+                elif matched:
+                    for tracked_path in matched:
+                        read(tracked_path, path)
+            if name not in directories or name in walks:
+                continue
+            joined = [f"{name}/{other}" for other in strings | chains]
+            joined = [other for other in joined if other in files]
+            for other in joined:
+                read(other, path)
+            # Neither joined nor a prefix of a longer name: the whole tree,
+            # unless it only names a component.
+            longer = any(
+                other.startswith(name + "/") for other in strings | chains
+            )
+            if joined or longer:
+                continue
+            if name in UPDATE_CI_NAMES:
+                used["names"].add(name)
+                continue
+            for tracked_path in tracked:
+                if tracked_path.startswith(name + "/"):
+                    read(tracked_path, path)
+    return inputs, used
+
+
 def workflow_job(workflow, job):
     return re.split(
         r"\n  [a-z0-9-]+:\n", workflow.split(f"\n  {job}:\n", 1)[1], maxsplit=1
@@ -123,15 +369,37 @@ class UpdateCiAdmission(unittest.TestCase):
 
     def test_which_paths_select_the_ordinary_jobs(self):
         relevant = scope["update_ci_relevant"]
+        group = scope["update_ci_group_relevant"]
         for path in (
-            "futureagi/tracer/models.py",
             "bin/update",
             "deploy/update/apply.py",
-            "fi-collector/main.go",
+            "deploy/tests/test_update_plan.py",
+            "scripts/check_update_safety.py",
+            "scripts/update_rehearsal_spool.py",
             "docker-compose.yml",
+            "futureagi/Dockerfile",
+            "futureagi/tracer/migrations/0200_x.py",
+            "futureagi/tracer/models/project.py",
+            "futureagi/tfc/host_updates/status.py",
             ".github/workflows/update-ci.yml",
         ):
             self.assertTrue(relevant({path.encode()}), path)
+            self.assertTrue(group({path.encode()}), path)
+        # Product source the ordinary jobs do not read: a pull request leaves
+        # it to Backend CI, but the push list and a merge group keep it.
+        for path in (
+            "futureagi/tracer/models.py",
+            "futureagi/tracer/views/observation_span.py",
+            "futureagi/tracer/models/dashboard.py",
+            "fi-collector/main.go",
+            "agentcc-gateway/internal/server.go",
+            "scripts/check-staged-safety.mjs",
+            "sdk/python/x.py",
+            "migrations/x.sql",
+            "tools/x.sh",
+        ):
+            self.assertFalse(relevant({path.encode()}), path)
+            self.assertTrue(group({path.encode()}), path)
         for path in (
             "frontend/src/app.jsx",
             "README.md",
@@ -139,6 +407,147 @@ class UpdateCiAdmission(unittest.TestCase):
             "e2e/flows/a.spec.ts",
         ):
             self.assertFalse(relevant({path.encode()}), path)
+            self.assertFalse(group({path.encode()}), path)
+
+    def test_the_pull_request_list_only_narrows_the_push_list(self):
+        # Every pattern it keeps is a push pattern, or it names only paths a
+        # push pattern covers: the pull request list never selects a path the
+        # push list does not.
+        push, pr = scope["UPDATE_CI_PATHS"], scope["UPDATE_CI_PR_PATHS"]
+        dropped = scope["UPDATE_CI_PR_DROPPED"]
+        self.assertTrue(dropped <= set(push))
+        self.assertFalse(dropped & set(pr))
+        tracked = subprocess.run(
+            [GIT, "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True
+        ).stdout.split(b"\0")[:-1]
+        for pattern in pr:
+            if pattern in push:
+                continue
+            with self.subTest(pattern=pattern):
+                named = [
+                    path
+                    for path in tracked
+                    if scope["glob_match"](pattern, path.decode())
+                ]
+                self.assertTrue(named, "names no tracked file")
+                for path in named:
+                    self.assertTrue(scope["update_ci_group_relevant"]({path}), path)
+
+    def test_every_ordinary_update_input_is_on_the_pull_request_list(self):
+        # Derived from the jobs' code: what they run, what that imports, and
+        # every tracked path that code names, walks or globs.
+        inputs, used = update_ci_ordinary_inputs()
+        relevant = scope["update_ci_relevant"]
+        for module in (
+            "deploy/tests/test_update_plan.py",
+            "deploy/tests/update_e2e/backup_ci.py",
+            "deploy/tests/update_e2e/native_storage_probe.py",
+            "deploy/update/apply.py",
+            "scripts/update-safety-base.sh",
+            "scripts/update_rehearsal_spool.py",
+            ".github/actions/setup-helm-tools/action.yml",
+        ):
+            self.assertIn(module, inputs)
+        for read in (
+            "futureagi/tracer/models/trace_session.py",
+            "futureagi/tracer/migrations/0001_initial.py",
+            "futureagi/Dockerfile",
+            "deploy/update/deployment-files.txt",
+        ):
+            self.assertIn(read, inputs)
+        gaps = []
+        for path, sources in sorted(inputs.items()):
+            with self.subTest(path=path):
+                if relevant({path.encode()}):
+                    continue
+                # Only an input the push list never covered may stay off.
+                self.assertFalse(
+                    any(
+                        scope["glob_match"](pattern, path)
+                        for pattern in scope["UPDATE_CI_PATHS"]
+                    ),
+                    f"read by {sorted(sources)}; add it to UPDATE_CI_PR_PATHS",
+                )
+                self.assertTrue(
+                    any(
+                        scope["glob_match"](gap, path) for gap in UPDATE_CI_PUSH_GAPS
+                    ),
+                    f"read by {sorted(sources)}; add it to UPDATE_CI_PR_PATHS",
+                )
+                gaps.append(path)
+        # No stale exemption or addition.
+        for gap in UPDATE_CI_PUSH_GAPS:
+            self.assertTrue(
+                any(scope["glob_match"](gap, path) for path in gaps), gap
+            )
+        self.assertEqual(used["names"], UPDATE_CI_NAMES)
+        self.assertEqual(used["pinned"], UPDATE_CI_PINNED_TEXT)
+        for pattern in scope["UPDATE_CI_PR_PATHS"]:
+            if pattern in scope["UPDATE_CI_PATHS"]:
+                continue
+            with self.subTest(addition=pattern):
+                self.assertTrue(
+                    any(scope["glob_match"](pattern, path) for path in inputs)
+                )
+
+    def test_the_static_gates_repository_scan_runs_in_backend_ci_on_every_pr(self):
+        # The pull request list leaves the gate's whole-repository scan to
+        # Backend CI: its required update-safety job runs the same module and
+        # the same --static checks whenever the pull request has a diff.
+        safety = workflow_job(self.WORKFLOW, "safety")
+        commands = [
+            line.strip()
+            for line in safety.splitlines()
+            if "scripts/" in line or "deploy/tests" in line
+        ]
+        self.assertEqual(
+            commands,
+            [
+                "base=$(bash scripts/update-safety-base.sh)",
+                "run: python -m unittest discover -s deploy/tests -p test_update_safety_gate.py -v",
+                'python -I scripts/check_update_safety.py --static --base "$UPDATE_SAFETY_BASE" --json \\',
+            ],
+        )
+        backend = (SCRIPTS.parent / "workflows/backend-ci.yml").read_text()
+        job = workflow_job(backend, "update-safety")
+        self.assertIn("needs.changes.outputs.update_safety == 'true'", job)
+        self.assertIn("-p test_update_safety_gate.py", job)
+        self.assertIn("check_update_safety.py \\\n            --static --django", job)
+        required = workflow_job(backend, "backend-tests")
+        self.assertIn("        update-safety,\n", required)
+        self.assertNotIn("paths:", backend.split("\njobs:", 1)[0])
+        # Any diff selects it, also one Backend CI leaves to the merge queue.
+        with tempfile.TemporaryDirectory() as directory:
+            original = os.getcwd()
+            os.chdir(directory)
+            try:
+                git = lambda *a: subprocess.check_output(["git", *a], text=True).strip()
+                git("init", "-q", "-b", "dev")
+                git("config", "user.name", "fixture")
+                git("config", "user.email", "fixture@example.invalid")
+                Path("README.md").write_text("a")
+                git("add", "-A")
+                git("commit", "-qm", "base")
+                base = git("rev-parse", "HEAD")
+                for path in ("futureagi/tracer/x.py", "frontend/app.jsx"):
+                    git("checkout", "-qB", "work", base)
+                    Path(path).parent.mkdir(parents=True, exist_ok=True)
+                    Path(path).write_text("b")
+                    git("add", "-A")
+                    git("commit", "-qm", "change")
+                    head = git("rev-parse", "HEAD")
+                    git("checkout", "-q", "dev")
+                    git("reset", "-q", "--hard", base)
+                    git("merge", "-q", "--no-ff", "work", "-m", "event merge")
+                    tested = git("rev-parse", "HEAD")
+                    with self.subTest(path=path):
+                        result = plan(
+                            "pull_request", tested, base, head, "", backend_to_queue=True
+                        )
+                        self.assertTrue(result["flags"]["update_safety"])
+                        self.assertFalse(result["flags"]["ordinary_update"])
+            finally:
+                os.chdir(original)
 
     def test_an_ordinary_pull_request_into_dev_with_no_matching_file_runs_nothing(self):
         # The decision for the Real jobs ...
@@ -174,10 +583,26 @@ class UpdateCiAdmission(unittest.TestCase):
                 tested = git("rev-parse", "HEAD")
                 flags = plan("pull_request", tested, base, head, "")["flags"]
                 self.assertFalse(flags["ordinary_update"])
-                # A backend file in the same pull request selects them.
+                # Backend source alone leaves them to Backend CI ...
                 git("checkout", "-q", "work")
                 Path("futureagi").mkdir()
                 Path("futureagi/x.py").write_text("c")
+                git("add", "-A")
+                git("commit", "-qm", "backend")
+                head = git("rev-parse", "HEAD")
+                git("checkout", "-q", "dev")
+                git("reset", "-q", "--hard", base)
+                git("merge", "-q", "--no-ff", "work", "-m", "event merge")
+                tested = git("rev-parse", "HEAD")
+                self.assertFalse(
+                    plan("pull_request", tested, base, head, "")["flags"][
+                        "ordinary_update"
+                    ]
+                )
+                # ... and a migration in the same pull request selects them.
+                git("checkout", "-q", "work")
+                Path("futureagi/app/migrations").mkdir(parents=True)
+                Path("futureagi/app/migrations/0002_x.py").write_text("d")
                 git("add", "-A")
                 git("commit", "-qm", "backend")
                 head = git("rev-parse", "HEAD")
@@ -713,7 +1138,8 @@ class CandidateScope(unittest.TestCase):
             (None, "bin/update", True),
             (None, "scripts/update-rehearsal-decision.sh", True),
             (None, "docker-compose.yml", True),
-            # Backend source is on the pull request list (futureagi/**, **/*.py).
+            # Backend source is on the push list (futureagi/**, **/*.py),
+            # though not on the pull request list.
             (None, "futureagi/tracer/views/observation_span.py", True),
             # Every CI definition, whether the pull request list names it or not.
             (None, ".github/workflows/e2e-ci.yml", True),
@@ -776,7 +1202,7 @@ class CandidateScope(unittest.TestCase):
         base = self.commit()
         for own, expected in (
             ("frontend/src/app.jsx", False),
-            ("futureagi/tracer/models.py", True),
+            ("futureagi/tracer/migrations/0200_x.py", True),
         ):
             self.git("checkout", "-q", "-B", "work", base)
             self.write(own)

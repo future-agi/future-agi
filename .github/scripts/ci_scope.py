@@ -87,10 +87,11 @@ PIN_INPUTS = {
 SUITES = ("backend", "metrics", "any", "collector", "ordinary_update")
 # The artifact Backend CI's candidate-receipt job uploads on a green run.
 BACKEND_RECEIPT = "ci-candidate-backend-attempt-{}"
-# The paths for which a pull request runs Update CI's ordinary jobs. It is the
-# workflow's push path list (test_ci_scope.py keeps the two equal). Pull
-# requests start the workflow on dev's list, this list without the host-update
-# API contracts, so neither list starts Update CI for more than dev did.
+# The workflow's push path list (test_ci_scope.py keeps the two equal). A merge
+# group selects Update CI's ordinary jobs on it (update_ci_group_relevant).
+# Pull requests start the workflow on dev's list, this list without the
+# host-update API contracts, and select the ordinary jobs on
+# UPDATE_CI_PR_PATHS below.
 UPDATE_CI_PATHS = (
     "bin/update",
     "deploy/update/**",
@@ -140,6 +141,45 @@ UPDATE_CI_PATHS = (
     "futureagi/scripts/property_catalog_oss/**",
     "futureagi/tracer/services/clickhouse/v2/observed_catalog/**",
     ".gitattributes",
+)
+# What a pull request selects Update CI's ordinary jobs on: what those jobs
+# read. The push list without its whole-language and whole-product globs, plus
+# the product files the update tests read by name. test_ci_scope.py derives the
+# jobs' inputs from their code and fails on one this list drops.
+# The static gate also scans every tracked file (scripts/check_update_safety.py
+# --static and test_update_safety_gate.py). Backend CI's required update-safety
+# job runs both on every pull request with a diff, so the pull request's own
+# Update CI run does not repeat that scan for backend-only changes.
+UPDATE_CI_PR_DROPPED = {
+    "**/*.py",
+    "**/*.go",
+    "**/*.sql",
+    "**/*.sh",
+    "scripts/**",
+    "fi-collector/**",
+    "agentcc-gateway/**",
+    "futureagi/**",
+}
+UPDATE_CI_PR_PATHS = tuple(
+    path for path in UPDATE_CI_PATHS if path not in UPDATE_CI_PR_DROPPED
+) + (
+    "scripts/*update*",
+    ".github/scripts/ci_scope.py",
+    "agentcc-gateway/.gitignore",
+    "futureagi/.env.example",
+    "futureagi/.gitignore",
+    "futureagi/docker-compose*.yml",
+    "futureagi/entrypoint.sh",
+    "futureagi/manage.py",
+    # test_update_usage_pending_scope.py reads every migration.
+    "futureagi/**/migrations/*.py",
+    # Product files the update tests read from the checkout.
+    "futureagi/ee/usage/models/usage.py",
+    "futureagi/tfc/host_updates/status.py",
+    "futureagi/tracer/models/observation_span.py",
+    "futureagi/tracer/models/project.py",
+    "futureagi/tracer/models/trace.py",
+    "futureagi/tracer/models/trace_session.py",
 )
 
 
@@ -229,22 +269,27 @@ e2e/package.json e2e/yarn.lock e2e/playwright.config.ts e2e/tsconfig.json
 
 
 def update_ci_relevant(paths):
-    """Whether a pull request touches anything Update CI's ordinary jobs cover."""
+    """Whether a pull request touches anything Update CI's ordinary jobs read."""
     return any(
         glob_match(pattern, path.decode("utf-8", "surrogateescape"))
         for path in paths
-        for pattern in UPDATE_CI_PATHS
+        for pattern in UPDATE_CI_PR_PATHS
     )
 
 
 def update_ci_group_relevant(paths):
     """Whether a merge group needs Update CI's ordinary jobs.
 
-    The pull request list, and every CI definition: a workflow, action or
-    script under .github/ (this file included) can change what any job runs.
+    The push list, and every CI definition: a workflow, action or script
+    under .github/ (this file included) can change what any job runs.
     """
-    return update_ci_relevant(paths) or any(
-        path.startswith(b".github/") for path in paths
+    return any(
+        path.startswith(b".github/")
+        or any(
+            glob_match(pattern, path.decode("utf-8", "surrogateescape"))
+            for pattern in UPDATE_CI_PATHS
+        )
+        for path in paths
     )
 
 
@@ -656,7 +701,8 @@ def plan(
     # Standalone proof even for metadata-only changes.
     flags["any"] |= event == "merge_group" or standalone
     if event == "pull_request" and paths is not None:
-        # What the workflow's path filter decided before; unknown impact runs.
+        # Only what the ordinary jobs read (UPDATE_CI_PR_PATHS), within the
+        # workflow's own pull_request path filter; unknown impact runs.
         flags["ordinary_update"] = flags["ordinary_update"] and update_ci_relevant(
             paths
         )
