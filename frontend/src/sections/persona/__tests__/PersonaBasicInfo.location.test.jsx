@@ -17,6 +17,9 @@ const formValues = (overrides = {}) => ({
   name: "angry_customer",
   description: "A customer who is angry about the product",
   language: "english",
+  personality: [{ value: "Friendly and cooperative" }],
+  communicationStyle: ["Direct and concise"],
+  accent: ["American"],
   ...overrides,
 });
 
@@ -58,7 +61,9 @@ describe("Persona create/edit form: Location", () => {
       languages: ["english"],
       multilingual: false,
       simulationType: "voice",
-      personality: [],
+      personality: ["Friendly and cooperative"],
+      communicationStyle: ["Direct and concise"],
+      accent: ["American"],
       conversationSpeed: [],
     });
 
