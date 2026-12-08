@@ -393,7 +393,8 @@ class TranscriptsView(InternalAPIView):
         if self.voice_call is not None:
             problem = _call_token_transcript_problem(data)
             if problem is not None:
-                return _gm.bad_request(problem)
+                refused: Response = _gm.bad_request(problem)
+                return refused
 
         # Bulk mode: {"transcripts": [{role, content, start_time_ms}, ...]}
         if "transcripts" in data:
@@ -892,7 +893,8 @@ class TemporalSignalView(InternalAPIView):
         # shared secret). PATCH duration_seconds has the same bound under a
         # call token.
         if duration_seconds > _MAX_CALL_DURATION_SECONDS:
-            return _gm.bad_request(_DURATION_TOO_LONG)
+            refused: Response = _gm.bad_request(_DURATION_TOO_LONG)
+            return refused
 
         if not workflow_id:
             # Construct from call_id as fallback
@@ -1004,7 +1006,8 @@ class LiveCallListenerTokenView(APIView):
         # The request's organization: gated here, and the scope of the lookup.
         user_organization = get_request_organization(request)
         if not user_organization:
-            return self.gm.not_found("Call not found")
+            refused: Response = self.gm.not_found("Call not found")
+            return refused
         denial = voice_sim_gate_response(user_organization)
         if denial is not None:
             return denial
@@ -1048,7 +1051,10 @@ class LiveCallListenerTokenView(APIView):
         ):
             room_name = stored_room
         elif stored_room and stored_room != room_name:
-            return self.gm.bad_request("Live listening is not available for this call")
+            unavailable: Response = self.gm.bad_request(
+                "Live listening is not available for this call"
+            )
+            return unavailable
 
         # Generate listener token (subscribe only, no publish)
         try:

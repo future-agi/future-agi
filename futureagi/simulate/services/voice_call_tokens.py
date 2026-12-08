@@ -62,6 +62,8 @@ def _now() -> int:
 def call_token_ttl(voice_settings: dict[str, Any] | None) -> int:
     """Seconds a call's token stays valid, from its voice settings."""
     minutes = (voice_settings or {}).get("max_call_duration_in_minutes")
+    if minutes is None:
+        return _DEFAULT_SECONDS
     try:
         seconds = int(float(minutes) * 60)
     except (TypeError, ValueError, OverflowError):
