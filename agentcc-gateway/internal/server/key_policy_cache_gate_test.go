@@ -97,7 +97,7 @@ func newCacheGateFixture(t *testing.T, settings *tenant.GuardrailConfig) cacheGa
 }
 
 func cacheGateSettings(check map[string]interface{}) *tenant.GuardrailConfig {
-	return &tenant.GuardrailConfig{KeyPolicies: []*tenant.KeyGuardrailPolicy{{ID: "selected-policy", Name: "selected policy", Mode: "enforce", KeyIDs: []string{"key_1"}, Checks: map[string]*tenant.GuardrailCheck{"request-gate": {Enabled: true, Action: "block", Config: check}}}}}
+	return &tenant.GuardrailConfig{KeyPolicies: []*tenant.KeyGuardrailPolicy{{ID: "selected-policy", Name: "selected policy", Mode: "enforce", KeyIDs: []string{"cfg_1"}, Checks: map[string]*tenant.GuardrailCheck{"request-gate": {Enabled: true, Action: "block", Config: check}}}}}
 }
 
 func TestCacheGateRequestDependentAdmission(t *testing.T) {

@@ -73,6 +73,7 @@ type Server struct {
 	shadowFlusher       *routing.ShadowFlusher
 	scheduler           *scheduled.Scheduler
 	closeMCP            func()
+	onCloseStep         func(name string) // tests: called after each close step of Shutdown
 	router              *Router
 	internalInspections []RouteInspection
 	ready               atomic.Bool
@@ -667,6 +668,10 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	batchHandler := func(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, map[string]string, error) {
 		rc := models.AcquireRequestContext()
 		rc.Inspection = models.NewInspectionState(batchInspection)
+		// One request id per (batch, item), the same on every replica: the item's
+		// request log is stored once per request id downstream, so a record of the
+		// same item is never stored or metered twice.
+		rc.RequestID = batch.ItemRequestID(ctx)
 		rc.Model = req.Model
 		rc.Request = req
 		rc.IsStream = false // batch requests are non-streaming
@@ -699,7 +704,18 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		rc.Release()
 		return resp, meta, err
 	}
-	s.batchProcessor = batch.NewProcessor(batchHandler)
+	if redisClient != nil {
+		// Batches live in Redis, so a request that reaches another replica still finds them.
+		batchPrefix := cfg.Redis.Prefix
+		if batchPrefix == "" {
+			batchPrefix = "agentcc:"
+		}
+		s.batchProcessor = batch.NewSharedProcessor(batchHandler, batch.NewRedisStore(redisClient, batchPrefix+"batch:v1:"))
+		warnIfRedisEvicts(redisClient, "batch")
+	} else {
+		s.batchProcessor = batch.NewProcessor(batchHandler)
+		slog.Info("batches are kept in this replica's memory; enable redis so every replica can read and cancel them")
+	}
 	router.Handle("POST", "/-/batches", s.submitBatchHandler)
 	router.Handle("GET", "/-/batches/{batch_id}", s.getBatchHandler)
 	router.Handle("POST", "/-/batches/{batch_id}/cancel", s.cancelBatchHandler)
@@ -1254,10 +1270,22 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		s.clusterMgr.Stop()
 	}
 
+	// Stop starting batch items now. Let in-flight items write to Redis while
+	// the listeners and other workers stop, but not past the shutdown deadline.
+	if s.batchProcessor != nil && s.batchProcessor.Shared() {
+		s.batchProcessor.Stop()
+	}
+	drainBatches := func() error {
+		if s.batchProcessor == nil {
+			return nil
+		}
+		return s.batchProcessor.Drain(ctx)
+	}
+
 	// Stop video calls and release leases before closing shared Redis.
 	if s.videoWorker != nil {
 		if err := s.videoWorker.Stop(ctx); err != nil {
-			return err
+			return errors.Join(err, drainBatches())
 		}
 	}
 	// Stop async workers.
@@ -1278,29 +1306,61 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	if s.shadowFlusher != nil {
 		s.shadowFlusher.Close(ctx)
 	}
-	if err != nil {
-		return fmt.Errorf("shutdown error: %w", err)
+	// A listener or batch drain that ran out of time is reported, but never
+	// skips the closes below: they release what the process still holds.
+	shutdownErr := errors.Join(err, drainBatches())
+	if shutdownErr != nil {
+		slog.Warn("shutdown: listeners or the batch drain did not finish in time; closing the remaining resources")
 	}
 
-	if s.videoAudit != nil {
-		s.videoAudit.Close()
-	}
-	if s.videoExporter != nil {
-		if exportErr := s.videoExporter.Shutdown(); exportErr != nil {
-			slog.Warn("video trace exporter shutdown failed")
+	for _, step := range s.closeSteps() {
+		step.run()
+		if s.onCloseStep != nil {
+			s.onCloseStep(step.name)
 		}
-	}
-	if s.handlers.videoService != nil {
-		if closeErr := s.handlers.videoService.Close(); closeErr != nil {
-			slog.Warn("video artifact store close failed")
-		}
-	}
-	if err := s.registry.Close(); err != nil {
-		slog.Warn("error closing registry", "error", err)
 	}
 
+	if shutdownErr != nil {
+		return fmt.Errorf("shutdown error: %w", shutdownErr)
+	}
 	slog.Info("gateway shut down cleanly")
 	return nil
+}
+
+type closeStep struct {
+	name string
+	run  func()
+}
+
+// closeSteps are the closes that follow the listener stop and the batch drain,
+// in order. Each one is independent: a failure is logged and the next still runs.
+func (s *Server) closeSteps() []closeStep {
+	return []closeStep{
+		{"video_audit", func() {
+			if s.videoAudit != nil {
+				s.videoAudit.Close()
+			}
+		}},
+		{"video_exporter", func() {
+			if s.videoExporter != nil {
+				if exportErr := s.videoExporter.Shutdown(); exportErr != nil {
+					slog.Warn("video trace exporter shutdown failed")
+				}
+			}
+		}},
+		{"video_service", func() {
+			if s.handlers.videoService != nil {
+				if closeErr := s.handlers.videoService.Close(); closeErr != nil {
+					slog.Warn("video artifact store close failed")
+				}
+			}
+		}},
+		{"registry", func() {
+			if err := s.registry.Close(); err != nil {
+				slog.Warn("error closing registry", "error", err)
+			}
+		}},
+	}
 }
 
 // servingInfo describes the listeners for /-/config: port and scheme are the
@@ -1466,6 +1526,64 @@ func (s *Server) metricsHandler(w http.ResponseWriter, r *http.Request) {
 
 // Batch API handlers.
 
+// The control plane sets batchOwnerHeader to the organization it acts for.
+// Direct admin clients can omit it on submit, read and cancel.
+const batchOwnerHeader = "X-Agentcc-Batch-Owner"
+
+// Called only after checkAdminAuth. These routes authenticate the gateway admin
+// bearer, not a tenant API key. Scope the fallback to that exact credential
+// without storing the bearer. NUL cannot appear in an HTTP header value, so an
+// explicit owner cannot alias this namespace (or change existing keyed IDs).
+func batchOwner(r *http.Request) string {
+	if owner := r.Header.Get(batchOwnerHeader); owner != "" {
+		return owner
+	}
+	return "\x00admin:" + auth.HashKey(r.Header.Get("Authorization"))
+}
+
+// batchIdempotencyKeyHeader optionally names a submit. A resubmit with the same
+// key and owner returns the batch submitted first (same batch_id) and runs
+// nothing new, on any replica, for 24 hours or while the batch is stored (with
+// Redis; without it, while the replica holding the batch keeps it). The same
+// key with other requests answers 422. Send it so that a submit whose
+// answer was lost (a timeout, or 202 "outcome_unknown") can be resubmitted
+// without the work running, or being charged, twice.
+const batchIdempotencyKeyHeader = "Idempotency-Key"
+
+// validIdempotencyKey accepts a key of printable ASCII, at most
+// batch.IdempotencyKeyMaxLen bytes long.
+func validIdempotencyKey(key string) bool {
+	if len(key) > batch.IdempotencyKeyMaxLen {
+		return false
+	}
+	for i := 0; i < len(key); i++ {
+		if key[i] < 0x20 || key[i] > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+// writeBatchStoreUnavailable answers 503 when the shared batch store cannot be
+// read or written. For a read or a cancel it must not look like "not found": the
+// batch may exist. For a submit it is used only when the batch is known never to
+// run: it was never confirmed (so it can never be claimed), or its discard was
+// applied while it was still unaccepted. With an Idempotency-Key the first case
+// is not enough (the key's id may name an earlier, accepted batch): a keyed
+// submit gets this answer only when the discard was applied, or when its
+// requests could not be encoded (nothing was written or read). The caller may then submit again without any
+// item being sent twice; every other submit failure answers outcome_unknown
+// with the batch id. The error text is logged but not returned, as it can name
+// store internals.
+func writeBatchStoreUnavailable(w http.ResponseWriter, err error) {
+	slog.Warn("batch store unavailable", "error", err)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"error": "batch store unavailable, try again",
+	})
+}
+
 func (s *Server) submitBatchHandler(w http.ResponseWriter, r *http.Request) {
 	if !s.checkAdminAuth(w, r) {
 		return
@@ -1473,6 +1591,16 @@ func (s *Server) submitBatchHandler(w http.ResponseWriter, r *http.Request) {
 	// Batch results belong to the administrator, not an API-key organization.
 	if err := s.handlers.resultNetworkAdmission(r, nil); err != nil {
 		models.WriteError(w, err)
+		return
+	}
+	idempotencyKey := r.Header.Get(batchIdempotencyKeyHeader)
+	if !validIdempotencyKey(idempotencyKey) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"error": fmt.Sprintf("%s must be printable ASCII of at most %d characters",
+				batchIdempotencyKeyHeader, batch.IdempotencyKeyMaxLen),
+		})
 		return
 	}
 	// Limit batch request body to 10MB to prevent OOM.
@@ -1501,7 +1629,45 @@ func (s *Server) submitBatchHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	b := s.batchProcessor.Submit(body.Requests, body.MaxConcurrency)
+	b, err := s.batchProcessor.SubmitWithKey(r.Context(), batchOwner(r), idempotencyKey, body.Requests, body.MaxConcurrency)
+	if errors.Is(err, batch.ErrIdempotencyKeyReused) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"error": batchIdempotencyKeyHeader + " was already used for a different batch request",
+		})
+		return
+	}
+	if errors.Is(err, batch.ErrIdempotencyKeyExpired) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"error": batchIdempotencyKeyHeader + " was already used for a batch that is no longer stored; nothing was submitted",
+		})
+		return
+	}
+	var unknown *batch.UnknownOutcomeError
+	if errors.As(err, &unknown) {
+		// The batch may have been accepted and may run. Not a "try again": the
+		// caller keeps the id and reads the batch first, so a resubmit cannot
+		// run the work twice.
+		slog.Warn("batch submission outcome unknown")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"batch_id": unknown.ID,
+			"status":   "outcome_unknown",
+			"error":    "the batch may have been accepted; read it with this batch_id before submitting again",
+		})
+		return
+	}
+	if err != nil {
+		// Here the batch is known never to run: it was never confirmed (and, with
+		// a key, its discard was applied), or the store ended it while it was
+		// still unaccepted. A resubmit is safe.
+		writeBatchStoreUnavailable(w, err)
+		return
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
@@ -1533,13 +1699,17 @@ func (s *Server) getBatchHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	b, ok := s.batchProcessor.Get(batchID)
-	if !ok {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusNotFound)
-		json.NewEncoder(w).Encode(map[string]interface{}{
-			"error": "batch not found",
-		})
+	b, err := s.batchProcessor.Lookup(r.Context(), batchOwner(r), batchID)
+	if err != nil {
+		if errors.Is(err, batch.ErrNotFound) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"error": "batch not found",
+			})
+			return
+		}
+		writeBatchStoreUnavailable(w, err)
 		return
 	}
 
@@ -1592,13 +1762,17 @@ func (s *Server) cancelBatchHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	b, ok := s.batchProcessor.Cancel(batchID)
-	if !ok {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusNotFound)
-		json.NewEncoder(w).Encode(map[string]interface{}{
-			"error": "batch not found",
-		})
+	b, err := s.batchProcessor.CancelByID(r.Context(), batchOwner(r), batchID)
+	if err != nil {
+		if errors.Is(err, batch.ErrNotFound) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"error": "batch not found",
+			})
+			return
+		}
+		writeBatchStoreUnavailable(w, err)
 		return
 	}
 
