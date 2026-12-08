@@ -75,6 +75,9 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     "/api/public/ingestion",
     # A single-span ingest request carries raw span content, before PII redaction.
     "/tracer/observation-span/create_otel_span/",
+    # A Skills library search carries the text typed into the search box. Only
+    # this route: the whole /model-hub/skills/ tree would cover every sub-route.
+    "/model-hub/skills/search/",
 )
 
 
@@ -102,8 +105,24 @@ def is_skill_library_path(path: str) -> bool:
     return path.rstrip("/") == "/model-hub/skills"
 
 
-def is_skill_content_search(request: HttpRequest) -> bool:
-    return is_skill_library_path(request.path_info) and "content_search" in request.GET
+def is_skill_library_search_path(path: str) -> bool:
+    return path.rstrip("/") == "/model-hub/skills/search"
+
+
+# Search-box text the library collection may still receive in its query.
+_SKILL_LIBRARY_TEXT_PARAMS = ("search", "content_search")
+
+
+def is_skill_library_private_query(request: HttpRequest) -> bool:
+    """Whether typed library search text can be in this request's query or in
+    its response: every library search, and the collection when its query
+    holds search text. Neither query nor response is recorded then."""
+    path = request.path_info
+    if is_skill_library_search_path(path):
+        return True
+    return is_skill_library_path(path) and any(
+        name in request.GET for name in _SKILL_LIBRARY_TEXT_PARAMS
+    )
 
 
 def _safe_json(value: Any, max_size: int = DEFAULT_MAX_BODY_SIZE) -> str:
@@ -288,10 +307,10 @@ class OTelContextMiddleware:
             url = request.build_absolute_uri(request.path)
             span.set_attribute("http.url", url)
 
-            # A file-search phrase and the excerpts it finds are private text.
+            # Library search text and the excerpts it finds are private text.
             # Also overwrite URL attributes populated by HTTP instrumentation.
-            file_search = is_skill_content_search(request)
-            if file_search:
+            private_text = is_skill_library_private_query(request)
+            if private_text:
                 span.set_attribute("http.target", request.path)
                 span.set_attribute("url.full", url)
                 span.set_attribute("url.query", "[REDACTED]")
@@ -307,7 +326,7 @@ class OTelContextMiddleware:
             # Request body
             if (
                 self.capture_request_body
-                and not file_search
+                and not private_text
                 and not is_sensitive_body_path(request.path)
                 and request.body
             ):
@@ -374,7 +393,7 @@ class OTelContextMiddleware:
             should_capture = (
                 (self.capture_response_body or (is_error and self.capture_response_on_error))
                 and not is_sensitive_body_path(request.path)
-                and not is_skill_content_search(request)
+                and not is_skill_library_private_query(request)
             )
 
             if should_capture and hasattr(response, "content"):

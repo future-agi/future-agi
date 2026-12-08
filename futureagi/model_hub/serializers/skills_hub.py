@@ -179,15 +179,19 @@ class ContentSearchText(s.CharField):
             raise s.ValidationError(str(exc)) from exc
 
 
-class SkillLibraryQuery(LibraryQuery):
+# Text typed into the library search box. It travels only in the body of
+# POST /model-hub/skills/search/, never in a URL.
+LIBRARY_TEXT_FIELDS = ("search", "content_search")
+
+# GET /model-hub/skills/ has accepted name search since v1.60.0, so it stays as a
+# deprecated input, kept out of logs and traces on that path. Set this to False
+# to refuse it there like content_search; nothing else needs to change.
+LIBRARY_GET_ACCEPTS_SEARCH = True
+
+
+class SkillLibraryFilters(LibraryQuery):
     """Skill-only filters; agent contexts share LibraryQuery but have no frontmatter."""
 
-    content_search = ContentSearchText(
-        min_length=limits.MIN_CONTENT_QUERY,
-        max_length=limits.MAX_CONTENT_QUERY,
-        required=False,
-        help_text="Literal text in eligible latest-version files. Narrow large searches with other filters.",
-    )
     latest_test_failed = s.BooleanField(required=False)
     no_runtime_load_days = s.IntegerField(
         min_value=1, max_value=30, required=False,
@@ -265,6 +269,35 @@ class SkillLibraryQuery(LibraryQuery):
                 {"frontmatter_value": "Leave the value empty for presence matches."}
             )
         return attrs
+
+
+class SkillLibraryQuery(SkillLibraryFilters):
+    """GET /model-hub/skills/: filters, sort and paging, which a page URL may hold.
+
+    Typed search text belongs in POST /model-hub/skills/search/.
+    """
+
+    # DRF drops an inherited field that a subclass sets to None.
+    search = (  # type: ignore[assignment]
+        s.CharField(
+            required=False,
+            allow_blank=True,
+            help_text="Deprecated: send it in the body of POST /model-hub/skills/search/.",
+        )
+        if LIBRARY_GET_ACCEPTS_SEARCH
+        else None
+    )
+
+
+class SkillLibrarySearchRequest(SkillLibraryFilters):
+    """POST /model-hub/skills/search/ body: the library query with typed text."""
+
+    content_search = ContentSearchText(
+        min_length=limits.MIN_CONTENT_QUERY,
+        max_length=limits.MAX_CONTENT_QUERY,
+        required=False,
+        help_text="Literal text in eligible latest-version files. Narrow large searches with other filters.",
+    )
 
 
 class SelectorQuery(HubSerializer):

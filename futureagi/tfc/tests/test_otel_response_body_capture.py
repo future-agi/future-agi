@@ -4,9 +4,11 @@ import json
 from unittest.mock import MagicMock
 
 import pytest
+import structlog
 from django.http import HttpResponse, JsonResponse, StreamingHttpResponse
 from django.test import RequestFactory
 
+from tfc.logging.middleware import CallbackRequestMiddleware
 from tfc.telemetry.middleware import (
     SENSITIVE_BODY_PATH_PREFIXES,
     OTelContextMiddleware,
@@ -94,6 +96,99 @@ def test_file_search_never_records_query_or_response(settings, monkeypatch, stat
     assert "http.query_params" not in attributes
     assert "http.response.body" not in attributes
     assert marker not in str(span.set_attribute.call_args_list)
+
+
+LIBRARY_SEARCH = "/model-hub/skills/search/"
+
+
+@pytest.mark.parametrize("path", [LIBRARY_SEARCH, LIBRARY_SEARCH.rstrip("/")])
+@pytest.mark.parametrize("status", [200, 400])
+def test_library_search_records_no_body_query_or_response(
+    settings, monkeypatch, path, status
+):
+    settings.OTEL_CAPTURE_REQUEST_BODY = True
+    settings.OTEL_CAPTURE_RESPONSE_BODY = True
+    settings.OTEL_CAPTURE_RESPONSE_BODY_ON_ERROR = True
+    marker = "synthetic-library-search-marker"
+    request = RequestFactory().post(
+        f"{path}?search={marker}",
+        data=json.dumps({"search": marker, "content_search": marker}),
+        content_type="application/json",
+    )
+    response = JsonResponse({"snippet": marker}, status=status)
+    span = MagicMock()
+    span.is_recording.return_value = True
+    monkeypatch.setattr("opentelemetry.trace.get_current_span", lambda: span)
+    structlog.contextvars.clear_contextvars()
+    try:
+        assert OTelContextMiddleware(lambda req: response)(request) is response
+        # Every log record of the request carries this bound context.
+        bound = structlog.contextvars.get_contextvars()
+    finally:
+        structlog.contextvars.clear_contextvars()
+    attributes = _attributes(span)
+    assert attributes["http.status_code"] == status
+    assert attributes["url.query"] == "[REDACTED]"
+    for name in ("http.request.body", "http.response.body", "http.query_params"):
+        assert name not in attributes
+    assert marker not in str(span.set_attribute.call_args_list)
+    assert marker not in str(bound)
+    # The request line in request_started, request_finished and request_failed.
+    assert CallbackRequestMiddleware.format_request(request) == f"POST {path}"
+
+
+@pytest.mark.parametrize(
+    "path,private",
+    [
+        ("/model-hub/skills/", True),
+        ("/model-hub/skills", True),
+        ("/model-hub/skills/contexts/", False),
+        ("/tracer/example/", False),
+    ],
+)
+def test_name_search_query_is_dropped_only_on_the_library(
+    settings, monkeypatch, path, private
+):
+    settings.OTEL_CAPTURE_RESPONSE_BODY = True
+    marker = "synthetic-name-search-marker"
+    request = RequestFactory().get(path, {"search": marker, "page": 1})
+    response = JsonResponse({"result": "ordinary"})
+    span = MagicMock()
+    span.is_recording.return_value = True
+    monkeypatch.setattr("opentelemetry.trace.get_current_span", lambda: span)
+    try:
+        OTelContextMiddleware(lambda req: response)(request)
+    finally:
+        structlog.contextvars.clear_contextvars()
+    attributes = _attributes(span)
+    assert (attributes.get("url.query") == "[REDACTED]") is private
+    assert ("http.query_params" in attributes) is not private
+    assert ("http.response.body" in attributes) is not private
+    assert (marker in str(attributes)) is not private
+    assert (marker in CallbackRequestMiddleware.format_request(request)) is not private
+
+
+@pytest.mark.parametrize(
+    "path,private",
+    [
+        (LIBRARY_SEARCH, True),
+        ("/model-hub/skills/", True),
+        ("/model-hub/skills/contexts/", False),
+    ],
+)
+def test_instrumentation_hooks_scrub_library_urls(path, private):
+    from tfc.telemetry.naming import django_request_hook, django_response_hook
+
+    marker = "synthetic-hook-marker"
+    request = RequestFactory().post(f"{path}?search={marker}")
+    span = MagicMock()
+    django_request_hook(span, request)
+    django_response_hook(span, request, JsonResponse({}))
+    attributes = _attributes(span)
+    assert (attributes.get("url.query") == "[REDACTED]") is private
+    if private:
+        assert attributes["http.target"] == attributes["url.full"] == path
+    assert marker not in str(attributes)
 
 
 @pytest.mark.parametrize("path", EXCLUDED_PATHS)

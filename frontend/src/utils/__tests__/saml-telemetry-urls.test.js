@@ -283,6 +283,86 @@ describe("known Sentry protocol URL fields", () => {
     expect(scrubSamlSpan(span)).toEqual(span);
   });
 
+  it.each([
+    [
+      "https://api.example.invalid/model-hub/skills/?search=synthetic-private-name&page=2",
+      "https://api.example.invalid/model-hub/skills/?page=2",
+    ],
+    ["/model-hub/skills?Search=synthetic-private-name", "/model-hub/skills"],
+    [
+      "https://api.example.invalid/backend/model-hub/skills/?%73earch=synthetic-private-name",
+      "https://api.example.invalid/backend/model-hub/skills/",
+    ],
+    [
+      "GET /model-hub/skills/?tag=support&search=synthetic-private-name",
+      "GET /model-hub/skills/?tag=support",
+    ],
+    [
+      "https://app.example.invalid/dashboard/skills?search=synthetic-private-name&sort=name",
+      "https://app.example.invalid/dashboard/skills?sort=name",
+    ],
+    [
+      "/dashboard/skills/?page=2#search=synthetic-private-name",
+      "/dashboard/skills/?page=2",
+    ],
+  ])("drops the library search text from %s", (input, expected) => {
+    expect(scrubProtocolUrl(input)).toBe(expected);
+    expect(scrubProtocolUrl(expected)).toBe(expected);
+  });
+
+  it.each([
+    "/model-hub/skills/contexts/?search=policy",
+    "https://api.example.invalid/simulate/agent-definitions/?search=Reader&page=1",
+    "/dashboard/skills/contexts?search=policy",
+    "/dashboard/skills/skill-1?search=policy",
+    "/model-hub/skillset/?search=policy",
+    "/dashboard/observe?search=policy",
+  ])("keeps search on a path outside the library: %s", (value) => {
+    expect(scrubProtocolUrl(value)).toBe(value);
+  });
+
+  it("drops the library search text from navigation breadcrumbs", () => {
+    expect(
+      scrubSamlBreadcrumb({
+        category: "navigation",
+        data: {
+          from: "/dashboard/skills?search=synthetic-private-name&tag=support",
+          to: "/dashboard/skills?tag=support",
+        },
+      }).data,
+    ).toEqual({
+      from: "/dashboard/skills?tag=support",
+      to: "/dashboard/skills?tag=support",
+    });
+  });
+
+  it("drops a standalone search query only beside a library URL", () => {
+    const marker = "synthetic-private-name";
+    expect(
+      scrubSamlTelemetryEvent({
+        request: {
+          url: "/model-hub/skills/",
+          query_string: `search=${marker}&page=2`,
+        },
+      }).request,
+    ).toEqual({ url: "/model-hub/skills/" });
+    expect(
+      scrubSamlSpan({
+        data: {
+          "url.full": `https://app.example.invalid/dashboard/skills?search=${marker}`,
+          "url.query": `?search=${marker}`,
+        },
+      }).data,
+    ).toEqual({ "url.full": "https://app.example.invalid/dashboard/skills" });
+    const other = {
+      request: {
+        url: "/model-hub/skills/contexts/",
+        query_string: [["search", "policy"]],
+      },
+    };
+    expect(scrubSamlTelemetryEvent(other)).toEqual(other);
+  });
+
   it("removes file searches from breadcrumb messages", () => {
     const marker = "synthetic-private-phrase";
     expect(

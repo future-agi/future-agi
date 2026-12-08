@@ -264,8 +264,9 @@ SkillCard.propTypes = {
   traces: PropTypes.bool,
 };
 
-// Another workspace or user starts a fresh library: the file-text phrase, which
-// lives only in memory, the agent name and any open dialog never carry over.
+// Another workspace or user starts a fresh library: the search text and the
+// file-text phrase, which live only in memory, the agent name and any open
+// dialog never carry over.
 export default function SkillsLibraryView() {
   const { canWrite, scopeKey } = useSkillsAccess();
   return <ScopedLibrary key={scopeKey} canWrite={canWrite} />;
@@ -316,9 +317,9 @@ function ScopedLibrary({ canWrite }) {
     );
   };
 
-  // The URL is the source of truth: the request, the Show select, the agent
-  // picker, the panel rows and the chips are all read from it.
-  const search = params.get("search") || "";
+  // The URL is the source of truth for the filters, sort and paging: the
+  // request, the Show select, the agent picker, the panel rows and the chips
+  // are all read from it. Text typed into the search box never goes in it.
   const paramsKey = params.toString();
   const filters = useMemo(
     () => readFilters(new URLSearchParams(paramsKey), { traces }),
@@ -339,38 +340,40 @@ function ScopedLibrary({ canWrite }) {
     ? requestedPageSize
     : LIMITS.DEFAULT_PAGE_SIZE;
   // The submitted file-text phrase, held in memory only. Until it is
-  // submitted, the typed text is a name search: after the pause it is written
-  // to `search` and sent as `search`, like any other name search.
+  // submitted, the typed text is a name search: after the pause it is sent
+  // as `search`, like any other name search.
   const [content, setContent] = useState("");
   // The agent last picked, or named once suggestions found it, so its name
   // outlives the suggestions.
   const [chosenAgent, setChosenAgent] = useState(null);
   const [filterOpen, setFilterOpen] = useState(false);
 
-  // The search box writes `search` after a pause; the list reads the URL.
-  const [term, setTerm] = useState(search);
+  // The box's text and the name search it last applied. Like the file phrase,
+  // and like the search boxes on the other lists, they live in memory only
+  // and travel in the request body, never in the URL. An old link's ?search=
+  // fills the box once and is then removed from the address.
+  const [term, setTerm] = useState(() => params.get("search") || "");
+  const [search, setSearch] = useState(() => term.trim());
   const [phraseInvalid, setPhraseInvalid] = useState(false);
   const debouncedTerm = useDebounce(term.trim(), SEARCH_DELAY_MS);
-  // The search the URL last held or this box last wrote. The box follows the
-  // URL only when it changes from outside: a link, Clear filters, going back.
-  const lastSearch = useRef(search);
   useEffect(() => {
-    if (search === lastSearch.current) return;
-    lastSearch.current = search;
-    setTerm(search);
-  }, [search]);
+    if (params.has("search")) changeParams({ search: null }, false);
+    // Once, on mount; changeParams is rebuilt every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // The paused text becomes the name search, from the first page.
   useEffect(() => {
-    if (debouncedTerm === lastSearch.current.trim()) return;
-    lastSearch.current = debouncedTerm;
-    changeParams({ search: debouncedTerm });
+    if (debouncedTerm === search) return;
+    setSearch(debouncedTerm);
+    if (params.has("page")) changeParams({ page: null });
     // Runs on the paused value only; changeParams is rebuilt every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [debouncedTerm]);
   const fileSearch = contentSearchEnabled();
   const typed = termSize(term);
   // File text is searched on request only, never as you type: the term moves
-  // out of the URL into the in-memory phrase, and the name search it replaces
-  // is dropped, since the two would narrow each other.
+  // into the in-memory phrase, and the name search it replaces is dropped,
+  // since the two would narrow each other.
   const searchInsideFiles = () => {
     if (!validContentSearch(term)) {
       setPhraseInvalid(true);
@@ -378,9 +381,9 @@ function ScopedLibrary({ canWrite }) {
     }
     setContent(term.trim());
     setPhraseInvalid(false);
-    lastSearch.current = "";
     setTerm("");
-    changeParams({ search: null });
+    setSearch("");
+    changeParams({ page: null });
   };
 
   const query = useSkillsList({
@@ -523,9 +526,9 @@ function ScopedLibrary({ canWrite }) {
     setContent("");
     setChosenAgent(null);
     setPhraseInvalid(false);
-    lastSearch.current = "";
     setTerm("");
-    changeParams({ search: null, state: null, ...clearedFilterParams() });
+    setSearch("");
+    changeParams({ state: null, ...clearedFilterParams() });
   };
   // The chips row's Clear: every filter, the file phrase and the agent. The
   // search box keeps its text.

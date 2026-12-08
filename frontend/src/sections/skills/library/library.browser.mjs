@@ -333,6 +333,9 @@ function buildList(options, mode) {
 const listCache = new Map();
 export function useSkillsList(request) {
   const options = request || {};
+  // The checks read the last list request here: the search text goes out in
+  // the request only, never in the page URL.
+  window.__skillsListRequest = options;
   const mode = fixtureMode();
   const key = mode + "|" + JSON.stringify(options);
   if (!listCache.has(key)) listCache.set(key, buildList(options, mode));
@@ -695,6 +698,15 @@ const clearChipsButton = (page) => page.locator('[data-filter-chips-action="clea
 const fileSearchOffer = (page) => page.getByRole("button", { name: /^Search inside files for/ });
 const urlParam = (page, key, value) =>
   page.waitForFunction(([name, expected]) => new URLSearchParams(location.search).get(name) === expected, [key, value]);
+// The fixture records the library's last list request (camelCase useSkillsList params).
+const listRequest = (page, key, value) =>
+  page.waitForFunction(([name, expected]) => (window.__skillsListRequest || {})[name] === expected, [key, value]);
+// Typed text never goes in the page URL, neither as `search` nor anywhere else in it.
+async function assertTextNotInUrl(page, text) {
+  const search = await page.evaluate(() => location.search);
+  assert.equal(new URLSearchParams(search).has("search"), false, "the page URL holds search");
+  assert.equal(decodeURIComponent(search.replaceAll("+", " ")).includes(text), false, "the page URL holds the typed text");
+}
 
 async function settle(page) {
   await page.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => {});
@@ -722,11 +734,13 @@ async function openDefault(page, origin, query = {}) {
   await rowLink(page, "handoff-checklist").waitFor();
 }
 
-// The box writes `search` to the URL after a 500 ms pause in typing.
+// The box sends `search` with the list request after a 500 ms pause in
+// typing, and never writes it to the page URL.
 async function searchFor(page, text, delay) {
   await searchBox(page).click();
   await page.keyboard.type(text, { delay });
-  await urlParam(page, "search", text);
+  await listRequest(page, "search", text);
+  await assertTextNotInUrl(page, text);
 }
 
 async function clearSearch(page, delay) {
@@ -738,7 +752,7 @@ async function clearSearch(page, delay) {
     await page.keyboard.press("Backspace");
     if (delay) await page.waitForTimeout(delay);
   }
-  await urlParam(page, "search", null);
+  await listRequest(page, "search", "");
   await rowLink(page, "gift-wrapping").waitFor();
 }
 
@@ -895,8 +909,12 @@ async function previewScenes(origin) {
     }, page);
 
     await scene("09 empty search", async () => {
+      // An old link's ?search= fills the box once and then leaves the URL.
       await openLibrary(page, origin, { search: "pricing-matrix" });
       await page.getByText('No skills match "pricing-matrix"').first().waitFor();
+      await urlParam(page, "search", null);
+      check((await searchBox(page).inputValue()) === "pricing-matrix", "09: the link's search did not fill the box");
+      await assertTextNotInUrl(page, "pricing-matrix");
       await shoot(page, "09-empty-search.png");
       check((await page.getByRole("button", { name: "Clear filters" }).count()) === 1, "09: no Clear filters button");
     }, page);
@@ -924,15 +942,18 @@ async function fileSearchScenes(origin) {
       await searchBox(page).click();
       await page.keyboard.type(phrase, { delay: 40 });
       await fileSearchOffer(page).waitFor();
-      // Until it is submitted, the typed text is a name search.
-      await urlParam(page, "search", phrase);
+      // Until it is submitted, the typed text is a name search, sent in the request only.
+      await listRequest(page, "search", phrase);
+      await assertTextNotInUrl(page, phrase);
       await rowLink(page, "gift-wrapping").waitFor({ state: "detached" });
       await rowLink(page, "returns-desk").waitFor();
       await shoot(page, "flag-on-11-search-inside-files.png");
 
       await fileSearchOffer(page).click();
       await chip(page, "content_search").waitFor();
-      await urlParam(page, "search", null);
+      await listRequest(page, "contentSearch", phrase);
+      await listRequest(page, "search", "");
+      await assertTextNotInUrl(page, phrase);
       await page.getByText(/^SKILL\.md \(v4\)/).first().waitFor();
       await page.getByText("Files in 1 skill weren't searched.").first().waitFor();
       await shoot(page, "flag-on-12-file-matches.png");

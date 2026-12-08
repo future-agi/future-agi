@@ -102,9 +102,10 @@ function useSkillsQuery(
   });
 }
 
-// Frontmatter params travel only with a key; the server rejects an op or value alone.
-// Evidence params travel only when set: the server rejects an empty one.
-const listParams = ({
+// The library request body. Frontmatter fields travel only with a key; the
+// server rejects an op or value alone. Evidence fields travel only when set:
+// the server rejects an empty one.
+const listBody = ({
   frontmatterKey,
   frontmatterOp,
   frontmatterValue,
@@ -132,17 +133,24 @@ const listParams = ({
     : {}),
 });
 
+// Every library read is a POST to /model-hub/skills/search/ with all of its
+// fields in the JSON body, so text typed into a search box never enters a URL.
+// There is one path: no GET, with or without text.
 // The library keeps its rows on screen while a search, filter or page loads;
 // the table dims them instead of going back to a skeleton.
 export function useSkillsList(params = {}) {
-  return useSkillsQuery(
-    skillsKeys.list(params),
-    endpoints.list,
-    mapSkillLibraryPage,
-    listParams(params),
-    true,
-    true,
-  );
+  const body = listBody(params);
+  return useSkillV11Query({
+    parts: ["legacy", ...skillsKeys.list(params).slice(1)],
+    load: async ({ signal, headers }) => {
+      const response = await axios.post(endpoints.search(), body, {
+        signal,
+        headers,
+      });
+      return mapSkillLibraryPage(result(response));
+    },
+    keepPrevious: true,
+  });
 }
 // Suggestions for the library's "Used by" agent picker: the first 25 agents
 // whose name matches. Read under the Skills scope, so a workspace or user

@@ -71,10 +71,14 @@ def test_library_content_and_overflow_match_schema(client, hub_skill, publish_sk
     from model_hub.services.skills_hub import limits
 
     publish_skill(hub_skill)
-    matched = assert_contract(client.get(BASE, {"content_search": "request"}))
+    search = BASE + "search/"
+    body = {"content_search": "request"}
+    matched = assert_contract(client.post(search, body, format="json"))
     assert len(matched["results"][0]["content_matches"]) == 1
+    assert_contract(client.post(search, {"sort": "sideways"}, format="json"))
+    assert_contract(client.get(BASE, {"content_search": "request"}))
     monkeypatch.setattr(limits, "MAX_CONTENT_FILES", 0)
-    overflow = client.get(BASE, {"content_search": "request"})
+    overflow = client.post(search, body, format="json")
     assert overflow.status_code == 503 and overflow.data["code"] == "content_search_too_large"
     assert_contract(overflow)
 

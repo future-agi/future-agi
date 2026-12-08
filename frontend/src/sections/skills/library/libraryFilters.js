@@ -9,13 +9,14 @@ import {
  * the agent picker and the chips row see them. The URL is the source of
  * truth: every control and every chip is computed from the same params with
  * readFilters, so the chips always equal what was sent. The search box
- * (`search`), sort and paging are not filters. The file-text phrase never
- * goes in the URL; the view keeps it in memory and passes it in.
+ * (`search`), sort and paging are not filters. Neither the search box text
+ * nor the file-text phrase goes in the URL; the view keeps them in memory
+ * and passes them in.
  */
 
-// File-text search sends the phrase as a query parameter on the skills list.
-// Build with VITE_SKILL_CONTENT_SEARCH=on only for a deployment whose ingress
-// and APM logs drop that query string; the browser cannot check this.
+// File-text search sends the phrase only in the JSON body of the library
+// request (POST /model-hub/skills/search/), never in a URL. It is offered only
+// in a build with VITE_SKILL_CONTENT_SEARCH=on.
 export const contentSearchEnabled = () =>
   import.meta.env.VITE_SKILL_CONTENT_SEARCH === "on";
 
