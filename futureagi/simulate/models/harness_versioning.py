@@ -319,6 +319,13 @@ class HarnessLockedVersion(BaseModel):
     suite_version = models.ForeignKey(
         HarnessSuiteVersion, on_delete=models.RESTRICT, related_name="+"
     )
+    source_release_lock = models.ForeignKey(
+        "simulate.HarnessReleaseLock",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
     # "2026.11.1": the month it was locked in, then its count in that month.
     label = models.CharField(max_length=32)
     locked_at = models.DateTimeField()
@@ -341,6 +348,18 @@ class HarnessLockedVersion(BaseModel):
     # these: a read never recounts them.
     train_count = models.PositiveIntegerField()
     test_count = models.PositiveIntegerField()
+    # For an environment started from a ready one: the ready release whose own split the
+    # lock took, and whether its scores are comparable with every other lock of that
+    # release. They are when the environment runs the ready scenarios unchanged; a copy
+    # or an edit of them starts a new comparison line. Both null for any other lock.
+    ready_release = models.ForeignKey(
+        "simulate.HarnessSuiteRelease",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    comparable_with_ready = models.BooleanField(null=True, blank=True)
 
     class Meta:
         db_table = "simulate_harness_locked_version"

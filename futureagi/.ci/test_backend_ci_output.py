@@ -615,6 +615,14 @@ class QueueRunnerTest(unittest.TestCase):
                 # The backend shards' off-pool guard also runs on any
                 # self-hosted runner: a check of where it runs, not a request.
                 text = text.replace("runner.environment == 'self-hosted'", "")
+                # A YAML comment requests nothing. devflow-train.yml documents its
+                # runner variable in comments; that variable never applies to a
+                # pull request (test_devflow_train.py RunnerChoice pins the guard).
+                text = "\n".join(
+                    line
+                    for line in text.splitlines()
+                    if not line.lstrip().startswith("#")
+                )
                 # A runner label, not prose (release notes mention self-hosted installs).
                 self.assertNotRegex(
                     text,

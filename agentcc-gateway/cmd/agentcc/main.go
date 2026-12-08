@@ -140,6 +140,9 @@ func main() {
 	// lifecycle routes still need a store, while /v1 auth remains controlled
 	// by cfg.Auth.Enabled.
 	keyStore := auth.NewKeyStore(cfg.Auth)
+	if redisCreditStore != nil {
+		keyStore.SetLegacyConfigBalanceCheck(legacyConfigBalanceCheck(redisCreditStore))
+	}
 	var plugins []pipeline.Plugin
 
 	// Create IP ACL plugin (priority 10: runs before auth). It is always
@@ -180,6 +183,7 @@ func main() {
 
 	// Create budget plugin.
 	var budgetPlugin *budgetplugin.Plugin
+	var startupRestore *budgetplugin.StartupRestore
 	if cfg.Budgets.Enabled {
 		tracker := budgetpkg.NewTracker(cfg.Budgets)
 		pricing := budgetplugin.NewPricingLookup(cfg.CostTracking.CustomPricing)
@@ -200,12 +204,22 @@ func main() {
 
 		// Seed budget counters from historical spend in Postgres (with retry).
 		if cfg.ControlPlane.URL != "" {
+			startupRestore = budgetPlugin.NewStartupRestore()
 			go func() {
 				period := budgetpkg.CanonicalPeriod(cfg.Budgets.DefaultPeriod)
 				load := func(period string) *tenant.SpendSummary {
 					return loadSpendSummary(cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, period)
 				}
+				// loadSpendSummary retries with backoff and returns nil once
+				// retries are exhausted; Restore(nil) then releases the waiting
+				// orgs with counters at zero. Restore runs once, before any
+				// second load, so tenant restores are not delayed by it.
 				summary := load(period)
+				// Tenant counters (including Redis) wait for config in startupRestore.
+				startupRestore.Restore(summary)
+				// The global org level is one counter for all orgs: seed it with
+				// their summed spend over its own period. seedGlobalOrgSpend skips
+				// a summary that is not for the current window.
 				if org := cfg.Budgets.Org; org != nil {
 					globalPeriod, globalSummary := period, summary
 					if org.Period != "" && budgetpkg.CanonicalPeriod(org.Period) != period {
@@ -213,27 +227,6 @@ func main() {
 						globalSummary = load(globalPeriod)
 					}
 					seedGlobalOrgSpend(tracker, globalPeriod, globalSummary)
-				}
-				if summary == nil {
-					return
-				}
-				for orgID, orgSpend := range summary.Orgs {
-					budgetPlugin.SeedOrgSpend(orgID, budgetplugin.OrgSpendSummary{
-						TotalSpend: orgSpend.TotalSpend,
-						PerKey:     orgSpend.PerKey,
-						PerUser:    orgSpend.PerUser,
-						PerModel:   orgSpend.PerModel,
-					})
-					// Also seed Redis if available.
-					if redisBudgetStore != nil {
-						redisBudgetStore.SeedSpend(orgID, "org", "", period, orgSpend.TotalSpend, orgSpend.PerModel)
-						for keyName, spend := range orgSpend.PerKey {
-							redisBudgetStore.SeedSpend(orgID, "key", keyName, period, spend, nil)
-						}
-						for userName, spend := range orgSpend.PerUser {
-							redisBudgetStore.SeedSpend(orgID, "user", userName, period, spend, nil)
-						}
-					}
 				}
 			}()
 		}
@@ -249,6 +242,7 @@ func main() {
 	var grEngine *guardrails.Engine
 	var policyStore *policy.Store
 	var onOrgConfigChange func(string) // called when an org config changes (e.g. invalidate guardrail cache)
+	var guardrailPlugin *guardrails.GuardrailPlugin
 	if cfg.Guardrails.Enabled {
 		guardrailRegistry := make(map[string]guardrails.Guardrail)
 
@@ -296,14 +290,7 @@ func main() {
 		// Build per-key guardrail policy store.
 		policyStore = policy.NewStore()
 		if keyStore != nil {
-			for _, k := range keyStore.List() {
-				// Find the key config to get guardrail policy.
-				for _, keyCfg := range cfg.Auth.Keys {
-					if keyCfg.Name == k.Name && keyCfg.Guardrails != nil {
-						policyStore.Register(k.ID, keyCfg.Guardrails)
-					}
-				}
-			}
+			registerConfigKeyPolicies(policyStore, keyStore, cfg.Auth.Keys)
 		}
 
 		// Dynamic factory creates guardrails from org config for managed mode.
@@ -362,7 +349,7 @@ func main() {
 			return nil
 		}
 
-		guardrailPlugin := guardrails.NewPlugin(grEngine, guardrailRegistry, dynamicFactory, policyStore, tenantStore)
+		guardrailPlugin = guardrails.NewPlugin(grEngine, guardrailRegistry, dynamicFactory, policyStore, tenantStore)
 		plugins = append(plugins, guardrailPlugin)
 		onOrgConfigChange = func(orgID string) {
 			guardrailPlugin.InvalidateDynamicCache(orgID)
@@ -404,6 +391,11 @@ func main() {
 		cachePlugin := cacheplugin.New(cacheBackend, cfg.Cache.DefaultTTL)
 		// Requests on keys with guardrail key policies get their own entries.
 		cachePlugin.SetTenantStore(tenantStore)
+		if guardrailPlugin != nil {
+			// Key policies are also read from the org revision the
+			// guardrails serve each request, which can lag the store.
+			cachePlugin.SetKeyPolicySelection(guardrailPlugin)
+		}
 
 		if cfg.Cache.Semantic.Enabled {
 			semBackend, err := cache.NewSemanticBackend(cfg.Cache.Semantic)
@@ -553,6 +545,9 @@ func main() {
 		if alertingPlugin != nil {
 			alertingPlugin.InvalidateOrg(orgID)
 		}
+		if startupRestore != nil {
+			startupRestore.ConfigChanged(orgID)
+		}
 	}
 
 	// Create Prometheus metrics registry and plugin.
@@ -571,6 +566,11 @@ func main() {
 		})
 		plugins = append(plugins, promplugin.New(metricsRegistry, true))
 		slog.Info("prometheus metrics enabled")
+		// Before the server starts and before the change callback is
+		// registered, so no request or reload runs while it is set.
+		if guardrailPlugin != nil {
+			guardrailPlugin.SetMetrics(metricsRegistry)
+		}
 	}
 
 	// Create OTel plugin.
@@ -685,6 +685,29 @@ func main() {
 	// Start returns as soon as the shutdown begins. Wait for the rest of it
 	// (in-flight requests, the last request-log flush) before exiting.
 	<-shutdownDone
+}
+
+// legacyConfigBalanceCheck reports whether the credit store still holds a
+// balance under id. A lookup that fails counts as held, so the key it guards
+// stays refused rather than loading over a balance that may exist.
+func legacyConfigBalanceCheck(store *redisstate.CreditStore) func(id string) bool {
+	return func(id string) bool {
+		exists, ok := store.HasBalance(id)
+		return exists || !ok
+	}
+}
+
+// registerConfigKeyPolicies registers each config key's guardrail policy under
+// the id the keystore gave that key.
+func registerConfigKeyPolicies(store *policy.Store, keyStore *auth.KeyStore, keys []config.AuthKeyConfig) {
+	for _, k := range keyStore.List() {
+		// Find the key config to get guardrail policy.
+		for _, keyCfg := range keys {
+			if keyCfg.Name == k.Name && keyCfg.Guardrails != nil {
+				store.Register(k.ID, keyCfg.Guardrails)
+			}
+		}
+	}
 }
 
 // findRuleConfig extracts the Config map for a named guardrail rule.
