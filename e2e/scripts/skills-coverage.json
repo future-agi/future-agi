@@ -45,7 +45,9 @@
     "SKILLS-E2E-051"
   ],
   "campaign-sdk": [
-    "SKILLS-E2E-052",
+    "SKILLS-E2E-052"
+  ],
+  "campaign-installation-only": [
     "SKILLS-E2E-053"
   ],
   "campaign-cold": [

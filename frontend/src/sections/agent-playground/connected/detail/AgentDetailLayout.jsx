@@ -35,7 +35,12 @@ export default function AgentDetailLayout() {
   const { agentId, agent, query, versionId, selectVersion } = useAgentRoute();
   const { allowed: epochsAllowed } = useFeatureAllowed(CAPABILITY.FIX_MY_AGENT);
   const visibleTabs = useMemo(
-    () => DETAIL_TABS.filter((t) => t.id !== "epochs" || epochsAllowed),
+    () =>
+      DETAIL_TABS.filter(
+        (t) =>
+          !t.feature ||
+          (t.feature === CAPABILITY.FIX_MY_AGENT && epochsAllowed),
+      ),
     [epochsAllowed],
   );
   const match = useMatch(`${CONNECTED_AGENTS_PATH}/:agentId/:tab/*`);
