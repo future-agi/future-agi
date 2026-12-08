@@ -1,6 +1,7 @@
 import json
 import re
 import uuid
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -32,6 +33,7 @@ from simulate.services.hosted_harness import (
     record_cleanup,
 )
 from simulate.tests.harness_validation import running_validations, settle_validations
+from simulate.tests.sandbox_reads import Oversized, reading_exec
 from simulate.tests.test_harness_affected_scenarios import PROVED
 from simulate.tests.test_harness_agent_versions import (
     _a1,
@@ -2301,6 +2303,11 @@ class TestFailureRecord:
             lambda path, timeout=None: files[path],
         )
         monkeypatch.setattr(
+            gateway.client.sandbox.process,
+            "exec",
+            reading_exec(files, gateway.client.sandbox.process.exec),
+        )
+        monkeypatch.setattr(
             gateway,
             "_delete_and_record",
             lambda attempt, *, retry_pending=False: record_cleanup(
@@ -2321,14 +2328,28 @@ class TestFailureRecord:
         assert assembly.reported_excerpt(failure).startswith(assembly.REPORTED_PREFIX)
 
     def test_an_unreadable_record_is_none(self):
-        class Files:
-            def download_file(self, path, timeout=None):
-                return b'{"domain": "ours"}'
-
         class Sandbox:
-            fs = Files()
+            process = SimpleNamespace(
+                exec=reading_exec({assembly.FAILURE_RECORD_PATH: b'{"domain": "ours"}'})
+            )
 
         assert assembly.failure_record(Sandbox()) is None
+
+    def test_a_record_reads_as_before_and_an_oversized_one_is_none(self):
+        record = _recorded("world", process="world-db", message="seed failed")
+        reads = []
+
+        def _sandbox(body):
+            files = {assembly.FAILURE_RECORD_PATH: body}
+            return SimpleNamespace(
+                process=SimpleNamespace(exec=reading_exec(files, reads=reads))
+            )
+
+        assert assembly.failure_record(_sandbox(json.dumps(record).encode())) == record
+        assert assembly.failure_record(_sandbox(Oversized(200 * 1024 * 1024))) is None
+        assert {(one.kind, one.count) for one in reads} == {
+            ("head", assembly._FAILURE_RECORD_MAX_BYTES + 1)
+        }
 
     def test_a_failed_pairing_shows_alks_line_and_never_the_agents_output(
         self, user, workspace, storage
