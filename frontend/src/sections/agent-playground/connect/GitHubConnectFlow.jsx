@@ -199,6 +199,7 @@ InstallApp.propTypes = {
 
 function PickFromGitHub({
   connection,
+  refreshing,
   repository,
   onRepository,
   branch,
@@ -208,8 +209,12 @@ function PickFromGitHub({
   const [query, setQuery] = useState("");
   const [changingBranch, setChangingBranch] = useState(false);
   const search = useDebounce(repository ? "" : query.trim(), 300);
-  const repositories = useSourceRepositories(connection.id, search);
-  const branches = useSourceBranches(connection.id, repository?.id);
+  const repositories = useSourceRepositories(connection.id, search, {
+    enabled: !refreshing,
+  });
+  const branches = useSourceBranches(connection.id, repository?.id, {
+    enabled: !refreshing,
+  });
 
   return (
     <Stack spacing={1.5}>
@@ -363,6 +368,7 @@ function PickFromGitHub({
   );
 }
 PickFromGitHub.propTypes = {
+  refreshing: PropTypes.bool,
   connection: PropTypes.shape({
     id: PropTypes.string.isRequired,
     display_name: PropTypes.string,
@@ -790,6 +796,7 @@ export default function GitHubConnectFlow({
     appBody = (
       <PickFromGitHub
         connection={connection}
+        refreshing={github.isFetching}
         repository={repository}
         onRepository={pickRepository}
         branch={branch}
