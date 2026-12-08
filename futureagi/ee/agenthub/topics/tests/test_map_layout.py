@@ -258,6 +258,22 @@ class TestLayout:
         assert within_bounds(again)
         assert reach(again) >= MIN_REACH - 1e-9
 
+    def test_an_overflowing_outlier_does_not_shrink_the_rest(self):
+        # Unit-box coordinates: most points well inside, one past the edge.
+        rng = np.random.default_rng(7)
+        inside = rng.uniform(-0.7, 0.7, size=(50, 3))
+        coords = np.vstack([inside, [[1.6, -0.2, 0.3]]])
+        fitted = map_layout._fit(coords, floor=MIN_REACH)
+        # Everything inside the knee keeps its exact place and size.
+        np.testing.assert_array_equal(fitted[:50], inside)
+        # The outlier is drawn in, stays on its side and inside the box.
+        assert 0.9 <= fitted[50, 0] < 1.0
+        np.testing.assert_array_equal(fitted[50, 1:], [-0.2, 0.3])
+        assert float(np.abs(fitted).max()) < 1.0
+        # The order along each axis is kept.
+        for axis in range(3):
+            assert (np.argsort(fitted[:, axis]) == np.argsort(coords[:, axis])).all()
+
     def test_alignment_keeps_the_previous_spread(self):
         rng = np.random.default_rng(6)
         raw = rng.normal(size=(40, 3))

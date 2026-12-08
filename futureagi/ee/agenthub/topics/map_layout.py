@@ -40,6 +40,9 @@ BOUNDS = (10.0, 10.0, 3.0)
 MIN_REACH = 0.9
 # t-SNE starts from a tiny spread so early exaggeration can work.
 INIT_SPREAD = 1e-4
+# When a rerun overflows the box, only coordinates past this share of the box
+# are drawn in towards its edge; everything inside keeps its place and size.
+SQUASH_KNEE = 0.8
 LAYOUT_SCHEME = "pca50-tsne3-procrustes-v1"
 _PLACE_BATCH = 1024
 # PCA spread below this times the widest feature range (at least 1) is none.
@@ -232,14 +235,26 @@ def _stretch(coords: np.ndarray) -> np.ndarray:
     return np.asarray(centred / (half if half > 0 else 1.0))
 
 
+def _squash(coords: np.ndarray) -> np.ndarray:
+    """Draw coordinates past ``SQUASH_KNEE`` smoothly in so they stay inside
+    the unit box. The mapping is monotone per axis and leaves every value
+    inside the knee unchanged, so one far point cannot shrink the whole map."""
+    knee = SQUASH_KNEE
+    size = np.abs(coords)
+    tail = knee + (1.0 - knee) * np.tanh((size - knee) / (1.0 - knee))
+    return np.asarray(np.where(size > knee, np.sign(coords) * tail, coords))
+
+
 def _fit(coords: np.ndarray, floor: float) -> np.ndarray:
     """Keep an aligned layout as it is when its widest reach lies between
     ``floor`` and the edge of the unit box, so sessions that stay keep their
-    place. Otherwise scale it about the origin by one factor to the nearer
-    limit: shrinking alone would make the map smaller run after run."""
+    place. Past the edge, only the outlying coordinates are drawn in
+    (``_squash``): scaling the whole map down would shrink it run after run
+    and move every topic towards the centre. Below ``floor``, the map is
+    scaled up about the origin by one factor."""
     half = float(np.abs(coords).max()) if coords.size else 0.0
     if half > 1:
-        return coords / half
+        return _squash(coords)
     if 0 < half < floor:
         return coords * (floor / half)
     return coords
