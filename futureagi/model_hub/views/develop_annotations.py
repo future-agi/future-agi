@@ -68,7 +68,7 @@ from tfc.utils.api_serializers import (
     ApiTextErrorResponseSerializer,
     EmptyRequestSerializer,
 )
-from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
+from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg, no_workspace_q
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
@@ -472,7 +472,8 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
     def _workspace_filter(self, field_name="workspace"):
         workspace = getattr(self.request, "workspace", None)
         if not workspace:
-            return Q()
+            # Every workspace for an organization Admin or Owner, else none.
+            return no_workspace_q(self.request)
         if getattr(workspace, "is_default", False):
             return (
                 Q(**{field_name: workspace})
