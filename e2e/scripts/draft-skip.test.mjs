@@ -132,6 +132,9 @@ test("only a condition ANDed with merge_group counts as merge-group-only", () =>
 // cancels the ready_for_review run, which is always the newer one.
 //   BY_REF:  one group per pull request; any newer pull request run (the
 //            ready_for_review run included) cancels the one in progress.
+//   SUPERSEDE_BY_REF: as BY_REF, and in the merge queue (one group per queue
+//            ref) a first-attempt run cancels the run of the stale commit a
+//            rebuilt group replaced; a manual re-run (attempt 2+) never cancels.
 //   BY_PR:   one group per pull request on the first attempt; only a push
 //            cancels. The ready_for_review run waits for a draft's run, whose
 //            heavy jobs skipped, and then runs in full.
@@ -139,10 +142,16 @@ const BY_REF = {
   cancel: "${{ github.event_name == 'pull_request' }}",
   group: /github\.ref\b/,
 };
-// E2E CI also cancels a superseded run of a push to dev (one group, "dev-push").
+const SUPERSEDE_BY_REF = {
+  cancel:
+    "${{ github.event_name == 'pull_request' || (github.event_name == 'merge_group' && github.run_attempt == '1') }}",
+  group: BY_REF.group,
+};
+// E2E CI also cancels a superseded run of a push to dev (one group, "dev-push"),
+// and supersedes in the merge queue as SUPERSEDE_BY_REF does.
 const E2E_BY_REF = {
   cancel:
-    "${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}",
+    "${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'merge_group' && github.run_attempt == '1') }}",
   group: BY_REF.group,
 };
 // A re-run (attempt 2 or later) of a pull request run never cancels. The
@@ -172,7 +181,7 @@ const BY_PR = {
 const WORKFLOWS = {
   "backend-ci.yml": {
     types: TYPES,
-    concurrency: BY_REF,
+    concurrency: SUPERSEDE_BY_REF,
     notice: true,
     gate: ["backend-tests", "Backend Tests Pass"],
     heavy: [
@@ -233,8 +242,12 @@ const WORKFLOWS = {
     derived: {
       "candidate-receipt": ["e2e-tests", "needs.e2e-tests.result == 'success'"],
     },
-    // queue-pool only picks the merge queue's runner pool.
-    elsewhere: { "queue-pool": "github.event_name == 'merge_group'" },
+    // queue-pool only picks the merge queue's runner pool; queue-forks only
+    // answers whether a merge group may log in for the layer cache.
+    elsewhere: {
+      "queue-pool": "github.event_name == 'merge_group'",
+      "queue-forks": "github.event_name == 'merge_group'",
+    },
   },
   "frontend-develop.yml": {
     types: TYPES,
@@ -270,7 +283,7 @@ const WORKFLOWS = {
       "labeled",
       "ready_for_review",
     ],
-    concurrency: BY_REF,
+    concurrency: SUPERSEDE_BY_REF,
     notice: true,
     gate: null,
     heavy: ["unit", "e2e", "backup"],
@@ -334,7 +347,7 @@ const WORKFLOWS = {
   },
   "model-serving-ci.yml": {
     types: TYPES,
-    concurrency: BY_REF,
+    concurrency: SUPERSEDE_BY_REF,
     notice: false,
     gate: null,
     heavy: ["unit"],
