@@ -40,14 +40,25 @@ PROBE_ABSENT = "futureagi-path-absent"
 
 
 def file_probe(path: str) -> str:
-    """Test metadata only: distinguish known absence from an unsearchable path."""
+    """A shell test that passes when ``path`` is a regular file, reading metadata only.
+
+    Otherwise it prints the absence word and exits 1 only when nothing is at ``path``,
+    the nearest directory above it that is there can be searched, and looking the path
+    up fails with "No such file or directory" (ENOENT, in the C locale's words), so
+    nothing can be at the path. Anything else at the path, a directory above it that
+    cannot be searched, or a lookup that fails for another reason (an I/O error or a
+    stale handle) exits 2: not known.
+    """
     quoted = shlex.quote(path)
     parent = shlex.quote(posixpath.dirname(path) or ".")
     return (
         f"test -f {quoted} || {{ test -e {quoted} || test -L {quoted} || {{ "
         f"d={parent}; "
         'while ! test -e "$d" && ! test -L "$d"; do d=$(dirname "$d"); done; '
-        f'test -d "$d" && test -x "$d" && echo {PROBE_ABSENT} && exit 1; '
+        'test -d "$d" && test -x "$d" && { '
+        f"e=$(LC_ALL=C ls -d -- {quoted} 2>&1 >/dev/null); "
+        "case \"$e\" in *': No such file or directory') "
+        f"echo {PROBE_ABSENT}; exit 1;; esac; }}; "
         "}; exit 2; }"
     )
 
@@ -65,7 +76,11 @@ def probe_reports_absence(read: Any) -> bool:
 
 
 def capped_file_head(sandbox: Any, path: str, timeout: int, limit: int) -> bytes | None:
-    """Read, count and encode the same cut. None means the file exceeds the cap."""
+    """Read, count and encode the same cut. None means the file exceeds the cap.
+
+    Raises ``SandboxProviderError`` when the read prints more text than a cut within
+    the cap can be printed as, before any of that text is decoded.
+    """
     if limit < 0:
         raise ValueError("negative file size limit")
     read = sandbox.process.exec(
@@ -85,6 +100,10 @@ def capped_file_head(sandbox: Any, path: str, timeout: int, limit: int) -> bytes
         raise SandboxProviderError(f"reading {path} printed no byte count")
     if int(count.strip()) > limit:
         return None
+    # Twice the text base64 makes of the cap, room for any line breaks a provider
+    # writes: longer text is not decoded, or even split.
+    if len(encoded) > 8 * (limit // 3 + 1):
+        raise SandboxProviderError(f"reading {path} printed too much text")
     try:
         body = base64.b64decode("".join(encoded.split()), validate=True)
     except ValueError as exc:
