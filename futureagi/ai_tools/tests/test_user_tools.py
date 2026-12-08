@@ -574,8 +574,9 @@ def test_a_demotion_through_the_assistant_takes_away_admin_access(tool_context):
     from tfc.constants.levels import Level
     from tfc.constants.roles import OrganizationRoles
 
+    # Only an Owner outranks an Admin, so an Owner demotes them.
     actor = _acting_context(
-        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+        tool_context, legacy_role=OrganizationRoles.OWNER, level=Level.OWNER
     )
     target = _member_in_the_organization(
         tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
@@ -599,6 +600,31 @@ def test_a_demotion_through_the_assistant_takes_away_admin_access(tool_context):
     )
     refused = run_tool("create_api_key", {"name": "after demotion"}, as_target)
     assert refused.error_code == "PERMISSION_DENIED", refused.content
+
+
+def test_an_admin_cannot_demote_a_peer_admin_through_the_assistant(tool_context):
+    from accounts.models.organization_membership import OrganizationMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+    target = _member_in_the_organization(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+
+    result = run_tool(
+        "update_user_role",
+        {"user_id": str(target.id), "new_role": "Member", "level": "org"},
+        actor,
+    )
+
+    assert result.error_code == "PERMISSION_DENIED", result.content
+    membership = OrganizationMembership.no_workspace_objects.get(
+        user=target, organization=tool_context.organization
+    )
+    assert (membership.level, membership.role) == (Level.ADMIN, "Admin")
 
 
 def test_a_workspace_role_change_through_the_assistant_moves_its_level(tool_context):
@@ -645,6 +671,66 @@ def test_an_unknown_role_is_refused_before_anything_changes(tool_context):
     )
 
     assert result.error_code == "VALIDATION_ERROR", result.content
+
+
+# Outside a test transaction, so the update's atomic block is the outermost
+# one, as when the assistant runs the tool.
+@pytest.mark.django_db(transaction=True)
+def test_a_deadlock_through_the_assistant_is_a_retryable_error(tool_context, mocker):
+    from django.db import OperationalError
+    from psycopg import errors as psycopg_errors
+
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import User
+    from accounts.services import member_role_service
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+    from tfc.utils.error_codes import get_error_message
+
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+    target = _member_in_the_organization(tool_context)
+    membership = OrganizationMembership.no_workspace_objects.get(
+        user=target, organization=tool_context.organization
+    )
+    before = (membership.level, membership.role)
+    account_role = User.objects.get(pk=target.pk).organization_role
+    cause = psycopg_errors.DeadlockDetected("deadlock detected")
+    deadlock = OperationalError(str(cause))
+    deadlock.__cause__ = cause
+    real = member_role_service._apply_workspace_access
+
+    def write_then_deadlock(**kwargs):
+        # The target's org membership row is written by now.
+        real(**kwargs)
+        raise deadlock
+
+    patched = mocker.patch.object(
+        member_role_service,
+        "_apply_workspace_access",
+        side_effect=write_then_deadlock,
+    )
+
+    result = run_tool(
+        "update_user_role",
+        {"user_id": str(target.id), "new_role": "Viewer", "level": "org"},
+        actor,
+    )
+
+    assert patched.called
+    assert result.is_error, result.content
+    assert result.error_code == member_role_service.ROLE_UPDATE_CONFLICT_RETRY
+    assert get_error_message("ROLE_UPDATE_CONFLICT_RETRY") in result.content
+    assert result.data == {
+        "retryable": True,
+        "retry_after_seconds": member_role_service.ROLE_UPDATE_RETRY_AFTER_S,
+    }
+    # The whole transaction rolled back: the org membership row written
+    # before the deadlock is not kept.
+    membership.refresh_from_db()
+    assert (membership.level, membership.role) == before
+    assert User.objects.get(pk=target.pk).organization_role == account_role
 
 
 # ===================================================================

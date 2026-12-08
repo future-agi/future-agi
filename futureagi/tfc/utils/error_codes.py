@@ -1093,6 +1093,10 @@ err_dict = {
         "Cannot update role for a deactivated member. Reactivate them first."
     ],
     "ROLE_ASSIGN_FORBIDDEN": ["You cannot assign a role at or above your own level."],
+    "ROLE_UPDATE_CONFLICT_RETRY": [
+        "The role update clashed with another change to this member and was "
+        "not applied. Please retry the request."
+    ],
     "LAST_OWNER_DEMOTE": ["Cannot demote the last owner of the organization."],
     "LAST_OWNER_REMOVE": ["Cannot remove the last owner of the organization."],
     "CANNOT_INVITE_SELF": ["You cannot invite yourself."],
