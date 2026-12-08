@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 import structlog
 from django.core.cache import cache
 from django.db import connections
@@ -27,20 +29,21 @@ logger = structlog.get_logger(__name__)
 AUTH_STACK_OK_MARKER = "auth-stack-ok"
 AUTH_STACK_UNAVAILABLE_MESSAGE = "auth-stack-unavailable"
 
-# Fixed probe values: never a user, an email or anything taken from the request.
-_AUTH_PROBE_CACHE_KEY = "auth_stack_health_probe"
-_AUTH_PROBE_CACHE_VALUE = "auth-stack-health"
 _AUTH_PROBE_CACHE_TTL = 30
 _AUTH_PROBE_PAYLOAD = {"probe": "auth-stack-health"}
 
 
 def _auth_cache_up() -> bool:
-    """Write a fixed key that expires in seconds and read it back, on the
-    cache sign-in uses for its attempt counters, IP blocks and issued tokens.
-    Every sign-in writes there, so a cache that still answers reads but
-    refuses writes (full, or a read-only replica) counts as down."""
-    cache.set(_AUTH_PROBE_CACHE_KEY, _AUTH_PROBE_CACHE_VALUE, _AUTH_PROBE_CACHE_TTL)
-    return cache.get(_AUTH_PROBE_CACHE_KEY) == _AUTH_PROBE_CACHE_VALUE
+    """Read back this probe's write on the cache sign-in uses."""
+    marker = uuid4().hex
+    # Concurrent probes must not overwrite each other's markers.
+    key = f"auth_stack_health_probe:{marker}"
+    cache.set(key, marker, _AUTH_PROBE_CACHE_TTL)
+    try:
+        return cache.get(key) == marker
+    finally:
+        # Each probe removes its own key; the TTL only covers a failed delete.
+        cache.delete(key)
 
 
 def _auth_database_up() -> bool:
@@ -96,12 +99,11 @@ class AuthStackHealthView(APIView):
     checks.
 
     The request passes through the same middleware and the same default
-    authentication classes as the sign-up POST. It then probes, with fixed
-    values only, what sign-in depends on: the cache, which must take a write
-    of a fixed key that expires in seconds and read it back; the database,
-    which must answer and be neither a standby in recovery nor read-only;
-    and token encryption. No credentials, no reCAPTCHA, no user lookup and
-    no database writes.
+    authentication classes as the sign-up POST. It checks that the cache
+    returns this request's freshly written marker, that the database answers
+    and is neither a standby in recovery nor read-only, and that token
+    encryption works. No credentials, no reCAPTCHA, no user lookup and no
+    database writes.
 
     Returns 200 with the ``auth-stack-ok`` marker when every probe passes,
     and 503 with a fixed body when any fails. Which probe failed is logged,

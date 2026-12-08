@@ -1,14 +1,15 @@
 """GET /health/auth/: an uptime check for sign-in and sign-up.
 
 It goes through the deployed middleware and the default authentication
-classes with no credentials, probes the cache (a fixed key written and read
-back), the database (answering, not in recovery, not read-only) and token
-encryption with fixed values, and answers 200 with a fixed marker, or 503
+classes with no credentials, probes the cache (a fresh marker written and
+read back), the database (answering, not in recovery, not read-only) and token
+encryption with a fixed payload, and answers 200 with a fixed marker, or 503
 when one of them is down. It never calls reCAPTCHA, never reads a user and
 never writes to the database.
 """
 
 import socket
+import time
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -151,6 +152,25 @@ def test_auth_health_answers_an_address_the_sign_in_limit_blocks(
 
 
 @pytest.mark.django_db
+def test_auth_health_preserves_ip_attempt_counters(anon_client, deployed_middleware):
+    address = "203.0.113.142"
+    counters = {
+        f"sign_in_failures_{address}": 1,
+        f"signup_requests_{address}": [time.time()],
+    }
+    assert not cache.get(f"blocked_ip_{address}")
+    cache.set_many(counters, timeout=60)
+    try:
+        with patch("accounts.authentication.is_oss", return_value=False):
+            response = anon_client.get(URL, REMOTE_ADDR=address)
+
+        assert response.status_code == 200
+        assert cache.get_many(counters) == counters
+    finally:
+        cache.delete_many(counters)
+
+
+@pytest.mark.django_db
 def test_auth_health_answers_head(anon_client):
     response = anon_client.head(URL)
 
@@ -242,6 +262,22 @@ def test_auth_health_is_unavailable_when_a_cache_write_is_not_read_back(anon_cli
     dropping_cache = MagicMock()
     dropping_cache.get.return_value = None
     with patch("tfc.views.health.cache", dropping_cache):
+        response = anon_client.get(URL)
+
+    _assert_unavailable(response)
+
+
+@pytest.mark.django_db
+def test_auth_health_rejects_a_previous_probes_cached_marker(anon_client):
+    with patch("tfc.views.health.cache", wraps=cache) as probe_cache:
+        assert anon_client.get(URL).status_code == 200
+        first_key = probe_cache.set.call_args.args[0]
+        stale_marker = cache.get(first_key)
+        assert stale_marker is not None
+
+        # Drop the next write and serve the last successful probe's value.
+        probe_cache.set.return_value = None
+        probe_cache.get.return_value = stale_marker
         response = anon_client.get(URL)
 
     _assert_unavailable(response)
