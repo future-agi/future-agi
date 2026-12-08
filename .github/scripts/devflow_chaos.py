@@ -2143,7 +2143,7 @@ def stuck_at_end(w: World) -> list:
         if any(f in T.RELEASE_PLEASE_FILES for f, _ in pr.files):
             continue
         sends = sum(c["body"].count(f"devflow-train:solo pr={pr.number} sha={pr.head}") for c in pr.comments)
-        if sends >= T.SOLO_TRIES:
+        if sends >= getattr(T, "SOLO_TRIES", 1):
             # Sent alone SOLO_TRIES times on this head: a person decides. Fewer,
             # and a solo out of the queue is stuck (I3): the train re-sends it.
             w.stats["solo_parked"] = w.stats.get("solo_parked", 0) + 1
