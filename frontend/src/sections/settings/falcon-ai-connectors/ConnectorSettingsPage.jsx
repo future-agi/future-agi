@@ -28,11 +28,9 @@ import {
   toolActionErrorMessage,
 } from "src/sections/falcon-ai/components/connectorTools";
 import { useConnectorToolPermissions } from "src/sections/falcon-ai/hooks/useConnectorToolPermissions";
-import {
-  repeatsStoredError,
-  useOAuthPopup,
-} from "src/sections/falcon-ai/hooks/useOAuthPopup";
+import { useOAuthPopup } from "src/sections/falcon-ai/hooks/useOAuthPopup";
 import OAuthSignInNotice from "src/sections/falcon-ai/components/OAuthSignInNotice";
+import OAuthSignInError from "src/sections/falcon-ai/components/OAuthSignInError";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   falconAIQueryKeys,
@@ -139,10 +137,14 @@ export default function ConnectorSettingsPage() {
   // Sign-in failures to show on a connector, keyed by connector id: an error
   // callback from its popup. Held here so they follow the connector the popup
   // was opened for and survive a reload whose record carries no last_error.
+  // Each is { message, serverMessage }: the app's own sentence and the text the
+  // callback page reported, which is shown apart from it under its own label.
   const [signInErrors, setSignInErrors] = useState({});
-  const setSignInError = useCallback((connectorId, message) => {
+  const setSignInError = useCallback((connectorId, message, serverMessage) => {
     setSignInErrors((prev) => {
-      if (message) return { ...prev, [connectorId]: message };
+      if (message) {
+        return { ...prev, [connectorId]: { message, serverMessage } };
+      }
       if (!(connectorId in prev)) return prev;
       const next = { ...prev };
       delete next[connectorId];
@@ -183,11 +185,13 @@ export default function ConnectorSettingsPage() {
         return;
       }
       if (status !== "error") return;
+      // The app's own sentence, with the callback's text kept apart from it:
+      // that text can be the sign-in server's own words. The hook passes it
+      // only for an attempt that is still pending.
       setSignInError(
         connectorId,
-        typeof message === "string" && message.trim()
-          ? message
-          : "Sign-in did not complete.",
+        "Sign-in did not complete.",
+        typeof message === "string" && message.trim() ? message : undefined,
       );
       // No tool discovery: nothing was authorised.
       reloadConnector(connectorId);
@@ -786,13 +790,10 @@ function ConnectorDetail({
         />
       )}
 
-      {/* Plain text: the message may come from a callback page or server. */}
-      {signInError &&
-        !repeatsStoredError(signInError, connector.last_error) && (
-          <Alert severity="error" sx={{ mb: 2 }}>
-            {signInError}
-          </Alert>
-        )}
+      <OAuthSignInError
+        error={signInError}
+        storedError={connector.last_error}
+      />
 
       {toolError && (
         <Alert severity="warning" sx={{ mb: 2 }}>
@@ -965,7 +966,10 @@ ConnectorDetail.propTypes = {
   }),
   onStartSignIn: PropTypes.func,
   onContinueSignIn: PropTypes.func,
-  signInError: PropTypes.string,
+  signInError: PropTypes.shape({
+    message: PropTypes.string,
+    serverMessage: PropTypes.string,
+  }),
   onSignInError: PropTypes.func,
   connector: PropTypes.shape({
     id: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),

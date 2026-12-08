@@ -75,6 +75,21 @@ describe("useOAuthPopup callback checks", () => {
     });
   });
 
+  it("believes nothing from the popup once its callback settled the attempt", async () => {
+    await post(popup, "https://api.example.test");
+    expect(onCallback).toHaveBeenCalledTimes(1);
+
+    await post(popup, "https://api.example.test", {
+      ...SUCCESS,
+      status: "error",
+      message: "Late.",
+    });
+    expect(onCallback).toHaveBeenCalledTimes(1);
+    expect(onCallback).not.toHaveBeenCalledWith(
+      expect.objectContaining({ message: "Late." }),
+    );
+  });
+
   it("never accepts an http origin when the API itself is https", async () => {
     await post(popup, "http://api.example.test");
     expect(onCallback).not.toHaveBeenCalled();
@@ -189,6 +204,91 @@ describe("useOAuthPopup when the popup closes without a callback", () => {
       view.result.current.continueSignIn();
     });
     expect(openSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("believes nothing from the popup once a sign-in found after it closed settled the attempt", async () => {
+    start(vi.fn().mockResolvedValue(true));
+    popup.closed = true;
+    await waitFor(() => expect(onCallback).toHaveBeenCalledTimes(1), {
+      timeout: 3000,
+    });
+
+    await post(popup, "https://api.example.test", {
+      ...SUCCESS,
+      status: "error",
+      message: "Late.",
+    });
+    expect(onCallback).toHaveBeenCalledTimes(1);
+    expect(onCallback).not.toHaveBeenCalledWith(
+      expect.objectContaining({ message: "Late." }),
+    );
+  });
+
+  it("passes no text from a callback that arrives after sign-in was said not to report back", async () => {
+    start(vi.fn().mockResolvedValue(false));
+    popup.closed = true;
+    await waitFor(
+      () => expect(view.result.current.notice?.reason).toBe("closed"),
+      { timeout: 3000 },
+    );
+
+    await post(popup, "https://api.example.test", {
+      ...SUCCESS,
+      status: "error",
+      message: "Late.",
+    });
+
+    // Its status still settles the attempt; its text does not come with it.
+    expect(onCallback).toHaveBeenCalledTimes(1);
+    expect(onCallback).toHaveBeenCalledWith({
+      connectorId: "c1",
+      status: "error",
+      message: undefined,
+    });
+    expect(view.result.current.notice).toBeNull();
+
+    // Settled: nothing more from that window is believed.
+    await post(popup, "https://api.example.test", {
+      ...SUCCESS,
+      status: "error",
+      message: "Later.",
+    });
+    expect(onCallback).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes the text of a callback that lands while the closed popup is being checked", async () => {
+    let answer;
+    const isSignedIn = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    start(isSignedIn);
+    popup.closed = true;
+    await waitFor(() => expect(isSignedIn).toHaveBeenCalledWith("c1"), {
+      timeout: 3000,
+    });
+
+    // The user has not been told anything yet: the attempt is still pending.
+    await post(popup, "https://api.example.test", {
+      ...SUCCESS,
+      status: "error",
+      message: "Consent was denied.",
+    });
+    expect(onCallback).toHaveBeenCalledTimes(1);
+    expect(onCallback).toHaveBeenCalledWith({
+      connectorId: "c1",
+      status: "error",
+      message: "Consent was denied.",
+    });
+
+    // The check answers after the callback settled the attempt: dropped.
+    await act(async () => {
+      answer(false);
+    });
+    expect(view.result.current.notice).toBeNull();
+    expect(onCallback).toHaveBeenCalledTimes(1);
   });
 
   it("says sign-in did not report back when the sign-in check fails", async () => {

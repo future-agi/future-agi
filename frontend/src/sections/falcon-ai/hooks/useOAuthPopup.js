@@ -76,18 +76,26 @@ export function repeatsStoredError(message, lastError) {
 //   | { connectorId, authUrl, reason: "blocked" }
 //   | { connectorId, reason: "closed" }
 //
-// onCallback({ connectorId, status, message }) runs for every
-// falcon_oauth_callback message. connectorId is the connector the most recent
-// popup was opened for (null when none is pending), not whatever is selected.
+// onCallback({ connectorId, status, message }) runs at most once per attempt:
+// for the callback its own popup posts, or for a success found after the popup
+// read as closed. connectorId is the connector that attempt was opened for, not
+// whatever is selected. message is the callback page's text, which can carry
+// the connector's sign-in server's own words. It is passed only while the
+// attempt is pending; once the user has been told sign-in did not report back,
+// a late callback still settles the attempt but its message is undefined.
 export function useOAuthPopup({ onCallback, isSignedIn } = {}) {
   const [notice, setNotice] = useState(null);
   const popupRef = useRef(null);
   const timerRef = useRef(null);
-  const pendingConnectorRef = useRef(null);
-  // The window this hook opened (including via Continue sign-in). Only a
-  // message whose event.source is this window is a real callback; null when the
-  // popup was blocked, so nothing can be valid then.
-  const openedWindowRef = useRef(null);
+  // The attempt this hook started and has not settled, or null:
+  //   { connectorId, popup, passesText }
+  // `popup` is the window it opened (including via Continue sign-in). Only a
+  // message whose event.source is that window is the attempt's callback. A
+  // blocked attempt opened no window and leaves null, so nothing is believed
+  // then. `passesText` is true while the attempt is pending and turns false
+  // when the popup read as closed and the user was told sign-in did not report
+  // back. Settling the attempt, a newer attempt and unmount set this to null.
+  const pendingRef = useRef(null);
   // Moves on every new attempt, every settled one and unmount, so an
   // isSignedIn answer that arrives after any of those is dropped.
   const attemptRef = useRef(0);
@@ -111,8 +119,7 @@ export function useOAuthPopup({ onCallback, isSignedIn } = {}) {
   // believed after this, so one attempt is reported at most once.
   const settle = useCallback(
     (connectorId, status, message) => {
-      pendingConnectorRef.current = null;
-      openedWindowRef.current = null;
+      pendingRef.current = null;
       attemptRef.current += 1;
       stopWatching();
       setNotice(null);
@@ -137,6 +144,12 @@ export function useOAuthPopup({ onCallback, isSignedIn } = {}) {
         settle(connectorId, "success");
         return;
       }
+      // The user is told sign-in did not report back, so nothing is pending
+      // on screen any more. A late callback from the popup still settles this
+      // attempt, but its text is not passed on.
+      if (pendingRef.current) {
+        pendingRef.current = { ...pendingRef.current, passesText: false };
+      }
       setNotice({ connectorId, reason: "closed" });
     },
     [stopWatching, settle],
@@ -147,20 +160,20 @@ export function useOAuthPopup({ onCallback, isSignedIn } = {}) {
       stopWatching();
       attemptRef.current += 1;
       // One sign-in window at a time, as when every attempt reused one window.
-      const previous = openedWindowRef.current;
+      const previous = pendingRef.current?.popup;
       if (previous && !previous.closed) previous.close?.();
-      pendingConnectorRef.current = connectorId;
+      pendingRef.current = null;
       popupCount += 1;
       const popup = window.open(
         authUrl,
         `${OAUTH_POPUP_NAME}_${POPUP_LOAD_TOKEN}_${popupCount}`,
         OAUTH_POPUP_FEATURES,
       );
-      openedWindowRef.current = popup || null;
       if (!popup) {
         setNotice({ connectorId, authUrl, reason: "blocked" });
         return false;
       }
+      pendingRef.current = { connectorId, popup, passesText: true };
       setNotice(null);
       popupRef.current = popup;
       timerRef.current = window.setInterval(() => {
@@ -195,24 +208,25 @@ export function useOAuthPopup({ onCallback, isSignedIn } = {}) {
       if (event.data?.type !== "falcon_oauth_callback") return;
       // Both checks run before anything changes. Any other window that can
       // reach this one could post the same shape and get its text shown, so
-      // only our own popup is believed...
-      const opened = openedWindowRef.current;
-      if (!opened || event.source !== opened) return;
+      // only the popup of the attempt this hook has not settled is believed...
+      const pending = pendingRef.current;
+      if (!pending?.popup || event.source !== pending.popup) return;
       // ...and only while it shows our callback page. The popup first visits
       // an authorization server the user chose, and that page runs inside this
       // very window, so it passes the source check. The callback page is
       // served by the backend, so require the API's origin (see above).
       if (!isApiCallbackOrigin(event.origin)) return;
       settle(
-        pendingConnectorRef.current,
+        pending.connectorId,
         event.data.status,
-        event.data.message,
+        pending.passesText ? event.data.message : undefined,
       );
     };
     window.addEventListener("message", handler);
     return () => {
       window.removeEventListener("message", handler);
       stopWatching();
+      pendingRef.current = null;
       attemptRef.current += 1;
     };
   }, [stopWatching, settle]);

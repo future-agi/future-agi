@@ -35,8 +35,9 @@ import useFalconStore from "../store/useFalconStore";
 import ToolsSkeleton from "./ToolsSkeleton";
 import ConnectorDetailError from "./ConnectorDetailError";
 import { useConnectorToolPermissions } from "../hooks/useConnectorToolPermissions";
-import { repeatsStoredError, useOAuthPopup } from "../hooks/useOAuthPopup";
+import { useOAuthPopup } from "../hooks/useOAuthPopup";
 import OAuthSignInNotice from "./OAuthSignInNotice";
+import OAuthSignInError from "./OAuthSignInError";
 import {
   LAST_ENABLED_TOOL_HINT,
   isOnlyEnabledTool,
@@ -1742,12 +1743,7 @@ function ConnectorDetailPanel({
         </Alert>
       )}
 
-      {/* Plain text: the message may come from a callback page or server. */}
-      {signInError && !repeatsStoredError(signInError, lastError) && (
-        <Alert severity="error" sx={{ mb: 2 }}>
-          {signInError}
-        </Alert>
-      )}
+      <OAuthSignInError error={signInError} storedError={lastError} />
 
       {signInNotice && signInNotice.connectorId === connector.id && (
         <OAuthSignInNotice
@@ -2017,7 +2013,10 @@ ConnectorDetailPanel.propTypes = {
     reason: PropTypes.string,
   }),
   onContinueSignIn: PropTypes.func,
-  signInError: PropTypes.string,
+  signInError: PropTypes.shape({
+    message: PropTypes.string,
+    serverMessage: PropTypes.string,
+  }),
   onSignInError: PropTypes.func,
   onAuthenticated: PropTypes.func,
 };
@@ -2155,11 +2154,15 @@ export default function CustomizePanel() {
   // Sign-in failures worth showing on a connector, keyed by connector id: a
   // setup failure while saving, or an error callback from its popup. Kept here
   // (not in the selection) so they follow the connector that caused them, and
-  // survive a reload whose record carries no last_error.
+  // survive a reload whose record carries no last_error. Each is { message,
+  // serverMessage }: the app's own sentence and, for a callback, the text its
+  // page reported, which is shown apart from that sentence under its own label.
   const [signInErrors, setSignInErrors] = useState({});
-  const setSignInError = useCallback((connectorId, message) => {
+  const setSignInError = useCallback((connectorId, message, serverMessage) => {
     setSignInErrors((prev) => {
-      if (message) return { ...prev, [connectorId]: message };
+      if (message) {
+        return { ...prev, [connectorId]: { message, serverMessage } };
+      }
       if (!(connectorId in prev)) return prev;
       const next = { ...prev };
       delete next[connectorId];
@@ -2339,11 +2342,13 @@ export default function CustomizePanel() {
       }
 
       if (status !== "error") return;
+      // The app's own sentence, with the callback's text kept apart from it:
+      // that text can be the sign-in server's own words. The hook passes it
+      // only for an attempt that is still pending.
       setSignInError(
         connectorId,
-        typeof message === "string" && message.trim()
-          ? message
-          : "Sign-in did not complete.",
+        "Sign-in did not complete.",
+        typeof message === "string" && message.trim() ? message : undefined,
       );
       // No tool discovery: nothing was authorised.
       loadConnectors();

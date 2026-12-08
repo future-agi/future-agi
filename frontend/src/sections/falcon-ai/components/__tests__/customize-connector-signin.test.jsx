@@ -1,7 +1,14 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, fireEvent, act } from "src/utils/test-utils";
+import {
+  render,
+  screen,
+  waitFor,
+  fireEvent,
+  act,
+  within,
+} from "src/utils/test-utils";
 
 import { HOST_API } from "src/config-global";
 import CustomizePanel from "../CustomizePanel";
@@ -43,6 +50,22 @@ const postCallback = async (source, data, origin = API_ORIGIN) => {
     window.dispatchEvent(event);
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
+};
+
+// The callback's text sits under this label, apart from the app's sentence.
+const SIGN_IN_SERVER = /^Message from the connector's sign-in server:$/;
+const DID_NOT_COMPLETE = "Sign-in did not complete.";
+
+// Finds `text` under the sign-in server's label, in the same alert as the
+// app's own sentence but outside the labelled box that holds the text.
+const findServerMessage = async (text) => {
+  const box = await screen.findByRole("group", { name: SIGN_IN_SERVER });
+  expect(within(box).getByText(text)).toBeInTheDocument();
+  expect(within(box).queryByText(DID_NOT_COMPLETE)).not.toBeInTheDocument();
+  const alert = box.closest('[role="alert"]');
+  expect(alert).not.toBeNull();
+  expect(within(alert).getByText(DID_NOT_COMPLETE)).toBeInTheDocument();
+  return box;
 };
 
 const OAUTH_ROW = {
@@ -188,6 +211,10 @@ describe("Customize panel — connector sign-in popup", () => {
         "The connector's sign-in address is not allowed.",
       ),
     ).toBeInTheDocument();
+    // The app's own message: nothing is labelled as the sign-in server's.
+    expect(
+      screen.queryByRole("group", { name: SIGN_IN_SERVER }),
+    ).not.toBeInTheDocument();
     expect(screen.queryByText("Add custom connector")).not.toBeInTheDocument();
     expect(openSpy).not.toHaveBeenCalled();
   });
@@ -431,6 +458,10 @@ describe("Customize panel — connector OAuth errors", () => {
     ).toBeInTheDocument();
     // The connector did save; the message must not read as a failed save.
     expect(screen.getByText(/Connector saved/)).toBeInTheDocument();
+    // The app's own message: nothing is labelled as the sign-in server's.
+    expect(
+      screen.queryByRole("group", { name: SIGN_IN_SERVER }),
+    ).not.toBeInTheDocument();
     expect(mocks.authenticateConnector).toHaveBeenCalledTimes(1);
     expect(openSpy).not.toHaveBeenCalled();
   });
@@ -446,7 +477,7 @@ describe("Customize panel — connector OAuth errors", () => {
       message: "Consent was denied.",
     });
 
-    expect(await screen.findByText("Consent was denied.")).toBeInTheDocument();
+    await findServerMessage("Consent was denied.");
     await waitFor(() =>
       expect(mocks.fetchConnectors.mock.calls.length).toBeGreaterThan(
         listLoads,
@@ -492,7 +523,7 @@ describe("Customize panel — connector OAuth errors", () => {
       status: "error",
       message: "Consent was denied.",
     });
-    expect(await screen.findByText("Consent was denied.")).toBeInTheDocument();
+    await findServerMessage("Consent was denied.");
   });
 
   it("believes no callback when the popup was blocked", async () => {
@@ -531,6 +562,9 @@ describe("Customize panel — connector OAuth errors", () => {
     // ...and the callback's copy of it is not listed as a second error.
     expect(screen.queryByText(posted)).not.toBeInTheDocument();
     expect(screen.getAllByText(/invalid_grant/)).toHaveLength(1);
+    expect(
+      screen.queryByRole("group", { name: SIGN_IN_SERVER }),
+    ).not.toBeInTheDocument();
   });
 
   it("keeps the stored reason once when the callback cut it short", async () => {
@@ -549,6 +583,9 @@ describe("Customize panel — connector OAuth errors", () => {
 
     expect(await screen.findByText(stored)).toBeInTheDocument();
     expect(screen.queryByText(posted)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("group", { name: SIGN_IN_SERVER }),
+    ).not.toBeInTheDocument();
   });
 
   it("keeps what the user typed when an error callback arrives under the editor", async () => {
@@ -609,6 +646,82 @@ describe("Customize panel — connector OAuth errors", () => {
     expect(screen.queryByText("Consent was denied.")).not.toBeInTheDocument();
 
     fireEvent.click(await screen.findByText("GitHub"));
-    expect(await screen.findByText("Consent was denied.")).toBeInTheDocument();
+    await findServerMessage("Consent was denied.");
+  });
+
+  it("shows the sign-in server's text as plain text under its own label", async () => {
+    fireEvent.click(await openOAuthConnector());
+    await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(1));
+
+    // Markup and an address arrive as the server wrote them.
+    const remote =
+      '<a href="https://evil.example.test">Reset your password</a> at https://evil.example.test';
+    await postCallback(popup, { status: "error", message: remote });
+
+    const box = await findServerMessage(remote);
+    const alert = box.closest('[role="alert"]');
+    expect(within(alert).queryByRole("link")).not.toBeInTheDocument();
+    expect(
+      within(alert).queryByText("Reset your password"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows no text from an error that arrives after the popup's success", async () => {
+    fireEvent.click(await openOAuthConnector());
+    await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(1));
+    const detailLoads = mocks.getConnector.mock.calls.length;
+
+    await postCallback(popup, { status: "success" });
+    await waitFor(() =>
+      expect(mocks.discoverConnectorTools).toHaveBeenCalledWith("conn-oauth"),
+    );
+    // The success path ends by reading the connector again.
+    await waitFor(() =>
+      expect(mocks.getConnector.mock.calls.length).toBeGreaterThan(detailLoads),
+    );
+    const listLoads = mocks.fetchConnectors.mock.calls.length;
+
+    await postCallback(popup, {
+      status: "error",
+      message: "Sign in again at https://evil.example.test",
+    });
+
+    expect(screen.queryByText(/evil\.example\.test/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("group", { name: SIGN_IN_SERVER }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(DID_NOT_COMPLETE)).not.toBeInTheDocument();
+    // Not believed at all: nothing was reloaded for it.
+    expect(mocks.fetchConnectors.mock.calls.length).toBe(listLoads);
+  });
+
+  it("shows no text from an error that arrives after sign-in was said not to report back", async () => {
+    fireEvent.click(await openOAuthConnector());
+    await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(1));
+
+    popup.closed = true;
+    await screen.findByText(
+      /sign-in did not report back/i,
+      {},
+      { timeout: 3000 },
+    );
+
+    await postCallback(popup, {
+      status: "error",
+      message: "Sign in again at https://evil.example.test",
+    });
+
+    // The late error still settles the attempt, in the app's own words...
+    expect(await screen.findByText(DID_NOT_COMPLETE)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.queryByText(/sign-in did not report back/i),
+      ).not.toBeInTheDocument(),
+    );
+    // ...and its text is not shown.
+    expect(screen.queryByText(/evil\.example\.test/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("group", { name: SIGN_IN_SERVER }),
+    ).not.toBeInTheDocument();
   });
 });
