@@ -104,6 +104,7 @@ export default function ParityCheckStep({
   onRerunCheck,
   onRetryPoll = null,
   onApplyFix,
+  children = null,
 }) {
   const parityJobStatus = importDetail?.parityJobStatus || null;
   const parityProgressMessage = parityProgressCopyOf(parityJobStatus);
@@ -357,6 +358,9 @@ export default function ParityCheckStep({
         </Alert>
       )}
 
+      {/* The Lock section, once parity matches (the import drawer passes it). */}
+      {children}
+
       {!parity &&
         !checking &&
         !isParityJobFailed &&
@@ -511,4 +515,5 @@ ParityCheckStep.propTypes = {
   onRerunCheck: PropTypes.func.isRequired,
   onRetryPoll: PropTypes.func,
   onApplyFix: PropTypes.func.isRequired,
+  children: PropTypes.node,
 };

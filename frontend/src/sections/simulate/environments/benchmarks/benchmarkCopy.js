@@ -4,13 +4,17 @@
 export const IMPORT_STEPS = [
   { key: "choose", number: 1, label: "Choose" },
   { key: "version", number: 2, label: "Version and tasks" },
-  { key: "check", number: 3, label: "Check" },
-  { key: "lock", number: 4, label: "Lock" },
+  { key: "check", number: 3, label: "Check and lock" },
 ];
 
 export const BENCHMARK_COPY = {
   importButton: "Import benchmark",
   dialogTitle: "Import public benchmark",
+  lockSectionTitle: "Lock as a release",
+  discardTitle: "Discard this import?",
+  discardBody:
+    "The benchmark, version, tasks and check results you set up here won't be kept. You'll start again from the beginning.",
+  discardConfirm: "Discard",
   dialogSubtitle:
     "Import a pinned upstream benchmark, verify score parity against its own grader, and lock it as a release.",
   viewerImport: "You don't have permission to import benchmarks.",

@@ -62,8 +62,12 @@ SpecRow.propTypes = {
 };
 
 /**
- * Step 4 (Screen 6): Review frozen specification (Release ID, upstream pin,
+ * Lock: review the frozen specification (Release ID, upstream pin,
  * splits/Test-only, grader, repeats, license, parity) and lock the release.
+ *
+ * `embedded` draws it inside the Check step once parity matches, so it leaves
+ * out what the check already shows above it (upstream, grader, score parity,
+ * verification and the grader determinism note) and adds a section heading.
  */
 export default function LockReleaseStep({
   importDetail,
@@ -73,6 +77,7 @@ export default function LockReleaseStep({
   error,
   locking = false,
   onRetryPoll = null,
+  embedded = false,
 }) {
   const subsetLine = subsetNoticeOf({
     isSubset: Boolean(importDetail?.isSubset),
@@ -99,7 +104,21 @@ export default function LockReleaseStep({
     : null;
 
   return (
-    <Stack spacing={2}>
+    <Stack
+      spacing={2}
+      component={embedded ? "section" : "div"}
+      aria-label={embedded ? BENCHMARK_COPY.lockSectionTitle : undefined}
+      sx={
+        embedded
+          ? { pt: 2, borderTop: "1px solid", borderColor: "divider" }
+          : undefined
+      }
+    >
+      {embedded && (
+        <Typography sx={{ typography: "s1", fontWeight: 600 }}>
+          {BENCHMARK_COPY.lockSectionTitle}
+        </Typography>
+      )}
       <Typography sx={{ typography: "s2", color: "text.secondary" }}>
         Locking freezes the task set, upstream revision, grader, and repeats
         into an immutable release so every agent score stays comparable.
@@ -182,9 +201,11 @@ export default function LockReleaseStep({
           </Box>
         </SpecRow>
 
-        <SpecRow label="Upstream">
-          {`${importDetail?.upstream} @ ${importDetail?.upstreamRevision}`}
-        </SpecRow>
+        {!embedded && (
+          <SpecRow label="Upstream">
+            {`${importDetail?.upstream} @ ${importDetail?.upstreamRevision}`}
+          </SpecRow>
+        )}
 
         <SpecRow label="Tasks / Splits">
           <Stack spacing={0.5}>
@@ -221,7 +242,9 @@ export default function LockReleaseStep({
           </Stack>
         </SpecRow>
 
-        <SpecRow label="Grader">{importDetail?.graderLabel}</SpecRow>
+        {!embedded && (
+          <SpecRow label="Grader">{importDetail?.graderLabel}</SpecRow>
+        )}
 
         <SpecRow label="Repeats">
           {formatRepeatsMetric(importDetail?.repeats, importDetail?.metricName)}
@@ -229,14 +252,16 @@ export default function LockReleaseStep({
 
         <SpecRow label="License">{importDetail?.license}</SpecRow>
 
-        <SpecRow label="Score parity">
-          <ParityResult
-            isMatched
-            detail={lockedParityDetailOf(importDetail?.parity)}
-          />
-        </SpecRow>
+        {!embedded && (
+          <SpecRow label="Score parity">
+            <ParityResult
+              isMatched
+              detail={lockedParityDetailOf(importDetail?.parity)}
+            />
+          </SpecRow>
+        )}
 
-        {verificationLabel && (
+        {!embedded && verificationLabel && (
           <SpecRow label="Verification">
             <VerificationModeValue
               verificationMode={importDetail?.parity?.verificationMode}
@@ -250,27 +275,29 @@ export default function LockReleaseStep({
         )}
       </Box>
 
-      <GraderDeterminismCallout
-        determinism={importDetail?.determinism || benchmark?.determinism}
-        deterministicChecks={
-          importDetail?.deterministicChecks?.length
-            ? importDetail.deterministicChecks
-            : benchmark?.deterministicChecks
-        }
-        llmJudgedChecks={
-          importDetail?.llmJudgedChecks?.length
-            ? importDetail.llmJudgedChecks
-            : benchmark?.llmJudgedChecks
-        }
-        determinismNote={
-          importDetail?.determinismNote || benchmark?.determinismNote
-        }
-        pinning={
-          importDetail?.nonDeterministicPinning ||
-          benchmark?.nonDeterministicPinning
-        }
-        repeats={importDetail?.repeats ?? benchmark?.defaultRepeats}
-      />
+      {!embedded && (
+        <GraderDeterminismCallout
+          determinism={importDetail?.determinism || benchmark?.determinism}
+          deterministicChecks={
+            importDetail?.deterministicChecks?.length
+              ? importDetail.deterministicChecks
+              : benchmark?.deterministicChecks
+          }
+          llmJudgedChecks={
+            importDetail?.llmJudgedChecks?.length
+              ? importDetail.llmJudgedChecks
+              : benchmark?.llmJudgedChecks
+          }
+          determinismNote={
+            importDetail?.determinismNote || benchmark?.determinismNote
+          }
+          pinning={
+            importDetail?.nonDeterministicPinning ||
+            benchmark?.nonDeterministicPinning
+          }
+          repeats={importDetail?.repeats ?? benchmark?.defaultRepeats}
+        />
+      )}
     </Stack>
   );
 }
@@ -283,4 +310,5 @@ LockReleaseStep.propTypes = {
   error: PropTypes.string,
   locking: PropTypes.bool,
   onRetryPoll: PropTypes.func,
+  embedded: PropTypes.bool,
 };
