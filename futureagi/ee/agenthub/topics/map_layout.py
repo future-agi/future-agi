@@ -140,7 +140,7 @@ def _reduce(matrix: np.ndarray) -> np.ndarray:
     if reduced.shape[1] < 3:
         padding = np.zeros((len(matrix), 3 - reduced.shape[1]))
         reduced = np.hstack([reduced, padding])
-    return reduced
+    return np.asarray(reduced)
 
 
 def _weighted_neighbours(
@@ -221,7 +221,7 @@ def _align(
     scale = float(np.sqrt((b**2).sum() / norm))
     if not np.isfinite(scale) or scale <= 0:
         return None
-    return (raw - source_mean) @ rotation * scale + target_mean
+    return np.asarray((raw - source_mean) @ rotation * scale + target_mean)
 
 
 def _stretch(coords: np.ndarray) -> np.ndarray:
@@ -229,7 +229,7 @@ def _stretch(coords: np.ndarray) -> np.ndarray:
     factor keeps the shape, so a later rotation can line up with it."""
     centred = coords - (coords.max(axis=0) + coords.min(axis=0)) / 2
     half = float(np.abs(centred).max()) if centred.size else 0.0
-    return centred / (half if half > 0 else 1.0)
+    return np.asarray(centred / (half if half > 0 else 1.0))
 
 
 def _fit(coords: np.ndarray, floor: float) -> np.ndarray:
@@ -275,7 +275,7 @@ def _layout(embeddings, prev_coords, seed: int) -> np.ndarray:
     scale = max(1.0, float(np.ptp(matrix, axis=0).max(initial=0.0)))
     flat = float(np.ptp(reduced, axis=0).max(initial=0.0)) <= _FLAT_TOLERANCE * scale
     unit_prev: np.ndarray | None = None
-    known = np.zeros(n, dtype=bool)
+    known: np.ndarray = np.zeros(n, dtype=bool)
     if prev_coords is not None:
         prev = np.asarray(prev_coords, dtype=np.float64)
         if prev.shape != (n, 3):
@@ -308,8 +308,8 @@ def _layout(embeddings, prev_coords, seed: int) -> np.ndarray:
         aligned = _align(raw, unit_prev, known)
         if aligned is not None:
             floor = min(MIN_REACH, float(np.abs(unit_prev[known]).max()))
-            return _fit(aligned, floor) * _bounds()
-    return _stretch(raw) * _bounds()
+            return np.asarray(_fit(aligned, floor) * _bounds())
+    return np.asarray(_stretch(raw) * _bounds())
 
 
 def place_new(
