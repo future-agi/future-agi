@@ -92,7 +92,7 @@ describe("RunCostSection", () => {
       "Can't estimate",
     );
     expect(screen.getByTestId("run-cost-unavailable-reason")).toHaveTextContent(
-      "Can't estimate · no earlier run of this environment",
+      "Can't estimate · no earlier metered run of this environment",
     );
     expect(validateRunMaxCredits("", cost)).toEqual({
       value: null,
