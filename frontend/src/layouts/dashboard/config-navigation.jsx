@@ -296,6 +296,17 @@ export function useNavData() {
           {
             title: "Environment",
             path: paths.dashboard.simulate.environments.root,
+            // Epoch detail pages live under /simulate/environments/:id/improvements/:fixId;
+            // keep Epochs highlighted there instead of Environment.
+            ...(epochsAllowed && {
+              activePath: (pathname) =>
+                pathname.startsWith(
+                  paths.dashboard.simulate.environments.root,
+                ) &&
+                !/^\/dashboard\/simulate\/environments\/[^/]+\/improvements(?:\/|$)/.test(
+                  pathname,
+                ),
+            }),
             icon: <Iconify icon="solar:server-square-cloud-linear" />,
           },
           // Epochs run in environments, so an org restricted to Environments
@@ -305,6 +316,11 @@ export function useNavData() {
                 {
                   title: "Epochs",
                   path: paths.dashboard.simulate.epochs,
+                  activePath: (pathname) =>
+                    pathname.startsWith(paths.dashboard.simulate.epochs) ||
+                    /^\/dashboard\/simulate\/environments\/[^/]+\/improvements(?:\/|$)/.test(
+                      pathname,
+                    ),
                   icon: <Iconify icon="solar:magic-stick-3-linear" />,
                 },
               ]

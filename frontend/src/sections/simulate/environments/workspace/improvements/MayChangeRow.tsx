@@ -17,6 +17,7 @@ export interface MayChangeRowProps {
   value: string[];
   onChange: (next: string[]) => void;
   modelMode?: "locked" | "approved" | null;
+  modelVerifiable?: boolean;
   agentId?: string | null;
   onEditAgentRules?: () => void;
 }
@@ -46,6 +47,7 @@ export default function MayChangeRow({
   value,
   onChange,
   modelMode = "locked",
+  modelVerifiable = true,
   agentId = null,
   onEditAgentRules,
 }: MayChangeRowProps) {
@@ -57,8 +59,11 @@ export default function MayChangeRow({
   const narrowed =
     allowedSurfaces.length > 0 && activeAllowed.length < allowedSurfaces.length;
 
-  const modelPhrase =
-    modelMode === "approved" ? "Model: approved list only" : "Model locked";
+  const modelPhrase = !modelVerifiable
+    ? "Model lock: can't verify without tracing"
+    : modelMode === "approved"
+      ? "Model: approved list only"
+      : "Model locked";
   const summaryLine = `${formatSurfaceSummary(allowedSurfaces, value)} · ${modelPhrase}`;
 
   const toggleSurface = (surfaceId: string) => {

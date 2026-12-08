@@ -220,6 +220,8 @@ export default function SettingsAsCodeSection() {
   const urlPlanRef = searchParams.get("plan");
   const [selectedPlanRef, setSelectedPlanRef] = useState<string | null>(null);
   const [promoteOpen, setPromoteOpen] = useState(false);
+  const [recentPromotedPlan, setRecentPromotedPlan] =
+    useState<ConfigPlan | null>(null);
   const [rollbackTarget, setRollbackTarget] = useState<ConfigPlan | null>(null);
 
   const activePlanRef = selectedPlanRef ?? urlPlanRef;
@@ -239,11 +241,29 @@ export default function SettingsAsCodeSection() {
   };
 
   const pendingPlans = pendingQuery.data?.results ?? [];
-  const appliedPlans = appliedQuery.data?.results ?? [];
+  const appliedPlans = useMemo(
+    () => appliedQuery.data?.results ?? [],
+    [appliedQuery.data?.results],
+  );
   const managedItems = stateQuery.data?.items ?? [];
+  const workspacesLoaded = Array.isArray(rawWorkspaces);
   const otherWorkspacesCount = workspaces.filter(
     (w) => w.id !== currentWorkspaceId,
   ).length;
+  const lastPromotePlan = useMemo(() => {
+    if (
+      recentPromotedPlan &&
+      recentPromotedPlan.workspace.id === currentWorkspaceId &&
+      recentPromotedPlan.status === "applied"
+    ) {
+      return recentPromotedPlan;
+    }
+    return (
+      appliedPlans.find(
+        (plan) => plan.origin === "promote" && plan.status === "applied",
+      ) ?? null
+    );
+  }, [recentPromotedPlan, currentWorkspaceId, appliedPlans]);
 
   const handleConfirmRollback = async () => {
     if (!rollbackTarget) return;
@@ -312,6 +332,79 @@ export default function SettingsAsCodeSection() {
       >
         Profile = workspace · never deploys your agent
       </Typography>
+      {canPlan && workspacesLoaded && otherWorkspacesCount === 0 && (
+        <Typography
+          data-testid="promote-disabled-hint"
+          sx={{
+            typography: "s3",
+            color: "text.secondary",
+            mt: 1,
+            display: "block",
+          }}
+        >
+          Promote from… is disabled because this organization only has one
+          workspace. Create another workspace to promote settings between them.
+        </Typography>
+      )}
+      {lastPromotePlan && (
+        <Box
+          data-testid="last-promote-receipt"
+          sx={{
+            mt: 2,
+            px: 1.75,
+            py: 1.25,
+            borderRadius: 1,
+            border: 1,
+            borderColor: "divider",
+            bgcolor: "background.neutral",
+          }}
+        >
+          <Stack
+            direction="row"
+            alignItems="center"
+            justifyContent="space-between"
+            flexWrap="wrap"
+            useFlexGap
+            spacing={1}
+          >
+            <Stack spacing={0.25} sx={{ minWidth: 0, flex: 1 }}>
+              <Typography
+                sx={{
+                  typography: "s2",
+                  fontWeight: 600,
+                  color: "text.primary",
+                }}
+              >
+                {`Last promoted from ${lastPromotePlan.source_workspace?.name ?? "another workspace"} · ${formatRelativeTime(lastPromotePlan.applied_at ?? lastPromotePlan.created_at)}`}
+              </Typography>
+              <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+                {`Plan ${lastPromotePlan.ref} · ${lastPromotePlan.changes.length === 1 ? "1 change" : `${lastPromotePlan.changes.length} changes`} · CLI undo: `}
+                <Box component="code" sx={{ fontFamily: "monospace" }}>
+                  {`fagi settings rollback --profile ${formatProfileSlug(lastPromotePlan.workspace.name)} --plan ${lastPromotePlan.ref}`}
+                </Box>
+              </Typography>
+            </Stack>
+            <Stack direction="row" spacing={1} alignItems="center">
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={() => openPlan(lastPromotePlan.ref)}
+              >
+                Inspect plan
+              </Button>
+              {lastPromotePlan.can_rollback && canPlan && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={() => setRollbackTarget(lastPromotePlan)}
+                >
+                  Undo promote
+                </Button>
+              )}
+            </Stack>
+          </Stack>
+        </Box>
+      )}
 
       <Typography sx={{ typography: "m3", fontWeight: 600, mt: 2.5, mb: 0.75 }}>
         The file
@@ -626,6 +719,11 @@ export default function SettingsAsCodeSection() {
         workspaces={workspaces}
         canApply={canApply}
         onClose={() => setPromoteOpen(false)}
+        onPromoted={(promotedPlan) => {
+          if (promotedPlan.status === "applied") {
+            setRecentPromotedPlan(promotedPlan);
+          }
+        }}
       />
 
       {rollbackTarget && (

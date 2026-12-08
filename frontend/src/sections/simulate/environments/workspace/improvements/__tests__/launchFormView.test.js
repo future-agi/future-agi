@@ -135,9 +135,11 @@ describe("variations", () => {
       "5 failing, and up to 15 variations of them · 1 must-pass",
     );
     expect(variationsNote(7, FLOOR)).toBe(
-      "An epoch needs 12 failing cases. It first writes 3 variations of each, then fixes the ones the current version also fails.",
+      "An epoch runs on 12 failing cases, so it will first write 3 variations of each and fix the ones the current version also fails.",
     );
     expect(variationsNote(12, FLOOR)).toBeNull();
+    // Below the minimum to start (3), variationsNote stays silent so it never contradicts launchError.
+    expect(variationsNote(2, FLOOR, "archive")).toBeNull();
     expect(
       launchError({
         targets: ["a", "b", "c", "d", "e"],
@@ -150,13 +152,11 @@ describe("variations", () => {
 
   it("says a fix from too few cases can end with Limited validation at best", () => {
     // Nothing held back ends weaker still: Proven on the targets only.
-    const tail =
-      "With fewer than 6 failing cases it can end with Limited validation at best";
     expect(variationsNote(5, FLOOR, "archive")).toMatch(
-      new RegExp(`${tail}\\.$`),
+      /With 3–5 failing cases it can start, but ends with Limited validation at best \(6\+ needed for full validation\)\.$/,
     );
     expect(variationsNote(5, FLOOR, "github")).toMatch(
-      new RegExp(`${tail} and opens a draft pull request\\.$`),
+      /With 3–5 failing cases it can start, but ends with Limited validation at best and opens a draft pull request \(6\+ needed for full validation\)\.$/,
     );
     expect(variationsNote(6, FLOOR, "github")).not.toMatch(
       /Limited validation/,
@@ -268,7 +268,7 @@ describe("launch checks", () => {
     [{ ...ok, targets: [] }, "Pick at least one failing case to fix."],
     [
       { ...ok, limits: FLOOR },
-      "Needs at least 3 failing cases: with 3 variations of each, they can reach the 12 an epoch needs.",
+      "Needs at least 3 failing cases to start (6+ for full validation): with 3 variations of each, they can reach the 12 an epoch runs on.",
     ],
     [
       { ...ok, targets: Array.from({ length: 201 }, (_, i) => `t${i}`) },

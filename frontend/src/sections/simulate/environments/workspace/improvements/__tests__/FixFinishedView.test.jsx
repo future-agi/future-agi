@@ -932,14 +932,17 @@ describe("FixFinishedView", () => {
     },
   );
 
-  it("says nothing about spend for an epoch that never started", () => {
+  it("says nothing about spend for an epoch that never started and uses Couldn't start badge", () => {
     view(
       fixOf("fix-failed", {
         started_at: null,
+        spent_credits: 0,
         failure: { code: "fix_queue_timeout", message: "" },
       }),
     );
     const ending = within(screen.getByTestId("epoch-ending"));
+    expect(ending.getByText(/Couldn't start/)).toBeInTheDocument();
+    expect(ending.queryByText(/· Failed/)).toBeNull();
     expect(ending.getByText(/could not start/)).toBeInTheDocument();
     expect(ending.queryByText(/^Spent/)).toBeNull();
   });

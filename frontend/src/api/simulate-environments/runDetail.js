@@ -21,6 +21,10 @@ import {
   runStateFor,
 } from "src/sections/simulate/environments/workspace/runs/runs.constants";
 import { TRIAL_UNDER_WAY } from "src/sections/simulate/environments/workspace/runs/detail/trialChanges.constants";
+import {
+  sanitizeToolPayload,
+  sanitizeTranscriptContent,
+} from "src/sections/simulate/environments/workspace/runs/detail/transcriptSanitize";
 import { fetchRunCalls, runSummaryKey } from "./runCalls";
 import { scenarioCountsOf } from "./runs";
 
@@ -436,8 +440,7 @@ function normalizeRole(role) {
   return r;
 }
 
-const displayJson = (value) =>
-  typeof value === "string" ? value : JSON.stringify(value);
+const displayJson = (value) => sanitizeToolPayload(value);
 
 const finiteNumber = (value) => {
   if (typeof value !== "number" && typeof value !== "string") return null;
@@ -516,11 +519,54 @@ export function functionCallTranscriptRows(calls = []) {
 export function callTranscript(raw) {
   const transcript = Array.isArray(raw?.transcript) ? raw.transcript : [];
   return [
-    ...transcript.map((turn) => ({
-      ...turn,
-      start_time_seconds: relativeTime(turn),
-      end_time_seconds: relativeTime(turn, true),
-    })),
+    ...transcript.flatMap((turn) => {
+      const start = relativeTime(turn);
+      const end = relativeTime(turn, true);
+      const parsed = sanitizeTranscriptContent(turn?.content);
+      const unchangedPlainText =
+        typeof turn?.content === "string" &&
+        parsed.length === 1 &&
+        !parsed[0].role &&
+        !parsed[0].thinking &&
+        !(parsed[0].toolCalls && parsed[0].toolCalls.length) &&
+        parsed[0].text === turn.content;
+      if (parsed.length > 0 && !unchangedPlainText) {
+        return parsed.map((entry, idx) => {
+          const speakerRole =
+            entry.role === "agent"
+              ? "assistant"
+              : entry.role === "customer"
+                ? "user"
+                : entry.role || turn.speaker_role;
+          const mergedTools = [
+            ...(idx === 0 && Array.isArray(turn.tool_calls)
+              ? turn.tool_calls
+              : []),
+            ...(entry.toolCalls || []),
+          ];
+          return {
+            ...turn,
+            id: idx === 0 ? turn.id : `${turn.id || "turn"}-${idx}`,
+            speaker_role: speakerRole,
+            content: entry.text,
+            ...(entry.thinking ? { thinking: entry.thinking } : {}),
+            ...(entry.toolName && !turn.tool_label
+              ? { tool_label: `Tool result · ${entry.toolName}` }
+              : {}),
+            ...(mergedTools.length ? { tool_calls: mergedTools } : {}),
+            start_time_seconds: start,
+            end_time_seconds: end,
+          };
+        });
+      }
+      return [
+        {
+          ...turn,
+          start_time_seconds: start,
+          end_time_seconds: end,
+        },
+      ];
+    }),
     ...functionCallTranscriptRows(raw?.function_calls),
   ].sort((a, b) => {
     const startA = a.start_time_seconds;
@@ -663,17 +709,51 @@ export function mapCallDetail(raw) {
   if (!raw) return null;
 
   const isChat = raw.simulation_call_type === "text";
-  const turns = callTranscript(raw).map((t) => ({
-    role: normalizeRole(t.speaker_role),
-    speakerName: t.speaker_name || "",
-    actorId: t.actor_id || "",
-    actorRole: t.actor_role || "",
-    channel: t.channel || "",
-    text: messageText(t.content),
-    at: t.start_time_seconds ?? null,
-    toolCalls: t.tool_calls ?? null,
-    toolLabel: t.tool_label ?? null,
-  }));
+  const turns = callTranscript(raw).flatMap((t) => {
+    const baseRole = normalizeRole(t.speaker_role);
+    const parsed = sanitizeTranscriptContent(t.content);
+    if (parsed.length === 0) {
+      return [
+        {
+          role: baseRole,
+          speakerName: t.speaker_name || "",
+          actorId: t.actor_id || "",
+          actorRole: t.actor_role || "",
+          channel: t.channel || "",
+          text: messageText(t.content),
+          at: t.start_time_seconds ?? null,
+          toolCalls: t.tool_calls ?? null,
+          toolLabel: t.tool_label ?? null,
+        },
+      ];
+    }
+    return parsed.map((entry, idx) => {
+      const mergedToolCalls = [
+        ...(idx === 0 && Array.isArray(t.tool_calls) ? t.tool_calls : []),
+        ...(entry.toolCalls || []),
+      ];
+      const role = entry.role || baseRole;
+      const toolLabel =
+        role === "tool"
+          ? t.tool_label ||
+            (entry.toolName ? `Tool result · ${entry.toolName}` : null)
+          : t.tool_label ?? null;
+      return {
+        role,
+        speakerName: t.speaker_name || "",
+        actorId: t.actor_id || "",
+        actorRole: t.actor_role || "",
+        channel: t.channel || "",
+        text: entry.text,
+        ...(entry.thinking || t.thinking
+          ? { thinking: entry.thinking || t.thinking }
+          : {}),
+        at: t.start_time_seconds ?? null,
+        toolCalls: mergedToolCalls.length ? mergedToolCalls : null,
+        toolLabel,
+      };
+    });
+  });
 
   const words = turns.reduce(
     (a, s) =>

@@ -78,6 +78,30 @@ describe("labels and identity", () => {
       kind: null,
       label: "From a deleted issue",
     });
+    // Failing-case / Observe / transcript evidence imports never read as "From a deleted issue".
+    expect(
+      originOf({
+        ...run,
+        from_issue: true,
+        issue: null,
+        source_kind: "failing_case",
+      }),
+    ).toEqual({
+      kind: "run",
+      label: "From failing cases · Run 1",
+    });
+    expect(
+      originOf({
+        ...run,
+        from_issue: true,
+        issue: null,
+        source_run_id: null,
+        source_kind: "observe",
+      }),
+    ).toEqual({
+      kind: null,
+      label: "From Observe",
+    });
     expect(originOf({ ...run, from_issue: false })).toEqual({
       kind: "run",
       label: "From run: Run 1",
@@ -1114,6 +1138,39 @@ describe("ending", () => {
     expect(endingLabel(byId("fix-no-improvement"))).toBe(
       "Epoch 6 · No safe improvement",
     );
+    // Capacity rejections (0 spend, fix_queue_timeout) read as Couldn't start, not Failed.
+    expect(
+      endingLabel({
+        ...byId("fix-failed"),
+        started_at: null,
+        spent_credits: 0,
+        failure: { code: "fix_queue_timeout", message: "" },
+      }),
+    ).toBe("Epoch 2 · Couldn't start");
+  });
+
+  it("uses singular scenario wording for 1 must-pass and 1 target scenario and humanizes raw keys", () => {
+    const base = byId("fix-search");
+    const fix = {
+      ...base,
+      plan: {
+        ...base.plan,
+        target: 1,
+        held_back: 1,
+        must_pass: 1,
+        protected: 0,
+      },
+    };
+    const rows = stepRows(fix);
+    expect(rows[2].lines[0]).toContain("on 1 target scenario");
+    expect(rows[3].lines[0]).toBe(
+      "Checks the best candidate on 1 held-back scenario it never saw and 1 must-pass scenario",
+    );
+    const withRawKey = structuredClone(byId("fix-ready-archive"));
+    withRawKey.candidates[2].summary =
+      "Updated SYSTEM_PROMPT for evidence-abcdef12";
+    const [winnerRow] = candidateGroups(withRawKey)[0].rows;
+    expect(winnerRow.notes).toBe("Updated system prompt for imported scenario");
   });
 
   it("says what it spent, and on what", () => {

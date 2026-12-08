@@ -398,7 +398,7 @@ describe("LaunchFixDialog", () => {
     renderDialog();
     expect(
       await screen.findByText(
-        "An epoch needs 12 failing cases. It first writes 3 variations of each, then fixes the ones the current version also fails. With fewer than 6 failing cases it can end with Limited validation at best and opens a draft pull request.",
+        "An epoch runs on 12 failing cases, so it will first write 3 variations of each and fix the ones the current version also fails. With 3–5 failing cases it can start, but ends with Limited validation at best and opens a draft pull request (6+ needed for full validation).",
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Run Epoch" })).toBeEnabled();
@@ -1184,7 +1184,9 @@ describe("LaunchFixDialog", () => {
       const { update } = renderDialog();
       expect(
         await screen.findByTestId("launch-may-change-line"),
-      ).toHaveTextContent("Instructions, tools · Model locked");
+      ).toHaveTextContent(
+        "Instructions, tools · Model lock: can't verify without tracing",
+      );
 
       const fresh = {
         ...stale,
@@ -1210,7 +1212,7 @@ describe("LaunchFixDialog", () => {
 
       await waitFor(() =>
         expect(screen.getByTestId("launch-may-change-line")).toHaveTextContent(
-          "Instructions · Model locked",
+          "Instructions · Model lock: can't verify without tracing",
         ),
       );
       await user.click(screen.getByRole("button", { name: "Run Epoch" }));
@@ -1281,6 +1283,56 @@ describe("LaunchFixDialog", () => {
         "openai/gpt-4o-mini",
         "openai/gpt-4o",
       ]);
+    });
+
+    it("surfaces can't-verify-without-tracing on cost ceiling for untraced agents and explains errored runs", async () => {
+      const user = userEvent.setup();
+      const base = fixtureLaunchOptions("te-run-6");
+      pinOptions({
+        ...base,
+        defaults: {
+          ...base.defaults,
+          allowed_models: [],
+          agent_cost_metered: false,
+        },
+        scenarios: [
+          {
+            key: "evidence-a1b2c3d4",
+            name: "evidence-a1b2c3d4",
+            passed: null,
+            outcome: "error",
+            must_pass: false,
+            critical: false,
+          },
+          {
+            key: "refund-case",
+            name: "Refund case",
+            passed: null,
+            outcome: "error",
+            must_pass: false,
+            critical: false,
+          },
+        ],
+        suggested: { target_scenario_keys: [], protected_scenario_keys: [] },
+        blocked: {
+          code: "fix_source_errored",
+          message:
+            "2 scenarios errored before finishing, so there are no graded failures to fix.",
+        },
+      });
+      renderDialog();
+      expect(
+        await screen.findByText(
+          "2 scenarios errored before finishing, so there are no graded failures to fix.",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText("Nothing is failing, so there's nothing to fix."),
+      ).toBeNull();
+      await openMore(user);
+      expect(screen.getByTestId("agent-cost-unverifiable")).toHaveTextContent(
+        "Can't verify without tracing",
+      );
     });
   });
 });

@@ -1,8 +1,9 @@
 import PropTypes from "prop-types";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Box, Drawer, IconButton, Portal } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import { dismissOpenTooltips } from "src/utils/dismissOpenTooltips";
 import usePrefersReducedMotion from "./usePrefersReducedMotion";
 
 /**
@@ -45,22 +46,44 @@ export default function SideDrawer({
   children,
 }) {
   const [host, setHost] = useState(null);
+  const drawerRootRef = useRef(null);
   const covered = useDrawerCovered(open, { overlay });
   const reduce = usePrefersReducedMotion();
-  // Nothing keeps focus in a drawer beside the page: a button that disables itself when pressed drops it to the body,
-  // where the drawer's own Escape never fires.
+
+  // Dismiss any tooltip lingering on the trigger button when a drawer opens.
   useEffect(() => {
-    if (!beside || !open || covered) return undefined;
+    if (!open) return;
+    dismissOpenTooltips();
+  }, [open]);
+
+  // MUI's Modal only handles Escape while focus stays inside its DOM subtree.
+  // If focus drops to document.body (e.g. a button disables itself while
+  // loading, or the drawer opens over a tooltipped trigger), handle Escape at
+  // the document level as long as no nested modal/popover sits above this drawer.
+  useEffect(() => {
+    if (!open || covered) return undefined;
     const onKeyDown = (event) => {
-      if (event.key !== "Escape" || document.activeElement !== document.body)
-        return;
-      onClose?.(event);
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (beside) {
+        if (document.activeElement !== document.body) return;
+      } else {
+        const root = drawerRootRef.current;
+        if (root && root.contains(event.target)) return;
+        const modals = Array.from(
+          document.querySelectorAll(".MuiModal-root:not(.MuiModal-hidden)"),
+        );
+        if (root && modals.length > 0 && modals[modals.length - 1] !== root) {
+          return;
+        }
+      }
+      onClose?.(event, "escapeKeyDown");
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [beside, open, covered, onClose]);
   const drawer = (
     <Drawer
+      ref={drawerRootRef}
       anchor="right"
       // Its own container first: opened before it exists, the drawer would land in the page's.
       open={Boolean(open) && (!beside || Boolean(host))}

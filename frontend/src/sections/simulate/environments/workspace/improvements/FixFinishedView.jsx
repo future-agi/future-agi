@@ -41,6 +41,7 @@ import {
   endingSentence,
   endingSpent,
   headline,
+  isCapacityRejection,
   isReadyToShip,
   isStaleForShip,
   noSafeNumbers,
@@ -345,8 +346,10 @@ export default function FixFinishedView({
   const noSafe =
     fix.state === "no_improvement" && !isOutsideAttempt(fix) && !verify;
   const ending = !ready && headline(fix);
+  const capacityRejected = isCapacityRejection(fix);
   const infraEnded =
     fix.state === "failed" &&
+    !capacityRejected &&
     (!fix.failure?.code || OUR_FAILURES.has(fix.failure.code));
   const tabs = verify
     ? TABS.filter((t) => t.id !== "changes")
@@ -379,6 +382,13 @@ export default function FixFinishedView({
         <EpochEnding
           label={endingLabel(fix)}
           danger={endingBroke(fix)}
+          tone={
+            endingBroke(fix)
+              ? "danger"
+              : capacityRejected
+                ? "warning"
+                : "neutral"
+          }
           sentence={endingSentence(fix)}
           spent={endingSpent(fix)}
           primary={endingPrimary(fix, launch, openVerify, canRun)}

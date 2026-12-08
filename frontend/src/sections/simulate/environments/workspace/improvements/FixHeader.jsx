@@ -298,9 +298,13 @@ export default function FixHeader({ fix, runTestId, actions, onOpenLogs }) {
                 component={RouterLink}
                 href={originLink}
                 state={{ backTo: location.pathname }}
-                color="inherit"
                 underline="hover"
                 data-testid="epoch-origin"
+                sx={{
+                  color: "text.link",
+                  fontWeight: 500,
+                  textDecorationColor: "currentColor",
+                }}
               >
                 {origin.label}
               </Link>

@@ -1,13 +1,45 @@
-import React, { useCallback, useEffect } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import Fab from "@mui/material/Fab";
 import { paths } from "src/routes/paths";
 import CustomTooltip from "src/components/tooltip";
 import FalconIcon from "src/components/falcon-icon";
+import { useHasOpenDrawer } from "src/hooks/use-drawer-stack";
 import useFalconStore from "../store/useFalconStore";
 import { useFeatureAllowed } from "src/hooks/useCapabilities";
 
 export { FalconIcon };
+
+// Catches any MUI Dialog or right-anchored temporary Drawer that does not
+// register through `useDrawerCovered`, without matching the left nav sidebar.
+const DOM_OVERLAY_SELECTOR =
+  ".MuiDialog-root:not(.MuiModal-hidden), .MuiDrawer-modal:not(.MuiModal-hidden) .MuiDrawer-paperAnchorRight";
+
+function hasVisibleDomOverlay() {
+  if (typeof document === "undefined") return false;
+  return Boolean(document.querySelector(DOM_OVERLAY_SELECTOR));
+}
+
+function useHasDomOverlay() {
+  const [open, setOpen] = useState(hasVisibleDomOverlay);
+
+  useEffect(() => {
+    if (typeof document === "undefined" || !document.body) return undefined;
+    const sync = () => setOpen(hasVisibleDomOverlay());
+    sync();
+    if (typeof MutationObserver === "undefined") return undefined;
+    const observer = new MutationObserver(sync);
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["class", "aria-hidden"],
+    });
+    return () => observer.disconnect();
+  }, []);
+
+  return open;
+}
 
 /**
  * Opens Falcon AI the way the floating button and Cmd+K do: the sidebar when
@@ -32,8 +64,11 @@ export function useOpenFalconAI() {
 export default function FalconAIFab() {
   const { pathname } = useLocation();
   const skillsRoot = paths.dashboard.skills.root;
-  const inSkills = pathname === skillsRoot || pathname.startsWith(`${skillsRoot}/`);
+  const inSkills =
+    pathname === skillsRoot || pathname.startsWith(`${skillsRoot}/`);
   const isSidebarOpen = useFalconStore((s) => s.isSidebarOpen);
+  const hasOpenDrawer = useHasOpenDrawer();
+  const hasDomOverlay = useHasDomOverlay();
   const openFalconAI = useOpenFalconAI();
 
   // Global keyboard shortcut: Cmd+K (Mac) / Ctrl+K (Windows)
@@ -56,6 +91,11 @@ export default function FalconAIFab() {
   // Hide FAB when sidebar is open
   if (isSidebarOpen) return null;
 
+  // Hide FAB whenever a right-hand drawer or modal dialog is open so it never
+  // overlaps drawer inputs (e.g. Run Plan credit cap) or modal actions; Cmd+K
+  // stays mounted above.
+  if (hasOpenDrawer || hasDomOverlay) return null;
+
   // Skills, at every width: no floating button, so nothing ever floats over
   // body text, tables or footers. The same action sits in the Skills
   // navigation row (SkillsWorkspaceLayout); Cmd+K above stays mounted.
@@ -65,17 +105,18 @@ export default function FalconAIFab() {
     <CustomTooltip title="Chat (⌘K)" show={true} placement="left" arrow>
       <Fab
         onClick={openFalconAI}
-        size="medium"
+        size="small"
+        aria-label="Open Falcon AI chat"
         sx={{
           position: "fixed",
-          bottom: 72,
+          bottom: 6,
           right: 12,
-          zIndex: 1200,
+          zIndex: 100,
           bgcolor: "primary.main",
           color: "primary.contrastText",
-          width: 40,
-          height: 40,
-          minHeight: 40,
+          width: 36,
+          height: 36,
+          minHeight: 36,
           // eslint-disable-next-line no-restricted-syntax -- ds: brand (Falcon button glow)
           boxShadow: "0 3px 12px 0 rgba(120, 87, 252, 0.4)",
           "&:hover": {

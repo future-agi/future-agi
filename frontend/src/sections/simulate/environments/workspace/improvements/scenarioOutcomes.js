@@ -1,3 +1,5 @@
+import { humanizeIdentifier } from "../humanizeKey";
+
 // What one candidate did to each scenario: the baseline check runs against the
 // candidate's, compared per scenario. A side passes a scenario when every
 // measured call of it passed. It reads the judge's result, the one the verdict
@@ -142,7 +144,7 @@ export function scenarioOutcomes(
     };
     rows.push({
       key,
-      name: names?.[key] || UNNAMED_SCENARIO,
+      name: humanizeIdentifier(names?.[key]) || UNNAMED_SCENARIO,
       before: was === null ? null : was ? "passed" : "failed",
       after: is === null ? null : is ? "passed" : "failed",
       outcome,

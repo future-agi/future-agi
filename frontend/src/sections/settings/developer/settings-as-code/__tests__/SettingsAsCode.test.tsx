@@ -518,4 +518,101 @@ describe("SettingsAsCodeSection", () => {
     expect(screen.queryByText("~0")).not.toBeInTheDocument();
     expect(screen.queryByText("−0")).not.toBeInTheDocument();
   });
+
+  it("expands ChangeDiffTable rows to show prompt details and revision hashes", async () => {
+    const detailedPlan = makePlan({
+      changes: [
+        {
+          ...makePlan().changes[0],
+          before_spec: {
+            model: "gpt-4o-mini",
+            messages: [{ role: "system", content: "Old refund rule." }],
+          },
+          target_spec: {
+            model: "gpt-4o",
+            messages: [{ role: "system", content: "New refund rule." }],
+          },
+        },
+      ],
+    });
+    apiMocks.fetchConfigPlanDetail.mockResolvedValue(detailedPlan);
+
+    renderWithProviders(
+      <PlanDrawer
+        open
+        workspaceId="ws-staging"
+        planRef="plan-7f3a9c21"
+        canApply
+        onClose={vi.fn()}
+      />,
+    );
+
+    const toggle = await screen.findByTestId(
+      "diff-row-toggle-prompts/refund-policy",
+    );
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+
+    const details = await screen.findByTestId(
+      "diff-row-details-prompts/refund-policy",
+    );
+    expect(details).toHaveTextContent("gpt-4o");
+    expect(details).toHaveTextContent("New refund rule.");
+    expect(details).toHaveTextContent("absent → hash-a");
+  });
+
+  it("uses clear example placeholders in CLI commands, shows persistent post-promote receipt, and explains disabled Promote when < 2 workspaces", async () => {
+    const appliedPromote = makePlan({
+      ref: "plan-99aabbcc",
+      origin: "promote",
+      status: "applied",
+      can_rollback: true,
+      workspace: { id: "ws-staging", name: "staging" },
+      source_workspace: { id: "ws-prod", name: "production" },
+      source_plan_ref: "plan-11223344",
+      summary: { add: 1, change: 0, remove: 0, adopt: 0 },
+    });
+    apiMocks.fetchConfigPlans.mockImplementation(({ applied }) =>
+      Promise.resolve({
+        count: applied ? 1 : 0,
+        results: applied ? [appliedPromote] : [],
+      }),
+    );
+
+    renderWithProviders(<SettingsAsCodeSection />, [
+      "/dashboard/settings/developer",
+    ]);
+
+    // Persistent post-promote receipt with rollback command.
+    const receipt = await screen.findByTestId("last-promote-receipt");
+    expect(receipt).toHaveTextContent("Last promoted from production");
+    expect(receipt).toHaveTextContent("plan-99aabbcc");
+    expect(receipt).toHaveTextContent(
+      "fagi settings rollback --profile staging --plan plan-99aabbcc",
+    );
+
+    // CLI snippet uses clear example placeholders instead of hardcoded production / plan-7f3a9c21.
+    const cliText = (
+      await screen.findByText(/--from <source-workspace> --to staging/)
+    ).textContent;
+    expect(cliText).toContain("--plan <plan-id>");
+    expect(cliText).not.toContain("plan-7f3a9c21");
+    expect(cliText).not.toContain("--to production");
+
+    // Inline explanation when org has fewer than 2 workspaces.
+    const prevWorkspaces = workspacesData.data;
+    workspacesData.data = [
+      { id: "ws-staging", name: "staging", display_name: "Staging" },
+    ];
+    try {
+      renderWithProviders(<SettingsAsCodeSection />, [
+        "/dashboard/settings/developer",
+      ]);
+      expect(
+        await screen.findByTestId("promote-disabled-hint"),
+      ).toHaveTextContent(/Create another workspace to promote/i);
+    } finally {
+      workspacesData.data = prevWorkspaces;
+    }
+  });
 });

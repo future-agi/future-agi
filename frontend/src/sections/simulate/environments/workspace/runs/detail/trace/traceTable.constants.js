@@ -1,4 +1,5 @@
 import { AGENT_TYPES } from "src/sections/agents/constants";
+import { humanizeIdentifier } from "../../../humanizeKey";
 import {
   SCENARIO_RESULT_META,
   SCORING_STATUS,
@@ -120,13 +121,18 @@ export const TRACE_COLUMNS = [
 // Columns a chat run has no data for: interruptions only happen on a voice call.
 export const VOICE_ONLY_COLUMNS = new Set(["aiInterruptions", "stopLatency"]);
 
+const isChatAgentType = (value) => {
+  const normalized = String(value || "").toLowerCase();
+  return normalized === AGENT_TYPES.CHAT || normalized === "chat";
+};
+
 // A chat run has no voice metrics. Without the run's agent type, its calls
 // decide.
 export const isChatRun = (agentType, calls) =>
   agentType
-    ? agentType === AGENT_TYPES.CHAT
+    ? isChatAgentType(agentType)
     : calls.length > 0 &&
-      calls.every((t) => t.simulationCallType === AGENT_TYPES.CHAT);
+      calls.every((t) => isChatAgentType(t.simulationCallType));
 
 // A group's numeric columns, in order: the field its aggregate reads, and how
 // that figure shows.
@@ -341,7 +347,7 @@ export function callRowOutcome(task) {
 export const REQUIRED_EVAL_COPY = {
   flag: (names) =>
     names.length === 1
-      ? `Required eval failed: ${names[0]}`
+      ? `Required eval failed: ${humanizeIdentifier(names[0])}`
       : `${names.length} required evals failed`,
   tip: "A failing required eval fails the call, even when its sub-goals pass.",
   label: "Required eval failed",
@@ -428,4 +434,5 @@ export const subGoalOutcome = (goal) =>
       );
 
 /** A sub-goal as the server names it, with its worker's name when it is one worker's own check. */
-export const subGoalLabel = (goal) => goal.display_name;
+export const subGoalLabel = (goal) =>
+  humanizeIdentifier(goal?.display_name || goal?.name);

@@ -18,7 +18,7 @@ describe("SelectedEvalRow recording warning", () => {
 
     expect(screen.getByText(WARNING)).toBeInTheDocument();
     expect(EVALS_COPY.notRunnableNoRecordings).toBe(WARNING);
-    expect(screen.getByText("no_misselling")).toBeInTheDocument();
+    expect(screen.getByText("No misselling")).toBeInTheDocument();
     expect(screen.getByText("remove-action")).toBeInTheDocument();
   });
 
@@ -26,7 +26,19 @@ describe("SelectedEvalRow recording warning", () => {
     render(<SelectedEvalRow item={selectedEntry(NO_MISSELLING, "cfg-1")} />);
 
     expect(screen.queryByText(WARNING)).not.toBeInTheDocument();
-    expect(screen.getByText("no_misselling")).toBeInTheDocument();
+    expect(screen.getByText("No misselling")).toBeInTheDocument();
+  });
+
+  it("shows credits / run on chat environments instead of credits / call", () => {
+    render(
+      <SelectedEvalRow
+        item={selectedEntry(NO_MISSELLING, "cfg-1")}
+        voice={false}
+      />,
+    );
+
+    expect(screen.getByText("0.5 credits / run")).toBeInTheDocument();
+    expect(screen.queryByText("0.5 credits / call")).toBeNull();
   });
 
   it("shows no warning when the entry carries no runnable flag", () => {
