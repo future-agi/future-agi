@@ -545,7 +545,7 @@
     {
       "id": "phone-reject-01",
       "text": "123-456-7890",
-      "note": "invalid area code; VALID leniency predicted to reject"
+      "note": "invalid area code; predicted rejected, but found at 0.4 and redacted as <PHONE_NUMBER>"
     },
     {
       "id": "phone-reject-02",
@@ -560,7 +560,7 @@
     {
       "id": "phone-uk-02",
       "text": "020 7946 0958",
-      "note": "UK national form; region code 'UK' is not ISO (GB) so predicted missed"
+      "note": "UK national form; region code 'UK' is not ISO (GB), yet the number is still found at 0.4 and redacted as <PHONE_NUMBER>"
     },
     {
       "id": "phone-de-01",
@@ -725,7 +725,7 @@
     {
       "id": "iban-absorb-01",
       "text": "AT61 1904 3002 3457 3201 then",
-      "note": "group 1 absorbs ' then' as a fifth group (IGNORECASE), groups 2 and 3 are empty, so every fallback ends after 'then' and fails the checksum; the IBAN is missed; predicted unchanged"
+      "note": "group 1 absorbs ' then' as a fifth group (IGNORECASE), groups 2 and 3 are empty, so every fallback ends after 'then' and fails the checksum; the IBAN is missed, but the four digit groups after 'AT61 ' match CREDIT_CARD; predicted 'AT61 <CREDIT_CARD> then'"
     },
     {
       "id": "iban-context-01",
@@ -1032,17 +1032,17 @@
     {
       "id": "value-json-nonascii-01",
       "value": "{\"a\":\"café\"}",
-      "note": "no PII but re-serialised anyway; pins ensure_ascii escaping and ', ' / ': ' separators"
+      "note": "no PII, so the text is returned exactly as it came, not re-serialised; pins its original spelling and separators"
     },
     {
       "id": "value-json-nonascii-02",
       "value": "{\"msg\":\"Grüße an user@example.com 😀\"}",
-      "note": "non-ASCII plus an astral char (surrogate pair under ensure_ascii) plus PII; replacement keeps literal < and >"
+      "note": "non-ASCII plus an astral char plus PII; re-serialised with non-ASCII characters kept as they are, not escaped; replacement keeps literal < and >"
     },
     {
       "id": "value-json-numbers-01",
       "value": "[1.10, 1E2, 12345678901234567890, -0, -0.0, 1e400, 1e16, 1e-7]",
-      "note": "pins Python float repr and big-int round trip through json.loads/json.dumps"
+      "note": "numbers only and nothing redacted, so the text is returned exactly as it came; the 20-digit integer is above the 11-19 digit range scanned for integers"
     },
     {
       "id": "value-json-dupkeys-01",
@@ -1067,7 +1067,7 @@
     {
       "id": "value-json-number-field-01",
       "value": "{\"phone\": 2125550123}",
-      "note": "number inside parsed JSON is never scanned; predicted re-serialised unchanged"
+      "note": "10-digit number inside parsed JSON is below the 11-19 digit range scanned for integers; nothing redacted, so the text is returned as it came"
     },
     {
       "id": "value-json-trailing-comma-01",
@@ -1107,22 +1107,22 @@
     {
       "id": "value-media-image-01",
       "value": "data:image/png;base64,AAAA user@example.com",
-      "note": "media prefix skips scanning; predicted unchanged"
+      "note": "starts like a media data URI but text follows the payload, so it is not wholly one and is scanned; email redacted"
     },
     {
       "id": "value-media-audio-01",
       "value": "data:audio/wav;base64,UklGR user@example.com 212-555-0123",
-      "note": "audio media prefix; predicted unchanged"
+      "note": "audio media data URI followed by text, so not wholly one; scanned, email and phone redacted"
     },
     {
       "id": "value-media-video-01",
       "value": "data:video/mp4;base64,AAAA 4111 1111 1111 1111",
-      "note": "video media prefix; predicted unchanged"
+      "note": "video media data URI followed by text, so not wholly one; scanned, card redacted"
     },
     {
       "id": "value-media-octet-01",
       "value": "data:application/octet-streamXYZ user@example.com",
-      "note": "octet-stream prefix has no terminator so any suffix also matches; predicted unchanged"
+      "note": "octet-stream prefix with no ;base64, payload is not a media data URI, so it is scanned; email redacted"
     },
     {
       "id": "value-media-upper-01",
@@ -1137,7 +1137,7 @@
     {
       "id": "value-media-in-json-01",
       "value": "[\"data:image/png;base64,x user@example.com\", \"user@example.com\"]",
-      "note": "media check applies per nested string; first element kept, second redacted"
+      "note": "media check applies per nested string; the first element is not wholly a media data URI, so both elements are scanned and each email redacted"
     },
     {
       "id": "value-media-leading-space-01",
@@ -1167,12 +1167,12 @@
     {
       "id": "value-scalars-01",
       "value": [2125550123, true, false, null, 0, -1.5],
-      "note": "non-str scalars are never scanned; predicted unchanged"
+      "note": "the 10-digit int is below the 11-19 digit range scanned for integers; bools, null, 0 and floats are never scanned; predicted unchanged"
     },
     {
       "id": "value-int-01",
       "value": 4111111111111111,
-      "note": "top-level int is returned unchanged"
+      "note": "16-digit top-level int outside the epoch windows is scanned as its decimal text; the card number is replaced by a token string"
     },
     {
       "id": "value-empty-01",
@@ -1254,7 +1254,7 @@
     {
       "id": "attr-content-int-01",
       "attributes": {"llm.token_count.prompt": 42, "http.request.body.size": 4111111111111111},
-      "note": "content substrings 'prompt' and '.body' match but int values pass through unchanged"
+      "note": "content substrings 'prompt' and '.body' match; 42 is too short to scan and passes through, while the 16-digit int is scanned and replaced by a card token string"
     },
     {
       "id": "attr-content-query-01",
@@ -1309,7 +1309,7 @@
     {
       "id": "attr-media-01",
       "attributes": {"input.value": "data:image/png;base64,AAAA user@example.com"},
-      "note": "media prefix under a content key; unchanged"
+      "note": "media prefix under a content key, but text follows the payload, so it is scanned; email redacted"
     },
     {
       "id": "attr-empty-values-01",
@@ -1319,7 +1319,7 @@
     {
       "id": "attr-event-choice-01",
       "attributes": {"gen_ai.choice": "{\"message\": {\"content\": \"reply to user@example.com\"}}"},
-      "note": "event attribute shape; content-key substring message"
+      "note": "event attribute shape; gen_ai.choice is an exact content key name, so the JSON value is scanned and the email redacted"
     },
     {
       "id": "attr-messages-input-01",

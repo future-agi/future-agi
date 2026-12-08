@@ -953,12 +953,16 @@ SSN (0.4) against an unboosted phone (0.4) on the same span.
 ## 6. Wrapper behaviours
 
 Lines are in `futureagi/tracer/utils/pii_scrubber.py` as of commit `4860b3e2`,
-before #5367 changed the content-key rules. The `_is_content_key` section below
-describes the rules after #5367, with that file's current lines.
+before #5367 changed the content-key rules. Two parts below use that file's
+current lines instead: the `_is_content_key` section, and the "Since the first
+read" note under `scrub_pii_in_value`, which covers media, JSON re-encoding and
+integer leaves.
 
-Per the test module docstring, the Go port consumes only the `strings` layer. The
-rules below apply to the Python `values` and `attributes` layers. A Go collector
-that walks attributes itself has to reproduce them, or list each difference.
+The Go port is checked against all three layers: `golden_test.go` covers
+`strings`, and `golden_layers_test.go` covers `values` and `attributes` (both in
+`fi-collector/pkg/piiscrub/`). The rules below apply to the Python `values` and
+`attributes` layers. The Go collector walks values and attributes itself, so it
+has to reproduce them, or list each difference.
 
 ### `scrub_pii_in_string` (`:215-254`)
 
@@ -982,8 +986,26 @@ that walks attributes itself has to reproduce them, or list each difference.
 > payload is scanned, and text that merely starts with a media prefix is scanned
 > like any other text. A JSON-encoded string with nothing to redact is returned
 > unchanged, and one with something redacted is encoded again, keeping non-ASCII
-> characters. `expected.json` is regenerated from the current scrubber. The steps
-> and line numbers below record the first read, before these changes.
+> characters. `expected.json` is regenerated from the current scrubber.
+>
+> **Integer leaves** (`_scrub_value` `:741-746`, `_may_be_pii_number` `:636-643`,
+> constants `:629-633`, reasons in the "Integer leaves" comment `:592-628`). An
+> `int` that is not a `bool` is scanned as its decimal text only when both hold:
+> - it has 11 to 19 digits (`10**10 <= n < 10**19`, `:629-630`, `:639`);
+> - it is outside every epoch window: read as seconds, milliseconds, microseconds
+>   or nanoseconds (scales `1`, `10**3`, `10**6`, `10**9`, `:633`), it does not
+>   fall in `[946_684_800, 2**31)` seconds, that is from 2000-01-01T00:00:00Z up to
+>   2038-01-19T03:14:08Z (`:631-632`, `:641-643`).
+>
+> `bool` is excluded explicitly (`:741`). A negative integer is below the range, so
+> it is never scanned. Floats and None are never scanned. A token string replaces
+> the integer only when the scan changes its text; otherwise the integer is kept,
+> with its type (`:744-746`). The rule applies at every level, including integers
+> inside parsed JSON text. `expected.json` pins both outcomes:
+> `attr-content-int-01` keeps `42` and turns the 16-digit card number into
+> `"<CREDIT_CARD>"`, and `value-int-01` becomes `"<CREDIT_CARD>"`.
+>
+> The steps and line numbers below record the first read, before these changes.
 
 **`str` values:**
 1. **Media prefixes.** If the value `startswith` one of `data:image/`,
@@ -1019,8 +1041,9 @@ that walks attributes itself has to reproduce them, or list each difference.
 
 **`list` values:** scrubbed element by element into a new list (`:449-450`).
 
-**Anything else** (int, float, bool, None) is returned unchanged (`:451`). Numeric
-PII is not scrubbed.
+**Anything else** (int, float, bool, None) was returned unchanged at the first read
+(`:451`). Integers are now scanned under the rule in the note above; floats, bool
+and None still pass through unchanged.
 
 ### `scrub_span_attributes` (`:454-462`)
 
@@ -1030,21 +1053,48 @@ PII is not scrubbed.
   whatever their names.
 - Values under other keys pass through as the same object.
 
-### `_is_content_key` (after #5367: `:211-220`)
+### `_is_content_key` (current: `:246-254`)
 
-1. **Exact names first** (`_CONTENT_KEYS_EXACT`, `:170-182`), matched as given
-   (not lower-cased): `fi.llm.input`, `fi.llm.output`, `raw.input`, `raw.output`,
-   `query`, `response`, `gen_ai.tool.call.arguments`, `gen_ai.tool.call.result`,
-   `gen_ai.system_instructions`. These are content whatever the rules below say.
-2. `key.lower()`: Python's full Unicode lowercasing.
-3. **Structural suffix check** (`_STRUCTURAL_KEY_SUFFIXES`, `:197-`). A key that
-   `endswith` any of the following is not content:
+Every step works on the lower-cased key. There are no prefix rules: apart from
+the exact names, a key is classified only by its suffix (step 3) and by
+substrings (step 4).
+
+1. `key.lower()` (`:248`): Python's full Unicode lowercasing.
+2. **Exact names first** (`_CONTENT_KEYS_EXACT`, `:179-217`; checked at
+   `:249-250`). The lower-cased key is looked up in a set of 34 lower-case names,
+   so each name matches in any letter case. A key in the set is content whatever
+   the rules below say:
+   - `fi.llm.input`, `fi.llm.output`, `raw.input`, `raw.output`, `query`,
+     `response`;
+   - `gen_ai.choice`, `gen_ai.tool.call.arguments`, `gen_ai.tool.call.result`,
+     `gen_ai.tool.description`, `gen_ai.tool.definitions`,
+     `gen_ai.agent.description`, `gen_ai.system_instructions`;
+   - `gen_ai.audio.transcript`, `gen_ai.voice.transcript`, `gen_ai.voice.summary`,
+     `gen_ai.voice.from_number`, `gen_ai.voice.to_number`;
+   - `gen_ai.retrieval.query`, `gen_ai.retrieval.documents`,
+     `gen_ai.reranker.query`, `gen_ai.reranker.input_documents`,
+     `gen_ai.reranker.output_documents`;
+   - `gen_ai.computer_use.text`, `gen_ai.computer_use.result`,
+     `gen_ai.evaluation.explanation`, `gen_ai.guardrail.result`,
+     `gen_ai.guardrail.modified_output`;
+   - names other conventions use for these attributes (`:209-215`): `llm.tools`,
+     `audio.transcript`, `retrieval.documents`, `reranker.query`,
+     `reranker.input_documents`, `reranker.output_documents`.
+
+   `gen_ai.choice` is therefore content, and `attr-event-choice-01` is scrubbed.
+   `gen_ai.voice.from_number` and `gen_ai.voice.to_number` are also the
+   `_PHONE_NUMBER_KEYS` (`:752`): `_scrub_attributes` stores a non-empty string
+   under either as `<PHONE_NUMBER>` before `_is_content_key` is consulted
+   (`:776-782`).
+3. **Structural suffix check** (`_STRUCTURAL_KEY_SUFFIXES`, `:232-243`; checked at
+   `:252-253`). A key that `endswith` any of the following is not content:
    - `.role`, `.kind`, `.model`, `.name`, `.type`, `.status`;
    - `.finish_reason`, `.tool_call_id`;
    - `.function.name`, `.embedding.model`.
 
    Before #5367 `.function.arguments` was also here.
-4. **Then a substring check** (`_CONTENT_KEY_SUBSTRINGS`, `:184-195`) for any of:
+4. **Then a substring check** (`_CONTENT_KEY_SUBSTRINGS`, `:219-230`; checked at
+   `:254`) for any of:
    - `input.value`, `output.value`;
    - `.content`, `.text`, `.body`;
    - `message`, `user.query`, `completion`, `prompt`;
@@ -1093,7 +1143,7 @@ The recommendation column uses two options:
 | 10 | Stdlib `re` `$` before a final `"\n"` in the whitespace merge | **[outside tree]** Go `$` matches only at the end of the text. | **Port.** Reproduce explicitly. |
 | 11 | Regex timeout (60 s; the pattern is skipped and fails open) | RE2 runs in linear time, so there is no equivalent. | **Narrow.** Not ported; recorded as a divergence. |
 | 12 | Crypto greedy match with no retry, and no `\b` | Python behaviour; it ports as is. | **Port.** |
-| 13 | Wrapper JSON round trip (`json.dumps` defaults, NaN, big ints, float repr, duplicate keys, lone surrogates) | **[outside tree]** Go `encoding/json` HTML-escapes `<`, `>` and `&` (and our tokens contain `<` and `>`). It also sorts map keys, uses compact separators, does not escape non-ASCII, rejects NaN, and turns lone surrogates into U+FFFD. | Outside the Go `strings` scope. If the collector walks values itself, **Port** with a custom encoder. Otherwise **Narrow**. |
+| 13 | Wrapper JSON round trip (`json.dumps` defaults, NaN, big ints, float repr, duplicate keys, lone surrogates) | **[outside tree]** Go `encoding/json` HTML-escapes `<`, `>` and `&` (and our tokens contain `<` and `>`). It also sorts map keys, uses compact separators, does not escape non-ASCII, rejects NaN, and turns lone surrogates into U+FFFD. | The collector walks values itself, and `golden_layers_test.go` checks the `values` and `attributes` layers, so **Port** with a custom encoder. |
 | 14 | `_is_content_key` lowercasing | **[outside tree]** Python `"İ".lower()` gives two code points. Go `strings.ToLower` gives `"i"`. | **Narrow** (a listed edge case), unless keys are classified in Go. |
 | 15 | spaCy E088 length limit, mapped to `UNSCANNABLE_VALUE` | **[outside tree]** It is spaCy-specific; the limit is `nlp.max_length`, 1,000,000 by default. | **Narrow.** Choose a Go limit separately, and document it. |
 
@@ -1111,7 +1161,8 @@ Files: `futureagi/tracer/tests/fixtures/pii_golden/` and
 - **Layers:** three, each a non-empty list of objects with a kebab-case `id`.
   Ids are unique across all layers.
   - `strings`: `{"id", "text"}` plus an optional `note` that the test ignores.
-    Plain texts. **This is the only layer the Go port consumes.**
+    Plain texts. The Go port checks this layer in `golden_test.go`; it checks the
+    `values` and `attributes` layers in `golden_layers_test.go`.
   - `values`: `{"id", "value"}`, also with an optional `note`. Passed to
     `scrub_pii_in_value(value, strict=True)`.
   - `attributes`: `{"id", "attributes"}`, also with an optional `note`. Passed to

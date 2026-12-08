@@ -9,8 +9,8 @@ against the same inputs. Nothing is mocked.
 Fixtures, in ``fixtures/pii_golden/``:
 
 * ``inputs.json``: the corpus, in three separate layers. ``strings`` are plain
-  texts (the only layer the Go port consumes), ``values`` go through
-  ``scrub_pii_in_value`` and ``attributes`` through ``scrub_span_attributes``.
+  texts, ``values`` go through ``scrub_pii_in_value`` and ``attributes``
+  through ``scrub_span_attributes``. The Go port checks all three layers.
 * ``expected.json``: generated, never hand-written. For each string, the
   scrubbed text and the analyzer findings (code-point and UTF-8 byte offsets,
   score rounded to 4 places, recognizer name); for each value and attribute
