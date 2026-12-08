@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -252,11 +253,14 @@ func (p *Provider) releaseSemaphore() {
 
 // ChatRouteDrops reports drops only for an otherwise valid Gemini attempt.
 func (p *Provider) ChatRouteDrops(req *models.ChatCompletionRequest) (models.ChatRoute, []string) {
-	drops := models.GeminiOmittedParams(req)
-	if len(drops) == 0 || rejectUnsupportedTools(req.Tools, false) != nil || validateToolPolicy(req) != nil {
+	if req == nil || rejectUnsupportedTools(req.Tools, false) != nil {
 		return models.RouteGemini, nil
 	}
-	return models.RouteGemini, drops
+	prepared, err := prepareToolRequest(req)
+	if err != nil {
+		return models.RouteGemini, nil
+	}
+	return models.RouteGemini, models.GeminiOmittedParams(prepared)
 }
 
 func logToolPolicyDrops(req *models.ChatCompletionRequest) {
@@ -265,30 +269,93 @@ func logToolPolicyDrops(req *models.ChatCompletionRequest) {
 	}
 }
 
-func validateToolPolicy(req *models.ChatCompletionRequest) error {
-	// Non-function tools retain their raw payload; the drop ruling applies
-	// only to function declarations that we translate ourselves.
+// prepareToolRequest selects the callable declarations before checking their
+// schemas. Translation receives that same set; retries keep the caller's tools.
+func prepareToolRequest(req *models.ChatCompletionRequest) (*models.ChatCompletionRequest, error) {
 	for _, tool := range req.Tools {
 		if !tool.IsFunction() && tool.HasNonDirectCallerPolicy() {
-			return models.ErrToolRefusal("unsupported_tool_policy", "gemini cannot enforce allowed_callers")
+			return nil, models.ErrToolRefusal("unsupported_tool_policy", "gemini cannot enforce allowed_callers")
 		}
 	}
 	allowed, err := models.ParseAllowedToolsChoice(req.ToolChoice)
 	if err != nil {
-		return models.ErrToolRefusal("invalid_tool_choice", err.Error())
+		return nil, models.ErrToolRefusal("invalid_tool_choice", err.Error())
+	}
+	prepared := *req
+	if allowed != nil {
+		prepared.ToolChoice, _ = json.Marshal(allowed.Mode)
+	} else {
+		// Any other tool_choice must map to a Gemini function-calling config or be
+		// refused. The message is constant so the 400 does not reflect the request.
+		choice, err := parseToolChoice(req.ToolChoice)
+		if err != nil {
+			return nil, models.ErrToolRefusal("invalid_tool_choice", err.Error())
+		}
+		// A named choice declares only the function it names.
+		if choice != nil && len(choice.AllowedFunctionNames) != 0 {
+			allowed = &models.AllowedToolsChoice{Names: choice.AllowedFunctionNames}
+		}
 	}
 	if allowed != nil {
-		if _, err := allowed.Filter(req.Tools); err != nil {
-			return models.ErrToolRefusal("invalid_tool_choice", err.Error())
+		prepared.Tools, err = allowed.Filter(req.Tools)
+		if err != nil {
+			return nil, models.ErrToolRefusal("invalid_tool_choice", err.Error())
 		}
-		return nil
+	} else {
+		prepared.Tools = slices.Clone(req.Tools)
 	}
-	// Any other tool_choice must map to a Gemini function-calling config or be
-	// refused. The message is constant so the 400 does not reflect the request.
-	if _, err := parseToolChoice(req.ToolChoice); err != nil {
-		return models.ErrToolRefusal("invalid_tool_choice", err.Error())
+	if !enforcesSchemas(&prepared) {
+		// The schemas go out unenforced, so a strict one has nothing to
+		// preserve here. Translation skips normalizing strict functions, so
+		// drop the keywords Gemini does not accept here, as for any other
+		// function.
+		for i := range prepared.Tools {
+			tool := &prepared.Tools[i]
+			fn := &tool.Function
+			if tool.IsFunction() && fn.Strict != nil && *fn.Strict && len(fn.Parameters) != 0 {
+				fn.Parameters = normalizeToolSchema(fn.Parameters)
+			}
+		}
+		return &prepared, nil
 	}
-	return nil
+	for i := range prepared.Tools {
+		tool := &prepared.Tools[i]
+		fn := &tool.Function
+		if !tool.IsFunction() || fn.Strict == nil || !*fn.Strict || len(fn.Parameters) == 0 {
+			continue
+		}
+		params, ok := strictToolSchema(fn.Parameters)
+		if !ok {
+			// A tool refusal with a constant message, like the others above: it
+			// stays out of provider health and does not echo the caller's names.
+			return nil, models.ErrToolRefusal("unsupported_tool_schema", "gemini cannot preserve a strict tool schema in this request")
+		}
+		fn.Parameters = params
+	}
+	return &prepared, nil
+}
+
+// enforcesSchemas reports whether translateRequest sends a mode in which
+// Gemini holds a call to its function's schema: ANY whenever the choice asks
+// for it, or VALIDATED in place of an omitted or AUTO choice when every
+// function is strict. NONE allows no call, and a mixed set under AUTO goes out
+// without schema enforcement.
+func enforcesSchemas(req *models.ChatCompletionRequest) bool {
+	choice, _ := parseToolChoice(req.ToolChoice)
+	if choice != nil && choice.Mode != "AUTO" {
+		return choice.Mode == "ANY"
+	}
+	functions := 0
+	for _, tool := range req.Tools {
+		if !tool.IsFunction() {
+			continue
+		}
+		if tool.Function.Strict == nil || !*tool.Function.Strict {
+			return false
+		}
+		functions++
+	}
+	return functions > 0
 }
 
 // ChatCompletion sends a non-streaming request to Gemini.
@@ -297,7 +364,8 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 		return nil, err
 	}
 
-	if err := validateToolPolicy(req); err != nil {
+	req, err := prepareToolRequest(req)
+	if err != nil {
 		return nil, err
 	}
 	if err := p.acquireSemaphore(ctx); err != nil {
@@ -363,12 +431,13 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 	go func() {
 		defer close(chunks)
 		defer close(errs)
-		if err := validateToolPolicy(req); err != nil {
+		if err := RejectUnsupportedTools(req.Tools); err != nil {
 			errs <- err
 			return
 		}
 
-		if err := RejectUnsupportedTools(req.Tools); err != nil {
+		req, err := prepareToolRequest(req)
+		if err != nil {
 			errs <- err
 			return
 		}
