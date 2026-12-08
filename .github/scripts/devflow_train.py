@@ -42,7 +42,10 @@ One tick reads GitHub, plans, and (live mode only) acts:
    a red single member leaves with train:red. A red single
    member whose failed job also fails on dev's newest finished push run is
    held instead (the breaker may not have tripped yet): no train:red, and
-   its rollup is rebuilt once dev passes that job. A rollup removed for a
+   its rollup is rebuilt once dev passes that job. A red rollup whose failed
+   job dev also failed when its run started (dev's finished push runs just
+   before and after that start), and that dev passes now, is rebuilt on the
+   new dev with nothing dropped: no re-run, split or eviction. A rollup removed for a
    conflict is rebuilt on the new dev. While an open issue carries the
    base-red label, no rollup starts, and a red one is closed without a
    split. Closing a rollup cancels the unfinished workflow runs on its
@@ -1418,6 +1421,7 @@ def rollup_action(
     no_queue: bool = False,
     now: float | None = None,
     nonrequired: dict | None = None,
+    dev_red_then: list | None = None,
 ) -> dict:
     """What one tick does with one open rollup pull request.
 
@@ -1427,7 +1431,12 @@ def rollup_action(
     dev's newest finished push run also fails: a red single member is held,
     not evicted, until dev passes them, and then its rollup is rebuilt.
     `now` is the tick's time in epoch seconds (default: now). `nonrequired`
-    is its head's red that no required check explains (nonrequired_step)."""
+    is its head's red that no required check explains (nonrequired_step).
+    `dev_red_then` is its failed jobs that dev also failed when its red run
+    started (GitHub.dev_red_jobs_at). With none of them red on dev now
+    (`dev_red`), the red is the base's: the rollup is rebuilt on the new dev,
+    nothing dropped, instead of a re-run (it repeats the same merge commit),
+    a split or an eviction."""
     now = now or time.time()
     manifest = rollup["manifest"]
     if not rollup["chain_ok"] or rollup["head_sha"] != manifest.get("head_sha"):
@@ -1481,6 +1490,14 @@ def rollup_action(
         act = on_red(manifest, failure or "red", signal)
         if act["action"] == "evict" and dev_red:
             return {"action": "hold", "signal": signal, "jobs": dev_red, "new": True}
+        if dev_red_then and not dev_red and act["action"] in ("retry", "split", "evict"):
+            names = ", ".join(sorted({j["job"] for j in dev_red_then}))
+            return {
+                "action": "rebuild",
+                "drop": [],
+                "signal": signal,
+                "why": f"red on {names}, which dev also failed when it ran; dev passes it now",
+            }
         act["signal"] = signal
         return act
     required_green = all(v == "success" for v in rollup["checks"].values())
@@ -1640,13 +1657,15 @@ def plan(
     cfg: Config,
     failures: dict | None = None,
     dev_red: dict | None = None,
+    dev_red_then: dict | None = None,
 ) -> dict:
     """The whole tick as data. Pure: tests feed it built payloads.
 
     `failures` maps a red rollup's number to 'infra' or 'red' (from its
     failed job logs); a red rollup missing from it counts as 'red'.
     `dev_red` maps a rollup's number to its jobs that dev's newest finished
-    push run also fails (see rollup_action). `data["now"]` is the tick's
+    push run also fails, and `dev_red_then` those dev failed when the
+    rollup's red run started (see rollup_action). `data["now"]` is the tick's
     time in epoch seconds (default: now).
     """
     failures, dev_red = failures or {}, dev_red or {}
@@ -1685,6 +1704,7 @@ def plan(
         act = rollup_action(
             rollup, live, failures.get(number), cfg, bool(paused), dev_red.get(number),
             no_queue or wrong_method, now, (data.get("nonrequired_red") or {}).get(number),
+            (dev_red_then or {}).get(number),
         )
         if act["action"] == "enqueue":
             # Dev may have landed a migration with a member's number since the
@@ -2904,6 +2924,43 @@ class GitHub:
         return set()
 
 
+    def dev_red_jobs_at(self, workflow: str, required: list, at: float) -> set:
+        """The jobs dev failed around `at`, named as `workflow` names them:
+        those of dev's newest finished (passed or failed) push run created
+        by `at`, and of its first finished one created after. A burst of
+        merges cancels most dev push runs (8 Dec 2026: the commits that
+        broke `plan` had only cancelled runs, the next finished one failed
+        it), so the run after counts too. Runs with no creation time are
+        skipped."""
+        twin, prefix = DEV_TWINS.get(workflow, (workflow, ""))
+        before = after = None
+        for page in range(1, DEV_PUSH_PAGES + 1):
+            batch = (
+                self.call(
+                    "GET",
+                    f"repos/{self.repo}/actions/workflows/{twin}/runs?event=push"
+                    f"&branch={BASE}&status=completed&per_page=20&page={page}",
+                ).get("workflow_runs")
+                or []
+            )
+            for run in batch:  # newest first
+                made = iso_seconds(run.get("created_at"))
+                if run.get("conclusion") not in ("success", "failure") or made is None:
+                    continue
+                if made > at:
+                    after = run
+                else:
+                    before = run
+                    break
+            if before or len(batch) < 20:
+                break
+        jobs: set = set()
+        for run in (before, after):
+            if run and run["conclusion"] == "failure":
+                jobs |= {prefix + job["name"] for job in self.failed_jobs([run], required)}
+        return jobs
+
+
 class Live:
     """The writes one tick makes. Only constructed in live mode."""
 
@@ -3867,6 +3924,7 @@ def tick(
     reader.attach_dev_migrations(data)
     reader.attach_ci_starts(data, data.get("now") or time.time())
     red_runs, failures, dev_red, on_dev = {}, {}, {}, {}
+    dev_red_then, then_dev = {}, {}
 
     def shared(jobs: list) -> list:
         """The jobs dev's newest finished push run also fails, read once a
@@ -3875,6 +3933,15 @@ def tick(
             if job["workflow"] not in on_dev:
                 on_dev[job["workflow"]] = reader.dev_red_jobs(job["workflow"], required)
         return [j for j in jobs if j["job"] in on_dev[j["workflow"]]]
+
+    def shared_then(jobs: list, at: float) -> list:
+        """The jobs dev also failed when a red run started (dev_red_jobs_at),
+        read once a tick per workflow and start."""
+        for job in jobs:
+            key = (job["workflow"], at)
+            if key not in then_dev:
+                then_dev[key] = reader.dev_red_jobs_at(job["workflow"], required, at)
+        return [j for j in jobs if j["job"] in then_dev[(j["workflow"], at)]]
 
     data["nonrequired_red"] = {}
     for node in data["repository"]["rollups"]["nodes"]:
@@ -3903,10 +3970,17 @@ def tick(
         red_runs[number] = runs
         jobs = reader.failed_jobs(runs, required)
         failures[number] = classify_failure(reader.job_logs(jobs), cfg.signatures)
-        if on_red(manifest, failures[number], signal)["action"] == "evict":
-            dev_red[number] = shared(
-                [{"workflow": j["workflow"], "job": j["name"]} for j in jobs]
-            )
+        named = [{"workflow": j["workflow"], "job": j["name"]} for j in jobs]
+        step = on_red(manifest, failures[number], signal)["action"]
+        if step == "evict":
+            dev_red[number] = shared(named)
+        # A red that dev had too when the run started is the base's, if dev
+        # passes those jobs now (rollup_action rebuilds it).
+        starts = [t for t in (iso_seconds(r.get("created_at")) for r in runs) if t is not None]
+        if starts and step in ("retry", "split", "evict"):
+            dev_red_then[number] = shared_then(named, min(starts))
+            if dev_red_then[number] and number not in dev_red:
+                dev_red[number] = shared(named)
     if live and cfg.conflict_check != "off":
         entries = ((data["repository"].get("mergeQueue") or {}).get("entries") or {}).get("nodes", [])
         live.unmergeable = track_unmergeable(live.unmergeable, entries, time.time())
@@ -3920,7 +3994,7 @@ def tick(
             pr: seen for pr, seen in live.conflict_deferred.items() if (seen[1], seen[3]) == key
         }
         data["conflict_deferred"] = dict(live.conflict_deferred) if cfg.conflict_check == "on" else {}
-    result = plan(data, required, cfg, failures, dev_red)
+    result = plan(data, required, cfg, failures, dev_red, dev_red_then)
     result["failures"] = failures
     if not result["train_slots"]:
         print(f"train slots: {result['slots_why']}", flush=True)

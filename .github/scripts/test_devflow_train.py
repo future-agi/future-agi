@@ -3649,6 +3649,131 @@ PR_RUN_RED = [
 ]
 
 
+
+PLAN = "plan"
+
+
+def dev_window(*runs):
+    """Dev's finished push runs of backend-ci.yml, newest first, as
+    (id, created, conclusion, failed job names); then each failed run's jobs."""
+    routes = [(
+        "repos/o/r/actions/workflows/backend-ci.yml/runs?event=push",
+        {"workflow_runs": [{"id": i, "created_at": made, "conclusion": c} for i, made, c, _ in runs]},
+    )]
+    routes += [
+        (f"repos/o/r/actions/runs/{i}/jobs",
+         {"jobs": [failed_job(i * 10 + k, n) for k, n in enumerate(names)] + [failed_job(i * 10 + 9, "Backend Tests Pass")]})
+        for i, _, c, names in runs if c == "failure"
+    ]
+    return routes
+
+
+def pr_red(started, job=PLAN):
+    return [
+        ("repos/o/r/actions/runs?event=pull_request", {"workflow_runs": [{
+            "id": 500, "conclusion": "failure", "created_at": started,
+            "path": ".github/workflows/backend-ci.yml", "html_url": "https://github.com/o/r/actions/runs/500"}]}),
+        ("repos/o/r/actions/runs/500/jobs", {"jobs": [failed_job(1, job), failed_job(3, "Backend Tests Pass")]}),
+        ("repos/o/r/actions/jobs/", "Error: plan failed\n"),
+    ]
+
+
+# 8 Dec 2026, as dev had it: the commits that broke `plan` (from about
+# 10:03Z) had only cancelled push runs; the next finished run (10:39Z)
+# failed `plan`; #7539 fixed it (11:25Z, green).
+DEV_8_DEC = dev_window(
+    (603, "2026-12-08T11:25:16Z", "success", ()),
+    (602, "2026-12-08T10:39:57Z", "failure", (PLAN,)),
+    (601, "2026-12-08T10:32:18Z", "cancelled", ()),
+    (600, "2026-12-08T09:09:28Z", "success", ()),
+)
+
+
+class RedOnTheBase(unittest.TestCase):
+    """TH-13800 (8 Dec 2026): while dev was red on `plan`, healthy rollups
+    went red on `plan` too. Once dev passes it, such a rollup is rebuilt on
+    the new dev with nothing dropped: no re-run, split or eviction."""
+
+    def pair(self, **over):
+        return rollup_node(81, [(3, sha(3)), (4, sha(4))], checks=RED_CHECKS, **over)
+
+    def tick(self, rollup, routes):
+        reader = RedReader(data([pr_node(3), pr_node(4)], [rollup]), routes)
+        return train.tick(reader, REQUIRED, cfg(), None)["rollup_actions"][0], reader
+
+    def test_a_red_dev_had_when_the_run_started_rebuilds_once_dev_passes(self):
+        # The run started at 10:20Z: the run before (09:09Z) passed, the
+        # next finished one (10:39Z) failed plan, and dev passes it now.
+        for name, node in (("first red: no re-run", self.pair()), ("after the re-run: no split", self.pair(retries=1)),
+                           ("one member: no eviction", rollup_node(81, [(3, sha(3))], checks=RED_CHECKS, retries=1))):
+            with self.subTest(name):
+                act, _ = self.tick(node, pr_red("2026-12-08T10:20:00Z") + DEV_8_DEC)
+                self.assertEqual(act, {
+                    "action": "rebuild", "drop": [], "signal": "checks", "rollup": 81,
+                    "why": "red on plan, which dev also failed when it ran; dev passes it now",
+                })
+        act, _ = self.tick(self.pair(), pr_red("2026-12-08T11:00:00Z") + DEV_8_DEC)
+        self.assertEqual(act["action"], "rebuild", "started after the red run: it is the one before")
+
+    def test_a_red_dev_did_not_have_takes_the_normal_path(self):
+        cases = {
+            "dev green around the start": (pr_red("2026-12-08T11:40:00Z"), "retry"),
+            "another job": (pr_red("2026-12-08T10:20:00Z", job="pytest shard 3"), "retry"),
+        }
+        for name, (red, want) in cases.items():
+            with self.subTest(name):
+                act, _ = self.tick(self.pair(), red + DEV_8_DEC)
+                self.assertEqual(act["action"], want)
+        # A rebuilt rollup red again with dev green then: split, no rebuild loop.
+        act, _ = self.tick(self.pair(retries=1), pr_red("2026-12-08T11:40:00Z") + DEV_8_DEC)
+        self.assertEqual(act["action"], "split")
+
+    def test_still_red_on_dev_now_is_todays_path(self):
+        still = dev_window(
+            (603, "2026-12-08T11:25:16Z", "failure", (PLAN,)),
+            (600, "2026-12-08T09:09:28Z", "success", ()),
+        )
+        act, _ = self.tick(self.pair(), pr_red("2026-12-08T10:20:00Z") + still)
+        self.assertEqual(act["action"], "retry")
+        act, _ = self.tick(rollup_node(81, [(3, sha(3))], checks=RED_CHECKS, retries=1),
+                           pr_red("2026-12-08T10:20:00Z") + still)
+        self.assertEqual((act["action"], act["jobs"]), ("hold", held_on(("backend-ci.yml", PLAN))))
+
+    def test_a_run_with_no_start_time_reads_no_dev_window(self):
+        red = pr_red("2026-12-08T10:20:00Z")
+        del red[0][1]["workflow_runs"][0]["created_at"]
+        act, reader = self.tick(self.pair(), red + DEV_8_DEC)
+        self.assertEqual(act["action"], "retry")
+        self.assertFalse(any("event=push" in p for p in reader.paths))
+
+    def test_a_queue_red_maps_to_devs_backend_run(self):
+        queue_red = [
+            ("repos/o/r/actions/runs?event=merge_group", {"workflow_runs": [{
+                "id": 700, "conclusion": "failure", "created_at": "2026-12-08T10:20:00Z", "head_sha": sha(700),
+                "head_branch": f"gh-readonly-queue/dev/pr-81-{sha(9000)}",
+                "path": ".github/workflows/backend-queue-ci.yml"}]}),
+            ("repos/o/r/actions/runs/700/jobs", {"jobs": [
+                failed_job(7, f"backend / {PLAN}"), failed_job(8, "backend / Backend Tests Pass")]}),
+            ("repos/o/r/actions/jobs/", "Error: plan failed\n"),
+        ]
+        node = rollup_node(81, [(3, sha(3)), (4, sha(4))], removals=1, requeues=1)
+        act, _ = self.tick(node, queue_red + DEV_8_DEC)
+        self.assertEqual((act["action"], act["signal"], act["drop"]), ("rebuild", "queue", []))
+        self.assertIn("red on backend / plan", act["why"])
+        first = rollup_node(81, [(3, sha(3)), (4, sha(4))], removals=1)
+        act, _ = self.tick(first, queue_red + DEV_8_DEC)
+        self.assertEqual(act["action"], "requeue", "the first queue red still enqueues the same head again")
+
+    def test_plan_rebuilds_on_the_then_red_alone(self):
+        then = held_on(("backend-ci.yml", PLAN))
+        out = train.plan(data([pr_node(3), pr_node(4)], [self.pair()]), REQUIRED, cfg(), {81: "red"}, {}, {81: then})
+        self.assertEqual(out["rollup_actions"][0]["action"], "rebuild")
+        self.assertEqual(sorted(pr for b in out["batches"] for pr in b), [3, 4], "its members re-batch on the new dev this tick")
+        paused = train.plan(data([pr_node(3), pr_node(4)], [self.pair()], base_red=[900]), REQUIRED, cfg(),
+                            {81: "red"}, {}, {81: then})
+        self.assertEqual(paused["rollup_actions"][0]["action"], "close-red", "base red open: today's close")
+
+
 class HeldOnRedBase(unittest.TestCase):
     """A lone red member is not evicted while dev's own push run is red on
     the same job (the breaker may not have tripped yet): it is held, and its
