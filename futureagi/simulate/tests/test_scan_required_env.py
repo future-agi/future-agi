@@ -397,6 +397,49 @@ class TestDetectScanRequiredEnvNames:
             "PIPELINE_TOKEN",
         ]
 
+    def test_multiline_ternary_guard_and_google_alias_deduplication(self):
+        archive = _archive(
+            {
+                "agent.py": "\n".join(
+                    [
+                        "import os",
+                        "from livekit.plugins import deepgram, google",
+                        "",
+                        "max_fare = (",
+                        '    float(os.environ["MAX_FARE_WITHOUT_OTP"])',
+                        '    if os.environ.get("MAX_FARE_WITHOUT_OTP")',
+                        "    else None",
+                        ")",
+                        'if "OPTIONAL_FLAG" in os.environ:',
+                        '    flag = os.environ["OPTIONAL_FLAG"]',
+                        'deepgram_key = os.environ["DEEPGRAM_API_KEY"]',
+                        "llm = google.LLM(",
+                        '    api_key=os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")',
+                        ")",
+                    ]
+                )
+            }
+        )
+
+        required = detect_scan_required_env_names(
+            archive,
+            env_names=[
+                "DEEPGRAM_API_KEY",
+                "GEMINI_API_KEY",
+                "GOOGLE_API_KEY",
+                "MAX_FARE_WITHOUT_OTP",
+                "OPTIONAL_FLAG",
+            ],
+        )
+
+        assert required == [
+            "DEEPGRAM_API_KEY",
+            "GEMINI_API_KEY",
+            "LIVEKIT_API_KEY",
+            "LIVEKIT_API_SECRET",
+            "LIVEKIT_URL",
+        ]
+
     def test_detects_model_router_sdks_and_ignores_livekit_cloud_inference(self):
         archive = _archive(
             {

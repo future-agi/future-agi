@@ -74,6 +74,14 @@ _NON_USER_ENV_NAMES = frozenset(
     }
 )
 
+_CREDENTIAL_ALIAS_GROUPS: tuple[tuple[str, ...], ...] = (
+    ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
+    ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"),
+    ("ELEVENLABS_API_KEY", "ELEVEN_API_KEY"),
+    ("COHERE_API_KEY", "CO_API_KEY"),
+    ("HF_TOKEN", "HUGGINGFACEHUB_API_TOKEN", "HUGGING_FACE_HUB_TOKEN"),
+)
+
 _BASE_LLM_PROVIDER_CREDENTIAL_NAMES = frozenset(
     {
         # LLM providers
@@ -623,6 +631,73 @@ def _python_base_settings_required(tree: ast.AST) -> set[str]:
     return found
 
 
+def _guarded_env_names_in_test(
+    test: ast.AST,
+    environ_names: AbstractSet[str],
+    getenv_names: AbstractSet[str],
+) -> set[str]:
+    """Env names whose presence is checked by an ``if`` / ternary condition."""
+    checked: set[str] = set()
+    for node in ast.walk(test):
+        if (
+            isinstance(node, ast.Call)
+            and _dotted_name(node.func) in getenv_names
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
+        ):
+            checked.add(node.args[0].value)
+        elif (
+            isinstance(node, ast.Compare)
+            and len(node.ops) == 1
+            and isinstance(node.ops[0], (ast.In, ast.NotIn))
+            and isinstance(node.left, ast.Constant)
+            and isinstance(node.left.value, str)
+            and len(node.comparators) == 1
+            and _dotted_name(node.comparators[0]) in environ_names
+        ):
+            checked.add(node.left.value)
+    return checked
+
+
+def _condition_guarded_subscripts(
+    tree: ast.AST,
+    environ_names: AbstractSet[str],
+    getenv_names: AbstractSet[str],
+) -> set[ast.AST]:
+    """Subscript nodes ``os.environ["NAME"]`` guarded by a surrounding ``If`` or ``IfExp``
+    whose condition checks ``os.getenv("NAME")``, ``os.environ.get("NAME")``, or
+    ``"NAME" in os.environ`` (even across multiple lines)."""
+    guarded: set[ast.AST] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.IfExp):
+            names = _guarded_env_names_in_test(node.test, environ_names, getenv_names)
+            if not names:
+                continue
+            for sub in ast.walk(node.body):
+                if (
+                    isinstance(sub, ast.Subscript)
+                    and _dotted_name(sub.value) in environ_names
+                    and isinstance(sub.slice, ast.Constant)
+                    and sub.slice.value in names
+                ):
+                    guarded.add(sub)
+        elif isinstance(node, ast.If):
+            names = _guarded_env_names_in_test(node.test, environ_names, getenv_names)
+            if not names:
+                continue
+            for stmt in node.body:
+                for sub in ast.walk(stmt):
+                    if (
+                        isinstance(sub, ast.Subscript)
+                        and _dotted_name(sub.value) in environ_names
+                        and isinstance(sub.slice, ast.Constant)
+                        and sub.slice.value in names
+                    ):
+                        guarded.add(sub)
+    return guarded
+
+
 def _python_strict_env_reads(text: str) -> set[str]:
     try:
         tree = ast.parse(text)
@@ -650,7 +725,9 @@ def _python_strict_env_reads(text: str) -> set[str]:
     augmented_targets = {
         node.target for node in nodes if isinstance(node, ast.AugAssign)
     }
-    key_error_guarded = _key_error_guarded_nodes(tree)
+    key_error_guarded = _key_error_guarded_nodes(tree) | _condition_guarded_subscripts(
+        tree, environ_names, getenv_names
+    )
 
     nullable_reads: set[tuple[int, str]] = set()
     for node in nodes:
@@ -1022,10 +1099,23 @@ def _resolve_required_names(
     signals: _FolderSignals, existing_names: AbstractSet[str]
 ) -> list[str]:
     required: set[str] = set(signals.direct_names)
-    for name in existing_names:
-        if name in LLM_PROVIDER_CREDENTIAL_NAMES and _is_user_env_name(name):
-            required.add(name)
+    known_in_existing = {
+        name
+        for name in existing_names
+        if name in LLM_PROVIDER_CREDENTIAL_NAMES and _is_user_env_name(name)
+    }
+    for group in _CREDENTIAL_ALIAS_GROUPS:
+        present = [name for name in group if name in known_in_existing]
+        if len(present) > 1:
+            # Prefer a member already required directly; otherwise keep the canonical first alias.
+            kept = [name for name in present if name in required] or [present[0]]
+            for drop in present:
+                if drop not in kept:
+                    known_in_existing.discard(drop)
+    required.update(known_in_existing)
     for primary, alternatives in signals.sdk_specs:
+        if any(name in required for name in (*primary, *alternatives)):
+            continue
         for name in _choose_provider_names(primary, alternatives, existing_names):
             if _is_user_env_name(name):
                 required.add(name)
