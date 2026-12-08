@@ -133,6 +133,10 @@ type MessagesResponse struct {
 type ResponseUsage struct {
 	InputTokens  int `json:"input_tokens"`
 	OutputTokens int `json:"output_tokens"`
+	// Tokens read from the provider's prompt cache. Anthropic counts them
+	// apart from input_tokens; the two add up to the prompt count. Left out
+	// when nothing is cached, except where a stream must restate a zero.
+	CacheReadInputTokens *int `json:"cache_read_input_tokens,omitempty"`
 }
 
 // ─── Stream event types ───────────────────────────────────────────────────────

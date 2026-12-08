@@ -15,6 +15,22 @@ class RequiresIndependentAuth(BasePermission):
         return True
 
 
+class RequiresPersonalSignIn(BasePermission):
+    """Manage a person's sign-in methods only from that person's own sign-in.
+
+    An organization API key acts for a person without being that person's own
+    sign-in, so it may not list, add, rename or remove a passkey, or set up,
+    confirm or turn off an authenticator app, or regenerate recovery codes.
+    """
+
+    message = "Sign in with your password or OAuth to manage your sign-in methods"
+
+    def has_permission(self, request, view):
+        if getattr(request, "org_api_key", None) is not None:
+            raise PermissionDenied(self.message, code="api_key_session")
+        return True
+
+
 class RefuseOrgApiKeyChanges(BasePermission):
     """Change members, invitations and roles only from a person's own sign-in.
 
