@@ -119,9 +119,9 @@ describe("runShare API helpers and hooks", () => {
         token: "tok-2",
         url: ["javascript", "alert(1)"].join(":"),
       }),
-    ).toBe(`${window.location.origin}/shared-runs/tok-2`);
+    ).toBe(`${window.location.origin}/shared/runs/tok-2`);
     expect(resolveRunShareUrl({ token: "tok-3" })).toBe(
-      `${window.location.origin}/shared-runs/tok-3`,
+      `${window.location.origin}/shared/runs/tok-3`,
     );
     expect(resolveRunShareUrl(null)).toBeNull();
   });

@@ -26,7 +26,7 @@ export const RUN_SHARE_MUTATION_ACTION = Object.freeze({
   REVOKE: "revoke",
 });
 
-export const SHARED_RUN_PUBLIC_PATH_PREFIX = "/shared-runs";
+export const SHARED_RUN_PUBLIC_PATH_PREFIX = "/shared/runs";
 
 const UNAUTHENTICATED_HEADERS = Object.freeze({
   Authorization: null,

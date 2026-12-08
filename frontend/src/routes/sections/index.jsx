@@ -94,14 +94,6 @@ export default function Router() {
 
       // Shared simulation run report (public — no dashboard layout, no auth guard)
       {
-        path: "/shared-runs/:token",
-        element: (
-          <Suspense fallback={<SplashScreen />}>
-            <SharedRunReport />
-          </Suspense>
-        ),
-      },
-      {
         path: "/shared/runs/:token",
         element: (
           <Suspense fallback={<SplashScreen />}>

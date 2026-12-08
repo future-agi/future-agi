@@ -95,7 +95,11 @@ function evalResultFor(row, col) {
  * @param {Array} evalColumns   The `column_order` entries of type "evaluation".
  * @returns {import("./runDetail").RunTask}
  */
-export function mapCallRow(row, evalColumns = []) {
+export function mapCallRow(
+  row,
+  evalColumns = [],
+  { liveViewEnabled = false } = {},
+) {
   const evalResults = evalColumns
     .map((col) => evalResultFor(row, col))
     .filter(Boolean);
@@ -112,12 +116,20 @@ export function mapCallRow(row, evalColumns = []) {
     rawAttemptNumber >= 1
       ? rawAttemptNumber
       : null;
-  const scenarioName =
-    row?.scenario ||
-    row?.source_scenario_key ||
-    row?.customer_name ||
-    "Untitled scenario";
-  const trialAttemptLabel = formatTrialAttemptLabel(trialIndex, attemptNumber);
+  const scenarioName = liveViewEnabled
+    ? row?.scenario ||
+      row?.source_scenario_key ||
+      row?.customer_name ||
+      "Untitled scenario"
+    : row?.source_scenario_key ||
+      row?.scenario ||
+      row?.customer_name ||
+      "Untitled scenario";
+  const trialAttemptLabel = liveViewEnabled
+    ? formatTrialAttemptLabel(trialIndex, attemptNumber)
+    : trialIndex
+      ? `Trial ${trialIndex}`
+      : null;
   return {
     id: row?.id,
     goal: row?.goal || row?.scenario || "Untitled goal",
@@ -196,7 +208,7 @@ export function mapCallRow(row, evalColumns = []) {
  * @param {?Object} detail  A `GET /simulate/v3/call-executions/{id}/` payload.
  * @returns {?import("./runDetail").RunTask}
  */
-export function taskFromCallDetail(detail) {
+export function taskFromCallDetail(detail, options) {
   if (!detail) return null;
   const columns = new Map();
   (detail.evaluations ?? []).forEach((evaluation) =>
@@ -212,6 +224,7 @@ export function taskFromCallDetail(detail) {
       csat: detail.overall_score ?? null,
     },
     [...columns.values()],
+    options,
   );
 }
 
@@ -510,7 +523,12 @@ export function runCallsQueryOptions(executionId, opts = {}) {
  */
 export function useRunCalls(executionId, opts = {}) {
   // `keepPrevious` keeps the last page's facets and columns visible while the next loads.
-  const { enabled = true, keepPrevious = false, ...listOpts } = opts;
+  const {
+    enabled = true,
+    keepPrevious = false,
+    liveViewEnabled = false,
+    ...listOpts
+  } = opts;
   const query = useQuery({
     ...runCallsQueryOptions(executionId, listOpts),
     ...(keepPrevious ? { placeholderData: keepPreviousData } : {}),
@@ -560,7 +578,9 @@ export function useRunCalls(executionId, opts = {}) {
         };
       }
       const evalColumns = data.evaluation_columns ?? [];
-      const rows = (data.results ?? []).map((r) => mapCallRow(r, evalColumns));
+      const rows = (data.results ?? []).map((row) =>
+        mapCallRow(row, evalColumns, { liveViewEnabled }),
+      );
       const rowsById = new Map(rows.map((row) => [row.id, row]));
       // An actor group is named by the actor's key; the Actor filter's
       // facet carries its name, and "none" is a call with no actor.
@@ -586,7 +606,7 @@ export function useRunCalls(executionId, opts = {}) {
         summary: data.summary ?? null,
         totalPages: data.total_pages ?? 1,
       };
-    }, [data, listOpts.groupBy]);
+    }, [data, listOpts.groupBy, liveViewEnabled]);
   const statusCounts = useMemo(() => data?.status_counts ?? {}, [data]);
   // Scenarios by result for the chips; null while the server counts calls.
   const scenarioStatusCounts = data?.scenario_status_counts ?? null;

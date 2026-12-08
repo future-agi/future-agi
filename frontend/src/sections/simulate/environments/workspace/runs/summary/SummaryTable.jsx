@@ -91,6 +91,7 @@ export default function SummaryTable({
   selectedIds = [],
   canSelect,
   onToggleSelect,
+  liveViewEnabled = false,
 }) {
   // Scenario columns show once the server counts scenarios per run.
   const scenarioCols = rows.some((r) => r.scenarioCounts);
@@ -162,6 +163,7 @@ export default function SummaryTable({
                 selected={selectedIds.includes(r.executionId)}
                 selectable={!!canSelect?.(r)}
                 onToggleSelect={onToggleSelect}
+                liveViewEnabled={liveViewEnabled}
               />
             ))}
           </TableBody>
@@ -180,6 +182,7 @@ SummaryTable.propTypes = {
   selectedIds: PropTypes.arrayOf(PropTypes.string),
   canSelect: PropTypes.func,
   onToggleSelect: PropTypes.func,
+  liveViewEnabled: PropTypes.bool,
 };
 
 function SummaryRow({
@@ -191,6 +194,7 @@ function SummaryRow({
   selected,
   selectable,
   onToggleSelect,
+  liveViewEnabled = false,
 }) {
   const clickable = !!row.executionId;
   const open = () => clickable && onOpenRun?.(row);
@@ -327,6 +331,7 @@ function SummaryRow({
           <StopRunControl
             executionId={row.executionId}
             stoppable={row.stoppable}
+            liveViewEnabled={liveViewEnabled}
           />
         </Stack>
       </TableCell>
@@ -420,6 +425,7 @@ SummaryRow.propTypes = {
   selected: PropTypes.bool,
   selectable: PropTypes.bool,
   onToggleSelect: PropTypes.func,
+  liveViewEnabled: PropTypes.bool,
 };
 
 function NumCell({ value, bold, muted }) {

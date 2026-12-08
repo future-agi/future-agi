@@ -249,6 +249,7 @@ export default function LiveRunHeader({
         executionId={executionId}
         stoppable={isStoppable}
         runStatus={run?.status}
+        liveViewEnabled
         label={LIVE_RUN_COPY.header.stopRunLabel}
       />
     );

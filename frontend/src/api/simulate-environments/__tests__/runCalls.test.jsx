@@ -395,8 +395,45 @@ describe("mapCallRow", () => {
     expect(live.evalResults.every((e) => e.removed === false)).toBe(true);
   });
 
-  it("prefers human scenario title over source_scenario_key while preserving sourceScenarioKey and formatting attempt > 1", () => {
-    const t = mapCallRow(
+  it("preserves origin/dev source_scenario_key preference and Trial N formatting when liveViewEnabled is false", () => {
+    const legacyRow = mapCallRow(
+      {
+        id: "c-legacy",
+        status: "completed",
+        scenario: "Refund duplicate charge",
+        source_scenario_key: "refund-double-charge",
+        trial_index: 2,
+        attempt_number: 2,
+        eval_metrics: {},
+      },
+      evalCols,
+    );
+
+    expect(legacyRow.scenario).toBe("refund-double-charge · Trial 2");
+    expect(legacyRow.sourceScenario).toBe("refund-double-charge");
+    expect(legacyRow.sourceScenarioKey).toBe("refund-double-charge");
+    expect(legacyRow.trialIndex).toBe(2);
+    expect(legacyRow.attemptNumber).toBe(2);
+
+    const explicitOff = mapCallRow(
+      {
+        id: "c-legacy-off",
+        status: "completed",
+        scenario: "Update workspace seat count",
+        source_scenario_key: "case-002",
+        trial_index: 1,
+        attempt_number: 3,
+        eval_metrics: {},
+      },
+      evalCols,
+      { liveViewEnabled: false },
+    );
+    expect(explicitOff.scenario).toBe("case-002 · Trial 1");
+    expect(explicitOff.sourceScenario).toBe("case-002");
+  });
+
+  it("prefers human scenario title over source_scenario_key and appends attempt > 1 when liveViewEnabled is true", () => {
+    const mapped = mapCallRow(
       {
         id: "c-trial",
         status: "completed",
@@ -407,13 +444,14 @@ describe("mapCallRow", () => {
         eval_metrics: {},
       },
       evalCols,
+      { liveViewEnabled: true },
     );
 
-    expect(t.scenario).toBe("Refund duplicate charge · Trial 2");
-    expect(t.sourceScenario).toBe("Refund duplicate charge");
-    expect(t.sourceScenarioKey).toBe("refund-double-charge");
-    expect(t.trialIndex).toBe(2);
-    expect(t.attemptNumber).toBe(1);
+    expect(mapped.scenario).toBe("Refund duplicate charge · Trial 2");
+    expect(mapped.sourceScenario).toBe("Refund duplicate charge");
+    expect(mapped.sourceScenarioKey).toBe("refund-double-charge");
+    expect(mapped.trialIndex).toBe(2);
+    expect(mapped.attemptNumber).toBe(1);
 
     const retried = mapCallRow(
       {
@@ -426,6 +464,7 @@ describe("mapCallRow", () => {
         eval_metrics: {},
       },
       evalCols,
+      { liveViewEnabled: true },
     );
     expect(retried.scenario).toBe(
       "Update workspace seat count · Trial 1 · attempt 2",
@@ -443,6 +482,7 @@ describe("mapCallRow", () => {
         eval_metrics: {},
       },
       evalCols,
+      { liveViewEnabled: true },
     );
     expect(keyFallback.scenario).toBe("case-003 · Trial 1");
   });
@@ -1199,17 +1239,27 @@ describe("toScenarioRows", () => {
       result_counts: { passed: 0, flaky: 1, failed: 0, not_scored: 0 },
     };
 
-    const scenarioTask = mapCallRow(toScenarioRows(scenarioData).results[0], []);
+    const scenarioTask = mapCallRow(
+      toScenarioRows(scenarioData).results[0],
+      [],
+      { liveViewEnabled: true },
+    );
     expect(scenarioTask.scenario).toBe("Refuse expired refund request");
     expect(scenarioTask.sourceScenario).toBe("Refuse expired refund request");
     expect(scenarioTask.trialIndex).toBeNull();
     expect(scenarioTask.attemptNumber).toBeNull();
 
-    const callTask = mapCallRow(scenarioData.results[0], []);
+    const callTask = mapCallRow(scenarioData.results[0], [], {
+      liveViewEnabled: true,
+    });
     expect(callTask.scenario).toBe(
       "Refuse expired refund request · Trial 1 · attempt 2",
     );
     expect(callTask.sourceScenario).toBe("Refuse expired refund request");
     expect(callTask.attemptNumber).toBe(2);
+
+    const legacyCallTask = mapCallRow(scenarioData.results[0], []);
+    expect(legacyCallTask.scenario).toBe("case-004 · Trial 1");
+    expect(legacyCallTask.sourceScenario).toBe("case-004");
   });
 });

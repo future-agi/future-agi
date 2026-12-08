@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { ThemeProvider, alpha, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
+import { darkenColor } from "src/utils/utils";
 
 // These mirror how wavesurfer-multitrack actually behaves, which is the whole
 // reason the component is built the way it is:
@@ -530,6 +531,38 @@ describe("MultiTrackAudioPlayer — dark mode waveform colors", () => {
     );
     expect(fallbackTrack.options.progressColor).toBe(
       darkTheme.palette.text.secondary,
+    );
+  });
+
+  it("preserves origin light-mode waveform colors for existing callers", () => {
+    const lightTheme = createTheme({ palette: palette("light") });
+    render(
+      <ThemeProvider theme={lightTheme}>
+        <MultiTrackAudioPlayer
+          id="call-light"
+          trackUrls={[
+            {
+              url: "https://example.test/customer.wav",
+              color: "#f00",
+              name: "Customer Audio",
+            },
+            {
+              url: "https://example.test/assistant.wav",
+              name: "Assistant Audio",
+            },
+          ]}
+        />
+      </ThemeProvider>,
+    );
+
+    const [coloredTrack, fallbackTrack] = latest().tracks;
+    expect(coloredTrack.options.waveColor).toBe("#f00");
+    expect(coloredTrack.options.progressColor).toBe(
+      darkenColor("#f00", 0.5, 0.5),
+    );
+    expect(fallbackTrack.options.waveColor).toBe("#94A3B8");
+    expect(fallbackTrack.options.progressColor).toBe(
+      darkenColor("#94A3B8", 0.5, 0.5),
     );
   });
 });

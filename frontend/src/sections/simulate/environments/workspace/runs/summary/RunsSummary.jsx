@@ -16,6 +16,7 @@ import CustomTooltip from "src/components/tooltip";
 import DataTablePagination from "src/components/data-table/DataTablePagination";
 import { RUNS_PAGE_SIZE } from "src/api/simulate-environments/runs";
 import { MAX_COMPARE_RUNS } from "src/api/simulate-environments/compareRuns";
+import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
 import SectionCard from "../../../components/SectionCard";
 import { useRunsSummary } from "./useRunsSummary";
@@ -54,6 +55,9 @@ export default function RunsSummary({
   // The selected rows themselves, so a selection survives paging.
   const [selected, setSelected] = useState([]);
   const navigate = useNavigate();
+  const { allowed: liveViewEnabled } = useFeatureAllowed(
+    CAPABILITY.SIMULATE_LIVE_VIEW,
+  );
   const selectedIds = selected.map((r) => r.executionId);
   const canSelect = (row) =>
     selected.length < MAX_COMPARE_RUNS &&
@@ -313,6 +317,7 @@ export default function RunsSummary({
           selectedIds={selectedIds}
           canSelect={canSelect}
           onToggleSelect={toggleSelect}
+          liveViewEnabled={liveViewEnabled}
         />
         {count > RUNS_PAGE_SIZE && (
           <Box

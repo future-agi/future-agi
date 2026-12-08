@@ -57,22 +57,6 @@ describe("Public shared run report routes", () => {
     authState.user = null;
   });
 
-  it("renders SharedRunReport logged out on /shared-runs/:token without AuthGuard", async () => {
-    renderLoggedOutAt("/shared-runs/shr_public_token_1");
-
-    expect(
-      await screen.findByTestId(
-        "shared-run-report-page",
-        {},
-        { timeout: 10000 },
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByTestId("url")).toHaveTextContent(
-      "/shared-runs/shr_public_token_1",
-    );
-    expect(screen.queryByTestId("auth-guard-blocked")).not.toBeInTheDocument();
-  });
-
   it("renders SharedRunReport logged out on /shared/runs/:token without AuthGuard", async () => {
     renderLoggedOutAt("/shared/runs/shr_public_token_2");
 

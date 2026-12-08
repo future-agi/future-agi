@@ -11,6 +11,21 @@ import {
 
 import { DiffArrow } from "../compareCells";
 
+const liveViewAllowed = vi.fn(() => false);
+vi.mock("src/hooks/useCapabilities", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    useFeatureAllowed: (feature) => ({
+      allowed:
+        feature === actual.CAPABILITY.SIMULATE_LIVE_VIEW
+          ? liveViewAllowed()
+          : false,
+      isLoading: false,
+      isError: false,
+    }),
+  };
+});
 vi.mock("src/utils/axios", () => ({ default: { get: vi.fn() } }));
 vi.mock("src/api/simulate-environments/runs", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -101,6 +116,7 @@ const groupToggles = (expanded = "") =>
 const groupHeads = () => [...groupToggles()].map((b) => b.closest("tr"));
 
 beforeEach(() => {
+  liveViewAllowed.mockReturnValue(false);
   axios.get.mockReset();
   filterPanel.mockReset();
   bars.mockReset();
@@ -313,7 +329,7 @@ describe("RunCompare", () => {
     expect(screen.queryByText("Couldn't compare these runs")).toBeNull();
     expect(screen.getAllByTestId("compare-run-pill")).toHaveLength(3);
     expect(
-      screen.getAllByText("Routine refund · Trial 1")[0],
+      screen.getAllByText("refund-double-charge · Trial 1")[0],
     ).toBeInTheDocument();
   });
 
@@ -552,10 +568,10 @@ describe("RunCompare", () => {
     expect(screen.getAllByText("Impatient caller")).toHaveLength(2);
     expect(screen.getAllByText("Not run")).toHaveLength(2);
     expect(
-      screen.getByText("Routine refund · Trial 1"),
+      screen.getByText("refund-double-charge · Trial 1"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("Routine refund · Trial 2"),
+      screen.getByText("refund-double-charge · Trial 2"),
     ).toBeInTheDocument();
   });
 
@@ -624,7 +640,7 @@ describe("RunCompare", () => {
   it("opens a row's calls side by side, one run per column", async () => {
     renderCompare();
     await loaded();
-    fireEvent.click(screen.getAllByText("Routine refund · Trial 1")[0]);
+    fireEvent.click(screen.getAllByText("refund-double-charge · Trial 1")[0]);
     expect(
       await screen.findByText(`Hello from ${CALL.aRefund1}`),
     ).toBeInTheDocument();
@@ -661,7 +677,7 @@ describe("RunCompare", () => {
       .querySelectorAll("tbody tr")
       .forEach((tr) => expect(tr).not.toHaveAttribute("tabindex"));
     const open = screen.getByRole("button", {
-      name: "Open calls for Routine refund · Trial 1",
+      name: "Open calls for refund-double-charge · Trial 1",
     });
     open.focus();
 
@@ -748,7 +764,7 @@ describe("RunCompare", () => {
   it("keeps the open row's drawer when a refetch drops the row", async () => {
     renderCompare();
     await loaded();
-    fireEvent.click(screen.getAllByText("Routine refund · Trial 1")[0]);
+    fireEvent.click(screen.getAllByText("refund-double-charge · Trial 1")[0]);
     expect(
       await screen.findByText(`Hello from ${CALL.aRefund1}`),
     ).toBeInTheDocument();
@@ -790,7 +806,7 @@ describe("RunCompare", () => {
 
     await waitFor(() => expect(lastParams().group_by).toBe("status"));
     expect(
-      screen.getAllByText("Routine refund · Trial 1")[0],
+      screen.getAllByText("refund-double-charge · Trial 1")[0],
     ).toBeInTheDocument();
   });
 
@@ -929,13 +945,33 @@ describe("RunCompare", () => {
     response.rows[0].calls[RUN.a] = [{ ...first, trial_index: null }];
     renderCompare({ response });
     await loaded();
-    fireEvent.click(screen.getAllByText("Routine refund · Trial 1")[0]);
+    fireEvent.click(screen.getAllByText("refund-double-charge · Trial 1")[0]);
 
     // The untagged baseline call stands in for the row's trial.
     expect(
       await screen.findByText(`Hello from ${CALL.aRefund1}`),
     ).toBeInTheDocument();
     expect(screen.getByText(`Hello from ${CALL.bRefund1}`)).toBeInTheDocument();
+  });
+
+  it("shows resolved human scenario titles in Compare when simulate.liveView is enabled", async () => {
+    liveViewAllowed.mockReturnValue(true);
+    const response = compareRunsResponse();
+    response.rows[0].calls[RUN.a][0].attempt_number = 2;
+    renderCompare({ response });
+    await loaded();
+
+    expect(
+      screen.getAllByText("Routine refund · Trial 1")[0],
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", {
+        name: "Open calls for Routine refund · Trial 1",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("refund-double-charge · Trial 1"),
+    ).not.toBeInTheDocument();
   });
 
   it("asks for two runs when the URL has fewer", () => {

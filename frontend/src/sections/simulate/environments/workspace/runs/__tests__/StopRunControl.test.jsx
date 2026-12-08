@@ -82,11 +82,12 @@ describe("StopRunControl", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("confirms first, then cancels the execution and refreshes both v3 and live run queries", () => {
+  it("confirms first, then cancels the execution and refreshes both v3 and live run queries when liveViewEnabled is true", () => {
     const onStopRequested = vi.fn();
     renderControl({
       executionId: "ex-1",
       stoppable: true,
+      liveViewEnabled: true,
       onStopRequested,
     });
     const spy = vi.spyOn(client, "invalidateQueries");
@@ -111,6 +112,59 @@ describe("StopRunControl", () => {
     });
     expect(onStopRequested).toHaveBeenCalledTimes(1);
     expect(enqueueSnackbar).not.toHaveBeenCalled();
+  });
+
+  it("restores origin/dev confirmation copy and Cancelling the run toast when liveViewEnabled is false", () => {
+    renderControl({
+      executionId: "ex-1",
+      stoppable: true,
+      liveViewEnabled: false,
+    });
+    const spy = vi.spyOn(client, "invalidateQueries");
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop simulation" }));
+    expect(screen.getByText("Stop this run?")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "The simulation will be cancelled and won't finish. Results it has already produced are kept.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/retry the unfinished ones/i),
+    ).not.toBeInTheDocument();
+    expect(cancelMutate).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
+    expect(cancelMutate).toHaveBeenCalledWith("ex-1", expect.any(Object));
+    expect(spy).toHaveBeenCalledWith({ queryKey: ["run-test-executions"] });
+    expect(spy).toHaveBeenCalledWith({
+      queryKey: ["simulation-run-results-v3", "ex-1"],
+    });
+    expect(spy).not.toHaveBeenCalledWith({
+      queryKey: ["simulation-live-run", "ex-1"],
+    });
+    expect(enqueueSnackbar).toHaveBeenCalledWith("Cancelling the run", {
+      variant: "success",
+    });
+  });
+
+  it("defaults to flag-off copy and toast when liveViewEnabled is omitted", () => {
+    renderControl({
+      executionId: "ex-default",
+      stoppable: true,
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop simulation" }));
+    expect(
+      screen.getByText(
+        "The simulation will be cancelled and won't finish. Results it has already produced are kept.",
+      ),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
+    expect(enqueueSnackbar).toHaveBeenCalledWith("Cancelling the run", {
+      variant: "success",
+    });
   });
 
   it("disables immediately once stop is confirmed and stays disabled after success", async () => {
@@ -297,6 +351,7 @@ describe("StopRunControl", () => {
     const { rerender, container } = renderControl({
       executionId: "ex-dismiss",
       stoppable: true,
+      liveViewEnabled: true,
       runStatus: LIVE_RUN_STATUS.RUNNING,
     });
 
@@ -352,6 +407,7 @@ describe("StopRunControl", () => {
     const { rerender } = renderControl({
       executionId: "ex-a",
       stoppable: true,
+      liveViewEnabled: true,
       runStatus: LIVE_RUN_STATUS.RUNNING,
       onStopRequested: onStopRequestedA,
     });
@@ -367,6 +423,7 @@ describe("StopRunControl", () => {
         <StopRunControl
           executionId="ex-b"
           stoppable
+          liveViewEnabled
           runStatus={LIVE_RUN_STATUS.RUNNING}
           onStopRequested={onStopRequestedB}
         />
@@ -476,6 +533,7 @@ describe("StopRunControl", () => {
       const { rerender } = renderControl({
         executionId: "ex-real-a",
         stoppable: true,
+        liveViewEnabled: true,
         runStatus: LIVE_RUN_STATUS.RUNNING,
         onStopRequested: onStopRequestedA,
       });
@@ -491,6 +549,7 @@ describe("StopRunControl", () => {
           <StopRunControl
             executionId="ex-real-b"
             stoppable
+            liveViewEnabled
             runStatus={LIVE_RUN_STATUS.RUNNING}
             onStopRequested={onStopRequestedB}
           />
