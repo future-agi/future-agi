@@ -968,6 +968,12 @@ class AgentccGatewayViewSet(ViewSet):
             if len(set(activation)) > 1:
                 return self._gm.bad_request("is_active and enabled must agree.")
             sent_active = activation[0] if activation else None
+            # An add says create_only: it creates the provider or nothing, so
+            # it never replaces a saved one and its key, a turned-off one that
+            # no provider list shows included.
+            create_only = provider_config.pop("create_only", False)
+            if not isinstance(create_only, bool):
+                return self._gm.bad_request("create_only must be true or false.")
 
             defaults = {
                 "base_url": provider_config.get("base_url", ""),
@@ -1026,6 +1032,11 @@ class AgentccGatewayViewSet(ViewSet):
                     cred = providers.select_for_update().get()
                 except AgentccProviderCredential.DoesNotExist:
                     cred = None
+                if create_only and cred is not None:
+                    return self._gm.bad_request(
+                        "A provider with this name already exists. "
+                        "Edit that provider instead."
+                    )
                 # Recheck against the row we will actually update, not the earlier read.
                 if errors := limit_errors(provider_config, cred):
                     return self._gm.bad_request(errors)
@@ -1061,6 +1072,10 @@ class AgentccGatewayViewSet(ViewSet):
                     defaults["is_active"] = sent_active
                 else:
                     defaults["is_active"] = cred.is_active if cred is not None else True
+                # Likewise a display name the request leaves out stays as
+                # saved; the provider ID stands in only for a new provider.
+                if cred is not None and "display_name" not in provider_config:
+                    defaults["display_name"] = cred.display_name
 
                 # What the request sends is set over what is saved, or
                 # replaces it:
