@@ -85,7 +85,7 @@ def cascade_soft_delete_version_content(version: GraphVersion) -> None:
     )
     execution_ids = list(executions.values_list("pk", flat=True))
     node_executions = NodeExecution.no_workspace_objects.filter(
-        graph_execution__in=executions
+        graph_execution_id__in=execution_ids
     )
 
     ExecutionData.no_workspace_objects.filter(
@@ -93,7 +93,7 @@ def cascade_soft_delete_version_content(version: GraphVersion) -> None:
     ).update(deleted=True, deleted_at=now)
 
     node_executions.update(deleted=True, deleted_at=now)
-    executions.update(deleted=True, deleted_at=now)
+    executions.filter(pk__in=execution_ids).update(deleted=True, deleted_at=now)
 
     Edge.no_workspace_objects.filter(graph_version=version).update(
         deleted=True, deleted_at=now

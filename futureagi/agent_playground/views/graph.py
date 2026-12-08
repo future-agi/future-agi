@@ -47,6 +47,7 @@ from agent_playground.utils.graph import (
     get_global_variable_names_for_versions,
 )
 from agent_playground.utils.graph_validation import would_create_graph_reference_cycle
+from agent_playground.utils.reference_locks import lock_reference_graphs
 from agent_playground.utils.version_content import update_version_content
 from common.utils.pagination import paginate_queryset
 from model_hub.models.choices import DatasetSourceChoices
@@ -148,7 +149,12 @@ class GraphViewSet(ModelViewSet):
     def _locked_graphs(self):
         # Serialize version creation with deletion, locking only the live parent,
         # not the nullable created_by join in the scoped queryset.
-        return self.get_queryset().using("default").select_for_update(of=("self",))
+        return (
+            self.get_queryset()
+            .using("default")
+            .filter(workspace=self.request.workspace)
+            .select_for_update(of=("self",))
+        )
 
     def get_object(self, *, for_update=False):
         queryset = self._locked_graphs() if for_update else self.get_queryset()
@@ -278,17 +284,27 @@ class GraphViewSet(ModelViewSet):
             Node.no_workspace_objects.using("default")
             .filter(ref_graph_version_id__in=version_ids)
             .exclude(graph_version__graph_id__in=graph_ids)
-            .select_related("graph_version__graph", "ref_graph_version__graph")
+            .select_related("graph_version", "ref_graph_version__graph")
             .first()
         )
 
         if node is not None:
+            # Integrity is global; resolve the optional display name only in scope.
+            referencing_name = (
+                self.get_queryset()
+                .using("default")
+                .filter(pk=node.graph_version.graph_id, workspace=self.request.workspace)
+                .values_list("name", flat=True)
+                .first()
+            )
+            if referencing_name is None or node.graph_version.deleted:
+                return "Unable to delete: a graph version is referenced by another graph"
             deleted_name = node.ref_graph_version.graph.name
-            referencing_name = node.graph_version.graph.name
             return f"Unable to delete {deleted_name}: referenced by {referencing_name}"
 
         return None
 
+    @primary_required
     def _update_graph_metadata(self, request):
         """
         Update graph metadata only (name, description).
@@ -296,25 +312,20 @@ class GraphViewSet(ModelViewSet):
         Does NOT touch versions.
         """
         try:
-            instance = self.get_object()
-            serializer = GraphUpdateSerializer(data=request.data, partial=True)
-            if not serializer.is_valid():
-                return self._gm.bad_request(serializer.errors)
+            with transaction.atomic():
+                instance = self.get_object(for_update=True)
+                serializer = GraphUpdateSerializer(data=request.data, partial=True)
+                if not serializer.is_valid():
+                    return self._gm.bad_request(serializer.errors)
 
-            # Update only provided fields
-            for field, value in serializer.validated_data.items():
-                setattr(instance, field, value)
-            instance.save()
+                for field, value in serializer.validated_data.items():
+                    setattr(instance, field, value)
+                instance.save()
 
-            # Re-fetch with annotations for GraphListSerializer
-            instance = annotate_graph_list_fields(
-                Graph.no_workspace_objects.filter(pk=instance.pk)
-                .select_related("created_by")
-                .prefetch_related("collaborators")
-            ).get()
-
-            response_serializer = GraphListSerializer(instance)
-            return self._gm.success_response(response_serializer.data)
+                instance = annotate_graph_list_fields(self.get_queryset()).get(
+                    pk=instance.pk
+                )
+                return self._gm.success_response(GraphListSerializer(instance).data)
         except Graph.DoesNotExist:
             return self._gm.not_found(get_error_message("GRAPH_NOT_FOUND"))
         except Exception as e:
@@ -444,13 +455,13 @@ class GraphViewSet(ModelViewSet):
                 get_error_message("FAILED_TO_LIST_VERSIONS")
             )
 
+    @primary_required
     def create_version(self, request, pk=None):
         """
         Create a new draft version (version_number = max + 1) with optional nodes and edges.
         """
         try:
             with transaction.atomic():
-                graph = self.get_object(for_update=True)
                 requested_status = request.data.get("status", GraphVersionStatus.DRAFT)
                 serializer = VersionCreateSerializer(
                     data=request.data,
@@ -459,6 +470,18 @@ class GraphViewSet(ModelViewSet):
                 if not serializer.is_valid():
                     return self._gm.bad_request(serializer.errors)
 
+                reference_ids = {
+                    node["ref_graph_version_id"]
+                    for node in serializer.validated_data.get("nodes", [])
+                    if node.get("ref_graph_version_id")
+                }
+                if reference_ids:
+                    # Plan all locks before taking the first one, including our own.
+                    owner = self.get_object()
+                    if owner.workspace_id != getattr(request.workspace, "pk", None):
+                        raise Graph.DoesNotExist
+                    lock_reference_graphs(owner, reference_ids)
+                graph = self.get_object(for_update=True)
                 max_version = (
                     GraphVersion.no_workspace_objects.using("default")
                     .filter(graph=graph)
@@ -593,19 +616,20 @@ class GraphViewSet(ModelViewSet):
         Can delete active version - graph will then have no active version.
         """
         try:
-            graph = self.get_object()
-            version = GraphVersion.no_workspace_objects.get(id=version_id, graph=graph)
-
-            # Check if this is the only version
-            version_count = GraphVersion.no_workspace_objects.filter(
-                graph=graph
-            ).count()
-            if version_count <= 1:
-                return self._gm.bad_request(
-                    get_error_message("CANNOT_DELETE_ONLY_VERSION")
-                )
-
             with transaction.atomic():
+                graph = self.get_object(for_update=True)
+                versions = GraphVersion.no_workspace_objects.filter(graph=graph)
+                version = versions.get(id=version_id)
+                if versions.count() <= 1:
+                    return self._gm.bad_request(
+                        get_error_message("CANNOT_DELETE_ONLY_VERSION")
+                    )
+                if (
+                    Node.no_workspace_objects.filter(ref_graph_version=version)
+                    .exclude(graph_version=version)
+                    .exists()
+                ):
+                    return self._gm.bad_request("Unable to delete a referenced version")
                 cascade_soft_delete_version_content(version)
 
             return self._gm.success_response(
