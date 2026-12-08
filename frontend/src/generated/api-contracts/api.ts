@@ -643,6 +643,7 @@ import type {
   GatewayMCPGuardrailsUpdateRequestApi,
   GatewayMCPServerRemoveRequestApi,
   GatewayMCPServerUpdateRequestApi,
+  GatewayMCPServerUpdateResponseApi,
   GatewayMCPStatusResponseApi,
   GatewayMCPToolTestRequestApi,
   GatewayMCPToolTestResponseApi,
@@ -14704,8 +14705,7 @@ export const getAgentccGatewaysTestMcpToolUrl = (id: string) => {
 };
 
 /**
- * Stateless proxy to the Go gateway (configured via env vars).
-No DB model — returns a virtual singleton gateway with live health.
+ * Org-saved servers have no runtime connection for tool testing yet.
  */
 export const agentccGatewaysTestMcpTool = async (
   id: string,
@@ -14992,7 +14992,7 @@ export const agentccGatewaysUpdateMcpGuardrails = async (
 };
 
 export type agentccGatewaysUpdateMcpServerResponse200 = {
-  data: GatewayMutationResponseApi;
+  data: GatewayMCPServerUpdateResponseApi;
   status: 200;
 };
 
