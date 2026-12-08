@@ -398,9 +398,7 @@ async def run_cluster_rca(
     stop_event = threading.Event()
     access_ended = threading.Event()
     _task = asyncio.current_task()
-    access_refused: AccessRefused | None = getattr(
-        _task, "_run_access_refused", None
-    )
+    access_refused: AccessRefused | None = getattr(_task, "_run_access_refused", None)
     source_id: str | None = getattr(_task, "_run_source_id", None)
     if _task is not None:
         _task._rca_stop_event = stop_event
