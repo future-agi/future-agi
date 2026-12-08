@@ -2245,6 +2245,7 @@ def approve_adaptation(job: HostedHarnessJob) -> HostedHarnessJob:
 
 # A world table shown on an environment's page: its first rows, enough to see what it holds.
 _WORLD_SAMPLE_ROWS = 5
+_WORLD_SAMPLE_MAX_BYTES = 1024 * 1024
 _INTERNAL_TABLES = frozenset({POLICY_TABLE, "_alk_tool_trace", "clock"})
 
 
@@ -2295,12 +2296,17 @@ def template_source_columns(
             connection.close()
 
 
+class _WorldSampleTooLarge(HostedHarnessError):
+    """The table preview exceeds the SQLite size limit."""
+
+
 def _world_tables(world: bytes) -> list[dict[str, Any]]:
     with tempfile.NamedTemporaryFile(suffix=".sqlite") as file:
         file.write(world)
         file.flush()
         connection = sqlite3.connect(f"file:{file.name}?mode=ro", uri=True)
         try:
+            connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, _WORLD_SAMPLE_MAX_BYTES)
             tables = []
             for (name,) in connection.execute(
                 "SELECT name FROM sqlite_master WHERE type = 'table' "
@@ -2327,6 +2333,11 @@ def _world_tables(world: bytes) -> list[dict[str, Any]]:
                     }
                 )
             return tables
+        except sqlite3.DataError as exc:
+            raise _WorldSampleTooLarge(
+                "release_invalid",
+                "The world sample exceeds the SQLite size limit.",
+            ) from exc
         finally:
             connection.close()
 
@@ -2422,7 +2433,11 @@ def composition_stage_outputs(job: HostedHarnessJob) -> list[dict[str, Any]]:
     else:
         label = f"{definition.agent_name if definition else 'Your agent'} ({connector})"
     rules = (environment.policy or {}).get("rules") or []
-    world, tables = _world_outputs(chain)
+    try:
+        world, tables = _world_outputs(chain)
+    except _WorldSampleTooLarge:
+        # The contract is available independently of the optional world preview.
+        world, tables = [], []
     return [
         {
             "id": "release-contract",

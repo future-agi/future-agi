@@ -506,8 +506,12 @@ def _world_tables(path: str, data: bytes | None) -> dict[str, dict[str, str]] | 
             handle.write(data)
             handle.flush()
             try:
-                connection = sqlite3.connect(f"file:{handle.name}?mode=ro", uri=True)
+                connection = sqlite3.connect(
+                    f"file:{handle.name}?mode=ro&immutable=1",
+                    uri=True,
+                )
                 try:
+                    connection.execute("PRAGMA trusted_schema=OFF")
                     names = [
                         row[0]
                         for row in connection.execute(
