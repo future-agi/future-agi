@@ -4,7 +4,6 @@
 
 ### Bug Fixes
 
-- **evals:** Updating an evaluation's grading settings through the API now saves a new default version in the same transaction unless marked as a draft, and saving a version aligns the evaluation with that version.
 - **evals:** Editing one dataset column's evaluation no longer changes the evaluation's default version for everyone else.
 - **gateway:** Changing a provider's base URL or API format now requires its API key in the same save, so a saved key is never sent to a new address. This includes changing a Bedrock region or a Vertex project or location, which changes the provider's address; the edit dialog explains why it asks for the key again. Unchanged settings still save without re-entering the key.
 - **evals:** Versions of an evaluation now keep its choices and whether several may be picked; restoring a version or setting it as the default restores them.
