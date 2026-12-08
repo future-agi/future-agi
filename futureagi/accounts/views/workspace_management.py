@@ -536,8 +536,9 @@ class WorkspaceInviteAPIView(APIView):
                     # Add user to workspaces
                     for workspace in workspaces:
                         # Check if there's a soft-deleted membership that we should reactivate
+                        # (unscoped, so a row in any workspace is found).
                         existing_deleted_membership = (
-                            WorkspaceMembership.all_objects.filter(
+                            WorkspaceMembership._base_manager.filter(
                                 workspace=workspace,
                                 user=target_user,
                                 deleted=True,
@@ -654,7 +655,7 @@ class WorkspaceInviteAPIView(APIView):
                             for workspace in workspaces:
                                 # Check if there's a soft-deleted membership first (unlikely for new user, but handle it)
                                 existing_deleted_membership = (
-                                    WorkspaceMembership.all_objects.filter(
+                                    WorkspaceMembership._base_manager.filter(
                                         workspace=workspace,
                                         user=new_member,
                                         deleted=True,
@@ -2659,8 +2660,9 @@ class ManageTeamView(APIView):
                     existing_membership.role = role
                     existing_membership.save()
             else:
-                # Check if there's a soft-deleted membership that we should reactivate
-                existing_deleted_membership = WorkspaceMembership.all_objects.filter(
+                # Check if there's a soft-deleted membership that we should
+                # reactivate (unscoped, so a row in any workspace is found).
+                existing_deleted_membership = WorkspaceMembership._base_manager.filter(
                     workspace=workspace,
                     user=user,
                     deleted=True,

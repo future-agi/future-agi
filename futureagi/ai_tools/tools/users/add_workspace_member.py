@@ -7,6 +7,8 @@ from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.formatting import key_value_block, section
 from ai_tools.registry import register_tool
 
+WORKSPACE_ROLES = ("workspace_admin", "workspace_member", "workspace_viewer")
+
 
 class AddWorkspaceMemberInput(PydanticBaseModel):
     workspace_id: UUID = Field(description="UUID of the workspace to add the member to")
@@ -33,6 +35,7 @@ class AddWorkspaceMemberTool(BaseTool):
         from accounts.models.user import User
         from accounts.models.workspace import Workspace, WorkspaceMembership
         from accounts.services.organization_access import is_organization_admin
+        from tfc.constants.levels import Level
 
         org = context.organization
         actor = context.user
@@ -43,6 +46,14 @@ class AddWorkspaceMemberTool(BaseTool):
                 "Only Owner or Admin roles can add members to workspaces.",
                 error_code="PERMISSION_DENIED",
             )
+
+        # The role sets the membership's level too, so access follows the role
+        # given here and never a level the row held before.
+        if params.role not in WORKSPACE_ROLES:
+            return ToolResult.validation_error(
+                "Role must be workspace_admin, workspace_member or workspace_viewer."
+            )
+        level = Level.from_string(params.role)
 
         # Validate workspace
         try:
@@ -58,8 +69,10 @@ class AddWorkspaceMemberTool(BaseTool):
         except User.DoesNotExist:
             return ToolResult.not_found("User", str(params.user_id))
 
-        # Check for soft-deleted membership
-        existing_deleted = WorkspaceMembership.all_objects.filter(
+        # A soft-deleted membership of the named workspace, whatever workspace
+        # the tool runs in: the unscoped manager finds it in any workspace, so
+        # it is restored and no second row is made for that workspace and user.
+        existing_deleted = WorkspaceMembership._base_manager.filter(
             workspace=workspace,
             user=target_user,
             deleted=True,
@@ -69,6 +82,7 @@ class AddWorkspaceMemberTool(BaseTool):
             existing_deleted.deleted = False
             existing_deleted.is_active = True
             existing_deleted.role = params.role
+            existing_deleted.level = level
             existing_deleted.invited_by = actor
             existing_deleted.save()
             action = "re-added"
@@ -79,6 +93,7 @@ class AddWorkspaceMemberTool(BaseTool):
                     user=target_user,
                     defaults={
                         "role": params.role,
+                        "level": level,
                         "invited_by": actor,
                         "is_active": True,
                     },
@@ -89,6 +104,7 @@ class AddWorkspaceMemberTool(BaseTool):
             else:
                 old_role = membership.role
                 membership.role = params.role
+                membership.level = level
                 membership.is_active = True
                 membership.save()
                 action = f"updated (role changed from {old_role})"

@@ -11,11 +11,12 @@ creates or reactivates a membership row. System keys keep their own rule.
 A Workspace Admin's removal from one workspace turns that row off and keeps it,
 so Reactivate can turn it back on while the user stays in the organization. The
 organization removal deletes every row already off and turns the active ones
-off, in every workspace of the organization.
+off, in every workspace of the organization. Reactivate after it turns back on
+the rows it kept; a deleted row stays deleted, and none is made in its place.
 """
 
 from datetime import timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from django.utils import timezone
@@ -745,6 +746,114 @@ def test_reactivate_turns_back_on_a_row_a_workspace_admin_turned_off(
     assert membership.is_active is True
     assert read.status_code == status.HTTP_200_OK, read.data
     assert "In the managed workspace" in _dataset_names(read)
+
+
+def _reactivate_in_organization(owner: APIClient, member: User) -> None:
+    """Reactivate ``member`` through the members endpoint as an organization
+    Owner: the organization membership comes back on."""
+    body = {"user_id": str(member.id)}
+    response = _send(owner, "post", ORGANIZATION_REACTIVATE, body)
+    assert response.status_code == status.HTTP_200_OK, response.data
+
+
+def _organization_row_active(member: User, organization: Organization) -> bool:
+    """Whether ``member``'s membership of ``organization`` is active."""
+    return OrganizationMembership.no_workspace_objects.get(
+        user=member, organization=organization
+    ).is_active
+
+
+def _workspace_rows(
+    member: User, organization: Organization
+) -> dict[UUID, tuple[bool, bool]]:
+    """``member``'s rows in ``organization`` by workspace: active, and deleted."""
+    rows = WorkspaceMembership._base_manager.filter(
+        user=member, workspace__organization=organization
+    )
+    return {row.workspace_id: (row.is_active, row.deleted) for row in rows}
+
+
+# Workspace-only removals by an organization Owner that delete the row.
+WORKSPACE_ROW_DELETES = {
+    "team": _remove_from_team_workspace,
+    "member delete": _delete_workspace_member,
+}
+
+
+@pytest.mark.parametrize("removal", list(WORKSPACE_ROW_DELETES))
+def test_reactivate_leaves_a_deleted_default_workspace_row_deleted(
+    organization, workspace, user, removal
+):
+    # The member holds a row of the default workspace only.
+    member = _member(organization, workspace, prefix="default-only")
+    key = _key(organization, member, workspace)
+    client = _key_client(key)
+    # While the member is removed, an unbound key acts only in the default
+    # workspace, and only with a row kept there.
+    unbound = _key_client(_key(organization, member))
+    owner = _session(user, organization, workspace)
+    WORKSPACE_ROW_DELETES[removal](owner, member, workspace)
+    rows = _memberships(member)[1]
+
+    assert _row(member, workspace) == (False, True)
+    for cycle in range(2):
+        _remove_from_organization(owner, member)
+        as_removed = _send(client, "get", LIST_DATASETS)
+        unbound_as_removed = _send(unbound, "get", LIST_DATASETS)
+        _reactivate_in_organization(owner, member)
+        read = _send(client, "get", LIST_DATASETS)
+        name = f"Written after Reactivate {cycle}"
+        write = _create_dataset(client, name)
+
+        assert as_removed.status_code == status.HTTP_403_FORBIDDEN, as_removed.data
+        assert as_removed.data["detail"] == NOT_A_MEMBER
+        assert unbound_as_removed.status_code == status.HTTP_403_FORBIDDEN
+        assert unbound_as_removed.data["detail"] == NOT_A_MEMBER
+        assert _organization_row_active(member, organization) is True
+        # The deleted row stays deleted and off, and no other row is made.
+        assert _memberships(member)[1] == rows
+        assert _row(member, workspace) == (False, True)
+        assert read.status_code == status.HTTP_403_FORBIDDEN, read.data
+        assert read.data["detail"] == BOUND_KEY_WORKSPACE_UNAVAILABLE
+        assert write.status_code == status.HTTP_403_FORBIDDEN, write.data
+        assert write.data["detail"] == BOUND_KEY_WORKSPACE_UNAVAILABLE
+        assert not _written(name)
+
+
+@pytest.mark.parametrize("removal", list(WORKSPACE_ROW_DELETES))
+def test_reactivate_turns_back_on_the_kept_rows_and_not_the_deleted_ones(
+    organization, workspace, user, removal
+):
+    kept = _workspace(organization, user, "Kept")
+    removed_from = _workspace(organization, user, "Removed from")
+    member = _member(organization, kept, prefix="kept-rows")
+    _join(member, workspace)
+    _join(member, removed_from)
+    kept_key = _key(organization, member, kept)
+    removed_key = _key(organization, member, removed_from)
+    owner = _session(user, organization, workspace)
+    WORKSPACE_ROW_DELETES[removal](owner, member, removed_from)
+    _remove_from_organization(owner, member)
+    as_removed = _workspace_rows(member, organization)
+
+    _reactivate_in_organization(owner, member)
+    kept_read = _send(_key_client(kept_key), "get", LIST_DATASETS)
+    refused = _send(_key_client(removed_key), "get", LIST_DATASETS)
+
+    assert as_removed == {
+        workspace.id: (False, False),
+        kept.id: (False, False),
+        removed_from.id: (False, True),
+    }
+    assert _organization_row_active(member, organization) is True
+    assert _workspace_rows(member, organization) == {
+        workspace.id: (True, False),
+        kept.id: (True, False),
+        removed_from.id: (False, True),
+    }
+    assert kept_read.status_code == status.HTTP_200_OK, kept_read.data
+    assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.data
+    assert refused.data["detail"] == BOUND_KEY_WORKSPACE_UNAVAILABLE
 
 
 def test_an_organization_removal_keeps_active_rows_for_the_key_at_the_cap(

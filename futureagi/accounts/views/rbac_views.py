@@ -1459,11 +1459,14 @@ class MemberReactivateAPIView(APIView):
             target_membership.is_active = True
             target_membership.save(update_fields=["is_active"])
 
-            # Re-activate workspace memberships that were soft-deactivated during removal.
+            # Turn back on the workspace memberships the removal turned off and
+            # kept. A deleted row stays deleted, and off; the count is of the
+            # rows turned back on only.
             ws_restored = WorkspaceMembership._base_manager.filter(
                 user_id=user_id,
                 workspace__organization=organization,
                 is_active=False,
+                deleted=False,
             ).update(is_active=True)
 
             if ws_restored == 0:
@@ -1474,7 +1477,11 @@ class MemberReactivateAPIView(APIView):
                     ws_level = Level.get_default_ws_level(
                         target_membership.level_or_legacy
                     )
-                    WorkspaceMembership._base_manager.update_or_create(
+                    # A membership of the default workspace is created only
+                    # when the user holds no row there, deleted or not. Any
+                    # row already there is left as it is: a deleted one stays
+                    # deleted and off, so no membership there is restored.
+                    WorkspaceMembership._base_manager.get_or_create(
                         workspace=default_ws,
                         user_id=user_id,
                         defaults={
@@ -1482,8 +1489,6 @@ class MemberReactivateAPIView(APIView):
                             "level": ws_level,
                             "organization_membership": target_membership,
                             "is_active": True,
-                            "deleted": False,
-                            "deleted_at": None,
                         },
                     )
 

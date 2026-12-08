@@ -1,9 +1,14 @@
 import uuid
+from typing import TYPE_CHECKING
 
 import pytest
 from rest_framework import status
 
 from ai_tools.tests.conftest import run_tool
+
+if TYPE_CHECKING:
+    from accounts.models.user import User
+    from accounts.models.workspace import Workspace
 
 # ===================================================================
 # READ TOOLS
@@ -3515,3 +3520,133 @@ def test_an_account_active_in_another_organization_stays_on(tool_context, tool_n
     if tool_name == "deactivate_user":
         assert result.data["is_active"] is True
         assert "Deactivated in this organization" in result.content
+
+
+# ===================================================================
+# WRITE TOOLS: adding a member back to a workspace
+# ===================================================================
+
+
+def _delete_workspace_member_as(
+    owner: "User", member: "User", workspace: "Workspace"
+) -> None:
+    """Remove ``member`` from ``workspace`` only, as ``owner``, through the
+    workspace member endpoint: the row there goes off and is deleted."""
+    from conftest import WorkspaceAwareAPIClient
+
+    client = WorkspaceAwareAPIClient()
+    client.force_authenticate(user=owner)
+    client.set_workspace(workspace)
+    path = f"/accounts/workspaces/{workspace.id}/members/{member.id}/"
+    try:
+        response = client.delete(path)
+    finally:
+        client.stop_workspace_injection()
+    assert response.status_code == status.HTTP_200_OK, response.content
+
+
+def _stored_rows(member: "User", workspace: "Workspace") -> list[tuple]:
+    """``member``'s rows of ``workspace`` as stored: id, active, deleted."""
+    from accounts.models.workspace import WorkspaceMembership
+
+    rows = WorkspaceMembership._base_manager.filter(user=member, workspace=workspace)
+    return list(rows.values_list("pk", "is_active", "deleted"))
+
+
+def test_a_re_add_from_another_workspace_restores_the_deleted_row(tool_context):
+    from accounts.services.workspace_membership import create_workspace_membership
+    from ai_tools.base import ToolContext
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    current = _another_workspace(tool_context)
+    removed_from = _another_workspace(tool_context)
+    member = _member_in_the_organization(tool_context)
+    create_workspace_membership(
+        workspace=removed_from,
+        user=member,
+        role=OrganizationRoles.WORKSPACE_MEMBER,
+        level=Level.WORKSPACE_MEMBER,
+        is_active=True,
+    )
+    _delete_workspace_member_as(tool_context.user, member, removed_from)
+    removed = _stored_rows(member, removed_from)
+    row_id = removed[0][0]
+    # The tool runs in a workspace other than the one it adds the member to.
+    in_current = ToolContext(
+        user=tool_context.user,
+        organization=tool_context.organization,
+        workspace=current,
+    )
+
+    result = run_tool(
+        "add_workspace_member",
+        {
+            "workspace_id": str(removed_from.id),
+            "user_id": str(member.id),
+            "role": "workspace_member",
+        },
+        in_current,
+    )
+
+    assert removed == [(row_id, False, True)]
+    assert not result.is_error, result.content
+    assert result.data["action"] == "re-added"
+    # The same row is restored, and no second row is made.
+    assert _stored_rows(member, removed_from) == [(row_id, True, False)]
+
+
+def test_a_re_add_takes_the_level_of_the_role_given(tool_context):
+    from accounts.models.workspace import WorkspaceMembership
+    from accounts.services.workspace_membership import create_workspace_membership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    workspace = _another_workspace(tool_context)
+    member = _member_in_the_organization(tool_context)
+    create_workspace_membership(
+        workspace=workspace,
+        user=member,
+        role=OrganizationRoles.WORKSPACE_ADMIN,
+        level=Level.WORKSPACE_ADMIN,
+        is_active=True,
+    )
+    _delete_workspace_member_as(tool_context.user, member, workspace)
+
+    result = run_tool(
+        "add_workspace_member",
+        {
+            "workspace_id": str(workspace.id),
+            "user_id": str(member.id),
+            "role": "workspace_viewer",
+        },
+        tool_context,
+    )
+
+    assert not result.is_error, result.content
+    row = WorkspaceMembership._base_manager.get(user=member, workspace=workspace)
+    assert (row.is_active, row.deleted) == (True, False)
+    assert row.role == "workspace_viewer"
+    assert row.level == Level.WORKSPACE_VIEWER
+
+
+def test_adding_a_member_refuses_a_role_that_is_not_a_workspace_role(tool_context):
+    from accounts.models.workspace import WorkspaceMembership
+
+    workspace = _another_workspace(tool_context)
+    member = _member_in_the_organization(tool_context)
+
+    result = run_tool(
+        "add_workspace_member",
+        {
+            "workspace_id": str(workspace.id),
+            "user_id": str(member.id),
+            "role": "Owner",
+        },
+        tool_context,
+    )
+
+    assert result.is_error
+    assert not WorkspaceMembership._base_manager.filter(
+        user=member, workspace=workspace
+    ).exists()
