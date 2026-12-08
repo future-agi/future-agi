@@ -606,6 +606,8 @@ class StandaloneEvalView_v2(APIView):
                     | Q(organization__isnull=True)
                 )
             )
+            if claim is not None:
+                claim.eval_template_id = str(eval_template.id)
 
             is_batched = False
             if inputs and isinstance(list(inputs.values())[0], list):

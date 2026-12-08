@@ -19,6 +19,10 @@ The cache record holds only what a replay needs:
 * ``value_types`` (sync only): the Python type name of each eval output, so the
   output can be restored from ``Evaluation.value`` (a text column). Only the
   type name is stored, never the value.
+* ``refused_indices`` (sync only, when present): positions in the response list
+  that were refused as too large to grade (not sent, not charged, no Evaluation
+  row), plus ``eval_template_id`` when every item was refused so replay can
+  rebuild those entries without storing template names or exception text.
 * ``http_status`` (done only)
 * ``error`` (done after a failure that already created rows): a denial's
   policy metadata, or only the error code for other failures.
@@ -337,6 +341,7 @@ class EvalIdempotencyClaim:
     route: str = NEW_EVAL_ROUTE
     eval_ids: list = field(default_factory=list)
     value_types: list = field(default_factory=list)
+    eval_template_id: str | None = None
     charged: bool = False
     owner: str = field(default_factory=lambda: uuid.uuid4().hex)
     # Looked up at call time (not bound to time.time at import) so every
@@ -486,23 +491,55 @@ class EvalIdempotencyClaim:
                     SKIPPED_STEP_VALUES,
                 )
 
-                if len(entries) != len(self.eval_ids) or any(
-                    not isinstance(entry, dict) or entry.get("eval_id") is None
-                    for entry in entries
+                refused_indices: list[int] = []
+                stored_entries: list[dict[str, Any]] = []
+                unreplayable = False
+                for index, entry in enumerate(entries):
+                    if _is_refused_too_large_entry(entry):
+                        refused_indices.append(index)
+                    elif not isinstance(entry, dict) or entry.get("eval_id") is None:
+                        unreplayable = True
+                    else:
+                        stored_entries.append(entry)
+
+                if (
+                    unreplayable
+                    or len(stored_entries) != len(self.eval_ids)
+                    or (
+                        refused_indices
+                        and not self.eval_ids
+                        and not self.eval_template_id
+                    )
                 ):
                     record["replay_unavailable"] = True
                 else:
+                    if refused_indices:
+                        record["refused_indices"] = refused_indices
+                        if not self.eval_ids:
+                            record["eval_template_id"] = self.eval_template_id
                     skipped_steps = [
                         entry.get(SKIPPED_STEP_KEY)
                         if entry.get(SKIPPED_STEP_KEY) in SKIPPED_STEP_VALUES
                         else None
-                        for entry in entries
+                        for entry in stored_entries
                     ]
                     if any(step is not None for step in skipped_steps):
                         record["skipped_steps"] = skipped_steps
         if error is not None:
             record["error"] = error
         cache.set(self.cache_key, record, timeout=IDEMPOTENCY_TTL_SECONDS)
+
+
+def _is_refused_too_large_entry(entry):
+    from evaluations.engine.refusals import INPUT_TOO_LARGE_NOT_SENT
+    from sdk.utils.evaluations import NOT_GRADED
+
+    return (
+        isinstance(entry, dict)
+        and entry.get("status") == NOT_GRADED
+        and entry.get("eval_id") is None
+        and entry.get("error_code") == INPUT_TOO_LARGE_NOT_SENT
+    )
 
 
 def _sync_response_entries(response):
@@ -627,6 +664,85 @@ def _sync_results(rows, value_types, skipped_steps=None):
     return results
 
 
+def _load_template_for_replay(template_id, organization, workspace):
+    if not isinstance(template_id, str) or not template_id:
+        return None
+    from django.core.exceptions import ValidationError
+
+    from model_hub.models.evals_metric import EvalTemplate
+
+    try:
+        return (
+            EvalTemplate.no_workspace_objects.filter(id=template_id, deleted=False)
+            .filter(
+                (Q(organization=organization) & _workspace_scope(workspace))
+                | Q(organization__isnull=True)
+            )
+            .first()
+        )
+    except (ValueError, ValidationError):
+        return None
+
+
+def _replayed_refused_batch_entry(eval_template):
+    from evaluations.engine.refusals import INPUT_TOO_LARGE_NOT_SENT
+    from sdk.utils.evaluations import NOT_GRADED, REFUSED_IN_BATCH_NOTE
+
+    return {
+        "status": NOT_GRADED,
+        "name": eval_template.name,
+        "reason": f"{_REPLAYED_REFUSED_REASON}{REFUSED_IN_BATCH_NOTE}",
+        "runtime": 0,
+        "output": None,
+        "output_type": (eval_template.config or {}).get("output", "score"),
+        "eval_id": None,
+        "error_code": INPUT_TOO_LARGE_NOT_SENT,
+    }
+
+
+def _replay_sync_entries(rows, stored, organization, workspace):
+    skipped_steps = stored.get("skipped_steps") or []
+    graded = _sync_results(
+        rows, stored.get("value_types") or [], skipped_steps=skipped_steps
+    )
+    raw_refused = stored.get("refused_indices")
+    if raw_refused is None:
+        return graded
+    if not isinstance(raw_refused, list):
+        return None
+    if not raw_refused:
+        return graded
+
+    total = len(graded) + len(raw_refused)
+    refused_set: set[int] = set()
+    for idx in raw_refused:
+        if (
+            not isinstance(idx, int)
+            or isinstance(idx, bool)
+            or idx < 0
+            or idx >= total
+            or idx in refused_set
+        ):
+            return None
+        refused_set.add(idx)
+
+    if rows:
+        eval_template = rows[0].eval_template
+    else:
+        eval_template = _load_template_for_replay(
+            stored.get("eval_template_id"), organization, workspace
+        )
+        if eval_template is None:
+            return None
+
+    refused_entry = _replayed_refused_batch_entry(eval_template)
+    graded_iter = iter(graded)
+    return [
+        dict(refused_entry) if position in refused_set else next(graded_iter)
+        for position in range(total)
+    ]
+
+
 def _async_results(rows):
     from sdk.utils.async_evaluations import _format_async_eval_result
 
@@ -717,34 +833,35 @@ def replay_response(gm, claim, stored, organization, workspace):
     if rows is None:
         return _replay_unavailable_response(gm)
 
-    skipped_steps = stored.get("skipped_steps") or []
     status = stored.get("http_status") or 200
     if status < 400:
         if claim.is_async:
             return gm.success_response([{"evaluations": _async_results(rows)}])
-        results = _sync_results(
-            rows, stored.get("value_types") or [], skipped_steps=skipped_steps
-        )
+        results = _replay_sync_entries(rows, stored, organization, workspace)
+        if results is None:
+            return _replay_unavailable_response(gm)
         return gm.success_response([{"evaluations": results}])
 
     error = stored.get("error") or {}
     if error.get("kind") == "denial" and isinstance(error.get("body"), dict):
+        results = _replay_sync_entries(rows, stored, organization, workspace)
+        if results is None:
+            return _replay_unavailable_response(gm)
         body = dict(error["body"])
-        body["completed_results"] = _sync_results(
-            rows, stored.get("value_types") or [], skipped_steps=skipped_steps
-        )
+        body["completed_results"] = results
         return Response(body, status=status)
 
     if error.get("kind") == "batch_error":
+        results = _replay_sync_entries(rows, stored, organization, workspace)
+        if results is None:
+            return _replay_unavailable_response(gm)
         response = gm.custom_error_response(
             status,
             _BATCH_ERROR_MESSAGE,
             code=error.get("code") or CODE_ORIGINAL_FAILED,
         )
         response.data.update(
-            completed_results=_sync_results(
-                rows, stored.get("value_types") or [], skipped_steps=skipped_steps
-            ),
+            completed_results=results,
             failed_index=error.get("failed_index"),
         )
         return response
@@ -773,6 +890,8 @@ def replay_response(gm, claim, stored, organization, workspace):
         code=error.get("code") or CODE_ORIGINAL_FAILED,
     )
 
+
+_REPLAYED_REFUSED_REASON = "Input is too large to grade and was not sent to the model. "
 
 _BATCH_ERROR_MESSAGE = (
     "The original request with this Idempotency-Key stopped at failed_index "
