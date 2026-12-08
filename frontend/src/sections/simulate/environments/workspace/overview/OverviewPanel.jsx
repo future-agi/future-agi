@@ -1,17 +1,21 @@
 import PropTypes from "prop-types";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
+  Alert,
   Box,
   Button,
   Collapse,
+  IconButton,
   Stack,
   Tooltip,
   Typography,
   Grid,
 } from "@mui/material";
+import ContentSkeleton from "src/components/content-skeleton";
 import Iconify from "src/components/iconify";
+import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import {
   containerImageRuntimeLabel,
   formatInspectDate,
@@ -35,6 +39,11 @@ import {
   degradeReasonCopy,
 } from "../../parallelism.constants";
 import SideDrawer from "../../components/SideDrawer";
+import useSimulationAccess from "../../hooks/useSimulationAccess";
+import { useReadyEnvironments } from "../../buildDrawer/readyEnvironments";
+import ReadyEnvironmentPanel from "../../buildDrawer/starts/ReadyEnvironmentPanel";
+import { READY_CONNECT_PARAM } from "../../buildDrawer/starts/ReadyAgentConnectSidebar";
+import { worldItem } from "../../buildDrawer/starts/startItems";
 import {
   AGENT_VERSIONS_PARAM,
   CONNECT_PARAM,
@@ -93,6 +102,111 @@ const dependsFromContract = (dependencies) =>
     usedBy: d?.used_by || [],
   }));
 
+function findBenchmarkWorld(worlds, release) {
+  if (!release || !Array.isArray(worlds) || !worlds.length) return null;
+  return (
+    (release.environmentReleaseId &&
+      worlds.find(
+        (w) =>
+          w.id === release.environmentReleaseId ||
+          w.benchmarkRelease?.environmentReleaseId ===
+            release.environmentReleaseId,
+      )) ||
+    (release.environmentReleaseDigest &&
+      worlds.find(
+        (w) =>
+          w.digest === release.environmentReleaseDigest ||
+          w.benchmarkRelease?.environmentReleaseDigest ===
+            release.environmentReleaseDigest,
+      )) ||
+    (release.suiteReleaseId &&
+      worlds.find(
+        (w) =>
+          w.suite?.id === release.suiteReleaseId ||
+          w.release?.suites?.some((s) => s.id === release.suiteReleaseId) ||
+          w.benchmarkRelease?.suiteReleaseId === release.suiteReleaseId,
+      )) ||
+    (release.releaseId &&
+      worlds.find(
+        (w) =>
+          w.releaseName === release.releaseId ||
+          w.benchmarkRelease?.releaseId === release.releaseId,
+      )) ||
+    null
+  );
+}
+
+// Mounted only while the benchmark drawer is open so releases are fetched lazily
+// and OverviewPanel stays safe for non-benchmark callers without a QueryClient.
+function BenchmarkUseAgentDrawerBody({ release, onBusyChange }) {
+  const { worlds, isLoading, error, refetch } = useReadyEnvironments({
+    enabled: true,
+  });
+  const world = useMemo(() => {
+    const matched = findBenchmarkWorld(worlds, release);
+    if (!matched) return null;
+    const matchedSuite =
+      (release.suiteReleaseId &&
+        matched.release?.suites?.find(
+          (s) => s.id === release.suiteReleaseId,
+        )) ||
+      matched.suite;
+    return {
+      ...matched,
+      suite: matchedSuite,
+      scenarioCount: matchedSuite?.scenario_count ?? matched.scenarioCount,
+      lock: matchedSuite?.lock || null,
+      benchmarkRelease: matched.benchmarkRelease
+        ? { ...matched.benchmarkRelease, ...release }
+        : release,
+    };
+  }, [worlds, release]);
+
+  if (isLoading) {
+    return <ContentSkeleton rows={4} label="Loading benchmark release" />;
+  }
+  if (error) {
+    return (
+      <Alert
+        severity="error"
+        action={
+          <Button size="small" color="inherit" onClick={() => refetch()}>
+            Retry
+          </Button>
+        }
+      >
+        {`Couldn't load this benchmark release: ${errorMessage(error)}`}
+      </Alert>
+    );
+  }
+  if (!world) {
+    return (
+      <Alert
+        severity="warning"
+        action={
+          <Button size="small" color="inherit" onClick={() => refetch()}>
+            Retry
+          </Button>
+        }
+      >
+        This locked benchmark release isn&apos;t available to attach an agent
+        yet. Try again in a moment.
+      </Alert>
+    );
+  }
+  return (
+    <ReadyEnvironmentPanel
+      key={`${world.id}:${world.suite?.id || ""}:start`}
+      item={worldItem(world, "start")}
+      onBusyChange={onBusyChange}
+    />
+  );
+}
+BenchmarkUseAgentDrawerBody.propTypes = {
+  release: PropTypes.object.isRequired,
+  onBusyChange: PropTypes.func,
+};
+
 export default function OverviewPanel({
   env: builtEnv,
   envState,
@@ -109,9 +223,39 @@ export default function OverviewPanel({
   const counts = fromReview
     ? { ...builtCounts, hardRules: env.rules.length }
     : builtCounts;
+  const { canEdit } = useSimulationAccess();
   const [agentDrawerOpen, setAgentDrawerOpen] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
+  const [useAgentOpen, setUseAgentOpen] = useState(false);
+  const [useAgentBusy, setUseAgentBusy] = useState(false);
   const reduce = usePrefersReducedMotion();
+  const prevEnvIdRef = useRef(env?.id);
+  useEffect(() => {
+    if (prevEnvIdRef.current === env?.id) return;
+    prevEnvIdRef.current = env?.id;
+    setUseAgentOpen(false);
+    setUseAgentBusy(false);
+  }, [env?.id]);
+  const benchmarkRelease = env.benchmarkRelease || null;
+  const isSyntheticBenchmarkRunner =
+    Boolean(benchmarkRelease?.isLocked) &&
+    env.source?.kind === "public_benchmark";
+  const benchmarkSourcePending =
+    Boolean(benchmarkRelease?.isLocked) && !env.source;
+  const canUseBenchmarkWithAgent = Boolean(
+    benchmarkRelease?.isLocked &&
+      (benchmarkRelease.environmentReleaseId ||
+        benchmarkRelease.environmentReleaseDigest ||
+        benchmarkRelease.suiteReleaseId ||
+        benchmarkRelease.releaseId),
+  );
+  const hasUserAgentOnBenchmark = Boolean(
+    benchmarkRelease?.isLocked &&
+      env.testSubject &&
+      !isSyntheticBenchmarkRunner &&
+      (env.composition ||
+        (env.source?.kind && env.source.kind !== "public_benchmark")),
+  );
   // An environment built from a design connects its agent once it's saved:
   // the browser-only design stub, or one the builder made on the server.
   const design = env.designBuild;
@@ -138,9 +282,34 @@ export default function OverviewPanel({
     next.delete("github");
     setParams(next, { replace: true });
   };
+  const hasReadyConnectParam = params.has(READY_CONNECT_PARAM);
+  useEffect(() => {
+    if (canUseBenchmarkWithAgent && hasReadyConnectParam) {
+      setUseAgentOpen(true);
+    }
+  }, [canUseBenchmarkWithAgent, hasReadyConnectParam]);
+  const useAgentShown =
+    canUseBenchmarkWithAgent && (useAgentOpen || hasReadyConnectParam);
+  const closeUseAgent = () => {
+    if (useAgentBusy) return;
+    setUseAgentOpen(false);
+    if (!params.has(READY_CONNECT_PARAM)) return;
+    const next = new URLSearchParams(params);
+    next.delete(READY_CONNECT_PARAM);
+    next.delete("github");
+    setParams(next, { replace: true });
+  };
   // Agent versions are managed on real data, so only while versioning is on.
+  // Locked public benchmarks running the synthetic benchmark runner (or while
+  // source hasn't landed yet) expose "Use with my agent" instead of version
+  // management; once a real user agent is composed onto the benchmark, full
+  // agent version controls stay enabled.
   const canManageVersions =
-    !locked && !design && Boolean(env.versioning?.enabled);
+    !locked &&
+    !design &&
+    !isSyntheticBenchmarkRunner &&
+    !benchmarkSourcePending &&
+    Boolean(env.versioning?.enabled);
   const surface = getSurface(env.surface);
   const contract = contractFor(env);
   const connector = env.connector || envState?.agent?.typeId;
@@ -436,7 +605,18 @@ export default function OverviewPanel({
       {/* Locked public benchmark release card (T26, Screen 8): shows frozen
           release metadata and explicit Test-only / RL state. */}
       {env.benchmarkRelease && (
-        <BenchmarkReleaseCard release={env.benchmarkRelease} />
+        <BenchmarkReleaseCard
+          release={env.benchmarkRelease}
+          canEdit={canEdit}
+          onUseWithMyAgent={
+            canUseBenchmarkWithAgent ? () => setUseAgentOpen(true) : undefined
+          }
+          actionLabel={
+            hasUserAgentOnBenchmark
+              ? "Use with another agent"
+              : "Use with my agent"
+          }
+        />
       )}
 
       {/* The locked-version card: lock the default versions so scores on
@@ -572,6 +752,76 @@ export default function OverviewPanel({
           resumeWay={params.get(CONNECT_PARAM)}
           onClose={closeConnect}
         />
+      )}
+
+      {canUseBenchmarkWithAgent && (
+        <SideDrawer
+          open={useAgentShown}
+          onClose={closeUseAgent}
+          width={760}
+          hideClose
+        >
+          <Box
+            sx={{
+              height: "100%",
+              display: "flex",
+              flexDirection: "column",
+              minHeight: 0,
+            }}
+          >
+            <Stack
+              direction="row"
+              alignItems="center"
+              spacing={1.5}
+              sx={{
+                px: 2.5,
+                py: 1.75,
+                borderBottom: "1px solid",
+                borderColor: "divider",
+                flexShrink: 0,
+              }}
+            >
+              <Box flex={1} minWidth={0}>
+                <Typography
+                  component="h2"
+                  noWrap
+                  sx={{ typography: "m2", fontWeight: "fontWeightSemiBold" }}
+                >
+                  {benchmarkRelease.benchmarkName ||
+                    env.name ||
+                    "Benchmark release"}
+                </Typography>
+                <Typography
+                  noWrap
+                  sx={{ typography: "s2", color: "text.secondary", mt: 0.25 }}
+                >
+                  {benchmarkRelease.releaseId
+                    ? `Public benchmark · ${benchmarkRelease.releaseId}`
+                    : "Public benchmark"}
+                </Typography>
+              </Box>
+              <IconButton
+                aria-label="Close"
+                size="small"
+                disabled={useAgentBusy}
+                onClick={closeUseAgent}
+                sx={{ color: "text.secondary", flexShrink: 0 }}
+              >
+                <Iconify icon="solar:close-linear" width={18} />
+              </IconButton>
+            </Stack>
+            <Box
+              sx={{ flex: 1, minHeight: 0, overflow: "auto", px: 2.5, py: 2 }}
+            >
+              {useAgentShown && (
+                <BenchmarkUseAgentDrawerBody
+                  release={benchmarkRelease}
+                  onBusyChange={setUseAgentBusy}
+                />
+              )}
+            </Box>
+          </Box>
+        </SideDrawer>
       )}
 
       {/* Agent version-management drawer, overlaid on Overview so the user

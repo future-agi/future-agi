@@ -42,6 +42,10 @@ import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import AgentTracingProjectNote from "src/sections/agent-playground/connected/detail/AgentTracingProjectNote";
 import ViewerLock from "../../components/ViewerLock";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
+import {
+  formatRepeatsMetric,
+  graderLabelOf,
+} from "../../benchmarks/benchmarkCopy";
 import { WORKSPACE_COPY } from "../../workspace/workspace.constants";
 import { BTN_SX, INPUT_SX, T12, T13 } from "../drawerStyles";
 import { MONO } from "../forms/formBits";
@@ -103,8 +107,19 @@ const firstOf = (items, more) =>
 /* World: what the environment is, in one line each, and its sections in full on request. */
 function WorldTab({ world, onUse }) {
   const [details, setDetails] = useState(false);
+  const isLockedBenchmark = Boolean(world.benchmarkRelease?.isLocked);
   const tables = Object.entries(world.records).filter(([, n]) => n > 0);
   const imageProvenance = world.containerImage || null;
+  const sourceLabel = world.benchmarkRelease
+    ? "Public benchmark"
+    : imageProvenance
+      ? "Private container image"
+      : "Future AGI catalogue";
+  const hasDetails =
+    tables.length > 0 ||
+    world.toolList.length > 0 ||
+    world.rules.length > 0 ||
+    world.apps.length > 0;
   const inspectedDate = imageProvenance?.inspectedAt
     ? formatInspectDate(imageProvenance.inspectedAt)
     : null;
@@ -119,8 +134,8 @@ function WorldTab({ world, onUse }) {
           icon={<Iconify icon="solar:lock-keyhole-linear" width={18} />}
         >
           Locked release · Train {world.lock.train} · Test {world.lock.test}{" "}
-          tasks. The source tasks and scoring checks are fixed. Customize
-          creates an unlocked private copy.
+          tasks. The source tasks and scoring checks are fixed.
+          {!isLockedBenchmark && " Customize creates an unlocked private copy."}
         </Alert>
       )}
       {world.copyOf && !world.lock && (
@@ -134,7 +149,7 @@ function WorldTab({ world, onUse }) {
           <Typography sx={{ ...T13 }}>{world.tagline}</Typography>
         )}
         <Typography sx={{ ...T12, color: "text.secondary", mt: 0.5 }}>
-          {`${imageProvenance ? "Private container image" : "Future AGI catalogue"} · release ${world.digest.slice(7, 19)} · ${world.suite.name}`}
+          {`${sourceLabel} · release ${world.digest.slice(7, 19)} · ${world.suite.name}`}
         </Typography>
         {world.exampleRequests[0] && (
           <Typography
@@ -198,64 +213,72 @@ function WorldTab({ world, onUse }) {
         {inspectedDate && <Row label="Inspected">{inspectedDate}</Row>}
       </StartCard>
 
-      <Button
-        size="small"
-        color="inherit"
-        onClick={() => setDetails((d) => !d)}
-        endIcon={
-          <Iconify
-            icon={
-              details
-                ? "solar:alt-arrow-up-linear"
-                : "solar:alt-arrow-down-linear"
-            }
-            width={14}
-          />
-        }
-        sx={{ ...BTN_SX, alignSelf: "flex-start", color: "text.secondary" }}
-      >
-        {details ? "Hide details" : "Show details"}
-      </Button>
+      {hasDetails && (
+        <Button
+          size="small"
+          color="inherit"
+          onClick={() => setDetails((d) => !d)}
+          endIcon={
+            <Iconify
+              icon={
+                details
+                  ? "solar:alt-arrow-up-linear"
+                  : "solar:alt-arrow-down-linear"
+              }
+              width={14}
+            />
+          }
+          sx={{ ...BTN_SX, alignSelf: "flex-start", color: "text.secondary" }}
+        >
+          {details ? "Hide details" : "Show details"}
+        </Button>
+      )}
 
-      {details && (
+      {hasDetails && details && (
         <Stack spacing={2}>
-          <StartCard
-            title="Seeded records"
-            subtitle="Synthetic. The world never touches production."
-          >
-            {tables.map(([table, count]) => (
-              <Row key={table} label={table.replace(/_/g, " ")}>
-                {count.toLocaleString()}
-              </Row>
-            ))}
-          </StartCard>
-          <StartCard title="Tools">
-            {world.toolList.map((tool) => (
-              <Row
-                key={tool.name}
-                label={tool.mutates_state ? "Changes" : "Reads"}
-              >
-                <Typography
-                  component="span"
-                  sx={{ ...T13, fontFamily: "monospace" }}
+          {tables.length > 0 && (
+            <StartCard
+              title="Seeded records"
+              subtitle="Synthetic. The world never touches production."
+            >
+              {tables.map(([table, count]) => (
+                <Row key={table} label={table.replace(/_/g, " ")}>
+                  {count.toLocaleString()}
+                </Row>
+              ))}
+            </StartCard>
+          )}
+          {world.toolList.length > 0 && (
+            <StartCard title="Tools">
+              {world.toolList.map((tool) => (
+                <Row
+                  key={tool.name}
+                  label={tool.mutates_state ? "Changes" : "Reads"}
                 >
-                  {tool.name}
-                </Typography>
-                {tool.description && (
-                  <Typography sx={{ ...T12, color: "text.secondary" }}>
-                    {tool.description}
+                  <Typography
+                    component="span"
+                    sx={{ ...T13, fontFamily: "monospace" }}
+                  >
+                    {tool.name}
                   </Typography>
-                )}
-              </Row>
-            ))}
-          </StartCard>
-          <StartCard title="Rules the agent is graded on">
-            {world.rules.map((rule) => (
-              <Row key={rule.id} label={rule.id.replace(/_/g, " ")}>
-                {rule.text}
-              </Row>
-            ))}
-          </StartCard>
+                  {tool.description && (
+                    <Typography sx={{ ...T12, color: "text.secondary" }}>
+                      {tool.description}
+                    </Typography>
+                  )}
+                </Row>
+              ))}
+            </StartCard>
+          )}
+          {world.rules.length > 0 && (
+            <StartCard title="Rules the agent is graded on">
+              {world.rules.map((rule) => (
+                <Row key={rule.id} label={rule.id.replace(/_/g, " ")}>
+                  {rule.text}
+                </Row>
+              ))}
+            </StartCard>
+          )}
           {world.apps.map((app) => (
             <StartCard
               key={app.capability}
@@ -450,6 +473,13 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { canEdit, canRun } = useSimulationAccess();
+  const isLockedBenchmark = Boolean(world.benchmarkRelease?.isLocked);
+  const benchmarkGrader = isLockedBenchmark
+    ? graderLabelOf(
+        world.benchmarkRelease?.graderKind,
+        world.benchmarkRelease?.graderLabel,
+      )
+    : null;
   const modality = modalityOfWorld(world);
   const [, setConnectParams] = useSearchParams();
   const [connectedId, setConnectedId] = useState(null);
@@ -583,11 +613,26 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
         mode,
       });
       queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
+      const adaptationResult = created.job?.metadata?.adaptation_result;
       if (mode === "review") {
+        onBusyChange?.(false);
+        const targetId = adaptationResult?.composition_id || created.job.job_id;
+        startTransition(() =>
+          navigate(paths.dashboard.simulate.environments.detail(targetId)),
+        );
+      } else if (
+        adaptationResult?.composition_id &&
+        adaptationResult?.run?.run_test_id &&
+        adaptationResult?.run?.test_execution_id
+      ) {
         onBusyChange?.(false);
         startTransition(() =>
           navigate(
-            paths.dashboard.simulate.environments.detail(created.job.job_id),
+            paths.dashboard.simulate.environments.execution(
+              adaptationResult.composition_id,
+              adaptationResult.run.run_test_id,
+              adaptationResult.run.test_execution_id,
+            ),
           ),
         );
       } else {
@@ -602,9 +647,11 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
 
   const { verdict, none, measurable } =
     fit && fitQuery.counted ? fitVerdict(fit) : {};
-  // An agent with no tools of its own has nothing to pair, so there is nothing to adapt.
+  // An agent with no tools of its own has nothing to pair when the world requires tools.
   const noAgentTools =
-    Boolean(fit && fitQuery.counted) && !(fit.agent_tools || []).length;
+    Boolean(fit && fitQuery.counted) &&
+    (fit.rows || []).length > 0 &&
+    !(fit.agent_tools || []).length;
   const blocked = !agent
     ? null
     : versionsError && !version
@@ -753,6 +800,18 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
               .filter(Boolean)
               .join(" · ")}
           />
+          {isLockedBenchmark && world.benchmarkRelease?.repeats != null && (
+            <Line
+              label="Repeats"
+              value={`${formatRepeatsMetric(
+                world.benchmarkRelease.repeats,
+                world.benchmarkRelease.metricName,
+              )} · locked by benchmark release`}
+            />
+          )}
+          {isLockedBenchmark && benchmarkGrader && (
+            <Line label="Grader" value={benchmarkGrader} />
+          )}
           <Line
             label="Visibility"
             value="Private to this workspace. The release stays unchanged."
@@ -1046,10 +1105,16 @@ export default function ReadyEnvironmentPanel({
   onOtherWorld,
 }) {
   const { world } = item;
+  const isLockedBenchmark = Boolean(world.benchmarkRelease?.isLocked);
   const [params] = useSearchParams();
   const [tab, setTab] = useState(
-    params.has(READY_CONNECT_PARAM) ? "start" : item.initialTab || "world",
+    params.has(READY_CONNECT_PARAM)
+      ? "start"
+      : item.initialTab === "customize" && isLockedBenchmark
+        ? "world"
+        : item.initialTab || "world",
   );
+  const activeTab = isLockedBenchmark && tab === "customize" ? "world" : tab;
   const [busy, setBusy] = useState(false);
   // A tab stays mounted once opened, so what was typed or picked there is still
   // there on the way back.
@@ -1085,10 +1150,12 @@ export default function ReadyEnvironmentPanel({
   );
   return (
     <Stack spacing={2} sx={{ pb: 2.5 }}>
-      <Tabs value={tab} onChange={(_, v) => show(v)}>
+      <Tabs value={activeTab} onChange={(_, v) => show(v)}>
         <Tab label="World" {...tabProps("world")} />
         <Tab label="Use with my agent" {...tabProps("start")} />
-        <Tab label="Customize" {...tabProps("customize")} />
+        {!isLockedBenchmark && (
+          <Tab label="Customize" {...tabProps("customize")} />
+        )}
       </Tabs>
       {panel("world", <WorldTab world={world} onUse={() => show("start")} />)}
       {panel(
@@ -1099,7 +1166,7 @@ export default function ReadyEnvironmentPanel({
           onOtherWorld={onOtherWorld}
         />,
       )}
-      {panel("customize", <CustomizeTab world={world} />)}
+      {!isLockedBenchmark && panel("customize", <CustomizeTab world={world} />)}
     </Stack>
   );
 }

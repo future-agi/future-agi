@@ -1,6 +1,9 @@
 import PropTypes from "prop-types";
-import { Alert, Box, Stack, Typography } from "@mui/material";
+import { Alert, Box, Button, Stack, Typography } from "@mui/material";
+import Iconify from "src/components/iconify";
 import SectionCard from "../../components/SectionCard";
+import ViewerLock from "../../components/ViewerLock";
+import { WORKSPACE_COPY } from "../workspace.constants";
 import {
   BENCHMARK_COPY,
   formatRepeatsMetric,
@@ -60,7 +63,12 @@ ReleaseFactRow.propTypes = {
  * trains them." with no RL training action. Note: the "Locked" badge is pinned
  * once in WorkspaceHeader and intentionally not repeated here.
  */
-export default function BenchmarkReleaseCard({ release }) {
+export default function BenchmarkReleaseCard({
+  release,
+  onUseWithMyAgent,
+  canEdit = true,
+  actionLabel = "Use with my agent",
+}) {
   if (!release) return null;
 
   const subsetLine = subsetNoticeOf({
@@ -86,10 +94,28 @@ export default function BenchmarkReleaseCard({ release }) {
         ? `${release.upstreamTotalTasks} tasks`
         : null);
 
+  const useWithAgentAction =
+    release.isLocked && onUseWithMyAgent ? (
+      <ViewerLock locked={!canEdit} title={WORKSPACE_COPY.viewer.create}>
+        <Button
+          size="small"
+          variant="contained"
+          color="primary"
+          disabled={!canEdit}
+          onClick={onUseWithMyAgent}
+          endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
+          sx={{ whiteSpace: "nowrap", flexShrink: 0 }}
+        >
+          {actionLabel}
+        </Button>
+      </ViewerLock>
+    ) : null;
+
   return (
     <SectionCard
       title={release.benchmarkName || "Benchmark release"}
       subtitle="Public benchmark release · scored by its own grader"
+      action={useWithAgentAction}
       sx={{ mb: 3 }}
     >
       <Box>
@@ -217,6 +243,10 @@ BenchmarkReleaseCard.propTypes = {
     benchmarkId: PropTypes.string,
     benchmarkName: PropTypes.string,
     releaseId: PropTypes.string,
+    environmentReleaseId: PropTypes.string,
+    environmentReleaseDigest: PropTypes.string,
+    suiteReleaseId: PropTypes.string,
+    suiteReleaseDigest: PropTypes.string,
     upstream: PropTypes.string,
     upstreamUrl: PropTypes.string,
     upstreamRevision: PropTypes.string,
@@ -256,4 +286,7 @@ BenchmarkReleaseCard.propTypes = {
       fixtureDigest: PropTypes.string,
     }),
   }),
+  onUseWithMyAgent: PropTypes.func,
+  canEdit: PropTypes.bool,
+  actionLabel: PropTypes.string,
 };

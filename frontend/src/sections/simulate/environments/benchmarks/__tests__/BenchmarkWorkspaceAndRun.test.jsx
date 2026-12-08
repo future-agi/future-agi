@@ -12,15 +12,18 @@ import {
 import WorkspaceHeader from "../../workspace/WorkspaceHeader";
 import VersionsPanel from "../../workspace/versions/VersionsPanel";
 import BenchmarkReleaseCard from "../../workspace/overview/BenchmarkReleaseCard";
+import OverviewPanel from "../../workspace/overview/OverviewPanel";
 import OfficialBenchmarkScoreCard from "../../workspace/runs/detail/OfficialBenchmarkScoreCard";
 import RunDetail from "../../workspace/runs/detail/RunDetail";
 import RunDialog from "../../workspace/run/RunDialog";
 import SelectionBar from "../../workspace/scenarios/SelectionBar";
 import SettingsPanel from "../../workspace/settings/SettingsPanel";
+import { WORKSPACE_COPY } from "../../workspace/workspace.constants";
 import VerificationModeValue from "../VerificationModeValue";
 
 const axiosGet = vi.fn();
 const useHarnessRunReportMock = vi.fn();
+const useHarnessReleasesMock = vi.fn();
 const useEnvironmentVersionsMock = vi.fn();
 
 vi.mock("src/utils/axios", () => ({
@@ -35,8 +38,28 @@ vi.mock("src/api/harness/releases", async () => {
   return {
     ...actual,
     useHarnessRunReport: (...args) => useHarnessRunReportMock(...args),
+    useHarnessReleases: (...args) => useHarnessReleasesMock(...args),
   };
 });
+
+vi.mock("src/api/agents/connectedAgents", () => ({
+  useConnectedAgents: () => ({
+    data: { items: [], total: 0 },
+    isLoading: false,
+  }),
+}));
+
+vi.mock("src/api/agents/agentDetail", () => ({
+  useAgentDetail: () => ({ data: null, error: null, isLoading: false }),
+}));
+
+vi.mock("src/api/agents/agentConnect", () => ({
+  useConnectAvailability: () => ({
+    data: { readingEnabled: true },
+    isPending: false,
+    isError: false,
+  }),
+}));
 
 vi.mock("src/api/simulate-environments/versions", async () => {
   const actual = await vi.importActual(
@@ -286,6 +309,13 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
   beforeEach(() => {
     axiosGet.mockReset();
     useHarnessRunReportMock.mockReset();
+    useHarnessReleasesMock.mockReset();
+    useHarnessReleasesMock.mockReturnValue({
+      data: [],
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
     useEnvironmentVersionsMock.mockReset();
     useEnvironmentVersionsMock.mockReturnValue({
       data: null,
@@ -1108,5 +1138,169 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
       );
       expect(screen.getByText(expected)).toBeInTheDocument();
     });
+  });
+
+  it("BenchmarkReleaseCard renders 'Use with my agent' on a locked benchmark and respects viewer RBAC (ViewerLock)", async () => {
+    const user = userEvent.setup();
+    const onUseWithMyAgent = vi.fn();
+
+    const { rerender } = wrap(
+      <BenchmarkReleaseCard
+        release={TAU2_RELEASE}
+        canEdit
+        onUseWithMyAgent={onUseWithMyAgent}
+      />,
+    );
+
+    const cta = screen.getByRole("button", { name: "Use with my agent" });
+    expect(cta).toBeEnabled();
+    await user.click(cta);
+    expect(onUseWithMyAgent).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <BenchmarkReleaseCard
+          release={TAU2_RELEASE}
+          canEdit={false}
+          onUseWithMyAgent={onUseWithMyAgent}
+        />
+      </QueryClientProvider>,
+    );
+
+    const lockedCta = screen.getByRole("button", { name: "Use with my agent" });
+    expect(lockedCta).toBeDisabled();
+    await user.hover(lockedCta.parentElement);
+    expect(
+      await screen.findByText(WORKSPACE_COPY.viewer.create),
+    ).toBeInTheDocument();
+  });
+
+  it("OverviewPanel on a locked benchmark opens SideDrawer with ReadyEnvironmentPanel on 'Use with my agent' and gates Manage versions only on synthetic runner", async () => {
+    const user = userEvent.setup();
+    const lockedWithIds = benchmarkReleaseFromApi({
+      ...RAW_TAU2_RELEASE,
+      environment_release_id: "rel-tau2-uuid",
+      environment_release_digest: `sha256:${"ab".repeat(32)}`,
+      suite_release_id: "suite-tau2-uuid",
+      suite_release_digest: `sha256:${"cd".repeat(32)}`,
+    });
+
+    useHarnessReleasesMock.mockReturnValue({
+      data: [
+        {
+          id: "rel-tau2-uuid",
+          digest: `sha256:${"ab".repeat(32)}`,
+          name: "tau2-0.4.0",
+          system: true,
+          tools: [],
+          policy: { parameters: [], agent_rules: [] },
+          suites: [
+            {
+              id: "suite-tau2-uuid",
+              name: "tau2_base",
+              scenario_count: 114,
+            },
+          ],
+          catalogue: {
+            title: "τ²-bench",
+            summary: "Dual-control customer support benchmark.",
+            channel: "chat",
+            records: {},
+            apps: [],
+            example_requests: [],
+          },
+          benchmark_release: {
+            ...RAW_TAU2_RELEASE,
+            environment_release_id: "rel-tau2-uuid",
+            environment_release_digest: `sha256:${"ab".repeat(32)}`,
+            suite_release_id: "suite-tau2-uuid",
+            suite_release_digest: `sha256:${"cd".repeat(32)}`,
+          },
+        },
+      ],
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    const { rerender } = wrap(
+      <OverviewPanel
+        env={{
+          id: "env-tau2-synthetic",
+          name: "τ²-bench",
+          description: "Locked benchmark workspace",
+          surface: "chat",
+          source: { kind: "public_benchmark" },
+          versioning: { enabled: true },
+          benchmarkRelease: lockedWithIds,
+          tools: [],
+          rules: [],
+        }}
+        envState={{ scenarios: [] }}
+        onGo={vi.fn()}
+        agentConnected
+      />,
+    );
+
+    // Synthetic benchmark runner hides Manage versions (no More agent actions menu).
+    expect(
+      screen.queryByRole("button", { name: "More agent actions" }),
+    ).toBeNull();
+
+    // Clicking "Use with my agent" opens the SideDrawer on ReadyEnvironmentPanel's start tab.
+    await user.click(
+      screen.getByRole("button", { name: "Use with my agent" }),
+    );
+
+    const startTab = await screen.findByRole("tab", {
+      name: "Use with my agent",
+    });
+    expect(startTab).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("tab", { name: "Customize" })).toBeNull();
+    expect(
+      screen.getByText(/4 \(pass\^4\) · locked by benchmark release/),
+    ).toBeInTheDocument();
+
+    // On a composed user-agent benchmark workspace, Manage versions stays enabled
+    // and the CTA lets the user benchmark another agent on the same locked release.
+    rerender(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <OverviewPanel
+          env={{
+            id: "env-tau2-user-agent",
+            name: "τ²-bench · Priya Verify Dec08",
+            description: "User agent on locked benchmark",
+            surface: "chat",
+            source: { kind: "provider" },
+            testSubject: {
+              id: "agent-priya-1",
+              name: "Priya Verify Dec08",
+            },
+            versioning: { enabled: true },
+            benchmarkRelease: lockedWithIds,
+            tools: [],
+            rules: [],
+          }}
+          envState={{ scenarios: [] }}
+          onGo={vi.fn()}
+          agentConnected
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(
+      screen.getByRole("button", { name: "More agent actions" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Use with another agent" }),
+    ).toBeEnabled();
   });
 });

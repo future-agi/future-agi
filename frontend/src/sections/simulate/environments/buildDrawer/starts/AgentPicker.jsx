@@ -98,7 +98,10 @@ export function useWorldAgents(
     persistedOnly ? { refetchOnWindowFocus: "always" } : undefined,
   );
   const samples = useConnectNewAgent()?.samples;
-  const all = [...((!persistedOnly && samples) || []), ...(data?.items || [])];
+  const all = [
+    ...((!persistedOnly && samples) || []),
+    ...(data?.items || []),
+  ].filter((a) => a.source !== "public_benchmark");
   return {
     agents: modality ? all.filter((a) => a.modality === modality) : all,
     isLoading,
