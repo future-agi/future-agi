@@ -412,6 +412,11 @@ describe("the hub's first-visit strip", () => {
     expect(location()).toBe("/dashboard/insights/p1/topics");
     expect(screen.getByText("topics page")).toBeInTheDocument();
     expect(strip()).toBeNull();
+    // Back on the picker, it stays retired.
+    navigateTo(-1);
+    expect(location()).toBe("/dashboard/insights/topics");
+    expect(screen.getByText("Pick a project")).toBeInTheDocument();
+    expect(strip()).toBeNull();
   });
 
   it.each([

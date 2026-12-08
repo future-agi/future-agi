@@ -146,7 +146,8 @@ async function expectPhoneStrip(page: Page, projectId?: string): Promise<void> {
       return { top: box.top, bottom: box.bottom, textFits };
     });
     expect(row.textFits, `${tab} text fits its link`).toBe(true);
-    expect(row.top, `${tab} starts on its own row`).toBeGreaterThanOrEqual(previousBottom);
+    // 1px for subpixel layout; links side by side would overlap by a full row.
+    expect(row.top, `${tab} starts on its own row`).toBeGreaterThanOrEqual(previousBottom - 1);
     previousBottom = row.bottom;
   }
   await ui(strip.getByRole('button', { name: 'Hide', exact: true })).toBeInViewport({ ratio: 1 });
@@ -221,6 +222,9 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
     await ui(page.getByRole('heading', { name: PICK_TITLE, exact: true })).toBeVisible();
     await page.setViewportSize(PHONE);
     await expectPhoneStrip(page);
+    // Back to desktop for the pick; the strip is still up until a project opens.
+    await page.setViewportSize(desktop);
+    await ui(page.getByRole('note', { name: STRIP, exact: true })).toBeVisible();
   });
 
   await test.step('UI + API: picking a project opens its Topics tab', async () => {
@@ -234,7 +238,6 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
     await ui(tabs.getByRole('button', { name: ASK_TAB, exact: true })).toBeVisible();
     await ui(tabs.getByRole('button', { name: REPORTS_TAB, exact: true })).toBeVisible();
     await expect(page.getByRole('note', { name: STRIP, exact: true })).toHaveCount(0);
-    await page.setViewportSize(desktop);
     await testInfo.attach('topics-tab', { body: await page.screenshot(), contentType: 'image/png' });
   });
 
