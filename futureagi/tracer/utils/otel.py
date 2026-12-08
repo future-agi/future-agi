@@ -14,6 +14,8 @@ from litellm import cost_per_token, model_cost
 
 from accounts.models import Organization
 from accounts.models.workspace import Workspace
+from tfc.utils.base_model import workspace_scope_q
+from tfc.utils.model_price_key import claude_price_key
 from tracer.utils.content_attributes import content_attribute
 from tracer.utils.normalization import (
     CONTRACT,
@@ -30,8 +32,6 @@ from model_hub.models.custom_models import CustomAIModel
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.utils.eval_mapping import require_mapping_paths
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
-from tfc.utils.base_model import workspace_scope_q
-from tfc.utils.model_price_key import claude_price_key
 from tfc.utils.storage import upload_audio_to_s3, upload_image_to_s3, upload_video_to_s3
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import ObservationSpan, UserIdType
@@ -1740,7 +1740,7 @@ def calculate_cost(
     organization_id: Optional[str] = None,
     *,
     project_type: str = "",
-    workspace: Optional[Workspace] = None,
+    workspace: Workspace | None = None,
 ):
     """
     Calculates cost for a span. Checks user-provided cost attributes first
@@ -1817,7 +1817,7 @@ def _in_organization(workspace, organization_id) -> bool:
         return False
 
 
-def _custom_model_pricing(organization_id, workspace, model) -> Optional[dict]:
+def _custom_model_pricing(organization_id, workspace, model) -> dict | None:
     """The organization's rate for ``model`` as visible from ``workspace``.
 
     The query and both hit and miss cache entries use the workspace's
@@ -1830,6 +1830,7 @@ def _custom_model_pricing(organization_id, workspace, model) -> Optional[dict]:
     if not _in_organization(workspace, organization_id):
         return None
     cache_key = f"custom_model_pricing:v2:{organization_id}:{workspace.pk}:{model}"
+    custom_pricing: dict | None
     try:
         custom_pricing = cache.get(cache_key)
     except Exception as e:  # noqa: BLE001 - a cache outage never stops pricing
@@ -1863,7 +1864,7 @@ def _custom_model_pricing(organization_id, workspace, model) -> Optional[dict]:
     return custom_pricing
 
 
-def _catalogue_key(model: str) -> Optional[str]:
+def _catalogue_key(model: str) -> str | None:
     """The exact catalogue key, else the name with its Claude version dashed."""
     if model_cost.get(model):
         return model
@@ -1873,7 +1874,7 @@ def _catalogue_key(model: str) -> Optional[str]:
     return None
 
 
-def _provider_prefixed_key(model: str) -> Optional[str]:
+def _provider_prefixed_key(model: str) -> str | None:
     """The bare Claude key of a "provider/model" name, if it is that provider's."""
     if "claude-" not in model:
         return None
@@ -1891,7 +1892,7 @@ def calculate_cost_from_tokens(
     organization_id: Optional[str] = None,
     *,
     project_type: str = "",
-    workspace: Optional[Workspace] = None,
+    workspace: Workspace | None = None,
 ):
     """
     Calculates the cost of a model call based on the number of prompt and completion tokens.

@@ -1,4 +1,4 @@
-from typing import Any, Optional
+from typing import Any
 
 import tiktoken
 import structlog
@@ -183,7 +183,7 @@ DEFAULT_STT_FALLBACK_PRICING = {"input_per_minute": 0.006}
 def calculate_total_cost(
     model_name: str,
     token_usage: dict,
-    fallback_pricing: Optional[dict] = None,
+    fallback_pricing: dict | None = None,
     *,
     custom_endpoint: bool = False,
 ) -> dict:
@@ -221,6 +221,7 @@ def calculate_total_cost(
 
         return calculate_decision_cost(model_name, token_usage)
 
+    pricing: dict | None
     if custom_endpoint and fallback_pricing:
         pricing = fallback_pricing
         pricing_source = "fallback"

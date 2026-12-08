@@ -1,5 +1,5 @@
 from functools import lru_cache
-from typing import Optional
+from typing import Any, Optional
 
 from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
 from tfc.utils.model_price_key import claude_price_key
@@ -297,7 +297,7 @@ def get_model_info(model_name: str) -> Optional[dict]:
     return _resolve_model_info(model_name, AVAILABLE_MODELS)
 
 
-def _resolve_model_info(model_name: str, models: list[dict]) -> Optional[dict]:
+def _resolve_model_info(model_name: str, models: list[Any]) -> dict | None:
     requested_norm = _normalize_model_name(model_name)
     if not requested_norm:
         return None
