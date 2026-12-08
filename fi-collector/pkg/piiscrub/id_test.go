@@ -165,11 +165,13 @@ func TestStructuredIDNumericLeaves(t *testing.T) {
 	// Below 2^53 the exact digits are known: Luhn decides.
 	list.AppendEmpty().SetDouble(4_111_111_111_111_111)
 	list.AppendEmpty().SetDouble(4_111_111_111_111_112)
+	// 2^53 itself may be 2^53+1 rounded down.
+	list.AppendEmpty().SetDouble(1 << 53)
 	if _, err := ScrubResourceSpans(rs, NewCache()); err != nil {
 		t.Fatal(err)
 	}
-	if list.At(8).Str() != "<CREDIT_CARD>" || list.At(9).Str() != "<CREDIT_CARD>" {
-		t.Error("card-length doubles beyond the exact integer range must be redacted")
+	if list.At(8).Str() != "<CREDIT_CARD>" || list.At(9).Str() != "<CREDIT_CARD>" || list.At(12).Str() != "<CREDIT_CARD>" {
+		t.Error("card-length doubles from 2^53 on must be redacted")
 	}
 	if list.At(10).Str() != "<CREDIT_CARD>" || list.At(11).Type() != pcommon.ValueTypeDouble || list.At(11).Double() != 4_111_111_111_111_112 {
 		t.Error("below the exact integer range a double must keep the checksum rule")
@@ -220,6 +222,50 @@ func TestPlainUnscannableEndUserID(t *testing.T) {
 	}
 	if v, _ := attrs.Get("user.metadata"); v.Str() != UnscannableValue {
 		t.Error("ordinary content must keep the content marker")
+	}
+}
+
+// Under a signer, a structured ID refused as a whole leaves the attribute set
+// with no end-user ID: its marker would carry no digest, so distinct users
+// would share it. Without a signer the backend's plain token is kept (above).
+func TestSignedStructuredIDRefusalDropsIdentity(t *testing.T) {
+	sign := NewIDTokenSigner(sha256.Sum256([]byte("synthetic project key")))
+	for _, tc := range []struct {
+		name  string
+		sign  IDTokenSigner
+		build func(pcommon.Slice)
+	}{
+		{"depth limit", sign, func(s pcommon.Slice) {
+			child := s.AppendEmpty()
+			for range valueMaxDepth {
+				child = child.SetEmptySlice().AppendEmpty()
+			}
+			child.SetStr("reader@example.org")
+		}},
+		// The card token for an imprecise double is signed outside the scan.
+		{"recovered panic", func(string) string { panic("signer failed") }, func(s pcommon.Slice) {
+			s.AppendEmpty().SetDouble(1_700_000_000_000_000_000)
+		}},
+	} {
+		rs := ptrace.NewTraces().ResourceSpans().AppendEmpty()
+		attrs := rs.Resource().Attributes()
+		attrs.PutStr("langfuse.user.id", "member")
+		tc.build(attrs.PutEmptySlice("user.id.hash"))
+		attrs.PutEmptyBytes("user.metadata").FromRaw([]byte{0xff})
+		c := NewCache()
+		c.sign = tc.sign
+		st, err := ScrubResourceSpansWithStats(rs, c)
+		if err != nil || st.DroppedIdentities != 1 || st.Unscannable != 1 {
+			t.Fatalf("%s: unexpected counts: %+v, %v", tc.name, st, err)
+		}
+		for _, key := range []string{"langfuse.user.id", "user.id.hash"} {
+			if _, ok := attrs.Get(key); ok {
+				t.Errorf("%s: %s kept after a whole refusal", tc.name, key)
+			}
+		}
+		if v, _ := attrs.Get("user.metadata"); v.Str() != UnscannableValue {
+			t.Errorf("%s: ordinary content must keep the content marker", tc.name)
+		}
 	}
 }
 

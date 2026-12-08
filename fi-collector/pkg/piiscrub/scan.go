@@ -22,7 +22,7 @@ const (
 	scanContent scanMode = iota
 	scanID
 	scanIDContentPhones // declared phones and leaves of structured IDs
-	scanMetadataName    // suffixes of flattened user.metadata.* names
+	scanMetadataName    // flattened user.metadata.* suffixes and top-level user.metadata keys
 	scanModeCount
 )
 

@@ -96,8 +96,9 @@ func TestPIIScalarIdentityRows(t *testing.T) {
 	// 62200000000000008 is exactly representable and Luhn-valid; above 2^53
 	// shortest formatting would print it as ...010. 1700000000000000000 is
 	// above 2^53 with 19 digits and fails Luhn. 4111111111111112 is below
-	// 2^53 and fails Luhn.
+	// 2^53 and fails Luhn. 9007199254740992 is 2^53, which 2^53+1 rounds to.
 	const card17, imprecise, belowExact = "62200000000000008", "1700000000000000000", "4111111111111112"
+	const atExactLimit = "9007199254740992"
 	for _, mode := range []string{"plain", "keyed"} {
 		keys := piiTestIDKeys{}
 		if mode == "keyed" {
@@ -133,6 +134,7 @@ func TestPIIScalarIdentityRows(t *testing.T) {
 			{"card17-int", "", int64(62200000000000008), token("CREDIT_CARD", card17), 0},
 			{"card17-double", "", float64(62200000000000008), token("CREDIT_CARD", card17), 0},
 			{"imprecise-double", "", float64(1700000000000000000), token("CREDIT_CARD", imprecise), 0},
+			{"exact-limit-double", "", float64(1 << 53), token("CREDIT_CARD", atExactLimit), 0},
 			{"below-exact-double", "", float64(4111111111111112), belowExact, 4111111111111112},
 			{"clean-string", "", "12345678", "12345678", 0},
 			{"clean-int", "", int64(12345678), "12345678", 12345678},
@@ -262,23 +264,48 @@ func TestPIIMetadataKeyRows(t *testing.T) {
 
 // A flattened name can carry an address followed by more name segments.
 // Metadata is content, so its names keep plain tokens under a signer too.
+// The top-level keys of the nested user.metadata, sent as a map or as the
+// JSON object of a string, follow the same name rule.
 func TestPIIFlattenedMetadataEmailNameRows(t *testing.T) {
 	keyed := piiTestIDKeys{piiOnProject: piiscrub.NewIDTokenSigner(sha256.Sum256([]byte("synthetic key")))}
+	entries := [][2]string{{"alice@example.com.is_primary", "yes"}, {"bob@example.co.uk.is_primary", "no"}, {"app.version", "2"}}
+	// Both names become the same base; the lexically first original keeps it.
+	want := map[string]string{"<EMAIL_ADDRESS>.is_primary": "yes", "<EMAIL_ADDRESS>.is_primary_2": "no", "app.version": "2"}
 	for _, keys := range []piiTestIDKeys{nil, keyed} {
-		span, user := piiWriteIdentity(t, keys, func(a pcommon.Map) {
-			a.PutStr("user.id", "member")
-			a.PutStr("user.metadata.alice@example.com.is_primary", "yes")
-			a.PutStr("user.metadata.bob@example.co.uk.is_primary", "no")
-			a.PutStr("user.metadata.app.version", "2")
-		})
-		// Both names become the same base; the lexically first original keeps it.
-		attrs := span["attrs_string"].(map[string]any)
-		if attrs["user.metadata.<EMAIL_ADDRESS>.is_primary"] != "yes" || attrs["user.metadata.<EMAIL_ADDRESS>.is_primary_2"] != "no" ||
-			attrs["user.metadata.app.version"] != "2" {
-			t.Fatalf("keyed=%t: flattened names did not keep their trailing segments", keys != nil)
-		}
-		if strings.Contains(piiRowJSON(t, span)+piiRowJSON(t, user), "@example.co") {
-			t.Fatalf("keyed=%t: a flattened name kept its address", keys != nil)
+		for _, nested := range []string{"map", "string"} {
+			span, user := piiWriteIdentity(t, keys, func(a pcommon.Map) {
+				a.PutStr("user.id", "member")
+				for _, e := range entries {
+					a.PutStr("user.metadata."+e[0], e[1])
+				}
+				if nested == "map" {
+					m := a.PutEmptyMap("user.metadata")
+					for _, e := range entries {
+						m.PutStr(e[0], e[1])
+					}
+				} else {
+					a.PutStr("user.metadata", `{"alice@example.com.is_primary": "yes", "bob@example.co.uk.is_primary": "no", "app.version": "2"}`)
+				}
+			})
+			attrs := span["attrs_string"].(map[string]any)
+			var meta map[string]string
+			if err := json.Unmarshal([]byte(user["metadata"].(string)), &meta); err != nil {
+				t.Fatal(err)
+			}
+			if len(meta) != len(want) {
+				t.Fatalf("keyed=%t, nested %s: metadata has %d names, want %d", keys != nil, nested, len(meta), len(want))
+			}
+			for name, value := range want {
+				if attrs["user.metadata."+name] != value {
+					t.Fatalf("keyed=%t, nested %s: flattened names did not keep their trailing segments", keys != nil, nested)
+				}
+				if meta[name] != value {
+					t.Fatalf("keyed=%t, nested %s: nested names disagree with the flattened names", keys != nil, nested)
+				}
+			}
+			if strings.Contains(piiRowJSON(t, span)+piiRowJSON(t, user), "@example.co") {
+				t.Fatalf("keyed=%t, nested %s: a metadata name kept its address", keys != nil, nested)
+			}
 		}
 	}
 }
@@ -326,6 +353,78 @@ func TestPIIOversizedStructuredIDDropsIdentity(t *testing.T) {
 		}
 		if got := s.PIIScrubProjectStats(piiOnProject).DroppedIdentities; got != 2 {
 			t.Fatalf("dropped identities = %d, want 2", got)
+		}
+	}
+}
+
+// Under a project key, two structured IDs refused at the scrubber's depth
+// limit keep no identity rather than sharing one refusal marker. Without a
+// key, the backend's plain ID token is kept. The receiver refuses values
+// nested past 64 levels, so the walk hook nests each decoded user.id past
+// the scrubber's limit of 200 containers before scrubbing it.
+func TestPIIDeepStructuredIDDropsKeyedIdentity(t *testing.T) {
+	const scrubDepthLimit = 200
+	for _, keys := range []piiscrub.IDTokenKeySource{nil, piiscrub.NewIDTokenKeySource("synthetic key")} {
+		td, _ := piiIdentityTrace()
+		ss := td.ResourceSpans().At(0).ScopeSpans().At(0).Spans()
+		ss.At(0).CopyTo(ss.AppendEmpty())
+		ss.At(1).SetSpanID([8]byte{0xbb, 2})
+		for i, email := range []string{"first@example.org", "second@example.org"} {
+			ss.At(i).Attributes().PutStr("user.id", email)
+		}
+		ch, writer := newCHBodies(t)
+		s, resp := piiAcceptedExport(t, "application/x-protobuf", td, func(s *Server) {
+			s.writer, s.curated = writer, curatedwriter.New(writer)
+			s.pii.cfg.IDKeys = keys
+			s.pii.walk = func(rs ptrace.ResourceSpans, c *piiscrub.Cache) (piiscrub.ResourceStats, error) {
+				spans := rs.ScopeSpans().At(0).Spans()
+				for i := 0; i < spans.Len(); i++ {
+					a := spans.At(i).Attributes()
+					id, _ := a.Get("user.id")
+					text := id.Str()
+					child := a.PutEmptySlice("user.id").AppendEmpty()
+					for range scrubDepthLimit {
+						child = child.SetEmptySlice().AppendEmpty()
+					}
+					child.SetStr(text)
+				}
+				return piiscrub.ScrubResourceSpansWithStats(rs, c)
+			}
+		})
+		if resp.PartialSuccess().RejectedSpans() != 0 {
+			t.Fatal("a refused structured ID must not reject its span")
+		}
+		s.drainNow(t.Context())
+		spans, users := piiWrittenRows(t, ch, "spans"), piiWrittenRows(t, ch, "end_users")
+		if len(spans) != 2 {
+			t.Fatalf("wrote %d spans, want 2", len(spans))
+		}
+		dropped := s.PIIScrubProjectStats(piiOnProject).DroppedIdentities
+		for _, row := range spans {
+			if strings.Contains(piiRowJSON(t, row), "@example.org") {
+				t.Fatal("a span kept a raw ID")
+			}
+			extra, _ := row["attributes_extra"].(map[string]any)
+			strs, _ := row["attrs_string"].(map[string]any)
+			if keys == nil {
+				plain := detid.EndUserID(piiOnProject, calOrg, "<UNSCANNABLE>", "").String()
+				if strs["user.id"] != "<UNSCANNABLE>" || row["end_user_id"] != plain {
+					t.Fatal("without a key the span must keep the backend's plain ID token")
+				}
+				continue
+			}
+			if row["end_user_id"] != nil || extra["user.id"] != nil || strs["user.id"] != nil {
+				t.Fatal("a span kept an identity from a refused structured ID")
+			}
+		}
+		if keys == nil {
+			if dropped != 0 {
+				t.Fatalf("dropped identities = %d without a key, want 0", dropped)
+			}
+			continue
+		}
+		if len(users) != 0 || dropped != 2 {
+			t.Fatalf("wrote %d end users and dropped %d identities, want 0 and 2", len(users), dropped)
 		}
 	}
 }

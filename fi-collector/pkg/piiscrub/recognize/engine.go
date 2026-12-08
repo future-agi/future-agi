@@ -196,8 +196,9 @@ func (b *FindingBudget) Redact(text string) (string, Limit) {
 }
 
 // RedactMetadataName is Redact for the suffix of a flattened metadata
-// attribute name. An address followed by more name segments ends at a '.'
-// segment boundary (metadataEmailEnd) instead of being rejected whole.
+// attribute name or a top-level key of the nested metadata. An address
+// followed by more name segments ends at a '.' segment boundary
+// (metadataEmailEnd) instead of being rejected whole.
 func (b *FindingBudget) RedactMetadataName(text string) (string, Limit) {
 	return b.redactContent(text, metadataName)
 }

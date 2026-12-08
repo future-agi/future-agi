@@ -20,7 +20,8 @@ type ResourceStats struct {
 	DroppedMetadata int
 	// DroppedIdentities counts attribute sets whose end-user ID attributes
 	// were removed: a structured ID could not be rebuilt within the native
-	// map limit, or repeated user.id.type values disagree.
+	// map limit, a structured ID was refused as a whole under a project
+	// signer, or repeated user.id.type values disagree.
 	DroppedIdentities int
 }
 
@@ -89,8 +90,9 @@ func metadataSuffix(k string) (string, bool) {
 	return k[len(flatMetadataPrefix):], true
 }
 
-// metadataNameScanner scans the suffix of a flattened metadata name. An
-// email address there can end at a '.' segment boundary.
+// metadataNameScanner scans the suffix of a flattened metadata name, or a
+// top-level key of the nested user.metadata. An email address there can end
+// at a '.' segment boundary.
 type metadataNameScanner struct{ *Cache }
 
 func (s metadataNameScanner) ScanText(text string, strict bool) (string, error) {

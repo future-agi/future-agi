@@ -340,6 +340,12 @@ func TestScanDemandCountsWhatTheWalkScans(t *testing.T) {
 			leaves.AppendEmpty().SetDouble(14155550100)
 			sp.Attributes().PutStr("user.metadata.12345678", "")
 		}, 3*len("12345678") + len("14155550100")},
+		// The walk scans the top-level keys of a user.metadata map as it scans
+		// flattened suffixes, and deeper keys as content.
+		{"nested metadata names", func(_ ptrace.ResourceSpans, sp ptrace.Span) {
+			sp.Attributes().PutStr("user.metadata.ab", "")
+			sp.Attributes().PutEmptyMap("user.metadata").PutEmptyMap("ab").PutStr("cd", "")
+		}, len("ab") + len("cd")},
 		{"call number", func(_ ptrace.ResourceSpans, sp ptrace.Span) {
 			sp.Attributes().PutStr("gen_ai.voice.from_number", "+1 202 555 0142")
 		}, 0},

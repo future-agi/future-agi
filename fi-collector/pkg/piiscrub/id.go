@@ -91,14 +91,15 @@ func (s idLeafScanner) ScanText(text string, strict bool) (string, error) {
 	return s.scanText(text, strict, scanIDContentPhones)
 }
 
-// Beyond 2^53 the original low digits of a binary64 ID cannot be inferred.
+// From 2^53 on, a binary64 ID can be a rounded neighbour of the sent number
+// (2^53+1 rounds to 2^53), so its original low digits cannot be inferred.
 // A checksum miss in the 16–19 digit range is not evidence against a card.
 func impreciseCardID(v pcommon.Value) bool {
 	if v.Type() != pcommon.ValueTypeDouble {
 		return false
 	}
 	a := math.Abs(v.Double())
-	return a > 1<<53 && a < 1e19
+	return a >= 1<<53 && a < 1e19
 }
 
 func cardIDToken(text string, c *Cache) string {

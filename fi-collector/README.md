@@ -326,25 +326,31 @@ unavailable settings. Both rules also detect a positive first sample.
   a region, provision the same dedicated key for both the collector and
   backend in that region.
   Integral numeric IDs are scanned as their exact decimal digits; a clean
-  scalar retains its type. A double above 2^53 with 16–19 integer digits is
-  stored as a card token without the checksum, because its low digits are no
-  longer exact. `user.id.type=phone` includes unformatted numbers. Findings
+  scalar retains its type. A double of 2^53 or more with 16–19 integer digits
+  is stored as a card token without the checksum, because its low digits are
+  no longer exact. `user.id.type=phone` includes unformatted numbers. Findings
   in structured IDs use the project signer too. A digit run counts as part of
   a slug only when a letter or digit touches it directly: `user-4155550100`
   becomes `user-<PHONE_NUMBER>`, while `order_4155550100x` is kept.
   An attribute set keeps no end-user ID when a structured ID would need a map
-  of more than 4,096 keys rebuilt, or when repeated `user.id.type` values
-  disagree; the drop is counted in `dropped_identities_total`.
+  of more than 4,096 keys rebuilt, when a project key is configured and a
+  structured ID is refused as a whole for another reason, or when repeated
+  `user.id.type` values disagree; the drop is counted in
+  `dropped_identities_total`.
 - Content attributes on resources and spans, including `user.metadata`, as
   well as span status messages and event attribute values. For flattened
   `user.metadata.*` entries, both the key suffix and the value are scrubbed.
   An email address followed by more name segments, as in
   `user.metadata.<address>.is_primary`, is replaced up to its domain's listed
-  suffix and the trailing segments are kept. Colliding key names receive
-  numbered suffixes, assigned in lexical order of the original names in both
-  the nested `user.metadata` map and the flattened attributes. In an attribute
-  map with more than 4,096 entries, a flattened entry whose name would change
-  is dropped instead and counted in `dropped_metadata_total`.
+  suffix and the trailing segments are kept; with an unlisted suffix, the
+  token runs to the first character a domain label cannot hold, which can
+  take in the start of the next segment. The top-level keys of the nested
+  `user.metadata` map, and of a JSON object in a `user.metadata` string,
+  follow the same name rule. Colliding key names receive numbered suffixes,
+  assigned in lexical order of the original names in both the nested
+  `user.metadata` map and the flattened attributes. In an attribute map with
+  more than 4,096 entries, a flattened entry whose name would change is
+  dropped instead and counted in `dropped_metadata_total`.
 
 Redaction does not cover:
 
@@ -578,12 +584,12 @@ both unread and deleted projects but no project to accept, it is retryable
 (HTTP 503 with `Retry-After: 5`, or gRPC `Unavailable`), not partial success.
 
 The `fi_collector_pii_project_` counters expose the same eight span, value,
-metadata, identity, decision and refusal counts by `project_id` (there is no project-level
-`never_read_refusals_total`). Project refusals count unresolved projects in
-refused requests, so their sum need not equal the request total. The label
-is the authenticated routing ID, not a project name or scanned attribute.
-At most 4,096 buckets per process are tracked, including `other` for overflow.
-The health probe still returns only the process totals.
+metadata, identity, decision and refusal counts by `project_id` (there is no
+project-level `never_read_refusals_total`). Project refusals count unresolved
+projects in refused requests, so their sum need not equal the request total.
+The label is the authenticated routing ID, not a project name or scanned
+attribute. At most 4,096 buckets per process are tracked, including `other`
+for overflow. The health probe still returns only the process totals.
 
 For the settings policy and Prometheus alert rules, see
 [PII redaction in the collector](#pii-redaction-in-the-collector).

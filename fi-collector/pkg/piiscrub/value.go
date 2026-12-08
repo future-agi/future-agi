@@ -76,8 +76,9 @@ func valueScrubAttributes(m pcommon.Map, s valueScanner, selected func(string) b
 
 // attributes estimates the same values selected by the resource/span walk
 // or, for events, all attribute values under the content rule. Top-level
-// names count only for flattened metadata. An explicit stack bounds the
-// call depth for deeply nested values.
+// names count only for flattened metadata; the keys of a user.metadata map
+// count in the same name mode. An explicit stack bounds the call depth for
+// deeply nested values.
 func (d *ProjectDemand) attributes(m pcommon.Map, event bool) int {
 	n := 0
 	type leaf struct {
@@ -111,6 +112,14 @@ func (d *ProjectDemand) attributes(m pcommon.Map, event bool) int {
 			}
 		}
 		if v.Type() == pcommon.ValueTypeStr && v.Str() != "" && keyIsCallNumber(k) {
+			return true
+		}
+		if v.Type() == pcommon.ValueTypeMap && strings.EqualFold(k, "user.metadata") {
+			v.Map().Range(func(name string, child pcommon.Value) bool {
+				n += d.plain(name, scanMetadataName)
+				stack = append(stack, leaf{child, mode})
+				return true
+			})
 			return true
 		}
 		stack = append(stack, leaf{v, mode})
@@ -220,6 +229,9 @@ func valueScrubSelected(v pcommon.Value, s valueScanner, key string) int {
 }
 
 // dropID is distinct from a stored mask: callers omit the end-user identity.
+// A structured ID refused as a whole is dropped over the native map limit,
+// and under a signer for any reason: its marker would carry no digest, so
+// distinct users would share it.
 func valueScrubResult(v pcommon.Value, s valueScanner, key string) (masked int, dropID bool) {
 	wasMasked := v.Type() == pcommon.ValueTypeStr && v.Str() == UnscannableValue
 	c, _ := s.(*Cache)
@@ -227,6 +239,7 @@ func valueScrubResult(v pcommon.Value, s valueScanner, key string) (masked int, 
 	if isID {
 		c = id.Cache
 	}
+	signedID := isID && c != nil && c.sign != nil
 	var beforeBudget, beforeCap int
 	if c != nil {
 		beforeBudget, beforeCap = c.byBudget, c.byCap
@@ -236,7 +249,9 @@ func valueScrubResult(v pcommon.Value, s valueScanner, key string) (masked int, 
 		if recover() == nil && !failed {
 			return
 		}
-		if dropID {
+		// A recovered panic never reaches the return statement below.
+		if dropID || signedID {
+			dropID = true
 			v.SetStr("") // never leave a shared truthy marker for identity derivation
 			c.byBudget, c.byCap = beforeBudget, beforeCap
 			masked = 0
@@ -263,6 +278,10 @@ func valueScrubResult(v pcommon.Value, s valueScanner, key string) (masked int, 
 		return 0, false
 	}
 	w := valueWalk{scanner: s, metadata: strings.EqualFold(key, "user.metadata")}
+	if cache, ok := s.(*Cache); ok && w.metadata {
+		// Its top-level names follow the flattened user.metadata.* name rule.
+		w.names = metadataNameScanner{cache}
+	}
 	err := w.scrub(v)
 	failed = err != nil
 	return w.masked, isID && err == errValueTooManyKeys
@@ -270,6 +289,7 @@ func valueScrubResult(v pcommon.Value, s valueScanner, key string) (masked int, 
 
 type valueWalk struct {
 	scanner  valueScanner
+	names    valueScanner // for top-level keys, when set
 	masked   int
 	metadata bool // assign metadata names in lexical order, independent of wire order
 }
@@ -277,11 +297,15 @@ type valueWalk struct {
 // scan is called on text leaves (including object keys and media headers),
 // never on a raw JSON document simply because the document is long.
 func (w *valueWalk) scan(text string) (string, error) {
+	return w.scanWith(w.scanner, text)
+}
+
+func (w *valueWalk) scanWith(s valueScanner, text string) (string, error) {
 	if !utf8.ValidString(text) {
 		w.masked++
 		return UnscannableValue, nil
 	}
-	out, err := w.scanner.ScanText(text, true)
+	out, err := s.ScanText(text, true)
 	if err == nil && out == UnscannableValue && text != out {
 		w.masked++
 	}
@@ -348,7 +372,7 @@ func (w *valueWalk) scrub(root pcommon.Value) error {
 					f.children = append(f.children, child)
 					return true
 				})
-				names, err := w.scanKeys(keys)
+				names, err := w.scanKeys(keys, depth == 0)
 				if err != nil {
 					return err
 				}
@@ -411,10 +435,16 @@ func (w *valueWalk) scrub(root pcommon.Value) error {
 
 // scanKeys allocates a new name vector only if a key changed. All original
 // names are reserved before suffixes are assigned, even later originals.
-func (w *valueWalk) scanKeys(keys []string) ([]string, error) {
+// top marks the keys of the value's own map or of a JSON object that is the
+// whole value.
+func (w *valueWalk) scanKeys(keys []string, top bool) ([]string, error) {
+	s := w.scanner
+	if top && w.names != nil {
+		s = w.names
+	}
 	var scanned []string
 	for i, key := range keys {
-		out, err := w.scan(key)
+		out, err := w.scanWith(s, key)
 		if err != nil {
 			return nil, err
 		}
@@ -568,7 +598,9 @@ func (w *valueWalk) scrubString(text string, depth int) (string, error) {
 				for i := range v.members {
 					keys[i] = v.members[i].key
 				}
-				names, err := w.scanKeys(keys)
+				// Only the root object of a document that is the whole value
+				// has depth 0: members and embedded documents are deeper.
+				names, err := w.scanKeys(keys, f.depth == 0)
 				if err != nil {
 					return "", err
 				}
