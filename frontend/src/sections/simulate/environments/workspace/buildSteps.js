@@ -135,15 +135,14 @@ export const stoppingStep = ({ events, outputs, designApproved } = {}) =>
     },
   );
 
-export const buildStartTime = (
-  status,
-  { events, approvedAt, createdAt } = {},
-) =>
-  // A later attempt restarts its own clock; the build's time runs from its start.
-  (status?.attempt > 1 && (approvedAt || createdAt)) ||
-  (status?.stage !== "queued" && status?.attempt_started_at) ||
-  approvedAt ||
-  events?.[0]?.emitted_at;
+export const buildStartTime = (status, { events, approvedAt } = {}) => {
+  if (status?.stage !== "queued" && status?.attempt_started_at)
+    return status.attempt_started_at;
+  // A later attempt counts only its own time, so it has none while it queues:
+  // the approval or the first event would also count the wait before a retry.
+  if (status?.attempt > 1) return null;
+  return approvedAt || events?.[0]?.emitted_at;
+};
 
 const plural = (n, one, many = `${one}s`) =>
   `${n.toLocaleString()} ${n === 1 ? one : many}`;
@@ -310,8 +309,7 @@ const rejectedTool = (failure) =>
 export function stopSentence(status, step) {
   const kind = stopCase(status, step);
   const words = BUILD_STOPPED_COPY.sentence;
-  if (kind === "checks")
-    return status?.failure?.person_message || words.checks;
+  if (kind === "checks") return status?.failure?.person_message || words.checks;
   if (kind === "agent")
     return (
       status?.failure?.person_message || status?.failure?.message || words.agent

@@ -198,9 +198,9 @@ export const BUILD_COPY = {
   after: (elapsed) => `Runs start once it's ready · ${elapsed} so far`,
   afterNoClock: "Runs start once it's ready",
   // A manual Run it again also counts up the attempt, so this doesn't say "retrying".
-  retrying: (attempt) => `Attempt ${attempt}`,
+  retrying: (attempt) => `Runs start once it's ready · Attempt ${attempt}`,
   retryAfter: (attempt, elapsed) =>
-    `Attempt ${attempt} · ${elapsed} since the build started`,
+    `Runs start once it's ready · Attempt ${attempt} · ${elapsed} on this attempt`,
 };
 
 export const elapsedWords = (ms) => {

@@ -576,7 +576,6 @@ export default function EnvironmentWorkspace() {
     approvedAt: env?.designApproved
       ? jobQuery.data?.job?.metadata?.design_review?.approved_at
       : null,
-    createdAt: evalDetailQuery.data?.overview?.created_at,
   });
   useEffect(() => {
     if (building && buildStage)

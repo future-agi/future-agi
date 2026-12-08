@@ -124,7 +124,7 @@ BuildStrip.propTypes = {
   }),
   stopping: PropTypes.bool,
   startedAt: PropTypes.string,
-  // The job's attempt; an automatic retry runs as attempt 2 and up.
+  // The job's attempt; a retry, automatic or Run it again, is attempt 2 and up.
   attempt: PropTypes.number,
   readsAgent: PropTypes.bool,
   onOpenLogs: PropTypes.func,
