@@ -38,7 +38,11 @@ def test_rl_ready_roster_prints_release_roster(ready, tmp_path):  # noqa: F811
         stdout=out,
     )
     parsed = json.loads(out.getvalue())
-    assert parsed == release_roster(ready)
+    assert parsed == {
+        "environment": ready.environment.digest,
+        "suite": ready.digest,
+        "roster": release_roster(ready),
+    }
 
 
 @pytest.mark.django_db
@@ -58,10 +62,49 @@ def test_rl_ready_roster_refuses_digest_mismatch(ready, tmp_path):  # noqa: F811
         ),
         encoding="utf-8",
     )
-    with pytest.raises(CommandError, match="digest mismatch"):
+    with pytest.raises(CommandError, match="matching pinned digests"):
         call_command(
             "rl_ready_roster", world=ready.environment.name, pinned=str(pinned)
         )
+
+
+@pytest.mark.django_db
+def test_rl_ready_roster_selects_pinned_digest_over_newer_release(ready, tmp_path):  # noqa: F811
+    from simulate.models import HarnessSuiteRelease
+
+    HarnessSuiteRelease.no_workspace_objects.create(
+        organization=None,
+        environment=ready.environment,
+        name="newer",
+        digest="sha256:" + "f" * 64,
+        object_key="ready/newer",
+        manifest=ready.manifest,
+    )
+    pinned = tmp_path / "ready_environments.json"
+    pinned.write_text(
+        json.dumps(
+            {
+                "environments": [
+                    {
+                        "name": ready.environment.name,
+                        "environment": ready.environment.digest,
+                        "suite": ready.digest,
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    out = StringIO()
+    call_command(
+        "rl_ready_roster",
+        world=ready.environment.name,
+        pinned=str(pinned),
+        stdout=out,
+    )
+    parsed = json.loads(out.getvalue())
+    assert parsed["suite"] == ready.digest
+    assert parsed["roster"] == release_roster(ready)
 
 
 def test_rl_ready_roster_is_startup_safe_and_uses_pinned_default():

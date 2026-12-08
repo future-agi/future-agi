@@ -41,6 +41,8 @@ class Command(BaseCommand):
         if entry is None:
             raise CommandError(f"world {world!r} not found in {pinned_path}")
 
+        env_digest = entry.get("environment")
+        suite_digest = entry.get("suite")
         suite = (
             HarnessSuiteRelease.no_workspace_objects.filter(
                 organization__isnull=True,
@@ -49,19 +51,22 @@ class Command(BaseCommand):
                 environment__deleted=False,
                 environment__parent__isnull=True,
                 environment__name=world,
+                environment__digest=env_digest,
+                digest=suite_digest,
             )
             .select_related("environment")
             .order_by("-created_at")
             .first()
         )
         if suite is None:
-            raise CommandError(f"no ready release found for world {world!r}")
-        if suite.environment.digest != entry.get(
-            "environment"
-        ) or suite.digest != entry.get("suite"):
             raise CommandError(
-                f"digest mismatch for {world!r}: db=({suite.environment.digest}, {suite.digest}) "
-                f"pinned=({entry.get('environment')}, {entry.get('suite')}); "
+                f"no ready release found for world {world!r} matching pinned digests "
+                f"({env_digest}, {suite_digest}); "
                 "re-run seed_ready_environments or pass --pinned matching the registered release"
             )
-        self.stdout.write(json.dumps(release_roster(suite), indent=2, sort_keys=True))
+        payload = {
+            "environment": suite.environment.digest,
+            "suite": suite.digest,
+            "roster": release_roster(suite),
+        }
+        self.stdout.write(json.dumps(payload, indent=2, sort_keys=True))
