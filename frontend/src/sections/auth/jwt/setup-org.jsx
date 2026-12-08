@@ -32,7 +32,7 @@ import { generateNameFromEmail, redirectAfterOrgSetup } from "./common";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import SvgColor from "src/components/svg-color";
 import { useSearchParams } from "react-router-dom";
-import { safeInAppPath } from "src/utils/safeInAppPath";
+import { resolvePostLoginTarget } from "src/utils/postLoginTarget";
 
 const DotsStepper = styled(MobileStepper)(({ theme }) => ({
   background: "transparent",
@@ -232,9 +232,6 @@ const SetupOrganization = ({ getStarted = false }) => {
   const [hasInviteErrors, setHasInviteErrors] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const activeStep = parseInt(searchParams.get("step") || "0", 10);
-  // Where to land once org setup finishes — honor an internal `returnTo`
-  // persisted in localStorage over the default dashboard page.
-  const returnTo = safeInAppPath(localStorage.getItem("redirectUrl"));
 
   const setActiveStep = useCallback(
     (newStep) => {
@@ -251,6 +248,10 @@ const SetupOrganization = ({ getStarted = false }) => {
   // invite step from a cloud user.
   const { isOSS: ossMode, isSuccess: modeConfirmed } = useDeploymentMode();
   const isOSS = modeConfirmed && ossMode;
+  // Where to land once org setup finishes — honor an internal `returnTo`
+  // persisted in localStorage over the default dashboard page.
+  const storedReturnTo = localStorage.getItem("redirectUrl");
+  const returnTo = resolvePostLoginTarget(storedReturnTo, { isOSS: ossMode });
   const { initialData, isLoading: isFetchingInitialData } =
     useOrganizationInitialData(isOwner, !isOSS);
 
@@ -322,8 +323,8 @@ const SetupOrganization = ({ getStarted = false }) => {
         // They're already part of an org, no need for additional onboarding
         if (returnTo) {
           localStorage.setItem("initial-render", "done");
-          localStorage.removeItem("redirectUrl");
         }
+        localStorage.removeItem("redirectUrl");
         window.location.href = returnTo || paths.dashboard.develop;
       }
     },
@@ -393,8 +394,8 @@ const SetupOrganization = ({ getStarted = false }) => {
   const continueToDashboard = () => {
     if (returnTo) {
       localStorage.setItem("initial-render", "done");
-      localStorage.removeItem("redirectUrl");
     }
+    localStorage.removeItem("redirectUrl");
     redirectAfterOrgSetup(returnTo || paths.dashboard.getstarted);
   };
 

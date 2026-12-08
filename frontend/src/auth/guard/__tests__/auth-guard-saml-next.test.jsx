@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => {
     replace,
     initialize,
     router: { replace, push },
+    mode: { isOSS: false },
   };
 });
 
@@ -44,6 +45,7 @@ vi.mock("src/contexts/OrganizationContext", () => ({
   }),
 }));
 vi.mock("src/hooks/useDeploymentMode", () => ({
+  useDeploymentMode: () => ({ isOSS: mocks.mode.isOSS, isSuccess: true }),
   usePostLoginPath: () => "/dashboard/falcon-ai",
 }));
 vi.mock("src/components/loading-screen", () => ({
@@ -66,6 +68,7 @@ describe("auth guard SAML next path", () => {
     vi.clearAllMocks();
     localStorage.clear();
     sessionStorage.clear();
+    mocks.mode.isOSS = false;
     window.history.replaceState({}, "", "/dashboard/develop");
   });
 
@@ -90,6 +93,29 @@ describe("auth guard SAML next path", () => {
     renderGuard();
 
     expect(mocks.replace).toHaveBeenCalledWith("/dashboard/observe?tab=runs");
+    expect(sessionStorage.getItem("fai_saml_next")).toBeNull();
+  });
+
+  it.each(["/dashboard/falcon-ai", "/dashboard%2Ffalcon-ai/abc"])(
+    "does not follow a Falcon AI next path on self-hosted (next=%j)",
+    async (next) => {
+      mocks.mode.isOSS = true;
+      sessionStorage.setItem("fai_saml_next", next);
+
+      renderGuard();
+
+      expect(await screen.findByText("protected content")).toBeInTheDocument();
+      expect(mocks.replace).not.toHaveBeenCalled();
+      expect(sessionStorage.getItem("fai_saml_next")).toBeNull();
+    },
+  );
+
+  it("returns to a Falcon AI next path on cloud", () => {
+    sessionStorage.setItem("fai_saml_next", "/dashboard/falcon-ai");
+
+    renderGuard();
+
+    expect(mocks.replace).toHaveBeenCalledWith("/dashboard/falcon-ai");
     expect(sessionStorage.getItem("fai_saml_next")).toBeNull();
   });
 });

@@ -36,6 +36,7 @@ import RightSectionAuth from "./RightSectionAuth";
 import { redirectHostForLog } from "./sso-redirect";
 import { isValidUtm } from "src/utils/utmUtils";
 import { safeInAppPath } from "src/utils/safeInAppPath";
+import { resolvePostLoginTarget } from "src/utils/postLoginTarget";
 import { getSignupFieldErrors } from "src/utils/errorUtils";
 import { isWorkEmail } from "src/utils/workEmail";
 import {
@@ -131,8 +132,9 @@ export default function JwtRegisterView() {
   // Persist returnTo on an auth action so it survives flows that drop the
   // URL param (OAuth / SSO round-trip, register → setup-org).
   const persistReturnTo = () => {
-    const returnTo = safeInAppPath(
+    const returnTo = resolvePostLoginTarget(
       new URLSearchParams(search).get("returnTo"),
+      { isOSS: ossMode },
     );
     if (returnTo) {
       localStorage.setItem("redirectUrl", returnTo);
@@ -255,8 +257,9 @@ export default function JwtRegisterView() {
             if (response.result.new_org) {
               navigate(paths.auth.jwt.setup_org + search);
             } else {
-              const returnTo = safeInAppPath(
+              const returnTo = resolvePostLoginTarget(
                 new URLSearchParams(search).get("returnTo"),
+                { isOSS: ossMode },
               );
               if (returnTo) localStorage.setItem("initial-render", "done");
               navigate(returnTo || postLoginPath);

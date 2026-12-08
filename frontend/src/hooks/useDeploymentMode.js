@@ -11,7 +11,7 @@
 import { useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { paths } from "src/routes/paths";
-import { safeInAppPath } from "src/utils/safeInAppPath";
+import { resolvePostLoginTarget } from "src/utils/postLoginTarget";
 
 export function useDeploymentMode() {
   const { data, isLoading, isSuccess } = useQuery({
@@ -38,7 +38,8 @@ export function useDeploymentMode() {
 export function usePostLoginPath() {
   const { isOSS } = useDeploymentMode();
 
-  const returnTo = safeInAppPath(localStorage.getItem("redirectUrl"));
+  const stored = localStorage.getItem("redirectUrl");
+  const returnTo = resolvePostLoginTarget(stored, { isOSS });
   if (returnTo) return returnTo;
   return isOSS ? paths.dashboard.getstarted : paths.dashboard.falconAI;
 }
