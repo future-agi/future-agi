@@ -27,48 +27,48 @@ describe("getSummaryRootSpanId", () => {
 
 describe("resolveSpanUsageMetrics", () => {
   const rootSpan = {
-    id: "root-span",
+    id: "0000000000000001",
     parent_span_id: null,
-    total_tokens: 149583,
-    prompt_tokens: 106023,
-    completion_tokens: 43560,
+    total_tokens: 12000,
+    prompt_tokens: 8000,
+    completion_tokens: 4000,
     cost: 0,
   };
 
   const traceSummary = {
-    total_tokens: 179401,
-    total_prompt_tokens: 130160,
-    total_completion_tokens: 49241,
-    total_cost: 0.052542,
+    total_tokens: 15400,
+    total_prompt_tokens: 10200,
+    total_completion_tokens: 5200,
+    total_cost: 0.0525,
   };
 
   it("uses rolled-up trace summary metrics when the canonical root span is shown", () => {
     expect(
       resolveSpanUsageMetrics(rootSpan, { isRootSpan: true, traceSummary }),
     ).toEqual({
-      totalTokens: 179401,
-      promptTokens: 130160,
-      completionTokens: 49241,
-      cost: 0.052542,
+      totalTokens: 15400,
+      promptTokens: 10200,
+      completionTokens: 5200,
+      cost: 0.0525,
     });
   });
 
   it("keeps a child span's own metrics even when traceSummary is present", () => {
     const childSpan = {
-      id: "llm-child",
-      parent_span_id: "root-span",
-      total_tokens: 1063,
-      prompt_tokens: 150,
-      completion_tokens: 913,
-      cost: 0.004715,
+      id: "0000000000000002",
+      parent_span_id: "0000000000000001",
+      total_tokens: 1500,
+      prompt_tokens: 900,
+      completion_tokens: 600,
+      cost: 0.0047,
     };
     expect(
       resolveSpanUsageMetrics(childSpan, { isRootSpan: false, traceSummary }),
     ).toEqual({
-      totalTokens: 1063,
-      promptTokens: 150,
-      completionTokens: 913,
-      cost: 0.004715,
+      totalTokens: 1500,
+      promptTokens: 900,
+      completionTokens: 600,
+      cost: 0.0047,
     });
   });
 
@@ -76,12 +76,12 @@ describe("resolveSpanUsageMetrics", () => {
     expect(
       resolveSpanUsageMetrics(rootSpan, {
         isRootSpan: true,
-        traceSummary: { total_tokens: 43071, total_cost: null },
+        traceSummary: { total_tokens: 25000, total_cost: null },
       }),
     ).toEqual({
-      totalTokens: 43071,
-      promptTokens: 106023,
-      completionTokens: 43560,
+      totalTokens: 25000,
+      promptTokens: 8000,
+      completionTokens: 4000,
       cost: null,
     });
   });
@@ -132,9 +132,9 @@ describe("resolveSpanUsageMetrics", () => {
         traceSummary: null,
       }),
     ).toEqual({
-      totalTokens: 149583,
-      promptTokens: 106023,
-      completionTokens: 43560,
+      totalTokens: 12000,
+      promptTokens: 8000,
+      completionTokens: 4000,
       cost: 0,
     });
   });

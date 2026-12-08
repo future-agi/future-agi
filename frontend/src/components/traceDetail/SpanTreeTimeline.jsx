@@ -266,7 +266,8 @@ const TimelineRow = ({
   const widthPct = traceDuration > 0 ? (durationMs / traceDuration) * 100 : 0;
   const { totalTokens: resolvedTokens, cost: resolvedCost } =
     resolveSpanUsageMetrics(span, {
-      isRootSpan: isRoot && span.id === summaryRootSpanId,
+      isRootSpan:
+        isRoot && Boolean(summaryRootSpanId) && span.id === summaryRootSpanId,
       traceSummary,
     });
   const tokens = resolvedTokens || 0;
@@ -759,6 +760,7 @@ const SpanTreeTimeline = ({
   visibleMetrics: visibleMetricsProp,
   onToggleMetrics: onToggleMetricsProp,
   traceSummary = null,
+  summaryRootSpanId: summaryRootSpanIdProp,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
   const [showMetricsLocal, setShowMetricsLocal] = useState(true);
@@ -812,7 +814,11 @@ const SpanTreeTimeline = ({
   );
   const allCollapsed = expandedSet.size === 0;
   const rootLatency = useMemo(() => getRootLatency(spans), [spans]);
-  const summaryRootSpanId = useMemo(() => getSummaryRootSpanId(spans), [spans]);
+  const derivedRootSpanId = useMemo(() => getSummaryRootSpanId(spans), [spans]);
+  const summaryRootSpanId =
+    summaryRootSpanIdProp !== undefined
+      ? summaryRootSpanIdProp
+      : derivedRootSpanId;
 
   // Re-expand all when a new trace loads
   const spansKey = spans?.length ? getSpan(spans[0])?.id : null;
@@ -1047,6 +1053,7 @@ SpanTreeTimeline.propTypes = {
   visibleMetrics: PropTypes.object,
   onToggleMetrics: PropTypes.func,
   traceSummary: PropTypes.object,
+  summaryRootSpanId: PropTypes.string,
 };
 
 export default React.memo(SpanTreeTimeline);

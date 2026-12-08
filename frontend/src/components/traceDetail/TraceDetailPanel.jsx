@@ -274,6 +274,7 @@ const TraceDetailPanel = ({ traceId, open, onClose, projectId }) => {
                 selectedSpanId={selectedSpanId}
                 onSelectSpan={handleSelectSpan}
                 traceSummary={summary}
+                summaryRootSpanId={rootSpanId}
               />
             </Box>
 

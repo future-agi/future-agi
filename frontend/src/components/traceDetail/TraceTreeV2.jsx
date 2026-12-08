@@ -279,7 +279,8 @@ const TreeNodeRow = ({
   const latency = span.latency_ms ?? span.latency ?? 0;
   const { totalTokens: resolvedTokens, cost: resolvedCost } =
     resolveSpanUsageMetrics(span, {
-      isRootSpan: isRoot && span.id === summaryRootSpanId,
+      isRootSpan:
+        isRoot && Boolean(summaryRootSpanId) && span.id === summaryRootSpanId,
       traceSummary,
     });
   const tokens = resolvedTokens ?? 0;
@@ -711,6 +712,7 @@ const TraceTreeV2 = ({
   showTimingSpans: showTimingProp,
   onTimingVisibilityChange,
   traceSummary = null,
+  summaryRootSpanId: summaryRootSpanIdProp,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
   const [showTimingLocal, setShowTimingLocal] = useState(false);
@@ -735,7 +737,11 @@ const TraceTreeV2 = ({
   );
 
   const rootLatency = useMemo(() => getRootLatency(spans), [spans]);
-  const summaryRootSpanId = useMemo(() => getSummaryRootSpanId(spans), [spans]);
+  const derivedRootSpanId = useMemo(() => getSummaryRootSpanId(spans), [spans]);
+  const summaryRootSpanId =
+    summaryRootSpanIdProp !== undefined
+      ? summaryRootSpanIdProp
+      : derivedRootSpanId;
   const allIds = useMemo(
     () => (spans ? collectAllIds(spans) : new Set()),
     [spans],
@@ -855,6 +861,7 @@ TraceTreeV2.propTypes = {
   showTimingSpans: PropTypes.bool,
   onTimingVisibilityChange: PropTypes.func,
   traceSummary: PropTypes.object,
+  summaryRootSpanId: PropTypes.string,
 };
 
 export default React.memo(TraceTreeV2);

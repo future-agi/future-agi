@@ -1698,6 +1698,7 @@ const TraceDetailDrawerV2 = ({
                   selectedSpanId={selectedSpanId}
                   onSelectSpan={handleSelectSpan}
                   traceSummary={summary}
+                  summaryRootSpanId={rootSpanId}
                 />
               </Box>
 
@@ -1749,6 +1750,7 @@ const TraceDetailDrawerV2 = ({
                 showAgentGraph={showAgentGraph}
                 onRefresh={handleRefresh}
                 traceSummary={summary}
+                summaryRootSpanId={rootSpanId}
               />
 
               {/* Resizable divider with visual handle */}
