@@ -29,11 +29,13 @@ from pathlib import Path
 
 import pytest
 
+from tfc.settings.xdist_isolation import worker_scoped_name
+
 # ---------------------------------------------------------------------------
 # Session-scoped fixtures
 # ---------------------------------------------------------------------------
 
-_TEST_DATABASE = "test_futureagi"
+_TEST_DATABASE = worker_scoped_name("test_futureagi")
 _EVAL_TABLE = f"{_TEST_DATABASE}.usage_apicalllog"
 _EVAL_TRACE_TABLE = f"{_TEST_DATABASE}.eval_score_test_traces"
 
@@ -912,11 +914,16 @@ class TestEvalScoreMaterialization:
         time_series_passes = sum(row[1] for row in _run(sql, params))
 
         label_expr = builder._resolve_all_breakdowns({})[0]["expr"]
+        # The breakdown joins eval rows through a subquery that names its
+        # columns (the score columns are materialized, so SELECT * omits them)
+        # and marks each row matched (eval_matched = 1); read them the same way.
         breakdown_passes = {
             label
             for label, verdict in _run(
-                f"SELECT reference_id, {label_expr} FROM usage_apicalllog AS ev0 "
-                f"WHERE source_id = '{source_id}'"
+                f"SELECT reference_id, {label_expr} FROM "
+                "(SELECT reference_id, source_id, eval_score, eval_output_str, "
+                "toUInt8(1) AS eval_matched FROM usage_apicalllog) "
+                f"AS ev0 WHERE source_id = '{source_id}'"
             )
             if verdict == "Passed"
         }

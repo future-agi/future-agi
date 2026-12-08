@@ -862,6 +862,11 @@ class TestRunPromptForRowsView:
 
 @pytest.mark.django_db
 class TestProviderApiKeys:
+    @pytest.fixture
+    def auth_client(self, organization, workspace):
+        member = _tts_member(organization, workspace)
+        return _tts_jwt_client(member, organization, workspace)
+
     def test_text_provider_key_responses_are_masked_only(self, auth_client):
         raw_key = "secret-provider-key-value"
         updated_raw_key = "secret-provider-key-value-updated"
@@ -948,7 +953,7 @@ class TestProviderApiKeys:
         assert_provider_key_response_is_masked(listed, *raw_config.values())
 
     def test_text_provider_put_patch_scopes_workspace_and_preserves_encryption(
-        self, auth_client, organization, workspace, user
+        self, organization, workspace, user
     ):
         raw_hidden_key = "hidden-default-workspace-provider-key"
         hidden_key = ApiKey.no_workspace_objects.create(
@@ -963,7 +968,8 @@ class TestProviderApiKeys:
             organization=organization,
             created_by=user,
         )
-        set_workspace_context(workspace=other_workspace, organization=organization)
+        member = _tts_member(organization, other_workspace)
+        auth_client = _tts_jwt_client(member, organization, other_workspace)
 
         raw_key = "active-workspace-provider-key"
         create_response = auth_client.post(
@@ -4437,6 +4443,22 @@ class TestProviderKeySaveScope:
     """A provider key save writes only the row for the request's own scope."""
 
     @pytest.fixture
+    def org_admin_client(self, user, organization):
+        from accounts.models.organization_membership import OrganizationMembership
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        OrganizationMembership.no_workspace_objects.create(
+            user=user,
+            organization=organization,
+            role=OrganizationRoles.ADMIN,
+            level=Level.ADMIN,
+        )
+        client = APIClient()
+        client.force_authenticate(user=user)
+        return client
+
+    @pytest.fixture
     def other_workspace(self, organization, user):
         return Workspace.objects.create(
             name="Provider Key Sibling Workspace",
@@ -4526,7 +4548,7 @@ class TestProviderKeySaveScope:
         assert override.actual_key == PROVIDER_UPDATED_KEY
 
     def test_org_level_save_updates_the_org_key_only(
-        self, organization, workspace, user
+        self, organization, workspace, org_admin_client
     ):
         org_key = self._org_key(organization)
         # Newer than the org key, so a provider-only match would pick it.
@@ -4538,10 +4560,8 @@ class TestProviderKeySaveScope:
         )
         # No workspace on the request and none in context: an org-level save.
         clear_workspace_context()
-        client = APIClient()
-        client.force_authenticate(user=user)
 
-        saved_id = self._save(client, PROVIDER_UPDATED_KEY)
+        saved_id = self._save(org_admin_client, PROVIDER_UPDATED_KEY)
 
         assert saved_id == str(org_key.id)
         assert self._openai_rows(organization).count() == 2
@@ -4551,6 +4571,52 @@ class TestProviderKeySaveScope:
         workspace_key.refresh_from_db()
         assert workspace_key.workspace_id == workspace.id
         assert workspace_key.actual_key == PROVIDER_WORKSPACE_KEY
+
+    def test_org_level_create_and_list_use_the_active_membership(
+        self, organization, other_workspace, user, org_admin_client
+    ):
+        other_org = Organization.objects.create(name="Other provider organization")
+        other_key = self._org_key(other_org)
+        user.organization = other_org
+        user.save(update_fields=["organization"])
+        set_workspace_context(workspace=other_workspace, organization=organization)
+
+        first_id = self._save(org_admin_client, PROVIDER_ORG_KEY)
+        second_id = self._save(org_admin_client, PROVIDER_UPDATED_KEY)
+        listed = org_admin_client.get(API_KEYS_URL)
+
+        assert second_id == first_id
+        assert listed.status_code == status.HTTP_200_OK
+        assert {str(row["id"]) for row in listed.data["results"]} == {first_id}
+        key = self._openai_rows(organization).get()
+        assert str(key.id) == first_id
+        assert key.workspace_id is None
+        assert key.actual_key == PROVIDER_UPDATED_KEY
+        self._assert_org_key_unchanged(other_key)
+
+    @pytest.mark.parametrize("has_membership", [False, True], ids=["unbound", "member"])
+    def test_no_workspace_requires_org_access_for_keys(
+        self, organization, workspace, user, has_membership
+    ):
+        org_key = self._org_key(organization)
+        actor = _tts_member(organization, workspace) if has_membership else user
+        client = APIClient()
+        client.force_authenticate(user=actor)
+
+        listed = client.get(API_KEYS_URL)
+        detail = client.get(api_key_detail_url(org_key.id))
+        saved = client.post(
+            API_KEYS_URL,
+            {"provider": "openai", "key": PROVIDER_UPDATED_KEY},
+            format="json",
+        )
+
+        assert listed.status_code == status.HTTP_200_OK
+        assert listed.data["results"] == []
+        assert detail.status_code == status.HTTP_404_NOT_FOUND
+        assert saved.status_code == status.HTTP_403_FORBIDDEN
+        assert self._openai_rows(organization).count() == 1
+        self._assert_org_key_unchanged(org_key)
 
     def test_status_shows_the_workspace_key_over_the_org_key(
         self, organization, workspace
@@ -4591,15 +4657,11 @@ class TestProviderKeySaveScope:
         self._assert_org_key_unchanged(org_key)
 
     def test_an_admin_update_keeps_the_org_key_out_of_the_workspace(
-        self, organization, workspace, user
+        self, organization, workspace, org_admin_client
     ):
         org_key = self._org_key(organization)
-        # The workspace context stays set, as for a request made from the
-        # default workspace; the save signal must not fill the empty workspace.
-        client = APIClient()
-        client.force_authenticate(user=user)
-
-        response = client.patch(
+        # The workspace context stays set; the key's scope stays organization-wide.
+        response = org_admin_client.patch(
             f"{API_KEYS_URL}{org_key.id}/",
             {"key": PROVIDER_UPDATED_KEY},
             format="json",
@@ -4610,15 +4672,17 @@ class TestProviderKeySaveScope:
         assert org_key.workspace_id is None
         assert org_key.actual_key == PROVIDER_UPDATED_KEY
 
-    def test_an_org_admin_can_delete_the_org_key(self, organization, workspace, user):
+    def test_an_org_admin_can_delete_the_org_key(
+        self, organization, workspace, org_admin_client
+    ):
         org_key = self._org_key(organization)
-        client = APIClient()
-        client.force_authenticate(user=user)
 
-        response = client.delete(f"{API_KEYS_URL}{org_key.id}/")
+        response = org_admin_client.delete(api_key_detail_url(org_key.id))
 
         assert response.status_code == status.HTTP_200_OK, response.data
-        assert ApiKey.all_objects.get(id=org_key.id).deleted is True
+        org_key.refresh_from_db()
+        assert org_key.deleted is True
+        assert org_key.workspace_id is None
 
     def test_an_admin_edit_from_a_workspace_keeps_the_org_key_org_wide(
         self, organization, workspace

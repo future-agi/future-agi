@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+  environment: "test",
   posthog: {
     init: vi.fn(),
     identify: vi.fn(),
@@ -8,18 +9,19 @@ const mocks = vi.hoisted(() => ({
     getGroups: vi.fn(),
     onFeatureFlags: vi.fn(),
     reset: vi.fn(),
+    startSessionRecording: vi.fn(),
+    stopSessionRecording: vi.fn(),
   },
   logger: { debug: vi.fn(), error: vi.fn() },
 }));
 
 vi.mock("posthog-js", () => ({ default: mocks.posthog }));
 vi.mock("src/config-global", () => ({
-  CURRENT_ENVIRONMENT: "test",
+  get CURRENT_ENVIRONMENT() {
+    return mocks.environment;
+  },
   POSTHOG_KEY: "phc_test",
   POSTHOG_HOST: "https://posthog.example.test",
-}));
-vi.mock("src/utils/sessionReplayPolicy", () => ({
-  SESSION_REPLAY_URL_BLOCKLIST: [],
 }));
 vi.mock("src/utils/logger", () => ({ default: mocks.logger }));
 
@@ -38,6 +40,123 @@ beforeEach(() => {
   Object.values(mocks.posthog).forEach((fn) => fn.mockReset());
   mocks.logger.debug.mockReset();
   mocks.logger.error.mockReset();
+});
+
+describe("PostHog replay route policy", () => {
+  const originalUrl = window.location.href;
+  const recordingDisabled = () =>
+    mocks.posthog.init.mock.calls[0][1].disable_session_recording;
+  const initAt = async (pathname) => {
+    window.history.replaceState(null, "", pathname);
+    const { initPostHog, syncPostHogReplay } = await import("../posthog");
+    initPostHog();
+    return syncPostHogReplay;
+  };
+
+  afterEach(() => {
+    window.history.replaceState(null, "", originalUrl);
+    mocks.environment = "test";
+    vi.unstubAllEnvs();
+  });
+
+  it.each(["/auth/jwt/login", "/custom/item"])(
+    "disables recording on a blocked landing at %s",
+    async (path) => {
+      vi.stubEnv("VITE_SESSION_REPLAY_BLOCKED_PATH_PREFIXES", "/custom");
+      await initAt(path);
+      expect(recordingDisabled()).toBe(true);
+    },
+  );
+
+  it("stops on entry to authentication pages", async () => {
+    const navigate = await initAt("/dashboard/develop");
+    expect(recordingDisabled()).toBe(false);
+    navigate("/auth/jwt/login");
+    expect(mocks.posthog.stopSessionRecording).toHaveBeenCalledOnce();
+    expect(mocks.posthog.startSessionRecording).not.toHaveBeenCalled();
+  });
+
+  it("resumes once on leaving authentication for an allowed route", async () => {
+    const navigate = await initAt("/auth/jwt/login");
+    navigate("/dashboard/develop");
+    navigate("/dashboard/prompt");
+    expect(mocks.posthog.startSessionRecording).toHaveBeenCalledExactlyOnceWith();
+  });
+
+  it("does not resume on leaving authentication for a configured blocked route", async () => {
+    vi.stubEnv("VITE_SESSION_REPLAY_BLOCKED_PATH_PREFIXES", "/custom");
+    const navigate = await initAt("/auth/jwt/login");
+    navigate("/custom/item");
+    expect(mocks.posthog.startSessionRecording).not.toHaveBeenCalled();
+  });
+
+  it("does not resume when recording was disabled by config", async () => {
+    mocks.environment = "local";
+    const navigate = await initAt("/auth/jwt/login");
+    navigate("/dashboard/develop");
+    expect(mocks.posthog.startSessionRecording).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["/auth/jwt/invitation/accept/id/example", 0],
+    ["/auth/jwt/invitation/set-password/id/example", 0],
+    ["/auth/jwt/verify/id/example", 0],
+    ["/shared/example", 0],
+    ["/auth/jwt/login", 1],
+    ["/auth/jwt/forget-password", 1],
+  ])(
+    "after %s, starts recording %i time(s) on the same page load",
+    async (path, starts) => {
+      const navigate = await initAt("/dashboard/develop");
+      // The sync notes each path itself, so no other caller is needed.
+      for (const pathname of [path, "/dashboard/develop", "/dashboard/prompt"]) {
+        navigate(pathname);
+      }
+      expect(mocks.posthog.stopSessionRecording).toHaveBeenCalledOnce();
+      expect(mocks.posthog.startSessionRecording).toHaveBeenCalledTimes(starts);
+    },
+  );
+
+  it("notes a one-time link page even when recording is off by config", async () => {
+    mocks.environment = "local";
+    const navigate = await initAt("/dashboard/develop");
+    navigate("/auth/jwt/verify/id/example");
+    // Same specifier as posthog.js, so this is the module instance it wrote.
+    const { hasVisitedTokenReplayPath } = await import(
+      "src/utils/saml-telemetry-urls"
+    );
+    expect(hasVisitedTokenReplayPath()).toBe(true);
+    expect(mocks.posthog.stopSessionRecording).not.toHaveBeenCalled();
+  });
+});
+
+describe("PostHog replay masking", () => {
+  it("masks authentication pages in replay and keeps event capture settings", async () => {
+    const policy = await import("src/utils/sessionReplayPolicy");
+    const { initPostHog } = await import("../posthog");
+    initPostHog();
+    const config = mocks.posthog.init.mock.calls[0][1];
+
+    // No maskTextSelector or blockSelector: a project-level setting still applies.
+    expect(config.session_recording).toEqual({
+      maskAllInputs: false,
+      maskInputOptions: policy.REPLAY_MASK_INPUT_TYPES,
+      maskInputFn: policy.maskReplayInput,
+      maskTextClass: policy.AUTH_REPLAY_MASK_CLASS,
+      urlBlocklist: policy.SESSION_REPLAY_URL_BLOCKLIST,
+    });
+    expect(config.session_recording.maskInputOptions).not.toHaveProperty(
+      "select",
+    );
+    // The recorder's default text-mask class.
+    expect(config.session_recording.maskTextClass).toBe("ph-mask");
+    expect(config).toMatchObject({
+      autocapture: true,
+      capture_pageview: "history_change",
+      capture_pageleave: true,
+      capture_performance: true,
+    });
+  });
 });
 
 describe("PostHog organization group name", () => {
