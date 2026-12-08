@@ -375,9 +375,7 @@ def _gate_value(surface, execution, auth_client, sdk_client):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(
-    "surface", ["summary", "kpi", "sdk", "aggregate", "optimiser"]
-)
+@pytest.mark.parametrize("surface", ["summary", "kpi", "sdk", "aggregate", "optimiser"])
 def test_unmeasured_status_adds_nothing(
     auth_client, sdk_client, make_run, organization, surface
 ):
@@ -963,9 +961,7 @@ def test_config_less_keys_take_family_from_measured_cells_and_one_name(
     assert kpis["avg_mixed"] == 60.0
     assert "mixed" not in kpis
     # (b) One key, named from the latest call.
-    _assert_percent(
-        kpis["avg_new_name"], _scan_mean(execution, "renamed-key"), 1, "b"
-    )
+    _assert_percent(kpis["avg_new_name"], _scan_mean(execution, "renamed-key"), 1, "b")
     assert "avg_old_name" not in kpis and "avg_old_name" not in sdk
     assert "avg_old_name" not in aggregate
     # (c) Both keys are listed as score family.
