@@ -267,6 +267,62 @@ e2e/package.json e2e/yarn.lock e2e/playwright.config.ts e2e/tsconfig.json
 .github/scripts/ci_scope.py .github/workflows/e2e-ci.yml
 """.split()
 
+# Shared code the Error Feed legs also exercise: the tracer models and
+# ClickHouse services, accounts and tfc plumbing, the frontend shell and the
+# other services. An ordinary pull request into dev leaves these to its
+# rollup and the merge queue, which run the legs on ERROR_FEED_PATHS.
+ERROR_FEED_SHARED = """
+futureagi/tracer/apps.py
+futureagi/tracer/models/project.py futureagi/tracer/models/observation_span.py
+futureagi/tracer/models/custom_eval_config.py futureagi/tracer/models/instant_eval.py
+futureagi/tracer/models/observability_provider.py futureagi/model_hub/models/evals_metric.py
+futureagi/tracer/queries/__init__.py futureagi/tracer/utils/semantic_conventions.py
+futureagi/tracer/services/clickhouse/** futureagi/tracer/ee_boundary.py
+futureagi/agentic_eval/core/database/ch_vector.py futureagi/agentic_eval/core/embeddings/embedding_manager.py
+futureagi/integrations/models/** futureagi/integrations/services/credentials.py futureagi/integrations/services/slack_service.py
+futureagi/tfc/temporal/**
+futureagi/accounts/authentication.py futureagi/accounts/urls.py futureagi/accounts/utils.py
+futureagi/accounts/management/commands/create_user.py futureagi/accounts/apps.py
+futureagi/accounts/models/** futureagi/accounts/signals/**
+futureagi/accounts/services/default_workspace.py futureagi/accounts/services/workspace*.py
+futureagi/accounts/services/organization_access.py futureagi/accounts/services/member_role_service.py
+futureagi/accounts/services/token_service.py futureagi/accounts/services/simulate_access.py
+futureagi/accounts/templates/** futureagi/accounts/serializers/**
+futureagi/accounts/views/user.py futureagi/accounts/views/keys.py futureagi/accounts/views/signup.py
+futureagi/accounts/views/workspace.py futureagi/accounts/views/rbac_views.py
+futureagi/tfc/constants/** futureagi/tfc/permissions/** futureagi/tfc/middleware/**
+futureagi/tfc/utils/api_contracts.py futureagi/tfc/utils/api_serializers.py futureagi/tfc/utils/api_errors.py
+futureagi/tfc/utils/general_methods.py futureagi/tfc/utils/error_codes.py futureagi/tfc/utils/base_model.py
+futureagi/tfc/utils/email.py futureagi/tfc/utils/audit.py futureagi/tfc/urls.py futureagi/tfc/ee_loader.py futureagi/tfc/ee_gating.py
+futureagi/tfc/capabilities/**
+futureagi/tracer/views/_license.py futureagi/tfc/licensing/types.py futureagi/ee/licensing/** futureagi/ee/usage/**
+frontend/src/components/ComplexFilter/numeric-input.ts
+frontend/src/routes/** frontend/src/components/capability-gate/** frontend/src/hooks/useCapabilities.*
+frontend/src/components/custom-dialog/** frontend/src/components/FormTextField/** frontend/src/api/contracts/api-surface*
+frontend/src/contexts/OrganizationContext.* frontend/src/contexts/WorkspaceContext.* frontend/src/auth/context/jwt/**
+frontend/src/components/tooltip/** frontend/src/components/iconify/** frontend/src/utils/axios.js
+frontend/src/components/page-header/** frontend/src/components/svg-color/** frontend/src/components/snackbar/**
+frontend/src/api/project/observe-project-list.js frontend/src/utils/queryReadState.* frontend/src/config/runtime_limits.js
+futureagi/tracer/views/project.py futureagi/tracer/queries/projects.py futureagi/tracer/serializers/project.py
+fi-collector/** agentcc-gateway/** futureagi/code-executor/**
+""".split()
+# What starts the legs on an ordinary pull request into dev: the feature's
+# own code, screens, flows and cases, and the global inputs every leg builds
+# or boots from (images, lock files, settings, migrations, the e2e harness,
+# this policy and the workflow). The list adds back, from the shared globs,
+# the files that register the feature (URLs, its capability, its Temporal
+# schedule, pool and activities) and what a stack boot installs (BOOT_INPUTS
+# and BOOT_FILES: the ClickHouse schema and catalogs, the bootstrap).
+ERROR_FEED_PR_PATHS = [p for p in ERROR_FEED_PATHS if p not in ERROR_FEED_SHARED] + """
+futureagi/tfc/capabilities/registry.py futureagi/tfc/capabilities/compat.py
+futureagi/tfc/temporal/schedules/tracer.py futureagi/tfc/temporal/common/activity_pools.py
+futureagi/tfc/temporal/common/registry.py
+futureagi/tracer/services/clickhouse/v2/schema/** futureagi/tracer/services/clickhouse/v2/observed_catalog/**
+futureagi/tracer/services/clickhouse/v2/apply_schema*.py futureagi/tracer/services/clickhouse/v2/schema_topology.py
+futureagi/tracer/services/clickhouse/oss_cdc_install.py futureagi/tracer/services/clickhouse/oss_cdc_bootstrap.py
+futureagi/tracer/services/clickhouse/oss_native_bootstrap.py futureagi/tracer/services/clickhouse/oss_outbox_cdc.py
+""".split()
+
 
 def update_ci_relevant(paths):
     """Whether a pull request touches anything Update CI's ordinary jobs read."""
@@ -597,6 +653,7 @@ def plan(
     backend_to_queue=False,
     rollup=False,
     previous=None,
+    error_feed_to_rollup=False,
 ):
     sha(tested)
     if git("rev-parse", "HEAD").decode().strip() != tested:
@@ -718,13 +775,26 @@ def plan(
             paths | landed_paths
         ):
             flags["ordinary_update"] = False
-    flags.update(
-        error_feed_needed=paths is None
-        or any(
+    def touches(patterns):
+        return any(
             glob_match(pattern, path.decode("utf-8", "surrogateescape"))
             for path in paths
-            for pattern in ERROR_FEED_PATHS
-        ),
+            for pattern in patterns
+        )
+
+    error_feed = paths is None or touches(ERROR_FEED_PATHS)
+    # error_feed_to_rollup: main() says this is an ordinary pull request into
+    # dev (this repository, not a rollup, no ci:full). It runs the legs only
+    # for ERROR_FEED_PR_PATHS; its rollup and merge group run them in full.
+    error_feed_left = (
+        error_feed_to_rollup
+        and event == "pull_request"
+        and paths is not None
+        and error_feed
+        and not touches(ERROR_FEED_PR_PATHS)
+    )
+    flags.update(
+        error_feed_needed=error_feed and not error_feed_left,
         update_safety=paths is None or bool(paths),
         executor_base=candidate and (paths is None or bool(paths & PIN_INPUTS)),
         tooling=tooling,
@@ -754,6 +824,7 @@ def plan(
         "own_diff_sha256": digest,
         # The run whose green backend verdict this push keeps, else None.
         "backend_carried_from": carried,
+        "error_feed_left_to_rollup": error_feed_left,
         "flags": flags,
         "reason": (
             "full control"
@@ -818,6 +889,27 @@ def carry_candidate(env, backend_to_queue):
     return found and {**found, "pr": int(env["PR_NUMBER"])}
 
 
+def error_feed_to_rollup(env):
+    """Whether this is an ordinary pull request into dev for the Error Feed legs.
+
+    E2E CI's own run of a pull request from this repository, not a rollup
+    branch (the train's prefix, as in devflow_approval.py), whose live labels
+    were read and carry no ci:full. A fork, a rollup, ci:full, a failed label
+    read, another base or event, or another caller keeps today's list. Only
+    E2E CI reads error_feed_needed, and it sets ERROR_FEED_FULL_LABEL, not
+    CI_FULL_LABEL, so its backend flags keep their plan.
+    """
+    return (
+        env.get("GITHUB_EVENT_NAME") == "pull_request"
+        and env.get("GITHUB_WORKFLOW") == "E2E CI"
+        and env.get("GITHUB_BASE_REF") == "dev"
+        and env.get("ERROR_FEED_FULL_LABEL") == "false"
+        and bool(env.get("GITHUB_REPOSITORY"))
+        and env.get("PR_HEAD_REPO") == env.get("GITHUB_REPOSITORY")
+        and not env.get("GITHUB_HEAD_REF", ROLLUP_PREFIX).startswith(ROLLUP_PREFIX)
+    )
+
+
 def main():
     # Only Backend CI (alone or called by Retarget proof) reads the ci:full
     # label and says "false"; any other caller, or a failed label read,
@@ -839,7 +931,15 @@ def main():
         backend_to_queue=backend_to_queue,
         rollup=os.environ.get("GITHUB_HEAD_REF", "").startswith(ROLLUP_PREFIX),
         previous=carry_candidate(os.environ, backend_to_queue),
+        error_feed_to_rollup=error_feed_to_rollup(os.environ),
     )
+    if p.get("error_feed_left_to_rollup"):
+        print(
+            "::notice title=Error Feed E2E::Not run on this pull request: it changes"
+            " only code the Error Feed legs share with other features. Its rollup and"
+            " the merge queue run them. To run them here, add the ci:full label"
+            " and re-run all E2E CI jobs, or push a commit."
+        )
     p["e2e_in_merge_queue_only"] = merge_queue_only_e2e(
         p["flags"],
         os.environ["GITHUB_EVENT_NAME"],

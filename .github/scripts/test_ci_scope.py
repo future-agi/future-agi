@@ -2931,6 +2931,256 @@ class PreviousReceipt(unittest.TestCase):
                 self.assertIsNone(self.read(api))
 
 
+def e2e_step(name):
+    """(env lines, dedented script) of one E2E CI step, by its name."""
+    text = (SCRIPTS.parent / "workflows/e2e-ci.yml").read_text()
+    step = text.split(f"      - name: {name}\n", 1)[1]
+    step = re.split(r"\n      - (?:name|id|uses):", step, maxsplit=1)[0]
+    return step, textwrap.dedent(step.split("        run: |\n", 1)[1])
+
+
+class ErrorFeedToRollup(unittest.TestCase):
+    """An ordinary pull request into dev runs the Error Feed legs only for its own paths."""
+
+    setUp = CandidateScope.setUp
+    git = CandidateScope.git
+    write = CandidateScope.write
+    commit = CandidateScope.commit
+
+    SHARED = (
+        "futureagi/accounts/models/user.py",
+        "futureagi/tracer/models/project.py",
+        "futureagi/tracer/services/clickhouse/v2/queries.py",
+        "futureagi/tfc/middleware/workspace.py",
+        "futureagi/tfc/temporal/drop_in/workflow.py",
+        "frontend/src/routes/paths.js",
+        "fi-collector/main.go",
+        "agentcc-gateway/router.go",
+    )
+    OWN = (
+        "futureagi/tracer/services/grouping/publish.py",
+        "futureagi/tracer/views/feed/escalation_settings.py",
+        "futureagi/tracer/services/feed_alerts/events.py",
+        "frontend/src/pages/dashboard/error-feed/list.jsx",
+        "e2e/flows/error-feed/triage.spec.ts",
+        "e2e/error-feed-cases.json",
+        # Global inputs: images, locks, settings, schema, harness, CI.
+        "futureagi/uv.lock",
+        "futureagi/tfc/settings/base.py",
+        "futureagi/tracer/migrations/0200_x.py",
+        "futureagi/accounts/migrations/0100_x.py",
+        "futureagi/tracer/services/clickhouse/v2/schema/spans.sql",
+        # Carved out of shared globs: what registers the feature or boots a stack.
+        "futureagi/tracer/urls.py",
+        "futureagi/tfc/capabilities/registry.py",
+        "futureagi/tfc/capabilities/compat.py",
+        "futureagi/tfc/temporal/schedules/tracer.py",
+        "futureagi/tfc/temporal/common/activity_pools.py",
+        "futureagi/tfc/temporal/common/registry.py",
+        "futureagi/tfc/management/commands/bootstrap_install.py",
+        "futureagi/tracer/services/clickhouse/v2/observed_catalog/schema.sql",
+        "futureagi/tracer/services/clickhouse/v2/apply_schema.py",
+        "futureagi/tracer/services/clickhouse/v2/schema_topology.py",
+        "futureagi/tracer/services/clickhouse/oss_native_bootstrap.py",
+        "futureagi/tracer/services/clickhouse/oss_outbox_cdc.py",
+        "e2e/lib/env.ts",
+        "e2e/stack/e2e.env",
+        ".github/workflows/e2e-ci.yml",
+        ".github/scripts/ci_scope.py",
+    )
+
+    def plan_for(self, path, event="pull_request", to_rollup=True):
+        self.git("checkout", "-qB", "work", self.base)
+        self.write(path)
+        head = self.commit()
+        if event == "merge_group":
+            return plan(event, head, self.base, head, "", error_feed_to_rollup=to_rollup)
+        self.git("checkout", "-qB", "candidate", self.base)
+        self.git("merge", "-q", "--no-ff", "work", "-m", "event merge")
+        tested = self.git("rev-parse", "HEAD")
+        return plan(event, tested, self.base, head, "", error_feed_to_rollup=to_rollup)
+
+    def test_shared_code_is_left_to_the_rollup_and_the_queue(self):
+        for path in self.SHARED:
+            with self.subTest(path=path):
+                left = self.plan_for(path)
+                self.assertFalse(left["flags"]["error_feed_needed"])
+                self.assertTrue(left["error_feed_left_to_rollup"])
+                # Today's list still selects it everywhere else.
+                for event, to_rollup in (("pull_request", False), ("merge_group", True)):
+                    full = self.plan_for(path, event, to_rollup)
+                    self.assertTrue(full["flags"]["error_feed_needed"], event)
+                    self.assertFalse(full["error_feed_left_to_rollup"], event)
+
+    def test_the_features_own_paths_and_global_inputs_keep_the_legs(self):
+        for path in self.OWN:
+            with self.subTest(path=path):
+                result = self.plan_for(path)
+                self.assertTrue(result["flags"]["error_feed_needed"])
+                self.assertFalse(result["error_feed_left_to_rollup"])
+        unrelated = self.plan_for("docs/guide.md")
+        self.assertFalse(unrelated["flags"]["error_feed_needed"])
+        self.assertFalse(unrelated["error_feed_left_to_rollup"])
+
+    def test_unknown_impact_keeps_the_legs(self):
+        def unreadable(base, tip):
+            raise ValueError("unavailable")
+
+        with patch.dict(plan.__globals__, changes=unreadable):
+            result = self.plan_for(self.SHARED[0])
+        self.assertTrue(result["flags"]["error_feed_needed"])
+        self.assertFalse(result["error_feed_left_to_rollup"])
+
+    def test_the_pull_request_list_is_todays_list_less_the_shared_code(self):
+        broad = scope["ERROR_FEED_PATHS"]
+        narrow = scope["ERROR_FEED_PR_PATHS"]
+        shared = scope["ERROR_FEED_SHARED"]
+        # Every shared entry is a current entry: a stale one would hide nothing.
+        self.assertEqual([p for p in shared if p not in broad], [])
+        # Every current entry is classified: shared or on the pull request list.
+        self.assertEqual([p for p in broad if p not in shared and p not in narrow], [])
+        # The pull request list never selects a tracked file today's list does not.
+        tracked = subprocess.check_output(
+            ["git", "-C", str(ROOT), "ls-files", "-z"], text=True
+        ).split("\0")
+        match = scope["glob_match"]
+        wider = [
+            path
+            for path in tracked
+            if path
+            and any(match(p, path) for p in narrow)
+            and not any(match(p, path) for p in broad)
+        ]
+        self.assertEqual(wider, [])
+
+    def test_only_e2e_cis_ordinary_pull_request_into_dev_narrows(self):
+        ordinary = {
+            "GITHUB_EVENT_NAME": "pull_request",
+            "GITHUB_WORKFLOW": "E2E CI",
+            "GITHUB_BASE_REF": "dev",
+            "ERROR_FEED_FULL_LABEL": "false",
+            "GITHUB_REPOSITORY": "o/r",
+            "PR_HEAD_REPO": "o/r",
+            "GITHUB_HEAD_REF": "feat/TH-1-x",
+        }
+        decide = scope["error_feed_to_rollup"]
+        self.assertTrue(decide(ordinary))
+        for change in (
+            {"GITHUB_EVENT_NAME": "merge_group"},
+            {"GITHUB_EVENT_NAME": "push"},
+            {"GITHUB_WORKFLOW": "Retarget proof"},
+            {"GITHUB_WORKFLOW": "Backend CI"},
+            {"GITHUB_BASE_REF": "main"},
+            {"ERROR_FEED_FULL_LABEL": "true"},
+            {"ERROR_FEED_FULL_LABEL": ""},
+            {"ERROR_FEED_FULL_LABEL": None},
+            # Backend CI's label variable does not count.
+            {"ERROR_FEED_FULL_LABEL": None, "CI_FULL_LABEL": "false"},
+            {"PR_HEAD_REPO": "fork/r"},
+            {"PR_HEAD_REPO": None},
+            {"GITHUB_REPOSITORY": None, "PR_HEAD_REPO": None},
+            {"GITHUB_HEAD_REF": "chore/devflow-train-20261208-1"},
+            {"GITHUB_HEAD_REF": None},
+        ):
+            with self.subTest(change=change):
+                env = {**ordinary, **change}
+                env = {key: value for key, value in env.items() if value is not None}
+                self.assertFalse(decide(env))
+
+        seen = []
+
+        def fake(*args, **kwargs):
+            seen.append(kwargs["error_feed_to_rollup"])
+            return {"flags": {}}
+
+        env = {**ordinary, "GITHUB_SHA": "1" * 40, "BASE_SHA": "2" * 40, "HEAD_SHA": "3" * 40}
+        with (
+            tempfile.NamedTemporaryFile() as output,
+            patch.dict(os.environ, {**env, "GITHUB_OUTPUT": output.name}, clear=True),
+            patch.dict(scope["main"].__globals__, plan=fake),
+            patch("builtins.print"),
+        ):
+            scope["main"]()
+            os.environ["PR_HEAD_REPO"] = "fork/r"
+            scope["main"]()
+        self.assertEqual(seen, [True, False])
+
+    def test_e2e_tests_pass_requires_exactly_the_planned_error_feed_result(self):
+        _, gate = e2e_step("Require the Error Feed result selected by the plan")
+
+        def passes(needed, result):
+            env = {
+                "PATH": os.environ["PATH"],
+                "NEEDED": str(needed).lower(),
+                "ERROR_FEED": result,
+                "RESTORED": "false",
+                "CONTROL": "skipped",
+            }
+            run = subprocess.run(["bash", "-ec", gate], env=env, capture_output=True)
+            return run.returncode == 0
+
+        left = self.plan_for(self.SHARED[0])["flags"]["error_feed_needed"]
+        needed = self.plan_for(self.OWN[0])["flags"]["error_feed_needed"]
+        self.assertTrue(passes(left, "skipped"))
+        for result in ("success", "failure", "cancelled"):
+            self.assertFalse(passes(left, result), result)
+        self.assertTrue(passes(needed, "success"))
+        for result in ("skipped", "failure", "cancelled"):
+            self.assertFalse(passes(needed, result), result)
+
+    def test_the_legs_and_their_control_follow_the_planned_flag(self):
+        text = (SCRIPTS.parent / "workflows/e2e-ci.yml").read_text()
+        for job in ("error-feed", "error-feed-db-control"):
+            with self.subTest(job=job):
+                block = workflow_job(text, job)
+                condition = re.search(r"(?m)^    if: (.*)$", block)[1]
+                self.assertIn("needs.changes.outputs.error_feed_needed == 'true'", condition)
+        self.assertIn(
+            "error_feed_needed: ${{ steps.filter.outputs.error_feed_needed || 'true' }}",
+            workflow_job(text, "changes"),
+        )
+
+    def test_the_changes_job_reads_ci_full_live_and_fails_closed(self):
+        step, script = e2e_step("The ci:full label, from the event or the pull request now")
+        self.assertIn("        if: github.event_name == 'pull_request'\n", step)
+        self.assertIn(
+            "EVENT_FULL: ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') }}",
+            step,
+        )
+        plan_step, _ = e2e_step("Plan from the event base and complete candidate diff")
+        self.assertIn("ERROR_FEED_FULL_LABEL: ${{ steps.full.outputs.full }}\n", plan_step)
+        # E2E CI never sets CI_FULL_LABEL: its backend flags keep their plan.
+        self.assertNotIn("CI_FULL_LABEL:", plan_step.replace("ERROR_FEED_FULL_LABEL:", ""))
+        self.assertIn(
+            "PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}\n",
+            plan_step,
+        )
+        for event, event_full, live, status, expected in (
+            ("pull_request", "false", "backend", 0, "full=false"),
+            ("pull_request", "false", "backend\nci:full", 0, "full=true"),
+            ("pull_request", "true", "backend", 1, "full=true"),
+            # A failed read keeps today's list.
+            ("pull_request", "false", "", 1, "full=true"),
+        ):
+            with self.subTest(event=event, live=live, status=status), tempfile.TemporaryDirectory() as tmp:
+                tmp = Path(tmp)
+                gh = tmp / "gh"
+                gh.write_text('#!/bin/sh\nprintf "%s\\n" "$FAKE_LIVE"\nexit $FAKE_EXIT\n')
+                gh.chmod(0o755)
+                env = {
+                    "PATH": f"{tmp}:{os.environ['PATH']}",
+                    "FAKE_LIVE": live,
+                    "FAKE_EXIT": str(status),
+                    "GITHUB_OUTPUT": str(tmp / "out"),
+                    "GITHUB_EVENT_NAME": event,
+                    "GITHUB_REPOSITORY": "o/r",
+                    "EVENT_FULL": event_full,
+                    "PR": "7",
+                }
+                subprocess.run(["bash", "-ec", script], env=env, capture_output=True, check=True)
+                self.assertIn(expected + "\n", (tmp / "out").read_text())
+
+
 # Paths outside the backend that its sources name without reading them.
 NAMED_NOT_READ = {
     # .ci/test_e2e_db.py writes it into a temporary repository.
