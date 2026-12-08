@@ -181,28 +181,33 @@ func main() {
 		)
 	}
 
-	// Create budget plugin.
+	// Create budget plugin. It is always registered: an org's own budgets
+	// apply whether or not the global budgets are enabled, and the plugin
+	// checks the global levels only when they are.
 	var budgetPlugin *budgetplugin.Plugin
 	var startupRestore *budgetplugin.StartupRestore
-	if cfg.Budgets.Enabled {
+	{
 		tracker := budgetpkg.NewTracker(cfg.Budgets)
 		pricing := budgetplugin.NewPricingLookup(cfg.CostTracking.CustomPricing)
-		budgetPlugin = budgetplugin.New(tracker, pricing, true, tenantStore)
+		budgetPlugin = budgetplugin.New(tracker, pricing, cfg.Budgets.Enabled, tenantStore)
 		sharedGlobal := false
 		if redisBudgetStore != nil {
 			budgetPlugin.SetRedisBudget(redisBudgetStore)
 			// Global levels join the shared ledger only when video is on, so
 			// video reservations and ordinary spend count against one ceiling.
 			// Without video, global levels stay pod-local as before.
-			if cfg.Video.Enabled {
+			if cfg.Budgets.Enabled && cfg.Video.Enabled {
 				budgetPlugin.ShareGlobalBudgets()
 				sharedGlobal = true
 			}
 		}
 		plugins = append(plugins, budgetPlugin)
-		slog.Info("budgets enabled", "default_period", cfg.Budgets.DefaultPeriod, "redis", redisBudgetStore != nil, "shared_global_levels", sharedGlobal)
+		if cfg.Budgets.Enabled {
+			slog.Info("budgets enabled", "default_period", cfg.Budgets.DefaultPeriod, "redis", redisBudgetStore != nil, "shared_global_levels", sharedGlobal)
+		}
 
 		// Seed budget counters from historical spend in Postgres (with retry).
+		// Org budgets need it even when global budgets are off.
 		if cfg.ControlPlane.URL != "" {
 			startupRestore = budgetPlugin.NewStartupRestore()
 			go func() {
@@ -234,7 +239,8 @@ func main() {
 				}
 
 				startupRestore.Restore(summary)
-				if summary == nil {
+				// The global levels are seeded only when they are enabled.
+				if summary == nil || !cfg.Budgets.Enabled {
 					return
 				}
 				for orgID, orgSpend := range summary.Orgs {

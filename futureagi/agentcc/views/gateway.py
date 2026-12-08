@@ -243,6 +243,13 @@ def _normalize_budget_level_key(level):
 
 
 def _set_budget_level_config(budgets, level, budget_config):
+    """
+    Return budgets with one level set and enforcement switched on.
+
+    The gateway enforces an org's budgets only while budgets.enabled is true,
+    so setting a limit also turns enforcement on: the first limit an org sets
+    applies from then on, even when its budgets started out disabled.
+    """
     if not isinstance(budgets, dict):
         budgets = {}
     else:
@@ -252,6 +259,7 @@ def _set_budget_level_config(budgets, level, budget_config):
     if normalized_level != level:
         budgets.pop(level, None)
     budgets[normalized_level] = budget_config
+    budgets["enabled"] = True
     return budgets
 
 

@@ -6,7 +6,11 @@ from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
 )
-from simulate.utils.llm import check_optimizer_credentials, reflection_model_for
+from simulate.utils.llm import (
+    check_optimizer_credentials,
+    reflection_model_for,
+    teacher_model_for,
+)
 from tfc.utils.evaluation_denials import (
     EvaluationDenied,
     NothingMeasured,
@@ -1150,8 +1154,8 @@ class FixYourAgent:
                 "the optimiser on environment credentials."
             )
 
-        # Refuse credentials the reflection LM can't use before any baseline
-        # or optimizer model call is made.
+        # Refuse credentials the optimizer's model calls can't use before any
+        # baseline or optimizer model call is made.
         check_optimizer_credentials(
             optimizer_type,
             optimization_model,
@@ -1276,7 +1280,7 @@ class FixYourAgent:
         if optimizer_type == "random_search":
             optimizer = RandomSearchOptimizer(
                 generator=generator,
-                teacher_model=optimizer_config.get("teacher_model", optimization_model),
+                teacher_model=teacher_model_for(optimizer_config, optimization_model),
                 num_variations=optimizer_config.get("num_variations", 3),
             )
         elif optimizer_type == "gepa":
@@ -1298,8 +1302,8 @@ class FixYourAgent:
             )
         elif optimizer_type == "bayesian":
             optimizer = BayesianSearchOptimizer(
-                teacher_model_name=optimizer_config.get(
-                    "teacher_model", optimization_model
+                teacher_model_name=teacher_model_for(
+                    optimizer_config, optimization_model
                 ),
                 min_examples=optimizer_config.get("min_examples", 2),
                 max_examples=optimizer_config.get("max_examples", 4),
@@ -1411,9 +1415,10 @@ class FixYourAgent:
         )
 
         if api_key:
+            # Every optimizer gets the provider the credentials were saved
+            # for, so each of its model calls maps them by that provider.
             optimizer_config["api_key"] = api_key
-            if optimizer_type == "gepa":
-                optimizer_config["api_key_provider"] = api_key_provider
+            optimizer_config["api_key_provider"] = api_key_provider
 
         try:
             extra_resume_kwargs = {}
