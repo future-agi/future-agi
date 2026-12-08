@@ -1638,10 +1638,12 @@ class Checker:
             self.closes[why] = self.closes.get(why, 0) + 1
         if edit:
             return
-        key = (number, re.sub(r"\d{4}-\d\d-\d\dT[\d:]+Z|`[0-9a-f]{12}`|\(\d+ min\)", "", body)[:200])
+        pr = self.w.prs.get(number)
+        # Per head: "once per head" comments repeat legitimately on a new head.
+        key = (number, pr.head if pr else None, re.sub(r"\d{4}-\d\d-\d\dT[\d:]+Z|\(\d+ min\)", "", body)[:200])
         self.comments[key] = self.comments.get(key, 0) + 1
         if self.comments[key] == 4:
-            self.flag("I6", f"spam:{number}:{hash(key[1]) % 10**6}", f"#{number} got the same comment 4 times: {key[1][:90]!r}", "medium")
+            self.flag("I6", f"spam:{number}:{h64(key[2]) % 10**6}", f"#{number} got the same comment 4 times on one head: {key[2][:90]!r}", "medium")
 
     def after_tick(self, result, calls):
         w = self.w
@@ -1655,7 +1657,9 @@ class Checker:
                         self.flag("I4", f"dup:{n}", f"#{n} in open rollups #{seen[n]} and #{pr.number}", "medium")
                     seen[n] = pr.number
         # I7: with no base-red open and dev green, the pause ends.
-        if result and result.get("paused_by") and not w.base_red_open():
+        closed_before = all(i["state"] == "closed" and i["closed"] < self.tick_started
+                            for i in w.issues.values() if i["number"] in (result or {}).get("paused_by", []))
+        if result and result.get("paused_by") and closed_before and not w.base_red_open():
             self.flag("I7", f"stale-pause:{int(w.now // 600)}", "the tick paused on base-red issues that are closed", "high")
 
 
@@ -2139,6 +2143,8 @@ def stuck_rollups(w: World) -> list:
     res = getattr(w, "last_result", None) or {}
     acts = {a["rollup"]: a for a in res.get("rollup_actions", [])}
     out = []
+    if w.now - w.checker.tick_started > 900:
+        return out  # the loop is down: I12 explains it
     for pr in sorted(w.prs.values(), key=lambda p: p.number):
         if not pr.rollup or pr.state != "OPEN" or w.now - pr.created < 4 * 3600:
             continue
@@ -2317,6 +2323,8 @@ def vm(a):
              for fix in (1,) for fl in (2000, 1000, 400, 155) for sc in (0, 1, 5, 20) for seed in range(a.curve_seeds)]
     curve += [("curve fix=0", seed, float(sc), float(fl), 2.0, 1.0, 0, data)
               for fl in (2000, 1000, 400, 155) for sc in (1,) for seed in range(a.curve_seeds)]
+    if a.skip_curve:
+        curve = []
     results = []
     with multiprocessing.Pool(a.jobs, maxtasksperchild=1) as pool:
         inc = pool.map_async(vm_incident, [(8, 0, data), (8, 1, data), (9, 0, data), (9, 1, data)])
@@ -2376,6 +2384,7 @@ def main(argv=None):
     v.add_argument("--hunt-seeds", type=int, default=24)
     v.add_argument("--curve-seeds", type=int, default=3)
     v.add_argument("--budget", type=int, default=30)
+    v.add_argument("--skip-curve", action="store_true")
     a = ap.parse_args(argv)
     if a.cmd == "vm":
         return vm(a)
