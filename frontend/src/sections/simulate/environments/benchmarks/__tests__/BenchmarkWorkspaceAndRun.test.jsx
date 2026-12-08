@@ -689,7 +689,7 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
 
     await user.click(screen.getByRole("button", { name: /^Run/i }));
     expect(onSubmit).toHaveBeenCalledTimes(1);
-    expect(onSubmit.mock.calls[0][5]).toBe(4);
+    expect(onSubmit.mock.calls[0][6]).toBe(4);
   });
 
   it("SelectionBar with lockedRepeats={4} hides editable TrialsPicker, shows locked repeats chip, and submits 4", async () => {
@@ -778,7 +778,7 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
 
     expect(screen.getByText("Live upstream world replay")).toBeInTheDocument();
     expect(screen.getByText(/τ-bench world/)).toHaveAttribute(
-      "title",
+      "data-world-runtime",
       "tau_bench_world",
     );
     expect(
@@ -829,7 +829,8 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
     expect(screen.queryByText(/0 test/)).toBeNull();
   });
 
-  it("VerificationModeValue renders human-readable runtime labels with raw ID title tooltip", () => {
+  it("VerificationModeValue renders human-readable runtime labels with accessible MUI Tooltip explanations and data-world-runtime", async () => {
+    const user = userEvent.setup();
     const { rerender, container } = render(
       <VerificationModeValue
         verificationMode="live_upstream_world_replay"
@@ -837,11 +838,19 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
       />,
     );
 
-    expect(screen.getByText("Live upstream world replay")).toBeInTheDocument();
-    expect(screen.getByText(/τ-bench world/)).toHaveAttribute(
-      "title",
+    const modeNode = screen.getByText("Live upstream world replay");
+    expect(modeNode).toBeInTheDocument();
+    const runtimeNode = screen.getByText(/τ-bench world/);
+    expect(runtimeNode).toHaveAttribute(
+      "data-world-runtime",
       "tau_bench_world",
     );
+
+    await user.hover(runtimeNode);
+    expect(
+      await screen.findByText(/Stateful τ-bench tool world/),
+    ).toBeInTheDocument();
+    await user.unhover(runtimeNode);
 
     rerender(
       <VerificationModeValue
@@ -849,8 +858,8 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
         worldRuntime="tau2_bench_world"
       />,
     );
-    expect(screen.getByText(/τ²-bench world/)).toHaveAttribute(
-      "title",
+    expect(screen.getByText(/· τ²-bench world/)).toHaveAttribute(
+      "data-world-runtime",
       "tau2_bench_world",
     );
 
@@ -860,12 +869,244 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
         worldRuntime="custom_world_v1"
       />,
     );
-    expect(screen.getByText(/custom_world_v1/)).toHaveAttribute(
-      "title",
+    expect(screen.getByText(/· custom_world_v1/)).toHaveAttribute(
+      "data-world-runtime",
       "custom_world_v1",
     );
 
     rerender(<VerificationModeValue verificationMode={null} />);
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it("BenchmarkReleaseCard renders all 10 new multi-archetype grader kinds and honest Bundled reference suite + sandbox runtimes", () => {
+    const cases = [
+      {
+        benchmark_id: "bfcl-v3-simple",
+        benchmark_name: "BFCL v3 · Simple",
+        category: "function_calling",
+        runner_kind: "function_calling",
+        grader_kind: "bfcl_ast",
+        grader_label: "BFCL AST grader",
+        world_runtime: "function_calling_world",
+        expectedGrader: "BFCL AST grader",
+        expectedRuntimeLabel: /Function-calling world/,
+      },
+      {
+        benchmark_id: "bfcl-v3-multi-turn",
+        benchmark_name: "BFCL v3 · Multi-Turn",
+        category: "function_calling",
+        runner_kind: "function_calling",
+        grader_kind: "bfcl_multi_turn_state",
+        grader_label: "BFCL multi-turn state grader",
+        world_runtime: "function_calling_world",
+        expectedGrader: "BFCL multi-turn state grader",
+        expectedRuntimeLabel: /Function-calling world/,
+      },
+      {
+        benchmark_id: "toolbench-g1-g3",
+        benchmark_name: "ToolBench · G1–G3",
+        category: "function_calling",
+        runner_kind: "function_calling",
+        grader_kind: "toolbench_exec",
+        grader_label: "ToolBench API execution grader",
+        world_runtime: "function_calling_world",
+        expectedGrader: "ToolBench API execution grader",
+        expectedRuntimeLabel: /Function-calling world/,
+      },
+      {
+        benchmark_id: "reasoning-core-symbolic",
+        benchmark_name: "Reasoning Core · Symbolic",
+        category: "reasoning_math",
+        runner_kind: "verifiable_reasoning",
+        grader_kind: "symbolic_verifier",
+        grader_label: "Symbolic verifier",
+        world_runtime: "verifiable_reasoning_world",
+        expectedGrader: "Symbolic verifier",
+        expectedRuntimeLabel: /Verifiable reasoning sandbox/,
+      },
+      {
+        benchmark_id: "gsm8k",
+        benchmark_name: "GSM8K",
+        category: "reasoning_math",
+        runner_kind: "verifiable_reasoning",
+        grader_kind: "numeric_exact",
+        grader_label: "Canonical numeric verifier",
+        world_runtime: "verifiable_reasoning_world",
+        expectedGrader: "Canonical numeric verifier",
+        expectedRuntimeLabel: /Verifiable reasoning sandbox/,
+      },
+      {
+        benchmark_id: "math-500",
+        benchmark_name: "MATH-500",
+        category: "reasoning_math",
+        runner_kind: "verifiable_reasoning",
+        grader_kind: "math_symbolic",
+        grader_label: "Symbolic math verifier",
+        world_runtime: "verifiable_reasoning_world",
+        expectedGrader: "Symbolic math verifier",
+        expectedRuntimeLabel: /Verifiable reasoning sandbox/,
+      },
+      {
+        benchmark_id: "humaneval-plus",
+        benchmark_name: "HumanEval+",
+        category: "coding_swe",
+        runner_kind: "verifiable_reasoning",
+        grader_kind: "code_sandbox_tests",
+        grader_label: "Isolated code test harness",
+        world_runtime: "verifiable_reasoning_world",
+        expectedGrader: "Isolated code test harness",
+        expectedRuntimeLabel: /Verifiable reasoning sandbox/,
+      },
+      {
+        benchmark_id: "terminal-bench-2",
+        benchmark_name: "Terminal-Bench 2.0",
+        category: "terminal_cli",
+        runner_kind: "container_shell",
+        grader_kind: "terminal_bench_container_tests",
+        grader_label: "Terminal test suite",
+        world_runtime: "container_shell_world",
+        expectedGrader: "Terminal test suite",
+        expectedRuntimeLabel: /Isolated shell workspace/,
+      },
+      {
+        benchmark_id: "ctf-security-bench",
+        benchmark_name: "CTF Security Bench",
+        category: "terminal_cli",
+        runner_kind: "container_shell",
+        grader_kind: "ctf_flag_verifier",
+        grader_label: "CTF flag verifier",
+        world_runtime: "container_shell_world",
+        expectedGrader: "CTF flag verifier",
+        expectedRuntimeLabel: /Isolated shell workspace/,
+      },
+      {
+        benchmark_id: "swe-bench-verified",
+        benchmark_name: "SWE-bench Verified",
+        category: "coding_swe",
+        runner_kind: "repo_patch_swe",
+        grader_kind: "swe_repo_patch_tests",
+        grader_label: "SWE FAIL_TO_PASS / PASS_TO_PASS",
+        world_runtime: "swe_repo_patch_world",
+        expectedGrader: "SWE FAIL_TO_PASS / PASS_TO_PASS",
+        expectedRuntimeLabel: /Git repo-patch sandbox/,
+      },
+    ];
+
+    const first = benchmarkReleaseFromApi({
+      ...RAW_TERMINAL_BENCH_RELEASE,
+      ...cases[0],
+      source_mode: "bundled_reference_suite",
+      parity: {
+        ...RAW_TERMINAL_BENCH_RELEASE.parity,
+        verification_mode: "bundled_reference_suite",
+        source_mode: "bundled_reference_suite",
+        world_runtime: cases[0].world_runtime,
+      },
+    });
+    expect(first.category).toBe("function_calling");
+    expect(first.runnerKind).toBe("function_calling");
+
+    const { rerender } = wrap(<BenchmarkReleaseCard release={first} />);
+
+    cases.forEach((spec) => {
+      const release = benchmarkReleaseFromApi({
+        ...RAW_TERMINAL_BENCH_RELEASE,
+        ...spec,
+        source_mode: "bundled_reference_suite",
+        parity: {
+          ...RAW_TERMINAL_BENCH_RELEASE.parity,
+          verification_mode: "bundled_reference_suite",
+          source_mode: "bundled_reference_suite",
+          world_runtime: spec.world_runtime,
+        },
+      });
+      rerender(
+        <QueryClientProvider
+          client={
+            new QueryClient({ defaultOptions: { queries: { retry: false } } })
+          }
+        >
+          <BenchmarkReleaseCard release={release} />
+        </QueryClientProvider>,
+      );
+
+      expect(screen.getByText(spec.expectedGrader)).toBeInTheDocument();
+      expect(screen.getByText("Bundled reference suite")).toBeInTheDocument();
+      expect(screen.getByText(spec.expectedRuntimeLabel)).toHaveAttribute(
+        "data-world-runtime",
+        spec.world_runtime,
+      );
+    });
+  });
+
+  it("OfficialBenchmarkScoreCard resolves grader labels from grader_kind across all 10 new grader kinds", () => {
+    const scoreCases = [
+      { grader_kind: "bfcl_ast", expected: "BFCL AST grader" },
+      {
+        grader_kind: "bfcl_multi_turn_state",
+        expected: "BFCL multi-turn state grader",
+      },
+      {
+        grader_kind: "toolbench_exec",
+        expected: "ToolBench API execution grader",
+      },
+      { grader_kind: "symbolic_verifier", expected: "Symbolic verifier" },
+      { grader_kind: "numeric_exact", expected: "Canonical numeric verifier" },
+      { grader_kind: "math_symbolic", expected: "Symbolic math verifier" },
+      {
+        grader_kind: "code_sandbox_tests",
+        expected: "Isolated code test harness",
+      },
+      {
+        grader_kind: "terminal_bench_container_tests",
+        expected: "Terminal test suite",
+      },
+      { grader_kind: "ctf_flag_verifier", expected: "CTF flag verifier" },
+      {
+        grader_kind: "swe_repo_patch_tests",
+        expected: "SWE FAIL_TO_PASS / PASS_TO_PASS",
+      },
+    ];
+
+    const makeScore = (graderKind) =>
+      officialBenchmarkScoreFromApi({
+        benchmark_name: "Multi-Archetype Bench",
+        release_id: "bench-1.0.0",
+        upstream_revision: "v1.0.0",
+        grader_kind: graderKind,
+        grader_label: null,
+        metric_name: "pass@1",
+        repeats: 1,
+        score: 0.85,
+        passed: 17,
+        total: 20,
+        graded_tasks: 20,
+        errored_trials: 0,
+        ungraded_trials: 0,
+        grading_status: "graded",
+        is_subset: false,
+        subset_label: null,
+        note: "",
+      });
+
+    const firstScore = makeScore(scoreCases[0].grader_kind);
+    expect(firstScore.graderKind).toBe("bfcl_ast");
+
+    const { rerender } = wrap(
+      <OfficialBenchmarkScoreCard officialScore={firstScore} />,
+    );
+
+    scoreCases.forEach(({ grader_kind: graderKind, expected }) => {
+      rerender(
+        <QueryClientProvider
+          client={
+            new QueryClient({ defaultOptions: { queries: { retry: false } } })
+          }
+        >
+          <OfficialBenchmarkScoreCard officialScore={makeScore(graderKind)} />
+        </QueryClientProvider>,
+      );
+      expect(screen.getByText(expected)).toBeInTheDocument();
+    });
   });
 });

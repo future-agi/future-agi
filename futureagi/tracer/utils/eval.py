@@ -19,6 +19,10 @@ from accounts.models.workspace import Workspace
 # ClickHouse client warms up at startup. Keep it lazy.
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from common.utils.data_injection import normalize as _di_normalize
+from evaluations.engine.refusals import (
+    INPUT_TOO_LARGE_NOT_SENT,
+    input_too_large_refusal,
+)
 from model_hub.models.choices import StatusType
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.utils.eval_input_validation import is_empty_value
@@ -66,27 +70,48 @@ EXPERIMENT = "experiment"
 OBSERVE = "observe"
 
 
-def _stamp_eval_version(source_config, eval_template):
+_UNSET = object()
+
+
+def _prepare_tracer_eval_template(eval_template, organization=None):
+    """Resolve the active template version once and materialize a copy when enabled."""
+    from evaluations.engine import instance as eval_instance_module
+    from evaluations.engine.version_switch import (
+        build_from_version_enabled,
+        resolve_version_for_tracking,
+    )
+    from model_hub.services.eval_template_as_of import template_as_of_version
+
+    resolved_version = resolve_version_for_tracking(
+        lambda: eval_instance_module.resolve_version(
+            eval_template, organization=organization
+        ),
+        path="tracer.utils.eval._prepare_tracer_eval_template",
+        template_id=str(getattr(eval_template, "id", "")),
+    )
+    if build_from_version_enabled():
+        eval_template = template_as_of_version(eval_template, resolved_version)
+    return eval_template, resolved_version
+
+
+def _stamp_eval_version(source_config, eval_template, resolved_version=_UNSET):
     """Record which template version produced this usage log.
 
-    Tracer executions always run the template's default (active) version —
-    per-metric pinning doesn't apply here — so the default is what gets
-    stamped. Best-effort: a stamping failure must never block the eval run.
+    Reuses the caller's resolved version when supplied so stamping and execution
+    read the same version.
     """
-    try:
-        from model_hub.models.evals_metric import EvalTemplateVersion
+    if resolved_version is _UNSET:
+        from evaluations.engine import instance as eval_instance_module
+        from evaluations.engine.version_switch import resolve_version_for_tracking
 
-        version = EvalTemplateVersion.objects.get_default(eval_template)
-        if version:
-            source_config["version_id"] = str(version.id)
-            source_config["version_number"] = version.version_number
-    except Exception:
-        logger.warning(
-            "version_tracking_failed",
-            path="tracer_eval",
-            template_id=str(getattr(eval_template, "id", None)),
-            exc_info=True,
+        resolved_version = resolve_version_for_tracking(
+            lambda: eval_instance_module.resolve_version(eval_template),
+            path="tracer.utils.eval._stamp_eval_version",
+            template_id=str(getattr(eval_template, "id", "")),
         )
+    if resolved_version is not None:
+        source_config["version_id"] = str(resolved_version.id)
+        source_config["version_number"] = resolved_version.version_number
 
 
 # Re-export for backward compat
@@ -219,6 +244,49 @@ def _build_apicall_output(result, run_warnings):
     if run_warnings:
         payload["warnings"] = list(run_warnings)
     return payload
+
+
+def _report_eval_failure(error):
+    """A refusal of an input too large to grade is the input's size, not a
+    bug: one coded warning, no printed stack. Anything else prints as before."""
+    if input_too_large_refusal(error) is not None:
+        logger.warning(
+            "eval_input_too_large_not_sent", error_code=INPUT_TOO_LARGE_NOT_SENT
+        )
+        return
+    traceback.print_exc()
+
+
+def _with_fit_warnings(run_warnings, result):
+    """Add the Ground Truth warning when the judge sent none of its examples.
+
+    The run carried reference examples, so the pre-run check stayed quiet,
+    but the agent evaluator dropped every one to fit its first message
+    (``examples_dropped.ground_truth_kept == 0``): the result is uncalibrated
+    all the same.
+    """
+    metadata = getattr(result, "metadata", None)
+    if isinstance(metadata, str):
+        try:
+            metadata = json.loads(metadata)
+        except json.JSONDecodeError:
+            metadata = None
+    dropped = (
+        (metadata or {}).get("examples_dropped") if isinstance(metadata, dict) else None
+    )
+    if not (
+        isinstance(dropped, dict)
+        and dropped.get("ground_truth")
+        and dropped.get("ground_truth_kept") == 0
+    ):
+        return run_warnings
+    warnings = list(run_warnings or [])
+    if not any(
+        isinstance(w, dict) and w.get("type") == GROUND_TRUTH_NOT_APPLIED_WARNING_TYPE
+        for w in warnings
+    ):
+        warnings.append({"type": GROUND_TRUTH_NOT_APPLIED_WARNING_TYPE})
+    return warnings
 
 
 def _attach_warnings_to_metadata(response, output_metadata, run_warnings):
@@ -1189,7 +1257,7 @@ def _dual_write_eval_value(value, config_output, logger_kwargs):
         logger_kwargs["output_str"] = str(value)
 
 
-def _eval_config_output(custom_eval_config):
+def _eval_config_output(custom_eval_config, eval_template=None):
     """Read the stored ``output`` type from an eval template config.
 
     Never use the runtime-promoted value (``format_eval_value`` internally
@@ -1197,7 +1265,12 @@ def _eval_config_output(custom_eval_config):
     rules in :func:`_dual_write_eval_value` are keyed on the **stored** type.
     """
     try:
-        return custom_eval_config.eval_template.config.get("output", "score")
+        target_template = (
+            eval_template
+            if eval_template is not None
+            else custom_eval_config.eval_template
+        )
+        return target_template.config.get("output", "score")
     except (AttributeError, TypeError):
         return "score"
 
@@ -1727,8 +1800,6 @@ def _execute_evaluation(
     except Exception:
         raise Exception("Error in _execute_evaluation")  # noqa: B904
 
-    eval_type_id = custom_eval_config.eval_template.config.get("eval_type_id")
-    futureagi_eval = eval_type_id in FUTUREAGI_EVAL_TYPES
     eval_model = custom_eval_config.eval_template
 
     # Composite evals: fan out across children via the shared helper and
@@ -1746,6 +1817,13 @@ def _execute_evaluation(
             observation_span=observation_span,
             project_id=project_id,
         )
+
+    eval_model, resolved_version = _prepare_tracer_eval_template(
+        eval_model,
+        organization=getattr(observation_span.project, "organization", None),
+    )
+    eval_type_id = eval_model.config.get("eval_type_id")
+    futureagi_eval = eval_type_id in FUTUREAGI_EVAL_TYPES
 
     # Apply the shared empty-input rules so eval tasks behave the same as
     # the dataset / playground / SDK paths. The validator raises when all
@@ -1806,7 +1884,7 @@ def _execute_evaluation(
     }
     if feedback_id:
         source_config["feedback_id"] = str(feedback_id)
-    _stamp_eval_version(source_config, eval_model)
+    _stamp_eval_version(source_config, eval_model, resolved_version)
 
     api_call_type = _get_api_call_type(
         custom_eval_config.model,
@@ -1872,6 +1950,7 @@ def _execute_evaluation(
                 workspace_id=ws_id,
             )
         )
+        run_warnings = _with_fit_warnings(run_warnings, result)
 
         # Build the output payload up front so the run warnings ride on the
         # single save below, so a follow-up save cannot drop them if it were
@@ -1942,7 +2021,7 @@ def _execute_evaluation(
         }
 
     except Exception as e:
-        traceback.print_exc()
+        _report_eval_failure(e)
         error_message = jev_error_message(e) or str(e)
         try:
             if api_call_log_row is not None:
@@ -1961,7 +2040,7 @@ def _execute_evaluation(
             "output_metadata": {
                 "error": error_message,
                 "custom_eval_config_name": custom_eval_config.name,
-                "eval_template_name": custom_eval_config.eval_template.name,
+                "eval_template_name": eval_model.name,
             },
             "eval_explanation": f"Error during evaluation: {error_message}",
             "results_explanation": {"reason": error_message},
@@ -1978,7 +2057,7 @@ def _execute_evaluation(
     if value != "ERROR":
         logger_kwargs["value"] = value
         _dual_write_eval_value(
-            value, _eval_config_output(custom_eval_config), logger_kwargs
+            value, _eval_config_output(custom_eval_config, eval_model), logger_kwargs
         )
 
     # Persist EvalLogger result
@@ -2048,19 +2127,15 @@ def _execute_evaluation(
                 if not project_version_config:
                     project_version_config = get_default_trace_config()
 
-                choices = (
-                    custom_eval_config.eval_template.choices
-                    if custom_eval_config.eval_template.choices
-                    else None
-                )
-                eval_template_config = custom_eval_config.eval_template.config or {}
+                choices = eval_model.choices if eval_model.choices else None
+                eval_template_config = eval_model.config or {}
                 output_type = (
                     eval_template_config.get("output", "score")
                     if eval_template_config
                     else "score"
                 )
 
-                eval_template_id = str(custom_eval_config.eval_template.id)
+                eval_template_id = str(eval_model.id)
 
                 if choices and output_type == EvalOutputType.CHOICES.value:
                     for choice in choices:
@@ -2306,13 +2381,16 @@ def _legacy_eval_span_project_id(project_id, custom_eval_config) -> str:
     return str(custom_eval_config.project_id)
 
 
-def _runner_span_project_id(observation_span_id, eval_tags) -> str:
-    """The project ``eval_observation_span_runner`` reads its span in.
+def _runner_span_project_id(observation_span_id) -> str | None:
+    """The project ``eval_observation_span_runner`` reads its span in, or None.
 
     The scheduler (``run_evals_on_spans``) dispatches spans it found in the
-    Postgres span table, whose row names the span's project. When that row
-    cannot be read, the project of the configs the version's eval tags name
-    is used: the version's configs belong to the version's project."""
+    Postgres span table, whose row names the span's project. Only that row
+    decides the project. When it cannot be read (the span was deleted after
+    dispatch, or the read failed) this returns None and the runner treats the
+    span as missing. The version's eval tags are never used to pick a project:
+    the client sets them, and a config id in them can name another
+    organization's project."""
     from django.db import DatabaseError
 
     try:
@@ -2323,32 +2401,8 @@ def _runner_span_project_id(observation_span_id, eval_tags) -> str:
             .first()
         )
     except DatabaseError:
-        project_id = None
-    if project_id:
-        return str(project_id)
-    tags = eval_tags
-    if isinstance(tags, str):
-        try:
-            tags = json.loads(tags)
-        except json.JSONDecodeError:
-            tags = []
-    config_ids = [
-        tag.get("custom_eval_config_id")
-        for tag in tags or []
-        if isinstance(tag, dict) and tag.get("custom_eval_config_id")
-    ]
-    config_project = (
-        CustomEvalConfig.objects.filter(id__in=config_ids)
-        .values_list("project_id", flat=True)
-        .first()
-        if config_ids
-        else None
-    )
-    if config_project:
-        return str(config_project)
-    raise ObservationSpan.DoesNotExist(
-        f"No project found for span {observation_span_id}; refusing an unscoped read."
-    )
+        return None
+    return str(project_id) if project_id else None
 
 
 def _redirect_retired_eval_task_activity(eval_task_id) -> bool:
@@ -2524,9 +2578,16 @@ def eval_observation_span_runner(observation_span_id, eval_tags):
         # in both modes — downstream `except` blocks unchanged.
         from tracer.services.clickhouse.v2.eval_loader import get_observation_span
 
+        span_project_id = _runner_span_project_id(observation_span_id)
+        if span_project_id is None:
+            # Same handling as a span the loader cannot find: nothing is read
+            # or scored, and the error below is raised for the activity.
+            raise ObservationSpan.DoesNotExist(
+                f"No readable span row for {observation_span_id}; "
+                "refusing to pick its project another way."
+            )
         observation_span = get_observation_span(
-            observation_span_id,
-            project_id=_runner_span_project_id(observation_span_id, eval_tags),
+            observation_span_id, project_id=span_project_id
         )
         if not observation_span or not eval_tags:
             return
@@ -2880,7 +2941,8 @@ def _find_anchor_span(trace: Trace):
     from django.db.models import Case, IntegerField, When
 
     return (
-        trace.observation_spans.annotate(
+        trace.observation_spans.filter(project_id=trace.project_id)
+        .annotate(
             _root_rank=Case(
                 When(parent_span_id__isnull=True, then=0),
                 default=1,
@@ -3240,7 +3302,13 @@ def _ordered_trace_spans(trace: Trace) -> list:
             key=lambda s: (s.start_time is None, s.start_time, str(s.id)),
         )
     else:
-        spans = list(trace.observation_spans.order_by("start_time", "id"))
+        # Pinned to the trace's project: spans of another project can name the
+        # same trace id.
+        spans = list(
+            trace.observation_spans.filter(project_id=trace.project_id).order_by(
+                "start_time", "id"
+            )
+        )
     if memo is not None:
         memo[memo_key] = spans
     return spans
@@ -3519,10 +3587,18 @@ def _resolve_session_path(trace_session: TraceSession, path: str):
                 .order_by("start_time")
                 .values("start_time")[:1]
             )
-            traces = list(
-                Trace.objects.filter(id__in=_trace_ids, deleted=False)
-                .annotate(_root_start=Coalesce(Subquery(root_start), "created_at"))
-                .order_by("_root_start", "id")
+            # Pinned to the session's project: a trace id is chosen by the
+            # client and can belong to another project's trace row.
+            traces = (
+                list(
+                    Trace.objects.filter(
+                        project_id=_project_id, id__in=_trace_ids, deleted=False
+                    )
+                    .annotate(_root_start=Coalesce(Subquery(root_start), "created_at"))
+                    .order_by("_root_start", "id")
+                )
+                if _project_id is not None
+                else []
             )
         if transcript_requested:
             return _render_session(transcript_requested, traces)
@@ -3985,6 +4061,10 @@ def _execute_evaluation_for_trace(
         )
         _persist_eval_logger(logger_kwargs)
         return
+    eval_template, resolved_version = _prepare_tracer_eval_template(
+        eval_template,
+        organization=getattr(trace.project, "organization", None),
+    )
     eval_type_id = eval_template.config.get("eval_type_id")
     futureagi_eval = eval_type_id in FUTUREAGI_EVAL_TYPES
 
@@ -4037,7 +4117,7 @@ def _execute_evaluation_for_trace(
     }
     if feedback_id:
         source_config["feedback_id"] = str(feedback_id)
-    _stamp_eval_version(source_config, eval_template)
+    _stamp_eval_version(source_config, eval_template, resolved_version)
 
     api_call_type = _get_api_call_type(
         custom_eval_config.model,
@@ -4113,6 +4193,7 @@ def _execute_evaluation_for_trace(
                 workspace_id=ws_id,
             )
         )
+        run_warnings = _with_fit_warnings(run_warnings, result)
 
         if api_call_log_row is not None:
             config_dict = json.loads(api_call_log_row.config)
@@ -4177,7 +4258,7 @@ def _execute_evaluation_for_trace(
             "eval_type_id": eval_type_id,
         }
     except Exception as e:
-        traceback.print_exc()
+        _report_eval_failure(e)
         error_message = jev_error_message(e) or str(e)
         try:
             if api_call_log_row is not None:
@@ -4213,7 +4294,7 @@ def _execute_evaluation_for_trace(
 
     if value != "ERROR":
         _dual_write_eval_value(
-            value, _eval_config_output(custom_eval_config), logger_kwargs
+            value, _eval_config_output(custom_eval_config, eval_template), logger_kwargs
         )
 
     _persist_eval_logger(logger_kwargs)
@@ -4246,6 +4327,10 @@ def _execute_evaluation_for_session(
         )
         _persist_eval_logger(logger_kwargs)
         return
+    eval_template, resolved_version = _prepare_tracer_eval_template(
+        eval_template,
+        organization=getattr(trace_session.project, "organization", None),
+    )
     eval_type_id = eval_template.config.get("eval_type_id")
     futureagi_eval = eval_type_id in FUTUREAGI_EVAL_TYPES
 
@@ -4295,7 +4380,7 @@ def _execute_evaluation_for_session(
     }
     if feedback_id:
         source_config["feedback_id"] = str(feedback_id)
-    _stamp_eval_version(source_config, eval_template)
+    _stamp_eval_version(source_config, eval_template, resolved_version)
 
     api_call_type = _get_api_call_type(
         custom_eval_config.model,
@@ -4371,6 +4456,7 @@ def _execute_evaluation_for_session(
                 workspace_id=ws_id,
             )
         )
+        run_warnings = _with_fit_warnings(run_warnings, result)
 
         if api_call_log_row is not None:
             config_dict = json.loads(api_call_log_row.config)
@@ -4440,7 +4526,7 @@ def _execute_evaluation_for_session(
             "eval_type_id": eval_type_id,
         }
     except Exception as e:
-        traceback.print_exc()
+        _report_eval_failure(e)
         error_message = jev_error_message(e) or str(e)
         try:
             if api_call_log_row is not None:
@@ -4477,7 +4563,7 @@ def _execute_evaluation_for_session(
 
     if value != "ERROR":
         _dual_write_eval_value(
-            value, _eval_config_output(custom_eval_config), logger_kwargs
+            value, _eval_config_output(custom_eval_config, eval_template), logger_kwargs
         )
 
     _persist_eval_logger(logger_kwargs)

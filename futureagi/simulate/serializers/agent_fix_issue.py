@@ -138,6 +138,9 @@ class AgentFixIssuePlanSerializer(serializers.Serializer):
     linked_agent = AgentFixIssueLinkedAgentSerializer(allow_null=True)
     agent_editable = serializers.BooleanField()
     diagnosis = AgentFixIssueDiagnosisSerializer(allow_null=True)
+    # The fix the issue's last root-cause analysis proposed, which starts the plan's
+    # suggested change; null without one, and for an issue of sessions.
+    rca_fix = serializers.CharField(allow_null=True)
     fit_warnings = AgentFixIssueFitWarningSerializer(many=True)
 
 

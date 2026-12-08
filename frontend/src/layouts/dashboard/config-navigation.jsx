@@ -488,7 +488,7 @@ export function useNavSettingsData() {
 
     const result = [];
 
-    // Section 1: Profile (all roles)
+    // Section 1: Profile and Developer (all roles)
     if (canAccess(RoutesName.profile)) {
       result.push({
         items: [
@@ -496,6 +496,11 @@ export function useNavSettingsData() {
             title: "Profile",
             path: "/dashboard/settings/profile-settings",
             icon: SettingsIcons.Profile,
+          },
+          {
+            title: "Developer",
+            path: paths.dashboard.settings.developer,
+            icon: <Iconify icon="solar:code-linear" width={20} />,
           },
         ],
       });

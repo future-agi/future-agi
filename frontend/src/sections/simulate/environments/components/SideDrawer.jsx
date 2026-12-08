@@ -22,6 +22,17 @@ import usePrefersReducedMotion from "./usePrefersReducedMotion";
  * `beside` leaves the page usable while the drawer is open (the builder chat next to Review changes): no backdrop, no
  * focus trap, and only the close button or Escape closes it. It gets a container of its own because a modal hides
  * everything else in its container from screen readers.
+ *
+ * @param {{
+ *   open?: boolean | null,
+ *   onClose?: ((...args: any[]) => void) | null,
+ *   width?: number | string | Record<string, number | string>,
+ *   keepMounted?: boolean,
+ *   hideClose?: boolean,
+ *   beside?: boolean,
+ *   overlay?: boolean,
+ *   children?: import("react").ReactNode,
+ * }} props - `width` takes a breakpoint map, e.g. { xs: "100%", sm: 480 }
  */
 export default function SideDrawer({
   open,

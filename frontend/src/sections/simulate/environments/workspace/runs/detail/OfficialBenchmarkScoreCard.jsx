@@ -5,6 +5,7 @@ import SectionCard from "../../../components/SectionCard";
 import {
   BENCHMARK_COPY,
   formatRepeatsMetric,
+  graderLabelOf,
   subsetNoticeOf,
 } from "../../../benchmarks/benchmarkCopy";
 
@@ -35,6 +36,11 @@ export default function OfficialBenchmarkScoreCard({ officialScore, sx }) {
     officialScore.benchmarkName,
     officialScore.upstreamRevision && `@ ${officialScore.upstreamRevision}`,
   ].filter(Boolean);
+
+  const resolvedGraderLabel = graderLabelOf(
+    officialScore.graderKind,
+    officialScore.graderLabel,
+  );
 
   const partialDetailParts = [
     officialScore.gradedTasks != null &&
@@ -128,10 +134,10 @@ export default function OfficialBenchmarkScoreCard({ officialScore, sx }) {
               </Box>
             )}
 
-          {officialScore.graderLabel && (
+          {resolvedGraderLabel && (
             <Box>
               <Typography sx={{ typography: "s2", fontWeight: 500 }}>
-                {officialScore.graderLabel}
+                {resolvedGraderLabel}
               </Typography>
               <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
                 Benchmark grader
@@ -163,6 +169,7 @@ OfficialBenchmarkScoreCard.propTypes = {
     benchmarkName: PropTypes.string,
     releaseId: PropTypes.string,
     upstreamRevision: PropTypes.string,
+    graderKind: PropTypes.string,
     graderLabel: PropTypes.string,
     metricName: PropTypes.string,
     repeats: PropTypes.number,

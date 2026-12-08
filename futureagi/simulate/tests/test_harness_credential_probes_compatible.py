@@ -193,3 +193,70 @@ def test_the_stored_report_names_an_unverified_key_apart_from_a_rejected_one():
     assert report["unverified"] == ["OPENAI_API_KEY"]
     assert report["checks"][0]["status"] == "failed"
     assert report["checks"][0]["missing"] == ["ANTHROPIC_API_KEY"]
+
+
+def _stored(report):
+    from simulate.models import HarnessAgentVersionRuntime
+
+    return HarnessAgentVersionRuntime(preflight_report=report)
+
+
+@pytest.mark.usefixtures("compat_dns")
+def test_an_unverified_key_is_never_stored_as_rejected():
+    from simulate.services.harness_agent_versions import (
+        _report,
+        rejected_value_names,
+        stored_rejections,
+    )
+
+    with _answers(400, 400, 400):
+        result = probe("openai", BASE)
+
+    assert result.unverified is True
+    assert result.rejected is False
+    assert "rejected" not in result.as_dict()
+    report = _report([], [], [result.as_dict()], None)
+    assert report["unverified"] == ["OPENAI_API_KEY"]
+    assert report["rejected"] == []
+    assert stored_rejections(_stored(report)) == []
+    with patch(
+        "simulate.services.harness_agent_versions._probe_values",
+        return_value=[result],
+    ):
+        assert rejected_value_names(BASE) == []
+
+
+@pytest.mark.usefixtures("compat_dns")
+def test_a_key_refused_on_the_fallback_call_is_stored_as_rejected():
+    from simulate.services.harness_agent_versions import (
+        _report,
+        rejected_value_names,
+        stored_rejections,
+    )
+
+    with _answers(400, 401):
+        result = probe("openai", BASE)
+
+    assert result.ok is False
+    assert result.rejected is True
+    assert result.unverified is False
+    assert result.as_dict()["rejected"] is True
+    report = _report([], [], [result.as_dict()], None)
+    assert report["rejected"] == ["OPENAI_API_KEY"]
+    assert report["unverified"] == []
+    assert stored_rejections(_stored(report)) == ["OPENAI_API_KEY"]
+
+    seen = []
+
+    def probed(values):
+        seen.append(dict(values))
+        with _answers(400, 401):
+            return [probe("openai", values)]
+
+    with patch(
+        "simulate.services.harness_agent_versions._probe_values", side_effect=probed
+    ):
+        assert rejected_value_names(
+            {**BASE, "ANTHROPIC_API_KEY": "a"}, among=["OPENAI_API_KEY"]
+        ) == ["OPENAI_API_KEY"]
+    assert seen == [BASE]

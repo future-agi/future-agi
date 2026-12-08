@@ -59,6 +59,7 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "register_harness_release",
         "register_temporal_schedules",
         "seed_system_evals",
+        "seed_system_personas",
         "seed_ready_environments",
         "purge_sql_results",
         "erase_metric_data",
@@ -330,6 +331,9 @@ class ModelHubConfig(AppConfig):
                     dispatch_uid="model_hub_seed_default_prompt_labels",
                 )
         logger.info("Mutation-free startup; no implicit seed or schema setup")
+        from evaluations.engine.version_switch import log_eval_version_switch_state
+
+        log_eval_version_switch_state()
 
 
 ##################################################

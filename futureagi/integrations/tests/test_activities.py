@@ -4,7 +4,7 @@ import json
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import requests
@@ -19,14 +19,21 @@ from integrations.models import (
 )
 from integrations.temporal.activities import (
     _REDACTION_MAX_RUNS,
+    STALE_SYNC_CLAIM_SECONDS,
+    _heartbeat_sync_claim,
     _retry_on_429,
     check_integration_error_alerts,
+    dispatch_connection_sync,
     poll_active_integrations,
+    start_backfill_workflow,
     sync_integration_connection,
 )
 from integrations.transformers.langfuse_transformer import LangfuseTransformer
+from model_hub.models.ai_model import AIModel
+from tracer.models.project import Project
 from tracer.models.trace import Trace
 from tracer.utils import langfuse_upsert, pii_scrubber
+from tracer.utils.langfuse_upsert import upsert_langfuse_trace
 
 # ---------------------------------------------------------------------------
 # poll_active_integrations
@@ -35,8 +42,8 @@ from tracer.utils import langfuse_upsert, pii_scrubber
 
 @pytest.mark.django_db(transaction=True)
 class TestPollActiveIntegrations:
-    @patch("integrations.temporal.activities.sync_integration_connection")
-    def test_dispatches_due_connections(self, mock_sync, integration_connection):
+    @patch("integrations.temporal.activities.dispatch_connection_sync")
+    def test_dispatches_due_connections(self, mock_dispatch, integration_connection):
         integration_connection.last_synced_at = datetime.now(UTC) - timedelta(
             minutes=10
         )
@@ -47,10 +54,10 @@ class TestPollActiveIntegrations:
 
         poll_active_integrations()
 
-        mock_sync.delay.assert_called_once_with(str(integration_connection.id))
+        mock_dispatch.assert_called_once_with(str(integration_connection.id))
 
-    @patch("integrations.temporal.activities.sync_integration_connection")
-    def test_skips_not_yet_due(self, mock_sync, integration_connection):
+    @patch("integrations.temporal.activities.dispatch_connection_sync")
+    def test_skips_not_yet_due(self, mock_dispatch, integration_connection):
         integration_connection.last_synced_at = datetime.now(UTC) - timedelta(
             seconds=120
         )
@@ -61,58 +68,176 @@ class TestPollActiveIntegrations:
 
         poll_active_integrations()
 
-        mock_sync.delay.assert_not_called()
+        mock_dispatch.assert_not_called()
 
-    @patch("integrations.temporal.activities.sync_integration_connection")
-    def test_skips_paused(self, mock_sync, paused_connection):
+    @patch("integrations.temporal.activities.dispatch_connection_sync")
+    def test_skips_paused(self, mock_dispatch, paused_connection):
         poll_active_integrations()
-        mock_sync.delay.assert_not_called()
+        mock_dispatch.assert_not_called()
 
-    @patch("integrations.temporal.activities.sync_integration_connection")
-    def test_dispatches_never_synced(self, mock_sync, integration_connection):
+    @patch("integrations.temporal.activities.dispatch_connection_sync")
+    def test_dispatches_never_synced(self, mock_dispatch, integration_connection):
         integration_connection.last_synced_at = None
         integration_connection.save(update_fields=["last_synced_at"])
 
         poll_active_integrations()
 
-        mock_sync.delay.assert_called_once()
+        mock_dispatch.assert_called_once()
 
-    @patch("integrations.temporal.activities.sync_integration_connection")
-    def test_skips_deleted(self, mock_sync, integration_connection):
+    @patch("integrations.temporal.activities.dispatch_connection_sync")
+    def test_skips_deleted(self, mock_dispatch, integration_connection):
         integration_connection.deleted = True
         integration_connection.save(update_fields=["deleted"])
 
         poll_active_integrations()
 
-        mock_sync.delay.assert_not_called()
+        mock_dispatch.assert_not_called()
 
-    @patch("integrations.temporal.activities.sync_integration_connection")
-    def test_dispatch_exception_does_not_crash(self, mock_sync, integration_connection):
-        """If .delay() raises, poll continues without crashing."""
+    @patch("integrations.temporal.activities.dispatch_connection_sync")
+    def test_dispatch_exception_does_not_crash(
+        self, mock_dispatch, integration_connection
+    ):
+        """If dispatch raises, poll continues without crashing."""
         integration_connection.last_synced_at = None
         integration_connection.save(update_fields=["last_synced_at"])
-        mock_sync.delay.side_effect = RuntimeError("Temporal unavailable")
+        mock_dispatch.side_effect = RuntimeError("Temporal unavailable")
 
         # Should not raise
         poll_active_integrations()
 
-    @patch("integrations.temporal.activities.sync_integration_connection")
-    def test_skips_error_status(self, mock_sync, error_connection):
+    @patch("integrations.temporal.activities.dispatch_connection_sync")
+    def test_skips_error_status(self, mock_dispatch, error_connection):
         """Error connections are not polled for sync."""
         poll_active_integrations()
-        mock_sync.delay.assert_not_called()
+        mock_dispatch.assert_not_called()
 
-    @patch("integrations.temporal.activities.sync_integration_connection")
-    def test_skips_action_only_slack(self, mock_sync, integration_connection):
+    @patch("integrations.temporal.activities.dispatch_connection_sync")
+    def test_skips_action_only_slack(self, mock_dispatch, integration_connection):
         integration_connection.platform = IntegrationPlatform.SLACK
         integration_connection.project = None
         integration_connection.save(update_fields=["platform", "project"])
 
         poll_active_integrations()
 
-        mock_sync.delay.assert_not_called()
+        mock_dispatch.assert_not_called()
         integration_connection.refresh_from_db()
         assert integration_connection.status == ConnectionStatus.ACTIVE
+
+    def test_sync_already_running_is_skipped_quietly(self, integration_connection):
+        """A sync still queued or running for the connection is expected.
+
+        Goes through the real dispatch wrappers (apply_async, start_activity,
+        the async starter) with only the Temporal client mocked, so none of
+        the layers may log the refused start as an error.
+        """
+        from temporalio.exceptions import WorkflowAlreadyStartedError
+
+        integration_connection.last_synced_at = None
+        integration_connection.save(update_fields=["last_synced_at"])
+        client = MagicMock()
+        client.namespace = "test-ns"
+        client.start_workflow = AsyncMock(
+            side_effect=WorkflowAlreadyStartedError(
+                f"task-integration-sync-{integration_connection.id}",
+                "TaskRunnerWorkflow",
+            )
+        )
+        wrapper_logger = MagicMock()
+
+        with (
+            patch(
+                "tfc.temporal.common.client.get_client",
+                new=AsyncMock(return_value=client),
+            ),
+            patch("tfc.temporal.drop_in.runner.logger") as runner_logger,
+            patch("tfc.logging.temporal.get_logger", return_value=wrapper_logger),
+            patch("integrations.temporal.activities.logger") as activities_logger,
+        ):
+            poll_active_integrations()
+
+        assert client.start_workflow.await_count == 1
+        assert client.start_workflow.await_args.kwargs["id"] == (
+            f"task-integration-sync-{integration_connection.id}"
+        )
+        for log in (runner_logger, wrapper_logger, activities_logger):
+            log.exception.assert_not_called()
+            log.error.assert_not_called()
+            log.warning.assert_not_called()
+
+    @patch("integrations.temporal.activities.dispatch_connection_sync")
+    def test_redispatches_a_stale_sync_claim(
+        self, mock_dispatch, integration_connection
+    ):
+        """A SYNCING row whose dispatch was lost is offered to Temporal again.
+
+        If the workflow is still live, Temporal refuses the start (covered
+        above); otherwise the sync runs and the worker clears the row.
+        """
+        IntegrationConnection.no_workspace_objects.filter(
+            id=integration_connection.id
+        ).update(
+            status=ConnectionStatus.SYNCING,
+            last_synced_at=datetime.now(UTC) - timedelta(seconds=30),
+            updated_at=datetime.now(UTC) - timedelta(hours=1),
+        )
+
+        poll_active_integrations()
+
+        mock_dispatch.assert_called_once_with(str(integration_connection.id))
+
+    @patch("integrations.temporal.activities.dispatch_connection_sync")
+    def test_redispatches_a_stale_backfill(self, mock_dispatch, backfilling_connection):
+        IntegrationConnection.no_workspace_objects.filter(
+            id=backfilling_connection.id
+        ).update(updated_at=datetime.now(UTC) - timedelta(hours=1))
+
+        poll_active_integrations()
+
+        mock_dispatch.assert_called_once_with(str(backfilling_connection.id))
+
+    @patch("integrations.temporal.activities.dispatch_connection_sync")
+    def test_leaves_a_fresh_sync_claim_alone(self, mock_dispatch, syncing_connection):
+        poll_active_integrations()
+
+        mock_dispatch.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# dispatch_connection_sync / start_backfill_workflow
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestDispatchConnectionSync:
+    """Every sync start for a connection shares one Temporal workflow id.
+
+    Manual sync, the scheduled poller and the initial backfill all go through
+    ``dispatch_connection_sync``; with a fixed id and the FAIL conflict policy
+    Temporal itself refuses a second start while one is running.
+    """
+
+    @patch("tfc.temporal.drop_in.runner.start_activity", return_value="wf")
+    def test_uses_per_connection_workflow_id(self, mock_start_activity):
+        from temporalio.common import WorkflowIDConflictPolicy
+
+        dispatch_connection_sync("conn-1")
+
+        mock_start_activity.assert_called_once()
+        args, kwargs = mock_start_activity.call_args
+        assert args == ("sync_integration_connection",)
+        assert kwargs["args"] == ("conn-1",)
+        assert kwargs["queue"] == "tasks_l"
+        assert kwargs["task_id"] == "integration-sync-conn-1"
+        assert kwargs["id_conflict_policy"] == WorkflowIDConflictPolicy.FAIL
+
+    @patch("tfc.temporal.drop_in.runner.start_activity", return_value="wf")
+    def test_backfill_shares_the_sync_workflow_id(self, mock_start_activity):
+        start_backfill_workflow("conn-1")
+
+        mock_start_activity.assert_called_once()
+        assert mock_start_activity.call_args.kwargs["task_id"] == (
+            "integration-sync-conn-1"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -379,6 +504,104 @@ class TestSyncIntegrationConnection:
     @patch("integrations.transformers.base.get_transformer")
     @patch("integrations.services.base.get_integration_service")
     @patch("integrations.services.credentials.CredentialManager")
+    def test_claimed_retry_runs_the_pending_backfill(
+        self,
+        mock_cred_mgr,
+        mock_get_svc,
+        mock_get_tf,
+        mock_sleep,
+        integration_connection,
+    ):
+        """Sync Now on a connection whose backfill never started.
+
+        sync_now claims the row as SYNCING before dispatching; the worker must
+        run it from the beginning of history and mark the backfill done.
+        """
+        integration_connection.status = ConnectionStatus.SYNCING
+        integration_connection.backfill_completed = False
+        integration_connection.last_synced_at = None
+        integration_connection.save(
+            update_fields=["status", "backfill_completed", "last_synced_at"]
+        )
+        mock_cred_mgr.decrypt.return_value = {"public_key": "pk", "secret_key": "sk"}
+        service = self._mock_service(traces=[])
+        mock_get_svc.return_value = service
+        mock_get_tf.return_value = LangfuseTransformer()
+
+        sync_integration_connection(str(integration_connection.id))
+
+        assert service.fetch_traces.call_args.kwargs["from_timestamp"].startswith(
+            "2020-01-01"
+        )
+        integration_connection.refresh_from_db()
+        assert integration_connection.status == ConnectionStatus.ACTIVE
+        assert integration_connection.backfill_completed is True
+
+    @patch("time.sleep")
+    @patch("integrations.transformers.base.get_transformer")
+    @patch("integrations.services.base.get_integration_service")
+    @patch("integrations.services.credentials.CredentialManager")
+    def test_long_sync_keeps_its_claim_fresh_between_pages(
+        self,
+        mock_cred_mgr,
+        mock_get_svc,
+        mock_get_tf,
+        mock_sleep,
+        integration_connection,
+    ):
+        """A run longer than the stale-claim window is not offered again.
+
+        Each page here stands for one that takes longer than the window: the
+        list call backdates the row as if that much time had passed. The next
+        page must find the row fresh again, so the poller's stale-claim query
+        does not pick up a run that is still going.
+        """
+        connection_id = integration_connection.id
+        long_ago = datetime.now(UTC) - timedelta(seconds=2 * STALE_SYNC_CLAIM_SECONDS)
+        pages = [
+            {"traces": [], "has_more": True, "next_page": 2},
+            {"traces": [], "has_more": True, "next_page": 3},
+            {"traces": [], "has_more": False, "next_page": 4},
+        ]
+        seen = []
+
+        def fetch_page(**_kwargs):
+            rows = IntegrationConnection.no_workspace_objects.filter(id=connection_id)
+            seen.append(rows.get().updated_at)
+            rows.update(updated_at=long_ago)
+            return pages.pop(0)
+
+        mock_cred_mgr.decrypt.return_value = {"public_key": "pk", "secret_key": "sk"}
+        service = self._mock_service()
+        service.fetch_traces.side_effect = fetch_page
+        mock_get_svc.return_value = service
+        mock_get_tf.return_value = LangfuseTransformer()
+        started = datetime.now(UTC)
+
+        sync_integration_connection(str(connection_id))
+
+        assert len(seen) == 3
+        for updated_at in seen[1:]:
+            assert updated_at >= started
+        integration_connection.refresh_from_db()
+        assert integration_connection.status == ConnectionStatus.ACTIVE
+
+    def test_heartbeat_leaves_a_row_that_left_syncing_alone(self, paused_connection):
+        connection_id = paused_connection.id
+        long_ago = datetime.now(UTC) - timedelta(hours=1)
+        rows = IntegrationConnection.no_workspace_objects.filter(id=connection_id)
+        rows.update(updated_at=long_ago)
+
+        _heartbeat_sync_claim(connection_id)
+
+        paused_connection.refresh_from_db()
+        assert paused_connection.status == ConnectionStatus.PAUSED
+        assert paused_connection.updated_at == long_ago
+
+    @patch("time.sleep")
+    @patch("integrations.transformers.base.get_transformer")
+    @patch("integrations.services.base.get_integration_service")
+    @patch("integrations.services.credentials.CredentialManager")
     def test_decrypt_failure_sets_error(
         self,
         mock_cred_mgr,
@@ -423,6 +646,64 @@ class TestSyncIntegrationConnection:
         integration_connection.refresh_from_db()
         assert integration_connection.total_traces_synced >= 1
         assert integration_connection.total_spans_synced >= 3
+
+    @patch("time.sleep")
+    @patch("integrations.transformers.base.get_transformer")
+    @patch("integrations.services.base.get_integration_service")
+    @patch("integrations.services.credentials.CredentialManager")
+    def test_trace_with_ids_of_other_project_is_not_counted_as_updated(
+        self,
+        mock_cred_mgr,
+        mock_get_svc,
+        mock_get_tf,
+        mock_sleep,
+        integration_connection,
+        int_project,
+        monkeypatch,
+    ):
+        """A trace whose span ids are all stored under another project is not
+        written, so it is counted neither as created nor as updated."""
+        monkeypatch.setenv("CH25_TRACE_DUAL_WRITE", "false")
+        other_project = Project.objects.create(
+            name="Other Observe Project",
+            organization=int_project.organization,
+            workspace=int_project.workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+        )
+
+        def held_trace():
+            return {
+                "id": "held-trace",
+                "name": "held",
+                "observations": [{"id": "held-obs", "type": "SPAN", "name": "held"}],
+            }
+
+        upsert_langfuse_trace(
+            assembled_trace=held_trace(),
+            transformer=LangfuseTransformer(),
+            project_id=str(other_project.id),
+            org=other_project.organization,
+            workspace=other_project.workspace,
+            org_id=other_project.organization_id,
+        )
+        mock_cred_mgr.decrypt.return_value = {"public_key": "pk", "secret_key": "sk"}
+        mock_get_svc.return_value = self._mock_service(
+            traces=[{"id": "held-trace"}],
+            full_trace=held_trace(),
+        )
+        mock_get_tf.return_value = LangfuseTransformer()
+
+        sync_integration_connection(str(integration_connection.id))
+
+        log = SyncLog.objects.get(connection=integration_connection)
+        assert log.traces_fetched == 1
+        assert log.traces_created == 0
+        assert log.traces_updated == 0
+        assert log.spans_synced == 0
+        integration_connection.refresh_from_db()
+        assert integration_connection.total_traces_synced == 0
+        assert not Trace.no_workspace_objects.filter(project=int_project).exists()
 
     def test_error_connection_returns_early(self, error_connection):
         """ERROR status is not syncable — returns early without modifying."""

@@ -9,6 +9,7 @@ from drf_yasg.utils import swagger_auto_schema
 from rest_framework.parsers import JSONParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.renderers import JSONRenderer
+from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import APIKeyAuthentication
@@ -21,6 +22,10 @@ from analytics.utils import (
     get_mixpanel_properties,
     track_mixpanel_event_in_background,
 )
+from evaluations.engine.refusals import (
+    INPUT_TOO_LARGE_NOT_SENT,
+    input_too_large_refusal,
+)
 from model_hub.models.error_localizer_model import ErrorLocalizerStatus
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.evaluation import Evaluation
@@ -30,6 +35,7 @@ from sdk.serializers.contracts import (
     SDKErrorResponseSerializer,
     SDKEvalTemplateResponseSerializer,
     SDKEvaluationDenialResponseSerializer,
+    SDKEvaluationFailedResponseSerializer,
     SDKGetEvalsResponseSerializer,
     SDKStandaloneEvalRequestSerializer,
     SDKStandaloneEvalResponseSerializer,
@@ -40,6 +46,19 @@ from sdk.serializers.contracts import (
 from sdk.serializers.evaluations import ConfigureEvaluationsSerializer
 from sdk.utils.api_errors import sdk_validation_error_response
 from sdk.utils.async_evaluations import _handle_async_eval
+from sdk.utils.eval_idempotency import (
+    IDEMPOTENCY_HEADER_PARAMETER,
+    EvalIdempotencyClaim,
+    IdempotencyUnavailable,
+    InvalidIdempotencyKey,
+    expected_item_count,
+    mark_batch_error,
+    read_idempotency_key,
+    replay_response,
+    request_body_hash,
+    unavailable_response,
+    workspace_scope_id,
+)
 from sdk.utils.evaluations import (
     StandaloneEvaluationError,
     _run_batched_standalone_eval,
@@ -47,6 +66,7 @@ from sdk.utils.evaluations import (
     _run_standalone_eval,
 )
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.evaluation_denials import EvaluationDenied
 from tfc.utils.general_methods import GeneralMethods
@@ -294,6 +314,36 @@ class StandaloneEvalView(APIView):
             )
 
 
+def _standalone_error_response(gm, error):
+    """The 400 for an evaluation that could not be graded.
+
+    A failed Jev run keeps its typed code and fixed text; the agent evaluator's
+    refusal of an input too large to grade carries its own code; anything else
+    is a plain 400 with the error's text. A batch stops at such an item (a
+    refused one is its own entry instead), and the body also gains the earlier
+    items' entries and the failed item's index.
+    """
+    from model_hub.utils.jev_templates import jev_error_response
+
+    refusal = input_too_large_refusal(error)
+    if refusal is not None:
+        response = Response(
+            build_error_envelope(str(refusal), code=INPUT_TOO_LARGE_NOT_SENT),
+            status=400,
+        )
+    else:
+        # A failed Jev run carries its typed code (JEV_MODEL_UNKNOWN,
+        # JEV_KEY_INVALID, ...) and fixed text, not the generic "invalid".
+        response = jev_error_response(error) or gm.bad_request(str(error))
+    if error.completed_results is not None:
+        response.data.update(
+            completed_results=error.completed_results,
+            failed_index=error.failed_index,
+        )
+        mark_batch_error(response)
+    return response
+
+
 class StandaloneEvalView_v2(APIView):
     _gm = GeneralMethods()
     authentication_classes = [APIKeyAuthentication]
@@ -384,8 +434,26 @@ class StandaloneEvalView_v2(APIView):
     @validated_request(
         request_serializer=SDKStandaloneEvalV2RequestSerializer,
         responses={
-            200: SDKStandaloneEvalResponseSerializer,
-            400: SDKErrorResponseSerializer,
+            200: openapi.Response(
+                "One entry per input, in order. A batch item refused as too "
+                "large to grade is its own entry with status not_graded "
+                "(a graded entry has no status) and error_code "
+                "input_too_large_not_sent: output and eval_id null, runtime 0, "
+                "and reason saying why. It was not sent to the model or "
+                "charged, and the batch went on. Read each entry's status.",
+                SDKStandaloneEvalResponseSerializer,
+            ),
+            400: openapi.Response(
+                "The evaluation could not be graded; code and message say why. "
+                "A single input too large to grade has code "
+                "input_too_large_not_sent and was not sent or charged. In a batch, "
+                "items are graded in order and the batch stops at the first that "
+                "fails for another reason: completed_results holds the earlier "
+                "items' entries (graded ones were charged) and failed_index the "
+                "item that failed, which was not charged. Later items were not "
+                "run.",
+                SDKEvaluationFailedResponseSerializer,
+            ),
             402: openapi.Response(
                 "Billing or usage limit. For a partial batch, resume at failed_index; "
                 "completed_results have already executed and may be charged.",
@@ -399,12 +467,92 @@ class StandaloneEvalView_v2(APIView):
                 "For partial batches, retry only from failed_index.",
                 SDKEvaluationDenialResponseSerializer,
             ),
+            409: openapi.Response(
+                "Idempotency-Key conflict: idempotency_in_progress (the first "
+                "request is still running; retry later with the same key), "
+                "idempotency_stale (the first request never finished; use a "
+                "new key), idempotency_original_failed (the first request "
+                "failed with a server error and will not run again under "
+                "this key; use a new key), idempotency_key_reused (the key "
+                "was used with a different body) or "
+                "idempotency_replay_unavailable.",
+                SDKErrorResponseSerializer,
+            ),
             500: SDKErrorResponseSerializer,
+            503: openapi.Response(
+                "idempotency_unavailable: the Idempotency-Key could not be "
+                "checked, so nothing ran. Retry later with the same key; if "
+                "that reports in progress or stale, a new key will work.",
+                SDKErrorResponseSerializer,
+            ),
         },
         reject_unknown_fields=True,
         validation_error_response=sdk_validation_error_response,
+        manual_parameters=[IDEMPOTENCY_HEADER_PARAMETER],
     )
     def post(self, request, *args, **kwargs):
+        try:
+            idempotency_key = read_idempotency_key(request)
+        except InvalidIdempotencyKey as exc:
+            return self._gm.custom_error_response(
+                exc.status, exc.message, code=exc.code
+            )
+        if idempotency_key is None:
+            return self._run_new_eval(request)
+
+        organization = (
+            getattr(request, "organization", None) or request.user.organization
+        )
+        organization_id = getattr(organization, "id", None)
+        if organization_id is None:
+            return unavailable_response(self._gm)
+
+        # The key is scoped to the workspace too: a caller in another workspace
+        # of the same org gets its own claim, never this workspace's results.
+        workspace = getattr(request, "workspace", None)
+        workspace_id = workspace_scope_id(workspace)
+        validated = request.validated_data
+        claim = EvalIdempotencyClaim(
+            organization_id=str(organization_id),
+            workspace_id=workspace_id,
+            key=idempotency_key,
+            body_hash=request_body_hash(validated, workspace_id),
+            is_async=bool(validated.get("is_async", False)),
+            expected_items=expected_item_count(validated.get("inputs") or {}),
+        )
+        # Claimed before any metering row or eval run.
+        try:
+            stored = claim.acquire()
+        except IdempotencyUnavailable as exc:
+            logger.warning("sdk_eval_idempotency_unavailable", reason=str(exc))
+            return unavailable_response(self._gm)
+        if stored is not None:
+            # A replay never runs, meters or emits usage.
+            try:
+                return replay_response(self._gm, claim, stored, organization, workspace)
+            except Exception as e:  # noqa: BLE001 - request boundary
+                logger.error(
+                    "sdk_eval_idempotency_replay_failed", error_type=type(e).__name__
+                )
+                return self._gm.internal_server_error_response(
+                    get_error_message("FAILED_TO_RUN_STANDALONE_EVAL")
+                )
+
+        response = None
+        try:
+            response = self._run_new_eval(request, claim)
+        finally:
+            claim.finish(response)
+        return response
+
+    def _run_new_eval(self, request, claim=None):
+        # The hooks are only passed when an Idempotency-Key is present, so the
+        # no-key path makes the same calls as before.
+        async_hook: dict[str, Any] = {}
+        sync_hook: dict[str, Any] = {}
+        if claim is not None:
+            async_hook = {"on_evaluation_created": claim.record_created}
+            sync_hook = {**async_hook, "on_charged": claim.record_charged}
         try:
             eval_name = request.validated_data["eval_name"]
             inputs = request.validated_data.get("inputs", {})
@@ -469,6 +617,7 @@ class StandaloneEvalView_v2(APIView):
                     is_batched=is_batched,
                     eval_config=serializer.validated_data.get("config", {}),
                     error_localizer_enabled=error_localizer_enabled,
+                    **async_hook,
                 )
                 return self._gm.success_response(result)
 
@@ -484,6 +633,7 @@ class StandaloneEvalView_v2(APIView):
                     trace_eval=trace_eval,
                     custom_eval_name=custom_eval_name,
                     span_id=span_id,
+                    **sync_hook,
                 )
                 output_entries = [{"evaluations": results}]
 
@@ -510,6 +660,7 @@ class StandaloneEvalView_v2(APIView):
                     trace_eval=trace_eval,
                     custom_eval_name=custom_eval_name,
                     span_id=span_id,
+                    **sync_hook,
                 )
                 output_entries = [{"evaluations": [result]}]
 
@@ -528,14 +679,7 @@ class StandaloneEvalView_v2(APIView):
             return self._gm.success_response(output_entries)
 
         except StandaloneEvaluationError as e:
-            from model_hub.utils.jev_templates import jev_error_response
-
-            # A failed Jev run carries its typed code (JEV_MODEL_UNKNOWN,
-            # JEV_KEY_INVALID, ...) and fixed text, not the generic "invalid".
-            jev_error = jev_error_response(e)
-            if jev_error is not None:
-                return jev_error
-            return self._gm.bad_request(str(e))
+            return _standalone_error_response(self._gm, e)
 
         except EvaluationDenied as denial:
             logger.warning("sdk_evaluation_denied", code=denial.code)

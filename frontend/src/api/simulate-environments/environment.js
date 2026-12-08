@@ -266,6 +266,11 @@ export function harnessEnvState(item, world) {
   };
 }
 
+// A design is built by the builder with no agent; once an agent is connected onto it
+// (`release_composition`) it is a regular environment.
+export const designOf = (metadata) =>
+  (!metadata?.release_composition && metadata?.design) || null;
+
 // Map a harness job detail into the environment record the workspace reads. The
 // world fields are whatever the run's own stage outputs carry, and nothing else:
 // a real environment is never filled in from a fixture, so a field the run has
@@ -278,7 +283,7 @@ export function harnessJobToEnvironment(item) {
   const env = {
     id: job.job_id,
     supportsEvidenceImports: !(
-      job.metadata?.design || job.metadata?.adaptation
+      designOf(job.metadata) || job.metadata?.adaptation
     ),
     name: environmentName(job),
     agentType: agentTypeFor(item?.credentials?.detected_connectors),
@@ -301,7 +306,7 @@ export function harnessJobToEnvironment(item) {
     stageOutputs: item?.stage_outputs,
     parallelism: item?.parallelism || null,
     // Whether this environment shows its version history ({enabled, nudges_enabled}).
-    versioning: job.metadata?.design
+    versioning: designOf(job.metadata)
       ? { ...item?.versioning, enabled: false }
       : item?.versioning || null,
     tools: world.tools,

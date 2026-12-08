@@ -1,11 +1,16 @@
 import PropTypes from "prop-types";
-import { Box } from "@mui/material";
-import { verificationModeLabelOf, worldRuntimeLabelOf } from "./benchmarkCopy";
+import { Box, Tooltip } from "@mui/material";
+import {
+  verificationModeDescriptionOf,
+  verificationModeLabelOf,
+  worldRuntimeDescriptionOf,
+  worldRuntimeLabelOf,
+} from "./benchmarkCopy";
 
 /**
- * Renders the parity verification mode label (e.g. "Live upstream world replay")
- * and, when present, a human-readable world runtime suffix with the raw runtime
- * identifier exposed via title tooltip.
+ * Renders the parity verification mode label (e.g. "Live upstream world replay"
+ * or "Bundled reference suite") and, when present, a human-readable world
+ * runtime suffix with accessible MUI Tooltips explaining both values.
  */
 export default function VerificationModeValue({
   verificationMode,
@@ -14,21 +19,49 @@ export default function VerificationModeValue({
   const label = verificationModeLabelOf(verificationMode);
   if (!label) return null;
 
+  const modeDescription = verificationModeDescriptionOf(verificationMode);
   const runtimeLabel = worldRuntime
     ? worldRuntimeLabelOf(worldRuntime) || worldRuntime
+    : null;
+  const runtimeDescription = worldRuntime
+    ? worldRuntimeDescriptionOf(worldRuntime) ||
+      `Runtime identifier: ${worldRuntime}`
     : null;
 
   return (
     <>
-      <span>{label}</span>
+      {modeDescription ? (
+        <Tooltip title={modeDescription} describeChild placement="top">
+          <Box
+            component="span"
+            tabIndex={0}
+            sx={{
+              textDecoration: "underline dotted",
+              textUnderlineOffset: "2px",
+            }}
+          >
+            {label}
+          </Box>
+        </Tooltip>
+      ) : (
+        <span>{label}</span>
+      )}
       {runtimeLabel && (
-        <Box
-          component="span"
-          title={worldRuntime}
-          sx={{ typography: "s3", color: "text.tertiary" }}
-        >
-          {` · ${runtimeLabel}`}
-        </Box>
+        <Tooltip title={runtimeDescription} describeChild placement="top">
+          <Box
+            component="span"
+            tabIndex={0}
+            data-world-runtime={worldRuntime}
+            sx={{
+              typography: "s3",
+              color: "text.tertiary",
+              textDecoration: "underline dotted",
+              textUnderlineOffset: "2px",
+            }}
+          >
+            {` · ${runtimeLabel}`}
+          </Box>
+        </Tooltip>
       )}
     </>
   );

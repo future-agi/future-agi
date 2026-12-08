@@ -25,7 +25,9 @@ const inEnv = (fix: AgentFixRunApi, env: typeof BOOKING, id: string) => ({
 });
 
 // Newest first, as the server lists them: two environments, interleaved.
-const ready = FIX_RUN_FIXTURES.find((f: AgentFixRunApi) => f.state === "ready");
+const ready = FIX_RUN_FIXTURES.find(
+  (f: AgentFixRunApi) => f.state === "ready",
+)!;
 const ALL = [
   inEnv(ready, BOOKING, "fix-b2"),
   inEnv(ready, RETURNS, "fix-r1"),

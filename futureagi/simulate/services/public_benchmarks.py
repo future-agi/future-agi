@@ -77,6 +77,9 @@ from simulate.services.public_benchmark_runtime import (
     REFERENCE_AGENT_NAME as REFERENCE_AGENT_NAME,
 )
 from simulate.services.public_benchmark_runtime import (
+    SOURCE_MODE_BUNDLED_SUITE as SOURCE_MODE_BUNDLED_SUITE,
+)
+from simulate.services.public_benchmark_runtime import (
     SOURCE_MODE_PINNED_ARCHIVE as SOURCE_MODE_PINNED_ARCHIVE,
 )
 from simulate.services.public_benchmark_runtime import (
@@ -90,13 +93,28 @@ from simulate.services.public_benchmark_runtime import (
     safe_task_slug,
 )
 from simulate.services.public_benchmark_runtime import (
+    VERIFICATION_MODE_BUNDLED_SUITE as VERIFICATION_MODE_BUNDLED_SUITE,
+)
+from simulate.services.public_benchmark_runtime import (
     VERIFICATION_MODE_LIVE_WORLD_REPLAY as VERIFICATION_MODE_LIVE_WORLD_REPLAY,
+)
+from simulate.services.public_benchmark_runtime import (
+    WORLD_RUNTIME_CONTAINER_SHELL as WORLD_RUNTIME_CONTAINER_SHELL,
+)
+from simulate.services.public_benchmark_runtime import (
+    WORLD_RUNTIME_FUNCTION_CALLING as WORLD_RUNTIME_FUNCTION_CALLING,
+)
+from simulate.services.public_benchmark_runtime import (
+    WORLD_RUNTIME_SWE_REPO_PATCH as WORLD_RUNTIME_SWE_REPO_PATCH,
 )
 from simulate.services.public_benchmark_runtime import (
     WORLD_RUNTIME_TAU2_BENCH as WORLD_RUNTIME_TAU2_BENCH,
 )
 from simulate.services.public_benchmark_runtime import (
     WORLD_RUNTIME_TAU_BENCH as WORLD_RUNTIME_TAU_BENCH,
+)
+from simulate.services.public_benchmark_runtime import (
+    WORLD_RUNTIME_VERIFIABLE_REASONING as WORLD_RUNTIME_VERIFIABLE_REASONING,
 )
 
 logger = structlog.get_logger(__name__)
@@ -191,6 +209,9 @@ class BenchmarkSpec:
     llm_judged_checks: tuple[str, ...] = ()
     non_deterministic_pinning: dict[str, Any] | None = None
     determinism_note: str = _DETERMINISTIC_NOTE
+    category: str = "customer_service"
+    runner_kind: str = "stateful_tool_world"
+    world_runtime: str | None = None
 
     def revision_info(self, revision: str) -> BenchmarkRevision | None:
         for entry in self.available_revisions:
@@ -219,6 +240,9 @@ class BenchmarkSpec:
             "name": self.name,
             "family": self.family,
             "domain": self.domain,
+            "category": self.category,
+            "runner_kind": self.runner_kind,
+            "world_runtime": self.world_runtime,
             "modality": self.modality,
             "agent_type": self.agent_type,
             "description": self.description,
@@ -377,6 +401,13 @@ def _spec_from_catalog_entry(entry: Mapping[str, Any]) -> BenchmarkSpec:
             dict(pinning) if isinstance(pinning, Mapping) else None
         ),
         determinism_note=str(entry.get("determinism_note") or _DETERMINISTIC_NOTE),
+        category=str(entry.get("category") or "customer_service"),
+        runner_kind=str(entry.get("runner_kind") or "stateful_tool_world"),
+        world_runtime=(
+            str(entry["world_runtime"])
+            if entry.get("world_runtime") is not None
+            else None
+        ),
     )
 
 
@@ -408,6 +439,16 @@ _PUBLIC_BENCHMARK_SPECS: tuple[BenchmarkSpec, ...] = _load_public_benchmark_spec
 _PUBLIC_BENCHMARK_BY_ID: dict[str, BenchmarkSpec] = {
     spec.id: spec for spec in _PUBLIC_BENCHMARK_SPECS
 }
+
+_BENCHMARK_ID_ALIASES: dict[str, str] = {
+    "tau2-bench-telecom": "tau2-bench",
+}
+
+
+def _resolve_public_benchmark_spec(benchmark_id: str) -> BenchmarkSpec | None:
+    normalized = str(benchmark_id or "").strip()
+    canonical = _BENCHMARK_ID_ALIASES.get(normalized, normalized)
+    return _PUBLIC_BENCHMARK_BY_ID.get(canonical)
 
 
 # --- Org-scoped private benchmark repository listings ------------------------------------------
@@ -474,6 +515,9 @@ def _private_spec_from_listing(row: HarnessPrivateBenchmarkListing) -> Benchmark
             "Graded by the private repository's pinned test harness once repository "
             "access is connected."
         ),
+        category="custom",
+        runner_kind="custom_private",
+        world_runtime=None,
     )
 
 
@@ -531,19 +575,18 @@ def _org_private_benchmark_specs(organization: Any) -> list[BenchmarkSpec]:
 def _default_source_mode(spec: BenchmarkSpec) -> str | None:
     if any(rev.pinned_archive_url for rev in spec.available_revisions):
         return SOURCE_MODE_PINNED_ARCHIVE
-    return None
+    if spec.family == "private" or spec.id == "terminal-bench":
+        return None
+    return SOURCE_MODE_BUNDLED_SUITE
 
 
 def _default_world_runtime(spec: BenchmarkSpec) -> str | None:
-    if spec.id in ("tau-bench-retail", "tau-bench-airline"):
-        return WORLD_RUNTIME_TAU_BENCH
-    if spec.id == "tau2-bench":
-        return WORLD_RUNTIME_TAU2_BENCH
-    return None
+    return spec.world_runtime
 
 
 def _test_tasks_for_spec(spec: BenchmarkSpec) -> list[str]:
     """Official held-out test task IDs for ``spec`` (never placed in TRAIN)."""
+    test_total = int(spec.default_splits.get("test") or spec.upstream_total_tasks)
     seen: set[str] = set()
     ordered: list[str] = []
     for tid in spec.sample_tasks:
@@ -552,13 +595,13 @@ def _test_tasks_for_spec(spec: BenchmarkSpec) -> list[str]:
             ordered.append(tid)
     prefix = spec.domain
     idx = 1
-    while len(ordered) < spec.upstream_total_tasks:
+    while len(ordered) < test_total:
         candidate = f"{prefix}-{idx}"
         if candidate not in seen:
             seen.add(candidate)
             ordered.append(candidate)
         idx += 1
-    return ordered[: spec.upstream_total_tasks]
+    return ordered[:test_total]
 
 
 def _train_tasks_for_spec(spec: BenchmarkSpec) -> list[str]:
@@ -624,7 +667,7 @@ def _frozen_summary(
 
 def get_benchmark_spec(benchmark_id: str, *, organization: Any = None) -> BenchmarkSpec:
     normalized = str(benchmark_id or "").strip()
-    spec = _PUBLIC_BENCHMARK_BY_ID.get(normalized)
+    spec = _resolve_public_benchmark_spec(normalized)
     if spec is not None:
         return spec
     if organization is not None:
@@ -791,6 +834,8 @@ def serialize_benchmark_import(
         "grader_label": spec.grader_label,
         "metric_name": spec.metric_name,
         "agent_type": spec.agent_type,
+        "category": spec.category,
+        "runner_kind": spec.runner_kind,
         "source_mode": source_mode,
         "world_runtime": world_runtime,
         **spec.determinism_metadata(repeats=benchmark_import.repeats),
@@ -1792,6 +1837,8 @@ def finalize_locked_benchmark_import(
 
     benchmark_metadata = {
         "source": "public_benchmark",
+        "category": spec.category,
+        "runner_kind": spec.runner_kind,
         "source_mode": source_mode,
         "world_runtime": world_runtime,
         "import_id": str(locked_import.id),
@@ -2014,7 +2061,7 @@ def grade_benchmark_trial(
     """
     meta = benchmark_release_metadata(environment_job)
     spec = (
-        _PUBLIC_BENCHMARK_BY_ID.get(str(meta.get("benchmark_id") or ""))
+        _resolve_public_benchmark_spec(str(meta.get("benchmark_id") or ""))
         if meta is not None
         else None
     )
@@ -2063,9 +2110,18 @@ def benchmark_release_metadata(job: HostedHarnessJob | None) -> dict[str, Any] |
     release = metadata.get("benchmark_release")
     if isinstance(release, dict) and release.get("benchmark_id"):
         copied = dict(release)
+        spec = _resolve_public_benchmark_spec(str(copied["benchmark_id"]))
         raw_parity = copied.get("parity")
         parity: Mapping[str, Any] = (
             raw_parity if isinstance(raw_parity, Mapping) else {}
+        )
+        copied.setdefault(
+            "category",
+            spec.category if spec is not None else "",
+        )
+        copied.setdefault(
+            "runner_kind",
+            spec.runner_kind if spec is not None else "",
         )
         copied.setdefault(
             "source_mode",
@@ -2086,12 +2142,19 @@ def benchmark_release_summary_for_release(
     raw_parity = manifest.get("parity")
     parity: Mapping[str, Any] = raw_parity if isinstance(raw_parity, Mapping) else {}
     benchmark_id = str(manifest["benchmark_id"])
+    spec = _resolve_public_benchmark_spec(benchmark_id)
     raw_upstream_total = manifest.get("upstream_total_tasks")
     if raw_upstream_total is None:
-        spec = _PUBLIC_BENCHMARK_BY_ID.get(benchmark_id)
         raw_upstream_total = spec.upstream_total_tasks if spec is not None else None
     return {
         "source": "public_benchmark",
+        "category": str(
+            manifest.get("category") or (spec.category if spec is not None else "")
+        ),
+        "runner_kind": str(
+            manifest.get("runner_kind")
+            or (spec.runner_kind if spec is not None else "")
+        ),
         "source_mode": manifest.get("source_mode")
         or parity.get("source_mode")
         or SOURCE_MODE_PINNED_ARCHIVE,
@@ -2170,7 +2233,7 @@ def superseded_latest_environment_ids(
         meta = benchmark_release_metadata(job)
         if meta is None:
             continue
-        spec = _PUBLIC_BENCHMARK_BY_ID.get(str(meta.get("benchmark_id") or ""))
+        spec = _resolve_public_benchmark_spec(str(meta.get("benchmark_id") or ""))
         if (
             spec is None
             or str(meta.get("upstream_revision") or "") == spec.latest_revision
@@ -2206,7 +2269,7 @@ def benchmark_upstream_update(
     meta = benchmark_release_metadata(job)
     if meta is None or job is None:
         return None
-    spec = _PUBLIC_BENCHMARK_BY_ID.get(str(meta.get("benchmark_id") or ""))
+    spec = _resolve_public_benchmark_spec(str(meta.get("benchmark_id") or ""))
     if spec is None:
         return None
     current_revision = str(meta.get("upstream_revision") or "")
@@ -2291,6 +2354,8 @@ def _extract_grader_verdict(
     row: Any, expected_grader_kind: str
 ) -> Mapping[str, Any] | None:
     """Extract dedicated benchmark grader verdict from a trial row; NEVER read Future AGI result_outcome."""
+    if not expected_grader_kind:
+        return None
     candidates: list[Any] = []
     if isinstance(row, Mapping):
         if "benchmark_grader" in row:
@@ -2342,7 +2407,8 @@ def compute_run_official_benchmark_score(
     if meta is None:
         return None
 
-    expected_grader_kind = str(meta["grader_kind"])
+    expected_grader_kind = str(meta.get("grader_kind") or "").strip()
+    grader_label = str(meta.get("grader_label") or "benchmark grader")
     metric_name = str(meta.get("metric_name") or "pass@1")
     k = int(repeats if repeats is not None else meta.get("repeats") or 1)
 
@@ -2419,7 +2485,7 @@ def compute_run_official_benchmark_score(
         score: float | None = None
         grading_status = "ungraded"
         note = (
-            f"No {meta['grader_label']} verdicts recorded yet for this run. "
+            f"No {grader_label} verdicts recorded yet for this run. "
             "Official benchmark scores never fall back to Future AGI evaluations."
         )
     elif graded_tasks < total_tasks:
@@ -2439,7 +2505,7 @@ def compute_run_official_benchmark_score(
         )
         note = (
             f"Official {meta['benchmark_name']} {metric_name} (k={k}) score computed "
-            f"exclusively by {meta['grader_label']}, kept separate from Future AGI evaluations. "
+            f"exclusively by {grader_label}, kept separate from Future AGI evaluations. "
             f"{user_sim_disclosure}"
         )
 
@@ -2451,7 +2517,7 @@ def compute_run_official_benchmark_score(
         "release_id": str(meta["release_id"]),
         "upstream_revision": str(meta["upstream_revision"]),
         "grader_kind": expected_grader_kind,
-        "grader_label": str(meta["grader_label"]),
+        "grader_label": grader_label,
         "metric_name": metric_name,
         "repeats": k,
         "score": score,

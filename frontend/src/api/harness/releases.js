@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
@@ -9,11 +9,23 @@ import { officialBenchmarkScoreFromApi } from "src/api/harness/publicBenchmarks.
 export const listHarnessReleases = async () =>
   (await axios.get(apiPath("/simulate/api/harness-releases/"))).data;
 
-// Takes `{suite_id, agent_version_id, agent, name, idempotency_key}` and answers 202 with the
+// Takes `{suite_id | environment_id, agent_version_id, agent, name, idempotency_key}` and answers 202 with the
 // hosted job it started; a completed adaptation creates the composed environment.
 export const createHarnessAdaptation = async (payload) =>
   (await axios.post(apiPath("/simulate/api/harness-adaptations/"), payload))
     .data;
+
+// Connects an agent version onto a Build from scratch environment in place: the same adaptation
+// sent with `environment_id`, whose composition, once approved, is that environment.
+export function useConnectAgentInPlace() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: createHarnessAdaptation,
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: ["harness-jobs"] }),
+    meta: { errorHandled: true },
+  });
+}
 
 // Takes `{suite_id, name, change, idempotency_key}` (no agent) and answers 202 with the
 // job that builds a private copy of the ready world with the change; the builder starts from it.
@@ -103,6 +115,13 @@ export const fitHarnessRelease = async (payload) =>
   (await axios.post(apiPath("/simulate/api/harness-releases/fit/"), payload))
     .data;
 
+// A code agent's tools are read from its code a few minutes after it connects; until then the
+// fit refuses with this code, so it's asked again for up to 10 minutes.
+const FIT_READ_POLL_MS = 10000;
+const FIT_READ_POLLS = 60;
+export const fitStillReading = (error, errorCount) =>
+  error?.error === "agent_tools_unavailable" && errorCount < FIT_READ_POLLS;
+
 export function useHarnessReleaseFit({ suiteId, agentVersionId, pairing }) {
   return useQuery({
     queryKey: ["harness-release-fit", suiteId, agentVersionId, pairing || null],
@@ -121,6 +140,10 @@ export function useHarnessReleaseFit({ suiteId, agentVersionId, pairing }) {
         ? previous
         : undefined,
     retry: false,
+    refetchInterval: ({ state }) =>
+      fitStillReading(state.error, state.errorUpdateCount)
+        ? FIT_READ_POLL_MS
+        : false,
     meta: { errorHandled: true },
   });
 }

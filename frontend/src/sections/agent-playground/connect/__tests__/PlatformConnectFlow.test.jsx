@@ -101,6 +101,39 @@ describe("PlatformConnectFlow", () => {
     );
   });
 
+  it("saves a Retell chat agent with no call details and hands it back", async () => {
+    mockPost.mockResolvedValue({
+      data: { agent: { id: "agent-9", agent_name: "Returns line" } },
+    });
+    const onConnected = vi.fn();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <PlatformConnectFlow
+          platform="retell"
+          agentType="text"
+          onConnected={onConnected}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.queryByPlaceholderText(/Number to call/)).toBeNull();
+    type("Agent name", "Returns line");
+    type("Chat agent ID", "agent_123");
+    typeSecret("Retell API key", "key_test");
+    fireEvent.click(connect());
+
+    await waitFor(() =>
+      expect(onConnected).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "agent-9", name: "Returns line" }),
+      ),
+    );
+    const body = mockPost.mock.calls[0][1];
+    expect(body).toMatchObject({ agent_type: "text", provider: "retell" });
+    expect(body.inbound).toBeUndefined();
+    expect(body.contact_number).toBeUndefined();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
   it("sends one request for two clicks in the same tick", async () => {
     mockPost.mockReturnValue(new Promise(() => {}));
     renderFlow("vapi");
@@ -334,18 +367,95 @@ describe("PlatformConnectFlow", () => {
     );
   });
 
-  it("holds a number the agent API won't save, and says why", () => {
+  it("asks a phone agent for no tracing project and reserves none", async () => {
+    mockPost.mockResolvedValue({ data: { agent: { id: "agent-8" } } });
+    renderFlow("phone");
+
+    expect(screen.queryByTestId("connect-tracing-project-line")).toBeNull();
+    expect(screen.queryByTestId("hosted-observability-row")).toBeNull();
+    type("Agent name", "Front desk");
+    type("System prompt", "You answer front desk calls.");
+    fireEvent.change(screen.getByPlaceholderText(/Number to call/), {
+      target: { value: "4155551234" },
+    });
+    fireEvent.click(connect());
+
+    await waitFor(() => expect(mockPost).toHaveBeenCalled());
+    const body = mockPost.mock.calls[0][1];
+    expect(body).not.toHaveProperty("reserve_project");
+    expect(body).not.toHaveProperty("production_project_id");
+    expect(body).not.toHaveProperty("production_project_name");
+    expect(body).not.toHaveProperty("observability_enabled");
+  });
+
+  it("still asks a LiveKit agent for its tracing project", () => {
+    renderFlow("livekit");
+    expect(
+      screen.getByTestId("connect-tracing-project-line"),
+    ).toBeInTheDocument();
+  });
+
+  it("uses the same E.164 phone error in the field and footer without contradictory 10–12 digit copy", () => {
     renderFlow("phone");
 
     type("Agent name", "Front desk");
+    type("System prompt", "Help callers.");
     fireEvent.change(screen.getByPlaceholderText(/Number to call/), {
-      target: { value: "+4915123456789" },
+      target: { value: "4155551234" },
     });
+    expect(connect()).toBeEnabled();
+
+    fireEvent.change(screen.getByPlaceholderText(/Number to call/), {
+      target: { value: "41555" },
+    });
+    expect(connect()).toBeDisabled();
+    expect(
+      screen.getAllByText(/Enter exactly 10 digits after \+1/).length,
+    ).toBeGreaterThan(0);
+    expect(
+      screen.queryByText(/Use 10–12 digits with the country code/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("lets a standalone Retell AI connect choose Chat and submits agent_type text", async () => {
+    mockPost.mockResolvedValue({
+      data: {
+        exists: false,
+        agent: { id: "a-chat", agent_name: "Parcel Chat" },
+      },
+    });
+    renderFlow("retell");
+
+    fireEvent.click(screen.getByRole("tab", { name: "Chat" }));
+    type("Agent name", "Parcel Chat");
+    type("Chat agent ID", "agent_chat_1");
+    typeSecret("Retell API key", "key_chat");
+    fireEvent.click(connect());
+
+    await waitFor(() => expect(mockPost).toHaveBeenCalled());
+    const [, body] = mockPost.mock.calls[0];
+    expect(body.provider).toBe("retell");
+    expect(body.agent_type).toBe("text");
+  });
+
+  it("rejects insecure or malformed LiveKit URLs inline and accepts wss:// or https://", () => {
+    renderFlow("livekit");
+
+    type("Agent name", "LiveKit voice");
+    type("LiveKit agent name", "my-agent");
+    type("LiveKit URL", "http://insecure.example.invalid");
+    typeSecret("LiveKit API key", "key");
+    typeSecret("LiveKit API secret", "secret");
+    type("System prompt", "Help callers.");
 
     expect(connect()).toBeDisabled();
     expect(
-      screen.getByText("Use 10–12 digits with the country code"),
-    ).toBeInTheDocument();
+      screen.getAllByText(/LiveKit URL must start with wss:\/\/ or https:\/\//)
+        .length,
+    ).toBeGreaterThan(0);
+
+    type("LiveKit URL", "https://acme.livekit.cloud");
+    expect(connect()).toBeEnabled();
   });
 
   it("won't let a viewer connect", () => {

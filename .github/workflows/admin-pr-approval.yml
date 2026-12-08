@@ -6,11 +6,18 @@ name: Admin PR approval
 # the normal review requirement. Every merge to dev still goes through the
 # queue and its three required checks.
 #
+# Into dev only, a login in the repository variable AUTO_APPROVE_LOGINS
+# (separated by commas or spaces, any case) that has write or maintain access
+# counts as an admin here, for this approval and nothing else.
+#
 # pull_request_target runs this file from the base branch with no checkout,
-# so no pull request code executes here. Fork pull requests and drafts are
-# ignored. Both the author and the event's sender must be admins, so a push by
-# a non-admin to an admin's branch keeps the normal review. Dev dismisses stale
-# approvals on push, so each new head is approved again.
+# so no pull request code executes here. Fork pull requests, drafts and the
+# batch train's rollups are ignored: the train's own approve job judges a
+# rollup. A rollup is a pull request the train App authored, never one with
+# the devflow:rollup label or a chore/devflow-train-* branch: any writer can
+# set those. Both the author and the event's sender must qualify, so a push by
+# anyone else to a qualifying author's branch keeps the normal review. Dev
+# dismisses stale approvals on push, so each new head is approved again.
 #
 # The approval comes from the devflow approver GitHub App, never from
 # GITHUB_TOKEN: any workflow on any branch acts as github-actions[bot], so
@@ -30,7 +37,8 @@ name: Admin PR approval
 #   starts no base-controlled run, so the reviewer tool re-adds
 #   devflow:reviewed, and devflow-approval-sweep.yml re-decides every ten
 #   minutes. The admin rule keeps approving in every mode, and the devflow
-#   job never withdraws the admin rule's approval on an admin's pull request.
+#   job never withdraws the admin rule's approval on a qualifying author's
+#   pull request.
 on:
   pull_request_target:
     types:
@@ -56,7 +64,8 @@ jobs:
     if: >-
       contains(fromJSON('["opened", "reopened", "synchronize", "ready_for_review"]'), github.event.action) &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      !github.event.pull_request.draft
+      !github.event.pull_request.draft &&
+      !(github.event.pull_request.user.type == 'Bot' && github.event.pull_request.user.login == 'futureagi-devflow-train[bot]')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:
@@ -67,8 +76,9 @@ jobs:
       pull-requests: read
     outputs:
       approve: ${{ steps.check.outputs.approve }}
+      rule: ${{ steps.check.outputs.rule }}
     steps:
-      - name: Check that the author and the sender are repository admins
+      - name: Check that the author and the sender are admins or trusted authors
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
@@ -77,6 +87,7 @@ jobs:
           SENDER: ${{ github.event.sender.login }}
           BASE: ${{ github.event.pull_request.base.ref }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          AUTO_APPROVE_LOGINS: ${{ vars.AUTO_APPROVE_LOGINS }}
         run: |
           set -euo pipefail
           # Into main, only an admin's hotfix branch skips the second reviewer.
@@ -84,17 +95,30 @@ jobs:
             echo "$HEAD_REF is not a hotfix branch; normal review applies to main."
             exit 0
           fi
+          # The trusted-author list as ",login,login,": lower case, with any run
+          # of commas or whitespace as one separator. Logins hold neither, so a
+          # whole-login match below needs a comma on each side.
+          trusted=",$(printf '%s' "${AUTO_APPROVE_LOGINS:-}" | tr '[:upper:]' '[:lower:]' | tr -s '[:space:],' ','),"
           # Both the author and whoever triggered this event (on synchronize, the
-          # pusher) must be admins: a non-admin push to an admin's branch is
-          # reviewed normally.
+          # pusher) must qualify: anyone else's push to a qualifying author's
+          # branch is reviewed normally. The author's own rule names the approval.
+          rule=""
           for who in "$AUTHOR" "$SENDER"; do
             permission=$(gh api "repos/$REPO/collaborators/$who/permission" --jq .permission)
-            if [[ $permission != admin ]]; then
-              echo "$who has $permission permission; normal review applies."
+            login=$(printf '%s' "$who" | tr '[:upper:]' '[:lower:]')
+            if [[ $permission == admin ]]; then
+              qualifies=admin
+            # The legacy permission field reads maintain as write.
+            elif [[ $BASE == dev && $permission == write && -n $login && $trusted == *",$login,"* ]]; then
+              qualifies=trusted
+            else
+              echo "$who has $permission permission and is not a trusted author here; normal review applies."
               exit 0
             fi
+            rule=${rule:-$qualifies}
           done
           echo "approve=true" >> "$GITHUB_OUTPUT"
+          echo "rule=$rule" >> "$GITHUB_OUTPUT"
 
   approve:
     needs: admin
@@ -104,7 +128,8 @@ jobs:
     concurrency:
       group: admin-pr-approval-${{ github.event.pull_request.number }}
       cancel-in-progress: true
-    # Only admin pull requests reach the key. No deployment record per run.
+    # Only admin and trusted-author pull requests reach the key. No deployment
+    # record per run.
     environment:
       name: devflow-approver
       deployment: false
@@ -133,8 +158,18 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RULE: ${{ needs.admin.outputs.rule }}
         run: |
           set -euo pipefail
+          # devflow_approval.py keeps exactly these bodies (RULE_BODIES).
+          case $RULE in
+            admin) body="Approved automatically: the author is a repository admin. The change still lands only through its branch's required checks." ;;
+            trusted) body="Approved automatically: the author is on the trusted-author list. The change still lands only through its branch's required checks." ;;
+            *)
+              echo "::error::Unknown approval rule '$RULE'. Nothing was approved."
+              exit 1
+              ;;
+          esac
           # Approve only the commit this event is about; a later push gets its own run.
           current=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)
           if [[ $current != "$HEAD_SHA" ]]; then
@@ -143,7 +178,7 @@ jobs:
           fi
           gh api -X POST "repos/$REPO/pulls/$PR/reviews" \
             -f commit_id="$HEAD_SHA" -f event=APPROVE \
-            -f body="Approved automatically: the author is a repository admin. The change still lands only through its branch's required checks." \
+            -f body="$body" \
             --jq '"approved \(.commit_id)"'
 
   devflow:
@@ -153,6 +188,7 @@ jobs:
       github.event.pull_request.base.ref == 'dev' &&
       (vars.APPROVAL_MODE == 'devflow' || vars.APPROVAL_MODE == 'observe') &&
       github.event.pull_request.head.repo.full_name == github.repository &&
+      !(github.event.pull_request.user.type == 'Bot' && github.event.pull_request.user.login == 'futureagi-devflow-train[bot]') &&
       !(contains(fromJSON('["labeled", "unlabeled"]'), github.event.action) && github.event.sender.type == 'Bot')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -200,4 +236,5 @@ jobs:
           APPROVAL_MODE: ${{ vars.APPROVAL_MODE }}
           APPROVAL_MODE_TIGHT: ${{ vars.APPROVAL_MODE_TIGHT }}
           DEVFLOW_APPROVER_BOT: ${{ vars.DEVFLOW_APPROVER_BOT }}
+          AUTO_APPROVE_LOGINS: ${{ vars.AUTO_APPROVE_LOGINS }}
         run: python3 -I .github/scripts/devflow_approval.py --repo "$REPO" --pr "$PR" --mode "$APPROVAL_MODE"
