@@ -22,6 +22,7 @@ from mcp.types import CallToolResult, TextContent
 from starlette.applications import Starlette
 from starlette.responses import JSONResponse
 from starlette.routing import Route
+from starlette.types import ASGIApp
 
 from mcp_server.api_executor import (
     APIExecutionError,
@@ -464,7 +465,7 @@ async def call_generated_tool(name: str, arguments: dict):
 
 _streamable_app = None
 _session_manager = None
-_oauth_app = None
+_oauth_app: ASGIApp | None = None
 
 
 class _OAuthRegistrationJSONErrorMiddleware:
