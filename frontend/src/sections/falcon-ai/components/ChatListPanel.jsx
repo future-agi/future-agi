@@ -243,6 +243,18 @@ export default function ChatListPanel() {
       useFalconStore.getState().setShowCustomize(false);
       if (isOnFalconPage)
         navigate(`/dashboard/falcon-ai/${id}`, { replace: true });
+      // The stream check runs alongside the history lookup and is applied
+      // as soon as it resolves, so a slow or failed message fetch cannot
+      // hide a still-running reply (or its Stop). A late response for a
+      // chat the user has already left must not overwrite the selection.
+      checkStreamStatus(id)
+        .catch(() => null)
+        .then((s) => {
+          if (useFalconStore.getState().currentConversationId !== id) return;
+          // Only a reply that is still being generated locks the composer;
+          // "done", "error", "cancelled" and "none" mean the chat is idle.
+          setStreaming(s?.result?.stream_status === "running", null);
+        });
       try {
         const data = await getConversation(id);
         const conv = data.result || data;
@@ -253,14 +265,8 @@ export default function ChatListPanel() {
           completion_card: m.completion_card || null,
           created_at: m.created_at,
         }));
-        setMessages(msgs);
-        try {
-          const s = await checkStreamStatus(id);
-          // Only a reply that is still being generated locks the composer;
-          // "done", "error", "cancelled" and "none" mean the chat is idle.
-          setStreaming(s.result?.stream_status === "running", null);
-        } catch {
-          /* non-critical */
+        if (useFalconStore.getState().currentConversationId === id) {
+          setMessages(msgs);
         }
       } catch {
         /* failed */
@@ -531,10 +537,7 @@ export default function ChatListPanel() {
           },
         }}
       >
-        <MenuItem
-          onClick={handleRename}
-          sx={{ py: 0.75, gap: 1.5 }}
-        >
+        <MenuItem onClick={handleRename} sx={{ py: 0.75, gap: 1.5 }}>
           <Iconify
             icon="solar:pen-linear"
             width={16}
@@ -542,10 +545,7 @@ export default function ChatListPanel() {
           />
           Rename
         </MenuItem>
-        <MenuItem
-          onClick={handleDelete}
-          sx={{ py: 0.75, gap: 1.5 }}
-        >
+        <MenuItem onClick={handleDelete} sx={{ py: 0.75, gap: 1.5 }}>
           <Iconify icon="solar:trash-bin-trash-linear" width={16} />
           Delete
         </MenuItem>
