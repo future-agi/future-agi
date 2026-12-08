@@ -77,7 +77,7 @@ class _ProtocolReply(BaseContentNegotiation):
 
 class _HasOrgApiKey(BasePermission):
     message = (
-        "RL tools require API key authentication; "
+        "RL endpoints require API key authentication; "
         "OAuth and browser-session bearer tokens are not accepted."
     )
 
