@@ -656,11 +656,6 @@ function DraggableWidgetCard({
               />
             ) : (
               <WidgetChart
-                key={`${widget.id}${
-                  globalDateRange
-                    ? `:${globalDateRange.start}:${globalDateRange.end}`
-                    : ""
-                }`}
                 widget={widget}
                 dashboardId={dashboardId}
                 globalDateRange={globalDateRange}
@@ -774,7 +769,18 @@ export default function DashboardDetailView() {
   const [customDateRange, setCustomDateRange] = useState(null); // [start, end]
   const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
   const customDateAnchorRef = useRef(null);
-  const [appliedDatePreset, setAppliedDatePreset] = useState(datePreset);
+  // The applied preset and the time its relative range is resolved from.
+  // Refresh moves that time to now; custom and Default ranges ignore it.
+  const [appliedDate, setAppliedDate] = useState(() => ({
+    preset: datePreset,
+    reference: new Date(),
+  }));
+  const setAppliedDatePreset = (preset) => {
+    const reference = new Date();
+    setAppliedDate((current) =>
+      current.preset === preset ? current : { preset, reference },
+    );
+  };
   const presetTimerRef = useRef(null);
   useEffect(() => () => clearTimeout(presetTimerRef.current), []);
 
@@ -800,8 +806,13 @@ export default function DashboardDetailView() {
   };
 
   const globalDateRange = useMemo(
-    () => resolveGlobalDateRange(appliedDatePreset, customDateRange),
-    [appliedDatePreset, customDateRange],
+    () =>
+      resolveGlobalDateRange(
+        appliedDate.preset,
+        customDateRange,
+        appliedDate.reference,
+      ),
+    [appliedDate, customDateRange],
   );
 
   // Widget context menu
@@ -880,6 +891,14 @@ export default function DashboardDetailView() {
     refreshFailedRef.current = false;
     refreshPausedRef.current = false;
     refreshTimesRef.current = [];
+    // Re-anchor the applied relative preset; a pending selection still
+    // applies on its own timer.
+    const reference = new Date();
+    setAppliedDate((current) =>
+      current.preset && current.preset !== "custom"
+        ? { ...current, reference }
+        : current,
+    );
     setIsRefreshing(true);
     setRefreshRequestId(refreshSequenceRef.current);
   }, [widgets]);
