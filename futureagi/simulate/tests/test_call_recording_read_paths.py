@@ -4,9 +4,10 @@ Where the environment that owns a run keeps no recordings, the call detail,
 the call lists, rerun snapshots and the CSV export serve no recording URL of
 its calls: ``audio_url`` and every recording field read empty, ``recordings``
 reads empty, and the recording entries of the provider data and metadata are
-left out. Everything else about the call is served as before. A run kept at a
-level that keeps recordings, and a run no environment owns, are unchanged. A
-list page asks for the level once, not once per row.
+left out (``CallExecutionSerializer`` leaves every URL in them out). Everything
+else about the call is served as before. A run kept at a level that keeps
+recordings, and a run no environment owns, are unchanged. A list page asks
+for the level once, not once per row.
 """
 
 import json
@@ -204,15 +205,12 @@ def test_call_serializer_serves_no_recording_where_none_is_kept(
     assert data["recording_url"] is None
     assert data["stereo_recording_url"] is None
     _assert_no_recording(data)
-    # Only the recordings are left out: the rest of the call is served.
+    # Only the URLs are left out: the rest of the call is served.
     for key, value in KEPT_METADATA.items():
         assert data["call_metadata"][key] == value
     assert data["call_metadata"]["harness_outcome_status"] == "completed"
     assert data["provider_call_data"]["vapi"]["endedReason"] == "customer-ended-call"
-    assert (
-        data["provider_call_data"]["vapi"]["webCallUrl"]
-        == "https://provider.example.test/web-call"
-    )
+    assert data["provider_call_data"]["vapi"]["webCallUrl"] == ""
     # The call itself is left as it is.
     call.refresh_from_db()
     assert call.recording_url == RECORDING_URL
@@ -597,10 +595,8 @@ def test_the_same_recording_under_any_key_is_withheld(organization, workspace, l
     _assert_no_recording(data)
     assert "input_audio" not in data["call_metadata"]
     assert data["call_metadata"]["attachments"] == ["notes.txt"]
-    assert (
-        data["call_metadata"]["other_audio"]
-        == "https://audio.example.test/not-this-call.wav"
-    )
+    # A URL that is no recording of the call is left out too.
+    assert data["call_metadata"]["other_audio"] == ""
 
 
 def test_a_primed_page_asks_nothing_more_per_row(
@@ -614,8 +610,9 @@ def test_a_primed_page_asks_nothing_more_per_row(
     # Rows as a list page fetches them: test executions not loaded.
     rows = list(CallExecution.objects.filter(id__in=list(expected)))
 
-    # One query for the rows' run tests, one for every run test's level.
-    with django_assert_num_queries(2):
+    # One query for the rows' run tests, one for every run test's level, each
+    # in a savepoint of its own (SAVEPOINT and RELEASE SAVEPOINT): 2 x 3.
+    with django_assert_num_queries(6):
         memo = prime_recordings_kept(rows)
     with django_assert_num_queries(0):
         answers = {row.id: call_recordings_kept(row, memo) for row in rows}
@@ -636,7 +633,8 @@ def test_a_provider_call_id_that_names_no_call_asks_one_query(
     unknown = [f"provider-{uuid.uuid4().hex}" for _ in range(3)]
     memo: dict = {}
 
-    with django_assert_num_queries(1):
+    # The one query, in a savepoint of its own (SAVEPOINT and RELEASE).
+    with django_assert_num_queries(3):
         found = resolve_provider_call_ids([*unknown, " ", None], organization, memo)
 
     assert found == {}

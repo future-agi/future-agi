@@ -128,7 +128,10 @@ from tracer.services.clickhouse.list_cursor import (
     snapshot_cursor_supported,
 )
 from tracer.services.clickhouse.list_page_contract import list_page_exactness
-from tracer.services.clickhouse.list_request_deadline import bounded_list_request
+from tracer.services.clickhouse.list_request_deadline import (
+    bounded_list_postgres_reads,
+    bounded_list_request,
+)
 from tracer.services.clickhouse.page_dedup import paginate_deduped
 from tracer.services.clickhouse.query_builders.base import NIL_UUID
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
@@ -185,9 +188,9 @@ from tracer.services.filter_principal_context import (
 )
 from tracer.services.observability_providers import ObservabilityService
 from tracer.services.simulation_recordings import (
+    RecordingLookupUnavailable,
     span_call_links,
     span_metadata_object,
-    voice_call_links,
 )
 from tracer.services.simulation_visibility import (
     SIMULATION_FILTER_EXCLUDE,
@@ -234,6 +237,11 @@ ERROR_RESPONSES = {
 TRACE_LIST_WALL_DEADLINE_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 TRACE_LIST_CANDIDATE_DEADLINE_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 TRACE_LIST_ENRICHMENT_TIMEOUT_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
+# The recording gate of a page of trace rows (the trace row list, the trace
+# comparison) runs under one wall of its own: each ClickHouse statement is
+# stopped by the server at what is left of it, no Postgres statement starts
+# after it, and a page whose gate does not finish within it is unavailable.
+TRACE_ROW_RECORDING_GATE_WALL_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 # A cursor page of the observe trace list stops acquiring rows here and
 # publishes the rows found so far plus a resumable checkpoint. Numbered pages,
 # the prototype list and voice lanes cannot resume, so they keep the candidate
@@ -315,6 +323,14 @@ class AnnotationScoreReadBoundExceeded(ReadDeadlineExceeded):
 
 class VoiceContentHydrationIncomplete(RuntimeError):
     """Exact selected voice-root content could not be reconstructed."""
+
+
+class TraceRowRecordingsUnavailable(RuntimeError):
+    """The recording gate of a page of trace rows did not finish.
+
+    A read failed or ran out of time, so no verdict was reached: the page is
+    unavailable rather than served.
+    """
 
 
 def _format_trace_list_created_at(value: datetime) -> str:
@@ -596,12 +612,33 @@ def _decode_projected_trace_attribute_value(raw_value: Any) -> Any:
         raise ValueError("invalid projected trace attribute JSON") from exc
 
 
-# The simulation call a voice call names, read by the one link resolver every
-# tracer read path shares (``tracer.services.simulation_recordings``): the
-# voice-call detail, its list and the list's CSV export read the link here,
-# and the recording gate of every surface reads the same sources and
-# spellings (``span_call_links``), so they cannot drift apart.
-_voice_call_links = voice_call_links
+_SIMULATOR_CALL_EXECUTION_KEYS = (
+    "fi.simulator.call_execution_id",
+    "fi.simulator.callExecutionId",
+    "call_execution_id",
+    "callExecutionId",
+)
+
+
+def _first_string_value(*sources, keys):
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+        for key in keys:
+            value = source.get(key)
+            if value not in (None, ""):
+                return str(value)
+
+        fi = source.get("fi")
+        if isinstance(fi, dict):
+            simulator = fi.get("simulator")
+            if isinstance(simulator, dict):
+                value = simulator.get("call_execution_id") or simulator.get(
+                    "callExecutionId"
+                )
+                if value not in (None, ""):
+                    return str(value)
+    return None
 
 
 def _is_uuid(value):
@@ -1227,12 +1264,13 @@ def _simulation_context_for_voice_call(
 ):
     """Return canonical simulator context for a voice trace, if one exists."""
 
-    call_execution_id, provider_call_id = _voice_call_links(
-        span_attributes=span_attributes,
-        eval_attributes=eval_attributes,
-        raw_log=raw_log,
-        metadata=metadata,
-        processed_log=processed_log,
+    call_execution_id = _first_string_value(
+        span_attributes,
+        eval_attributes,
+        raw_log,
+        metadata,
+        processed_log,
+        keys=_SIMULATOR_CALL_EXECUTION_KEYS,
     )
 
     call = None
@@ -1261,6 +1299,12 @@ def _simulation_context_for_voice_call(
                 )
 
     if call is None:
+        provider_call_id = None
+        if isinstance(processed_log, dict):
+            provider_call_id = processed_log.get("call_id")
+        if provider_call_id is None and isinstance(raw_log, dict):
+            provider_call_id = raw_log.get("id") or raw_log.get("call_id")
+
         if provider_call_id:
             try:
                 from simulate.models.test_execution import CallExecution
@@ -2190,6 +2234,20 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 trace_id=str(kwargs.get("pk") or ""),
                 outcome="unavailable",
                 error_code=exc.code,
+            )
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Trace details are temporarily unavailable. Please retry.",
+                code="service_unavailable",
+            )
+        except RecordingLookupUnavailable as exc:
+            # The recording verdict of the trace was not reached: the trace is
+            # unavailable, not served without it.
+            logger.warning(
+                "trace_detail_recordings_unavailable",
+                trace_id=str(kwargs.get("pk") or ""),
+                outcome="unavailable",
+                error_type=type(exc.__cause__ or exc).__name__,
             )
             return self._gm.custom_error_response(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -3455,10 +3513,15 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             if len(trace_comparisons) <= index:
                 index = 0
 
+            comparison = {} if len(trace_comparisons) == 0 else trace_comparisons[index]
+            # Each trace of the comparison served is served as the trace row
+            # list serves a row: without recordings where its trace is linked
+            # to a simulation call whose run keeps none, its spans and eval
+            # metrics included.
+            self._withhold_trace_rows(request, list(comparison.values()))
+
             response = {
-                "trace_comparison": (
-                    {} if len(trace_comparisons) == 0 else trace_comparisons[index]
-                ),
+                "trace_comparison": comparison,
                 "total_traces": len(trace_comparisons),
                 "index": index,
                 "total_eval_configs": total_eval_configs,
@@ -3466,6 +3529,12 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
 
             return self._gm.success_response(response)
 
+        except TraceRowRecordingsUnavailable:
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Trace comparison is temporarily unavailable. Please retry.",
+                code="service_unavailable",
+            )
         except Exception as e:
             logger.exception(f"Error in comparing the traces: {str(e)}")
 
@@ -4526,11 +4595,17 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
         # neither the provider fields nor any span of the call carry one. The
         # link is the call's own link or provider call id, a span attribute
         # of any of its spans, or the call found for the context above; every
-        # one of them belongs to this one call.
+        # one of them belongs to this one call. The metadata of the trace's
+        # Postgres trace row may link the call too, as the trace detail reads
+        # it. A withheld call is served with no URL at all, whether or not the
+        # organization is known and the links resolve, as the trace detail
+        # serves a withheld trace.
+        from simulate.utils.recording_visibility import withhold_every_url
         from tracer.services.simulation_recordings import (
             PageRecordingGate,
             request_organization,
             span_call_links,
+            trace_row_metadata,
         )
 
         # Every link and the provider call id are read by the resolver every
@@ -4545,21 +4620,29 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             raw_log=raw_log,
             processed_log=processed_log,
         )
+        gate_attributes = [
+            span_attrs,
+            *(span.get("span_attributes") for span in observation_span),
+        ]
+        gate_metadata = [metadata, *(span.get("metadata") for span in observation_span)]
+        trace_metadata = trace_row_metadata(trace_id, project_id)
+        if trace_metadata is not None:
+            # One more row with no attributes, as the trace detail adds it.
+            gate_attributes.append({})
+            gate_metadata.append(trace_metadata)
         recording_gate = PageRecordingGate(
             request_organization(request),
-            [span_attrs, *(span.get("span_attributes") for span in observation_span)],
+            gate_attributes,
             extra_call_ids=(
                 *own_call_ids,
                 simulation_context.get("call_execution_id"),
             ),
             provider_call_ids=(provider_call_id,),
-            span_metadata=[
-                metadata,
-                *(span.get("metadata") for span in observation_span),
-            ],
+            span_metadata=gate_metadata,
         )
         if recording_gate.withholds_any:
             recording_gate.withhold_all(result, span_attrs)
+            withhold_every_url(result)
         return self._gm.success_response(result)
 
     def _get_trace_id_by_index_observe_clickhouse(
@@ -7820,6 +7903,84 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 "Agent graph data could not be loaded",
                 code="server_error",
             )
+
+    def list(self, request, *args, **kwargs):
+        # A row of a trace linked to a simulation call whose run keeps no
+        # recordings is served without them, as the trace detail serves its
+        # header (``_withhold_trace_rows``). Where the gate fails or does not
+        # finish within its wall, the list is unavailable. (No docstring: it
+        # would become the API description.)
+        response = super().list(request, *args, **kwargs)
+        data = response.data
+        rows = data.get("results") if isinstance(data, dict) else data
+        try:
+            self._withhold_trace_rows(request, rows)
+        except TraceRowRecordingsUnavailable:
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Trace data is temporarily unavailable. Please retry.",
+                code="service_unavailable",
+            )
+        return response
+
+    def _withhold_trace_rows(self, request, rows):
+        """Serve serialized trace rows without recordings where their trace
+        is withheld (``withhold_trace_headers``), under one wall.
+
+        The spans of the rows' traces are read once, each ClickHouse
+        statement sent with what is left of ``TRACE_ROW_RECORDING_GATE_WALL_MS``
+        as its server-side execution cap. No Postgres lookup starts after the
+        wall, and each runs under its own statement timeout. A read that
+        fails or runs out of time, or a gate that ends past the wall, raises
+        ``TraceRowRecordingsUnavailable``: no row is served then. Changes the
+        rows in place.
+        """
+        from tracer.services.simulation_recordings import (
+            request_organization,
+            request_recording_memo,
+            withhold_trace_headers,
+        )
+
+        rows = [row for row in rows or () if isinstance(row, dict)]
+        if not rows:
+            return
+        deadline = ReadDeadline.start(TRACE_ROW_RECORDING_GATE_WALL_MS)
+
+        def _execute(query, params, statement_settings):
+            # Built only where the rows' traces are read. The server stops the
+            # statement at what is left of the wall.
+            cap_ms = deadline.remaining_ms(TRACE_LIST_ENRICHMENT_TIMEOUT_MS)
+            result = V2AnalyticsQueryService().execute_ch_query(
+                query,
+                params,
+                timeout_ms=cap_ms,
+                settings={**TRACE_LIST_READ_SETTINGS, **statement_settings},
+                server_execution_cap_ms=cap_ms,
+            )
+            return result.data or []
+
+        try:
+            with bounded_list_postgres_reads(deadline):
+                withhold_trace_headers(
+                    request_organization(request),
+                    rows,
+                    _execute,
+                    request_recording_memo(request),
+                )
+            deadline.remaining_ms(floor_ms=1)
+        except Exception as exc:
+            if not (
+                isinstance(exc, DatabaseError)
+                or is_clickhouse_api_read_unavailable_error(exc)
+            ):
+                raise
+            logger.warning(
+                "trace_row_recordings_unavailable",
+                error_type=type(exc).__name__,
+            )
+            raise TraceRowRecordingsUnavailable(
+                "trace row recordings unavailable"
+            ) from exc
 
 
 class UsersView(APIView):

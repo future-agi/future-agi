@@ -1114,35 +1114,109 @@ def test_a_span_linked_to_a_call_keeps_its_recordings_where_kept(
 
 
 @pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
-@pytest.mark.parametrize("link", ["random", "not-a-call-id", "other-org"])
-def test_a_span_whose_link_names_no_call_of_the_organization_is_left_as_it_is(
-    preview, call_execution, other_org_call, artifact_level, linked_span, level, link
+def test_a_span_whose_link_is_not_a_call_id_is_left_as_it_is(
+    preview, call_execution, artifact_level, linked_span, level
 ):
     artifact_level(level)
+
+    call_args, _ = preview(call_execution, **NO_CALL_ID, **linked_span("not-a-call-id"))
+
+    assert call_args.kwargs["span_context"]["recording_url"] == RECORDING_URL
+
+
+@pytest.mark.parametrize("link", ["random", "other-org"])
+def test_a_span_whose_call_id_names_no_call_of_the_organization_loses_every_url(
+    preview, call_execution, other_org_call, linked_span, link
+):
+    # The link cannot be checked: the span is handed over without its
+    # recordings, and with no URL at all.
     linked = {
         "random": str(uuid.uuid4()),
-        "not-a-call-id": "not-a-call-id",
         "other-org": str(other_org_call.id),
     }[link]
 
     call_args, _ = preview(call_execution, **NO_CALL_ID, **linked_span(linked))
 
-    assert call_args.kwargs["span_context"]["recording_url"] == RECORDING_URL
+    span_context = call_args.kwargs["span_context"]
+    assert "recording_url" not in span_context
+    assert "stereo_recording_url" not in span_context
+    assert "://" not in str(span_context)
+    assert "customer-ended-call" in span_context["span_attributes"]["raw_log"]
+    _assert_nothing_held_back_is_sent(str(span_context))
 
 
 @pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
 def test_an_unlinked_span_holding_the_named_calls_recording_is_still_refused(
     playground_post, call_execution, artifact_level, linked_span, level
 ):
-    # The link names no call, so the span is not changed; the check on the
-    # final inputs still refuses the run.
+    # The link is not a call id, so it names no call and the span is not
+    # changed; the check on the final inputs still refuses the run.
     artifact_level(level)
 
-    response, run_eval = playground_post(
-        call_execution, **linked_span(str(uuid.uuid4()))
-    )
+    response, run_eval = playground_post(call_execution, **linked_span("not-a-call-id"))
 
     _assert_refused(response, run_eval, level)
+
+
+@pytest.fixture
+def row_linked_span(monkeypatch, organization, workspace):
+    """Stand in for the trace store with a span that links no call itself,
+    whose trace's Postgres trace row links the given call id in its own
+    metadata; returns the request fields that name the span."""
+    from tracer.models.trace import Trace
+    from tracer.services.simulation_visibility import SIMULATION_MARK_KEY
+
+    project = Project.objects.create(
+        name=f"playground-row-linked-{uuid.uuid4()}",
+        organization=organization,
+        workspace=workspace,
+        model_type="GenerativeLLM",
+        trace_type="observe",
+    )
+
+    def seed(call_execution_id):
+        span = _linked_span(project, call_execution_id)
+        del span.span_attributes[SIMULATION_MARK_KEY]
+        Trace.objects.create(
+            id=span.trace_id,
+            project=project,
+            name="Voice trace",
+            metadata={"call_execution_id": str(call_execution_id)},
+        )
+        monkeypatch.setattr(
+            "tracer.services.clickhouse.v2.get_reader", lambda: _Reader(span)
+        )
+        monkeypatch.setattr(playground, "_chspan_to_eval_playground_view", lambda s: s)
+        return {"span_id": span.id}
+
+    return seed
+
+
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+def test_a_span_whose_trace_row_alone_links_the_call_is_handed_over_without_urls(
+    preview, call_execution, artifact_level, row_linked_span, level
+):
+    # No span links the call: its trace row does, in its own metadata. The
+    # run names no call, so the span context alone keeps the recordings out,
+    # and every other URL with them.
+    artifact_level(level)
+
+    call_args, _ = preview(
+        call_execution, **NO_CALL_ID, **row_linked_span(call_execution.id)
+    )
+
+    span_context = call_args.kwargs["span_context"]
+    assert "recording_url" not in span_context
+    assert "stereo_recording_url" not in span_context
+    assert "://" not in str(span_context)
+    assert "customer-ended-call" in span_context["span_attributes"]["raw_log"]
+    _assert_nothing_held_back_is_sent(str(span_context))
+    # A run that keeps its recordings is handed the span as it is read.
+    artifact_level("full")
+    call_args, _ = preview(
+        call_execution, **NO_CALL_ID, **row_linked_span(call_execution.id)
+    )
+    assert call_args.kwargs["span_context"]["recording_url"] == RECORDING_URL
 
 
 @pytest.fixture
@@ -1305,16 +1379,31 @@ def test_a_trace_whose_span_links_the_call_keeps_its_recordings_where_kept(
 
 
 @pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
-def test_a_trace_whose_span_links_no_call_of_the_organization_is_left_as_it_is(
+def test_a_trace_whose_span_link_is_not_a_call_id_is_left_as_it_is(
     preview, call_execution, artifact_level, linked_trace, level
 ):
     artifact_level(level)
 
     call_args, _ = preview(
-        call_execution, **NO_CALL_ID, **linked_trace(uuid.uuid4(), STEREO_URL)
+        call_execution, **NO_CALL_ID, **linked_trace("not-a-call-id", STEREO_URL)
     )
 
     assert call_args.kwargs["trace_context"]["output"] == STEREO_URL
+
+
+def test_a_trace_whose_span_call_id_names_no_call_of_the_organization_loses_every_url(
+    preview, call_execution, linked_trace
+):
+    # The link cannot be checked: the trace is handed over without the
+    # recordings, and with no URL at all.
+    call_args, _ = preview(
+        call_execution, **NO_CALL_ID, **linked_trace(uuid.uuid4(), STEREO_URL)
+    )
+
+    trace_context = call_args.kwargs["trace_context"]
+    assert "://" not in str(trace_context)
+    assert trace_context["metadata"]["note"] == "kept"
+    assert trace_context["name"] == "Voice trace"
 
 
 def test_span_for_run_leaves_flags_and_other_fields_in_place(

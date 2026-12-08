@@ -175,7 +175,9 @@ def without_span_recordings(span: dict, urls=()) -> dict:
     the recordings in ``span_attributes``, its ``raw_log`` included, are
     left out too, as is any value equal to one of the span's own recording
     URLs or of ``urls`` (keys, such as the linked call's own,
-    ``PageRecordingGate.call_urls``), whatever key holds it.
+    ``PageRecordingGate.call_urls``), whatever key holds it. Where ``urls``
+    holds ``EVERY_URL_KEY`` (a linked call id that names no call), every
+    URL is left out (``without_urls``).
     """
     from simulate.utils.recording_visibility import (
         recording_urls_in,
@@ -195,24 +197,33 @@ def _span_field(span, name):
     return getattr(span, name, None)
 
 
-def _span_gate(span: dict, organization, memo: dict | None, trace_spans=()):
+def _span_gate(
+    span: dict, organization, memo: dict | None, trace_spans=(), trace_metadata=None
+):
     """The recording gate of one span (or span context), as every tracer
     read path builds it: its links read by the shared resolver, its metadata
-    and lifted provider call id included, and the links of ``trace_spans``,
-    the spans of its trace, with theirs."""
+    and lifted provider call id included, the links of ``trace_spans``, the
+    spans of its trace, with theirs, and the link ``trace_metadata``, the
+    metadata of its trace's Postgres trace row (``trace_row_metadata``),
+    holds, as the trace detail reads it: one more row with no attributes."""
     from tracer.services.simulation_recordings import PageRecordingGate
 
+    attributes = [
+        span.get("span_attributes"),
+        *(_span_field(other, "span_attributes") for other in trace_spans),
+    ]
+    metadata = [
+        span.get("metadata"),
+        *(_span_field(other, "metadata") for other in trace_spans),
+    ]
+    if trace_metadata is not None:
+        attributes.append({})
+        metadata.append(trace_metadata)
     return PageRecordingGate(
         organization,
-        [
-            span.get("span_attributes"),
-            *(_span_field(other, "span_attributes") for other in trace_spans),
-        ],
+        attributes,
         provider_call_ids=(span.get("provider_call_id"),),
-        span_metadata=[
-            span.get("metadata"),
-            *(_span_field(other, "metadata") for other in trace_spans),
-        ],
+        span_metadata=metadata,
         memo=memo,
     )
 
@@ -233,14 +244,15 @@ def read_trace_spans(
 
     Bounded as the trace detail is (``trace_detail_reads._MAX_PHYSICAL_SPANS``,
     1000 spans): at most one span more than that is read. A trace with more
-    was not read whole, and a span not read may link a call: it raises
-    ``TraceSpansUnavailable`` where ``span`` (the span served) or a span read
-    names a call or a simulation mark, or else where ``organization`` has
-    any simulation call, or is unknown (``spans_may_link_a_call``, its one
-    query kept in ``memo``). A provider call id alone, the span's lifted
-    ``provider_call_id`` included, raises only in the latter case. Elsewhere
-    no span of the trace can link a call of the organization, and the spans
-    read are returned.
+    was not read whole, nor was one the read found no span of, and a span
+    not read may link a call: it raises ``TraceSpansUnavailable`` where
+    ``span`` (the span served) or a span read names a call or a simulation
+    mark, or else where ``organization`` has any simulation call, or is
+    unknown (``spans_may_link_a_call``, its one query kept in ``memo``). A
+    provider call id alone, the span's lifted ``provider_call_id`` included,
+    raises only in the latter case. Elsewhere no span of the trace can link
+    a call of the organization, and the spans read (none, for an empty
+    read) are returned.
     """
     from tracer.services.clickhouse.v2 import trace_detail_reads
     from tracer.services.clickhouse.v2.span_selectors import merged_row_span_attributes
@@ -264,7 +276,8 @@ def read_trace_spans(
         }
         for row in rows
     ]
-    if len(spans) <= bound:
+    # A read that found no span, not even the span served, is not whole.
+    if spans and len(spans) <= bound:
         return spans
     span = span or {}
     pairs = [
@@ -283,10 +296,10 @@ def trace_spans_for_run(
 
     Each with its ``span_attributes`` and ``metadata``, read once from the
     trace store in ``project_id`` with the link-bearing columns only
-    (``read_trace_spans``: a trace of more than 1000 spans raises
-    ``TraceSpansUnavailable`` only where ``span`` or a span read names a
-    call or a simulation mark, or ``organization`` has any simulation call,
-    or is unknown).
+    (``read_trace_spans``: a trace of more than 1000 spans, or one the read
+    finds no span of, raises ``TraceSpansUnavailable`` only where ``span``
+    or a span read names a call or a simulation mark, or ``organization``
+    has any simulation call, or is unknown).
     Empty where the trace or its project is not known.
     """
     from tracer.services.clickhouse.v2 import get_reader
@@ -300,7 +313,11 @@ def trace_spans_for_run(
 
 
 def span_for_run(
-    span: dict, organization, memo: dict | None = None, trace_spans=()
+    span: dict,
+    organization,
+    memo: dict | None = None,
+    trace_spans=(),
+    trace_metadata=None,
 ) -> dict:
     """``span`` as served where its run keeps no recordings.
 
@@ -312,23 +329,30 @@ def span_for_run(
     (``trace_spans_for_run``): where any of them is so linked, the span is
     returned without them too, as the trace detail serves every span of the
     trace, with the recording URLs of every span of the trace left out as
-    well. A span that names a call where ``organization`` is unknown (or
-    whose trace does) is returned without them too, and with no URL at all
-    (``PageRecordingGate.withholds_every_url``). Any other span, one that
-    links no call there included, is returned as it is.
+    well. So is a span whose trace is so linked by ``trace_metadata``, the
+    metadata of its Postgres trace row (``trace_row_metadata``), as the
+    trace detail reads it. A span that names a call id that names no call of
+    ``organization`` (or whose trace does) is returned without them too: the
+    link cannot be checked, and the call's own recording URLs cannot be read
+    (``linked_call_recording_urls`` answers ``EVERY_URL_KEYS`` for it, which
+    ``without_span_recordings`` honours), as is a span that names a call
+    where ``organization`` is unknown (or whose trace does). Every span
+    returned without them is returned with no URL at all (``without_urls``),
+    whether or not ``organization`` is known and its links resolve. Any
+    other span, one that names no call id at all included, is returned as it
+    is.
     """
     from simulate.utils.recording_visibility import recording_urls_in, without_urls
 
     trace_spans = list(trace_spans or ())
-    gate = _span_gate(span, organization, memo, trace_spans)
+    gate = _span_gate(span, organization, memo, trace_spans, trace_metadata)
     if not gate.withholds_any:
         return span
-    urls = set(gate.call_urls())
+    urls = set(gate.call_urls()) | recording_urls_in(trace_metadata)
     for other in trace_spans:
         urls |= recording_urls_in(_span_field(other, "span_attributes"))
         urls |= recording_urls_in(_span_field(other, "metadata"))
-    served = without_span_recordings(span, urls)
-    return without_urls(served) if gate.withholds_every_url else served
+    return without_urls(without_span_recordings(span, urls))
 
 
 def span_attributes_for_run(
@@ -338,12 +362,15 @@ def span_attributes_for_run(
 
     The attributes of a span linked to a simulation call of ``organization``
     whose run keeps no recordings are returned without them, the linked
-    call's own recording URLs included; any other span's are returned as
-    they are. The link is read from the attributes and from ``metadata``,
-    the span's metadata column, as every tracer read path reads it
-    (``span_call_links``). With a ``memo`` already primed for the span's
-    links (``_RunRecordingGate.prime``), nothing more is asked.
+    call's own recording URLs included, and with no URL at all
+    (``without_urls``), whether or not ``organization`` is known and its
+    links resolve, as ``span_for_run`` serves a span; any other span's are
+    returned as they are. The link is read from the attributes and from
+    ``metadata``, the span's metadata column, as every tracer read path
+    reads it (``span_call_links``). With a ``memo`` already primed for the
+    span's links (``_RunRecordingGate.prime``), nothing more is asked.
     """
+    from simulate.utils.recording_visibility import without_urls
     from tracer.services.simulation_recordings import PageRecordingGate
 
     if not isinstance(span_attributes, dict):
@@ -351,7 +378,9 @@ def span_attributes_for_run(
     gate = PageRecordingGate(
         organization, [span_attributes], span_metadata=[metadata], memo=memo
     )
-    return gate.attributes(span_attributes, metadata=metadata)
+    if not gate.withholds(span_attributes, metadata=metadata):
+        return span_attributes
+    return without_urls(gate.attributes(span_attributes, metadata=metadata))
 
 
 def trace_context_for_run(
@@ -360,13 +389,16 @@ def trace_context_for_run(
     """A trace context as served where its run keeps no recordings.
 
     ``spans`` are the trace's spans, each with ``span_attributes`` and
-    ``metadata``. Where any of them is linked to a simulation call of
-    ``organization`` whose run keeps no recordings (or names a call where
+    ``metadata``. Where any of them, or the trace context's own
+    ``metadata`` (its trace row's, as the trace detail reads it), is linked
+    to a simulation call of ``organization`` whose run keeps no recordings
+    (or names a call id that names no call there, or a call where
     ``organization`` is unknown), the trace's metadata, input, output and
     every other value are served without the recording URLs of its spans
-    and of the linked calls themselves, as the shared trace link serves its
-    header, and with no URL at all where ``organization`` is unknown
-    (``PageRecordingGate.withholds_every_url``). Asked once for the trace.
+    and of the linked calls themselves, and with no URL at all
+    (``withhold_every_url``), whether or not ``organization`` is known and
+    the links resolve, as the shared trace link serves its header. Any
+    other trace context is returned as it is. Asked once for the trace.
     Changes ``trace_context`` in place and returns it.
     """
     from simulate.utils.recording_visibility import (
@@ -378,11 +410,13 @@ def trace_context_for_run(
 
     spans = list(spans or ())
     attributes = [getattr(span, "span_attributes", None) for span in spans]
+    metadata = [getattr(span, "metadata", None) for span in spans]
+    # The trace row's own metadata may link the call too, as the trace
+    # detail reads it: one more row with no attributes.
+    attributes.append({})
+    metadata.append(trace_context.get("metadata"))
     gate = PageRecordingGate(
-        organization,
-        attributes,
-        span_metadata=[getattr(span, "metadata", None) for span in spans],
-        memo=memo,
+        organization, attributes, span_metadata=metadata, memo=memo
     )
     if not gate.withholds_any:
         return trace_context
@@ -390,8 +424,7 @@ def trace_context_for_run(
     for span_attributes in attributes:
         urls |= recording_urls_in(span_attributes)
     withhold_span_payload(trace_context, urls=urls)
-    if gate.withholds_every_url:
-        withhold_every_url(trace_context)
+    withhold_every_url(trace_context)
     return trace_context
 
 
@@ -410,16 +443,24 @@ class _RunRecordingGate:
     primed with its trace id links a withheld call, every span of that trace
     is read without recordings, one that links no call itself (a child span
     holding a copy of the call's audio) included, with the recording URLs of
-    every span of the trace and the linked calls' own left out.
+    every span of the trace and the linked calls' own left out, and with no
+    URL at all (``without_urls``), whether or not the organization is known
+    and the links resolve. A span read on its own is served as
+    ``span_attributes_for_run`` serves it, with no URL at all too where
+    withheld.
+
+    Unlike the span id path (``span_for_run``), this gate decides from the
+    spans only: a link held only in the trace row's own metadata is not read,
+    and the trace row's own input, output and metadata are served as they
+    are.
     """
 
     def __init__(self, organization):
         self._organization = organization
         self._memo: dict = {}
         # Trace id -> the recording URLs (keys) its spans are read without,
-        # and whether they are read with no URL at all, for each primed
-        # trace that links a withheld call.
-        self._withheld_traces: dict[str, tuple[frozenset, bool]] = {}
+        # for each primed trace that links a withheld call.
+        self._withheld_traces: dict[str, frozenset] = {}
 
     def prime(self, span_attributes, span_metadata=None, trace_ids=None) -> None:
         from simulate.utils.recording_visibility import recording_urls_in
@@ -461,10 +502,7 @@ class _RunRecordingGate:
                 urls |= recording_urls_in(rows[index])
                 if index < len(metadata):
                     urls |= recording_urls_in(metadata[index])
-            self._withheld_traces[trace_key] = (
-                frozenset(urls),
-                trace_gate.withholds_every_url,
-            )
+            self._withheld_traces[trace_key] = frozenset(urls)
 
     def __call__(self, span_attributes, metadata=None, trace_id=None):
         from simulate.utils.recording_visibility import (
@@ -473,20 +511,21 @@ class _RunRecordingGate:
             without_urls,
         )
 
-        withheld = (
+        urls = (
             self._withheld_traces.get(str(trace_id))
             if trace_id not in (None, "")
             else None
         )
-        if withheld is None or not isinstance(span_attributes, dict):
+        if urls is None or not isinstance(span_attributes, dict):
             return span_attributes_for_run(
                 span_attributes, self._organization, self._memo, metadata=metadata
             )
-        urls, every_url = withheld
         served = without_recordings(
             span_attributes, urls | recording_urls_in(span_attributes)
         )
-        return without_urls(served) if every_url else served
+        # Every withheld span with no URL at all, as ``span_for_run`` serves
+        # the span id path's span, whatever the organization.
+        return without_urls(served)
 
 
 @contextmanager

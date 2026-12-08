@@ -207,6 +207,10 @@ from tracer.services.filter_principal_context import (
     FilterPrincipalContextError,
     bind_request_my_annotations_principal,
 )
+from tracer.services.simulation_recordings import (
+    RecordingLookupUnavailable,
+    trace_row_metadata,
+)
 from tracer.utils.annotations import build_annotation_subqueries
 from tracer.utils.bounded_csv import (
     BOUNDED_SPAN_EXPORT_PAGE_SIZE,
@@ -1228,6 +1232,25 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 "Span details are temporarily unavailable. Please retry.",
                 code="service_unavailable",
             )
+        except RecordingLookupUnavailable as exc:
+            # The recording verdict of the span was not reached: the span is
+            # unavailable, not served without it.
+            logger.warning(
+                "span_detail_recordings_unavailable",
+                span_id=str(kwargs.get("pk") or ""),
+                error_type=type(exc.__cause__ or exc).__name__,
+            )
+            if physical_reference:
+                return self._gm.custom_error_response(
+                    503,
+                    "The selected span could not be verified. Please retry.",
+                    code="span_reference_unavailable",
+                )
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Span details are temporarily unavailable. Please retry.",
+                code="service_unavailable",
+            )
         except Exception as exc:
             logger.exception(
                 "span_detail_request_failed",
@@ -1442,11 +1465,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             span_context.pop("start_time")
             span_context.pop("end_time")
             observation_span.update(span_context)
-            # A span is served without recordings where it, or any other
-            # span of its trace, is linked to a simulation call whose run
-            # keeps no recordings, as the trace detail serves it. A trace
-            # over the trace detail's bound cannot be read whole: where the
-            # span or a span read names a call or a simulation mark, or the
+            # A span is served without recordings where it, any other span
+            # of its trace, or the metadata of its trace's Postgres trace
+            # row is linked to a simulation call whose run keeps no
+            # recordings, as the trace detail serves it. A trace over the
+            # trace detail's bound cannot be read whole: where the span or a
+            # span read names a call or a simulation mark, or the
             # organization has any simulation call, the span is not served;
             # elsewhere it is.
             organization = _get_request_organization(request)
@@ -1462,7 +1486,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             except TraceSpansUnavailable:
                 raise PhysicalSpanDetailError("span_reference_unavailable") from None
             observation_span = span_for_run(
-                observation_span, organization, memo, trace_spans=trace_spans
+                observation_span,
+                organization,
+                memo,
+                trace_spans=trace_spans,
+                trace_metadata=trace_row_metadata(row["trace_id"], row["project_id"]),
             )
             return self._gm.success_response(
                 {
@@ -1608,28 +1636,60 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     }
                     terminal_keys.add(key)
 
-        # A span is served without recordings where it, or any other span of
-        # its trace, is linked to a simulation call whose run keeps no
-        # recordings, as the trace detail serves it: the detail read holds
-        # the whole trace.
+        # A span is served without recordings where it, any other span of
+        # its trace, or the metadata of its trace's Postgres trace row is
+        # linked to a simulation call whose run keeps no recordings, as the
+        # trace detail serves it: the detail read holds the whole trace. Its
+        # eval metrics are then served as the trace detail serves its eval
+        # scores: with no URL at all, so every recording of the trace and of
+        # the withheld calls is cut out of their text where it is quoted, as
+        # is every other URL.
+        from model_hub.utils.eval_playground_span_context import _span_gate
+        from simulate.utils.recording_visibility import recording_urls_in, without_urls
+        from tracer.services.clickhouse.v2.query_builders.trace_detail import (
+            _without_quoted_recordings,
+        )
         from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
 
-        observation_span = span_for_run(
-            observation_span,
-            _get_request_organization(request),
-            trace_spans=[
-                {
-                    "span_attributes": merge_span_attributes(
-                        candidate.get("attrs_string"),
-                        candidate.get("attrs_number"),
-                        candidate.get("attrs_bool"),
-                        candidate.get("span_attributes"),
-                    ),
-                    "metadata": candidate.get("metadata_json"),
-                }
-                for candidate in detail_read.spans
-            ],
+        organization = _get_request_organization(request)
+        recording_memo: dict = {}
+        trace_spans = [
+            {
+                "span_attributes": merge_span_attributes(
+                    candidate.get("attrs_string"),
+                    candidate.get("attrs_number"),
+                    candidate.get("attrs_bool"),
+                    candidate.get("span_attributes"),
+                ),
+                "metadata": candidate.get("metadata_json"),
+            }
+            for candidate in detail_read.spans
+        ]
+        trace_metadata = trace_row_metadata(row["trace_id"], row["project_id"])
+        recording_gate = _span_gate(
+            observation_span, organization, recording_memo, trace_spans, trace_metadata
         )
+        if recording_gate.withholds_any:
+            urls = (
+                set(recording_gate.call_urls())
+                | recording_urls_in(observation_span)
+                | recording_urls_in(evals_metrics)
+                | recording_urls_in(trace_metadata)
+            )
+            for other in trace_spans:
+                urls |= recording_urls_in(other["span_attributes"])
+                urls |= recording_urls_in(other["metadata"])
+            evals_metrics = without_urls(evals_metrics)
+            evals_metrics = _without_quoted_recordings(evals_metrics, frozenset(urls))
+            # The span itself as ``span_for_run`` serves it; the memo answers
+            # its gate, so nothing is asked again.
+            observation_span = span_for_run(
+                observation_span,
+                organization,
+                recording_memo,
+                trace_spans=trace_spans,
+                trace_metadata=trace_metadata,
+            )
         return self._gm.success_response(
             {"observation_span": observation_span, "evals_metrics": evals_metrics}
         )
@@ -2489,7 +2549,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         except FilterPrincipalContextError as exc:
             return self._gm.bad_request(str(exc))
         except Exception as exc:
-            if is_clickhouse_api_read_unavailable_error(exc):
+            # A recording verdict not reached makes the page unavailable, as a
+            # read that did not finish does.
+            no_verdict = isinstance(exc, RecordingLookupUnavailable)
+            if no_verdict or is_clickhouse_api_read_unavailable_error(exc):
                 logger.warning(
                     "observe_span_list_query_unavailable",
                     project_id=str(
@@ -3154,13 +3217,17 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         # provider call id alone names no call of an organization with none.
         from simulate.utils.recording_visibility import organization_has_calls
         from tracer.services.simulation_recordings import (
+            recording_lookups,
             request_organization,
             request_recording_memo,
         )
 
-        organization_may_link = bool(trace_keys) and organization_has_calls(
-            request_organization(request), request_recording_memo(request)
-        )
+        organization_may_link = False
+        if trace_keys:
+            with recording_lookups():
+                organization_may_link = organization_has_calls(
+                    request_organization(request), request_recording_memo(request)
+                )
 
         def _fetch_trace_links(content_future):
             from tracer.services.simulation_recordings import (

@@ -238,6 +238,8 @@ from simulate.utils.recording_visibility import (
     run_test_recordings_kept,
     text_without_recordings,
     withhold_call_recordings,
+    without_recordings,
+    without_urls,
 )
 from simulate.utils.scenario_completeness import check_scenarios_incomplete
 from simulate.utils.sql_query import (
@@ -561,6 +563,60 @@ def _soft_delete_run_test_eval_configs(run_test):
     SimulateEvalConfig.objects.filter(run_test=run_test, deleted=False).update(
         deleted=True,
         deleted_at=timezone.now(),
+    )
+
+
+class RecordingVerdictUnavailable(RuntimeError):
+    """Whether a read's runs keep their call recordings could not be answered."""
+
+
+def _recording_verdict(ask, *args):
+    """``ask(*args)``, a lookup of whether runs keep their call recordings.
+
+    Run in its own savepoint, so a lookup that fails leaves the request's
+    transaction usable. Any error, a statement timeout included, raises
+    ``RecordingVerdictUnavailable``; only the error's type is logged.
+    """
+    try:
+        with transaction.atomic():
+            return ask(*args)
+    except Exception as exc:
+        logger.warning("recording_verdict_unavailable", error_type=type(exc).__name__)
+        raise RecordingVerdictUnavailable from None
+
+
+def _recording_verdict_unavailable_response():
+    """The answer of a call read whose runs' recordings could not be checked:
+    it serves none of its calls, and no detail of the error."""
+    return _gm.internal_server_error_response(
+        "Call details are temporarily unavailable. Please retry."
+    )
+
+
+def _run_keeps_recordings(run_test_id) -> bool:
+    """Whether a run test keeps its calls' recordings, for a read that leaves
+    them out itself.
+
+    Only an answer of ``True`` keeps them. ``False`` where that cannot be
+    answered (no run test, an error or a statement timeout), so the read
+    serves them withheld.
+    """
+    if not run_test_id:
+        return False
+    try:
+        return _recording_verdict(run_test_recordings_kept, run_test_id) is True
+    except RecordingVerdictUnavailable:
+        return False
+
+
+def _withhold_row_recordings(row: dict, *recording_sources) -> dict:
+    """``row``, a served call or snapshot of a run that keeps no recordings,
+    with the recordings of each of ``recording_sources`` (the calls or
+    snapshots it was built from) left out under any key too, as
+    ``withhold_call_recordings`` leaves them out. Changes ``row`` in place
+    and returns it."""
+    return withhold_call_recordings(
+        row, [call_recording_source(source) for source in recording_sources]
     )
 
 
@@ -1931,10 +1987,13 @@ class TestExecutionAPIView(APIView):
 
             # Serialize the data. Whether each run keeps recordings is asked
             # for the page at once; the nested calls read the shared answer.
+            # Where that cannot be answered, the page is not served.
             serializer = TestExecutionSerializer(
                 result_page,
                 many=True,
-                context=recordings_kept_context_for_test_executions(result_page),
+                context=_recording_verdict(
+                    recordings_kept_context_for_test_executions, result_page
+                ),
             )
 
             # Return paginated response
@@ -1942,6 +2001,8 @@ class TestExecutionAPIView(APIView):
 
         except NotFound:
             raise
+        except RecordingVerdictUnavailable:
+            return _recording_verdict_unavailable_response()
         except Exception as e:
             return _gm.internal_server_error_response(
                 f"Failed to retrieve test executions: {str(e)}"
@@ -2027,10 +2088,11 @@ class CallExecutionAPIView(APIView):
 
             # Serialize the data. The page's rows can belong to several run
             # tests: whether each keeps recordings is asked for all at once.
+            # Where that cannot be answered, the page is not served.
             serializer = CallExecutionSerializer(
                 result_page,
                 many=True,
-                context=recordings_kept_context(result_page),
+                context=_recording_verdict(recordings_kept_context, result_page),
             )
 
             # Return paginated response
@@ -2038,6 +2100,8 @@ class CallExecutionAPIView(APIView):
 
         except NotFound:
             raise
+        except RecordingVerdictUnavailable:
+            return _recording_verdict_unavailable_response()
         except Exception as e:
             return _gm.internal_server_error_response(
                 f"Failed to retrieve call executions: {str(e)}"
@@ -2601,12 +2665,14 @@ class RunTestCallExecutionsView(APIView):
                 SimpleNamespace(eval_outputs=merged_eval_outputs)
             )
             # Whether each row's run keeps recordings, asked for the whole
-            # page at once and shared by every serializer below.
-            recordings_memo = prime_recordings_kept(
+            # page at once and shared by every serializer below. Where that
+            # cannot be answered, the page is not served.
+            recordings_memo = _recording_verdict(
+                prime_recordings_kept,
                 [
                     *call_executions_dict.values(),
                     *(snapshot.call_execution for snapshot in snapshots_dict.values()),
-                ]
+                ],
             )
 
             # Process items in original order
@@ -2641,6 +2707,11 @@ class RunTestCallExecutionsView(APIView):
                         # Remove rerun_snapshots since we're flattening
                         if "rerun_snapshots" in call_data:
                             del call_data["rerun_snapshots"]
+                        if not call_recordings_kept(call_exec, recordings_memo):
+                            # The call's own recordings, those of its provider
+                            # data and metadata included, are left out of the
+                            # row under any key too.
+                            _withhold_row_recordings(call_data, call_exec)
                         results.append(call_data)
 
                 else:  # snapshot
@@ -2669,6 +2740,18 @@ class RunTestCallExecutionsView(APIView):
                             original_data,
                             page_eval_configs_map,
                         )
+                        if not call_recordings_kept(
+                            original_call_exec, recordings_memo
+                        ):
+                            # A snapshot is a copy of its call: the call's own
+                            # recordings and the snapshot's are left out of
+                            # the row under any key too. ``recordings`` keeps
+                            # its shape, with no URL in it.
+                            recordings = snapshot_data["recordings"]
+                            _withhold_row_recordings(
+                                snapshot_data, original_call_exec, snapshot
+                            )
+                            snapshot_data["recordings"] = without_urls(recordings)
                         results.append(snapshot_data)
 
             # Create paginated response
@@ -2715,6 +2798,8 @@ class RunTestCallExecutionsView(APIView):
 
         except Http404:
             return _gm.not_found("Run test not found")
+        except RecordingVerdictUnavailable:
+            return _recording_verdict_unavailable_response()
         except Exception as e:
             return _gm.internal_server_error_response(
                 f"Failed to retrieve call executions: {str(e)}"
@@ -3345,6 +3430,11 @@ class TestExecutionDetailView(APIView):
                         snapshots_by_call[ce_id] = []
                     snapshots_by_call[ce_id].append(snapshot)
 
+            # Whether each row's run keeps recordings, asked once for the
+            # page, not once per row. Where that cannot be answered, the page
+            # is not served.
+            recordings_memo = _recording_verdict(prime_recordings_kept, paginated_calls)
+
             # Serialize the paginated call executions with new structure
             # Pass eval_configs and scenarios as context for the serializer
             call_executions_serializer = CallExecutionDetailSerializer(
@@ -3364,15 +3454,19 @@ class TestExecutionDetailView(APIView):
                     "cells_by_row": cells_by_row,
                     "snapshots_by_call": snapshots_by_call,
                     "detail_mode": False,
-                    # Asked once for the page, not once per row.
-                    RECORDINGS_KEPT_CONTEXT_KEY: prime_recordings_kept(paginated_calls),
+                    RECORDINGS_KEPT_CONTEXT_KEY: recordings_memo,
                 },
             )
+            call_rows = call_executions_serializer.data
+            for call, call_row in zip(paginated_calls, call_rows, strict=True):
+                if not call_recordings_kept(call, recordings_memo):
+                    # The call's own recordings, those of its provider data
+                    # and metadata included, are left out of the row under
+                    # any key too.
+                    _withhold_row_recordings(call_row, call)
 
             # Get paginated response with proper structure
-            paginated_response = paginator.get_paginated_response(
-                call_executions_serializer.data
-            )
+            paginated_response = paginator.get_paginated_response(call_rows)
 
             # Add column order and metadata to response. An evaluation column
             # survives while its config still exists, removed or not, or while
@@ -3397,6 +3491,8 @@ class TestExecutionDetailView(APIView):
 
             return Response(response_data, status=status.HTTP_200_OK)
 
+        except RecordingVerdictUnavailable:
+            return _recording_verdict_unavailable_response()
         except Exception as e:
             traceback.print_exc()
             return _gm.internal_server_error_response(
@@ -4108,8 +4204,14 @@ class CallExecutionDetailView(APIView):
                 if baseline_id:
                     row_session_id_map[str(row_id)] = baseline_id
 
-            # Serialize with the same serializer as the list view, but with full detail
+            # Whether the call's run keeps recordings, asked before anything is
+            # served. Where that cannot be answered, the call is not served.
             recordings_memo: dict = {}
+            keeps_recordings = _recording_verdict(
+                call_recordings_kept, call_execution, recordings_memo
+            )
+
+            # Serialize with the same serializer as the list view, but with full detail
             serializer = CallExecutionDetailSerializer(
                 call_execution,
                 context={
@@ -4202,15 +4304,25 @@ class CallExecutionDetailView(APIView):
             # provider attributes and spans added above are held to the same
             # rule where the run keeps no recordings, the call's own recording
             # URLs under any other key included.
-            if not call_recordings_kept(call_execution, recordings_memo):
+            if not keeps_recordings:
                 withhold_call_recordings(
                     response_data, call_recording_source(call_execution)
                 )
+                # The provider attributes serve no URL at all, whichever
+                # normalizer built them and in the raw provider payload
+                # alike, so a recording under a key that names none, in any
+                # spelling, is left out with the rest.
+                if "attributes" in response_data:
+                    response_data["attributes"] = without_urls(
+                        response_data["attributes"]
+                    )
 
             return Response(response_data, status=status.HTTP_200_OK)
 
         except Http404:
             return self.gm.not_found("Call execution not found")
+        except RecordingVerdictUnavailable:
+            return _recording_verdict_unavailable_response()
         except Exception as e:
             logger.exception(
                 "error_retrieving_call_execution",
@@ -4320,9 +4432,18 @@ class CallExecutionDetailView(APIView):
                     ended_reason=ended_reason,
                 )
 
-            # Serialize and return the updated call execution
+            # Serialize and return the updated call execution. Only the
+            # response reads whether the call's run keeps recordings; where
+            # that cannot be answered, the call is not served.
+            recordings_memo = _recording_verdict(
+                prime_recordings_kept, [call_execution_locked]
+            )
             serializer = CallExecutionSerializer(
-                call_execution_locked, context={"request": request}
+                call_execution_locked,
+                context={
+                    "request": request,
+                    RECORDINGS_KEPT_CONTEXT_KEY: recordings_memo,
+                },
             )
 
             return Response(serializer.data, status=status.HTTP_200_OK)
@@ -4331,6 +4452,8 @@ class CallExecutionDetailView(APIView):
             return self.gm.not_found("Call execution not found")
         except CallExecution.DoesNotExist:
             return self.gm.not_found("Call execution not found")
+        except RecordingVerdictUnavailable:
+            return _recording_verdict_unavailable_response()
         except Exception as e:
             logger.exception(
                 "error_updating_call_execution_status",
@@ -6454,8 +6577,9 @@ class CSVExportView(APIView):
             run_test_for_evals = (
                 run_test if export_type == "runtest" else test_execution.run_test
             )
-            # Every exported call belongs to this run test: asked once.
-            export_keeps_recordings = run_test_recordings_kept(run_test_for_evals.id)
+            # Every exported call belongs to this run test: asked once. Where
+            # that cannot be answered, every row is exported withheld.
+            export_keeps_recordings = _run_keeps_recordings(run_test_for_evals.id)
             live_eval_config_ids = {
                 str(eid)
                 for eid in SimulateEvalConfig.objects.filter(
@@ -6960,6 +7084,14 @@ class TestExecutionOptimiserAnalysisView(APIView):
                     raise refusal
 
             result_data = get_latest_optimiser_result(optimiser)
+            # The analysis is read from the run's calls. Where the run keeps
+            # no recordings, or that cannot be answered, it is served with no
+            # URL at all, whichever way the result was read (finished or
+            # told failed), so no recording it quotes is served.
+            analysis = result_data.get("response")
+            run_test_id = test_execution.run_test_id
+            if analysis is not None and not _run_keeps_recordings(run_test_id):
+                result_data["response"] = without_urls(without_recordings(analysis))
 
             return self._gm.success_response(result_data)
 

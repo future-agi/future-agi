@@ -21,8 +21,11 @@ from simulate.services.call_provider import call_agent_provider
 from simulate.utils.eval_summary import iter_live_eval_outputs
 from simulate.utils.recording_visibility import (
     RECORDINGS_KEPT_CONTEXT_KEY,
+    call_recording_source,
     call_recordings_kept,
     withhold_call_recordings,
+    withhold_every_url,
+    without_urls,
 )
 from simulate.utils.test_execution_utils import canonical_scenario_column_name
 from tracer.models.observability_provider import ProviderChoices
@@ -37,20 +40,137 @@ logger = structlog.get_logger(__name__)
 # call's run keeps recordings, so a snapshot need not look it up again.
 CALL_RECORDINGS_KEPT_CONTEXT_KEY = "_call_recordings_kept"
 
+# Serializer context key set once asking whether a run keeps recordings has
+# failed: the rest of the response is served without them, and not asked again.
+_RECORDINGS_KEPT_FAILED_CONTEXT_KEY = "_recordings_kept_failed"
+
+# The fields of a served call that hold its recordings, provider data and
+# metadata. Where the call's run keeps no recordings, every URL in them is
+# left out too.
+_CALL_URL_FIELDS = (
+    "recording_url",
+    "stereo_recording_url",
+    "call_metadata",
+    "provider_call_data",
+)
+
+# The members an error-localizer finding is known to have, and of those the
+# one that names the audio it was found in (its playback URL, times and
+# words).
+_ERROR_FINDING_KEYS = frozenset(
+    {
+        "rank",
+        "unit_key",
+        "reason",
+        "improvement",
+        "rank_reason",
+        "weight",
+        "orgSen",
+        "orgSegment",
+        "orgPatch",
+    }
+)
+_ERROR_FINDING_SOURCE_KEYS = frozenset({"orgSegment"})
+
 
 def _recordings_kept_in_context(serializer, call) -> bool:
-    """``call_recordings_kept`` through the memo in the serializer's context.
+    """Whether the call's run is known to keep recordings, asked through the
+    memo in the serializer's context.
 
     A list serializer's children share their root's context, so a page asks
-    once per run test however many rows it has.
+    once per run test however many rows it has. Only an answer of ``True``
+    keeps them. No call to ask about, any other answer, or a lookup that
+    fails or runs out of time reads ``False``; a failed lookup is logged by
+    its type only and is not asked again for the rest of the context.
     """
     context = serializer.context
-    memo = (
-        context.setdefault(RECORDINGS_KEPT_CONTEXT_KEY, {})
-        if isinstance(context, dict)
-        else {}
-    )
-    return call_recordings_kept(call, memo)
+    if not isinstance(context, dict):
+        context = {}
+    if call is None or context.get(_RECORDINGS_KEPT_FAILED_CONTEXT_KEY):
+        return False
+    memo = context.setdefault(RECORDINGS_KEPT_CONTEXT_KEY, {})
+    try:
+        return call_recordings_kept(call, memo) is True
+    except Exception as exc:
+        context[_RECORDINGS_KEPT_FAILED_CONTEXT_KEY] = True
+        logger.warning("recordings_kept_lookup_failed", error_type=type(exc).__name__)
+        return False
+
+
+def _emptied(value):
+    """An empty value of the same kind: ``{}``, ``[]`` or ``""``, else ``None``."""
+    if isinstance(value, dict):
+        return {}
+    if isinstance(value, (list, tuple)):
+        return []
+    if isinstance(value, str):
+        return ""
+    return None
+
+
+def _withheld_error_analysis(analysis):
+    """An error-localizer analysis as served on a call without recordings.
+
+    Its known shape is a dict of finding lists, each finding a dict of the
+    members in ``_ERROR_FINDING_KEYS``. Such an analysis is served with each
+    finding's ``orgSegment`` left out and every URL in the rest cut out
+    (``without_urls``). An analysis of any other shape is not served at all
+    (``None``).
+    """
+    if not isinstance(analysis, dict):
+        return None
+    findings = {}
+    for key, entries in analysis.items():
+        if not isinstance(entries, list):
+            return None
+        served = []
+        for entry in entries:
+            if not isinstance(entry, dict) or not set(entry) <= _ERROR_FINDING_KEYS:
+                return None
+            served.append(
+                {
+                    name: value
+                    for name, value in entry.items()
+                    if name not in _ERROR_FINDING_SOURCE_KEYS
+                }
+            )
+        findings[key] = served
+    return without_urls(findings)
+
+
+def _withheld_error_localizer_state(state):
+    """An error-localizer task, or the state an eval metric merges from one,
+    as served on a call without recordings.
+
+    ``input_data`` reads empty, ``error_analysis`` is served as
+    ``_withheld_error_analysis`` serves it, and every URL in each other value
+    is cut out (``without_urls``). Anything not a dict is not served
+    (``None``).
+    """
+    if not isinstance(state, dict):
+        return None
+    withheld = {}
+    for key, value in state.items():
+        if key == "input_data":
+            withheld[key] = _emptied(value)
+        elif key == "error_analysis":
+            withheld[key] = _withheld_error_analysis(value)
+        else:
+            withheld[key] = without_urls(value)
+    return withheld
+
+
+def _withheld_error_localizer_tasks(tasks) -> list:
+    """``error_localizer_tasks`` as served on a call without recordings: each
+    task as ``_withheld_error_localizer_state`` serves it. Anything not a
+    list of tasks reads empty."""
+    if not isinstance(tasks, list):
+        return []
+    return [
+        _withheld_error_localizer_state(task)
+        for task in tasks
+        if isinstance(task, dict)
+    ]
 
 
 class JsonArrayQueryParamField(serializers.CharField):
@@ -241,16 +361,20 @@ class CallExecutionSnapshotSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        # A snapshot is a copy of its call: where the call's run keeps no
-        # recordings, it serves none either. The call's serializer passes its
-        # own answer; on its own, the snapshot's call is asked.
+        # A snapshot is a copy of its call: where the call's run is not known
+        # to keep recordings, it serves none either, no URL in any of its
+        # fields, and no recording as available. The call's serializer passes
+        # its own answer; on its own, the snapshot's call is asked.
         kept = self.context.get(CALL_RECORDINGS_KEPT_CONTEXT_KEY)
         if kept is None:
             kept = _recordings_kept_in_context(
                 self, getattr(instance, "call_execution", None)
             )
-        if not kept:
+        if kept is not True:
             withhold_call_recordings(data)
+            withhold_every_url(data)
+            if "recording_available" in data:
+                data["recording_available"] = False
         return data
 
 
@@ -515,11 +639,12 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        # Where the call's run keeps no recordings, ``audio_url`` and
-        # ``recordings`` read empty and no recording URL is served in any
-        # other field of the call, its rerun snapshots included.
+        # Where the call's run is not known to keep recordings, ``audio_url``
+        # and ``recordings`` read empty and no recording URL of the call (its
+        # own fields, provider data and metadata) is served in any other
+        # field, its rerun snapshots included.
         if not self._recordings_kept(instance):
-            withhold_call_recordings(data)
+            withhold_call_recordings(data, call_recording_source(instance))
         return data
 
     def get_source_scenario_key(self, obj):
@@ -1028,9 +1153,14 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             state_by_eval_config = get_error_localizer_state_by_eval_config(
                 call_execution_id, enabled_eval_config_ids, workspace
             )
+            # The merged task state is served as the call's other fields are:
+            # where its run is not known to keep recordings, without them.
+            kept = self._recordings_kept(obj) if state_by_eval_config else True
             for eval_config_id, el_state in state_by_eval_config.items():
                 metric = metrics.get(eval_config_id)
                 if metric:
+                    if not kept:
+                        el_state = _withheld_error_localizer_state(el_state) or {}
                     metric.update(el_state)
 
         return metrics
@@ -1260,12 +1390,12 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             return snapshot_serializer.data
 
         except Exception as e:
-            # Log error but don't fail the serializer
-            import logging
-
-            logger = logging.getLogger(__name__)
+            # Logged by its type only; the snapshots are left out rather than
+            # failing the serializer.
             logger.error(
-                f"Error fetching rerun snapshots for call execution {obj_id}: {str(e)}"
+                "rerun_snapshots_unavailable",
+                call_execution_id=str(getattr(obj, "id", "") or ""),
+                error_type=type(e).__name__,
             )
             return []
 
@@ -1656,11 +1786,19 @@ class CallExecutionSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        # Where the call's run keeps no recordings, its recording fields read
-        # empty and its provider data and metadata hold no recording URL.
-        # Only the response is changed; the call itself is left as it is.
+        # Where the call's run is not known to keep recordings, its recording
+        # fields read empty, its provider data and metadata hold no URL, and
+        # its error-localizer tasks are served without their sources. Only
+        # the response is changed; the call itself is left as it is.
         if not _recordings_kept_in_context(self, instance):
             withhold_call_recordings(data)
+            for field in _CALL_URL_FIELDS:
+                if field in data:
+                    data[field] = without_urls(data[field])
+            if "error_localizer_tasks" in data:
+                data["error_localizer_tasks"] = _withheld_error_localizer_tasks(
+                    data["error_localizer_tasks"]
+                )
         return data
 
     def get_transcripts(self, obj):
@@ -1717,6 +1855,7 @@ class CallExecutionSerializer(serializers.ModelSerializer):
             serialize_error_localizer_task,
         )
 
+        obj_id = None
         try:
             # Handle both model instances and dictionaries (from grouping)
             if hasattr(obj, "id"):
@@ -1734,12 +1873,11 @@ class CallExecutionSerializer(serializers.ModelSerializer):
             )
             return [serialize_error_localizer_task(task) for task in tasks]
         except Exception as e:
-            # Log error but don't fail the serializer
-            import logging
-
-            logger = logging.getLogger(__name__)
+            # Log the error type only, and don't fail the serializer.
             logger.error(
-                f"Error fetching error localizer tasks for call execution {obj.id}: {str(e)}"
+                "error_localizer_tasks_unavailable",
+                call_execution_id=str(obj_id) if obj_id else None,
+                error_type=type(e).__name__,
             )
             return []
 

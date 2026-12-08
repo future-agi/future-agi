@@ -7,10 +7,15 @@ the voice-call detail and the trace detail serve none of the span's recording
 URLs: the recording attributes, the raw provider payload's recordings and the
 same URL under any other key are left out, and everything else is served as
 before. A run kept at a level that keeps recordings, a run no environment
-owns, and a span that links no call of the caller's organization are
-unchanged. The voice-call detail also finds a call linked in the span
-metadata only, read by the one helper its list and CSV export read it with.
-A page asks for the levels at most twice, however many rows it has.
+owns, and a span that names no call id (no link, or a link that is not a
+call id) are unchanged. A span whose call id names no call of the caller's
+organization is withheld, with no URL at all: the link cannot be checked.
+The voice-call detail also withholds a call linked in the span metadata only,
+and serves a withheld call with no URL at all, also where the organization is
+known. The span detail (both its branches) withholds a span whose trace's
+Postgres trace row alone links the call, in its own metadata. A page asks
+for the levels at most twice, however many rows it has; each lookup runs in
+a savepoint of its own, counted with it.
 
 Every surface reads a span's link with the one shared resolver, so a call
 linked only in the span metadata, the raw provider log or the eval
@@ -154,7 +159,11 @@ def unlinked_id(organization, workspace, other_org_call):
     return make
 
 
-UNLINKED = ("none", "random", "not-a-call-id", "other-org")
+# Links that name no call id: the span is served as it is.
+UNLINKED = ("none", "not-a-call-id")
+# Call ids that name no call of the caller's organization: the link cannot be
+# checked, so the span is served without recordings and with no URL at all.
+UNRESOLVED = ("random", "other-org")
 
 
 def span_row(project, attributes, *, span_id=None, trace_id=None, parent=None):
@@ -203,7 +212,9 @@ def span_row(project, attributes, *, span_id=None, trace_id=None, parent=None):
 @pytest.fixture
 def span_detail(auth_client, observe_project, monkeypatch):
     """GET the span detail of a span with ``attributes``, through the bare
-    branch or the physical-reference branch."""
+    branch or the physical-reference branch, with a Postgres trace row of
+    its trace holding ``trace_row`` when given."""
+    from tracer.models.trace import Trace
     from tracer.services.clickhouse.v2 import trace_detail_reads
     from tracer.views import observation_span as views
 
@@ -216,10 +227,15 @@ def span_detail(auth_client, observe_project, monkeypatch):
         root_attributes=None,
         expected=status.HTTP_200_OK,
         other_spans=0,
+        trace_row=None,
     ):
         row = span_row(observe_project, attributes)
         if metadata is not None:
             row["metadata_json"] = json.dumps(metadata)
+        if trace_row is not None:
+            Trace.objects.create(
+                id=row["trace_id"], project=observe_project, name="call", **trace_row
+            )
         # The span's trace: the span alone, or under a root span holding
         # ``root_attributes``, and ``other_spans`` more spans of the trace in
         # the trace store, which hold nothing. The bare branch reads the whole
@@ -311,12 +327,59 @@ def test_span_detail_keeps_the_recording_where_kept(
 
 @pytest.mark.parametrize("branch", ["bare", "physical"])
 @pytest.mark.parametrize("link", UNLINKED)
-def test_span_detail_leaves_a_span_that_links_no_call_of_the_organization(
+def test_span_detail_leaves_a_span_that_names_no_call_id(
     span_detail, unlinked_id, branch, link
 ):
     span = span_detail(linked_attributes(unlinked_id(link)), branch)
 
     assert_unchanged(span["span_attributes"])
+
+
+@pytest.mark.parametrize("branch", ["bare", "physical"])
+@pytest.mark.parametrize("link", UNRESOLVED)
+def test_span_detail_withholds_a_call_id_that_names_no_call_of_the_organization(
+    span_detail, unlinked_id, branch, link
+):
+    span = span_detail(linked_attributes(unlinked_id(link)), branch)
+
+    assert_no_recording(span)
+    _assert_no_url(span["span_attributes"])
+    assert span["span_attributes"]["call.status"] == "ended"
+    assert "customer-ended-call" in span["span_attributes"]["raw_log"]
+
+
+def _row_linking(call_id):
+    """A Postgres trace row whose own metadata alone links ``call_id``."""
+    return {"metadata": {"call_execution_id": str(call_id), "note": "kept"}}
+
+
+@pytest.mark.parametrize("branch", ["bare", "physical"])
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+def test_span_detail_withholds_a_span_whose_trace_row_alone_links_the_call(
+    span_detail, organization, workspace, level, branch
+):
+    withheld = linked_call(organization, workspace, level)
+    kept = linked_call(organization, workspace, "full")
+
+    # The span links no call itself: only its trace's Postgres trace row does.
+    span = span_detail(
+        linked_attributes(None), branch, trace_row=_row_linking(withheld.id)
+    )
+    kept_span = span_detail(
+        linked_attributes(None), branch, trace_row=_row_linking(kept.id)
+    )
+
+    assert_no_recording(span)
+    _assert_no_url(span)
+    attributes = span["span_attributes"]
+    assert attributes["call.status"] == "ended"
+    assert "customer-ended-call" in attributes["raw_log"]
+    assert "recording_url" not in span
+    assert "stereo_recording_url" not in span
+    # A span of a run that keeps its recordings is served as it is read.
+    assert_unchanged(kept_span["span_attributes"])
+    if branch == "physical":
+        assert kept_span["recording_url"] == RECORDING_URL
 
 
 # A child span that links no call itself and holds a copy of its trace's
@@ -437,6 +500,40 @@ def test_the_trace_read_for_a_span_is_bounded_as_the_trace_detail(
     assert calls == [
         ("trace_spans", (trace.id,), trace.project_id, TRACE_LINK_COLUMNS, bound + 1)
     ]
+
+
+@pytest.mark.parametrize("cause", [None, "linked span", "organization has calls"])
+def test_a_trace_read_that_finds_no_span_is_not_taken_for_the_whole_trace(
+    organization, workspace, monkeypatch, cause
+):
+    """A trace read that finds no span of the trace, not even the span
+    served, did not read it whole either: as a trace over the bound, it is
+    not taken for the whole trace where the span names a link or the
+    organization has any simulation call; elsewhere no span is returned."""
+    from model_hub.utils.eval_playground_span_context import (
+        TraceSpansUnavailable,
+        trace_spans_for_run,
+    )
+
+    trace = SimpleNamespace(id=str(uuid.uuid4()), project_id=str(uuid.uuid4()))
+    span = {"span_attributes": dict(CHILD_ATTRIBUTES), "metadata": {}}
+    if cause == "linked span":
+        # The link names no call of the organization, which has none.
+        span["span_attributes"][SIMULATION_MARK_KEY] = str(uuid.uuid4())
+    elif cause == "organization has calls":
+        linked_call(organization, workspace, "full")
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.get_reader", _trace_reader([], [], [])
+    )
+
+    def read():
+        return trace_spans_for_run(trace.id, trace.project_id, organization, span=span)
+
+    if cause is None:
+        assert read() == []
+    else:
+        with pytest.raises(TraceSpansUnavailable):
+            read()
 
 
 @pytest.mark.parametrize("cause", ["linked root", "organization has calls"])
@@ -801,11 +898,12 @@ def test_the_span_list_gate_serves_an_ordinary_trace_over_the_bound(
     """Where no row or span read names a call, a provider call id or a
     simulation mark, and the organization has no call, a trace not read whole
     is served as any other trace is, its URLs included: one query asks the
-    organization for a call."""
+    organization for a call, in a savepoint of its own (SAVEPOINT and
+    RELEASE SAVEPOINT are counted too)."""
     from tracer.services.clickhouse.v2 import trace_detail_reads
 
     monkeypatch.setattr(trace_detail_reads, "_MAX_PHYSICAL_SPANS", 1)
-    with django_assert_num_queries(1):
+    with django_assert_num_queries(3):
         gate, child, big, small, unread = _over_bound_gate(organization, [{}])
 
     for trace in (big, small, unread):
@@ -1036,13 +1134,70 @@ def test_voice_detail_keeps_the_recording_where_kept(
 
 
 @pytest.mark.parametrize("link", UNLINKED)
-def test_voice_detail_leaves_a_call_that_links_no_call_of_the_organization(
+def test_voice_detail_leaves_a_call_that_names_no_call_id(
     voice_detail, unlinked_id, link
 ):
     result = voice_detail(linked_attributes(unlinked_id(link)))
 
     assert result["recording"]["stereo_url"] == STEREO_URL
     assert result["recording_url"] == RECORDING_URL
+
+
+@pytest.mark.parametrize("link", UNRESOLVED)
+def test_voice_detail_withholds_a_call_id_that_names_no_call_of_the_organization(
+    voice_detail, unlinked_id, link
+):
+    result = voice_detail(linked_attributes(unlinked_id(link)))
+
+    assert_no_recording(result)
+    assert result["recording_available"] is False
+    assert result["ended_reason"] == "customer-ended-call"
+    root, child = result["observation_span"]
+    assert root["span_attributes"]["call.status"] == "ended"
+    assert child["span_attributes"] == {"tts.voice": "alloy"}
+
+
+# Artifacts of a call the provider keeps that are not recordings.
+PCAP_URL = "https://artifacts.example.test/call-capture.pcap"
+LOG_URL = "https://artifacts.example.test/call-log.json"
+
+
+def _with_call_artifacts(attributes):
+    """``attributes`` whose raw provider log also holds the call's packet
+    capture and log, under keys that name no recording."""
+    raw_log = json.loads(attributes["raw_log"])
+    raw_log["artifact"] = {"pcapUrl": PCAP_URL, "logUrl": LOG_URL}
+    return {**attributes, "raw_log": json.dumps(raw_log)}
+
+
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+def test_voice_detail_serves_a_withheld_call_with_no_url_at_all(
+    voice_detail, organization, workspace, level
+):
+    # The organization is known and the link names a call of it: every URL
+    # is left out all the same, the call's other artifacts included.
+    withheld = linked_call(organization, workspace, level)
+    kept = linked_call(organization, workspace, "full")
+
+    result = voice_detail(_with_call_artifacts(linked_attributes(withheld.id)))
+    kept_result = voice_detail(_with_call_artifacts(linked_attributes(kept.id)))
+
+    _assert_no_url(result)
+    for url in (PCAP_URL, LOG_URL):
+        assert url not in json.dumps(result, default=str)
+    assert result["recording_available"] is False
+    assert result["ended_reason"] == "customer-ended-call"
+    root, child = result["observation_span"]
+    assert root["span_attributes"]["call.status"] == "ended"
+    assert "customer-ended-call" in root["span_attributes"]["raw_log"]
+    assert child["span_attributes"] == {"tts.voice": "alloy"}
+    # A call of a run that keeps its recordings is served as it is read.
+    kept_root = kept_result["observation_span"][0]
+    assert_unchanged(kept_root["span_attributes"])
+    kept_raw_log = json.loads(kept_root["span_attributes"]["raw_log"])
+    assert kept_raw_log["artifact"] == {"pcapUrl": PCAP_URL, "logUrl": LOG_URL}
+    assert kept_result["recording_url"] == RECORDING_URL
+    assert kept_result["recording"]["stereo_url"] == STEREO_URL
 
 
 def _metadata_link(form, call_id):
@@ -1091,11 +1246,9 @@ def test_voice_detail_keeps_a_call_linked_in_the_span_metadata_where_kept(
 
 @pytest.mark.parametrize("form", METADATA_LINK_FORMS)
 @pytest.mark.parametrize("encoding", ["object", "text", "quoted-text"])
-def test_the_voice_readers_read_one_link_from_the_span_metadata(form, encoding):
-    # The voice-call detail, its list and the list's CSV export all read the
-    # link with this one helper, whichever way the metadata came back.
-    from tracer.views.trace import _voice_call_links
-
+def test_the_link_resolver_reads_one_link_from_the_span_metadata(form, encoding):
+    # The one link resolver (``voice_call_links`` reads its first link) reads
+    # the link from the span metadata, whichever way the metadata came back.
     call_id = str(uuid.uuid4())
     metadata = _metadata_link(form, call_id)
     if encoding != "object":
@@ -1103,7 +1256,7 @@ def test_the_voice_readers_read_one_link_from_the_span_metadata(form, encoding):
     if encoding == "quoted-text":
         metadata = json.dumps(metadata)
 
-    link, provider_call_id = _voice_call_links(
+    link, provider_call_id = voice_call_links(
         span_attributes={"call.status": "ended"},
         eval_attributes={},
         raw_log={"id": "provider-call"},
@@ -1115,7 +1268,7 @@ def test_the_voice_readers_read_one_link_from_the_span_metadata(form, encoding):
     assert provider_call_id == "provider-call"
     # A link of the span's own attributes is read first.
     own = str(uuid.uuid4())
-    assert _voice_call_links(
+    assert voice_call_links(
         span_attributes={SIMULATION_MARK_KEY: own}, metadata=metadata
     ) == (own, None)
 
@@ -1193,7 +1346,7 @@ def test_trace_detail_keeps_the_recording_where_kept(
 
 
 @pytest.mark.parametrize("link", UNLINKED)
-def test_trace_detail_leaves_a_trace_that_links_no_call_of_the_organization(
+def test_trace_detail_leaves_a_trace_that_names_no_call_id(
     trace_detail, unlinked_id, link
 ):
     result = trace_detail(linked_attributes(unlinked_id(link)))
@@ -1201,6 +1354,18 @@ def test_trace_detail_leaves_a_trace_that_links_no_call_of_the_organization(
     served = json.dumps(result, default=str)
     for url in ALL_URLS:
         assert url in served
+
+
+@pytest.mark.parametrize("link", UNRESOLVED)
+def test_trace_detail_withholds_a_call_id_that_names_no_call_of_the_organization(
+    trace_detail, unlinked_id, link
+):
+    result = trace_detail(linked_attributes(unlinked_id(link)))
+
+    assert_no_recording(result)
+    served = json.dumps(result, default=str)
+    assert "alloy" in served
+    assert "customer-ended-call" in served
 
 
 # --- One lookup per page --------------------------------------------------------
@@ -1218,8 +1383,9 @@ def test_a_page_asks_at_most_twice_however_many_rows(
     rows.append(linked_attributes(None))
     rows.append(linked_attributes("not-a-call-id"))
 
-    # One query for the linked calls, one for every run test's level.
-    with django_assert_num_queries(2):
+    # One query for the linked calls, one for every run test's level, each in
+    # a savepoint of its own (SAVEPOINT and RELEASE SAVEPOINT): 2 x 3.
+    with django_assert_num_queries(6):
         gate = PageRecordingGate(organization, rows)
     with django_assert_num_queries(0):
         answers = {
@@ -1552,8 +1718,9 @@ def test_a_page_reads_the_withheld_calls_own_urls_once(
     rows.append(linked_attributes(linked_call(organization, workspace, "full").id))
     gate = PageRecordingGate(organization, rows)
 
-    # One query for the calls, one for their snapshots, for the whole page.
-    with django_assert_num_queries(2):
+    # One query for the calls, one for their snapshots, for the whole page,
+    # each in a savepoint of its own (SAVEPOINT and RELEASE SAVEPOINT): 2 x 3.
+    with django_assert_num_queries(6):
         served = [gate.attributes(row) for row in rows]
     with django_assert_num_queries(0):
         gate.call_urls()
@@ -1859,8 +2026,9 @@ def test_the_session_mapping_gate_asks_once_per_trace_however_many_calls(
     # trace gated as a whole is covered below.
     with span_recordings_withheld(organization):
         # The links, the levels, and the withheld calls' own URLs and their
-        # snapshots: once for the trace.
-        with django_assert_num_queries(4):
+        # snapshots: once for the trace, each in a savepoint of its own
+        # (SAVEPOINT and RELEASE SAVEPOINT): 4 x 3.
+        with django_assert_num_queries(12):
             eval_utils._prime_span_attributes_gate(spans)
         with django_assert_num_queries(0):
             served = [eval_utils._gated_span_attributes(span) for span in spans]

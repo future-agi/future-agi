@@ -8,17 +8,18 @@ custom attribute columns and the raw provider payload hold none, the same URL
 under any other key included. The voice-call list finds the call by the
 provider's call id too, and by a link held in the span metadata, as the
 voice-call detail does. Rows kept at a level that keeps recordings, rows of a
-run no environment owns, and rows that link no call of the caller's
-organization are unchanged. A page asks for the levels once, and the voice
-list for its provider call ids once, not once per row; a shared trace asks
-once however many of its spans are linked. The span list serves a child span
-that links no call itself as its trace is served: it reads every span of the
-page's traces once for the page, under its read deadline and read settings,
-so a link held by a span off the page, the trace's root or another child, is
-found, and those spans' links are asked with the page's rows, still once for
-the page. Where that read fails, the span list is unavailable. It reads them
-only where the organization has a call or a row of the page names one (a
-provider call id alone names none in an organization with none), so a
+run no environment owns, and rows whose link is not a call id are unchanged;
+a row whose call id names no call of the caller's organization is served
+without recordings, and with no URL at all. A page asks for the levels once,
+and the voice list for its provider call ids once, not once per row; a shared
+trace asks once however many of its spans are linked. The span list serves a
+child span that links no call itself as its trace is served: it reads every
+span of the page's traces once for the page, under its read deadline and read
+settings, so a link held by a span off the page, the trace's root or another
+child, is found, and those spans' links are asked with the page's rows, still
+once for the page. Where that read fails, the span list is unavailable. It
+reads them only where the organization has a call or a row of the page names
+one (a provider call id alone names none in an organization with none), so a
 page whose traces hold more spans than one result of the list may hold is
 served without that read in an organization with none, and under the read's
 own result row limit elsewhere; the span export's pages share the request's
@@ -285,7 +286,7 @@ def test_a_list_keeps_the_recording_where_kept(
 
 
 @pytest.mark.parametrize("surface", list(LISTS))
-def test_a_list_leaves_rows_that_link_no_call_of_the_organization(
+def test_a_list_serves_rows_that_link_no_call_of_the_organization(
     auth_client, seeded, organization, workspace, user, surface
 ):
     from accounts.models.organization import Organization
@@ -310,8 +311,13 @@ def test_a_list_leaves_rows_that_link_no_call_of_the_organization(
 
     rows = LISTS[surface](auth_client, seeded)
 
-    for name in ("random", "not-a-call-id", "other-org"):
-        assert rows[name]["conversation.recording.stereo"] == STEREO_URL
+    # A link that is not a call id names no call: the row is served as it is.
+    assert rows["not-a-call-id"]["conversation.recording.stereo"] == STEREO_URL
+    # A call id that names no call of the organization cannot be checked: the
+    # row is served without recordings, and with no URL at all.
+    for name in ("random", "other-org"):
+        assert_no_recording(rows[name])
+        assert rows[name].get("call.status") == "ended"
 
 
 @pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
@@ -1062,11 +1068,13 @@ def test_a_shared_trace_keeps_the_recording_where_kept(
         assert url in served
 
 
-def test_a_shared_trace_that_links_no_call_of_the_organization_is_unchanged(
+def test_a_shared_trace_whose_link_is_not_a_call_id_is_unchanged(
     api_client, auth_client, seeded
 ):
     trace_id = seeded.add(
-        "random", linked_attributes(uuid.uuid4()), children=[CHILD_ATTRIBUTES]
+        "not-a-call-id",
+        linked_attributes("not-a-call-id"),
+        children=[CHILD_ATTRIBUTES],
     )
 
     data = shared_trace(api_client, auth_client, trace_id)
@@ -1074,6 +1082,23 @@ def test_a_shared_trace_that_links_no_call_of_the_organization_is_unchanged(
     served = json.dumps(data, default=str)
     for url in ALL_URLS:
         assert url in served
+
+
+def test_a_shared_trace_whose_call_id_names_no_call_of_the_organization_is_withheld(
+    api_client, auth_client, seeded
+):
+    # The link cannot be checked: served without recordings, with no URL.
+    trace_id = seeded.add(
+        "random", linked_attributes(uuid.uuid4()), children=[CHILD_ATTRIBUTES]
+    )
+
+    data = shared_trace(api_client, auth_client, trace_id)
+
+    assert data["summary"]["total_spans"] == 2
+    assert_no_recording(data)
+    served = json.dumps(data, default=str)
+    assert "customer-ended-call" in served
+    assert "alloy" in served
 
 
 # --- One lookup per page --------------------------------------------------------

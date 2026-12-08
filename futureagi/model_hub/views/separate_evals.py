@@ -6,6 +6,7 @@ import uuid
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
@@ -348,6 +349,7 @@ def load_playground_call(request, org, call_id, run_test_id=None):
             harness_artifact_level,
             recordings_kept,
         )
+        from simulate.utils.recording_visibility import _bounded_lookup
         from simulate.utils.speaker_roles import SpeakerRoleResolver
         from simulate.views.scoping import run_test_workspace_filter
 
@@ -374,7 +376,9 @@ def load_playground_call(request, org, call_id, run_test_id=None):
             speaker_role__in=SpeakerRoleResolver.get_conversational_roles(),
         ).order_by("start_time_ms")[:200]
         # The recording is offered only where the run's environment keeps one.
-        artifact_level = harness_artifact_level(call.test_execution.run_test_id)
+        # The level is read under the recording lookups' own statement timeout.
+        with _bounded_lookup():
+            artifact_level = harness_artifact_level(call.test_execution.run_test_id)
         keeps_recordings = recordings_kept(artifact_level)
         context = {
             "id": str(call.id),
@@ -421,7 +425,11 @@ def load_playground_call(request, org, call_id, run_test_id=None):
             call_execution=call,
         )
     except Exception as exc:
-        logger.warning(f"Failed to fetch call {call_id}: {exc}")
+        logger.warning(
+            "playground_call_unavailable",
+            call_id=str(call_id),
+            error_type=type(exc).__name__,
+        )
         return None
 
 
@@ -484,6 +492,7 @@ def _out_of_scope_call_refusal(org, call_id: str, inputs: Any) -> str | None:
     """
     from simulate.models.test_execution import CallExecution
     from simulate.services.harness_evals import harness_artifact_level, recordings_kept
+    from simulate.utils.recording_visibility import _bounded_lookup
 
     try:
         call_uuid = uuid.UUID(str(call_id))
@@ -500,11 +509,36 @@ def _out_of_scope_call_refusal(org, call_id: str, inputs: Any) -> str | None:
     )
     if call is None:
         return None
-    if recordings_kept(harness_artifact_level(call.test_execution.run_test_id)):
+    # Read under the recording lookups' own statement timeout.
+    with _bounded_lookup():
+        artifact_level = harness_artifact_level(call.test_execution.run_test_id)
+    if recordings_kept(artifact_level):
         return None
     if not payload_holds_any(inputs, call_recording_urls(call)):
         return None
     return CALL_UNAVAILABLE_MESSAGE
+
+
+def playground_call_context_for_run(call, call_context: Any) -> Any:
+    """The final ``call_context`` handed to the judge for a named call.
+
+    Where the named call's run keeps no recordings, every URL is left out of
+    the whole context (``without_urls``), however it was built: by
+    ``load_playground_call``, or for a hosted harness call by
+    ``call_context_for``, whose transcript, tool calls and world records
+    may quote one. The context keeps its type, so a hosted harness call's
+    context is still read as one. Where the run keeps its recordings, or no
+    call is named, the context is returned as it is.
+    """
+    from common.utils.data_injection import HostedCallContext
+    from simulate.utils.recording_visibility import without_urls
+
+    if call is None or call.keeps_recordings or not isinstance(call_context, dict):
+        return call_context
+    served = without_urls(call_context)
+    if isinstance(call_context, HostedCallContext):
+        return HostedCallContext(served)
+    return served
 
 
 def composite_call_context(request, org, req, child_links) -> tuple[Any, str | None]:
@@ -514,9 +548,10 @@ def composite_call_context(request, org, req, child_links) -> tuple[Any, str | N
     a simulation call in the request's organization and workspace is
     replaced by the context the single playground builds for that call, and
     the run is refused where its final inputs hold a recording the call's
-    environment does not keep. An ``id`` that names no such call is refused
-    as unavailable rather than passed on. A context with no ``id`` names no
-    call and is passed on as sent.
+    environment does not keep; otherwise the context is handed on as
+    ``playground_call_context_for_run`` serves it. An ``id`` that names no
+    such call is refused as unavailable rather than passed on. A context
+    with no ``id`` names no call and is passed on as sent.
     """
     call_id = named_call_id(None, req.call_context)
     if call_id is None:
@@ -541,7 +576,7 @@ def composite_call_context(request, org, req, child_links) -> tuple[Any, str | N
     )
     if refusal:
         return None, refusal
-    return call.context, None
+    return playground_call_context_for_run(call, call.context), None
 
 
 def apply_filters(row_data, filters):
@@ -7522,6 +7557,7 @@ class EvalPlayGroundAPIView(APIView):
                     # below maps both.
                     from tracer.models.project import Project
                     from tracer.services.clickhouse.v2 import get_reader
+                    from tracer.services.simulation_recordings import trace_row_metadata
 
                     # Pinned to the org's projects: the same span id can
                     # exist in another organization.
@@ -7540,7 +7576,8 @@ class EvalPlayGroundAPIView(APIView):
                         ).exists()
                     ):
                         # A span is handed over without recordings where it,
-                        # or any other span of its trace, is linked to a
+                        # any other span of its trace, or the metadata of
+                        # its trace's Postgres trace row is linked to a
                         # simulation call of this organization whose run
                         # keeps no recordings, as the trace context is. A
                         # trace over the trace detail's bound raises where
@@ -7562,7 +7599,13 @@ class EvalPlayGroundAPIView(APIView):
                                 memo=_memo,
                             )
                         span_context = span_for_run(
-                            _span_context, org, _memo, trace_spans=_trace_spans
+                            _span_context,
+                            org,
+                            _memo,
+                            trace_spans=_trace_spans,
+                            trace_metadata=trace_row_metadata(
+                                _s.trace_id, _s.project_id
+                            ),
                         )
                 except Exception as _e:
                     logger.warning(f"Failed to fetch span {_span_id}: {_e}")
@@ -7629,7 +7672,8 @@ class EvalPlayGroundAPIView(APIView):
                             "end_time": (str(_agg_end) if _agg_end else None),
                             "spans": _span_summaries,
                         }
-                        # A trace whose spans link a simulation call of this
+                        # A trace whose spans, or whose trace row's own
+                        # metadata, link a simulation call of this
                         # organization whose run keeps no recordings is
                         # handed over without them, as its spans are. Set
                         # only once checked, so a failed check hands over no
@@ -7785,9 +7829,13 @@ class EvalPlayGroundAPIView(APIView):
                 )
                 try:
                     # Spans linked to a simulation call of this organization
-                    # whose run keeps no recordings are read without them, as
-                    # the span id path above hands them over (``span_for_run``):
-                    # a path to one of their recordings reads as not found.
+                    # whose run keeps no recordings, or of a trace another span
+                    # of which is, are read without them and with no URL at
+                    # all: a path to one of their recordings reads as not
+                    # found. The decision here comes from the spans; unlike
+                    # the span id path above (``span_for_run``), a link held
+                    # only in the trace row's own metadata is not read, and
+                    # the trace row's own fields are served as they are.
                     with span_recordings_withheld(org):
                         resolved_session_mapping = _process_session_mapping(
                             dict(mapping_paths),
@@ -7886,6 +7934,13 @@ class EvalPlayGroundAPIView(APIView):
             )
             if _refusal:
                 return self._gm.bad_request(_refusal)
+
+            # The final call context, after the hosted harness override above:
+            # where the named call's run keeps no recordings, it is handed
+            # over with no URL in it.
+            call_context = playground_call_context_for_run(
+                _playground_call, call_context
+            )
 
             try:
                 # Run the evaluation with the provided config

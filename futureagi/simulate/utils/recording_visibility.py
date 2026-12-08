@@ -7,6 +7,15 @@ own recording fields read empty, and every entry of its provider data or
 metadata that names a recording and holds a URL is left out of the response.
 A run no environment owns keeps its recordings, as it always has.
 
+A run that cannot be resolved keeps none: a call or test execution looked up
+by its id and not found, and a span's call id that names no call of the
+organization, read as ``UNRESOLVED_RUN_TEST``, which
+``run_test_recordings_kept`` answers ``False``. No run test at all (no id
+to look up) is not unresolved, and keeps its recordings as before. Every
+lookup here runs under its own statement timeout (``_bounded_lookup``); one
+that fails or runs past it raises, and the read that asked serves none of
+the recordings it was asking about.
+
 The answer is asked once per run test and kept in a memo dict a list page
 shares across its rows (``RECORDINGS_KEPT_CONTEXT_KEY`` in serializer context),
 so a page costs the same number of queries however many rows it has.
@@ -30,7 +39,10 @@ Where the organization a read acts in is unknown, a span that names a call
 is served without recordings: the link cannot be checked, so it is not
 trusted (``linked_call_recordings_kept``, ``withheld_linked_call_ids``). The
 call's own recording URLs cannot be read then either, so such a span is
-served with no URL at all (``without_urls``).
+served with no URL at all (``without_urls``). So is a span whose call id
+names no call of a known organization: ``linked_call_recording_urls``
+answers ``EVERY_URL_KEYS`` for that id, and a payload withheld with it is
+served with no URL at all.
 
 A call id is matched as ``canonical_call_id`` reads it, so two spellings of
 one call (case, hyphens) are one call in every lookup and memo key.
@@ -46,6 +58,7 @@ import json
 import re
 import uuid
 from collections.abc import Iterable
+from contextlib import contextmanager
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
@@ -53,6 +66,25 @@ from simulate.utils.recording_sources import RECORDING_URL_FIELDS
 
 # Serializer context key holding the memo the helpers below fill.
 RECORDINGS_KEPT_CONTEXT_KEY = "_recordings_kept"
+
+# The run test of a call, test execution or linked call id that a lookup
+# could not resolve: looked up and not found. Read as keeping no recordings
+# (``run_test_recordings_kept``), unlike no run test at all.
+UNRESOLVED_RUN_TEST = object()
+
+# The longest one recording lookup may run on PostgreSQL, in milliseconds
+# (``_bounded_lookup``).
+RECORDING_LOOKUP_TIMEOUT_MS = 5_000
+
+# The recording URL key that stands for every URL. ``linked_call_recording_urls``
+# answers it for a linked call id it looked up and did not find: that call's
+# own recording URLs cannot be read. A payload withheld with it among its keys
+# (``without_recordings``, ``withhold_span_payload``,
+# ``text_without_recordings``) is served with no URL at all (``without_urls``).
+# Upper case, so no key ``recording_url_key`` reads (each is casefolded) is
+# ever equal to it.
+EVERY_URL_KEY = "EVERY URL"
+EVERY_URL_KEYS = frozenset({EVERY_URL_KEY})
 
 # The recording fields of a serialized call or snapshot, read empty where the
 # run keeps no recordings.
@@ -67,6 +99,36 @@ def _as_uuid(value):
         return value if isinstance(value, uuid.UUID) else uuid.UUID(str(value))
     except (TypeError, ValueError, AttributeError):
         return None
+
+
+@contextmanager
+def _bounded_lookup():
+    """Run one recording lookup read-only, in ``transaction.atomic()``, under
+    its own ``SET LOCAL statement_timeout`` of ``RECORDING_LOOKUP_TIMEOUT_MS``.
+
+    The setting is installed and put back as every bounded PostgreSQL read
+    of the app does it (``application_postgres_reads``), lazily, so a lookup
+    that asks nothing opens nothing. Inside a transaction already open, the
+    lookup runs in a savepoint of its own, so one that fails or runs past
+    the timeout is rolled back alone: the error is raised to the read that
+    asked, and the transaction around it stays usable.
+    """
+    from django.db import connection, transaction
+
+    from tracer.services.postgres_read_policy import application_postgres_reads
+
+    with application_postgres_reads(
+        connection=connection,
+        atomic=transaction.atomic,
+        statement_timeout_ms=lambda: RECORDING_LOOKUP_TIMEOUT_MS,
+        read_only=True,
+    ):
+        yield
+
+
+def _resolved(run_test_id):
+    """``run_test_id`` as a lookup found it, ``UNRESOLVED_RUN_TEST`` for none."""
+    return UNRESOLVED_RUN_TEST if run_test_id is None else run_test_id
 
 
 def canonical_call_id(value) -> str | None:
@@ -103,7 +165,12 @@ def _test_execution_id_of(call: Any):
 
 
 def _run_test_id_of(call: Any, memo: dict):
-    """The run test a call belongs to, without a query when it is known."""
+    """The run test a call belongs to, without a query when it is known.
+
+    ``None`` for no call, or a call that names no test execution (no run
+    test at all); ``UNRESOLVED_RUN_TEST`` where the test execution it names
+    is not found.
+    """
     if call is None:
         return None
     if isinstance(call, dict) and call.get("run_test_id"):
@@ -118,21 +185,27 @@ def _run_test_id_of(call: Any, memo: dict):
     if key not in memo:
         from simulate.models import TestExecution
 
-        # The plain manager: a deleted run still belongs to its run test.
-        memo[key] = (
-            TestExecution._base_manager.filter(id=test_execution_id)
-            .values_list("run_test_id", flat=True)
-            .first()
-        )
+        with _bounded_lookup():
+            # The plain manager: a deleted run still belongs to its run test.
+            run_test_id = (
+                TestExecution._base_manager.filter(id=test_execution_id)
+                .values_list("run_test_id", flat=True)
+                .first()
+            )
+        memo[key] = _resolved(run_test_id)
     return memo[key]
 
 
 def run_test_recordings_kept(run_test_id, memo: dict | None = None) -> bool:
     """Whether the run test's environment keeps call recordings.
 
-    ``True`` for a run test no environment owns, and for no run test at all,
-    as ``harness_artifact_level`` reads them. Asked once per run test per memo.
+    ``True`` for a run test no environment owns, and for no run test at all
+    (no id), as ``harness_artifact_level`` reads them. ``False`` for
+    ``UNRESOLVED_RUN_TEST``, a run test a lookup could not resolve. The level
+    is read under ``_bounded_lookup``. Asked once per run test per memo.
     """
+    if run_test_id is UNRESOLVED_RUN_TEST:
+        return False
     if not run_test_id:
         return True
     memo = {} if memo is None else memo
@@ -141,9 +214,9 @@ def run_test_recordings_kept(run_test_id, memo: dict | None = None) -> bool:
         # Looked up on the module, so a stand-in for the level is seen here.
         from simulate.services import harness_evals
 
-        memo[key] = harness_evals.recordings_kept(
-            harness_evals.harness_artifact_level(run_test_id)
-        )
+        with _bounded_lookup():
+            level = harness_evals.harness_artifact_level(run_test_id)
+        memo[key] = harness_evals.recordings_kept(level)
     return memo[key]
 
 
@@ -158,10 +231,11 @@ def prime_recordings_kept(calls: Iterable[Any], memo: dict | None = None) -> dic
 
     At most one query for the test executions not already loaded and one for
     the artifact levels of every run test on the page, however many rows and
-    run tests it has. Returns the memo, for ``RECORDINGS_KEPT_CONTEXT_KEY``.
+    run tests it has. A test execution not found reads as
+    ``UNRESOLVED_RUN_TEST``, and its rows as keeping no recordings. Returns
+    the memo, for ``RECORDINGS_KEPT_CONTEXT_KEY``.
     """
     from simulate.models import TestExecution
-    from simulate.services import harness_evals
 
     memo = {} if memo is None else memo
     calls = [call for call in (calls or ()) if call is not None]
@@ -174,26 +248,24 @@ def prime_recordings_kept(calls: Iterable[Any], memo: dict | None = None) -> dic
         and (_TEST_EXECUTION, str(test_execution_id)) not in memo
     }
     if unloaded:
-        found = dict(
-            TestExecution._base_manager.filter(id__in=unloaded).values_list(
-                "id", "run_test_id"
+        with _bounded_lookup():
+            found = dict(
+                TestExecution._base_manager.filter(id__in=unloaded).values_list(
+                    "id", "run_test_id"
+                )
             )
-        )
         for test_execution_id in unloaded:
             run_test_id = found.get(_as_uuid(test_execution_id))
-            memo[(_TEST_EXECUTION, test_execution_id)] = run_test_id
+            memo[(_TEST_EXECUTION, test_execution_id)] = _resolved(run_test_id)
     run_test_ids = {
         str(run_test_id)
         for call in calls
         if (run_test_id := _run_test_id_of(call, memo))
+        and run_test_id is not UNRESOLVED_RUN_TEST
         and (_RUN_TEST, str(run_test_id)) not in memo
     }
     if run_test_ids:
-        levels = harness_evals.harness_artifact_levels(run_test_ids)
-        for run_test_id in run_test_ids:
-            memo[(_RUN_TEST, run_test_id)] = harness_evals.recordings_kept(
-                levels.get(run_test_id)
-            )
+        _ask_levels_at_once(run_test_ids, memo)
     return memo
 
 
@@ -213,9 +285,12 @@ def _resolve_linked_calls(
     (``tracer.utils.observability_provider._lookup_simulated_call_executions``).
     Each id is looked up again here in ``organization`` only, deleted calls
     included, since a deleted call's run keeps its level; an id that is not
-    a call id, or names no call there, links nothing. Each id is read as
-    ``canonical_call_id`` reads it, so two spellings of one call share one
-    key. Returns the memo keys.
+    a call id links nothing. A call id that names no call there is entered
+    as ``UNRESOLVED_RUN_TEST``: the link cannot be checked, so the span is
+    served without recordings, and with no URL at all
+    (``linked_call_recording_urls`` answers ``EVERY_URL_KEYS`` for it). Each
+    id is read as ``canonical_call_id`` reads it, so two spellings of one
+    call share one key. Returns the memo keys.
     """
     from simulate.models import CallExecution
 
@@ -232,15 +307,30 @@ def _resolve_linked_calls(
         else:
             wanted[parsed] = key
     if wanted:
-        found = dict(
-            CallExecution._base_manager.filter(
-                id__in=list(wanted),
-                test_execution__run_test__organization=organization,
-            ).values_list("id", "test_execution__run_test_id")
-        )
+        with _bounded_lookup():
+            found = dict(
+                CallExecution._base_manager.filter(
+                    id__in=list(wanted),
+                    test_execution__run_test__organization=organization,
+                ).values_list("id", "test_execution__run_test_id")
+            )
         for call_uuid, key in wanted.items():
-            memo[key] = found.get(call_uuid)
+            memo[key] = _resolved(found.get(call_uuid))
     return keys
+
+
+def _ask_levels_at_once(run_test_ids: set[str], memo: dict) -> None:
+    """Answer ``run_test_recordings_kept`` into ``memo`` for every one of
+    ``run_test_ids``, in one query (``harness_artifact_levels``) under
+    ``_bounded_lookup``."""
+    from simulate.services import harness_evals
+
+    with _bounded_lookup():
+        levels = harness_evals.harness_artifact_levels(run_test_ids)
+    for run_test_id in run_test_ids:
+        memo[(_RUN_TEST, run_test_id)] = harness_evals.recordings_kept(
+            levels.get(run_test_id)
+        )
 
 
 def _ask_levels(run_test_ids: Iterable[Any], memo: dict) -> None:
@@ -249,23 +339,19 @@ def _ask_levels(run_test_ids: Iterable[Any], memo: dict) -> None:
 
     A single run test is asked as ``run_test_recordings_kept`` asks it, several
     at once (``harness_artifact_levels``); both read the same job rows, in one
-    query.
+    query. ``UNRESOLVED_RUN_TEST`` asks nothing: it keeps no recordings.
     """
-    from simulate.services import harness_evals
-
     wanted = {
         str(run_test_id)
         for run_test_id in run_test_ids
-        if run_test_id and (_RUN_TEST, str(run_test_id)) not in memo
+        if run_test_id
+        and run_test_id is not UNRESOLVED_RUN_TEST
+        and (_RUN_TEST, str(run_test_id)) not in memo
     }
     if len(wanted) == 1:
         run_test_recordings_kept(next(iter(wanted)), memo)
     elif wanted:
-        levels = harness_evals.harness_artifact_levels(wanted)
-        for run_test_id in wanted:
-            memo[(_RUN_TEST, run_test_id)] = harness_evals.recordings_kept(
-                levels.get(run_test_id)
-            )
+        _ask_levels_at_once(wanted, memo)
 
 
 def linked_call_recordings_kept(
@@ -273,10 +359,11 @@ def linked_call_recordings_kept(
 ) -> bool:
     """Whether the run of the simulation call a span is linked to keeps recordings.
 
-    ``True`` where the span names no call, or links no call in
-    ``organization`` (``_resolve_linked_calls``): such a span is left as it
-    is. ``False`` where it names one but ``organization`` is unknown: the link
-    cannot be checked, so the span is served without recordings.
+    ``True`` where the span names no call (no id, or an id that is not a call
+    id): such a span is left as it is. ``False`` where it names a call id
+    that names no call in ``organization`` (``_resolve_linked_calls``), and
+    where ``organization`` is unknown: the link cannot be checked, so the
+    span is served without recordings.
     """
     if not call_execution_id or not str(call_execution_id).strip():
         return True
@@ -322,8 +409,9 @@ def withheld_linked_call_ids(
     (``_resolve_linked_calls``), and the artifact levels of every run test
     found are asked at once: at most two queries for the page, however many
     rows it has, and none for ids already in ``memo``. Returns the ids, as
-    ``canonical_call_id`` reads them, whose run keeps no recordings; an id
-    that names no call there is never in it.
+    ``canonical_call_id`` reads them, whose run keeps no recordings, and
+    those that name no call there (``UNRESOLVED_RUN_TEST``); an id that is
+    not a call id is never in it.
 
     Where ``organization`` is unknown no link can be checked, so every id
     given is returned: the spans that name a call are served without
@@ -347,8 +435,10 @@ def execution_recordings_kept(
     """Whether the run a read names by its test execution keeps recordings.
 
     The test execution is looked up in ``organization`` only, deleted ones
-    included; one that is not there, or no id at all, is ``True`` (it names
-    nothing). An id given where ``organization`` is unknown is ``False``.
+    included. No id at all, or an id that is not a test execution id, is
+    ``True`` (it names nothing). An id that names no test execution there is
+    ``False`` (``UNRESOLVED_RUN_TEST``), as is an id given where
+    ``organization`` is unknown.
     """
     if test_execution_id is None or not str(test_execution_id).strip():
         return True
@@ -363,13 +453,15 @@ def execution_recordings_kept(
     if key not in memo:
         from simulate.models import TestExecution
 
-        memo[key] = (
-            TestExecution._base_manager.filter(
-                id=parsed, run_test__organization=organization
+        with _bounded_lookup():
+            run_test_id = (
+                TestExecution._base_manager.filter(
+                    id=parsed, run_test__organization=organization
+                )
+                .values_list("run_test_id", flat=True)
+                .first()
             )
-            .values_list("run_test_id", flat=True)
-            .first()
-        )
+        memo[key] = _resolved(run_test_id)
     return run_test_recordings_kept(memo[key], memo)
 
 
@@ -396,9 +488,15 @@ def linked_call_recording_urls(
     calls and snapshots included: one query for the calls and one for their
     snapshots, however many there are, and none for calls already in
     ``memo``. Returns the URL keys by call id, as ``canonical_call_id`` reads
-    it, so two spellings of one call ask and answer once; an id that names no
-    call there, or any id where ``organization`` is unknown, maps to nothing
-    (a span withheld then serves no URL at all, ``without_urls``).
+    it, so two spellings of one call ask and answer once. A call found there
+    that holds no recording, and an id that is not a call id, map to
+    nothing. A call id that names no call there maps to ``EVERY_URL_KEYS``:
+    its own recording URLs cannot be read, so a span withheld with them is
+    served with no URL at all (``without_urls``), as a span is where
+    ``organization`` is unknown. Where ``organization`` is unknown nothing is
+    returned; a caller serves such a span with no URL at all itself
+    (``PageRecordingGate.withholds_every_url``). Each query runs under
+    ``_bounded_lookup``.
     """
     from simulate.models.test_execution import CallExecution, CallExecutionSnapshot
 
@@ -422,16 +520,19 @@ def linked_call_recording_urls(
             wanted[parsed] = call_id
     if wanted:
         found: dict[str, set[str]] = {}
-        rows = CallExecution._base_manager.filter(
-            id__in=list(wanted),
-            test_execution__run_test__organization=organization,
-        ).values_list(
-            "id",
-            "recording_url",
-            "stereo_recording_url",
-            "provider_call_data",
-            "call_metadata",
-        )
+        with _bounded_lookup():
+            rows = list(
+                CallExecution._base_manager.filter(
+                    id__in=list(wanted),
+                    test_execution__run_test__organization=organization,
+                ).values_list(
+                    "id",
+                    "recording_url",
+                    "stereo_recording_url",
+                    "provider_call_data",
+                    "call_metadata",
+                )
+            )
         for call_uuid, recording, stereo, provider_data, metadata in rows:
             found[wanted[call_uuid]] = recording_urls_in(
                 {
@@ -443,14 +544,17 @@ def linked_call_recording_urls(
             )
         if found:
             by_uuid = {_as_uuid(call_id): call_id for call_id in found}
-            snapshots = CallExecutionSnapshot._base_manager.filter(
-                call_execution_id__in=list(by_uuid)
-            ).values_list(
-                "call_execution_id",
-                "recording_url",
-                "stereo_recording_url",
-                "provider_call_data",
-            )
+            with _bounded_lookup():
+                snapshots = list(
+                    CallExecutionSnapshot._base_manager.filter(
+                        call_execution_id__in=list(by_uuid)
+                    ).values_list(
+                        "call_execution_id",
+                        "recording_url",
+                        "stereo_recording_url",
+                        "provider_call_data",
+                    )
+                )
             for call_uuid, recording, stereo, provider_data in snapshots:
                 found[by_uuid[call_uuid]] |= recording_urls_in(
                     {
@@ -460,8 +564,10 @@ def linked_call_recording_urls(
                     }
                 )
         for call_id in wanted.values():
-            memo[_linked_urls_key(call_id, organization)] = frozenset(
-                found.get(call_id, ())
+            # A call found keeps its own URL keys, none included; one not
+            # found there stands for every URL.
+            memo[_linked_urls_key(call_id, organization)] = (
+                frozenset(found[call_id]) if call_id in found else EVERY_URL_KEYS
             )
     return {
         call_id: memo.get(_linked_urls_key(call_id, organization), frozenset())
@@ -492,7 +598,7 @@ def resolve_provider_call_ids(
     query cannot seek by provider id: its cost grows with the calls it has
     to read (the organization's, at best), as the voice-call detail's own
     lookup by provider id does. It runs once per page that names any
-    provider id not yet in ``memo``.
+    provider id not yet in ``memo``, under ``_bounded_lookup``.
     """
     from django.db.models import Q
 
@@ -518,12 +624,15 @@ def resolve_provider_call_ids(
             Q(customer_call_id__in=unknown) | Q(service_provider_call_id__in=unknown),
             test_execution__run_test__organization=organization,
         )
-        rows = calls.values_list(
-            "id",
-            "customer_call_id",
-            "service_provider_call_id",
-            "test_execution__run_test_id",
-        )
+        with _bounded_lookup():
+            rows = list(
+                calls.values_list(
+                    "id",
+                    "customer_call_id",
+                    "service_provider_call_id",
+                    "test_execution__run_test_id",
+                )
+            )
         looked_up: dict[str, set[str]] = {}
         for call_id, customer_call_id, service_call_id, run_test_id in rows:
             memo[_linked_key(call_id, organization)] = run_test_id
@@ -544,9 +653,9 @@ def resolve_provider_call_ids(
 def organization_has_calls(organization, memo: dict | None = None) -> bool:
     """Whether ``organization`` has any simulation call, deleted ones included.
 
-    One ``EXISTS`` query, answered into ``memo``, so a request sharing the
-    memo asks it once. ``True`` where ``organization`` is unknown: no call
-    can be ruled out then.
+    One ``EXISTS`` query under ``_bounded_lookup``, answered into ``memo``,
+    so a request sharing the memo asks it once. ``True`` where
+    ``organization`` is unknown: no call can be ruled out then.
     """
     from simulate.models import CallExecution
 
@@ -555,9 +664,10 @@ def organization_has_calls(organization, memo: dict | None = None) -> bool:
     memo = {} if memo is None else memo
     key = ("organization_calls", str(getattr(organization, "id", organization)))
     if key not in memo:
-        memo[key] = CallExecution._base_manager.filter(
-            test_execution__run_test__organization=organization
-        ).exists()
+        with _bounded_lookup():
+            memo[key] = CallExecution._base_manager.filter(
+                test_execution__run_test__organization=organization
+            ).exists()
     return memo[key]
 
 
@@ -850,38 +960,23 @@ def without_recordings(value: Any, urls: Iterable[str] | None = None) -> Any:
     blanked. An entry that names a recording but holds no URL (a flag, an
     offset) is kept. ``urls``, recording URL keys (``recording_url_key``),
     also leaves out any string equal to one of them, under any key or in any
-    list.
+    list. Where ``urls`` holds ``EVERY_URL_KEY``, every URL left is then
+    left out too (``without_urls``).
     """
     if not isinstance(urls, frozenset):
         urls = frozenset(urls or ())
-    return _scrub(value, urls)[0]
+    served = _scrub(value, urls)[0]
+    return _without_urls(served) if EVERY_URL_KEY in urls else served
 
 
 # Punctuation a sentence may close a URL in free text with.
 _TRAILING_PUNCTUATION = ".,;:!?)]}"
 
 
-def text_without_recordings(text: Any, urls: Iterable[str] | None) -> Any:
-    """``text``, a cell of free text, with every one of ``urls`` (keys) in it
-    left out.
-
-    For an export column that is not a recording field but may quote one,
-    such as an eval reason: text equal to a recording reads empty, a JSON
-    object or list held as text is written back without the recordings
-    (``without_recordings``), and any URL in other text that is one of
-    ``urls``, spelt as ``_URL_IN_TEXT`` finds it, a sentence's closing
-    punctuation aside, is cut out of it. Anything not a string is returned as
-    it is.
-    """
-    if not isinstance(text, str) or not urls:
-        return text
-    if not isinstance(urls, frozenset):
-        urls = frozenset(urls)
-    if _is_recording_value(text, urls):
-        return ""
-    scrubbed, changed = _scrub_text(text, urls, 0)
-    if changed:
-        return scrubbed
+def _cut_recording_urls(text: str, urls: frozenset) -> str:
+    """``text`` with every URL in it that is one of ``urls`` (keys), spelt
+    as ``_URL_IN_TEXT`` finds it, cut out, a sentence's closing punctuation
+    aside."""
 
     def _cut(match: re.Match) -> str:
         found = match.group(0)
@@ -891,6 +986,70 @@ def text_without_recordings(text: Any, urls: Iterable[str] | None) -> Any:
         return found
 
     return _URL_IN_TEXT.sub(_cut, text)
+
+
+def _cut_from_every_leaf(text: str, urls: frozenset, depth: int) -> str:
+    """``text`` with ``_cut_recording_urls`` run on every string in it.
+
+    A JSON object or list held as text is read, each string leaf in it is
+    cut (and read again where it holds JSON itself, up to
+    ``_MAX_TEXT_DEPTH`` texts deep), and it is written back where anything
+    was cut; key and list order are kept. Any other text, and text that
+    cannot be read or written back, is cut as it is. Walked with an
+    explicit stack, so no nesting depth raises ``RecursionError``.
+    """
+    parsed = _parsed_json_text(text)
+    if parsed is None or parsed is _UNPARSABLE or depth >= _MAX_TEXT_DEPTH:
+        return _cut_recording_urls(text, urls)
+    changed = False
+    root = _empty_like(parsed)
+    stack = [(parsed, root)]
+    while stack:
+        source, target = stack.pop()
+        items = source.items() if isinstance(source, dict) else enumerate(source)
+        for key, child in items:
+            if isinstance(child, (dict, list, tuple)):
+                copy = _empty_like(child)
+                stack.append((child, copy))
+            elif isinstance(child, str):
+                copy = _cut_from_every_leaf(child, urls, depth + 1)
+                changed = changed or copy != child
+            else:
+                copy = child
+            _put(target, key, copy)
+    if not changed:
+        return text
+    try:
+        return json.dumps(root)
+    except (RecursionError, TypeError, ValueError):
+        return _cut_recording_urls(text, urls)
+
+
+def text_without_recordings(text: Any, urls: Iterable[str] | None) -> Any:
+    """``text``, a cell of free text, with every one of ``urls`` (keys) in it
+    left out.
+
+    For an export column that is not a recording field but may quote one,
+    such as an eval reason: text equal to a recording reads empty, and a
+    JSON object or list held as text is written back without the recordings
+    (``without_recordings``). Then, on every string the text still holds
+    (each string of such JSON, or the text itself), any URL that is one of
+    ``urls``, spelt as ``_URL_IN_TEXT`` finds it, a sentence's closing
+    punctuation aside, is cut out of it (``_cut_from_every_leaf``), so a
+    recording quoted in a sentence inside JSON is left out too; last, the
+    whole text is cut so too, a recording held as a JSON key included.
+    Where ``urls`` holds ``EVERY_URL_KEY``, every URL left is then cut out
+    too (``without_urls``). Anything not a string is returned as it is.
+    """
+    if not isinstance(text, str) or not urls:
+        return text
+    if not isinstance(urls, frozenset):
+        urls = frozenset(urls)
+    if _is_recording_value(text, urls):
+        return ""
+    scrubbed, _ = _scrub_text(text, urls, 0)
+    served = _cut_recording_urls(_cut_from_every_leaf(scrubbed, urls, 0), urls)
+    return _without_urls(served) if EVERY_URL_KEY in urls else served
 
 
 def call_recording_source(call: Any) -> dict:
@@ -925,8 +1084,40 @@ def withhold_call_recordings(data: dict, source: Any = None) -> dict:
         elif _is_recording_value(value, urls):
             data[key] = None
         else:
-            data[key] = without_recordings(value, urls)
+            data[key] = _cut_text_leaves(without_recordings(value, urls), urls)
     return data
+
+
+def _cut_text_leaves(value: Any, urls: frozenset) -> Any:
+    """``value`` with ``text_without_recordings`` run on every string in it.
+
+    So a sentence that quotes one of ``urls`` (an eval reason, a summary, a
+    transcript turn) has the recording cut out of it, as the export does for
+    the same text. Shape, key and list order are kept; a tuple reads as a
+    list. Walked with an explicit stack, so no nesting depth raises
+    ``RecursionError``.
+    """
+    if not urls:
+        return value
+    if isinstance(value, str):
+        return text_without_recordings(value, urls)
+    if not isinstance(value, (dict, list, tuple)):
+        return value
+    root = _empty_like(value)
+    stack = [(value, root)]
+    while stack:
+        source, target = stack.pop()
+        items = source.items() if isinstance(source, dict) else enumerate(source)
+        for key, child in items:
+            if isinstance(child, (dict, list, tuple)):
+                copy = _empty_like(child)
+                stack.append((child, copy))
+            elif isinstance(child, str):
+                copy = text_without_recordings(child, urls)
+            else:
+                copy = child
+            _put(target, key, copy)
+    return root
 
 
 def _blank_urls(value: Any) -> Any:
@@ -969,7 +1160,10 @@ def withhold_span_payload(
     provider payload held as text included, is left out too. ``urls``,
     recording URL keys a caller has already read (those of every span of a
     trace, say), is used in their place, so neither is read again; it must
-    hold those of ``data``. Changes ``data`` in place and returns it.
+    hold those of ``data``. Where ``urls`` holds ``EVERY_URL_KEY``, the
+    payload is served with no URL at all: ``without_recordings``, which
+    every other value is passed through, then leaves out every URL left
+    (``without_urls``). Changes ``data`` in place and returns it.
     """
     if urls is None:
         urls = recording_urls_in(data) | recording_urls_in(source)
@@ -1034,14 +1228,14 @@ def _without_urls(value: Any, depth: int = 0) -> Any:
 def without_urls(value: Any) -> Any:
     """A copy of ``value`` with every URL in it left out, under any key.
 
-    For a span withheld where the organization is unknown: the span names a
-    call that cannot be looked up, so the call's own recording URLs, which
-    the span may hold under a key that names no recording, cannot be read
-    (``linked_call_recording_urls`` answers nothing). Rather than serve
-    them, every URL is left out, recording or not: a string that is a URL
-    reads empty, a URL inside other text is cut out of it, and a JSON object
-    or list held as text is written back without its URLs. Anything not a
-    string is kept.
+    For a span withheld where the organization is unknown, or whose call id
+    names no call of the organization: the call cannot be looked up, so its
+    own recording URLs, which the span may hold under a key that names no
+    recording, cannot be read (``linked_call_recording_urls`` answers
+    nothing, or ``EVERY_URL_KEYS``). Rather than serve them, every URL is
+    left out, recording or not: a string that is a URL reads empty, a URL
+    inside other text is cut out of it, and a JSON object or list held as
+    text is written back without its URLs. Anything not a string is kept.
     """
     return _without_urls(value)
 

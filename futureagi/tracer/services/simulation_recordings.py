@@ -16,8 +16,10 @@ processed provider log, each id as ``canonical_call_id`` reads it, and the
 provider's call id (``span_provider_call_id``, the one reader of it). The
 recording gate reads every link (``span_call_links``); a span is served
 without recordings where any link it names is withheld, so one link that
-names no call does not hide another that does. The voice paths' context
-lookup takes the first link of the same read (``voice_call_links``).
+names no call does not hide another that does. The first link of the same
+read is ``voice_call_links``. The voice-call detail's simulation context
+keeps its own lookup (``tracer.views.trace._simulation_context_for_voice_call``),
+which serves no recording: the gate decides the recordings of that response.
 
 A page builds one ``PageRecordingGate`` from the attributes (and metadata)
 of all its rows: the provider ids are matched in the caller's organization
@@ -27,25 +29,44 @@ page costs at most three queries however many rows it has (two without
 provider ids), and none when no row is linked and none names a provider id.
 Where a row is withheld, the linked calls' own recording URLs are read on
 first use, two more queries for the page (``call_urls``), and left out of it
-under any key. A span that links no call of the organization is served as it
-is; a span that names a call where the organization is unknown is served
-without recordings and, since its call's own URLs cannot be read, with no
-URL at all (``withholds_every_url``). The span list builds its one gate from
-its rows and every span of their traces, read once for the page
+under any key. Which linked calls are withheld is answered by
+``simulate.utils.recording_visibility.withheld_linked_call_ids``. A span that
+names no call id (no link, or a link that is not a call id) is served as it
+is. A span whose call id names no call of the organization is served without
+recordings and with no URL at all: the link cannot be checked, and the call's
+own URLs cannot be read (``linked_call_recording_urls`` answers
+``EVERY_URL_KEYS`` for it). So is a span that names a call where the
+organization is unknown (``withholds_every_url``). The span list builds its
+one gate from its rows and every span of their traces, read once for the page
 (``TracePageRecordingGate``), so a link held by a span off the page costs the
 page these lookups too. It asks once per request whether the organization
 has any call (``organization_has_calls``), and reads the spans of the page's
 traces only where it has one, or is unknown, or a row of the page names a
 call or a simulation mark (a provider id alone names no call of an
 organization with none): elsewhere no span can link a call of the
-organization.
+organization. The list of trace rows gates each row by every span of its
+trace the same way, read once for the page (``withhold_trace_headers``), as
+the trace detail gates its header. A trace read with no span at all was not
+read whole either, as one over the bound is not.
+
+Every Postgres lookup a gate asks runs in a transaction of its own, under its
+own ``SET LOCAL statement_timeout`` (``simulate.utils.recording_visibility``).
+A lookup that fails or runs out of time raises ``RecordingLookupUnavailable``
+(``recording_lookups``): no verdict is reached, and the read it serves is
+unavailable rather than served.
 """
 
 from __future__ import annotations
 
 import json
+import uuid
 from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from typing import Any
+
+from django.db import DatabaseError
+
+from tracer.services.postgres_read_policy import ApplicationPostgresReadError
 
 # Spellings of a span's link to its simulation call, in the order read.
 SIMULATOR_CALL_EXECUTION_KEYS = (
@@ -186,7 +207,7 @@ def voice_call_links(
     metadata=None,
     processed_log=None,
 ):
-    """The simulation call a voice call names, for its context lookup.
+    """The first simulation call a voice call names.
 
     Returns ``(call_execution_id, provider_call_id)``: the first link the
     one resolver reads (``_ordered_call_links``, the sources and spellings
@@ -240,6 +261,34 @@ def _call_id(value) -> str | None:
     return canonical_call_id(value)
 
 
+class RecordingLookupUnavailable(ApplicationPostgresReadError):
+    """A recording lookup failed or ran out of time, so no verdict was reached.
+
+    The read it serves is unavailable: a caller answers it with no payload,
+    never with the payload as it would be without the gate.
+    """
+
+
+@contextmanager
+def recording_lookups():
+    """Ask the recording lookups of the block, a failure of any of them
+    raised as ``RecordingLookupUnavailable``.
+
+    Each lookup is bounded where it is made: in a transaction of its own,
+    under its own ``SET LOCAL statement_timeout``
+    (``simulate.utils.recording_visibility``), so the block opens no
+    transaction of its own and a block whose answers are all in the memo
+    asks nothing. A lookup that fails or runs past its timeout leaves the
+    gate with no verdict.
+    """
+    try:
+        yield
+    except RecordingLookupUnavailable:
+        raise
+    except DatabaseError as exc:
+        raise RecordingLookupUnavailable("recording lookup unavailable") from exc
+
+
 class PageRecordingGate:
     """Which spans of one page are served without recordings, asked once.
 
@@ -283,20 +332,21 @@ class PageRecordingGate:
                 provider_ids.add(provider)
         call_ids.update(filter(None, map(_call_id, extra_call_ids)))
         provider_ids.update(filter(None, map(_stripped, provider_call_ids)))
-        # Provider call id -> the ids of the calls it names; each call found
-        # is entered in the memo, so it costs no second lookup.
-        self._by_provider_id = recording_visibility.resolve_provider_call_ids(
-            provider_ids, organization, self._memo
-        )
-        for found in self._by_provider_id.values():
-            call_ids.update(found)
-        self._withheld = (
-            recording_visibility.withheld_linked_call_ids(
-                call_ids, organization, self._memo
+        with recording_lookups():
+            # Provider call id -> the ids of the calls it names; each call
+            # found is entered in the memo, so it costs no second lookup.
+            self._by_provider_id = recording_visibility.resolve_provider_call_ids(
+                provider_ids, organization, self._memo
             )
-            if call_ids
-            else set()
-        )
+            for found in self._by_provider_id.values():
+                call_ids.update(found)
+            self._withheld = (
+                recording_visibility.withheld_linked_call_ids(
+                    call_ids, organization, self._memo
+                )
+                if call_ids
+                else set()
+            )
         # The recording URLs of each attributes object, read once per page.
         self._source_urls: dict[int, tuple[Any, frozenset]] = {}
         # The withheld calls' own recording URLs, read on first use.
@@ -383,9 +433,10 @@ class PageRecordingGate:
         if not self._withheld:
             return frozenset()
         if self._call_urls is None:
-            self._call_urls = recording_visibility.linked_call_recording_urls(
-                self._withheld, self._organization, self._memo
-            )
+            with recording_lookups():
+                self._call_urls = recording_visibility.linked_call_recording_urls(
+                    self._withheld, self._organization, self._memo
+                )
         wanted = self._withheld if call_ids is None else call_ids
         return frozenset().union(
             *(self._call_urls.get(call_id, frozenset()) for call_id in wanted)
@@ -580,16 +631,18 @@ def spans_may_link_a_call(
     ``True`` where one of ``spans``, ``(attributes, metadata)`` pairs, names
     a call or a simulation mark (``spans_name_a_link``), or else where the
     organization has any simulation call, or is unknown
-    (``organization_has_calls``: one query, asked only then and kept in
-    ``memo``). A provider call id alone counts only in the latter case:
-    every call lookup is scoped to the organization, so in a known
-    organization with no simulation call a provider call id names none.
+    (``organization_has_calls``: one query, asked only then, and kept in
+    ``memo``; one that fails raises ``RecordingLookupUnavailable``). A
+    provider call id alone counts only in the latter case: every call lookup
+    is scoped to the organization, so in a known organization with no
+    simulation call a provider call id names none.
     """
     from simulate.utils import recording_visibility
 
     if spans_name_a_link(spans, links_of, provider_ids=False):
         return True
-    return recording_visibility.organization_has_calls(organization, memo)
+    with recording_lookups():
+        return recording_visibility.organization_has_calls(organization, memo)
 
 
 def _page_may_link_a_call(organization, sources, gate: PageRecordingGate) -> bool:
@@ -624,11 +677,11 @@ class TracePageRecordingGate:
     span not read may link a call: where the page may hold one
     (``_page_may_link_a_call``), its rows are served without recordings and
     with no URL at all (``without_urls``), as are those of a trace of which
-    ``trace_spans``, when given, holds no span. Elsewhere such a trace is
-    served as any other trace is. ``trace_spans`` is not given where the span
-    list did not read the page's traces (no row of the page names a call or
-    a simulation mark, and the organization has no simulation call): each
-    row is then gated by its own links.
+    ``trace_spans``, when given, holds no span (no entry, or an empty one).
+    Elsewhere such a trace is served as any other trace is. ``trace_spans``
+    is not given where the span list did not read the page's traces (no row
+    of the page names a call or a simulation mark, and the organization has
+    no simulation call): each row is then gated by its own links.
     """
 
     def __init__(
@@ -666,7 +719,11 @@ class TracePageRecordingGate:
             memo=memo,
         )
         bound = trace_detail_reads._MAX_PHYSICAL_SPANS
-        over_bound = {key for key, spans in read.items() if len(spans) > bound}
+        # A trace read with more spans than the bound, or with none, was not
+        # read whole.
+        over_bound = {
+            key for key, spans in read.items() if not spans or len(spans) > bound
+        }
         if trace_spans is not None:
             # A trace on the page of which the read found no span was not read
             # either: it is served as a trace over the bound is.
@@ -751,9 +808,10 @@ def withhold_trace_spans(
     ``PageRecordingGate.call_urls``), and each span is passed through
     ``withhold_span_payload`` with them, so the same URL held by another
     span under any key is left out too, at a cost linear in the size of the
-    trace. With ``every_url`` (``PageRecordingGate.withholds_every_url``),
-    every URL of every span is left out too (``withhold_every_url``).
-    Changes the spans in place and returns the URLs.
+    trace. With ``every_url``, every URL of every span is left out too
+    (``withhold_every_url``): the trace detail and the shared trace pass it
+    for every trace they withhold. Changes the spans in place and returns
+    the URLs.
     """
     from simulate.utils.recording_visibility import (
         recording_urls_in,
@@ -770,6 +828,103 @@ def withhold_trace_spans(
         if every_url:
             withhold_every_url(span)
     return trace_urls
+
+
+def _key_text(value) -> str:
+    """``value`` as text, a UUID in its one canonical spelling."""
+    text = str(value)
+    try:
+        return str(uuid.UUID(text))
+    except (TypeError, ValueError):
+        return text
+
+
+def withhold_trace_headers(
+    organization, headers: Iterable[Any], execute, memo: dict | None = None
+) -> None:
+    """Serve the trace rows of a page without recordings where their trace is
+    withheld, as the trace detail serves its header.
+
+    ``headers`` are serialized trace rows (``id``, ``project``, ``metadata``,
+    ``input``, ``output``). A row's trace is decided by every span of it, read
+    once for the page with ``execute`` (``trace_link_spans``), and by a link
+    its own metadata holds (``TracePageRecordingGate``). The spans are read
+    only where the organization has any simulation call, or is unknown, or a
+    row's metadata names a call or a simulation mark
+    (``spans_may_link_a_call``); elsewhere each row is gated by its own links.
+    A row whose trace the read found no span of was not read whole: it is
+    served without recordings and with no URL at all, as a trace over the
+    bound is. A withheld row loses the recording URLs of every span of its
+    trace, of the withheld calls and its own, under any key
+    (``withhold_span_payload``), and every URL where the organization is
+    unknown or its trace was not read whole. Changes the rows in place.
+    """
+    rows = [row for row in headers or () if isinstance(row, dict)]
+    if not rows:
+        return
+    keys = [
+        (
+            (_key_text(row["project"]), _key_text(row["id"]))
+            if row.get("project") and row.get("id")
+            else None
+        )
+        for row in rows
+    ]
+    metadata = [row.get("metadata") for row in rows]
+    # One attributes object per row: the gate keeps each row's links, those
+    # of its metadata included, by the object's identity.
+    attributes = [{} for _ in rows]
+    trace_keys = list(dict.fromkeys(filter(None, keys)))
+    trace_spans = None
+    if trace_keys and spans_may_link_a_call(
+        organization, list(zip(attributes, metadata, strict=True)), memo
+    ):
+        read = {
+            (_key_text(project_id), _key_text(trace_id)): spans
+            for (project_id, trace_id), spans in trace_link_spans(
+                trace_keys, execute
+            ).items()
+        }
+        # A trace the read found no span of is left out, so the gate takes
+        # it for one not read whole.
+        trace_spans = {key: read[key] for key in trace_keys if read.get(key)}
+    gate = TracePageRecordingGate(
+        organization,
+        attributes,
+        keys,
+        span_metadata=metadata,
+        trace_spans=trace_spans,
+        memo=memo,
+    )
+    for row, row_attributes, key in zip(rows, attributes, keys, strict=True):
+        gate.payload(row, row_attributes, key)
+
+
+def trace_row_metadata(trace_id, project_id) -> Any:
+    """The metadata of a trace's Postgres trace row, for the call link it may
+    hold, as the trace detail reads it with its header.
+
+    ``None`` where the trace has no such row in ``project_id``; where either
+    id is not a UUID, as every trace row is keyed by one; and where the table
+    is gone (traces kept in the trace store only), as the trace detail reads
+    it. A lookup that fails otherwise raises ``RecordingLookupUnavailable``:
+    no verdict is reached.
+    """
+    from django.db.utils import ProgrammingError
+
+    from tracer.models.trace import Trace
+
+    try:
+        trace_key = uuid.UUID(str(trace_id))
+        project_key = uuid.UUID(str(project_id))
+    except (TypeError, ValueError):
+        return None
+    rows = Trace.no_workspace_objects.filter(id=trace_key, project_id=project_key)
+    with recording_lookups():
+        try:
+            return rows.values_list("metadata", flat=True).first()
+        except ProgrammingError:
+            return None
 
 
 def request_organization(request):

@@ -433,6 +433,7 @@ def _run_detail(patch: pytest.MonkeyPatch, row: dict, *, start_us: int) -> dict:
     import tracer.views.trace as trace_views
     from simulate.utils import recording_visibility
     from tracer.serializers.trace import TraceVoiceCallDetailResponseSerializer
+    from tracer.services import simulation_recordings
     from tracer.services.clickhouse.query_service import QueryResult
     from tracer.services.clickhouse.v2.trace_detail_reads import (
         PhysicalSpanIdentity,
@@ -518,6 +519,11 @@ def _run_detail(patch: pytest.MonkeyPatch, row: dict, *, start_us: int) -> dict:
         recording_visibility,
         "resolve_provider_call_ids",
         lambda provider_call_ids, organization, memo: {},
+    )
+    # It reads the metadata of the trace's Postgres trace row as well; the
+    # baseline call has no such row.
+    patch.setattr(
+        simulation_recordings, "trace_row_metadata", lambda trace_id, project_id: None
     )
 
     organization = SimpleNamespace(id=ORGANIZATION_ID, pk=ORGANIZATION_ID)
