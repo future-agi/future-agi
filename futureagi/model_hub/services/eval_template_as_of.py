@@ -186,6 +186,20 @@ def is_template_version_copy(template) -> bool:
     return getattr(template, "save", None) is _refuse_write
 
 
+def template_model(template) -> str | None:
+    """The model ``template`` itself names for a run.
+
+    A version copy's config names it first, then its model field: the version's
+    model field may be empty while its config names one.
+    """
+    if is_template_version_copy(template):
+        config = getattr(template, "config", None) or {}
+        config_model: str | None = config.get("model")
+        if config_model:
+            return config_model
+    return getattr(template, "model", None)
+
+
 def template_as_of_version(
     template: EvalTemplate,
     version: EvalTemplateVersion | None,
