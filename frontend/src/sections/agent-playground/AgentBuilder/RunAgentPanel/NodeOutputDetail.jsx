@@ -222,7 +222,11 @@ export default function NodeOutputDetail({ executionId, nodeExecutionId }) {
     data: nodeDetail,
     isLoading,
     isError,
-  } = useGetNodeExecutionDetail(executionId, nodeExecutionId);
+  } = useGetNodeExecutionDetail(executionId, nodeExecutionId, {
+    // Poll a running step until it ends; a pending one may never start.
+    refetchInterval: ({ state }) =>
+      /^running$/i.test(state.data?.data?.result?.status) && 2000,
+  });
 
   const handleToggleInputs = useCallback((event) => {
     setShowInputs(event.target.checked);

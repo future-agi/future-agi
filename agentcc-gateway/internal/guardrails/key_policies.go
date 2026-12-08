@@ -105,8 +105,8 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 			if stage == StagePost && rc.Response != nil {
 				rc.Response = &models.ChatCompletionResponse{Model: rc.Response.Model, Usage: rc.Response.Usage}
 			}
-			if outcomes[blockIdx].Err != nil {
-				return pipeline.ResultError(models.ErrGuardrailUnavailable(p.buildBlockMessage(result)))
+			if err := outcomes[blockIdx].Err; err != nil {
+				return pipeline.ResultError(failureReply(err, p.buildBlockMessage(result)))
 			}
 			return pipeline.ResultError(models.ErrGuardrailBlocked("content_blocked", p.buildBlockMessage(result)))
 		}
