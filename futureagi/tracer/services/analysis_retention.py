@@ -21,7 +21,7 @@ from django.utils import timezone
 from tfc.routers import primary_required
 from tracer.models.eval_task import EvalTask, EvalTaskStatus
 from tracer.models.insights import InsightConfig, InsightRun, InsightUnit
-from tracer.models.instant_eval import InstantEvalAnswer, InstantEvalRow, InstantEvalRun
+from tracer.models.instant_eval import InstantEvalRow, InstantEvalRun
 
 logger = structlog.get_logger(__name__)
 BATCH_SIZE = 200
@@ -284,7 +284,9 @@ def _retire_insight(run_id, organization_id) -> bool:
         if run is None:
             return False
         now = timezone.now()
-        InsightUnit.objects.filter(run_id=run_id).delete()
+        # Soft delete only (cos-1202-ee-retention-soft-delete): the run is
+        # marked deleted and its units stay; every unit read goes through a
+        # live (deleted=False) run.
         InsightRun._base_manager.using("default").filter(id=run_id).update(
             deleted=True,
             deleted_at=now,
@@ -362,8 +364,8 @@ def _retire_instant_task(task_id, *, organization_id) -> int:
             updated_at=now,
             status=EvalTaskStatus.DELETED,
         )
-        InstantEvalAnswer.objects.filter(task_id=task_id).delete()
-        InstantEvalRow.objects.filter(task_id=task_id).delete()
+        # Soft delete only: rows and answers stay; every read resolves the
+        # task (deleted=False) first.
         from tracer.services.project_deletion import _pause_eval_task_workflows
 
         transaction.on_commit(partial(_pause_eval_task_workflows, [str(task_id)]))
@@ -379,9 +381,13 @@ def expire_analysis_data(*, organization_id, cutoff: datetime | None) -> dict[st
     cutoff = source_time(cutoff)
     if cutoff is None:
         raise ValueError("A retention cutoff must be a datetime")
-    rows = InstantEvalRow.objects.filter(
-        task__project__organization_id=organization_id
-    ).filter(Q(source_created_at__lt=cutoff) | Q(source_created_at__isnull=True))
+    # Rows stay after their task is marked deleted, so only live tasks are
+    # candidates; that is also what ends the loop.
+    rows = (
+        InstantEvalRow.objects.filter(task__project__organization_id=organization_id)
+        .filter(task__deleted=False)
+        .filter(Q(source_created_at__lt=cutoff) | Q(source_created_at__isnull=True))
+    )
     while True:
         tasks = list(
             rows.order_by("task_id")
@@ -392,10 +398,8 @@ def expire_analysis_data(*, organization_id, cutoff: datetime | None) -> dict[st
             break
         for task_id in tasks:
             if not _retire_instant_task(task_id, organization_id=organization_id):
-                # Legacy rows can precede their InstantEvalRun record. They are
-                # still copied source data and must not survive its cutoff.
-                InstantEvalAnswer.objects.filter(row__task_id=task_id).delete()
-                InstantEvalRow.objects.filter(task_id=task_id).delete()
+                # Legacy rows can precede their InstantEvalRun record. Their
+                # task is marked deleted like any other; the rows stay.
                 EvalTask._base_manager.filter(
                     pk=task_id, project__organization_id=organization_id
                 ).update(deleted=True, deleted_at=timezone.now())
@@ -455,21 +459,11 @@ def expire_analysis_data(*, organization_id, cutoff: datetime | None) -> dict[st
         expired = (
             InsightRun._base_manager.using("default")
             .filter(organization_id=organization_id, source_created_at__lt=cutoff)
-            .annotate(
-                has_units=Exists(
-                    InsightUnit.objects.filter(run_id=OuterRef("pk")).exclude(
-                        content="",
-                        excerpt="",
-                        summary="",
-                        lens_answer="",
-                        label="",
-                        facets={},
-                    )
-                )
-            )
+            # Units stay after a run is marked deleted, so they no longer select
+            # it. A live run, or a deleted one still carrying a copied payload,
+            # is retired; retirement clears that payload, which ends the loop.
             .filter(
                 Q(deleted=False)
-                | Q(has_units=True)
                 | ~Q(result={})
                 | Q(settings__has_key="taxonomy")
                 | Q(progress__has_key="recent")
@@ -580,7 +574,7 @@ def retire_analysis_sources(
     if unproven_sessions:
         copied_sources = Q()
     rows = (
-        InstantEvalRow.objects.filter(task__project_id=project_id)
+        InstantEvalRow.objects.filter(task__project_id=project_id, task__deleted=False)
         .alias(
             source_session_deleted=RawSQL(
                 "source_session_ids ?| %s", [session_ids], output_field=BooleanField()
@@ -610,7 +604,7 @@ def retire_analysis_sources(
     if unproven_sessions:
         predicate = Q()
     units = (
-        InsightUnit.objects.filter(run__project_id=project_id)
+        InsightUnit.objects.filter(run__project_id=project_id, run__deleted=False)
         .alias(
             source_deleted=RawSQL(
                 "(metrics -> 'source_trace_ids') ?| %s OR (metrics -> 'source_session_ids') ?| %s",
