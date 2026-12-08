@@ -19,6 +19,7 @@ import { ConfirmDialog } from "src/components/custom-dialog";
 import { useEvaluationContext } from "./context/EvaluationContext";
 import { formatDistanceToNow } from "date-fns";
 import { canonicalEntries, canonicalValues } from "src/utils/utils";
+import { displayEvalDescription } from "src/sections/develop-detail/Common/EvaluationConfigure/instanceDescription";
 
 // ── Constants ──
 
@@ -649,8 +650,8 @@ const EvalRow = ({
                   <Row label="Owner" value={isSystem ? "System" : "User"} />
                 )}
                 {item.evalGroup && <Row label="Group" value={item.evalGroup} />}
-                {item.description && (
-                  <Row label="About" value={item.description} />
+                {displayEvalDescription(item) && (
+                  <Row label="About" value={displayEvalDescription(item)} />
                 )}
               </Box>
             </Sec>

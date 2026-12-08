@@ -42,6 +42,7 @@ import { useSearchParams } from "react-router-dom";
 import { resetEvalStore } from "src/sections/evals/store/useEvalStore";
 import { EvalPickerDrawer } from "src/sections/common/EvalPicker";
 import { getDecisionRunConfigOverrides } from "src/sections/common/EvalPicker/serializeEvalConfig";
+import { readInstanceDescription } from "src/sections/develop-detail/Common/EvaluationConfigure/instanceDescription";
 import { useRunEvaluationStore } from "src/sections/develop-detail/states";
 import { useWorkbenchEvaluationContext } from "src/sections/workbench/createPrompt/Evaluation/context/WorkbenchEvaluationContext";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
@@ -135,6 +136,7 @@ const EvaluationDrawerChild = ({
         // The column-menu path matches via user_eval_id/userEvalId, so
         // evalItem.id may not be the user-eval id — normalize here.
         userEvalId: evalItem.user_eval_id ?? evalItem.userEvalId ?? evalItem.id,
+        instance_description: readInstanceDescription(evalItem),
         pinned_version_id:
           evalItem.pinned_version_id ?? evalItem.pinnedVersionId ?? null,
       });
@@ -695,6 +697,9 @@ const EvaluationDrawerChild = ({
               config: {
                 mapping: evalConfig.mapping || {},
                 config: isComposite ? {} : evalConfig.config || {},
+                ...(typeof evalConfig.description === "string"
+                  ? { description: evalConfig.description }
+                  : {}),
                 ...(Object.keys(evalParams).length
                   ? { params: evalParams }
                   : {}),

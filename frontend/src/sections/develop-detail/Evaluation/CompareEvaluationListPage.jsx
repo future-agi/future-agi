@@ -18,6 +18,7 @@ import { enqueueSnackbar } from "src/components/snackbar";
 import LoadingButton from "@mui/lab/LoadingButton";
 import ConfirmRunEvaluations from "../Common/AddEvaluation/ConfirmRunEvaluations";
 import { ShowComponent } from "src/components/show";
+import { displayEvalDescription } from "../Common/EvaluationConfigure/instanceDescription";
 import { camelCaseToTitleCase } from "src/utils/utils";
 import PromptEvaluationListPage from "./PromptEvaluationListPage";
 import HelperText from "../Common/HelperText";
@@ -212,7 +213,7 @@ const CompareEvaluationListPage = ({
                   .join(", ")}
                 model={eachUserEval?.model}
                 name={eachUserEval?.name}
-                description={eachUserEval?.description}
+                description={displayEvalDescription(eachUserEval)}
                 setSelectedUserEvalList={setSelectedUserEvalList}
                 selectedUserEvalList={selectedUserEvalList}
                 isCompare={true}
