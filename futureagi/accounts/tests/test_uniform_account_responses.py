@@ -14,7 +14,10 @@ import pytest
 from django.contrib.auth.hashers import check_password as real_check_password
 from django.contrib.auth.hashers import make_password as real_make_password
 from django.core.cache import cache
+from django.db import OperationalError
+from psycopg.errors import LockNotAvailable
 from rest_framework import status
+from temporalio.exceptions import ApplicationError
 
 from accounts.models import User
 
@@ -240,6 +243,7 @@ def test_cloud_reset_enqueues_before_checking_the_account(
 
     from accounts.models.auth_token import PASSWORD_RESET_ORIGIN, AuthToken
     from accounts.services.password_reset import send_password_reset_email
+    from analytics.utils import MixpanelEvents, get_mixpanel_properties
 
     addresses = [
         user.email.upper(),
@@ -271,7 +275,9 @@ def test_cloud_reset_enqueues_before_checking_the_account(
 
     # Process the actual queued inputs. Only the password account gets a row
     # and mail; another request for it replaces rather than reuses that row.
-    with patch("accounts.services.password_reset.track_mixpanel_event"):
+    properties = get_mixpanel_properties(user=user)
+    assert properties["email"] == user.email
+    with patch("accounts.services.password_reset.track_mixpanel_event") as track:
         *jobs, replacement = enqueue.call_args_list
         for job in jobs:
             send_password_reset_email.run_sync(*job.kwargs["args"])
@@ -280,10 +286,97 @@ def test_cloud_reset_enqueues_before_checking_the_account(
         assert [message.to for message in mailoutbox] == [[user.email]]
         send_password_reset_email.run_sync(*replacement.kwargs["args"])
 
+    event = call(MixpanelEvents.RESET_PASS.value, properties)
+    assert track.call_args_list == [event, event]
     first.refresh_from_db()
     assert not first.is_active
     assert rows.get(is_active=True).user_id == user.pk
     assert [message.to for message in mailoutbox] == [[user.email], [user.email]]
+
+
+@pytest.mark.integration
+@pytest.mark.django_db(transaction=True)
+def test_reset_mail_retry_replaces_the_failed_link(user, settings, mailoutbox):
+    from accounts.models.auth_token import PASSWORD_RESET_ORIGIN, AuthToken
+    from accounts.services import password_reset
+
+    settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+    task = password_reset.send_password_reset_email
+    rows = AuthToken.objects.filter(user=user, auth_origin=PASSWORD_RESET_ORIGIN)
+    rejected = OSError(user.email)
+    with (
+        patch.object(password_reset, "track_mixpanel_event"),
+        patch.object(password_reset, "logger") as log,
+    ):
+        with (
+            patch.object(password_reset, "email_helper", side_effect=rejected),
+            pytest.raises(RuntimeError) as error,
+        ):
+            task.run_sync(user.email)
+        assert str(error.value) == "Password reset email processing failed."
+        assert error.value.__cause__ is None and error.value.__suppress_context__
+        log.warning.assert_called_once_with(
+            "password_reset_email_failed", reason="mail_provider"
+        )
+        first = rows.get(is_active=True)
+        assert not mailoutbox
+
+        # A later attempt uses the real mail helper and the in-memory backend.
+        task.run_sync(user.email)
+
+    first.refresh_from_db()
+    assert not first.is_active
+    assert rows.count() == 2
+    assert rows.get(is_active=True).pk != first.pk
+    assert [message.to for message in mailoutbox] == [[user.email]]
+
+
+@pytest.mark.integration
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [(OperationalError, "database"), (OperationalError, "lock"), (ValueError, "other")],
+)
+def test_reset_issuance_logs_only_the_failure_category(user, settings, failure, reason):
+    from accounts.services import password_reset
+
+    settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+    error = failure(user.email)
+    if reason == "lock":
+        error.__cause__ = LockNotAvailable(user.email)
+    with (
+        patch.object(password_reset, "retire_password_reset_links", side_effect=error),
+        patch.object(password_reset, "logger") as log,
+        pytest.raises(RuntimeError) as raised,
+    ):
+        password_reset.send_password_reset_email.run_sync(user.email)
+
+    assert str(raised.value) == "Password reset email processing failed."
+    assert raised.value.__cause__ is None and raised.value.__suppress_context__
+    log.warning.assert_called_once_with("password_reset_email_failed", reason=reason)
+
+
+@pytest.mark.integration
+@pytest.mark.django_db(transaction=True)
+def test_reset_mail_without_delivery_is_not_retried(user, settings, mailoutbox):
+    from accounts.models.auth_token import PASSWORD_RESET_ORIGIN, AuthToken
+    from accounts.services import password_reset
+
+    settings.EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+    with (
+        patch.object(password_reset, "logger") as log,
+        pytest.raises(ApplicationError) as error,
+    ):
+        password_reset.send_password_reset_email.run_sync(user.email)
+
+    assert error.value.non_retryable
+    log.warning.assert_called_once_with(
+        "password_reset_email_failed", reason="mail_provider"
+    )
+    assert not AuthToken.objects.filter(
+        user=user, auth_origin=PASSWORD_RESET_ORIGIN
+    ).exists()
+    assert not mailoutbox
 
 
 @pytest.mark.integration
@@ -296,13 +389,19 @@ def test_cloud_reset_dispatch_failure_does_not_fall_back_to_sending(
 
     with (
         patch("accounts.views.signup.is_oss", return_value=False),
-        patch.object(send_password_reset_email, "apply_async", side_effect=OSError),
+        patch.object(
+            send_password_reset_email, "apply_async", side_effect=OSError(UNKNOWN)
+        ),
+        patch("accounts.services.password_reset.logger") as log,
     ):
         known = _reset(api_client, user.email)
         unknown = _reset(api_client, UNKNOWN)
 
     assert known.status_code == unknown.status_code == 503
     assert known.content == unknown.content
+    assert UNKNOWN.encode() not in unknown.content
+    warning = call("password_reset_dispatch_failed", reason="other")
+    assert log.warning.call_args_list == [warning, warning]
     assert not mailoutbox
     assert not AuthToken.objects.filter(
         user=user, auth_origin=PASSWORD_RESET_ORIGIN

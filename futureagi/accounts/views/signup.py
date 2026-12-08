@@ -65,8 +65,9 @@ from accounts.serializers.contracts import (
 )
 from accounts.serializers.user import UpdateUserSerializer
 from accounts.services.password_reset import (
+    PasswordResetUnavailable,
+    enqueue_password_reset,
     issue_password_reset,
-    send_password_reset_email,
     signs_in_with_sso,
 )
 from accounts.services.token_service import issue_tokens
@@ -809,9 +810,8 @@ def initiate_password_reset(request):
 
     # Do not look up the account here. The worker decides whether to send.
     try:
-        send_password_reset_email.apply_async(args=(email,), dispatch_timeout_seconds=5)
-    except Exception:
-        logger.warning("password_reset_dispatch_failed")
+        enqueue_password_reset(email)
+    except PasswordResetUnavailable:
         return _gm.custom_error_response(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "Password reset is temporarily unavailable. Please try again later.",
