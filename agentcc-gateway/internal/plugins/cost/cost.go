@@ -276,10 +276,10 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		}
 		usage := rc.Response.Usage
 		billed = float64(usage.PromptTokens + usage.CompletionTokens)
-		cost, ok = db.CalculateCost(model, usage.PromptTokens, usage.CompletionTokens, opts)
+		cost, ok = db.CalculateProviderCost(served, rc.Provider, table, usage.PromptTokens, usage.CompletionTokens, opts)
 		if !ok && rc.ResolvedModel != "" && rc.Model != "" {
 			consultRequested = true
-			cost, ok = db.CalculateCost(db.PriceKey(rc.Model, rc.Provider, table), usage.PromptTokens, usage.CompletionTokens, opts)
+			cost, ok = db.CalculateProviderCost(rc.Model, rc.Provider, table, usage.PromptTokens, usage.CompletionTokens, opts)
 		}
 		// A trusted vendor's own statement of the cost wins over the
 		// catalogue, operator overrides included; org custom pricing has
