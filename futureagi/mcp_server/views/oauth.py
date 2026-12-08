@@ -88,6 +88,18 @@ def _redirect_uri_is_usable(client, redirect_uri):
     return True
 
 
+def _consent_redirect(redirect_uri, **params):
+    # The validated callback has no fragment. Append to its query verbatim so
+    # repeated keys, empty values and the client's encoding are preserved.
+    separator = "&" if "?" in redirect_uri else "?"
+    return Response(
+        {
+            "status": True,
+            "result": {"redirect_url": f"{redirect_uri}{separator}{urlencode(params)}"},
+        }
+    )
+
+
 def _oauth_validation_error_response(errors):
     grant_type_errors = errors.get("grant_type") if isinstance(errors, dict) else None
     error_code = "invalid_request"
@@ -240,13 +252,7 @@ class MCPOAuthConsentView(APIView):
 
         # Denied
         if not approved:
-            params = urlencode({"error": "access_denied", "state": state})
-            return Response(
-                {
-                    "status": True,
-                    "result": {"redirect_url": f"{redirect_uri}?{params}"},
-                }
-            )
+            return _consent_redirect(redirect_uri, error="access_denied", state=state)
 
         # Approved — generate authorization code
         code_value = generate_authorization_code()
@@ -261,20 +267,13 @@ class MCPOAuthConsentView(APIView):
             state=state,
         )
 
-        params = urlencode({"code": code_value, "state": state})
         logger.info(
             "oauth_code_issued",
             client_id=client_id,
             user_id=str(user.id),
             scope=selected_groups,
         )
-
-        return Response(
-            {
-                "status": True,
-                "result": {"redirect_url": f"{redirect_uri}?{params}"},
-            }
-        )
+        return _consent_redirect(redirect_uri, code=code_value, state=state)
 
 
 class MCPOAuthTokenView(APIView):
