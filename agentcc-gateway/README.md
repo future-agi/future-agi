@@ -594,7 +594,7 @@ Migration and release commit footer: [migration notes](docs/video-generation/mig
 <tr>
 <td><b>Batches</b></td>
 <td><code>POST /-/batches</code> · <code>GET</code> · cancel</td>
-<td>Async large-batch jobs — OpenAI-compatible Batch API</td>
+<td>Async large-batch jobs — OpenAI-compatible Batch API. An optional <code>Idempotency-Key</code> header on submit makes a resubmit with the same key return the first batch instead of running it again</td>
 </tr>
 <tr>
 <td><b>Files</b></td>
