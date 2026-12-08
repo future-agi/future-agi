@@ -44,7 +44,8 @@ def enabled_for(organization, user=None) -> bool:
             )
         )
     except Exception:
-        logger.warning(
+        # The flag service is an external call: any failure leaves the reads off.
+        logger.exception(
             "topics_explore_flag_unavailable", organization_id=str(organization.pk)
         )
         return False
