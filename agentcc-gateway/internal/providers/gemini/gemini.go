@@ -273,29 +273,32 @@ func logToolPolicyDrops(req *models.ChatCompletionRequest) {
 func prepareToolRequest(req *models.ChatCompletionRequest) (*models.ChatCompletionRequest, error) {
 	for _, tool := range req.Tools {
 		if !tool.IsFunction() && tool.HasNonDirectCallerPolicy() {
-			return nil, models.ErrBadRequest("unsupported_tool_policy", "gemini cannot enforce allowed_callers")
+			return nil, models.ErrToolRefusal("unsupported_tool_policy", "gemini cannot enforce allowed_callers")
 		}
 	}
 	allowed, err := models.ParseAllowedToolsChoice(req.ToolChoice)
 	if err != nil {
-		return nil, models.ErrBadRequest("invalid_tool_choice", err.Error())
+		return nil, models.ErrToolRefusal("invalid_tool_choice", err.Error())
 	}
 	prepared := *req
 	if allowed != nil {
 		prepared.ToolChoice, _ = json.Marshal(allowed.Mode)
-	} else if len(req.ToolChoice) != 0 && !bytes.Equal(bytes.TrimSpace(req.ToolChoice), []byte("null")) {
-		choice := translateToolChoice(req.ToolChoice)
-		if choice == nil {
-			return nil, models.ErrBadRequest("invalid_tool_choice", "unrecognized Gemini tool choice")
+	} else {
+		// Any other tool_choice must map to a Gemini function-calling config or be
+		// refused. The message is constant so the 400 does not reflect the request.
+		choice, err := parseToolChoice(req.ToolChoice)
+		if err != nil {
+			return nil, models.ErrToolRefusal("invalid_tool_choice", err.Error())
 		}
-		if len(choice.AllowedFunctionNames) != 0 {
+		// A named choice declares only the function it names.
+		if choice != nil && len(choice.AllowedFunctionNames) != 0 {
 			allowed = &models.AllowedToolsChoice{Names: choice.AllowedFunctionNames}
 		}
 	}
 	if allowed != nil {
 		prepared.Tools, err = allowed.Filter(req.Tools)
 		if err != nil {
-			return nil, models.ErrBadRequest("invalid_tool_choice", err.Error())
+			return nil, models.ErrToolRefusal("invalid_tool_choice", err.Error())
 		}
 	} else {
 		prepared.Tools = slices.Clone(req.Tools)
@@ -308,7 +311,9 @@ func prepareToolRequest(req *models.ChatCompletionRequest) (*models.ChatCompleti
 		}
 		params, ok := strictToolSchema(fn.Parameters)
 		if !ok {
-			return nil, models.ErrBadRequest("unsupported_tool_schema", fmt.Sprintf("gemini cannot preserve the strict schema for function %q", fn.Name))
+			// A tool refusal with a constant message, like the others above: it
+			// stays out of provider health and does not echo the caller's names.
+			return nil, models.ErrToolRefusal("unsupported_tool_schema", "gemini cannot preserve a strict tool schema in this request")
 		}
 		fn.Parameters = params
 	}

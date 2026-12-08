@@ -646,13 +646,26 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 
 	var rawChunkCh <-chan models.StreamChunk
 	var errCh <-chan error
+	var first *models.StreamChunk
 
 	if err := h.processTextInspection(ctx, rc, "genai.generate", func(ctx context.Context, rc *models.RequestContext) error {
 		noteRouteDrops(w, rc, provider, canonicalReq)
 		rawChunkCh, errCh = provider.StreamChatCompletion(ctx, canonicalReq)
-		if rawChunkCh != nil {
-			recordServedBy(rc, provider)
+		if rawChunkCh == nil {
+			return models.ErrInternal("no stream from provider")
 		}
+		// An adapter can return channels before validating the tool policy.
+		// Do not record success or commit SSE headers until a chunk arrives.
+		var err error
+		first, err = waitForFirstStreamChunk(ctx, rawChunkCh, errCh)
+		if err != nil {
+			var apiErr *models.APIError
+			if errors.As(err, &apiErr) {
+				return apiErr
+			}
+			return deadlineAsTimeout(ctx, models.ErrUpstreamProvider(0, "provider stream could not start"))
+		}
+		recordServedBy(rc, provider)
 		return nil
 	}); err != nil {
 		writeGenAIErrorFromError(w, err)
@@ -663,13 +676,13 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 		h.writeGenAIShortCircuit(w, rc)
 		return
 	}
-	if rawChunkCh == nil {
+	if first == nil {
 		writeGenAIErrorFromError(w, models.ErrInternal("no stream from provider"))
 		return
 	}
 
-	// Tee for usage from the final chunk.
-	chunkCh, usageCh := teeStreamUsage(ctx, rawChunkCh)
+	// Forward the already-read chunk to both the translator and usage tracker.
+	chunkCh, usageCh := teeStreamUsage(ctx, rawChunkCh, *first)
 
 	finalize := func(detach bool) {
 		applyCanonicalStreamUsage(rc, usageCh)

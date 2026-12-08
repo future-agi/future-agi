@@ -199,7 +199,7 @@ func TestGeminiToolPolicyInvalidChoice(t *testing.T) {
 	for _, tc := range []struct{ name, choice, detail string }{
 		{"undeclared", `{"type":"allowed_tools","allowed_tools":{"mode":"auto","tools":[{"type":"function","name":"missing"}]}}`, "allowed_tools"},
 		{"malformed", `{"type":"allowed_tools","allowed_tools":{"tools":"bad"}}`, "allowed_tools"},
-		{"misspelled", `"atuo"`, "tool choice"},
+		{"misspelled", `"atuo"`, "tool_choice"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls atomic.Int32

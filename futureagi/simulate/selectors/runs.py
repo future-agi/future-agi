@@ -22,7 +22,7 @@ def user_environment_runs(environment: HostedHarnessJob) -> QuerySet[HostedHarne
     """The environment's Runs a user may see. Tenancy is the caller's: it resolved
     ``environment`` already."""
     return HostedHarnessJob.no_workspace_objects.filter(
-        user_runs(), environment=environment
+        user_runs(), execution_not_deleted(), environment=environment
     )
 
 
@@ -37,6 +37,13 @@ def planned_scenario_count(test_execution_id) -> int | None:
         .values_list("scenario_count", flat=True)
         .first()
     )
+
+
+def execution_not_deleted(path: str = "") -> Q:
+    """Leaves out a run whose TestExecution was deleted. A run not begun yet has no
+    TestExecution and stays. ``path`` is as for ``user_runs``."""
+    execution = f"{path}test_execution__"
+    return Q(**{f"{execution}isnull": True}) | Q(**{f"{execution}deleted": False})
 
 
 def user_runs(path: str = "") -> Q:

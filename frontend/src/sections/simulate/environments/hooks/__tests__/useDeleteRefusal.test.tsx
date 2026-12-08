@@ -78,6 +78,8 @@ const UNLOCKED: HarnessVersionsApi = {
       unlocked_by: { id: "u-1", name: "Kartik" },
       train: 8,
       test: 4,
+      ready_release: null,
+      comparable_with_ready: null,
     },
   ],
 };
