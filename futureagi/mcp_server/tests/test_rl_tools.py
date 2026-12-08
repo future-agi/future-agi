@@ -65,6 +65,9 @@ def test_rl_run_tool_schemas(registry):
     assert {"env_name", "task_specs", "trials", "policy"} == set(
         create.request["parameters"]["body"]
     )
+    trials_schema = create.input_schema["properties"]["trials"]
+    assert trials_schema["minimum"] == 1
+    assert trials_schema["maximum"] == 20
 
     episodes = registry.get("list_rl_run_episodes")
     assert episodes.request["parameters"]["path"] == ["run_id"]

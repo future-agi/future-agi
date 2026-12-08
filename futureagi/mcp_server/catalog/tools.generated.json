@@ -18347,7 +18347,7 @@
     },
     {
       "name": "create_rl_run",
-      "description": "Start a train-split RL run whose agent calls the trainer's model; the split is not a field. Runs episodes in sandboxes and may incur usage charges.",
+      "description": "Start a train-split RL run whose agent calls your model at policy.base_url (must be a public HTTPS URL). Supply the target env_name and a unique idempotency_key; reuse the same idempotency_key to repeat the call safely without starting a duplicate run. Runs episodes in sandboxes and may incur usage charges.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
@@ -18373,7 +18373,9 @@
           "trials": {
             "title": "Trials",
             "type": "integer",
-            "default": 1
+            "default": 1,
+            "maximum": 20,
+            "minimum": 1
           },
           "policy": {
             "$ref": "#/definitions/RlPolicy"

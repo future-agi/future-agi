@@ -1029,7 +1029,7 @@ tools:
   # rl runs: train-split RL runs calling the trainer's model
   - name: create_rl_run
     group: simulation
-    description: Start a train-split RL run whose agent calls the trainer's model; the split is not a field. Runs episodes in sandboxes and may incur usage charges.
+    description: Start a train-split RL run whose agent calls your model at policy.base_url (must be a public HTTPS URL). Supply the target env_name and a unique idempotency_key; reuse the same idempotency_key to repeat the call safely without starting a duplicate run. Runs episodes in sandboxes and may incur usage charges.
     operation: {method: POST, path: "/simulate/api/rl/v1/runs/"}
     access: write
     open_world: true
