@@ -46,6 +46,7 @@ from .harness_release import (
     HarnessCatalogueInterest,
     HarnessDesignDocument,
     HarnessEnvironmentRelease,
+    HarnessReleaseLock,
     HarnessRunManifest,
     HarnessSuiteRelease,
     HostedAgentSpec,
