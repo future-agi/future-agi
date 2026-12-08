@@ -112,7 +112,7 @@ export function buildCompositeUpdatePayload({
   aggregationEnabled,
   aggregationFunction,
   childAxis,
-  children = [],
+  children,
   weights = {},
 } = {}) {
   const list = children || [];
@@ -156,12 +156,11 @@ export function compositeChildrenOfSnapshot(children, liveChildren) {
       config:
         child.config && typeof child.config === "object" ? child.config : {},
       pinned_version_id: pinnedVersionId,
-      eval_type: child.eval_type ?? now?.eval_type,
+      eval_type: now?.eval_type,
       pinned_version_number:
-        child.pinned_version_number ??
-        (pinnedVersionId && now?.pinned_version_id === pinnedVersionId
+        pinnedVersionId && now?.pinned_version_id === pinnedVersionId
           ? now.pinned_version_number ?? null
-          : null),
+          : null,
     };
   });
 }

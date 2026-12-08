@@ -266,9 +266,8 @@ const EvalDetailPage = () => {
   const [viewingVersion, setViewingVersion] = useState(null);
   const viewingVersionRef = useRef(null);
   viewingVersionRef.current = viewingVersion;
-  // The composite's live detail, for a version's children to be labelled
-  // from (the detail is read further down).
-  const compositeDetailRef = useRef(null);
+  // The composite's live detail (children, weights).
+  const { data: compositeDetail } = useCompositeDetail(evalId, isComposite);
   // After a save the saved form is the default version: stop viewing the
   // one it was loaded from.
   const stopViewingVersion = useCallback(() => {
@@ -438,7 +437,7 @@ const EvalDetailPage = () => {
           setCompositeChildren(
             compositeChildrenOfSnapshot(
               config.children,
-              compositeDetailRef.current?.children,
+              compositeDetail?.children,
             ),
           );
           const weights = {};
@@ -465,6 +464,7 @@ const EvalDetailPage = () => {
     },
     [
       applyFormState,
+      compositeDetail,
       defaultVersion,
       evalData,
       isDirty,
@@ -535,9 +535,14 @@ const EvalDetailPage = () => {
         // Release the populating guard after React flushes this batch so
         // any trailing onChange events from the controlled editors land in
         // the next microtask and get suppressed by markDirty().
-        setTimeout(() => {
-          isPopulatingRef.current = false;
-        }, 100);
+        // A composite renders none of those editors: don't miss an edit made
+        // just after a re-read.
+        setTimeout(
+          () => {
+            isPopulatingRef.current = false;
+          },
+          isComposite ? 0 : 100,
+        );
       }
     }
   }, [evalData, versionsData, defaultVersion]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -567,9 +572,6 @@ const EvalDetailPage = () => {
       ? `Instructions must contain at least one ${templateFormat === "jinja" ? "Jinja" : "Mustache"} variable (e.g. {{input}})`
       : "";
 
-  // Fetch composite detail (children, weights) when viewing a composite
-  const { data: compositeDetail } = useCompositeDetail(evalId, isComposite);
-  compositeDetailRef.current = compositeDetail;
   const updateComposite = useUpdateCompositeEval(evalId);
 
   // Composite edit state — populated from compositeDetail / evalData
@@ -583,9 +585,15 @@ const EvalDetailPage = () => {
   const [compositeChildWeights, setCompositeChildWeights] = useState({});
 
   // Sync composite edit state from fetched data. Guard with isPopulatingRef
-  // so onChange handlers don't flip dirty during the initial populate.
+  // so onChange handlers don't flip dirty during the initial populate. An
+  // unsaved edit outlives a re-read of the composite the form already holds.
+  const isDirtyRef = useRef(isDirty);
+  isDirtyRef.current = isDirty;
+  const formCompositeIdRef = useRef(null);
   useEffect(() => {
     if (!isComposite || !compositeDetail) return;
+    if (isDirtyRef.current && formCompositeIdRef.current === evalId) return;
+    formCompositeIdRef.current = evalId;
     isPopulatingRef.current = true;
     setCompositeName(compositeDetail.name || "");
     setCompositeDescription(compositeDetail.description || "");
@@ -605,7 +613,7 @@ const EvalDetailPage = () => {
     setTimeout(() => {
       isPopulatingRef.current = false;
     }, 0);
-  }, [isComposite, compositeDetail]);
+  }, [isComposite, compositeDetail, evalId]);
 
   const isSaving =
     updateEval.isLoading ||
