@@ -70,6 +70,14 @@ describe("transcriptSanitize", () => {
   it("leaves normal plain-text transcript messages untouched", () => {
     const text = "Hello! Your reservation for Friday at 7 PM is confirmed.";
     expect(sanitizeTranscriptContent(text)).toEqual([{ text }]);
+
+    // Normal prose mentioning LangChain message classes mid-sentence must pass
+    // through untouched rather than being rewritten by the truncated-repr fallback.
+    const prose = "Use HumanMessage(content='hello') to send a user turn.";
+    expect(sanitizeTranscriptDetailed(prose)).toEqual({
+      handled: false,
+      messages: [{ text: prose }],
+    });
   });
 
   it("strips cryptographic signatures while preserving short legitimate signature strings", () => {

@@ -696,6 +696,13 @@ function extractOneTruncatedMessageRepr(
 function sanitizeTruncatedMessageReprs(
   raw: string,
 ): SanitizedTranscriptMessage[] | null {
+  if (
+    !/^\s*\[?\s*(?:AI|Human|Tool|System|Function|Assistant|User)Message(?:Chunk)?\s*\(/.test(
+      raw,
+    )
+  ) {
+    return null;
+  }
   const msgRe =
     /\b((?:AI|Human|Tool|System|Function|Assistant|User)Message(?:Chunk)?)\s*\(/g;
   const starts: { index: number; className: string }[] = [];
