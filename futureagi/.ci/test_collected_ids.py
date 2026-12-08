@@ -3119,6 +3119,24 @@ class ImpactRecorderTest(unittest.TestCase):
         self.assertIn("1 failed, 4 passed", result.stdout)
         self.assertFalse((root / "futureagi/piece.json").exists())
 
+    def test_without_sys_monitoring_the_recorder_does_not_start(self):
+        recorder = plugin.ImpactRecorder("piece.json", ROOT)
+        with patch.object(plugin.sys, "monitoring", None):
+            self.assertFalse(recorder.start())
+        self.assertFalse(recorder.active)
+
+    def test_a_relative_name_follows_the_current_directory(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp).resolve()
+            for name in ("a", "b"):
+                (root / name).mkdir()
+            recorder = plugin.ImpactRecorder("piece.json", root)
+            for name in ("a", "b"):
+                with contextlib.chdir(root / name):
+                    self.assertEqual(recorder.relative("x.json"), f"{name}/x.json")
+            self.assertEqual(recorder.relative("<frozen os>"), "")
+            self.assertEqual(recorder.relative(str(root / ".venv/lib/m.py")), "")
+
     def test_the_merged_map_drives_arms_one_and_two(self):
         root, _result, piece = self.record()
         merger = load("merge_impact_map")

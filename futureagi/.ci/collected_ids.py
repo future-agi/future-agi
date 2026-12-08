@@ -72,7 +72,7 @@ def pytest_load_initial_conftests(early_config, parser, args):
     # Before the root conftest and Django start: what runs then runs outside
     # every test, and the map lists it as a session input.
     path = getattr(early_config.known_args_namespace, "ci_impact_map", None)
-    if path and not hasattr(early_config, "workerinput"):
+    if path:
         recorder = ImpactRecorder(path, early_config.rootpath.parent)
         if recorder.start():
             early_config.pluginmanager.register(recorder, "ci-impact-recorder")
@@ -507,9 +507,13 @@ class ImpactRecorder:
     def switch(self, key):
         if key == self.key or not self.active:
             return
-        self.key = key
-        self._use(key)
-        sys.monitoring.restart_events()
+        try:
+            self.key = key
+            self._use(key)
+            # Re-arms the events every tool disabled, not only this one's.
+            sys.monitoring.restart_events()
+        except Exception:  # noqa: BLE001 - never raise into the test
+            pass
 
     def relative(self, name):
         try:
@@ -523,7 +527,10 @@ class ImpactRecorder:
                     parts = full[len(self.root) :].split(os.sep)
                     if not self.IGNORED_PARTS.intersection(parts):
                         found = "/".join(parts)
-                self.names[name] = found
+                # A relative name resolves against the current directory,
+                # which a test can change: remember absolute names only.
+                if os.path.isabs(text):
+                    self.names[name] = found
             return found
         except Exception:  # noqa: BLE001 - never raise into the test
             return ""
@@ -611,11 +618,11 @@ class ImpactRecorder:
         if not self.active:
             return
         self.active = False
-        monitoring = sys.monitoring
-        monitoring.set_events(self.tool, 0)
-        monitoring.register_callback(self.tool, monitoring.events.PY_START, None)
-        monitoring.free_tool_id(self.tool)
         try:
+            monitoring = sys.monitoring
+            monitoring.set_events(self.tool, 0)
+            monitoring.register_callback(self.tool, monitoring.events.PY_START, None)
+            monitoring.free_tool_id(self.tool)
             self.write()
         except Exception as exc:  # noqa: BLE001 - impact data never fails a shard
             sys.stderr.write(f"ci-impact: no impact data: {exc!r}\n")

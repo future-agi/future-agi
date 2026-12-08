@@ -169,6 +169,14 @@ class ArmOneTest(unittest.TestCase):
         urls = "futureagi/app/urls.py"
         self.assertEqual(arm(1, [urls], a_map(), on_base=False)["why"], {SLOW: "registration"})
 
+    def test_an_unmapped_source_outside_every_app_runs_everything(self):
+        manage = "futureagi/manage.py"
+        self.assertEqual(
+            arm(1, [manage], a_map(), on_base=True)["full"],
+            f"unmapped source outside an app: {manage}",
+        )
+        self.assertIsNone(arm(1, [manage], a_map(), on_base=False)["full"])
+
     def test_ee_apps_are_their_own_areas(self):
         self.assertEqual(impact["area"]("futureagi/ee/usage/x.py"), "futureagi/ee/usage/")
         self.assertEqual(impact["area"]("futureagi/tracer/a/b.py"), "futureagi/tracer/")

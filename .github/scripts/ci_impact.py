@@ -285,8 +285,12 @@ def select(arm, paths, main, seconds, impact=None, on_base=None, changed_declara
             if path.endswith(".py"):
                 if tests := impact.ran.get(path):
                     add(sorted(tests), "executed")
-                elif directory and path not in main:
-                    if on_base(path):
+                elif path.startswith(BACKEND) and path not in main:
+                    if directory is None:
+                        # futureagi/manage.py: no app to widen to.
+                        if on_base(path):
+                            return full(f"unmapped source outside an app: {path}")
+                    elif on_base(path):
                         add((test for test in main if test.startswith(directory)), "unmapped source")
                     elif REGISTRATION.fullmatch(name):
                         add((test for test in main if test.startswith(directory)), "registration")
