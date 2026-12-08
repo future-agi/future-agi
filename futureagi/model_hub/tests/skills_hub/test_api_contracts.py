@@ -209,20 +209,28 @@ def assert_live_push_contract(response):
     return response.json()
 
 
-def assert_live_unprocessable_outer_shape(response):
-    """The Swagger 2 outer 422 detail object, x-anyOf aside, also fits the body.
+def live_outer_shape(name):
+    """A Swagger 2 union's closed outer object, x-anyOf aside.
 
     json_schema() validates only the x-anyOf alternatives when they are present,
-    so the closed optional properties are checked here on their own.
+    so the closed optional properties are checked on their own.
     """
     definitions = live_push_contract()["definitions"]
-    outer = {
-        key: value
-        for key, value in definitions["SkillsHubUnprocessableDetail"].items()
-        if key != "x-anyOf"
-    }
-    validator = Draft7Validator(json_schema({**outer, "definitions": definitions}))
-    validator.validate(json.loads(response.content)["detail"])
+    union = definitions[name]
+    outer = {key: value for key, value in union.items() if key != "x-anyOf"}
+    return Draft7Validator(json_schema({**outer, "definitions": definitions}))
+
+
+def assert_live_unprocessable_outer_shape(response):
+    """The Swagger 2 outer 422 detail object, x-anyOf aside, also fits the body."""
+    live_outer_shape("SkillsHubUnprocessableDetail").validate(
+        json.loads(response.content)["detail"]
+    )
+
+
+def assert_live_push_outcome_outer_shape(body):
+    """The Swagger 2 outer 200 result object, x-anyOf aside, also fits the body."""
+    live_outer_shape("SkillsHubPushOutcome").validate(body["result"])
 
 
 def test_push_dry_run_conflict_and_refusal_bodies_match_the_live_contract(
@@ -237,10 +245,19 @@ def test_push_dry_run_conflict_and_refusal_bodies_match_the_live_contract(
     files = make_skill_files()
     dry = assert_live_push_contract(post({"files": files, "dry_run": True}))
     assert dry["result"]["dry_run"] is True
+    assert_live_push_outcome_outer_shape(dry)
     created = assert_live_push_contract(post({"files": files}))["result"]
     head = created["version"]
-    assert_live_push_contract(post({"files": files}))  # 200 unchanged
-    assert_live_push_contract(post({"files": files, "dry_run": True}))
+    unchanged = assert_live_push_contract(post({"files": files}))  # 200 unchanged
+    assert unchanged["result"]["unchanged"] is True
+    assert_live_push_outcome_outer_shape(unchanged)
+    assert_live_push_outcome_outer_shape(
+        assert_live_push_contract(post({"files": files, "dry_run": True}))
+    )
+    # The outer object is closed: an undocumented field does not fit it.
+    outcome = live_outer_shape("SkillsHubPushOutcome")
+    for result in (dry["result"], unchanged["result"]):
+        assert not outcome.is_valid({**result, "undocumented": True})
     changed = make_skill_files(body="A changed instruction.")
     stale = post({"files": changed, "expected_head_version": 2})
     assert stale.status_code == 409 and stale.data["code"] == "stale_base"
@@ -291,14 +308,16 @@ def test_push_dry_run_conflict_and_refusal_bodies_match_the_live_contract(
         post({"files": make_skill_files(body="A replacement."), "dry_run": True})
     )
     assert quarantined_dry["result"]["changes"] is None
+    assert_live_push_outcome_outer_shape(quarantined_dry)
 
 
 def test_push_outcome_runtime_validation_checks_the_actual_result(
     client, make_skill_files
 ):
-    """The declared 200 serializer validates real results, not placeholders.
+    """The declared 200 serializer validates real results, not its outer fields.
 
-    Runtime response checks run only in DEBUG or strict mode, so the declared
+    Its optional outer fields only document the Swagger 2 shape. Runtime
+    response checks run only in DEBUG or strict mode, so the declared
     serializer is exercised directly in strict mode.
     """
     from rest_framework.exceptions import ValidationError
@@ -330,7 +349,10 @@ def test_push_outcome_runtime_validation_checks_the_actual_result(
         {k: v for k, v in preview["result"].items() if k != "candidate_digest"},
         {**preview["result"], "action": "rename"},
         {k: v for k, v in unchanged["result"].items() if k != "version"},
-        # The placeholder field names are not a valid result either.
+        # Fits the optional outer union, but is neither complete variant.
+        {**preview["result"], "dry_run": False},
+        {"dry_run": False, "unchanged": True},
+        # The former placeholder field names are not a valid result either.
         {"unchanged_push": unchanged["result"]},
         {"dry_run_preview": preview["result"]},
     ):

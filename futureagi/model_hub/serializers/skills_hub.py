@@ -957,27 +957,39 @@ class PushPreview(HubSerializer):
 class PushOutcome(HubSerializer):
     """The 200 result of publish/: an unchanged PushResult or a dry-run PushPreview.
 
-    Swagger 2 has no oneOf. The two optional fields exist only so both
-    definitions are registered; the Meta override replaces these placeholder
-    properties with the documented alternatives. Never used to render output.
+    Swagger 2 has no anyOf. The outer object lists the union of both variants'
+    fields, all optional and closed, so it accepts either result (as
+    SkillsHubUnprocessableDetail does); x-anyOf keeps the exact alternatives for
+    the generated clients. UnionVariantsInspector registers both variant
+    definitions. Never used to render output.
 
-    Runtime response validation checks the actual result, not the placeholders:
-    a result whose dry_run is true must be a complete PushPreview, and any other
-    result a complete PushResult.
+    Runtime response validation does not use the optional fields: a result whose
+    dry_run is true must be a complete PushPreview, and any other result a
+    complete PushResult.
     """
+
+    swagger_variants = (PushResult, PushPreview)
 
     class Meta:
         ref_name = "SkillsHubPushOutcome"
         swagger_schema_fields = {
-            "properties": {},
+            "additionalProperties": False,
             "x-anyOf": [
                 {"$ref": "#/definitions/SkillsHubPushResult"},
                 {"$ref": "#/definitions/SkillsHubPushPreview"},
             ],
         }
 
-    unchanged_push = PushResult(required=False)
-    dry_run_preview = PushPreview(required=False)
+    def get_fields(self):
+        # Fresh unbound copies on every call; the first variant to declare a
+        # name supplies it. Optional, because each result carries only its own.
+        fields: dict[str, s.Field] = {}
+        for variant in self.swagger_variants:
+            for name, field in variant().get_fields().items():
+                if name not in fields:
+                    field.required = False
+                    fields[name] = field
+        return fields
 
     def to_internal_value(self, data):
         is_preview = isinstance(data, dict) and data.get("dry_run") is True

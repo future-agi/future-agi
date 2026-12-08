@@ -955,8 +955,22 @@ def test_push_contract_documents_head_conflict_and_dry_run():
         {"$ref": "#/definitions/SkillsHubPushResult"},
         {"$ref": "#/definitions/SkillsHubPushPreview"},
     ]
-    # The placeholder fields that register both branches are not on the wire.
-    assert not outcome.get("properties")
+    # The Swagger 2 outer shape is closed and lists exactly the union of both
+    # variants' fields, none required, so either result fits it. Each property
+    # is the variant's own schema, so the types cannot drift apart.
+    assert outcome["type"] == "object"
+    assert outcome["additionalProperties"] is False
+    assert not outcome.get("required")
+    pushed = document["definitions"]["SkillsHubPushResult"]["properties"]
+    previewed = document["definitions"]["SkillsHubPushPreview"]["properties"]
+    assert pushed and previewed
+    assert set(outcome["properties"]) == set(pushed) | set(previewed)
+    for name, schema in outcome["properties"].items():
+        for variant in (pushed, previewed):
+            if name in variant:
+                assert schema == variant[name], name
+    # The former registration placeholders are not documented fields.
+    assert not {"unchanged_push", "dry_run_preview"} & set(outcome["properties"])
     preview = document["definitions"]["SkillsHubPushPreview"]["properties"]
     assert {"dry_run", "action", "candidate_digest", "next_version"} <= set(preview)
     assert "ignored_paths" not in preview

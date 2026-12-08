@@ -20,6 +20,7 @@ from model_hub.models.skills_hub import HubSkillVersion
 from model_hub.selectors import skills_hub as selectors
 from model_hub.selectors.skills_hub_v12 import get_resource
 from model_hub.serializers import skills_hub as s
+from model_hub.serializers.skills_schema import UnionVariantsInspector
 from model_hub.services.skills_hub import (
     checks,
     compare,
@@ -333,6 +334,8 @@ class SkillPushView(SkillsView):
             200: s.envelope(s.PushOutcome),
             422: s.SkillsUnprocessableError,
         },
+        # Registers the PushPreview definition that only the 200 x-anyOf names.
+        field_inspectors=[UnionVariantsInspector],
         operation_description="Publish files by SKILL.md name; files are stored exactly as sent. Send expected_head_version and expected_head_digest (null means no published version) for a compare-and-swap on the current head: a mismatch returns 409 stale_base with the current head and writes nothing. Version numbers restart when a name is archived and reused, so send the digest with the version. If latest_digest equals candidate_digest, the requested files are already at head; that is not proof that this request's labels, tags or evidence were applied. A 409 release_conflict also carries the head fields when a head precondition was sent. Set dry_run to true to run the same checks and errors without writing anything: the 200 result is then a PushPreview (dry_run true); otherwise 201 is a new version and 200 an unchanged PushResult. Body fields are rejected in the query string.",
     )
     def post(self, request):
