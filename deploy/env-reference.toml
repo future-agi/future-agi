@@ -320,6 +320,12 @@ ports the UI is `http://<host>:3000` and the API `http://<host>:8000`.
     text = "The backend builds SSO and OAuth sign-in callbacks from this URL. Use the API's public HTTPS address (e.g. `https://api.example.com`) so browsers can send Secure cookies on those requests. The backend also uses it for trusted CSRF origins and the MCP and SDK endpoints shown in the UI. When unset, the SDK snippet's `FI_BASE_URL` falls back to `VITE_HOST_API`, then `http://localhost:<BACKEND_PORT>`."
 
     [[part.section.row]]
+    keys = ["MCP_SERVER_BASE_URL"]
+    default = "unset: the MCP server uses `BASE_URL`"
+    setups = ["S", "D", "H"]
+    text = "The public address of the MCP server when it is served somewhere other than `BASE_URL` (e.g. `https://mcp.example.com`), without the `/mcp` suffix. MCP OAuth discovery, the MCP transport and the client setup the UI shows all use it. Use HTTPS unless the host is `localhost` or `127.0.0.1`. Read by the backend."
+
+    [[part.section.row]]
     keys = ["FRONTEND_URL"]
     default = "unset: those links use `APP_URL` (`http://` for a loopback host); Helm: `urls.app`"
     setups = ["S", "D", "H"]
