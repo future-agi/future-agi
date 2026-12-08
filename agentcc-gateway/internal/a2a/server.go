@@ -187,11 +187,13 @@ func (s *Server) ListAgents(w http.ResponseWriter, r *http.Request) {
 		Card        *AgentCard `json:"card,omitempty"`
 	}
 
+	// Each agent's URL is listed without a password or query key written
+	// into it; those are the operator's.
 	result := make([]agentInfo, 0, len(agents))
 	for _, a := range agents {
 		result = append(result, agentInfo{
 			Name:        a.Name,
-			URL:         a.URL,
+			URL:         models.RedactCredentials(a.URL),
 			Description: a.Description,
 			Skills:      a.Skills,
 			Healthy:     a.Healthy(),
@@ -335,7 +337,9 @@ func (s *Server) runMessageSendWithPipeline(ctx context.Context, caller Caller, 
 				return
 			}
 			task.Status.State = TaskStatusFailed
-			task.Status.Message = []MessagePart{{Type: "text", Text: fmt.Sprintf("Pipeline error: %s", err.Error())}}
+			// The task is stored and served for as long as it is kept: no
+			// credential the upstream quoted back.
+			task.Status.Message = []MessagePart{{Type: "text", Text: fmt.Sprintf("Pipeline error: %s", models.RedactSecrets(err.Error()))}}
 			s.tasks.StoreUnlessCanceled(task)
 			return
 		}
@@ -390,9 +394,9 @@ func (s *Server) runMessageSendWithPipeline(ctx context.Context, caller Caller, 
 		}
 
 		task.Status.State = TaskStatusFailed
-		task.Status.Message = []MessagePart{{Type: "text", Text: fmt.Sprintf("Pipeline error: %s", err.Error())}}
+		task.Status.Message = []MessagePart{{Type: "text", Text: fmt.Sprintf("Pipeline error: %s", rc.RedactForLog(err.Error()))}}
 		s.tasks.StoreUnlessCanceled(task)
-		slog.Warn("a2a: pipeline error", "task_id", task.ID, "error", err)
+		slog.Warn("a2a: pipeline error", "task_id", task.ID, "error", rc.LoggedError(err))
 		return
 	}
 
@@ -467,12 +471,11 @@ func (s *Server) handleTasksCancel(w http.ResponseWriter, msg *mcp.Message) {
 	}
 
 	id := task.ID
-	if cancelFn, ok := s.taskCancels.Load(id); ok {
-		cancelFn.(context.CancelFunc)()
-	}
-	// Update in place under the store lock; the worker may be recording its own
-	// result for this task at the same moment.
+	// Decide under the same lock that publishes the worker's result.
 	task, ok = s.tasks.Update(id, func(t *Task) {
+		if t.Status.State == TaskStatusCompleted {
+			return
+		}
 		t.Status = TaskStatus{
 			State:   TaskStatusCanceled,
 			Message: []MessagePart{{Type: "text", Text: "Task canceled"}},
@@ -482,6 +485,11 @@ func (s *Server) handleTasksCancel(w http.ResponseWriter, msg *mcp.Message) {
 		// Cleanup dropped the task after the lookup above.
 		writeA2AError(w, msg.ID, mcp.ErrCodeInvalidParams, "task not found: "+id)
 		return
+	}
+	if task.Status.State == TaskStatusCanceled {
+		if cancelFn, ok := s.taskCancels.Load(id); ok {
+			cancelFn.(context.CancelFunc)()
+		}
 	}
 	writeA2AResult(w, msg.ID, task)
 }

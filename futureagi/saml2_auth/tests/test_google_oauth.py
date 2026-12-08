@@ -30,7 +30,9 @@ from rest_framework.test import APIClient
 from accounts.models.auth_token import AuthToken
 from accounts.models.organization import Organization
 from accounts.models.user import User
+from accounts.utils import WORK_EMAIL_REQUIRED_MESSAGE
 from saml2_auth import google_oauth, views
+from saml2_auth.tests.oauth_helpers import start_oauth_login
 
 CLIENT_ID = "synthetic-google-client"
 CODE = "synthetic-authorization-code-marker"
@@ -82,6 +84,7 @@ def identity_server(signing_keys, settings, monkeypatch, tmp_path):
         "jwks_status": 200,
         "provider": "google",
         "exchange_access_token": True,
+        "email": EMAIL,
     }
 
     def signed_claims(*, claims=None, name=True, omit=()):
@@ -154,8 +157,8 @@ def identity_server(signing_keys, settings, monkeypatch, tmp_path):
                     {
                         "name": PROFILE,
                         "displayName": PROFILE,
-                        "email": EMAIL,
-                        "mail": EMAIL,
+                        "email": state["email"],
+                        "mail": state["email"],
                     },
                 )
             else:
@@ -232,8 +235,10 @@ def google_user(db):
 
 
 def _callback():
+    # The sign-in starts in the same client, so its cookie and state match.
     client = APIClient()
-    response = client.get(reverse("auth0_callback"), {"code": CODE})
+    state = start_oauth_login(client, "google")["state"]
+    response = client.get(reverse("auth0_callback"), {"code": CODE, "state": state})
     return client, response
 
 
@@ -424,6 +429,33 @@ def test_google_retains_access_token_hash_validation(identity_server, google_use
     _assert_denied(client, response, before)
 
 
+@pytest.mark.django_db
+# Microsoft's callback verifies its own ID token; its cases live in
+# test_microsoft_signin_identity.py.
+@pytest.mark.parametrize("provider", ["google", "github"])
+def test_personal_email_signup_redirects_with_work_email_message(
+    identity_server, monkeypatch, provider
+):
+    personal = "google-oauth-personal@gmail.com"
+    monkeypatch.setenv("ALLOW_ANY_EMAIL", "false")
+    identity_server["email"] = personal
+    identity_server["issue"](claims={"email": personal})
+    callback = "auth0_callback" if provider == "google" else f"{provider}-callback"
+    before, users = AuthToken.objects.count(), User.objects.count()
+    client = APIClient()
+    state = start_oauth_login(client, provider)["state"]
+    response = client.get(reverse(callback), {"code": CODE, "state": state})
+    assert response.status_code == 302
+    query = parse_qs(urlparse(response["Location"]).query)
+    assert query["denied"] == ["true"]
+    reason = urlsafe_base64_decode(query["reason"][0])
+    assert reason == WORK_EMAIL_REQUIRED_MESSAGE.encode()
+    assert "sso_token" not in query
+    assert AuthToken.objects.count() == before
+    assert User.objects.count() == users
+    assert not User.objects.filter(email=personal).exists()
+
+
 def _assert_signed_in(response, user, before):
     assert response.status_code == 302
     query = parse_qs(urlparse(response["Location"]).query)
@@ -593,7 +625,7 @@ def test_google_decode_refuses_unusable_signing_key(signing_keys, key):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("provider", ["github", "microsoft"])
+@pytest.mark.parametrize("provider", ["github"])
 @pytest.mark.parametrize("failure", [None, "token", "profile"])
 def test_other_oauth_callbacks_do_not_log_secrets(
     identity_server,
@@ -606,8 +638,11 @@ def test_other_oauth_callbacks_do_not_log_secrets(
     identity_server["profile_status"] = 400 if failure == "profile" else 200
     caplog.set_level(logging.DEBUG)
     client = APIClient()
+    state = start_oauth_login(client, provider)["state"]
     before = AuthToken.objects.count()
-    response = client.get(reverse(f"{provider}-callback"), {"code": CODE})
+    response = client.get(
+        reverse(f"{provider}-callback"), {"code": CODE, "state": state}
+    )
     if failure:
         _assert_denied(client, response, before)
     else:
@@ -641,7 +676,8 @@ def test_google_marketplace_callback_preserves_organization(
     )
     token = marketplace._mint_onboarding_token(account)
     # Only ancillary procurement and post-registration jobs are replaced. The
-    # callback, HTTP token exchange, JWT verifier, state reader and signup run.
+    # sign-in start, callback, HTTP token exchange, JWT verifier, state check
+    # and signup run.
     monkeypatch.setattr(
         marketplace.gcp_procurement, "get_account", lambda _: {"approvals": []}
     )
@@ -649,12 +685,15 @@ def test_google_marketplace_callback_preserves_organization(
     if not valid:
         identity_server["issue"](key=1, kid="current")
     client = APIClient()
+    query = start_oauth_login(client, "google", onboarding_token=token)
+    # The onboarding token stays on the server; only the random state travels.
+    assert token not in json.dumps(query)
     before = AuthToken.objects.count()
     response = client.get(
         reverse("auth0_callback"),
         {
             "code": CODE,
-            "state": marketplace.encode_oauth_state(token),
+            "state": query["state"],
         },
     )
     if valid:
@@ -700,7 +739,7 @@ def preserve_root_logging():
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("provider", ["google", "github", "microsoft"])
+@pytest.mark.parametrize("provider", ["google", "github"])
 @pytest.mark.parametrize("valid", [True, False])
 def test_production_callback_logging_redacts_query_and_signed_claims(
     identity_server,
@@ -725,12 +764,15 @@ def test_production_callback_logging_redacts_query_and_signed_claims(
     identity_server["status"] = 200 if valid else 400
     callback = "auth0_callback" if provider == "google" else f"{provider}-callback"
     client = APIClient()
+    # Started before the capture, so only the callback's request is logged.
+    state = start_oauth_login(client, provider)["state"]
     before = AuthToken.objects.count()
     with capture_security_logging() as logs:
         response = client.get(
             reverse(callback),
             {
                 "code": CODE,
+                "state": state,
                 "id_token": identity_server["id_token"],
                 "access_token": ACCESS_TOKEN,
                 "customToken": "synthetic-custom-token-marker",
@@ -762,6 +804,7 @@ def test_production_callback_logging_redacts_query_and_signed_claims(
             CLAIM_MARKER,
             "synthetic-custom-token-marker",
             "synthetic-uppercase-token-marker",
+            state,
         ):
             assert marker not in rendered
 

@@ -52,6 +52,20 @@ class DatasetListItemSerializer(serializers.Serializer):
     derived_datasets = serializers.IntegerField()
     created_at = serializers.CharField()
     dataset_type = serializers.CharField()
+    updated_at = serializers.DateTimeField()
+
+    def get_fields(self) -> dict[str, serializers.Field]:
+        # A class attribute named ``source`` would shadow Field.source, so the
+        # field is added here, after dataset_type.
+        fields: dict[str, serializers.Field] = {}
+        for name, field in super().get_fields().items():
+            if name == "updated_at":
+                fields["source"] = serializers.CharField(
+                    help_text="Where the dataset came from: build, sdk, observe, "
+                    "demo, experiment_snapshot, scenario, knowledge_base or graph."
+                )
+            fields[name] = field
+        return fields
 
 
 class DatasetListQuerySerializer(_StrictSerializer):

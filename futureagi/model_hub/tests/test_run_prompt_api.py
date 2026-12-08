@@ -24,6 +24,7 @@ from rest_framework.test import APIClient
 from accounts.models import Organization, User
 from accounts.models.workspace import Workspace
 from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
+from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager
 from model_hub.models.api_key import ApiKey
 from model_hub.models.choices import (
     CellStatus,
@@ -35,7 +36,10 @@ from model_hub.models.choices import (
 )
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.run_prompt import RunPrompter
-from tfc.middleware.workspace_context import set_workspace_context
+from tfc.middleware.workspace_context import (
+    clear_workspace_context,
+    set_workspace_context,
+)
 
 
 API_KEYS_URL = "/model-hub/api-keys/"
@@ -4420,3 +4424,224 @@ class TestLiteralTTSRealAuth:
         assert response.json()["result"]["responses"] == [TTS_AUDIO_URL]
         assert speech.call_args.kwargs["api_key"] == expected_key
         assert speech.call_args.kwargs["input"] == "Hello, welcome."
+
+
+PROVIDER_ORG_KEY = "synthetic-org-openai-key"
+PROVIDER_WORKSPACE_KEY = "synthetic-workspace-openai-key"
+PROVIDER_UPDATED_KEY = "synthetic-updated-openai-key"
+PROVIDER_STATUS_URL = "/model-hub/develops/provider-status/"
+
+
+@pytest.mark.django_db
+class TestProviderKeySaveScope:
+    """A provider key save writes only the row for the request's own scope."""
+
+    @pytest.fixture
+    def other_workspace(self, organization, user):
+        return Workspace.objects.create(
+            name="Provider Key Sibling Workspace",
+            organization=organization,
+            is_default=False,
+            created_by=user,
+        )
+
+    def _org_key(self, organization):
+        # The autouse fixture sets a workspace context, and the save signal
+        # fills an empty workspace from it, so force the row back to NULL.
+        org_key = ApiKey.no_workspace_objects.create(
+            provider="openai",
+            organization=organization,
+            workspace=None,
+            key=PROVIDER_ORG_KEY,
+        )
+        ApiKey.no_workspace_objects.filter(id=org_key.id).update(workspace=None)
+        org_key.refresh_from_db()
+        assert org_key.workspace_id is None
+        return org_key
+
+    def _save(self, client, key):
+        response = client.post(
+            API_KEYS_URL, {"provider": "openai", "key": key}, format="json"
+        )
+        assert response.status_code == status.HTTP_200_OK, response.data
+        return response.data["result"]["id"]
+
+    def _assert_org_key_unchanged(self, org_key):
+        org_key.refresh_from_db()
+        assert org_key.deleted is False
+        assert org_key.workspace_id is None
+        assert org_key.actual_key == PROVIDER_ORG_KEY
+
+    def _openai_rows(self, organization):
+        return ApiKey.no_workspace_objects.filter(
+            organization=organization, provider="openai"
+        )
+
+    def test_default_workspace_save_adds_an_override_and_keeps_the_org_key(
+        self, organization, workspace, other_workspace
+    ):
+        org_key = self._org_key(organization)
+        member = _tts_member(organization, workspace)
+        client = _tts_jwt_client(member, organization, workspace)
+
+        override_id = self._save(client, PROVIDER_WORKSPACE_KEY)
+
+        assert override_id != str(org_key.id)
+        assert self._openai_rows(organization).count() == 2
+        self._assert_org_key_unchanged(org_key)
+        override = ApiKey.no_workspace_objects.get(id=override_id)
+        assert override.workspace_id == workspace.id
+        assert override.actual_key == PROVIDER_WORKSPACE_KEY
+
+        # A fresh worker lookup with explicit workspace ids.
+        clear_workspace_context()
+        manager = LiteLLMModelManager(
+            "synthetic-model", organization_id=organization.id
+        )
+        assert (
+            manager.get_provider_api_key(organization.id, "openai", workspace.id)
+            == PROVIDER_WORKSPACE_KEY
+        )
+        assert (
+            manager.get_provider_api_key(organization.id, "openai", other_workspace.id)
+            == PROVIDER_ORG_KEY
+        )
+
+    def test_repeat_workspace_save_updates_only_the_workspace_row(
+        self, organization, workspace
+    ):
+        org_key = self._org_key(organization)
+        member = _tts_member(organization, workspace)
+        client = _tts_jwt_client(member, organization, workspace)
+
+        first_id = self._save(client, PROVIDER_WORKSPACE_KEY)
+        second_id = self._save(client, PROVIDER_UPDATED_KEY)
+
+        assert second_id == first_id
+        assert first_id != str(org_key.id)
+        assert self._openai_rows(organization).count() == 2
+        self._assert_org_key_unchanged(org_key)
+        override = ApiKey.no_workspace_objects.get(id=first_id)
+        assert override.workspace_id == workspace.id
+        assert override.actual_key == PROVIDER_UPDATED_KEY
+
+    def test_org_level_save_updates_the_org_key_only(
+        self, organization, workspace, user
+    ):
+        org_key = self._org_key(organization)
+        # Newer than the org key, so a provider-only match would pick it.
+        workspace_key = ApiKey.no_workspace_objects.create(
+            provider="openai",
+            organization=organization,
+            workspace=workspace,
+            key=PROVIDER_WORKSPACE_KEY,
+        )
+        # No workspace on the request and none in context: an org-level save.
+        clear_workspace_context()
+        client = APIClient()
+        client.force_authenticate(user=user)
+
+        saved_id = self._save(client, PROVIDER_UPDATED_KEY)
+
+        assert saved_id == str(org_key.id)
+        assert self._openai_rows(organization).count() == 2
+        org_key.refresh_from_db()
+        assert org_key.workspace_id is None
+        assert org_key.actual_key == PROVIDER_UPDATED_KEY
+        workspace_key.refresh_from_db()
+        assert workspace_key.workspace_id == workspace.id
+        assert workspace_key.actual_key == PROVIDER_WORKSPACE_KEY
+
+    def test_status_shows_the_workspace_key_over_the_org_key(
+        self, organization, workspace
+    ):
+        org_key = self._org_key(organization)
+        member = _tts_member(organization, workspace)
+        client = _tts_jwt_client(member, organization, workspace)
+        override_id = self._save(client, PROVIDER_WORKSPACE_KEY)
+
+        response = client.get(PROVIDER_STATUS_URL)
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        (openai,) = [
+            row
+            for row in response.data["result"]["providers"]
+            if row["provider"] == "openai"
+        ]
+        # The key a run uses here, and the one Delete would remove.
+        assert openai["id"] == override_id
+        assert openai["id"] != str(org_key.id)
+
+    def test_a_member_cannot_change_or_delete_the_org_key(
+        self, organization, workspace
+    ):
+        org_key = self._org_key(organization)
+        member = _tts_member(organization, workspace)
+        client = _tts_jwt_client(member, organization, workspace)
+
+        deleted = client.delete(f"{API_KEYS_URL}{org_key.id}/")
+        patched = client.patch(
+            f"{API_KEYS_URL}{org_key.id}/",
+            {"key": PROVIDER_UPDATED_KEY},
+            format="json",
+        )
+
+        assert deleted.status_code == status.HTTP_403_FORBIDDEN, deleted.data
+        assert patched.status_code == status.HTTP_403_FORBIDDEN, patched.data
+        self._assert_org_key_unchanged(org_key)
+
+    def test_an_admin_update_keeps_the_org_key_out_of_the_workspace(
+        self, organization, workspace, user
+    ):
+        org_key = self._org_key(organization)
+        # The workspace context stays set, as for a request made from the
+        # default workspace; the save signal must not fill the empty workspace.
+        client = APIClient()
+        client.force_authenticate(user=user)
+
+        response = client.patch(
+            f"{API_KEYS_URL}{org_key.id}/",
+            {"key": PROVIDER_UPDATED_KEY},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        org_key.refresh_from_db()
+        assert org_key.workspace_id is None
+        assert org_key.actual_key == PROVIDER_UPDATED_KEY
+
+    def test_an_org_admin_can_delete_the_org_key(self, organization, workspace, user):
+        org_key = self._org_key(organization)
+        client = APIClient()
+        client.force_authenticate(user=user)
+
+        response = client.delete(f"{API_KEYS_URL}{org_key.id}/")
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert ApiKey.all_objects.get(id=org_key.id).deleted is True
+
+    def test_an_admin_edit_from_a_workspace_keeps_the_org_key_org_wide(
+        self, organization, workspace
+    ):
+        from accounts.models.organization_membership import OrganizationMembership
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        org_key = self._org_key(organization)
+        admin = _tts_member(organization, workspace)
+        OrganizationMembership.no_workspace_objects.filter(
+            user=admin, organization=organization
+        ).update(role=OrganizationRoles.ADMIN, level=Level.ADMIN)
+        # A real login sends the workspace header, so the request carries it.
+        client = _tts_jwt_client(admin, organization, workspace)
+
+        response = client.patch(
+            f"{API_KEYS_URL}{org_key.id}/",
+            {"key": PROVIDER_UPDATED_KEY},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        org_key.refresh_from_db()
+        assert org_key.workspace_id is None
+        assert org_key.actual_key == PROVIDER_UPDATED_KEY

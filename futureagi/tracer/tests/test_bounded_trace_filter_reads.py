@@ -22,7 +22,10 @@ from tracer.selectors.trace_filter_reads import (
     read_bounded_filter_page,
 )
 from tracer.services.clickhouse.page_dedup import paginate_deduped
-from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+from tracer.services.clickhouse.query_builders.base import (
+    BaseQueryBuilder,
+    _unix_microseconds,
+)
 from tracer.services.clickhouse.query_builders.filters import EvalFilterMetadata
 from tracer.services.clickhouse.query_builders.session_list import (
     SessionListQueryBuilder,
@@ -105,6 +108,27 @@ def _time_filter(start: datetime = START, end: datetime = END) -> dict[str, Any]
 
 def _short_time_filter() -> dict[str, Any]:
     return _time_filter(start=END - timedelta(minutes=30), end=END)
+
+
+@pytest.mark.parametrize("seconds", [12, 300, 301])
+def test_runtime_cohort_slice_hints_fit_the_bounded_reader(seconds):
+    width = timedelta(seconds=seconds)
+    filters = [
+        _time_filter(start=END - width, end=END),
+        {
+            "column_id": "skill.trace_cohort",
+            "filter_config": {
+                "col_type": "SKILL",
+                "filter_type": "text",
+                "filter_op": "equals",
+                "filter_value": "a" * 64,
+            },
+        },
+    ]
+    builder = TraceListQueryBuilderV2(project_id=PROJECT_ID, filters=filters)
+    expected = width if seconds >= 300 else None
+    assert builder.recommended_filter_initial_slice_width() == expected
+    assert builder.recommended_filter_max_slice_width() == expected
 
 
 @pytest.mark.parametrize(
@@ -935,7 +959,7 @@ def test_structural_end_user_id_candidate_seed_uses_direct_uuid_predicate(
         slice_end=END,
         limit=26,
     )
-    candidate_sql = sql.split("SELECT trace_id, id AS root_span_id", 1)[0]
+    candidate_sql = sql.split("SELECT trace_id, start_time", 1)[0]
 
     assert builder.supports_filter_candidate_seed_page() is True
     assert builder.filter_seed_proves_result_order() is True
@@ -1235,15 +1259,19 @@ def test_positive_has_eval_candidate_seed_is_project_safe_and_reclassified() -> 
 
     assert builder.supports_filter_candidate_seed_page() is True
     assert builder.filter_candidate_seed_proves_result_order() is True
+    # The relation is scoped to the requested root window, so one statement
+    # avoids rereading the same project spans across sparse slices.
     assert builder.recommended_filter_initial_slice_width() == END - START
     assert builder.recommended_filter_max_slice_width() == END - START
     assert config_manager.filter.call_count == 0
     assert not builder.supports_filter_root_time_discovery()
 
-    # Candidate discovery uses the complete latest/live relation with the
-    # endpoint's already-resolved project config set. There is no relation
-    # population LIMIT; only the semantic version collapse and ordered root
-    # page limit remain.
+    # Candidate discovery uses the latest/live relation with the endpoint's
+    # already-resolved project config set, bounded by the seed's own root
+    # slice: spans of that slice only, and evals of traces rooted in it. No
+    # eval date bound: an eval may be written any time relative to its root.
+    # There is no relation population LIMIT; only the semantic version
+    # collapse and ordered root page limit remain.
     assert "FROM tracer_eval_logger_v2 AS eval_scan" in seed_sql
     assert "eval_scan.custom_eval_config_id IN %(project_eval_cfg_1)s" in seed_sql
     assert "ORDER BY eval_scan._version DESC" in seed_sql
@@ -1251,6 +1279,24 @@ def test_positive_has_eval_candidate_seed_is_project_safe_and_reclassified() -> 
     assert "latest_eval.is_deleted = 0" in seed_sql
     assert "sp.project_id = %(project_id)s" in seed_sql
     assert "eval_scan.created_at >=" not in seed_sql
+    assert (
+        "AND eval_scan.trace_id IN (SELECT toUUIDOrZero(eval_root.trace_id) "
+        "FROM spans AS eval_root PREWHERE eval_root.project_id = %(project_id)s "
+        "AND eval_root.is_deleted = 0 "
+        "AND (eval_root.parent_span_id IS NULL OR eval_root.parent_span_id = '') "
+        "AND eval_root.start_time >= "
+        "fromUnixTimestamp64Micro(%(has_eval_root_start_us_2)s) "
+        "AND eval_root.start_time < "
+        "fromUnixTimestamp64Micro(%(has_eval_root_end_us_3)s))"
+    ) in seed_sql
+    assert (
+        "AND sp.start_time >= fromUnixTimestamp64Micro(%(has_eval_root_start_us_2)s) "
+        "AND sp.start_time < fromUnixTimestamp64Micro(%(has_eval_root_end_us_3)s)"
+    ) in seed_sql
+    assert (
+        seed_params["has_eval_root_start_us_2"] == seed_params["filter_slice_start_us"]
+    )
+    assert seed_params["has_eval_root_end_us_3"] == seed_params["filter_slice_end_us"]
     assert "candidate_trace_ids" not in seed_sql
     assert "ORDER BY start_time DESC, trace_id DESC" in seed_sql
     assert "LIMIT 1 BY trace_id" in seed_sql
@@ -1265,6 +1311,8 @@ def test_positive_has_eval_candidate_seed_is_project_safe_and_reclassified() -> 
     # classifier repeats the same project-safe relation for publication.
     assert "FROM tracer_eval_logger_v2 AS eval_scan" in match_sql
     assert "toString(eval_scan.trace_id) IN %(candidate_trace_ids)s" in match_sql
+    assert "AND sp.trace_id IN %(candidate_trace_ids)s" in match_sql
+    assert "has_eval_root_start_us" not in match_sql
     assert "LIMIT 1 BY eval_scan.id" in match_sql
     assert "latest_eval.is_deleted = 0" in match_sql
     assert match_params["project_eval_cfg_1"] == (config_id,)
@@ -3400,7 +3448,7 @@ def test_org_trace_builder_keeps_project_in_seed_classifier_and_page_keys() -> N
         in normalized_anchor_sql
     )
     assert "LIMIT 1 BY project_id, trace_id" in normalized_anchor_sql
-    assert "SELECT project_id, trace_id, id AS root_span_id" in ordered_sql
+    assert "SELECT project_id, trace_id, start_time" in ordered_sql
     assert (
         "ORDER BY start_time DESC, trace_id DESC, toString(project_id) DESC"
         in ordered_sql
@@ -3470,7 +3518,7 @@ def test_span_match_compiles_typed_map_json_and_multi_filter_at_latest_state() -
     assert params["latest_filter_key_2"] == "quality"
     assert params["latest_filter_key_3"] == "reviewed"
     assert "JSONExtractString(span_attributes_raw, 'raw_log', 'type')" in sql
-    assert "argMax(is_deleted, _peerdb_version)" in sql
+    assert "argMax(_peerdb_is_deleted, _peerdb_version) AS latest_is_deleted" in sql
     assert "latest_column_value_0" in sql
     assert "latest_attr_exists_1" in sql
     assert "latest_attr_exists_2" in sql
@@ -5063,8 +5111,17 @@ def test_observe_trace_list_uses_v2_builder_when_routing_is_disabled() -> None:
 )
 @pytest.mark.parametrize("row_count", [1, 201])
 def test_trace_list_nonempty_page_enrichments_share_wall_budget(
-    row_count: int,
+    row_count: int, monkeypatch
 ) -> None:
+    _check_page_enrichments(
+        row_count, monkeypatch=monkeypatch, expect_offer=row_count == 1
+    )
+
+
+def _check_page_enrichments(
+    row_count, *, monkeypatch, expect_offer, offer_query=None, time_filters=None
+):
+    from tracer.tests.test_skill_probe_deadline import _record_native_probe
     from tracer.views.trace import (
         TRACE_LIST_CANDIDATE_DEADLINE_MS,
         TRACE_LIST_ENRICHMENT_CHUNK_SIZE,
@@ -5075,6 +5132,8 @@ def test_trace_list_nonempty_page_enrichments_share_wall_budget(
         TraceView,
     )
 
+    time_filters = [_short_time_filter()] if time_filters is None else time_filters
+    lower, upper = BaseQueryBuilder.parse_time_range(time_filters, strict=True)
     started = END - timedelta(minutes=1)
     rows = [
         {
@@ -5107,8 +5166,62 @@ def test_trace_list_nonempty_page_enrichments_share_wall_budget(
     )
 
     class RecordingAnalytics:
+        supports_per_query_read_settings = True
+
         def __init__(self):
             self.calls = []
+            self.ch_client = _record_native_probe(
+                monkeypatch, self.send_probe
+            ).ch_client
+            # Record the same caller-side settings and timeout as the ordinary
+            # enrichments; the native client separately clamps the packet cap.
+            dispatch = self.ch_client.execute_read_with_progress
+
+            def record(query, params, **kwargs):
+                self.calls.append((params, kwargs["timeout_ms"], kwargs["settings"]))
+                return dispatch(query, params, **kwargs)
+
+            monkeypatch.setattr(self.ch_client, "execute_read_with_progress", record)
+
+        def send_probe(self, query, params, server_cap_seconds):
+            assert 0 < server_cap_seconds * 1000 <= TRACE_LIST_ENRICHMENT_TIMEOUT_MS
+            if "skill_page_size" in params:
+                assert params["skill_window_start_us"] == _unix_microseconds(lower)
+                assert params["skill_window_end_us"] == _unix_microseconds(upper)
+                data = (
+                    offer_query(query, params, server_cap_seconds)
+                    if offer_query
+                    else (
+                        [
+                            {
+                                "project_id": PROJECT_ID,
+                                "trace_id": "trace-0",
+                                "id": "load",
+                            }
+                        ]
+                        if expect_offer
+                        else []
+                    )
+                )
+            elif query.startswith("SELECT 1 FROM ("):
+                from tracer.tests.test_skill_filters import assert_skill_span_source
+
+                if "skill_replay_keys" not in params:
+                    assert_skill_span_source(query)
+                else:
+                    assert "skill_load_days AS" in query
+                assert params["project_id"] == PROJECT_ID
+                assert params["skill_window_start_us"] == _unix_microseconds(lower)
+                assert params["skill_window_end_us"] == _unix_microseconds(upper)
+                assert "LIMIT 1" in query
+                data = (
+                    offer_query(query, params, server_cap_seconds)
+                    if offer_query
+                    else ([{"1": 1}] if expect_offer else [])
+                )
+            else:
+                raise AssertionError("Unexpected skill probe statement")
+            return data
 
         def execute_ch_query(self, query, params, *, timeout_ms, settings):
             self.calls.append((params, timeout_ms, settings))
@@ -5163,12 +5276,13 @@ def test_trace_list_nonempty_page_enrichments_share_wall_budget(
             project_id=PROJECT_ID,
             validated_data={
                 "filters": [
-                    _short_time_filter(),
+                    *time_filters,
                     _attribute_filter("final_status", "Rejected"),
                 ],
                 "page_number": 0,
                 "page_size": row_count,
                 "allow_sampled": True,
+                "include_skill_links": True,
             },
             analytics=analytics,
             org_project_ids=None,
@@ -5182,7 +5296,12 @@ def test_trace_list_nonempty_page_enrichments_share_wall_budget(
     expected_chunks = (
         row_count + TRACE_LIST_ENRICHMENT_CHUNK_SIZE - 1
     ) // TRACE_LIST_ENRICHMENT_CHUNK_SIZE
-    assert payload["metadata"]["query_count"] == 2 * expected_chunks + 2
+    probe_calls = sum(
+        "skill_window_start_us" in params for params, _, _ in analytics.calls
+    )
+    assert probe_calls >= 1
+    assert payload["metadata"]["query_count"] == 2 * expected_chunks + 2 + probe_calls
+    assert payload["metadata"]["skill_links_exist"] is expect_offer
     assert 0 <= payload["metadata"]["query_elapsed_ms"] < 3_000
     assert (
         bounded_read.call_args.kwargs["deadline_ms"] <= TRACE_LIST_CANDIDATE_DEADLINE_MS
@@ -5193,7 +5312,7 @@ def test_trace_list_nonempty_page_enrichments_share_wall_budget(
         == settings.INTERACTIVE_READ_DEFAULT_WALL_MS
     )
     assert TRACE_LIST_ENRICHMENT_MAX_WORKERS == 2
-    assert len(analytics.calls) == 2 * expected_chunks + 1
+    assert len(analytics.calls) == 2 * expected_chunks + 1 + probe_calls
     content_chunks = [
         params["content_trace_ids"]
         for params, _timeout_ms, _settings in analytics.calls
@@ -8652,6 +8771,10 @@ def test_observe_span_long_filter_cursor_reaches_bounded_reader() -> None:
     assert response[0] == "ok"
     bounded_reader.assert_called_once()
     assert bounded_reader.call_args.kwargs["bounded_continuation"] is True
+    assert bounded_reader.call_args.kwargs["carry_continuation_slice_width"] is True
+    assert bounded_reader.call_args.kwargs["carried_slice_width_cap"] == timedelta(
+        hours=4
+    )
     assert bounded_reader.call_args.kwargs.get("retry_wide_read_budget", False) is False
     analytics.execute_ch_query.assert_not_called()
 
@@ -11441,6 +11564,79 @@ def test_empty_cursor_carries_adaptive_slice_growth_across_requests() -> None:
     assert second.continuation_slice_start == END - timedelta(hours=7)
     assert second.continuation_slice_end == END - timedelta(hours=3)
     assert second.continuation_before_start_time is None
+
+
+@pytest.mark.parametrize(
+    ("cap", "expected_width"),
+    [(None, timedelta(days=2)), (timedelta(hours=4), timedelta(hours=4))],
+)
+def test_carried_slice_without_a_width_policy_is_capped_when_asked(
+    cap, expected_width
+) -> None:
+    """A builder with no seed width policy replays a carried slice verbatim.
+
+    The caller's cap keeps that first, unmeasured statement within the width a
+    policy lane may read; the older remainder is the next contiguous slice.
+    """
+
+    request_start = END - timedelta(days=365)
+    builder = _CursorZeroProbeWideInitialFakeBuilder(
+        [],
+        start=request_start,
+        end=END,
+        match_rows=[],
+        recommended_batch_size=2,
+        recommended_seed_batch_size=2,
+    )
+    assert getattr(builder, "filter_seed_width_policy", lambda: None)() is None
+    executor = _FakeExecutor(builder)
+    carried_end = END - timedelta(days=3)
+    page = read_bounded_filter_page(
+        builder=builder,
+        analytics=executor,
+        filters=[_time_filter(request_start, END)],
+        key_field="id",
+        page_number=0,
+        page_size=2,
+        deadline_ms=8_000,
+        max_seed_attempts=1,
+        max_candidates=2,
+        max_query_count=50,
+        classify_batch_size=2,
+        include_incomplete_rows=True,
+        bounded_continuation=True,
+        carry_continuation_slice_width=True,
+        carried_slice_width_cap=cap,
+        continuation_slice_start=carried_end - timedelta(days=2),
+        continuation_slice_end=carried_end,
+    )
+
+    first_seed = executor.calls[0][1]
+    assert first_seed["slice_end"] == carried_end
+    assert first_seed["slice_end"] - first_seed["slice_start"] == expected_width
+    # The uncovered older part is not skipped: the next slice starts where this
+    # one ended.
+    assert page.continuation_slice_end == first_seed["slice_start"]
+
+
+def test_carried_slice_width_cap_must_be_positive() -> None:
+    builder = _CursorZeroProbeWideInitialFakeBuilder(
+        [], start=END - timedelta(days=1), end=END, match_rows=[]
+    )
+    with pytest.raises(ValueError, match="carried slice width cap"):
+        read_bounded_filter_page(
+            builder=builder,
+            analytics=_FakeExecutor(builder),
+            filters=[_time_filter(END - timedelta(days=1), END)],
+            key_field="id",
+            page_number=0,
+            page_size=2,
+            deadline_ms=8_000,
+            include_incomplete_rows=True,
+            bounded_continuation=True,
+            carry_continuation_slice_width=True,
+            carried_slice_width_cap=timedelta(0),
+        )
 
 
 def test_cursor_seed_uses_page_sentinel_and_ten_candidate_classify_batches() -> None:

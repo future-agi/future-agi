@@ -137,15 +137,17 @@ describe("GuardrailConfigTab -> dialog Base URL", () => {
     const onChange = await openCard("Future AGI Eval", { checks: {} });
 
     fireEvent.change(screen.getByRole("textbox", { name: "Base URL" }), {
-      target: { value: "https://dev.api.futureagi.com" },
+      target: { value: "https://api.futureagi.com" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     const saved = onChange.mock.calls[0][0].checks["futureagi-eval"];
-    expect(saved.config.base_url).toBe("https://dev.api.futureagi.com");
+    expect(saved.config.base_url).toBe("https://api.futureagi.com");
   });
 
-  it.each(["https://api.futureagi.com", "https://dev.api.futureagi.com"])(
+  // The backend accepts only these two kinds of Base URL: Future AGI's API,
+  // and this platform's own (http on a self-hosted install).
+  it.each(["https://api.futureagi.com", "http://localhost:8000"])(
     "preserves an explicitly saved Future AGI Eval URL: %s",
     async (baseUrl) => {
       const onChange = await openCard("Future AGI Eval", {

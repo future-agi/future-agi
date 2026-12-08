@@ -1,4 +1,3 @@
-from typing import Optional
 from uuid import UUID
 
 from pydantic import BaseModel as PydanticBaseModel
@@ -20,10 +19,102 @@ class UpdateUserRoleInput(PydanticBaseModel):
     level: str = Field(
         description="Level at which to change the role: 'org' or 'workspace'"
     )
-    workspace_id: Optional[UUID] = Field(
+    workspace_id: UUID | None = Field(
         default=None,
         description="Workspace UUID (required when level='workspace')",
     )
+
+
+_ORG_ROLES = ("Owner", "Admin", "Member", "Viewer")
+_WORKSPACE_ROLES = ("workspace_admin", "workspace_member", "workspace_viewer")
+
+
+def _apply(org, actor, target_user, **levels) -> ToolResult | None:
+    """Change the role through the service the Members page uses, so role and level
+    move together; a refusal comes back as the tool's error."""
+    from accounts.services import member_role_service
+    from tfc.utils.error_codes import get_error_message
+
+    try:
+        member_role_service.update_member_role(
+            organization=org, actor=actor, target_user_id=target_user.id, **levels
+        )
+    except member_role_service.MemberRoleUpdateError as error:
+        return ToolResult.error(
+            get_error_message(error.code),
+            error_code=(
+                "PERMISSION_DENIED" if error.status_code == 403 else "VALIDATION_ERROR"
+            ),
+        )
+    return None
+
+
+class _Refused(Exception):
+    """Carries the tool's error out of its transaction, which rolls back."""
+
+    def __init__(self, result: ToolResult):
+        super().__init__(result.content)
+        self.result: ToolResult = result
+
+
+_PENDING_INVITE_REFUSED = (
+    "This user has a pending invite you can't change here. Resend or change "
+    "it on the Members page."
+)
+
+
+def _apply_org_level(org, actor, target_user, org_level) -> None:
+    """An organization role change through the service the Members page uses
+    also rewrites any pending invite for the account's address: its level,
+    and for Admin or above its workspace seats. Each such invite must be one
+    the actor may change, by the rule the invite tool applies, or nothing is
+    written. Each one rewritten then records the actor as its inviter, as an
+    invite the actor writes does, so its accept writes the memberships as
+    invited by them.
+
+    Lock order: the account, then its pending invites, both before the
+    invites are weighed; then the service writes the membership and the
+    workspace seats, and rewrites the invites already held. That is the
+    order the invite tool takes for an address with an account (the
+    account, the pending invite, the membership, the seats), so the two
+    meet on the account row first and never wait on each other in a
+    cycle. The service alone takes the account, the membership, the seats,
+    then the invites; it takes the account first as well, so it and this
+    tool also meet there first."""
+    from accounts.models.organization_invite import (
+        InviteStatus,
+        OrganizationInvite,
+    )
+    from accounts.services.organization_access import membership_level
+    from ai_tools.tools.users._pending_invites import may_replace_pending_invite
+
+    pending_invites = OrganizationInvite.objects.filter(
+        organization=org,
+        target_email__iexact=target_user.email,
+        status=InviteStatus.PENDING,
+    )
+    actor_level = membership_level(actor, org)
+    weighed = list(pending_invites.select_for_update().order_by("id"))
+    if not all(
+        may_replace_pending_invite(actor, actor_level, invite) for invite in weighed
+    ):
+        raise _Refused(
+            ToolResult.error(_PENDING_INVITE_REFUSED, error_code="PERMISSION_DENIED")
+        )
+    refused = _apply(org, actor, target_user, org_level=org_level)
+    if refused is not None:
+        raise _Refused(refused)
+    weighed_pks = [invite.pk for invite in weighed]
+    # One written since the lock was not weighed. The service above
+    # rewrites every pending invite for the address, that one too,
+    # so the change is refused and nothing of it is kept.
+    if pending_invites.exclude(pk__in=weighed_pks).exists():
+        raise _Refused(
+            ToolResult.error(_PENDING_INVITE_REFUSED, error_code="PERMISSION_DENIED")
+        )
+    # Only the invites weighed above: one written after that check
+    # was never weighed, so it keeps its inviter.
+    OrganizationInvite.objects.filter(pk__in=weighed_pks).update(invited_by=actor)
 
 
 @register_tool
@@ -37,34 +128,40 @@ class UpdateUserRoleTool(BaseTool):
     input_model = UpdateUserRoleInput
 
     def execute(self, params: UpdateUserRoleInput, context: ToolContext) -> ToolResult:
+        from django.db import transaction
 
-        from accounts.models.user import User
-        from accounts.models.workspace import (
-            OrganizationRoles,
-            Workspace,
-            WorkspaceMembership,
-        )
-        from tfc.constants.roles import RolePermissions
+        from accounts.services.organization_access import is_organization_admin
 
         org = context.organization
         actor = context.user
 
-        # Permission check: only Owner/Admin can change roles
-        if actor.organization_role not in [
-            OrganizationRoles.OWNER,
-            OrganizationRoles.ADMIN,
-        ]:
+        if not is_organization_admin(actor, org):
             return ToolResult.error(
                 "You do not have permission to update user roles. "
                 "Only Owner or Admin roles can change user roles.",
                 error_code="PERMISSION_DENIED",
             )
 
-        # Find the target user
         try:
-            target_user = User.objects.get(id=params.user_id, organization=org)
+            with transaction.atomic():
+                return self._update_role(params, org, actor)
+        except _Refused as refusal:
+            return refusal.result
+
+    def _update_role(self, params: UpdateUserRoleInput, org, actor) -> ToolResult:
+        from accounts.models.user import User
+        from accounts.models.workspace import Workspace, WorkspaceMembership
+        from accounts.services.organization_access import membership_level
+        from tfc.constants.levels import Level
+
+        # Even a pending invite here does not expose an account homed elsewhere.
+        # Resolve under the first lock so every check sees the same home and email.
+        try:
+            target_user = User.objects.select_for_update(no_key=True).get(
+                id=params.user_id, organization=org
+            )
         except User.DoesNotExist:
-            return ToolResult.not_found("User", str(params.user_id))
+            return ToolResult.error("User not found.", error_code="NOT_FOUND")
 
         # Prevent changing own role to a lower level
         if target_user.id == actor.id:
@@ -73,10 +170,9 @@ class UpdateUserRoleTool(BaseTool):
                 error_code="VALIDATION_ERROR",
             )
 
-        # Prevent non-owners from modifying owner roles
         if (
-            target_user.organization_role == OrganizationRoles.OWNER
-            and actor.organization_role != OrganizationRoles.OWNER
+            membership_level(target_user, org) >= Level.OWNER
+            and membership_level(actor, org) < Level.OWNER
         ):
             return ToolResult.error(
                 "Only Owners can modify another Owner's role.",
@@ -84,9 +180,16 @@ class UpdateUserRoleTool(BaseTool):
             )
 
         if params.level == "org":
-            old_role = target_user.organization_role
-            target_user.organization_role = params.new_role
-            target_user.save()
+            if params.new_role not in _ORG_ROLES:
+                return ToolResult.error(
+                    f"Invalid role '{params.new_role}'. Must be one of: "
+                    f"{', '.join(_ORG_ROLES)}.",
+                    error_code="VALIDATION_ERROR",
+                )
+            old_role = Level.to_org_string(membership_level(target_user, org))
+            _apply_org_level(
+                org, actor, target_user, Level.from_string(params.new_role)
+            )
 
             info = key_value_block(
                 [
@@ -122,18 +225,31 @@ class UpdateUserRoleTool(BaseTool):
             except Workspace.DoesNotExist:
                 return ToolResult.not_found("Workspace", str(params.workspace_id))
 
-            try:
-                membership = WorkspaceMembership.no_workspace_objects.get(
-                    workspace=workspace, user=target_user, is_active=True
+            ws_role = Level.normalize_ws_role(params.new_role)
+            if ws_role not in _WORKSPACE_ROLES:
+                return ToolResult.error(
+                    f"Invalid role '{params.new_role}'. Must be one of: "
+                    f"{', '.join(_WORKSPACE_ROLES)}.",
+                    error_code="VALIDATION_ERROR",
                 )
-                old_role = membership.role
-                membership.role = params.new_role
-                membership.save()
-            except WorkspaceMembership.DoesNotExist:
+            membership = WorkspaceMembership.no_workspace_objects.filter(
+                workspace=workspace, user=target_user, is_active=True
+            ).first()
+            if membership is None:
                 return ToolResult.error(
                     f"User {target_user.email} is not a member of workspace '{workspace.name}'.",
                     error_code="NOT_FOUND",
                 )
+            old_role = membership.role
+            refused = _apply(
+                org,
+                actor,
+                target_user,
+                ws_level=Level.from_string(ws_role),
+                workspace_id=workspace.id,
+            )
+            if refused is not None:
+                return refused
 
             info = key_value_block(
                 [

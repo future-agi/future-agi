@@ -348,10 +348,13 @@ async def validation_error_handler(request, exc):
         error=str(exc),
     )
 
+    from app.utils.request_params import validation_error_detail
+
     return JSONResponse(
         status_code=422,
         content={
-            "detail": "Validation error",
+            # A model refusal keeps its reason, so the caller can act on it.
+            "detail": validation_error_detail(exc),
             "path": request.url.path,
             "timestamp": time.time(),
         },

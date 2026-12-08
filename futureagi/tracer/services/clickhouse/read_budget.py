@@ -219,6 +219,10 @@ def is_clickhouse_query_size_error(exc: Exception) -> bool:
     )
 
 
+def is_clickhouse_unknown_identifier(exc: Exception) -> bool:
+    return _clickhouse_error_code(exc) == int(ErrorCodes.UNKNOWN_IDENTIFIER)
+
+
 def is_clickhouse_query_error(exc: Exception) -> bool:
     """Return whether *exc* is a narrow, degradable ClickHouse failure.
 

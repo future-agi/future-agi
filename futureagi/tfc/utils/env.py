@@ -22,19 +22,21 @@ def env_int(
     *,
     env: Mapping[str, str] | None = None,
     minimum: int | None = None,
+    maximum: int | None = None,
 ) -> int:
     """``name`` from ``env`` (default ``os.environ``) as an int.
 
     Parsed as NumericSettingSpec parses the runtime numeric settings: unset or
     blank means ``default``; a value that is not an integer, is below
-    ``minimum`` or does not fit in 64 bits raises ImproperlyConfigured naming
-    the variable, never a bare ValueError and never a silent fallback.
+    ``minimum``, is above ``maximum`` or does not fit in 64 bits raises
+    ImproperlyConfigured naming the variable, never a bare ValueError and never
+    a silent fallback.
     """
     spec = NumericSettingSpec(
         int,
         default,
         -sys.maxsize - 1 if minimum is None else minimum,
-        sys.maxsize,
+        sys.maxsize if maximum is None else maximum,
     )
     try:
         return int(spec.parse(name, (os.environ if env is None else env).get(name)))
@@ -44,17 +46,18 @@ def env_int(
 
 def env_datetime(
     name: str,
+    default: str | None = None,
     *,
     env: Mapping[str, str] | None = None,
 ) -> datetime | None:
     """``name`` from ``env`` (default ``os.environ``) as an aware datetime.
 
-    Unset or blank means ``None``. The value is an ISO-8601 date and time; ``Z``
-    or an offset keeps its zone and a value without one is UTC, so it compares
-    with the database's aware times. Anything else, a date without a time
+    Unset means ``default``, read the same way; blank means ``None``. The value
+    is an ISO-8601 date and time; ``Z`` or an offset keeps its zone and a value
+    without one is UTC, so it compares with the database's aware times. Anything else, a date without a time
     included, raises ImproperlyConfigured naming the variable.
     """
-    raw = ((os.environ if env is None else env).get(name) or "").strip()
+    raw = ((os.environ if env is None else env).get(name, default) or "").strip()
     if not raw:
         return None
     invalid = ImproperlyConfigured(

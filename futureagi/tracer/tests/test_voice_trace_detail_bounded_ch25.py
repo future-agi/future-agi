@@ -91,6 +91,7 @@ def detail_tables(ch_client, monkeypatch):
             attrs_number Map(String, Float64),
             attrs_bool Map(String, UInt8),
             attributes_extra String,
+            resource_attrs JSON(max_dynamic_paths=512),
             metadata String,
             input String,
             output String,
@@ -190,6 +191,7 @@ def _span_row(
     input_value="",
     project_version_id=None,
     raw_log=None,
+    attrs=None,
 ):
     return (
         project_id,
@@ -215,6 +217,7 @@ def _span_row(
         0.01,
         {
             "final_status": final_status,
+            **(attrs or {}),
             **({"raw_log": raw_log} if raw_log is not None else {}),
         },
         {},
@@ -710,6 +713,71 @@ def test_voice_simulator_exclusion_is_candidate_scoped_and_page_exact(
     assert page.complete is True
     assert [row["trace_id"] for row in page.rows] == ["real-call"]
     assert page.has_more is False
+
+
+@pytest.mark.parametrize("key", ["start_time", "created_at"])
+def test_voice_page_keeps_only_real_empty_attribute_calls_in_one_microsecond(
+    ch_client, detail_tables, key
+):
+    project = "00000000-0000-4000-8000-000000000041"
+    start = datetime(2026, 7, 30, 13, 0, 0, 500000)
+    ch_client.execute(
+        f"INSERT INTO {detail_tables.spans} {_SPAN_COLUMNS} VALUES",
+        [
+            _span_row(
+                project_id=project,
+                trace_id=name,
+                span_id=name,
+                started_at=start,
+                attrs=attrs,
+                raw_log=raw_log,
+            )
+            for name, attrs, raw_log in [
+                ("empty", {key: ""}, None),
+                ("missing", {}, None),
+                ("nonempty", {key: "prod"}, None),
+                (
+                    "simulator",
+                    {key: ""},
+                    '{"customer":{"number":"' + VAPI_PHONE_NUMBERS[0] + '"}}',
+                ),
+            ]
+        ],
+    )
+
+    class LocalVoiceBuilder(VoiceCallListQueryBuilderV2):
+        TABLE = detail_tables.spans
+
+    filters = [
+        _time_filter(start, start + timedelta(microseconds=1)),
+        {
+            "column_id": key,
+            "filter_config": {
+                "col_type": "SPAN_ATTRIBUTE",
+                "filter_type": "text",
+                "filter_op": "equals",
+                "filter_value": "",
+            },
+        },
+    ]
+    for exclude, expected in [(False, {"empty", "simulator"}), (True, {"empty"})]:
+        builder = LocalVoiceBuilder(
+            project_id=project,
+            filters=filters,
+            page_size=10,
+            remove_simulation_calls=exclude,
+        )
+        page = read_bounded_filter_page(
+            builder=builder,
+            analytics=_Analytics(ch_client),
+            filters=filters,
+            key_field="trace_id",
+            page_number=0,
+            page_size=10,
+            deadline_ms=5000,
+        )
+        assert page.complete and not page.has_more
+        assert {row["trace_id"] for row in page.rows} == expected
 
 
 def test_voice_eval_hydration_replays_direct_write_versions_without_final(

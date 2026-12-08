@@ -36,8 +36,29 @@ describe("TraceDetailDrawerV2 span filter adapter", () => {
         propertyNamespace: "traces",
         attributeSource: "spans",
         isSpansView: true,
+        // Skill filters are list filters; the drawer filters spans locally.
+        skillFields: false,
         onApply,
       }),
     );
+  });
+
+  it("opens without a project, as the shared filter panel does, with no prop warning", () => {
+    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    render(
+      <TraceDetailSpanFilterPanel
+        anchorEl={document.body}
+        open
+        onClose={vi.fn()}
+        currentFilters={[]}
+        onApply={vi.fn()}
+      />,
+    );
+
+    expect(
+      warn.mock.calls.filter((args) => args.join(" ").includes("projectId")),
+    ).toEqual([]);
+    warn.mockRestore();
   });
 });

@@ -223,11 +223,16 @@ test('DASH-E2E-003: a metric-specific Model filter changes only that metric afte
       await page.getByText('Untitled widget', { exact: true }).click();
       await page.getByPlaceholder('Untitled widget').fill(widgetName);
       await page.getByPlaceholder('Untitled widget').press('Enter');
-      await page.getByRole('combobox').filter({ hasText: 'Line' }).click();
-      await page.getByRole('option', { name: 'Table', exact: true }).click();
+      const chooseSelectOption = async (current: string, name: string) => {
+        await page.getByRole('combobox').filter({ hasText: current }).click();
+        const listbox = page.getByRole('listbox', { includeHidden: true });
+        // Activate by keyboard while the menu animates, then wait for its backdrop to leave.
+        await listbox.getByRole('option', { name, exact: true }).press('Enter');
+        await expect(listbox).toHaveCount(0);
+      };
+      await chooseSelectOption('Line', 'Table');
       await page.getByText('7D', { exact: true }).click();
-      await page.getByRole('combobox').filter({ hasText: 'Day' }).click();
-      await page.getByRole('option', { name: 'Day', exact: true }).click();
+      await chooseSelectOption('Day', 'Day');
     }, { timeout: UI_READY });
 
     await test.step('select five native metric identities and explicit aggregations', async () => {

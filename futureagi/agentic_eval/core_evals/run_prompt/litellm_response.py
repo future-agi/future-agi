@@ -18,6 +18,19 @@ from model_hub.queries.tts_voices import resolve_voice_id
 from model_hub.utils import call_websocket
 from django.core.cache import cache
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
+from model_hub.utils.custom_model_credentials import (
+    VERTEX_CREDENTIALS_REQUIRED,
+    CustomModelCredentialError,
+    api_key_kwargs,
+    audio_api_key,
+    aws_credential_kwargs,
+    check_litellm_payload_credentials,
+    log_dropped_credential_fields,
+    normalize_saved_key_config,
+    require_string_api_key,
+    service_account_info,
+    vertex_location,
+)
 from model_hub.utils.utils import MyCustomLLM, convert_messages_to_text_only
 from model_hub.utils.websocket_manager import get_websocket_manager
 from channels.db import sync_to_async
@@ -518,14 +531,22 @@ class RunPrompt:
             "prompt": prompt,
         }
 
-        # Add API key based on provider
+        # Add API key based on provider. Image generation passes only an API
+        # key, so a saved credential without one (AWS, Vertex AI or a custom
+        # endpoint) is refused rather than left on the environment's.
         if isinstance(api_key, dict):
-            if "api_key" in api_key:
-                image_params["api_key"] = api_key["api_key"]
-            if "api_base" in api_key:
+            image_params["api_key"] = require_string_api_key(api_key)
+            if api_key.get("api_base"):
                 image_params["api_base"] = api_key["api_base"]
         else:
             image_params["api_key"] = api_key
+        has_credential = api_key not in (None, "")
+        if has_credential and provider:
+            # A saved key always goes to its own provider.
+            image_params["custom_llm_provider"] = provider
+        check_litellm_payload_credentials(
+            image_params, provider, org_credential=has_credential
+        )
 
         # Get configuration from run_prompt_config
         config = self.run_prompt_config or {}
@@ -1830,6 +1851,7 @@ class RunPrompt:
                 )
 
         if isinstance(api_key, dict):
+            log_dropped_credential_fields(api_key, provider, "run_prompt_payload")
             normalized = None
             provider_for_payload = provider
             if provider == "azure":
@@ -1839,7 +1861,13 @@ class RunPrompt:
 
             if not provider_for_payload == "openai":
                 payload["custom_llm_provider"] = provider_for_payload
-            if provider_for_payload in ["bedrock", "azure", "openai", "azure_ai"]:
+            if provider_for_payload in [
+                "bedrock",
+                "sagemaker",
+                "azure",
+                "openai",
+                "azure_ai",
+            ]:
                 if provider_for_payload == "azure":
                     # Normalize and filter Azure config - only pass litellm-supported fields
                     if normalized is None:
@@ -1864,29 +1892,42 @@ class RunPrompt:
                         "model"
                     ].startswith("azure_ai/"):
                         payload["model"] = f"azure_ai/{payload['model']}"
+                elif provider_for_payload in ("bedrock", "sagemaker"):
+                    # Only the caller's own AWS credentials are copied.
+                    payload.update(aws_credential_kwargs(api_key, provider_for_payload))
                 else:
-                    payload.update(api_key)
+                    payload.update(api_key_kwargs(api_key))
                 if provider_for_payload == "openai":
                     payload["model"] = "openai/" + payload["model"]
             elif provider_for_payload.startswith("vertex_ai"):
-                vertex_location = (
-                    api_key.get("location") if isinstance(api_key, dict) else None
-                )
-                creds = (
-                    {k: v for k, v in api_key.items() if k != "location"}
-                    if isinstance(api_key, dict)
-                    else api_key
-                )
+                # Vertex AI runs only on a service account key.
+                creds = service_account_info(api_key)
+                if creds is None:
+                    raise CustomModelCredentialError(VERTEX_CREDENTIALS_REQUIRED)
                 payload["vertex_credentials"] = json.dumps(creds)
-                if vertex_location:
-                    payload["vertex_location"] = vertex_location
-            else:
+                location = vertex_location(api_key)
+                if location:
+                    payload["vertex_location"] = location
+            elif provider_for_payload == "custom":
+                # Posted over plain HTTP with the saved endpoint config.
                 payload["api_key"] = api_key
+            else:
+                payload.update(api_key_kwargs(api_key))
         else:
-            if provider != "openai":
+            # The provider is always pinned so a model name such as
+            # "vertex_ai/..." cannot route the key to another provider.
+            if provider:
                 payload["custom_llm_provider"] = provider
             payload["api_key"] = api_key
 
+        # Last check on what LiteLLM receives, by the provider it will use.
+        # A "custom" payload is posted over plain HTTP, not through LiteLLM.
+        check_litellm_payload_credentials(
+            payload,
+            provider,
+            custom_goes_to_http=True,
+            org_credential=api_key not in (None, ""),
+        )
         return payload
 
     def _litellm_response_old(
@@ -1924,14 +1965,7 @@ class RunPrompt:
                 workspace_id=self.workspace_id,
                 provider=provider,
             )
-            if isinstance(api_key, dict) and "key" in api_key:
-                if "custom_provider" in api_key:
-                    api_key.pop("custom_provider")
-
-                elif "api_base" in api_key:
-                    api_key["api_key"] = api_key.pop("key")
-                else:
-                    api_key = api_key.get("key")
+            api_key = normalize_saved_key_config(api_key)
             self.api_key = api_key
 
             # Get model mode using shared utility
@@ -2075,7 +2109,9 @@ class RunPrompt:
                     logger.info(
                         f"Attempting audio generation via litellm.speech() for model {self.model}"
                     )
-                    return self._speech_response(start_time, api_key)
+                    return self._speech_response(
+                        start_time, audio_api_key(api_key, provider, self.model)
+                    )
                 except Exception as e:
                     error_str = str(e).lower()
                     # Fallback only for OpenAI audio-preview models
@@ -2234,13 +2270,7 @@ class RunPrompt:
                 workspace_id=self.workspace_id,
                 provider=provider,
             )
-            if isinstance(api_key, dict) and "key" in api_key:
-                if "custom_provider" in api_key:
-                    api_key.pop("custom_provider")
-                elif "api_base" in api_key:
-                    api_key["api_key"] = api_key.pop("key")
-                else:
-                    api_key = api_key.get("key")
+            api_key = normalize_saved_key_config(api_key)
             self.api_key = api_key
 
             # Get model mode using shared utility
@@ -3184,13 +3214,7 @@ class RunPrompt:
             )
 
             # Normalize API key format
-            if isinstance(api_key, dict) and "key" in api_key:
-                if "custom_provider" in api_key:
-                    api_key.pop("custom_provider")
-                elif "api_base" in api_key:
-                    api_key["api_key"] = api_key.pop("key")
-                else:
-                    api_key = api_key.get("key")
+            api_key = normalize_saved_key_config(api_key)
             self.api_key = api_key
 
             # Create handler context
@@ -3282,13 +3306,7 @@ class RunPrompt:
             )
 
             # Normalize API key format
-            if isinstance(api_key, dict) and "key" in api_key:
-                if "custom_provider" in api_key:
-                    api_key.pop("custom_provider")
-                elif "api_base" in api_key:
-                    api_key["api_key"] = api_key.pop("key")
-                else:
-                    api_key = api_key.get("key")
+            api_key = normalize_saved_key_config(api_key)
             self.api_key = api_key
 
             # Create handler context

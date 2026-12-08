@@ -51,6 +51,9 @@ class WiringTests(unittest.TestCase):
         source = (ROOT/'.github/workflows/update-ci.yml').read_text()
         for name in ('migration-reference.json', 'admission-diagnostics.json', 'teardown-diagnostics.json'):
             self.assertEqual(source.count('/'+name), 2)
+        # Each real product harness writes its own failed-command summary.
+        per_harness = 'fagi-upd-e2e-real-*/command-diagnostics.json'
+        self.assertEqual(source.count(per_harness), 2)
         for name in ('/proof.json', '/compatibility.json', '/product.log', '/command-*.stderr'):
             self.assertNotIn(name, source)
 

@@ -62,7 +62,6 @@ from model_hub.serializers.develop_annotations import (
 )
 from model_hub.utils.auto_annotate import generate_annotations_task
 from model_hub.utils.utils import corpus_builder
-from tfc.constants.levels import Level
 from tfc.ee_gating import FeatureUnavailable
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import (
@@ -1794,13 +1793,11 @@ class UserViewSet(viewsets.ModelViewSet):
         )
 
     def _resolve_org_access(self, organization_id):
-        """Authorize the requester and return their visibility scope.
+        """Authorize the requester for the organization's member list.
 
-        Returns ``"org"`` when the user has org-wide visibility (an active
-        ``OrganizationMembership``) or ``"workspace"`` when access is granted
-        only through a ``WorkspaceMembership`` (membership drift: some workspace
-        members have no org-membership row). Raises ``NotFound`` (fail-closed)
-        when the user has no access.
+        Only an active, non-deleted ``OrganizationMembership`` in the
+        organization grants access; a ``WorkspaceMembership`` on its own never
+        does. Raises ``NotFound`` (fail-closed) when the user has no access.
 
         We intentionally do NOT require the URL org to equal the request's
         *currently-active* org/workspace. That coupling 404s legitimate lookups
@@ -1810,43 +1807,34 @@ class UserViewSet(viewsets.ModelViewSet):
         foreign orgs, so the coupling was pure breakage (TH-6156).
         """
         from accounts.models.organization_membership import OrganizationMembership
-        from accounts.models.workspace import WorkspaceMembership
 
-        # The unique constraint (user, organization) WHERE deleted=False means at
-        # most one non-deleted row. An *inactive* row is a deliberate removal:
-        # fail closed and never let a lingering workspace row re-authorize the
-        # user (a removed member must not regain visibility via drift).
-        org_membership = OrganizationMembership.no_workspace_objects.filter(
+        # Same rule as User.get_membership and the central RBAC helpers: only an
+        # active, non-deleted org membership grants access. A workspace row on
+        # its own never does, whether the org row is inactive, soft-deleted or
+        # missing.
+        has_active_org_membership = OrganizationMembership.no_workspace_objects.filter(
             user=self.request.user,
             organization_id=organization_id,
-        ).first()
-        if org_membership is not None:
-            if org_membership.is_active:
-                return "org"
-            raise NotFound(detail="No users found for the specified organization.")
-
-        # No org-membership row at all → genuine drift. Grant workspace-scoped
-        # access only through a *live* workspace (a soft-deleted or deactivated
-        # workspace's stale membership must not authorize).
-        has_live_workspace_membership = WorkspaceMembership.no_workspace_objects.filter(
-            user=self.request.user,
-            workspace__organization_id=organization_id,
-            workspace__deleted=False,
-            workspace__is_active=True,
             is_active=True,
         ).exists()
-        if not has_live_workspace_membership:
+        if not has_active_org_membership:
             raise NotFound(detail="No users found for the specified organization.")
-        return "workspace"
 
     def get_queryset(self):
         try:
-            from accounts.models.organization_membership import OrganizationMembership
+            from accounts.models.organization_membership import (
+                OrganizationMembership,
+                org_admin_q,
+            )
             from accounts.models.workspace import WorkspaceMembership
 
             organization_id = self.kwargs["organization_id"]
-            access_scope = self._resolve_org_access(organization_id)
+            self._resolve_org_access(organization_id)
             is_active_param = self.request.query_params.get("is_active")
+            active_org_member_ids = OrganizationMembership.no_workspace_objects.filter(
+                organization_id=organization_id,
+                is_active=True,
+            ).values("user_id")
 
             # Prefer workspace-level filtering only when the active workspace
             # actually belongs to the requested org. When a different org is
@@ -1855,48 +1843,31 @@ class UserViewSet(viewsets.ModelViewSet):
             # to the org-wide member list instead (TH-6156).
             workspace = getattr(self.request, "workspace", None)
             if workspace and str(workspace.organization_id) == str(organization_id):
+                # List only workspace members that queue create and update
+                # accept: a workspace row counts only alongside an active
+                # membership of this organization.
                 explicit_workspace_user_ids = WorkspaceMembership.objects.filter(
                     workspace=workspace,
                     workspace__organization_id=organization_id,
                     is_active=True,
+                    user_id__in=active_org_member_ids,
                 ).values_list("user_id", flat=True)
                 auto_access_user_ids = (
                     OrganizationMembership.no_workspace_objects.filter(
                         organization_id=organization_id,
                         is_active=True,
                     )
-                    .filter(
-                        Q(level__gte=Level.ADMIN)
-                        | Q(level__isnull=True, role__in=["Admin", "Owner"])
-                    )
+                    .filter(org_admin_q())
                     .values_list("user_id", flat=True)
                 )
                 user_ids = list(explicit_workspace_user_ids) + list(
                     auto_access_user_ids
                 )
-            elif access_scope == "org":
-                # Org-wide visibility (active org membership) with no matching
-                # active workspace → the full org member list.
+            else:
+                # The request workspace is not in this org → the full list of
+                # active org members.
                 user_ids = OrganizationMembership.no_workspace_objects.filter(
                     organization_id=organization_id, is_active=True
-                ).values_list("user_id", flat=True)
-            else:
-                # Workspace-only (drift) requester whose active workspace is a
-                # different org. Fail closed against the org-wide list: scope to
-                # the members of the *live* workspaces the requester belongs to in
-                # this org, so drift access never leaks the whole org (TH-6156).
-                requester_workspace_ids = (
-                    WorkspaceMembership.no_workspace_objects.filter(
-                        user=self.request.user,
-                        workspace__organization_id=organization_id,
-                        workspace__deleted=False,
-                        workspace__is_active=True,
-                        is_active=True,
-                    ).values_list("workspace_id", flat=True)
-                )
-                user_ids = WorkspaceMembership.no_workspace_objects.filter(
-                    workspace_id__in=list(requester_workspace_ids),
-                    is_active=True,
                 ).values_list("user_id", flat=True)
 
             user_ids = list(dict.fromkeys(user_ids))

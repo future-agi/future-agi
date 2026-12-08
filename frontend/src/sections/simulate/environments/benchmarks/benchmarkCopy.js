@@ -1,0 +1,359 @@
+// Pure copy & formatting helpers for Public Benchmarks (T26).
+// Kept free of React components so helpers and UI stay cleanly separated.
+
+export const IMPORT_STEPS = [
+  { key: "choose", number: 1, label: "Choose" },
+  { key: "version", number: 2, label: "Version and tasks" },
+  { key: "check", number: 3, label: "Check" },
+  { key: "lock", number: 4, label: "Lock" },
+];
+
+export const BENCHMARK_COPY = {
+  importButton: "Import benchmark",
+  dialogTitle: "Import public benchmark",
+  dialogSubtitle:
+    "Import a pinned upstream benchmark, verify score parity against its own grader, and lock it as a release.",
+  viewerImport: "You don't have permission to import benchmarks.",
+  subsetSuffix: "scores are for this subset, not the full benchmark",
+  testOnlyLabel: "Test-only",
+  testOnlyMessage: "Scores agents, never trains them.",
+  parityIntro: (name) =>
+    `We run the benchmark here and score it with ${name}'s own grader. Before it's ready, a pinned reference run must score the same here as upstream, including a task it's known to fail.`,
+  officialScoreTitle: "Official score",
+  officialScoreNote:
+    "Scored by the benchmark's own grader. Future AGI evaluations below score this run separately and never change its official score.",
+  extraEvalsTitle: "Future AGI evaluations",
+  extraEvalsNote:
+    "Extra evaluations score this run separately and never change its official benchmark score.",
+  upstreamUpdateSummary:
+    "Importing creates a new locked release; old scores stay.",
+  parityQueuedE2B: "Queued for E2B sandbox…",
+  parityProvisioningE2B: "Provisioning E2B sandbox…",
+  parityRunningE2B: "Running parity in E2B sandbox…",
+  parityFailedE2B: "Parity check in E2B sandbox failed.",
+  parityCanceledE2B: "Parity check in E2B sandbox was canceled.",
+  lockQueuedE2B: "Queued to seal locked release in E2B sandbox…",
+  lockProvisioningE2B: "Provisioning E2B sandbox to seal locked release…",
+  lockRunningE2B: "Sealing locked release in E2B sandbox…",
+  lockFailedE2B: "Sealing locked release in E2B sandbox failed.",
+  lockCanceledE2B: "Sealing locked release in E2B sandbox was canceled.",
+  pollTimeout:
+    "Timed out waiting for E2B sandbox status. The job may still be running — click Retry to check again.",
+  selectedHiddenByFilter: "Selected · hidden by filter",
+  emptyFilterNotice: "No benchmarks match your current filter.",
+};
+
+export function metricLabelForRepeats(repeats) {
+  return repeats === 1 ? "pass@1" : `pass^${repeats}`;
+}
+
+export function formatRepeatsMetric(repeats, metricName) {
+  if (repeats == null) {
+    return metricName || "—";
+  }
+  const resolved =
+    metricName === "pass^k"
+      ? `pass^${repeats}`
+      : metricName || metricLabelForRepeats(repeats);
+  return `${repeats} (${resolved})`;
+}
+
+export function subsetNoticeOf({ isSubset, subsetLabel, count, total }) {
+  if (!isSubset) return null;
+  const label =
+    subsetLabel ||
+    (count != null && total != null
+      ? `Subset · ${count} of ${total} tasks`
+      : "Subset");
+  return `${label} — ${BENCHMARK_COPY.subsetSuffix}`;
+}
+
+export function paritySummaryOf(parity) {
+  if (!parity) return "";
+  const matched = parity.matched ?? 0;
+  const total = parity.total ?? 0;
+  const known = parity.knownFailures ?? 0;
+  const knownLabel =
+    known === 1 ? "1 known failure" : `${known} known failures`;
+  const refPart = parity.referenceAgent ? ` on ${parity.referenceAgent}` : "";
+  return `${matched} of ${total} tasks score the same as upstream${refPart}, including ${knownLabel}`;
+}
+
+export function lockedParitySummaryOf(parity) {
+  if (!parity) return "";
+  const matched = parity.matched ?? 0;
+  const total = parity.total ?? 0;
+  const known = parity.knownFailures ?? 0;
+  const knownLabel =
+    known === 1 ? "1 known failure" : `${known} known failures`;
+  return `Matched · ${matched} of ${total}, including ${knownLabel}`;
+}
+
+export const BENCHMARK_CATEGORIES = [
+  { id: "all", label: "All" },
+  { id: "customer_service", label: "Customer & Tool Worlds" },
+  { id: "function_calling", label: "Function Calling" },
+  { id: "coding_swe", label: "Coding & SWE" },
+  { id: "terminal_cli", label: "Terminal & CLI" },
+  { id: "reasoning_math", label: "Reasoning & Math" },
+];
+
+const BENCHMARK_CATEGORY_LABELS = Object.fromEntries(
+  BENCHMARK_CATEGORIES.map((category) => [category.id, category.label]),
+);
+
+export function categoryLabelOf(category) {
+  if (!category) return null;
+  return BENCHMARK_CATEGORY_LABELS[category] || null;
+}
+
+export const GRADER_KIND_LABELS = {
+  tau_bench_db_hash: "τ-bench DB-hash grader",
+  tau2_dual_control: "τ²-bench dual-control grader",
+  bfcl_ast: "BFCL AST grader",
+  bfcl_multi_turn_state: "BFCL multi-turn state grader",
+  toolbench_exec: "ToolBench API execution grader",
+  symbolic_verifier: "Symbolic verifier",
+  numeric_exact: "Canonical numeric verifier",
+  math_symbolic: "Symbolic math verifier",
+  code_sandbox_tests: "Isolated code test harness",
+  terminal_bench_container_tests: "Terminal test suite",
+  terminal_bench_pytest: "Terminal test suite",
+  ctf_flag_verifier: "CTF flag verifier",
+  swe_repo_patch_tests: "SWE FAIL_TO_PASS / PASS_TO_PASS",
+};
+
+export function graderLabelOf(graderKind, fallbackLabel = null) {
+  if (fallbackLabel) return fallbackLabel;
+  if (!graderKind) return null;
+  return GRADER_KIND_LABELS[graderKind] || null;
+}
+
+const KNOWN_BENCHMARK_CATEGORY_IDS = new Set(
+  BENCHMARK_CATEGORIES.filter((category) => category.id !== "all").map(
+    (category) => category.id,
+  ),
+);
+
+const GRADER_KIND_TO_CATEGORY = {
+  tau_bench_db_hash: "customer_service",
+  tau2_dual_control: "customer_service",
+  bfcl_ast: "function_calling",
+  bfcl_multi_turn_state: "function_calling",
+  toolbench_exec: "function_calling",
+  symbolic_verifier: "reasoning_math",
+  numeric_exact: "reasoning_math",
+  math_symbolic: "reasoning_math",
+  code_sandbox_tests: "coding_swe",
+  swe_repo_patch_tests: "coding_swe",
+  terminal_bench_container_tests: "terminal_cli",
+  terminal_bench_pytest: "terminal_cli",
+  ctf_flag_verifier: "terminal_cli",
+};
+
+const WORLD_RUNTIME_TO_CATEGORY = {
+  tau_bench_world: "customer_service",
+  tau2_bench_world: "customer_service",
+  function_calling_world: "function_calling",
+  verifiable_reasoning_world: "reasoning_math",
+  container_shell_world: "terminal_cli",
+  swe_repo_patch_world: "coding_swe",
+};
+
+export function inferBenchmarkCategory(entry) {
+  if (!entry || typeof entry !== "object") return null;
+  if (entry.category === "custom") return null;
+  if (entry.category && KNOWN_BENCHMARK_CATEGORY_IDS.has(entry.category)) {
+    return entry.category;
+  }
+  if (entry.graderKind && GRADER_KIND_TO_CATEGORY[entry.graderKind]) {
+    return GRADER_KIND_TO_CATEGORY[entry.graderKind];
+  }
+  if (entry.worldRuntime && WORLD_RUNTIME_TO_CATEGORY[entry.worldRuntime]) {
+    return WORLD_RUNTIME_TO_CATEGORY[entry.worldRuntime];
+  }
+  return null;
+}
+
+const VERIFICATION_MODE_LABELS = {
+  live_upstream_world_replay: "Live upstream world replay",
+  pinned_reference_replay: "Pinned reference replay",
+  pinned_reference_trajectory_replay: "Pinned reference replay",
+  bundled_reference_suite: "Bundled reference suite",
+};
+
+export const VERIFICATION_MODE_DESCRIPTIONS = {
+  live_upstream_world_replay:
+    "Replays the pinned upstream benchmark world live in an isolated E2B sandbox and verifies exact score parity.",
+  pinned_reference_replay:
+    "Replays pinned reference trajectories through the benchmark's own grader in an E2B sandbox to confirm score parity.",
+  pinned_reference_trajectory_replay:
+    "Replays pinned reference trajectories through the benchmark's own grader in an E2B sandbox to confirm score parity.",
+  bundled_reference_suite:
+    "Runs the benchmark's bundled reference tasks and grader inside an isolated E2B sandbox to confirm parity before locking.",
+};
+
+const SOURCE_MODE_LABELS = {
+  upstream_checkout: "Upstream checkout",
+  pinned_archive: "Pinned archive",
+  bundled_fixtures: "Pinned reference fixtures",
+  bundled_reference_suite: "Bundled reference suite",
+};
+
+const WORLD_RUNTIME_LABELS = {
+  tau_bench_world: "τ-bench world",
+  tau2_bench_world: "τ²-bench world",
+  function_calling_world: "Function-calling world",
+  verifiable_reasoning_world: "Verifiable reasoning sandbox",
+  container_shell_world: "Isolated shell workspace",
+  swe_repo_patch_world: "Git repo-patch sandbox",
+};
+
+export const WORLD_RUNTIME_DESCRIPTIONS = {
+  tau_bench_world:
+    "Stateful τ-bench tool world with deterministic database-hash verification (tau_bench_world).",
+  tau2_bench_world:
+    "Dual-control τ²-bench world where both agent and user execute tools against shared state (tau2_bench_world).",
+  function_calling_world:
+    "Structured tool-call runtime grading AST signatures, arguments, and multi-turn API state (function_calling_world).",
+  verifiable_reasoning_world:
+    "Deterministic reasoning and code-execution sandbox with symbolic, numeric, or unit-test verifiers (verifiable_reasoning_world).",
+  container_shell_world:
+    "Isolated shell workspace running terminal commands and filesystem or CTF verification tests (container_shell_world).",
+  swe_repo_patch_world:
+    "Git repository sandbox applying agent patches and running FAIL_TO_PASS and PASS_TO_PASS test suites (swe_repo_patch_world).",
+};
+
+const BENCHMARK_JOB_STATUS_LABELS = {
+  received: "Received",
+  queued: "Queued",
+  admitted: "Admitted",
+  provisioning: "Provisioning",
+  running: "Running",
+  finalizing: "Finalizing",
+  cleaning_up: "Cleaning up",
+  retry_wait: "Retrying",
+  completed: "Completed",
+  failed: "Failed",
+  canceled: "Canceled",
+  parked: "Parked",
+};
+
+export function benchmarkJobStatusLabelOf(status) {
+  if (!status) return null;
+  return BENCHMARK_JOB_STATUS_LABELS[status] || null;
+}
+
+export function parityProgressCopyOf(status) {
+  if (
+    !status ||
+    status === "received" ||
+    status === "queued" ||
+    status === "admitted"
+  ) {
+    return BENCHMARK_COPY.parityQueuedE2B;
+  }
+  if (status === "provisioning") {
+    return BENCHMARK_COPY.parityProvisioningE2B;
+  }
+  return BENCHMARK_COPY.parityRunningE2B;
+}
+
+export function lockProgressCopyOf(status) {
+  if (status === "received" || status === "queued" || status === "admitted") {
+    return BENCHMARK_COPY.lockQueuedE2B;
+  }
+  if (status === "provisioning") {
+    return BENCHMARK_COPY.lockProvisioningE2B;
+  }
+  return BENCHMARK_COPY.lockRunningE2B;
+}
+
+// Maps known verification modes to canonical copy and formats unknown non-empty
+// snake_case values into sentence case so novel backend modes remain visible.
+export function verificationModeLabelOf(mode) {
+  if (!mode) return null;
+  if (VERIFICATION_MODE_LABELS[mode]) {
+    return VERIFICATION_MODE_LABELS[mode];
+  }
+  const normalized = String(mode).replace(/_/g, " ").trim();
+  return normalized
+    ? `${normalized.charAt(0).toUpperCase()}${normalized.slice(1)}`
+    : null;
+}
+
+// Maps known source modes to canonical copy; intentionally returns null for
+// unrecognized values so internal source identifiers stay hidden.
+export function sourceModeLabelOf(mode) {
+  if (!mode) return null;
+  return SOURCE_MODE_LABELS[mode] || null;
+}
+
+// Maps known world runtime keys to human-readable labels; returns null for
+// empty or unknown runtimes so callers can choose whether to fall back.
+export function worldRuntimeLabelOf(runtime) {
+  if (!runtime) return null;
+  return WORLD_RUNTIME_LABELS[runtime] || null;
+}
+
+export function verificationModeDescriptionOf(mode) {
+  if (!mode) return null;
+  return VERIFICATION_MODE_DESCRIPTIONS[mode] || null;
+}
+
+export function worldRuntimeDescriptionOf(runtime) {
+  if (!runtime) return null;
+  return WORLD_RUNTIME_DESCRIPTIONS[runtime] || null;
+}
+
+export function splitCountsOf(splits) {
+  if (!splits || typeof splits !== "object") return null;
+  const train = Number.isFinite(splits.train) ? splits.train : 0;
+  const validation = Number.isFinite(splits.validation) ? splits.validation : 0;
+  const hasTest = Number.isFinite(splits.test);
+  if (train > 0) {
+    const testCount = hasTest ? splits.test : 0;
+    if (validation > 0) {
+      return `Train ${train} · Validation ${validation} · Test ${testCount}`;
+    }
+    return `Train ${train} · Test ${testCount}`;
+  }
+  if (validation > 0) {
+    return hasTest
+      ? `${validation} validation · ${splits.test} test`
+      : `${validation} validation`;
+  }
+  if (hasTest) {
+    return `${splits.test} test`;
+  }
+  return null;
+}
+
+export function splitsSummaryOf(splits, testOnly) {
+  const counts = splitCountsOf(splits);
+  const train = Number.isFinite(splits?.train) ? splits.train : 0;
+  if (testOnly || !splits || train === 0) {
+    return counts
+      ? `${BENCHMARK_COPY.testOnlyLabel} (${counts})`
+      : BENCHMARK_COPY.testOnlyLabel;
+  }
+  return counts || BENCHMARK_COPY.testOnlyLabel;
+}
+
+export function frozenSummaryOf(release) {
+  if (!release) return "";
+  if (release.frozenSummary) return release.frozenSummary;
+  const resolvedGrader = graderLabelOf(release.graderKind, release.graderLabel);
+  const parts = [
+    release.releaseId && `Release ${release.releaseId}`,
+    release.upstream &&
+      release.upstreamRevision &&
+      `${release.upstream} @ ${release.upstreamRevision}`,
+    resolvedGrader && `Grader: ${resolvedGrader}`,
+    release.repeats &&
+      `${release.repeats} repeat${release.repeats === 1 ? "" : "s"}`,
+  ].filter(Boolean);
+  return parts.length
+    ? `Locked benchmark release (${parts.join(" · ")}). Tasks, grader, and repeats are frozen so scores stay comparable.`
+    : "Locked benchmark release. Tasks, grader, and repeats are frozen so scores stay comparable.";
+}

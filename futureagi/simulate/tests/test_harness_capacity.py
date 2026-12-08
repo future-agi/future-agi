@@ -131,14 +131,15 @@ def test_configured_selection_does_not_offer_parallel_slots_on_unlisted_image(se
     assert result.parallelism == 2
 
 
-def test_configured_selection_resolves_auto_from_secret_alias(settings):
+def test_configured_selection_resolves_auto_to_livekit_from_secret_alias(settings):
     from simulate.services.harness_capacity import configured_capacity
 
     settings.HARNESS_PARALLELISM_ENABLED = True
     settings.ALK_DAYTONA_DOCKERFILE = ""
     settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["sha256:" + "b" * 64]
-    settings.HARNESS_RESOURCE_PROFILES = [profile("vapi", 4)]
+    settings.HARNESS_RESOURCE_PROFILES = [profile("livekit", 4)]
     settings.HARNESS_RESOURCE_PROFILES[0]["snapshot_digest"] = "sha256:" + "b" * 64
+    settings.HARNESS_RESOURCE_PROFILES[0]["connectors"] = ["livekit"]
     result = configured_capacity(
         {
             "runtime": {"parallelism": 3},
@@ -146,11 +147,41 @@ def test_configured_selection_resolves_auto_from_secret_alias(settings):
             "agent": {
                 "connector": "auto",
                 "config": {},
-                "secret_refs": {"VAPI_API_KEY": {"purpose": "target_provider"}},
+                "secret_refs": {"LIVEKIT_URL": {"purpose": "target_provider"}},
             },
         }
     )
-    assert result.name == "vapi"
+    assert result.name == "livekit"
+    assert result.parallelism == 3
+
+
+@pytest.mark.parametrize("alias", ["VAPI_API_KEY", "RETELL_API_KEY"])
+def test_configured_selection_never_reads_a_provider_from_secret_names(settings, alias):
+    from simulate.services.harness_capacity import configured_capacity
+
+    settings.HARNESS_PARALLELISM_ENABLED = True
+    settings.ALK_DAYTONA_DOCKERFILE = ""
+    settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["sha256:" + "b" * 64]
+    settings.HARNESS_RESOURCE_PROFILES = [profile("voice", 4)]
+    settings.HARNESS_RESOURCE_PROFILES[0]["snapshot_digest"] = "sha256:" + "b" * 64
+    settings.HARNESS_RESOURCE_PROFILES[0]["connectors"] = ["vapi", "retell"]
+    agent = {
+        "connector": "auto",
+        "config": {},
+        "secret_refs": {alias: {"purpose": "target_provider"}},
+    }
+
+    # A job stored on ``auto`` is sized as ``auto``, whatever its keys are named.
+    with pytest.raises(ValueError, match="no certified sandbox profile"):
+        configured_capacity(
+            {"runtime": {"parallelism": 3}, "scenario_count": 5, "agent": agent}
+        )
+    # The connector admission stores is sized as itself.
+    stored = {**agent, "connector": alias.removesuffix("_API_KEY").lower()}
+    result = configured_capacity(
+        {"runtime": {"parallelism": 3}, "scenario_count": 5, "agent": stored}
+    )
+    assert result.name == "voice"
     assert result.parallelism == 3
 
 

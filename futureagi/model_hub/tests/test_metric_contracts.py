@@ -38,6 +38,45 @@ def _make_metric(model, *, name="Quality metric", tags=None):
     )
 
 
+MALFORMED_DATASETS = [
+    pytest.param("Production:v1", id="string"),
+    pytest.param(
+        {"environment": "Production", "model_version": "v1"}, id="bare-object"
+    ),
+    pytest.param(["Production:v1"], id="non-object-entry"),
+    pytest.param([{"environment": "Production"}], id="missing-version"),
+    pytest.param([{"model_version": "v1"}], id="missing-environment"),
+    pytest.param(
+        [{"environment": "Production", "model_version": "v1", "batch": "b1"}],
+        id="extra-key",
+    ),
+    pytest.param([{"environment": "Staging", "model_version": "v1"}], id="unknown-env"),
+    pytest.param(
+        [{"environment": "production", "model_version": "v1"}],
+        id="env-wrong-case",
+    ),
+    pytest.param([{"environment": 3, "model_version": "v1"}], id="env-number"),
+    pytest.param(
+        [{"environment": "Production", "model_version": 7}], id="version-number"
+    ),
+    pytest.param(
+        [{"environment": "Production", "model_version": {"v": 1}}],
+        id="version-object",
+    ),
+    pytest.param(
+        [{"environment": "Production", "model_version": ""}], id="version-empty"
+    ),
+    pytest.param(
+        [{"environment": "Production", "model_version": "v" * 256}],
+        id="version-too-long",
+    ),
+    pytest.param(
+        [{"environment": "Production", "model_version": "v1"}] * 101,
+        id="too-many-entries",
+    ),
+]
+
+
 def _metric_payload(**overrides):
     payload = {
         "name": "Updated quality metric",
@@ -292,3 +331,116 @@ class TestMetricContracts:
         assert hidden_update.status_code == status.HTTP_404_NOT_FOUND
         hidden_metric.refresh_from_db()
         assert hidden_metric.name == "Hidden metric"
+
+    @pytest.mark.parametrize("datasets", MALFORMED_DATASETS)
+    @patch("model_hub.views.metric.check_valid_metrics", return_value=(True, True))
+    def test_create_metric_rejects_malformed_datasets(
+        self, mock_check_valid_metrics, datasets, auth_client, user, workspace
+    ):
+        model = _make_model(
+            organization=user.organization,
+            workspace=workspace,
+            name="datasets shape model",
+        )
+
+        response = auth_client.post(
+            "/model-hub/custom-metric/create/",
+            _metric_payload(
+                model_id=str(model.id),
+                name="Shape checked metric",
+                datasets=datasets,
+            ),
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "datasets" in response.json()["details"]
+        assert not Metric.objects.filter(model=model).exists()
+        mock_check_valid_metrics.assert_not_called()
+
+    @pytest.mark.parametrize("datasets", MALFORMED_DATASETS)
+    def test_update_metric_rejects_malformed_datasets(
+        self, datasets, auth_client, user, workspace
+    ):
+        model = _make_model(
+            organization=user.organization,
+            workspace=workspace,
+            name="datasets shape update model",
+        )
+        metric = _make_metric(model, name="Shape checked metric")
+
+        response = auth_client.post(
+            "/model-hub/custom-metric/update/",
+            _metric_payload(
+                id=str(metric.id),
+                name="Shape checked rename",
+                datasets=datasets,
+            ),
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "datasets" in response.json()["details"]
+        metric.refresh_from_db()
+        assert metric.name == "Shape checked metric"
+        assert metric.datasets == [{"environment": "Production", "model_version": "v1"}]
+
+    @patch("model_hub.views.metric.check_valid_metrics", return_value=(True, True))
+    def test_create_and_update_metric_accept_valid_datasets(
+        self, mock_check_valid_metrics, auth_client, user, workspace
+    ):
+        model = _make_model(
+            organization=user.organization,
+            workspace=workspace,
+            name="valid datasets model",
+        )
+        created_datasets = [
+            {"environment": "Training", "model_version": "1.1"},
+            {"environment": "Production", "model_version": "v1"},
+            {"environment": "Validation", "model_version": "release-2024.06_rc1"},
+            {"environment": "Corpus", "model_version": "v" * 255},
+        ]
+
+        create_response = auth_client.post(
+            "/model-hub/custom-metric/create/",
+            _metric_payload(
+                model_id=str(model.id),
+                name="Valid datasets metric",
+                datasets=created_datasets,
+            ),
+            format="json",
+        )
+
+        assert create_response.status_code == status.HTTP_200_OK
+        metric = Metric.objects.get(model=model, name="Valid datasets metric")
+        assert metric.datasets == created_datasets
+
+        empty_response = auth_client.post(
+            "/model-hub/custom-metric/create/",
+            _metric_payload(
+                model_id=str(model.id),
+                name="Empty datasets metric",
+                datasets=[],
+            ),
+            format="json",
+        )
+        assert empty_response.status_code == status.HTTP_200_OK
+        empty_metric = Metric.objects.get(model=model, name="Empty datasets metric")
+        assert empty_metric.datasets == []
+
+        updated_datasets = [
+            {"environment": "Production", "model_version": "v2 (canary)"},
+        ]
+        update_response = auth_client.post(
+            "/model-hub/custom-metric/update/",
+            _metric_payload(
+                id=str(metric.id),
+                name="Valid datasets metric",
+                datasets=updated_datasets,
+            ),
+            format="json",
+        )
+
+        assert update_response.status_code == status.HTTP_200_OK
+        metric.refresh_from_db()
+        assert metric.datasets == updated_datasets

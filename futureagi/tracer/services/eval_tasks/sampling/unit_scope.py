@@ -46,13 +46,11 @@ def physical_unit_scope(
     superset. All versions of the touched physical rows/traces are replayed by
     the caller before exact canonical membership is tested.
 
-    ``bounds_sql`` restricts every physical ``spans`` scan to immutable
-    coordinates (event hour/partition) and, optionally, a physical-arrival
-    ceiling. It must only contain predicates that every version of an
-    admitted identity shares, so it can never hide a newer version from the
-    caller's latest-state replay. ``span_closure="trace"`` replays the whole
-    trace of every seeded span for span rows, which keeps trace-local row
-    filters identical to a full-window read.
+    ``bounds_sql`` prunes seed scans to the eligibility window and arrival
+    ceiling; it need only admit a witness for each eligible identity. It is
+    not a bound on the history of a seeded trace. ``span_closure="trace"``
+    replays the whole trace of every seeded span for span rows, which keeps
+    trace-local row filters identical to a full-window read.
     """
     if span_closure not in ("span", "trace"):
         raise ValueError("Unsupported sampling unit closure.")

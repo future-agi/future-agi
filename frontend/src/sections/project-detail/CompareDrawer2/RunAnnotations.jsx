@@ -18,6 +18,7 @@ import { commonBorder } from "src/sections/experiment-detail/ExperimentData/Comm
 import { useAuthContext } from "src/auth/hooks";
 import { useParams } from "react-router";
 
+import { getAnnotationSaveFailure } from "../annotationSaveResult";
 import AnnotateRunDrawer from "./AnnotateRunDrawer";
 import { useAnnotationsColumnDefs } from "./CompareHelper";
 
@@ -126,9 +127,17 @@ const RunAnnotations = ({ traceData }) => {
   };
 
   const { mutate: addAnnotationValues } = useMutation({
+    // onError reports the failure; skip the app-level MutationCache toast.
+    meta: { errorHandled: true },
     mutationFn: (data) =>
       axios.post(endpoints.project.addAnnotationValues(), data),
-    onSuccess: () => {
+    onSuccess: (response) => {
+      const failure = getAnnotationSaveFailure(response, labelsData);
+      if (failure) {
+        enqueueSnackbar(failure.message, { variant: failure.variant });
+        refetchAnnotationValues();
+        return;
+      }
       enqueueSnackbar(
         `Annotations has been added for ${traceData?.projectVersionName}`,
         {
@@ -137,6 +146,9 @@ const RunAnnotations = ({ traceData }) => {
       );
       setOpen(false);
       refetchAnnotationValues();
+    },
+    onError: () => {
+      enqueueSnackbar("Failed to save annotation", { variant: "error" });
     },
   });
 

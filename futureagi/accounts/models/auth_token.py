@@ -53,3 +53,14 @@ class AuthToken(BaseModel):
 
 AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES = 2 * 24 * 60  # 2 days
 REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS = 7 * 24 * 60 * 60  # 7 days
+
+# The ``purpose`` a password reset link carries inside its encrypted payload.
+# Only such a token sets a password, and it never signs a request in; a
+# sign-in token carries no purpose.
+PASSWORD_RESET_PURPOSE: str = "password_reset"
+
+# The ``auth_origin`` of the row a password reset link names. Such a row only
+# backs the link: it is never a session, so it never authenticates a request
+# and its ``last_used_at`` never moves. Kept outside ``AuthTokenOrigin`` so the
+# field's choices, and with them the migration state, stay as they are.
+PASSWORD_RESET_ORIGIN: str = "password_reset"

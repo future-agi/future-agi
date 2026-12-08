@@ -594,18 +594,13 @@ class TestMiddlewareIpBlockedRouting:
         assert body["result"]["error_code"] == "LOGIN_IP_BLOCKED"
 
     def test_ip_rate_limited_error_code(self):
-        """When IP requests hit the threshold, middleware returns LOGIN_IP_RATE_LIMITED."""
+        """When failed sign-ins fill the window, middleware returns LOGIN_IP_RATE_LIMITED."""
         from django.conf import settings
         from accounts.authentication import RATE_LIMIT_WINDOW_SECONDS
 
         max_attempts = getattr(settings, "MAX_LOGIN_ATTEMPTS_PER_HOUR", 10)
-        now = time.time()
-        # The check is `len(requests) >= max_attempts`, so seed exactly max_attempts
-        # recent requests so the condition is True on the next call.
         cache.set(
-            f"ip_requests_{self.TEST_IP}",
-            [now - i for i in range(max_attempts)],
-            RATE_LIMIT_WINDOW_SECONDS,
+            f"sign_in_failures_{self.TEST_IP}", max_attempts, RATE_LIMIT_WINDOW_SECONDS
         )
         middleware = self._middleware()
         resp = middleware(self._request("/api/accounts/token/"))
@@ -614,37 +609,24 @@ class TestMiddlewareIpBlockedRouting:
         assert body["result"]["error_code"] == "LOGIN_IP_RATE_LIMITED"
         assert body["result"]["blocked"] is True
 
-    def test_ip_rate_limit_keeps_requests_for_full_hour(self):
-        """Requests older than 1000s but inside the 1h window still count."""
-        from django.conf import settings
-        from accounts.authentication import RATE_LIMIT_WINDOW_SECONDS
-
-        max_attempts = getattr(settings, "MAX_LOGIN_ATTEMPTS_PER_HOUR", 10)
-        now = time.time()
-        cache.set(
-            f"ip_requests_{self.TEST_IP}",
-            [now - (RATE_LIMIT_WINDOW_SECONDS - 1) + i for i in range(max_attempts)],
-            RATE_LIMIT_WINDOW_SECONDS,
-        )
-        middleware = self._middleware()
-        resp = middleware(self._request("/api/accounts/token/"))
-        assert resp.status_code == 403
-        body = json.loads(resp.content)
-        assert body["result"]["error_code"] == "LOGIN_IP_RATE_LIMITED"
-
     def test_ip_request_cache_ttl_matches_full_window(self):
-        from accounts.authentication import RATE_LIMIT_WINDOW_SECONDS
+        from accounts.authentication import (
+            RATE_LIMIT_WINDOW_SECONDS,
+            AuthMonitoringMiddleware,
+        )
 
-        middleware = self._middleware()
-        with patch("accounts.authentication.cache.set", wraps=cache.set) as cache_set:
+        # A failed sign-in keeps its slot in a window that lasts the full hour.
+        middleware = AuthMonitoringMiddleware(
+            lambda r: HttpResponse("Invalid credentials", status=400)
+        )
+        with patch("accounts.authentication.cache.add", wraps=cache.add) as cache_add:
             resp = middleware(self._request("/api/accounts/token/"))
 
-        assert resp.status_code == 200
-        cache_set.assert_any_call(
-            f"ip_requests_{self.TEST_IP}",
-            ANY,
-            RATE_LIMIT_WINDOW_SECONDS,
+        assert resp.status_code == 400
+        cache_add.assert_any_call(
+            f"sign_in_failures_{self.TEST_IP}", 0, RATE_LIMIT_WINDOW_SECONDS
         )
+        assert cache.get(f"sign_in_failures_{self.TEST_IP}") == 1
 
     def test_non_blocked_ip_passes_through(self):
         """Unblocked IP is not intercepted — passes through to next handler."""
@@ -795,7 +777,7 @@ class TestMiddlewareOssSkip:
         """OSS mode must not even record request timestamps per IP."""
         middleware = self._middleware()
         middleware(self._request("/api/accounts/token/"))
-        assert cache.get(f"ip_requests_{self.TEST_IP}") is None
+        assert cache.get(f"sign_in_failures_{self.TEST_IP}") is None
 
 
 # ---------------------------------------------------------------------------
@@ -856,3 +838,59 @@ class TestErrorResponseEnvelope:
         data = resp.json()
         assert data["status"] is False
         assert "error_code" in data["result"]
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("non_oss_mode")
+class TestMiddlewareCacheOutage:
+    """Only signup and password-reset initiation return 503 on a cache outage."""
+
+    def _call(self, path, error, method="POST"):
+        from accounts.authentication import AuthMonitoringMiddleware
+
+        request = RequestFactory(SCRIPT_NAME="/api").generic(method, path)
+        view = MagicMock(return_value=HttpResponse("OK", status=200))
+        with patch("accounts.authentication.cache.get", side_effect=error):
+            return AuthMonitoringMiddleware(view)(request), view
+
+    @pytest.mark.parametrize(
+        ("method", "path"),
+        [
+            ("POST", "/accounts/token/"),
+            ("POST", "/accounts/login/"),
+            ("GET", "/accounts/signup/"),
+            ("OPTIONS", "/accounts/password-reset-initiate/"),
+            ("GET", "/simulate/run-tests/get-id-by-name/newsletter-signup/"),
+        ],
+    )
+    def test_unreachable_cache_lets_the_request_through(self, method, path):
+        # django-redis raises ConnectionInterrupted from the redis-py error.
+        error = ConnectionInterrupted(connection=None)
+        error.__cause__ = RedisConnectionError("Error 111 connecting to redis:6379")
+        response, view = self._call(path, error, method)
+        assert response is view.return_value
+        view.assert_called_once()
+
+    @pytest.mark.parametrize(
+        "path", ["/accounts/signup/", "/accounts/password-reset-initiate/"]
+    )
+    def test_unreachable_cache_returns_service_unavailable(self, path):
+        from tfc.utils.general_methods import GeneralMethods
+
+        response, view = self._call(path, RedisConnectionError())
+        assert response.status_code == 503
+        assert response["Content-Type"] == "application/json"
+        view.assert_not_called()
+        expected = GeneralMethods().custom_error_response(
+            503,
+            {
+                "error": "Login temporarily unavailable",
+                "error_code": "LOGIN_SERVICE_UNAVAILABLE",
+                "message": LOGIN_ERROR_CODES["LOGIN_SERVICE_UNAVAILABLE"][0],
+            },
+        )
+        assert json.loads(response.content) == expected.data
+
+    def test_other_cache_errors_still_raise(self):
+        with pytest.raises(ConnectionInterrupted):
+            self._call("/accounts/login/", ConnectionInterrupted(connection=None))

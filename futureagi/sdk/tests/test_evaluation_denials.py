@@ -2,10 +2,12 @@
 
 import json
 import sys
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.utils import timezone
 
 from ee.usage.exceptions import UsageLimitExceeded
 from ee.usage.schemas.events import CheckResult
@@ -162,6 +164,155 @@ def test_background_runner_preserves_denial_ledger(
         logger.exception.assert_not_called()
 
 
+def test_rate_limit_response_exposes_window_and_short_retry_after():
+    reset_at = timezone.now() + timedelta(seconds=30)
+    denial = EvaluationRateLimited(
+        details={
+            "window": "minute",
+            "limit": 10,
+            "reset_at": reset_at.isoformat(),
+            "message": "do not expose this",
+        }
+    )
+
+    from tfc.utils.general_methods import GeneralMethods
+
+    response = denial.response(GeneralMethods())
+
+    assert response.status_code == 429
+    assert response.data["window"] == "minute"
+    assert response.data["limit"] == 10
+    assert response.data["reset_at"] == reset_at.isoformat()
+    assert 0 <= int(response["Retry-After"]) <= 30
+
+
+def test_rate_limit_does_not_send_retry_after_for_long_wait_or_partial_batch():
+    from tfc.utils.general_methods import GeneralMethods
+
+    long_wait = EvaluationRateLimited(
+        details={
+            "window": "day",
+            "limit": 100,
+            "reset_at": (timezone.now() + timedelta(hours=1)).isoformat(),
+        }
+    )
+    assert "Retry-After" not in long_wait.response(GeneralMethods())
+
+    partial = EvaluationRateLimited(
+        details={
+            "window": "minute",
+            "limit": 10,
+            "reset_at": (timezone.now() + timedelta(seconds=30)).isoformat(),
+        }
+    )
+    partial.completed_results = [{"value": "done"}]
+    assert "Retry-After" not in partial.response(GeneralMethods())
+
+
+def test_retry_after_is_capped_at_sixty_seconds_on_short_windows():
+    from tfc.utils.general_methods import GeneralMethods
+
+    frozen = timezone.now()
+    with patch("tfc.utils.evaluation_denials.django_timezone.now", return_value=frozen):
+        for window in ("minute", "hour"):
+            at_cap = EvaluationRateLimited(
+                details={
+                    "window": window,
+                    "limit": 10,
+                    "reset_at": (frozen + timedelta(seconds=60)).isoformat(),
+                }
+            )
+            assert at_cap.response(GeneralMethods())["Retry-After"] == "60"
+
+            for seconds in (61, 90, 600):
+                over_cap = EvaluationRateLimited(
+                    details={
+                        "window": window,
+                        "limit": 10,
+                        "reset_at": (frozen + timedelta(seconds=seconds)).isoformat(),
+                    }
+                )
+                response = over_cap.response(GeneralMethods())
+                assert response.status_code == 429
+                assert response.data["window"] == window
+                assert "Retry-After" not in response
+
+
+def test_rate_limit_does_not_send_retry_after_for_day_or_month_window():
+    from tfc.utils.general_methods import GeneralMethods
+
+    for window in ("day", "month"):
+        denial = EvaluationRateLimited(
+            details={
+                "window": window,
+                "limit": 100,
+                "reset_at": (timezone.now() + timedelta(seconds=30)).isoformat(),
+            }
+        )
+        response = denial.response(GeneralMethods())
+
+        assert response.status_code == 429
+        assert response.data["window"] == window
+        assert "reset_at" in response.data
+        assert "Retry-After" not in response
+
+
+def test_legacy_denial_row_without_timing_keeps_bare_429():
+    from tfc.utils.evaluation_denials import raise_if_rate_limited
+    from tfc.utils.general_methods import GeneralMethods
+
+    row = SimpleNamespace(
+        status="rate_limited",
+        config=json.dumps(
+            {"time": "minutely", "duration": "minute", "kb_id": "kb-private"}
+        ),
+    )
+
+    with pytest.raises(EvaluationRateLimited) as raised:
+        raise_if_rate_limited(row)
+    response = raised.value.response(GeneralMethods())
+
+    assert response.status_code == 429
+    assert response.data["code"] == "rate_limited"
+    assert "reset_at" not in response.data
+    assert "window" not in response.data
+    assert "kb-private" not in json.dumps(response.data, default=str)
+    assert "Retry-After" not in response
+
+
+def test_denial_row_exposes_only_reset_fields():
+    from tfc.utils.evaluation_denials import raise_if_rate_limited
+    from tfc.utils.general_methods import GeneralMethods
+
+    reset_at = (timezone.now() + timedelta(seconds=20)).isoformat()
+    row = SimpleNamespace(
+        status="rate_limited",
+        config=json.dumps(
+            {
+                "api_call_type": "dataset_evaluation",
+                "title": "dataset evaluation",
+                "time": "minutely",
+                "duration": "minute",
+                "window": "minute",
+                "limit": 5,
+                "reset_at": reset_at,
+                "kb_id": "kb-private",
+            }
+        ),
+    )
+
+    with pytest.raises(EvaluationRateLimited) as raised:
+        raise_if_rate_limited(row)
+    response = raised.value.response(GeneralMethods())
+
+    assert response.data["window"] == "minute"
+    assert response.data["limit"] == 5
+    assert response.data["reset_at"] == reset_at
+    assert "kb-private" not in json.dumps(response.data, default=str)
+    assert "api_call_type" not in response.data
+    assert 0 <= int(response["Retry-After"]) <= 20
+
+
 def test_batch_denial_exposes_completed_prefix():
     from sdk.utils.evaluations import _run_batched_standalone_eval
 
@@ -190,6 +341,37 @@ def test_batch_denial_exposes_completed_prefix():
     assert response.status_code == 429
     assert response.data["completed_results"] == [completed]
     assert response.data["failed_index"] == 1
+
+
+@pytest.mark.parametrize(
+    "lookup_error",
+    [
+        pytest.param("does_not_exist", id="does-not-exist"),
+        pytest.param("connection-closed", id="connection-closed"),
+    ],
+)
+def test_async_lookup_error_is_not_masked(lookup_error):
+    from django.db import OperationalError
+
+    from model_hub.models.evaluation import Evaluation
+    from tfc.temporal.evaluations.activities import _run_single_evaluation_sync
+
+    error = (
+        Evaluation.DoesNotExist("evaluation not found")
+        if lookup_error == "does_not_exist"
+        else OperationalError("connection is closed")
+    )
+    with (
+        patch("tfc.temporal.evaluations.activities.close_old_connections") as close,
+        patch.object(Evaluation.objects, "select_related") as related,
+        patch.object(Evaluation, "save") as save,
+    ):
+        related.return_value.get.side_effect = error
+        with pytest.raises(type(error)) as caught:
+            _run_single_evaluation_sync("missing-evaluation")
+    assert caught.value is error
+    save.assert_not_called()
+    assert close.call_count == 2
 
 
 @pytest.mark.django_db
@@ -284,7 +466,7 @@ def test_poll_failed_evaluation_preserves_metadata_shapes(
         ),
     ],
 )
-def test_direct_evaluator_never_bypasses_denial(denial):
+def test_direct_evaluator_keeps_the_denial(denial):
     from ee.tests.test_direct_evaluator_scoring import (
         _direct_evaluator,
         _eval_template,

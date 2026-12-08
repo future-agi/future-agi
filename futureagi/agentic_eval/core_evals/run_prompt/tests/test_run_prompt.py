@@ -474,13 +474,15 @@ class TestReasoningModelDetection:
             tools=None,
         )
 
-        # Use appropriate provider based on prefix
+        # Use appropriate provider based on prefix. A Bedrock key is sent
+        # with its own region.
         provider = model_name.split("/")[0]
-        api_key = (
-            {"api_key": "test-key", "api_base": "https://test.example.com"}
-            if provider == "azure"
-            else "test-key"
-        )
+        if provider == "azure":
+            api_key = {"api_key": "test-key", "api_base": "https://test.example.com"}
+        elif provider == "bedrock":
+            api_key = {"api_key": "test-key", "aws_region_name": "us-east-1"}
+        else:
+            api_key = "test-key"
 
         payload = run_prompt._create_payload(provider=provider, api_key=api_key)
 

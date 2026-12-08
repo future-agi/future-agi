@@ -3,7 +3,6 @@ import PropTypes from "prop-types";
 import { Alert, Box, Collapse, Stack, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
-import Markdown from "react-markdown";
 import ChatMessageView, { isOpenAIMessages } from "./ChatMessageView";
 import { getLlmData } from "src/components/traceDetailDrawer/DrawerRightRenderer/getSpanData";
 import {

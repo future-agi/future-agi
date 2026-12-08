@@ -41,14 +41,19 @@ from simulate.serializers.alk_simulate_ingestion import (
     ALKSimulateStatusUpdateSerializer,
 )
 from simulate.services.alk_simulate_ingestion import (
+    FINISHED_CALL_WRITE_REFUSAL,
     ALKSimulateIngestionError,
     create_alk_sim_call_execution_batch,
     create_alk_sim_test_execution,
     ingest_alk_sim_result,
+    is_sealed_result_retry,
+    is_terminal_call,
     mark_alk_sim_call_ongoing,
     provision_alk_sim_run_test,
+    sealed_retry_outcome,
     store_alk_recording,
 )
+from simulate.views.scoping import run_test_workspace_filter
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
@@ -95,17 +100,22 @@ class ALKSimulateIngestionViewSet(ViewSet):
         return bool(getattr(request.user, "is_internal_service", False))
 
     def _test_execution_or_404(self, test_execution_id, request):
+        queryset = TestExecution.objects.select_related(
+            "run_test",
+            "run_test__agent_definition",
+            "run_test__organization",
+            "agent_version",
+        )
+        is_internal_service = self._is_internal_service(request)
+        if not is_internal_service:
+            # Only runs in the caller's active workspace are reachable.
+            queryset = queryset.filter(run_test_workspace_filter(request, "run_test"))
         try:
-            test_execution = TestExecution.objects.select_related(
-                "run_test",
-                "run_test__agent_definition",
-                "run_test__organization",
-                "agent_version",
-            ).get(id=test_execution_id, deleted=False)
+            test_execution = queryset.get(id=test_execution_id, deleted=False)
         except TestExecution.DoesNotExist as exc:
             raise Http404 from exc
         execution_organization = test_execution.run_test.organization
-        if self._is_internal_service(request):
+        if is_internal_service:
             return test_execution, execution_organization
 
         organization = self._resolve_organization(request)
@@ -114,17 +124,24 @@ class ALKSimulateIngestionViewSet(ViewSet):
         return test_execution, organization
 
     def _call_execution_or_404(self, call_execution_id, request):
+        queryset = CallExecution.objects.select_related(
+            "test_execution",
+            "test_execution__run_test",
+            "test_execution__run_test__organization",
+        )
+        is_internal_service = self._is_internal_service(request)
+        if not is_internal_service:
+            # Only calls of runs in the caller's active workspace are reachable.
+            queryset = queryset.filter(
+                run_test_workspace_filter(request, "test_execution__run_test")
+            )
         call_execution = get_object_or_404(
-            CallExecution.objects.select_related(
-                "test_execution",
-                "test_execution__run_test",
-                "test_execution__run_test__organization",
-            ),
+            queryset,
             id=call_execution_id,
             deleted=False,
         )
         execution_organization = call_execution.test_execution.run_test.organization
-        if self._is_internal_service(request):
+        if is_internal_service:
             return call_execution, execution_organization
 
         organization = self._resolve_organization(request)
@@ -325,6 +342,11 @@ class ALKSimulateIngestionViewSet(ViewSet):
             call_execution, _ = self._call_execution_or_404(call_execution_id, request)
         except Http404:
             return self.gm.not_found("Call execution not found")
+        # A finished call takes no new SDK recording; the trusted internal
+        # runner is not refused. Checked by the service under the row lock,
+        # where the same bytes again (an SDK reconciling a lost response) get
+        # the stored link back instead.
+        refuse_finished = not self._is_internal_service(request)
 
         uploaded = request.FILES.get("file")
         if uploaded is None:
@@ -358,6 +380,7 @@ class ALKSimulateIngestionViewSet(ViewSet):
                 filename=filename,
                 expected_sha256=request.validated_data.get("sha256"),
                 kind=request.validated_data.get("kind", "combined"),
+                refuse_finished=refuse_finished,
             )
         except ALKSimulateIngestionError as e:
             return self.gm.bad_request(str(e))
@@ -398,20 +421,33 @@ class ALKSimulateIngestionViewSet(ViewSet):
         except Http404:
             return self.gm.not_found("Call execution not found")
 
-        try:
-            outcome = ingest_alk_sim_result(
-                call_execution, organization, request.validated_data
-            )
-        except ALKSimulateIngestionError as e:
-            return self.gm.bad_request(str(e))
-        except Exception:
-            logger.exception(
-                "livekit_result_ingest_failed",
-                call_execution_id=str(call_execution_id),
-            )
-            return self.gm.internal_server_error_response(
-                "Failed to ingest LiveKit result"
-            )
+        # A finished call takes from an SDK caller only a retry of the result
+        # it already holds (stored digest equals the incoming one), and that
+        # retry writes, charges and dispatches nothing. The trusted internal
+        # runner is not refused. The service checks again under the row lock.
+        refuse_finished = not self._is_internal_service(request)
+        if refuse_finished and is_terminal_call(call_execution):
+            if not is_sealed_result_retry(call_execution, request.validated_data):
+                return self.gm.bad_request(FINISHED_CALL_WRITE_REFUSAL)
+            outcome = sealed_retry_outcome(call_execution)
+        else:
+            try:
+                outcome = ingest_alk_sim_result(
+                    call_execution,
+                    organization,
+                    request.validated_data,
+                    refuse_finished=refuse_finished,
+                )
+            except ALKSimulateIngestionError as e:
+                return self.gm.bad_request(str(e))
+            except Exception:
+                logger.exception(
+                    "livekit_result_ingest_failed",
+                    call_execution_id=str(call_execution_id),
+                )
+                return self.gm.internal_server_error_response(
+                    "Failed to ingest LiveKit result"
+                )
 
         return self.gm.success_response(
             {

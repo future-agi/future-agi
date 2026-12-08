@@ -131,6 +131,7 @@ from model_hub.views.experiments import (
     GetRowDiffView,
     RunAdditionalEvaluationsView,
 )
+from model_hub.views.judge_agreement import JudgeAgreementView
 from model_hub.views.kb import KnowledgeBaseViewSet
 from model_hub.views.metric import (
     AllMetricApiView,
@@ -283,6 +284,7 @@ queue_items_router.register(
 )
 
 urlpatterns = [
+    path("skills/", include("model_hub.urls_skills_hub")),
     path("", include(router.urls)),
     path(
         "annotation-queues/<uuid:queue_id>/",
@@ -1144,6 +1146,11 @@ urlpatterns = [
         "eval-templates/<uuid:template_id>/feedback-list/",
         EvalFeedbackListView.as_view(),
         name="eval-template-feedback-list",
+    ),
+    path(
+        "eval-templates/<uuid:template_id>/judge-agreement/",
+        JudgeAgreementView.as_view(),
+        name="eval-template-judge-agreement",
     ),
     path(
         "eval-templates/<uuid:template_id>/composite/",

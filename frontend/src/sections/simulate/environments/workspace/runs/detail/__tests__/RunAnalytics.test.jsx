@@ -19,6 +19,17 @@ const analytics = {
   dashboard: {
     metrics: [
       {
+        key: "trial_pass",
+        // The server labels the trial pass as reliability, never as a pass rate.
+        label: "Reliability (errors excluded)",
+        value: 66.67,
+        unit: "percent",
+        measured: 3,
+        total: 4,
+        note: "Passed, out of trials that passed or failed.",
+        no_score: false,
+      },
+      {
         key: "pass_rate",
         label: "Calls passed",
         value: 66.67,
@@ -155,6 +166,11 @@ const analytics = {
     },
   },
   summary: {
+    trials_passed: 2,
+    trials_evaluated: 3,
+    trials_inconclusive: 0,
+    trials_excluded_not_comparable: 0,
+    trial_pass_rate: 66.67,
     total: 4,
     measured: 3,
     pass_rate: 66.67,
@@ -280,11 +296,14 @@ describe("RunAnalytics", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it("shows the six T1 decisions and hides reliability by default", () => {
+  it("shows the pass rate first, the headline decisions, and hides reliability by default", () => {
     render(<RunAnalytics executionId="execution-1" />);
 
+    // The Evaluations table also has a "Pass rate" column, so read the tile.
+    const passTile = tile("Pass rate");
+    expect(passTile.parentElement.firstElementChild).toBe(passTile);
     for (const label of [
-      "Calls passed",
+      "Reliability (errors excluded)",
       "Drop-off",
       "Response time p95",
       "Cost / pass",
@@ -417,6 +436,107 @@ describe("RunAnalytics", () => {
         /2 scenarios × 2 trials · pass\^1 95% range 12.5%–95.1%/,
       ),
     ).toBeInTheDocument();
+  });
+
+  it("reads No score on the reliability tile only when the server marks the rate no_score", () => {
+    const passedCard = () =>
+      screen.getByText("Reliability (errors excluded)").parentElement;
+    const nothingYet = structuredClone(analytics);
+    nothingYet.dashboard.metrics[0] = {
+      ...nothingYet.dashboard.metrics[0],
+      value: null,
+      measured: 0,
+      no_score: false,
+    };
+    useRunAnalytics.mockReturnValue({
+      data: nothingYet,
+      isPending: false,
+      isError: false,
+    });
+    const { unmount } = render(<RunAnalytics executionId="execution-1" />);
+    expect(
+      within(passedCard()).queryByText("No score"),
+    ).not.toBeInTheDocument();
+    unmount();
+
+    const unscored = structuredClone(nothingYet);
+    unscored.dashboard.metrics[0].no_score = true;
+    useRunAnalytics.mockReturnValue({
+      data: unscored,
+      isPending: false,
+      isError: false,
+    });
+    render(<RunAnalytics executionId="execution-1" />);
+    expect(within(passedCard()).getByText("No score")).toBeInTheDocument();
+  });
+
+  it("headlines the server's pass rate, apart from the trial reliability", () => {
+    // The worked example: 2 passes, 1 environment error on the linked hosted
+    // run and 1 unlinked error. The pass rate counts the unlinked error as
+    // failed (2 of 3); the reliability leaves both errors out (2 of 2).
+    const data = structuredClone(analytics);
+    const metric = (key) =>
+      data.dashboard.metrics.find((item) => item.key === key);
+    Object.assign(metric("pass_rate"), { value: 66.67, measured: 3 });
+    Object.assign(metric("trial_pass"), { value: 100, measured: 2 });
+    Object.assign(data.summary, {
+      outcomes: { passed: 2, failed: 0, error: 2, inconclusive: 0 },
+      trials_passed: 2,
+      trials_evaluated: 2,
+      trials_inconclusive: 2,
+      trial_pass_rate: 100,
+    });
+    useRunAnalytics.mockReturnValue({ data, isPending: false, isError: false });
+
+    render(<RunAnalytics executionId="execution-1" />);
+
+    const passTile = tile("Pass rate");
+    expect(within(passTile).getByText("66.7%")).toBeInTheDocument();
+    expect(within(passTile).getByText("2 / 3 passed")).toBeInTheDocument();
+    const reliabilityTile = tile("Reliability (errors excluded)");
+    expect(within(reliabilityTile).getByText("100%")).toBeInTheDocument();
+    expect(
+      within(reliabilityTile).getByText("2 / 2 evaluated · 2 inconclusive"),
+    ).toBeInTheDocument();
+  });
+
+  it("drops the pass rate tile when the server sends no pass rate", () => {
+    const data = structuredClone(analytics);
+    data.dashboard.metrics = data.dashboard.metrics.filter(
+      (item) => item.key !== "pass_rate",
+    );
+    useRunAnalytics.mockReturnValue({ data, isPending: false, isError: false });
+
+    render(<RunAnalytics executionId="execution-1" />);
+
+    expect(
+      screen.getAllByText("Pass rate").some((el) => el.tagName === "P"),
+    ).toBe(false);
+    expect(
+      screen.getByText("Reliability (errors excluded)"),
+    ).toBeInTheDocument();
+  });
+
+  it("headlines the goal outcome donut with the server's headline", () => {
+    const data = structuredClone(analytics);
+    const chart = data.dashboard.breakdowns.find(
+      (item) => item.key === "goal_outcome",
+    );
+    chart.headline = { label: "no_score", count: 3, share: 100 };
+    chart.segments = [
+      { label: "passed", count: 0, share: 0 },
+      { label: "no_score", count: 3, share: 100 },
+    ];
+    useRunAnalytics.mockReturnValue({ data, isPending: false, isError: false });
+    render(<RunAnalytics executionId="execution-1" />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show detailed analytics" }),
+    );
+    const donut = screen.getByRole("region", {
+      name: "Goal outcome breakdown",
+    });
+    expect(within(donut).getByText("No score")).toBeInTheDocument();
+    expect(within(donut).getByText("100%")).toBeInTheDocument();
   });
 
   it("renders when the response has no reliability block", () => {

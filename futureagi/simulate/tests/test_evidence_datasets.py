@@ -14,7 +14,7 @@ from django.db import IntegrityError, transaction
 from rest_framework import status
 
 from accounts.models import Organization, Workspace
-from accounts.tests.test_rbac_regressions import WORKSPACE_WRITE_DENIED, _viewer_client
+from accounts.tests.test_rbac_regressions import _viewer_client
 from model_hub.models.choices import DataTypeChoices, SourceChoices
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from simulate.models import EvidenceImport, EvidenceImportCase
@@ -218,21 +218,34 @@ class TestCreate:
 
         stored = EvidenceImport.no_workspace_objects.get()
         assert (stored.dataset_id, stored.project_id) == (dataset.id, None)
-        assert stored.dataset_columns == _mapping(columns)
+        # The older shape is kept as sent; the fact roles are empty.
+        assert stored.dataset_columns == {
+            **_mapping(columns),
+            "account": [],
+            "persona": [],
+            "record": [],
+        }
         assert stored.redaction is None
         cases = list(stored.cases.all())
         assert [case.transcript for case in cases] == [None, None]
         assert all(len(case.digest) == 64 for case in cases)
 
-    def test_production_is_what_the_person_says(
+    def test_production_is_what_the_person_says_for_each_import(
         self, client, environment, dataset, rows, columns
     ):
-        body = _create(
+        said = _create(
             client, environment, dataset, rows, columns, production=True
         ).json()
+        # Another import of the same rows, not said to be production, changes
+        # nothing of the first.
+        unsaid = _create(client, environment, dataset, rows, columns).json()
 
-        assert (body["simulated"], body["production"]) == (False, True)
-        assert EvidenceImport.no_workspace_objects.get().declared_production is True
+        assert (said["simulated"], said["production"]) == (False, True)
+        assert unsaid["production"] is False
+        assert _read(client, environment, said)["production"] is True
+        assert EvidenceImport.no_workspace_objects.get(
+            id=said["id"]
+        ).declared_production
 
     def test_without_an_expected_column_none_is_read(
         self, client, environment, dataset, rows, columns
@@ -612,7 +625,13 @@ class TestRefused:
         )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert "A dataset import needs it." in str(response.data)
+        # Rows are picked by ids, or by select-all with the ids as exclusions.
+        said = (
+            "Pick at least one row."
+            if missing == "ids"
+            else "A dataset import needs it."
+        )
+        assert said in str(response.data)
 
     def test_a_dataset_import_takes_no_project(
         self, client, environment, dataset, rows, columns, project
@@ -650,7 +669,7 @@ class TestRefused:
         response = _create(viewer, environment, dataset, rows, columns)
 
         assert response.status_code == status.HTTP_403_FORBIDDEN
-        assert WORKSPACE_WRITE_DENIED in str(response.data)
+        assert response.data["code"] == "viewer_read_only"
 
 
 class TestStored:
@@ -710,3 +729,100 @@ class TestStored:
         assert "-- expected outcome: present" in text
         assert f"[expected outcome]: {EXPECTED}" in text
         assert EMAIL not in text
+
+
+class TestRoles:
+    """The drawer's column roles: the caller's request, the expected outcome, and
+    the account, persona and record facts the scenario starts from."""
+
+    def _roles(self, columns, **extra):
+        return {
+            "roles": {
+                str(columns["chat"].id): "request",
+                str(columns["expected"].id): "expected",
+                **{str(columns[name].id): role for name, role in extra.items()},
+            }
+        }
+
+    def test_a_typed_request_is_one_caller_turn(
+        self, client, environment, dataset, columns
+    ):
+        row = _row(dataset, 5, {columns["chat"]: "I was charged twice for order 42"})
+
+        body = _create(
+            client, environment, dataset, [row], columns, self._roles(columns)
+        ).json()
+
+        [case] = body["cases"]
+        assert case["transcript"]["status"] == "present"
+        assert [(t["role"], t["text"]) for t in case["transcript"]["turns"]] == [
+            ("user", "I was charged twice for order 42")
+        ]
+
+    def test_broken_json_messages_stay_unreadable(
+        self, client, environment, dataset, columns
+    ):
+        row = _row(dataset, 5, {columns["chat"]: '[{"role": "user", "content": '})
+
+        body = _create(
+            client, environment, dataset, [row], columns, self._roles(columns)
+        ).json()
+
+        assert body["cases"][0]["transcript"]["status"] == "unreadable"
+
+    def test_the_older_column_shape_still_reads(
+        self, client, environment, dataset, rows, columns
+    ):
+        response = _create(client, environment, dataset, rows, columns)
+
+        assert response.status_code == status.HTTP_201_CREATED, response.data
+        stored = EvidenceImport.no_workspace_objects.get(id=response.data["id"])
+        assert stored.dataset_columns["labels"] == [
+            str(columns["intent"].id),
+            str(columns["resolved"].id),
+        ]
+
+    def test_fact_columns_reach_the_builders_document_as_labels(
+        self, client, environment, dataset, rows, columns
+    ):
+        made = _create(
+            client,
+            environment,
+            dataset,
+            rows,
+            columns,
+            self._roles(columns, intent="account", resolved="persona"),
+        ).json()
+        stored = EvidenceImport.no_workspace_objects.get(id=made["id"])
+
+        labels = made["cases"][0]["labels"]["labels"]
+        text = evidence_document(stored, [made["cases"][0]["id"]])
+
+        assert [(label["name"], label["value"]) for label in labels] == [
+            ("intent", "refund"),
+            ("resolved", "false"),
+        ]
+        assert "caller's account" in labels[0]["notes"]
+        assert "[label 1] intent on the row: refund" in text
+        assert "[label 2] resolved on the row: false" in text
+
+    def test_select_all_takes_every_row_but_the_unticked(
+        self, client, environment, dataset, rows, columns
+    ):
+        extra = _row(dataset, 2, {columns["chat"]: CHAT})
+
+        response = _post(
+            client,
+            environment,
+            dataset,
+            [rows[1].id],
+            columns,
+            self._roles(columns),
+            selected_all_rows=True,
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED, response.data
+        assert [case["source_id"] for case in response.data["cases"]] == [
+            str(rows[0].id),
+            str(extra.id),
+        ]

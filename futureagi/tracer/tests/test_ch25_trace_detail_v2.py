@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from clickhouse_driver.errors import ServerException
 from django.db.models import Q
 from django.test import override_settings
 
@@ -146,7 +147,10 @@ class _SequenceAnalytics:
         self.query_calls.append((query, params or {}, timeout_ms, kwargs))
         if not self.responses:
             raise AssertionError("unexpected ClickHouse query")
-        return _FakeResult(list(self.responses.pop(0)))
+        response = self.responses.pop(0)
+        if isinstance(response, Exception):
+            raise response
+        return _FakeResult(list(response))
 
 
 def _root_span_row(**overrides):
@@ -303,17 +307,19 @@ class TestV2TenantGate:
         analytics = _FakeAnalytics(project_rows=[{"project_id": "P1"}])
         with ExitStack() as stack:
             _patch_v2_pg(stack, project_accessible=False)
-            with pytest.raises(Trace.DoesNotExist):
+            with pytest.raises(Trace.DoesNotExist) as raised:
                 retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
         # gate fails closed before the spans query runs
         assert not any("ORDER BY start_time" in q for q in analytics.queries)
+        assert raised.value.args == ("scope_empty",)
 
     def test_denies_when_trace_has_no_spans_in_ch(self):
         analytics = _FakeAnalytics(project_rows=[])  # no project resolved
         with ExitStack() as stack:
             _patch_v2_pg(stack, project_accessible=True)
-            with pytest.raises(Trace.DoesNotExist):
+            with pytest.raises(Trace.DoesNotExist) as raised:
                 retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
+        assert raised.value.args == ("scope_searched",)
 
     def test_span_sentinel_fails_closed_before_content_hydration(self):
         started = datetime(2026, 1, 1, tzinfo=UTC)
@@ -442,6 +448,95 @@ class TestV2TenantGate:
         assert 890 <= timeouts[0] <= 900
         assert 490 <= timeouts[1] <= 500
         assert 90 <= timeouts[2] <= 100
+
+
+@pytest.mark.unit
+class TestTraceDetailAnnotationFailure:
+    @staticmethod
+    def _analytics(*enrichment_responses):
+        span = _root_span_row()
+        identity = {
+            "project_id": "P1",
+            "trace_id": span["trace_id"],
+            "span_id": span["id"],
+            "start_time": span["start_time"],
+        }
+        return _SequenceAnalytics([[identity], [span], *enrichment_responses])
+
+    @pytest.mark.parametrize("eval_fails", [False, True])
+    @override_settings(CH25_EVAL_LOGGER_TABLE="tracer_eval_logger")
+    def test_annotation_failure_preserves_spans(self, eval_fails):
+        analytics = self._analytics(
+            EOFError() if eval_fails else [],
+            ServerException("unknown identifier tracer_project_id", code=47),
+        )
+        with patch("tracer.services.clickhouse.v2.trace_detail_reads.logger") as logger:
+            detail = read_trace_detail(
+                analytics=analytics,
+                project_ids=["P1"],
+                trace_id="T1",
+                eval_config_ids_resolver=lambda _: ["C1"],
+            )
+
+        assert detail.spans == (_root_span_row(),)
+        assert detail.eval_unavailable is eval_fails
+        assert detail.annotation_unavailable is True
+        assert detail.annotations == ()
+        logger.warning.assert_called_once_with(
+            "trace_detail_annotations_unavailable",
+            trace_id="T1",
+            error_code="clickhouse_query_failed",
+        )
+
+    def test_annotation_deadline_propagates(self):
+        analytics = self._analytics()
+        with (
+            patch(
+                "tracer.services.clickhouse.v2.trace_detail_reads.monotonic",
+                side_effect=[0, 0.1, 0.2, 1],
+            ),
+            pytest.raises(TraceDetailReadUnavailable, match="deadline_exceeded"),
+        ):
+            read_trace_detail(
+                analytics=analytics, project_ids=["P1"], trace_id="T1", deadline_ms=1000
+            )
+        assert len(analytics.query_calls) == 2
+
+    @pytest.mark.parametrize(
+        ("response", "code"),
+        [
+            (
+                ServerException("memory limit exceeded", code=241),
+                "read_budget_exceeded",
+            ),
+            ([{}, {}], "annotation_limit_exceeded"),
+        ],
+    )
+    def test_annotation_bounds_propagate(self, response, code):
+        with (
+            patch(
+                "tracer.services.clickhouse.v2.trace_detail_reads._MAX_ANNOTATION_ROWS",
+                1,
+            ),
+            pytest.raises(TraceDetailReadUnavailable, match=code),
+        ):
+            read_trace_detail(
+                analytics=self._analytics(response), project_ids=["P1"], trace_id="T1"
+            )
+
+    @pytest.mark.parametrize("unavailable", [False, True])
+    def test_rendered_spans_distinguish_unavailable_from_empty(self, unavailable):
+        analytics = self._analytics(EOFError() if unavailable else [])
+        with ExitStack() as stack:
+            _patch_v2_pg(stack, project_accessible=True)
+            result = retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
+
+        span = result["observation_spans"][0]
+        assert span["annotations"] == []
+        if unavailable:
+            assert span["annotation_unavailable"] is True
+        else:
+            assert "annotation_unavailable" not in span
 
 
 class TestDirectSpanDetailAnchor:
@@ -796,6 +891,73 @@ class TestV2SpanAttributesMerge:
             span_attributes='{"dupe": "from_extra"}',
         )
         assert attrs["dupe"] == "from_extra"
+
+
+# --------------------------------------------------------------------------- #
+# 2c) An llm span with no usage keys has an unknown total, not a measured 0
+# --------------------------------------------------------------------------- #
+class TestV2UnreportedTokenUsage:
+    """The total_tokens column defaults to 0, so an llm span sent without usage
+    must read back as None while an explicitly reported 0 stays 0."""
+
+    def _result(self, **overrides):
+        row = _root_span_row(
+            observation_type="llm",
+            prompt_tokens=0,
+            completion_tokens=0,
+            total_tokens=0,
+            attrs_string={"gen_ai.operation.name": "chat"},
+        )
+        row.update(overrides)
+        analytics = _FakeAnalytics(project_rows=[{"project_id": "P1"}], span_rows=[row])
+        with ExitStack() as stack:
+            _patch_v2_pg(stack, project_accessible=True, pg_trace=None)
+            return retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
+
+    def _total(self, **overrides):
+        result = self._result(**overrides)
+        return result["observation_spans"][0]["observation_span"]["total_tokens"]
+
+    def test_absent_usage_is_unknown(self):
+        result = self._result()
+        span = result["observation_spans"][0]["observation_span"]
+        assert span["total_tokens"] is None
+        assert result["summary"]["total_tokens"] == 0
+
+    @pytest.mark.parametrize(
+        "attrs_number",
+        [
+            {"gen_ai.usage.total_tokens": 0.0},
+            {"llm.token_count.total": 0.0},
+            {"gen_ai.usage.input_tokens": 0.0, "gen_ai.usage.output_tokens": 0.0},
+            {"gen_ai.usage.prompt_tokens": 0.0},
+        ],
+    )
+    def test_reported_zero_stays_zero(self, attrs_number):
+        assert self._total(attrs_number=attrs_number) == 0
+
+    def test_reported_zero_as_numeric_string_stays_zero(self):
+        attrs = {"gen_ai.operation.name": "chat", "gen_ai.usage.total_tokens": " 0 "}
+        assert self._total(attrs_string=attrs) == 0
+
+    @pytest.mark.parametrize("value", ["n/a", "nan", ""])
+    def test_unparseable_usage_is_unknown(self, value):
+        attrs = {"gen_ai.operation.name": "chat", "gen_ai.usage.total_tokens": value}
+        assert self._total(attrs_string=attrs) is None
+
+    def test_uppercase_llm_type_is_checked(self):
+        assert self._total(observation_type="LLM") is None
+
+    @pytest.mark.parametrize("observation_type", ["chain", "tool", "unknown"])
+    def test_non_llm_span_keeps_stored_zero(self, observation_type):
+        assert self._total(observation_type=observation_type) == 0
+
+    def test_non_additive_span_keeps_stored_zero(self):
+        attrs = {"gen_ai.operation.name": "chat", "fi.usage.contribution": "none"}
+        assert self._total(attrs_string=attrs) == 0
+
+    def test_nonzero_total_is_returned(self):
+        assert self._total(total_tokens=42) == 42
 
 
 # --------------------------------------------------------------------------- #

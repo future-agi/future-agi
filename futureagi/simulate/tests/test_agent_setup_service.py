@@ -25,6 +25,7 @@ from simulate.services.agent_setup import (
     store_agent,
     store_setup_failure,
     stored_agent,
+    stored_agent_answer,
 )
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from tfc.middleware.workspace_context import set_workspace_context
@@ -246,6 +247,188 @@ def test_source_agent_round_trips(version):
 
 
 @pytest.mark.django_db
+def test_the_page_sees_the_framework_and_folder_but_not_the_contract(version):
+    from simulate.serializers.response.agent_setup import StoredAgentResponseSerializer
+
+    agent = source_agent(
+        extension={
+            "contract": {"agent": "harbor_hotels", "api_key": "[redacted]"},
+            "framework": {"name": "other", "version": None, "label": "Haystack"},
+            "source": {"subfolder": "agents/harbor"},
+        }
+    )
+    store_agent(agent_version_id=version.id, agent=agent, sdk_version="0.3.0")
+
+    shown = StoredAgentResponseSerializer(stored_agent_answer(version)).data
+
+    assert shown["agent"]["extension"] == {
+        "framework": {"name": "other", "version": None, "label": "Haystack"},
+        "source": {"subfolder": "agents/harbor"},
+        "model_source": None,
+    }
+    assert "contract" not in str(shown)
+    assert "[redacted]" not in str(shown)
+
+
+@pytest.mark.django_db
+def test_a_document_read_before_frameworks_shows_neither(version):
+    from simulate.serializers.response.agent_setup import StoredAgentResponseSerializer
+
+    store_agent(agent_version_id=version.id, agent=source_agent(), sdk_version="0.2.3")
+
+    shown = StoredAgentResponseSerializer(stored_agent_answer(version)).data
+
+    assert shown["agent"]["extension"] == {
+        "framework": None,
+        "source": None,
+        "model_source": None,
+    }
+
+
+def _shown_model_source(version, part, **overrides):
+    from simulate.serializers.response.agent_setup import StoredAgentResponseSerializer
+
+    extension = {"contract": {"agent": "harbor_hotels"}}
+    if part is not None:
+        extension["model_source"] = part
+    store_agent(
+        agent_version_id=version.id,
+        agent=source_agent(extension=extension, **overrides),
+        sdk_version="0.4.0",
+    )
+    shown = StoredAgentResponseSerializer(stored_agent_answer(version)).data
+    return shown["agent"]
+
+
+@pytest.mark.django_db
+def test_the_page_sees_the_setting_the_model_is_read_from(version):
+    agent = _shown_model_source(
+        version,
+        {"setting": "ANTHROPIC_MODEL", "path": "agent.py", "line": 19},
+        model={
+            "name": "vertex_ai/gemini-3.7-flash",
+            "provider": None,
+            "temperature": None,
+            "max_tokens": None,
+        },
+    )
+
+    assert agent["extension"]["model_source"] == {
+        "setting": "ANTHROPIC_MODEL",
+        "path": "agent.py",
+        "line": 19,
+    }
+    assert agent["model"]["name"] == "vertex_ai/gemini-3.7-flash"
+
+
+@pytest.mark.django_db
+def test_the_page_sees_a_setting_with_no_default_and_no_model(version):
+    agent = _shown_model_source(version, {"setting": "OPENAI_MODEL"})
+
+    assert agent["model"] is None
+    assert agent["extension"]["model_source"] == {
+        "setting": "OPENAI_MODEL",
+        "path": None,
+        "line": None,
+    }
+
+
+@pytest.mark.django_db
+def test_the_page_sees_nothing_of_model_source_when_the_document_has_none(version):
+    agent = _shown_model_source(version, None)
+
+    assert agent["extension"]["model_source"] is None
+
+
+@pytest.mark.parametrize(
+    "part",
+    [
+        "ANTHROPIC_MODEL",
+        ["ANTHROPIC_MODEL"],
+        {},
+        {"path": "agent.py", "line": 19},
+        {"setting": None},
+        {"setting": 7},
+        {"setting": ""},
+        {"setting": "1MODEL"},
+        {"setting": "ANTHROPIC-MODEL"},
+        {"setting": "ANTHROPIC MODEL"},
+        {"setting": "MODEL\n"},
+        {"setting": "MODÈLE"},
+        {"setting": "$(id)"},
+        {"setting": "A" * 256},
+    ],
+    ids=[
+        "text",
+        "list",
+        "empty",
+        "no_setting",
+        "null_setting",
+        "number_setting",
+        "blank_setting",
+        "starts_with_a_digit",
+        "dash",
+        "space",
+        "newline",
+        "not_ascii",
+        "shell",
+        "too_long",
+    ],
+)
+@pytest.mark.django_db
+def test_a_malformed_model_source_is_not_shown(version, part):
+    agent = _shown_model_source(version, part)
+
+    assert agent["extension"]["model_source"] is None
+
+
+@pytest.mark.parametrize(
+    "path, line",
+    [
+        (7, "19"),
+        (["agent.py"], 19.0),
+        ({"p": 1}, True),
+        ("", -1),
+        # The kit's "no line": not a line the page may print as path:0.
+        ("", 0),
+        (None, None),
+    ],
+)
+@pytest.mark.django_db
+def test_a_malformed_path_or_line_is_dropped_and_the_setting_kept(version, path, line):
+    agent = _shown_model_source(
+        version, {"setting": "_MODEL_2", "path": path, "line": line}
+    )
+
+    assert agent["extension"]["model_source"] == {
+        "setting": "_MODEL_2",
+        "path": None,
+        "line": None,
+    }
+
+
+@pytest.mark.django_db
+def test_only_the_three_model_source_fields_are_shown(version):
+    agent = _shown_model_source(
+        version,
+        {
+            "setting": "A" * 255,
+            "path": "src/agent.py",
+            "line": 1,
+            "value": "claude-opus",
+            "default": "secret",
+        },
+    )
+
+    assert agent["extension"]["model_source"] == {
+        "setting": "A" * 255,
+        "path": "src/agent.py",
+        "line": 1,
+    }
+    assert "claude-opus" not in str(agent)
+
+
+@pytest.mark.django_db
 def test_hosted_agent_with_every_column_round_trips(hosted_version, provider_list):
     agent = hosted_agent()
 
@@ -258,6 +441,48 @@ def test_hosted_agent_with_every_column_round_trips(hosted_version, provider_lis
 
     assert stored_agent(hosted_version.id, with_raw_setup=True) == agent
     assert _rows() == (1, 2, 2, 2)
+
+
+@pytest.mark.django_db
+def test_an_imported_agent_shows_its_model_as_before(hosted_version, provider_list):
+    from simulate.serializers.response.agent_setup import StoredAgentResponseSerializer
+
+    store_agent(
+        agent_version_id=hosted_version.id, agent=hosted_agent(), sdk_version="0.2.3"
+    )
+
+    shown = StoredAgentResponseSerializer(stored_agent_answer(hosted_version)).data
+
+    assert shown["agent"]["model"] == hosted_agent()["model"]
+    assert shown["agent"]["extension"]["model_source"] is None
+
+
+@pytest.mark.django_db
+def test_an_imported_agent_never_shows_a_model_source_it_was_stored_with(
+    hosted_version, provider_list
+):
+    """Only an agent read from its code has a setting it reads its model from;
+    the API gives none for any other kind, whatever the document holds."""
+    from simulate.serializers.response.agent_setup import StoredAgentResponseSerializer
+
+    store_agent(
+        agent_version_id=hosted_version.id,
+        agent=hosted_agent(
+            extension={
+                "model_source": {
+                    "setting": "ANTHROPIC_MODEL",
+                    "path": "agent.py",
+                    "line": 19,
+                }
+            }
+        ),
+        sdk_version="0.2.3",
+    )
+
+    shown = StoredAgentResponseSerializer(stored_agent_answer(hosted_version)).data
+
+    assert shown["agent"]["extension"]["model_source"] is None
+    assert "ANTHROPIC_MODEL" not in str(shown)
 
 
 @pytest.mark.django_db
@@ -832,14 +1057,17 @@ def test_store_logs_the_outcome_without_the_document(version):
 
 
 @pytest.mark.django_db
-def test_versions_keep_no_part_of_the_agent(version):
+def test_versions_keep_no_part_of_the_agent_but_a_blank_prompt(version):
     snapshot = copy.deepcopy(
         AgentVersion.objects.get(id=version.id).configuration_snapshot
     )
 
     store_agent(agent_version_id=version.id, agent=source_agent(), sdk_version="0.2.3")
 
-    assert AgentVersion.objects.get(id=version.id).configuration_snapshot == snapshot
+    assert AgentVersion.objects.get(id=version.id).configuration_snapshot == {
+        **snapshot,
+        "description": "You are the booking assistant for Harbor Hotels.",
+    }
 
 
 @pytest.fixture
@@ -1166,3 +1394,57 @@ def test_summary_ignores_workspace_context(organization, user, provider_list):
         summary = agent_summary(definition.id, agent_version_id=pinned)
         assert (summary.agent_version_id, summary.agent_stored) == (version.id, True)
         assert (summary.credential_id, summary.key_present) == (credential.id, True)
+
+
+PROMPT = "You are the booking assistant for Harbor Hotels."
+
+
+def _version_row(version):
+    return AgentVersion.no_workspace_objects.get(id=version.id)
+
+
+@pytest.mark.django_db
+def test_a_blank_version_takes_the_prompt_its_document_found(version):
+    store_agent(agent_version_id=version.id, agent=source_agent(), sdk_version="0.2.3")
+
+    stored = _version_row(version)
+    assert stored.description == PROMPT
+    assert stored.configuration_snapshot["description"] == PROMPT
+
+
+@pytest.mark.django_db
+def test_a_version_with_a_prompt_keeps_it(definition):
+    version = definition.create_version(
+        description="Our own prompt.", commit_message="first", status="active"
+    )
+    before = _version_row(version).configuration_snapshot
+
+    store_agent(agent_version_id=version.id, agent=source_agent(), sdk_version="0.2.3")
+
+    stored = _version_row(version)
+    assert stored.description == "Our own prompt."
+    assert stored.configuration_snapshot == before
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("instructions", [None, "   "])
+def test_a_document_without_a_prompt_leaves_the_version_blank(version, instructions):
+    agent = source_agent()
+    agent["behaviour"][0]["instructions"] = instructions
+
+    store_agent(agent_version_id=version.id, agent=agent, sdk_version="0.2.3")
+
+    assert _version_row(version).description == ""
+
+
+@pytest.mark.django_db
+def test_the_same_document_again_leaves_the_prompt_alone(version):
+    store_agent(agent_version_id=version.id, agent=source_agent(), sdk_version="0.2.3")
+    AgentVersion.no_workspace_objects.filter(id=version.id).update(description="")
+
+    again = store_agent(
+        agent_version_id=version.id, agent=source_agent(), sdk_version="0.2.3"
+    )
+
+    assert again == "unchanged"
+    assert _version_row(version).description == ""

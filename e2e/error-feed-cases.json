@@ -1,0 +1,12 @@
+{
+  "flows/error-feed/automatic-escalation-recovery.spec.ts": ["ESC-E2E-002"],
+  "flows/error-feed/creation-defaults.spec.ts": ["ESC-E2E-001"],
+  "flows/error-feed/escalation-presets.spec.ts": ["ESC-E2E-009"],
+  "flows/error-feed/escalation-settings-scope.spec.ts": ["ESC-E2E-005"],
+  "flows/error-feed/escalation-settings.spec.ts": ["ESC-E2E-004"],
+  "flows/error-feed/manual-status-protection.spec.ts": ["ESC-E2E-003"],
+  "flows/error-feed/membership-revisions.spec.ts": ["ESC-E2E-007"],
+  "flows/error-feed/settings-conflicts.spec.ts": ["ESC-E2E-008"],
+  "flows/error-feed/settings-reevaluation.spec.ts": ["ESC-E2E-006"],
+  "harness/error-feed-source.spec.ts": ["SOURCE-PREFLIGHT", "SOURCE-PUBLICATION", "SOURCE-SESSION"]
+}

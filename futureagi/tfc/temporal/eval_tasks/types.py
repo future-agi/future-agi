@@ -81,11 +81,18 @@ class ReconcileActivityInput:
 
 
 @dataclass
+class CheckedReconcileInput(ReconcileActivityInput):
+    # Missing on historical commands. Only a patched first pass sends True.
+    require_running: bool = False
+
+
+@dataclass
 class ReconcileActivityOutput:
     task_id: str
     created: int
     requeued: int
     dropped: int
+    inactive_status: str | None = None
 
 
 @dataclass
@@ -125,12 +132,30 @@ class ReapInput:
     # default, so an execution whose history predates it replays with False --
     # exactly the behaviour that history recorded.
     workflow_confirmed_stopped: bool = False
+    # Set by a continuous run's periodic reap, taken between batches: this
+    # execution is the only dispatcher for the task and has no activity in
+    # flight, so the requested threshold applies as with a confirmed stop.
+    # Defaulted, so older histories replay with False, and a worker that does
+    # not know the field yet applies the floor.
+    no_dispatch_in_flight: bool = False
+    # Sent with ``no_dispatch_in_flight``: when this run started (workflow
+    # time, ISO 8601). Only rows last stamped at or after it are this run's
+    # own and get the requested threshold; older rows, which a previous
+    # execution may have left with an activity still queued, keep the floor.
+    # Without it ``no_dispatch_in_flight`` applies the floor to every row.
+    own_claims_since: str | None = None
+
+
+@dataclass
+class CheckedReapInput(ReapInput):
+    require_running: bool = False
 
 
 @dataclass
 class ReapOutput:
     requeued: int
     failed: int
+    inactive_status: str | None = None
 
 
 @dataclass
@@ -171,6 +196,7 @@ class SetStatusOutput:
     task_id: str
     changed: bool
     status: str
+    first_reconcile_at: str | None = None
 
 
 @dataclass
@@ -210,12 +236,14 @@ __all__ = [
     "EvalTaskWorkflowInput",
     "EvalTaskWorkflowOutput",
     "ContinuousDrainState",
+    "CheckedReconcileInput",
     "ReconcileActivityInput",
     "ReconcileActivityOutput",
     "ClaimBatchInput",
     "ClaimBatchOutput",
     "RunEntryInput",
     "RunEntryOutput",
+    "CheckedReapInput",
     "ReapInput",
     "ReapOutput",
     "TaskStateInput",

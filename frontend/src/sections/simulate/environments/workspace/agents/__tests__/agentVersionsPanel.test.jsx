@@ -225,6 +225,28 @@ describe("AgentVersionsPanel", () => {
     expect(report).toHaveTextContent("Rejected by the provider: REGION");
   });
 
+  it("says a key the provider could not check was not verified, not rejected", () => {
+    state.versions = {
+      ...VERSIONS,
+      agent: VERSIONS.agent.map((item) =>
+        item.id === "a7"
+          ? {
+              ...item,
+              preflight_report: {
+                ...REPORT,
+                invalid: [],
+                unverified: ["OPENAI_API_KEY"],
+              },
+            }
+          : item,
+      ),
+    };
+    render(<AgentVersionsPanel env={ENV} />);
+    const report = within(rowOf("a7")).getByTestId("preflight-report");
+    expect(report).toHaveTextContent("Couldn't verify OPENAI_API_KEY");
+    expect(report).not.toHaveTextContent("Rejected by the provider");
+  });
+
   it("explains in plain words why a passed version isn't the default", () => {
     state.versions = {
       ...VERSIONS,
@@ -248,9 +270,36 @@ describe("AgentVersionsPanel", () => {
           preflight_status: "passed",
           activation_outcome: "default_moved_by_hand",
         }),
+        agentItem({
+          id: "a10",
+          label: "v10",
+          preflight_status: "passed",
+          activation_outcome: "validating",
+        }),
+        agentItem({
+          id: "a11",
+          label: "v11",
+          preflight_status: "passed",
+          activation_outcome: "pair_failed",
+        }),
+        agentItem({
+          id: "a12",
+          label: "v12",
+          preflight_status: "passed",
+          activation_outcome: "validation_retry",
+        }),
       ],
     };
     render(<AgentVersionsPanel env={ENV} />);
+    expect(rowOf("a10")).toHaveTextContent(
+      "Becomes the default once it passes a check with this environment",
+    );
+    expect(rowOf("a11")).toHaveTextContent(
+      "Not made default: it failed its check with this environment",
+    );
+    expect(rowOf("a12")).toHaveTextContent(
+      "Not made default: its check with this environment couldn't finish",
+    );
     expect(rowOf("a9")).toHaveTextContent(
       "Not made default: the default was changed by hand while it was checked",
     );
@@ -488,6 +537,10 @@ describe("AgentVersionsPanel", () => {
     const dialog = screen.getByRole("dialog", {
       name: "Make v6 the default agent version?",
     });
+    // A new agent may be checked with the environment before it moves.
+    expect(dialog).toHaveTextContent(
+      "If it hasn't been checked with this environment yet, it's checked first. Until the check ends, runs keep using the current default.",
+    );
     await user.click(
       within(dialog).getByRole("button", { name: "Make default" }),
     );
@@ -591,7 +644,7 @@ describe("AgentVersionsPanel", () => {
     await user.click(button("a7", "Discard v7"));
     const dialog = screen.getByRole("dialog", { name: "Discard v7?" });
     expect(dialog).toHaveTextContent(
-      "It stays in the history but can no longer be run or made the default.",
+      "It stays in this list but can no longer be run or made the default.",
     );
     // Cancel asks nothing.
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
