@@ -96,6 +96,9 @@ class SandboxConflictError(SandboxProviderError):
     pass
 
 
+SANDBOX_ISOLATION_UNAVAILABLE = "sandbox_isolation_unavailable"
+
+
 class SandboxIsolationUnavailable(RuntimeError):
     """Raised when a command requires OS process isolation that the sandbox cannot provide."""
 

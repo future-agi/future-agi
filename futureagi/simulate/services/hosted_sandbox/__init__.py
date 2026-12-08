@@ -1,4 +1,5 @@
 from .base import (
+    SANDBOX_ISOLATION_UNAVAILABLE,
     SandboxCommand,
     SandboxCommandLogs,
     SandboxCommandRequest,
@@ -29,6 +30,7 @@ from .factory import (
 __all__ = [
     "DaytonaSandboxRuntimeProvider",
     "E2BSandboxRuntimeProvider",
+    "SANDBOX_ISOLATION_UNAVAILABLE",
     "SandboxCommand",
     "SandboxCommandLogs",
     "SandboxCommandRequest",

@@ -232,9 +232,11 @@ def _counted(queryset):
     never_played = Q(
         state=RlEvaluation.State.FAILED, mode=RlEvaluation.Mode.POLICY_ONLY
     ) & ~Exists(started_trial)
+    from simulate.services.hosted_sandbox import SANDBOX_ISOLATION_UNAVAILABLE
+
     isolation_outage = Q(
         state=RlEvaluation.State.FAILED,
-        stop_reason="sandbox_isolation_unavailable",
+        stop_reason=SANDBOX_ISOLATION_UNAVAILABLE,
     )
     release_removed = Q(
         state=RlEvaluation.State.CANCELED,

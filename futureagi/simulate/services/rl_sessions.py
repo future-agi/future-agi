@@ -66,6 +66,7 @@ from simulate.services.hosted_harness import (
     HostedHarnessError,
 )
 from simulate.services.hosted_sandbox import (
+    SANDBOX_ISOLATION_UNAVAILABLE,
     SandboxCommandRequest,
     SandboxCommandStep,
     SandboxIsolationUnavailable,
@@ -1332,7 +1333,7 @@ def _boot(session_id) -> None:
             hint=_ISOLATION_OPERATOR_HINT,
             exc_info=exc,
         )
-        raise _refuse("sandbox_isolation_unavailable", ISOLATION_MESSAGE, 503) from exc
+        raise _refuse(SANDBOX_ISOLATION_UNAVAILABLE, ISOLATION_MESSAGE, 503) from exc
     preview = provider.create_preview_url(
         sandbox, SANDBOX_PORT, expires_in_seconds=MAX_SESSION_SECONDS
     )
@@ -1352,7 +1353,7 @@ def _boot(session_id) -> None:
             require_isolation=require_isolation,
             hint=_ISOLATION_OPERATOR_HINT,
         )
-        raise _refuse("sandbox_isolation_unavailable", ISOLATION_MESSAGE, 503)
+        raise _refuse(SANDBOX_ISOLATION_UNAVAILABLE, ISOLATION_MESSAGE, 503)
     if isolation != "per_user":
         logger.warning(
             "rl_session_unisolated",

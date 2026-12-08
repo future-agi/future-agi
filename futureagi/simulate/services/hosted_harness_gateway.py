@@ -132,6 +132,7 @@ from simulate.services.hosted_harness_diagnostics import (
     redaction_values,
 )
 from simulate.services.hosted_sandbox import (
+    SANDBOX_ISOLATION_UNAVAILABLE,
     SandboxCommandRequest,
     SandboxCommandStep,
     SandboxConflictError,
@@ -4891,7 +4892,7 @@ class HostedHarnessGateway:
                 )
             except SandboxIsolationUnavailable as exc:
                 raise HostedHarnessError(
-                    "sandbox_isolation_unavailable",
+                    SANDBOX_ISOLATION_UNAVAILABLE,
                     "Sandbox isolation is unavailable on this runtime.",
                     retryable=False,
                 ) from exc

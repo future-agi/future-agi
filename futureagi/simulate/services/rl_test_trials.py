@@ -44,6 +44,7 @@ from simulate.models import (
 )
 from simulate.services import rl_sessions
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_sandbox import SANDBOX_ISOLATION_UNAVAILABLE
 
 logger = structlog.get_logger(__name__)
 
@@ -97,7 +98,7 @@ class _PlatformFault(Exception):
     """The sandbox or the platform failed, not the checkpoint: another attempt, never a charge."""
 
 
-ISOLATION_OUTAGE = "sandbox_isolation_unavailable"
+ISOLATION_OUTAGE = SANDBOX_ISOLATION_UNAVAILABLE
 
 
 class _Ungraded(Exception):
