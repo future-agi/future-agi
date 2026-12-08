@@ -44,6 +44,7 @@ from tracer.utils.pii_scrubber import (
     scrub_span_attributes,
 )
 from tracer.utils.pii_settings import get_pii_settings_for_projects
+from tracer.utils.semantic_conventions import get_attribute
 
 logger = structlog.get_logger(__name__)
 
@@ -275,8 +276,13 @@ def scrub_pii_in_otel_spans(
     spans: object,
     organization_id: UUID | str,
     workspace_id: UUID | str | None = None,
+    *,
+    pricing_models: dict[int, str] | None = None,
 ) -> dict[str, bool]:
     """Redact spans in place and return the decisions for post-conversion scrubbing.
+
+    If requested, keep original model names in ``pricing_models`` by span index
+    for cost lookup only, never in the span that will be stored.
 
     Applies the batch ingestion scrubber, whose content-key rule covers the keys
     conversion reads into the input and output columns, and also scrubs the
@@ -303,10 +309,19 @@ def scrub_pii_in_otel_spans(
     views = [_flat_view(span) for span in span_dicts]
     if any(_unscannable(view, pii_settings) for view in views):
         raise ValueError("resource.attributes must be an object")
-    for span, view in zip(span_dicts, views, strict=True):
-        if pii_settings.get(view["project_name"], False):
-            # Conversion stores the status as sent; bulk create checks it.
-            _check_choice_fields({"status": span.get("status")})
+    for index, span in enumerate(spans):
+        if not isinstance(span, dict):
+            continue
+        name = _project_name(span)
+        if name is None or not pii_settings.get(name, False):
+            continue
+        # Conversion stores the status as sent; bulk create checks it.
+        _check_choice_fields({"status": span.get("status")})
+        attributes = span.get("attributes")
+        if pricing_models is not None and isinstance(attributes, dict):
+            model = get_attribute(attributes, "model_name")
+            if isinstance(model, str):
+                pricing_models[index] = model
     scrub_pii_in_span_batch(views, pii_settings)
     for span, view in zip(span_dicts, views, strict=True):
         if pii_settings.get(view["project_name"], False):
@@ -777,7 +792,7 @@ def scrub_pii_in_trace_rows(rows: list[dict]) -> None:
                 scrubbed = scrub_pii_in_value(value, strict=True)
                 if field == "name" and isinstance(scrubbed, str) and scrubbed != value:
                     column = cast(models.Field, Trace._meta.get_field("name"))
-                    scrubbed = scrubbed[:column.max_length]
+                    scrubbed = scrubbed[: column.max_length]
                 row[field] = scrubbed
 
 
@@ -1037,6 +1052,7 @@ def prepare_otel_span(
     workspace_id: UUID | str | None = None,
     *,
     pii_settings: dict[str, bool] | None = None,
+    pricing_model: str | None = None,
 ) -> dict:
     """*data*, one span, converted and, for a redacting project, scrubbed: what
     ``store_otel_span`` stores. Writes no trace, span or end user, so a caller
@@ -1045,10 +1061,14 @@ def prepare_otel_span(
     ``scrub_pii_in_otel_spans``, conversion and ``scrub_converted_otel_span`` do.
     """
     if pii_settings is None:
-        pii_settings = scrub_pii_in_otel_spans([data], organization_id, workspace_id)
+        pricing_models: dict[int, str] = {}
+        pii_settings = scrub_pii_in_otel_spans(
+            [data], organization_id, workspace_id, pricing_models=pricing_models
+        )
+        pricing_model = pricing_models.get(0)
     name = _project_name(data) if isinstance(data, dict) else None
     parsed_data: dict = convert_otel_span_to_observation_span(
-        data, organization_id, user_id, workspace_id
+        data, organization_id, user_id, workspace_id, pricing_model=pricing_model
     )
     if name is not None and pii_settings.get(name, False):
         scrub_converted_otel_span(parsed_data)

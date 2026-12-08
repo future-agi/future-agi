@@ -1949,7 +1949,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             # Redact the whole request before any span is stored, so a failure
             # here stores none of them. The fields conversion fills from the ids
             # and from other attributes are scrubbed span by span after it.
-            decisions = scrub_pii_in_otel_spans(data_arr, organization_id, workspace_id)
+            pricing_models: dict[int, str] = {}
+            decisions = scrub_pii_in_otel_spans(
+                data_arr, organization_id, workspace_id, pricing_models=pricing_models
+            )
 
             with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
                 # Every span is converted and scrubbed before the first is
@@ -1965,8 +1968,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                         user_id,
                         workspace_id,
                         pii_settings=decisions,
+                        pricing_model=pricing_models.get(index),
                     )
-                    for data in data_arr
+                    for index, data in enumerate(data_arr)
                 ]
                 parsed_spans = [future.result() for future in prepared]
                 stored = [
@@ -2206,7 +2210,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             span_id = request.data.get("span_id")
             if not span_id:
                 return self._gm.bad_request("span_id is required")
-            span = ObservationSpan.objects.using("default").get(
+            spans = ObservationSpan.objects.using("default").select_related("project")
+            span = spans.get(
                 _project_workspace_scope_q(request),
                 id=span_id,
                 project__organization=_get_request_organization(request),
@@ -2216,13 +2221,15 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 return self._gm.bad_request("tags field is required")
             if not isinstance(tags, list):
                 return self._gm.bad_request("tags must be a list")
-            span.tags = tags
+            row = {"project": span.project, "tags": tags}
+            scrub_pii_in_span_rows([row])
+            span.tags = row["tags"]
             span.save(update_fields=["tags"])
             return self._gm.success_response({"id": str(span.id), "tags": span.tags})
         except ObservationSpan.DoesNotExist:
             return self._gm.bad_request("Observation span not found")
         except Exception as e:
-            logger.exception(f"Error updating span tags: {e}")
+            logger.error("span_tags_update_failed", error_type=type(e).__name__)
             return self._gm.bad_request("Error updating tags")
 
     def _recalculate(

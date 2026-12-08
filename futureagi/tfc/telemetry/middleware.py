@@ -157,7 +157,8 @@ def is_sensitive_body_path(path: str, method: str | None = None) -> bool:
     return any(pattern.match(path) for pattern in sensitive_body_patterns(method))
 
 
-def _recorded_path(request: HttpRequest) -> str:
+def recorded_path(request: HttpRequest) -> str:
+    """Path for telemetry and request logs, without detail IDs on updates."""
     for methods, pattern in SENSITIVE_UPDATE_BODY_PATHS:
         if request.method in methods and (match := pattern.match(request.path)):
             return f"{match['collection']}/:id/"
@@ -300,7 +301,7 @@ class OTelContextMiddleware:
         structlog.contextvars.bind_contextvars(
             request_id=request_id,
             http_method=request.method,
-            http_path=_recorded_path(request),
+            http_path=recorded_path(request),
             client_ip=self._get_client_ip(request),
         )
 
@@ -340,7 +341,7 @@ class OTelContextMiddleware:
         """Capture request details in span."""
         try:
             # Route/path
-            path = _recorded_path(request)
+            path = recorded_path(request)
             span.set_attribute("http.route", path)
             # Without the query: it can hold a signed link token (unsubscribe
             # links). The masked parameters are recorded just below.
@@ -528,4 +529,4 @@ class OTelContextMiddleware:
         return request.META.get("HTTP_X_REAL_IP") or request.META.get("REMOTE_ADDR")
 
 
-__all__ = ["OTelContextMiddleware"]
+__all__ = ["OTelContextMiddleware", "recorded_path"]

@@ -879,7 +879,12 @@ def _parse_attributes(attributes: dict[str, Any]) -> Any:
 
 
 def convert_otel_span_to_observation_span(
-    otel_span, organization_id=None, user_id=None, workspace_id=None
+    otel_span,
+    organization_id=None,
+    user_id=None,
+    workspace_id=None,
+    *,
+    pricing_model: str | None = None,
 ):
     """
     Convert an OTel span dictionary to an ObservationSpan object with mapped fields.
@@ -990,11 +995,12 @@ def convert_otel_span_to_observation_span(
 
         # Use AttributeRegistry for model name (supports multiple conventions)
         model = get_attribute(attributes, "model_name")
+        cost_model = model if pricing_model is None else pricing_model
         cost = calculate_cost(
             attributes=attributes,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
-            model=model,
+            model=cost_model,
             organization_id=organization_id,
             project_type=project.trace_type,
         )
@@ -1018,7 +1024,7 @@ def convert_otel_span_to_observation_span(
             cost = calculate_cost_from_tokens(
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
-                model=model,
+                model=cost_model,
                 organization_id=organization_id,
                 project_type=project.trace_type,
             )
@@ -1076,6 +1082,7 @@ def convert_otel_span_to_observation_span(
             "span_attributes": parsed_attributes,
             "eval_attributes": parsed_attributes,  # Deprecated: same as span_attributes
             "eval_status": StatusType.NOT_STARTED.value,
+            "cost": cost,
             "resource_attributes": resource_attributes,
             "semconv_source": semconv_source,
         }
@@ -1101,6 +1108,9 @@ def convert_otel_span_to_observation_span(
         # with the generic text below.
         raise
     except Exception as e:
+        if pricing_model is not None:
+            # A pricing backend's error can quote the original model name.
+            raise ValueError("The span could not be converted.") from None
         raise ValueError(
             f"Error converting OTel span to Observation span: {str(e)}"
         ) from e

@@ -14,7 +14,9 @@ Usage:
 """
 
 import re
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Optional
+
+from .middleware import recorded_path
 
 if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponse
@@ -38,7 +40,7 @@ def django_request_hook(span: "Span", request: "HttpRequest") -> None:
 
     try:
         # Add request path as attribute (useful for filtering)
-        span.set_attribute("http.target", request.path)
+        span.set_attribute("http.target", recorded_path(request))
 
         # Add query string if present (masked)
         if request.GET:
@@ -73,7 +75,7 @@ def django_response_hook(
         if view_name:
             # Update span name to be more descriptive
             method = request.method or "HTTP"
-            path = request.path
+            path = recorded_path(request)
 
             # Truncate long paths
             if len(path) > 50:

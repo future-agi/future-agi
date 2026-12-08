@@ -2679,15 +2679,17 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
         """Update tags for a trace."""
         try:
             trace_id = kwargs.get("pk")
-            trace = self.get_queryset().using("default").get(id=trace_id)
-            tags = request.validated_data["tags"]
-            trace.tags = tags
+            traces = self.get_queryset().using("default").select_related("project")
+            trace = traces.get(id=trace_id)
+            row = {"project": trace.project, "tags": request.validated_data["tags"]}
+            scrub_pii_in_trace_rows([row])
+            trace.tags = row["tags"]
             trace.save(update_fields=["tags", "updated_at"])
             return self._gm.success_response({"id": str(trace.id), "tags": trace.tags})
         except Trace.DoesNotExist:
             return self._gm.bad_request("Trace not found")
         except Exception as e:
-            logger.exception(f"Error updating trace tags: {e}")
+            logger.error("trace_tags_update_failed", error_type=type(e).__name__)
             return self._gm.bad_request("Error updating tags")
 
     @validated_request(responses={200: TracePropertiesResponseSerializer})

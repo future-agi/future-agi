@@ -14,6 +14,7 @@ from structlog.testing import capture_logs
 
 from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
+from model_hub.models.custom_models import CustomAIModel
 from tfc.middleware.workspace_context import set_workspace_context
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
@@ -1418,6 +1419,73 @@ def test_each_column_and_the_attribute_it_is_read_from_agree(
             assert EMAIL not in json.dumps(stored), column
         else:
             assert stored == sent, column
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("via_endpoint", [True, False])
+def test_single_spans_store_custom_cost_separately_from_the_display_model(
+    trace_write_client, organization, workspace, user, engines, via_endpoint
+):
+    project = _project(organization, workspace, redaction=True)
+    payload = []
+    for email, rate in ((EMAIL, 2.5), (EMAIL_2, 7.0)):
+        model = f"custom:{email}"
+        CustomAIModel.objects.create(
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            provider="openai",
+            user_model_id=model,
+            input_token_cost=rate,
+            output_token_cost=0,
+        )
+        data = _span(project)
+        data["attributes"].update(
+            {"llm.model_name": model, "llm.token_count.prompt": 1_000_000}
+        )
+        payload.append(data)
+
+    if via_endpoint:
+        with mock.patch.object(concurrent.futures, "ThreadPoolExecutor", _InlinePool):
+            response = trace_write_client.post(
+                SINGLE_SPAN_INGEST, payload, format="json"
+            )
+        assert response.status_code == 201, response.content
+    else:
+        for data in payload:
+            create_single_otel_span(data, *_args(organization, user, workspace))
+
+    for data, rate in zip(payload, (2.5, 7.0), strict=True):
+        stored = ObservationSpan.no_workspace_objects.get(id=data["span_id"])
+        assert stored.cost == pytest.approx(rate)
+        assert stored.model == f"custom:{TOKEN}"
+        for attributes in (stored.span_attributes, stored.eval_attributes):
+            assert attributes["llm.model_name"] == stored.model
+            assert EMAIL not in json.dumps(attributes)
+            assert EMAIL_2 not in json.dumps(attributes)
+
+
+@pytest.mark.django_db
+def test_single_span_pricing_failure_does_not_quote_the_lookup_key(
+    organization, workspace, user, engines
+):
+    project = _project(organization, workspace, redaction=True)
+    data = _span(project)
+    model = f"{uuid.uuid4().hex}:{EMAIL}"
+    data["attributes"].update({"llm.model_name": model, "llm.token_count.prompt": 1})
+    with (
+        mock.patch.object(
+            CustomAIModel.objects, "get", side_effect=RuntimeError(model)
+        ) as lookup,
+        pytest.raises(ValueError) as raised,
+    ):
+        create_single_otel_span(data, *_args(organization, user, workspace))
+    lookup.assert_called_once_with(
+        organization_id=str(organization.pk), user_model_id=model
+    )
+    assert str(raised.value) == "The span could not be converted."
+    assert raised.value.__suppress_context__
+    assert not ObservationSpan.no_workspace_objects.filter(id=data["span_id"]).exists()
 
 
 # Each column filled from an attribute, that attribute, and the column's length.

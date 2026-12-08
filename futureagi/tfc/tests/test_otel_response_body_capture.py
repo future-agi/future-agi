@@ -7,8 +7,10 @@ from unittest.mock import MagicMock, patch
 import pytest
 from django.http import HttpResponse, JsonResponse, StreamingHttpResponse
 from django.test import RequestFactory
+from django.urls import resolve
 from structlog.contextvars import get_contextvars
 
+from tfc.logging.middleware import CallbackRequestMiddleware
 from tfc.logging.sentry import _REDACTED, _scrub_event
 from tfc.telemetry.middleware import (
     SENSITIVE_BODY_PATH_PREFIXES,
@@ -16,6 +18,7 @@ from tfc.telemetry.middleware import (
     OTelContextMiddleware,
     is_sensitive_body_path,
 )
+from tfc.telemetry.naming import django_request_hook, django_response_hook
 
 # Each prefix as a routed path: a "*" segment stands for an id.
 ROUTED_PREFIXES = [
@@ -300,6 +303,21 @@ def test_a_collection_error_response_body_is_not_captured(settings, path, exclud
 def test_a_full_url_of_a_create_path_is_found(url, matched):
     """Sentry reads the same patterns with ``search`` over a full URL."""
     assert any(pattern.search(url) for pattern in SENSITIVE_BODY_PATHS) is matched
+
+
+def test_span_update_hooks_and_request_log_record_the_detail_route():
+    request = RequestFactory().patch(SPAN_DETAIL)
+    span = MagicMock()
+    django_request_hook(span, request)
+    request.resolver_match = resolve(request.path_info)
+    django_response_hook(span, request, HttpResponse(status=200))
+
+    route = f"{SPAN_COLLECTION}:id/"
+    assert _attributes(span)["http.target"] == route
+    span.update_name.assert_called_once_with(
+        f"PATCH {route} → ObservationSpanView.partial_update"
+    )
+    assert CallbackRequestMiddleware.format_request(request) == f"PATCH {route}"
 
 
 def _captured_exchange(method, path, marker):

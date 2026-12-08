@@ -307,6 +307,52 @@ def test_trace_writes_store_project_content(trace_write_client, project, redact,
     assert row.input == {"contact": value}
 
 
+def _update_tags(client, row, tags):
+    if isinstance(row, Trace):
+        return client.patch(
+            f"/tracer/trace/{row.pk}/tags/", {"tags": tags}, format="json"
+        )
+    return client.post(
+        "/tracer/observation-span/update-tags/",
+        {"span_id": row.pk, "tags": tags},
+        format="json",
+    )
+
+
+@pytest.mark.parametrize("redact", [True, False])
+def test_tag_actions_apply_the_project_policy(
+    trace_write_client, project, trace, observation_span, redact
+):
+    _redaction(project, redact)
+    expected = ["chat", EMAIL_TOKEN if redact else EMAIL]
+    for row in (trace, observation_span):
+        response = _update_tags(trace_write_client, row, ["chat", EMAIL])
+        assert response.status_code == 200, response.content
+        row.refresh_from_db()
+        assert response.json()["result"]["tags"] == row.tags == expected
+
+
+def test_tag_actions_leave_tags_unchanged_when_scrubbing_fails(
+    trace_write_client, project, trace, observation_span
+):
+    _redaction(project, True)
+    for row, event in (
+        (trace, "trace_tags_update_failed"),
+        (observation_span, "span_tags_update_failed"),
+    ):
+        original = row.tags
+        with capture_logs() as logs:
+            response = _update_tags(trace_write_client, row, [FAIL_MARKER])
+        assert response.status_code == 400, response.content
+        row.refresh_from_db()
+        assert row.tags == original
+        (entry,) = [record for record in logs if record["event"] == event]
+        assert entry["error_type"] == "PIIScrubError"
+        assert not entry.get("exc_info")
+        assert FAIL_MARKER not in json.dumps(entry, default=str)
+        assert FAIL_MARKER.encode() not in response.content
+
+
 @pytest.mark.parametrize("route", ["span", "trace", "bulk-trace"])
 def test_rest_create_scrub_failure_stores_nothing_and_logs_only_the_class(
     trace_write_client, project, trace, route
