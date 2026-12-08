@@ -1611,16 +1611,21 @@ def test_single_span_pricing_failure_does_not_quote_the_lookup_key(
     data = _span(project)
     model = f"{uuid.uuid4().hex}:{EMAIL}"
     data["attributes"].update({"llm.model_name": model, "llm.token_count.prompt": 1})
+    # The rate read pricing makes (otel._custom_model_pricing).
     with (
         mock.patch.object(
-            CustomAIModel.objects, "get", side_effect=RuntimeError(model)
+            CustomAIModel.no_workspace_objects,
+            "filter",
+            side_effect=RuntimeError(model),
         ) as lookup,
         pytest.raises(ValueError) as raised,
     ):
         create_single_otel_span(data, *_args(organization, user, workspace))
-    lookup.assert_called_once_with(
-        organization_id=str(organization.pk), user_model_id=model
-    )
+    lookup.assert_called_once()
+    kwargs = lookup.call_args.kwargs
+    assert set(kwargs) == {"organization_id", "user_model_id"}
+    assert str(kwargs["organization_id"]) == str(organization.pk)
+    assert kwargs["user_model_id"] == model
     assert str(raised.value) == "The span could not be converted."
     assert raised.value.__suppress_context__
     assert not ObservationSpan.no_workspace_objects.filter(id=data["span_id"]).exists()
