@@ -119,7 +119,6 @@ def _ongoing_call(organization, workspace, label):
         scenario=scenario,
         phone_number="+15550000000",
         status=CallExecution.CallStatus.ONGOING,
-        provider_call_data={"livekit": {"room_name": f"synthetic-room-{label}"}},
     )
 
 
@@ -196,12 +195,12 @@ def test_member_without_workspace_gets_no_listener_token(scope, livekit_stand_in
 
 
 def test_admin_without_workspace_gets_tokens_for_every_workspace(scope):
-    for call, room in ((scope.call_a, "a"), (scope.call_b, "b")):
+    for call in (scope.call_a, scope.call_b):
         response = _token(scope.admin, scope.org, None, call)
 
         assert response.status_code == status.HTTP_200_OK
         assert response.data["result"]["token"] == LISTENER_JWT
-        assert response.data["result"]["room_name"] == f"synthetic-room-{room}"
+        assert response.data["result"]["room_name"] == f"call_{call.id}"
 
 
 def test_admin_gets_no_token_for_a_call_of_another_organization(
