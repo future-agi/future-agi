@@ -3163,10 +3163,12 @@ class Liveness(unittest.TestCase):
 
 
 class RunnerChoice(unittest.TestCase):
-    """DEVFLOW_TRAIN_RUNNER_LABELS may move live and approve to a self-hosted
+    """DEVFLOW_TRAIN_RUNNER_LABELS may move live, and its own
+    DEVFLOW_TRAIN_APPROVE_RUNNER_LABELS may move approve, to a self-hosted
     runner, never for a pull request run and never off dev."""
 
     LABELS = '["self-hosted","fagi-train"]'
+    VARS = {"live": "DEVFLOW_TRAIN_RUNNER_LABELS", "approve": "DEVFLOW_TRAIN_APPROVE_RUNNER_LABELS"}
 
     @staticmethod
     def jobs():
@@ -3177,39 +3179,55 @@ class RunnerChoice(unittest.TestCase):
         return yaml.safe_load((SCRIPTS.parent / "workflows" / "devflow-train.yml").read_text())["jobs"]
 
     @staticmethod
-    def runner(expr, event, ref, labels):
+    def runner(expr, event, ref, **variables):
         # GitHub's && and || return an operand, like Python's and/or; an unset
         # variable reads as an empty string.
         inner = re.fullmatch(r"\$\{\{ fromJSON\((.*)\) \}\}", expr)[1]
         py = inner.replace("&&", " and ").replace("||", " or ")
         ctx = {
             "github": mock.Mock(event_name=event, ref=ref),
-            "vars": mock.Mock(DEVFLOW_TRAIN_RUNNER_LABELS=labels),
+            "vars": mock.Mock(**{name: variables.get(name, "") for name in RunnerChoice.VARS.values()}),
         }
         return json.loads(eval(py, {}, ctx))
 
     def test_plan_stays_on_the_hosted_runner(self):
         self.assertEqual(self.jobs()["plan"]["runs-on"], "ubuntu-latest")
 
-    def test_live_and_approve_use_one_guarded_expression(self):
+    def test_live_and_approve_share_the_guard_with_a_variable_each(self):
         jobs = self.jobs()
-        self.assertEqual(jobs["live"]["runs-on"], jobs["approve"]["runs-on"])
-        expr = jobs["live"]["runs-on"]
-        for part in ("github.event_name != 'pull_request'", "github.event_name != 'pull_request_target'",
-                     "github.ref == 'refs/heads/dev'", "vars.DEVFLOW_TRAIN_RUNNER_LABELS"):
-            self.assertIn(part, expr)
-        self.assertTrue(expr.endswith("""|| '"ubuntu-latest"') }}"""), "an unset variable falls back")
+        for job, variable in self.VARS.items():
+            expr = jobs[job]["runs-on"]
+            self.assertEqual(
+                expr.replace(variable, "X"), jobs["live"]["runs-on"].replace(self.VARS["live"], "X"), job
+            )
+            for part in ("github.event_name != 'pull_request'", "github.event_name != 'pull_request_target'",
+                         "github.ref == 'refs/heads/dev'", f"vars.{variable} ||"):
+                self.assertIn(part, expr)
+            self.assertTrue(expr.endswith("""|| '"ubuntu-latest"') }}"""), "an unset variable falls back")
+
+    def test_approve_never_waits_for_the_loops_runner(self):
+        # 8 Dec 2026: on the loop's labels with one runner, the approve job
+        # sat queued behind the 345-minute loop and no rollup was approved.
+        expr = self.jobs()["approve"]["runs-on"]
+        loop_only = {"DEVFLOW_TRAIN_RUNNER_LABELS": self.LABELS}
+        self.assertEqual(self.runner(expr, "workflow_dispatch", "refs/heads/dev", **loop_only), "ubuntu-latest")
+        own = {"DEVFLOW_TRAIN_APPROVE_RUNNER_LABELS": '["self-hosted","fagi-approve"]'}
+        self.assertEqual(
+            self.runner(expr, "workflow_dispatch", "refs/heads/dev", **own), ["self-hosted", "fagi-approve"]
+        )
 
     def test_only_a_non_pull_request_run_on_dev_reads_the_variable(self):
-        expr = self.jobs()["live"]["runs-on"]
         want = ["self-hosted", "fagi-train"]
-        for event in ("push", "workflow_dispatch"):
-            self.assertEqual(self.runner(expr, event, "refs/heads/dev", self.LABELS), want)
-            self.assertEqual(self.runner(expr, event, "refs/heads/dev", ""), "ubuntu-latest", "unset")
-            self.assertEqual(self.runner(expr, event, "refs/heads/feature", self.LABELS), "ubuntu-latest")
-        for event in ("pull_request", "pull_request_target"):
-            for ref in ("refs/heads/dev", "refs/pull/1/merge"):
-                self.assertEqual(self.runner(expr, event, ref, self.LABELS), "ubuntu-latest")
+        for job, variable in self.VARS.items():
+            expr = self.jobs()[job]["runs-on"]
+            labels = {variable: self.LABELS}
+            for event in ("push", "workflow_dispatch"):
+                self.assertEqual(self.runner(expr, event, "refs/heads/dev", **labels), want)
+                self.assertEqual(self.runner(expr, event, "refs/heads/dev"), "ubuntu-latest", "unset")
+                self.assertEqual(self.runner(expr, event, "refs/heads/feature", **labels), "ubuntu-latest")
+            for event in ("pull_request", "pull_request_target"):
+                for ref in ("refs/heads/dev", "refs/pull/1/merge"):
+                    self.assertEqual(self.runner(expr, event, ref, **labels), "ubuntu-latest")
 
 
 class LiveWrites(unittest.TestCase):
