@@ -17,6 +17,8 @@ from clickhouse_driver.errors import ErrorCodes, ServerException
 from django.conf import settings
 from django.core.cache import cache
 from django.test import override_settings
+from django_redis.exceptions import ConnectionInterrupted
+from redis.exceptions import RedisError
 
 from tracer.services import exact_aggregation_cache
 from tracer.services.clickhouse import exact_graph_reads as graph
@@ -236,31 +238,63 @@ def test_member_usage_is_joined_onto_the_root_aggregate_by_session_id():
         assert column in compact, column
 
 
-def test_without_the_member_pass_no_usage_column_is_exposed():
+_MEMBER_PASS_MARKERS = (
+    "session_member_usage",
+    "member_physical_session_ids",
+    "member_ts_survivor_map",
+    "session_member_trace_usage",
+)
+_ROOT_USAGE_SUMS = (
+    "sum(rs.total_tokens) AS session_total_tokens",
+    "sum(rs.prompt_tokens) AS session_prompt_tokens",
+    "sum(rs.completion_tokens) AS session_completion_tokens",
+    "sum(rs.cost) AS session_total_cost",
+)
+_USAGE_FILTER_COLUMNS = {
+    "total_cost": "session_total_cost",
+    "total_tokens": "session_total_tokens",
+}
+
+
+def _assert_root_only(sql):
+    for marker in _MEMBER_PASS_MARKERS:
+        assert marker not in sql, marker
+    for root_sum in _ROOT_USAGE_SUMS:
+        assert root_sum in sql, root_sum
+
+
+def test_without_the_member_pass_usage_columns_are_root_span_sums():
     sql, _ = _source(member_usage=False)
 
-    assert "session_member_usage" not in sql
-    for column in (
-        "session_total_cost",
-        "session_total_tokens",
-        "session_prompt_tokens",
-        "session_completion_tokens",
-    ):
-        assert column not in sql
+    _assert_root_only(sql)
 
 
 @pytest.mark.parametrize("column", ["total_cost", "total_tokens"])
-def test_a_usage_filter_turns_the_member_pass_on_and_filters_after_the_join(column):
+def test_a_usage_filter_alone_never_turns_the_member_pass_on(column):
     sql, params = _source(
         [_window(), _system(column, "greater_than", 0)], member_usage=False
     )
     compact = _compact(sql)
 
+    _assert_root_only(sql)
+    # The filter is a HAVING on the root-span sum of the one grouped query.
+    expected = _USAGE_FILTER_COLUMNS[column]
+    assert (
+        f"GROUP BY session_id HAVING session_start >= "
+        f"fromUnixTimestamp64Micro(%(start_date_us)s) AND session_start < "
+        f"fromUnixTimestamp64Micro(%(end_date_us)s) AND "
+        f"{expected} > %(session_having_1)s" in compact
+    )
+    assert params["session_having_1"] == 0
+
+
+@pytest.mark.parametrize("column", ["total_cost", "total_tokens"])
+def test_with_the_member_pass_a_usage_filter_reads_member_sums(column):
+    sql, params = _source([_window(), _system(column, "greater_than", 0)])
+    compact = _compact(sql)
+
     assert "session_member_usage AS (" in sql
-    expected = {
-        "total_cost": "session_total_cost",
-        "total_tokens": "session_total_tokens",
-    }[column]
+    expected = _USAGE_FILTER_COLUMNS[column]
     filtered = compact.rsplit("AS session_member_usage_rows_filtered WHERE", 1)[1]
     assert f"{expected} > %(session_having_1)s" in filtered
     assert params["session_having_1"] == 0
@@ -345,13 +379,114 @@ def test_lean_and_exact_candidates_resolve_members_through_one_map():
         ),
     ],
 )
-def test_one_predicate_decides_where_the_member_pass_exists(
+def test_one_predicate_decides_where_the_system_chart_runs_the_member_pass(
     metric_id, filters, expected
 ):
     assert (
-        graph.session_graph_needs_member_usage(metric_id=metric_id, filters=filters)
+        graph.session_system_graph_needs_member_usage(
+            metric_id=metric_id, filters=filters
+        )
         is expected
     )
+
+
+# ---------------------------------------------------------------------------
+# Membership for the Sessions eval and annotation charts stays root-only
+# ---------------------------------------------------------------------------
+
+
+def _membership_calls():
+    """``_session_trace_membership_sql`` exactly as its callers build it."""
+
+    return {
+        # read_exact_eval_graph, session context.
+        "eval": {
+            "candidate_trace_ids_sql": graph._eval_partition_trace_ids_sql(),
+        },
+        # read_exact_annotation_graph, trace- and span-attached scores.
+        "annotation-trace": {"candidate_trace_ids_param": "candidate_trace_ids"},
+        "annotation-span": {
+            "candidate_trace_ids_sql": graph._span_batch_trace_ids_sql(),
+        },
+    }
+
+
+@pytest.mark.parametrize("caller", ["eval", "annotation-trace", "annotation-span"])
+@pytest.mark.parametrize("column", ["total_cost", "total_tokens"])
+def test_membership_with_a_usage_filter_never_carries_the_member_pass(
+    monkeypatch, caller, column
+):
+    def refuse(**_kwargs):
+        raise AssertionError("membership must not build the member usage pass")
+
+    monkeypatch.setattr(graph, "_session_member_usage_sql", refuse)
+    sql, params = graph._session_trace_membership_sql(
+        project_id=PROJECT,
+        filters=[_window(), _system(column, "greater_than", 1)],
+        start_date=START,
+        end_date=END,
+        **_membership_calls()[caller],
+    )
+    compact = _compact(sql)
+
+    _assert_root_only(sql)
+    # The usage filter is a HAVING on the root-span sum, as before the member
+    # pass existed: membership filters keep the root-span totals.
+    expected = _USAGE_FILTER_COLUMNS[column]
+    assert f"GROUP BY session_id HAVING {expected} > %(session_having_1)s" in compact
+    assert params["session_having_1"] == 1
+    assert len(re.findall(r"\bFROM\s+spans\s+FINAL\b", sql)) == len(
+        re.findall(
+            r"\bFROM\s+spans\s+FINAL\b",
+            graph._session_trace_membership_sql(
+                project_id=PROJECT,
+                filters=[_window()],
+                start_date=START,
+                end_date=END,
+                **_membership_calls()[caller],
+            )[0],
+        )
+    )
+
+
+def test_membership_source_equals_the_root_only_source():
+    """The membership statement is the root-only source plus its selector."""
+
+    filters = [_window(), _system("total_cost", "less_than", 10)]
+    membership_sql, _ = graph._session_trace_membership_sql(
+        project_id=PROJECT,
+        filters=filters,
+        start_date=START,
+        end_date=END,
+        candidate_trace_ids_param="candidate_trace_ids",
+    )
+    root_only, _ = graph._session_aggregate_source_sql(
+        project_id=PROJECT,
+        filters=filters,
+        start_date=START,
+        end_date=END,
+        include_trace_ids=False,
+        candidate_trace_ids_param="candidate_trace_ids",
+    )
+
+    assert root_only in membership_sql
+    _assert_root_only(root_only)
+
+
+def test_the_system_chart_with_a_usage_filter_keeps_the_member_pass_slot_and_caps(
+    monkeypatch,
+):
+    claims = _recording_claims(monkeypatch)
+    analytics = _Analytics(caps=True)
+
+    _read(analytics, "latency", [_window(), _system("total_cost", "less_than", 10)])
+
+    (call,) = analytics.calls
+    assert "session_member_usage AS (" in call.query
+    assert "sum(rs.cost) AS session_total_cost" not in call.query
+    assert claims == [(_slot_key(), graph._session_member_slot_seconds())]
+    assert call.caps["server_rows_to_read_cap"] == 250_000_000
+    assert call.caps["server_execution_cap_ms"] == 60_000
 
 
 # ---------------------------------------------------------------------------
@@ -779,6 +914,36 @@ def test_the_slot_lives_for_the_execution_cap_plus_a_margin(
     assert expected_seconds == -(-execution_ms // 1000) + (
         graph._SESSION_MEMBER_SLOT_MARGIN_SECONDS
     )
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ConnectionInterrupted(connection=None),
+        RedisError("down"),
+        OSError("down"),
+    ],
+    ids=["django-redis", "redis", "socket"],
+)
+def test_a_cache_outage_on_release_is_logged_not_raised(monkeypatch, error):
+    class _Cache:
+        def get(self, key):
+            raise error
+
+    monkeypatch.setattr(exact_aggregation_cache, "cache", _Cache())
+
+    assert release_single_flight_slot(_slot_key(), "token") is False
+
+
+def test_a_programming_error_on_release_is_not_hidden(monkeypatch):
+    class _Cache:
+        def get(self, key):
+            raise TypeError("bug")
+
+    monkeypatch.setattr(exact_aggregation_cache, "cache", _Cache())
+
+    with pytest.raises(TypeError):
+        release_single_flight_slot(_slot_key(), "token")
 
 
 @pytest.mark.parametrize("timeout", [0, -1, 1.5, True])

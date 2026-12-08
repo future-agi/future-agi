@@ -22,9 +22,9 @@ from tracer.services.clickhouse.bounded_graph_reads import (
 from tracer.services.clickhouse.exact_graph_reads import (
     ExactGraphReadError,
     read_exact_session_system_graph,
-    session_graph_needs_member_usage,
     session_graph_reads_lean_roots,
     session_graph_root_estimate_sql,
+    session_system_graph_needs_member_usage,
 )
 from tracer.services.clickhouse.graph_dispatch import (
     _GRAPH_SEED_ESTIMATE_QUERY_MS,
@@ -761,7 +761,7 @@ def session_latency_may_inline(
         return False
     if not bool(getattr(analytics, "supports_per_query_read_settings", True)):
         return False
-    if session_graph_needs_member_usage(metric_id="latency", filters=filters):
+    if session_system_graph_needs_member_usage(metric_id="latency", filters=filters):
         return False
     return session_graph_reads_lean_roots(project_id=project_id, filters=filters)
 
@@ -841,7 +841,7 @@ def _inline_session_latency_graph(
     max_estimated_rows = int(settings.SESSION_GRAPH_INLINE_MAX_ESTIMATED_ROWS)
     # ``session_latency_may_inline`` already declined every chart with the
     # member usage pass; refuse it here too, so no caller can run it inline.
-    if session_graph_needs_member_usage(metric_id=metric_id, filters=filters):
+    if session_system_graph_needs_member_usage(metric_id=metric_id, filters=filters):
         logger.info("session_graph_inline_declined_member_usage")
         return None
     estimated_rows = _session_graph_root_estimate(

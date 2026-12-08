@@ -797,8 +797,9 @@ class TestTraceSessionGraphAPI:
             "interval": "day",
             "metric_id": "cost",
             # 3 retired snapshots without latest-live monetary coverage; 4
-            # retires those read with whole-second window bounds.
-            "payload_version": 4,
+            # retires those read with whole-second window bounds; 5 retires
+            # root-only session cost and token sums.
+            "payload_version": 5,
         }
         assert exact_read.call_args.kwargs["refresh"] is False
         pending = exact_read.call_args.kwargs["pending_payload"]

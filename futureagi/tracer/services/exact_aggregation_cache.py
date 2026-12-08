@@ -23,6 +23,8 @@ from uuid import UUID, uuid4
 import structlog
 from django.conf import settings
 from django.core.cache import cache
+from django_redis.exceptions import ConnectionInterrupted
+from redis.exceptions import RedisError
 
 logger = structlog.get_logger(__name__)
 
@@ -237,6 +239,11 @@ if redis.call('ZCARD', KEYS[1]) == 0 then
 end
 return removed
 """
+
+# What a cache round trip can raise: django-redis wraps redis failures in
+# ConnectionInterrupted (not a RedisError), a raw ``eval`` raises RedisError,
+# and socket-level failures are OSError.
+_SLOT_CACHE_ERRORS = (ConnectionInterrupted, RedisError, OSError)
 
 _REDIS_FENCED_RELEASE_SLOT_SCRIPT = """
 if redis.call('GET', KEYS[1]) ~= ARGV[1] then
@@ -1001,8 +1008,9 @@ def release_single_flight_slot(key: str, token: str) -> bool:
     """Release the slot only while ``token`` still owns it.
 
     A holder whose slot expired and was taken by another read cannot delete
-    the new owner's slot. A cache error is logged, not raised: the slot's own
-    timeout frees it.
+    the new owner's slot. A cache transport error (``_SLOT_CACHE_ERRORS``) is
+    logged, not raised: the slot's own timeout frees it. Anything else is a
+    programming error and propagates.
     """
 
     if not token:
@@ -1025,8 +1033,8 @@ def release_single_flight_slot(key: str, token: str) -> bool:
                 redis_client.encode(token),
             )
         )
-    except Exception:
-        logger.warning("exact_aggregation_single_flight_release_failed")
+    except _SLOT_CACHE_ERRORS:
+        logger.warning("exact_aggregation_single_flight_release_failed", exc_info=True)
         return False
 
 

@@ -3034,8 +3034,11 @@ _SESSION_MEMBER_USAGE_METRICS = frozenset(
     }
 )
 _SESSION_COST_METRICS = frozenset({"cost", "total_cost"})
-# Post-aggregate filters whose HAVING column is a member usage sum.
+# Post-aggregate filters whose HAVING column is a member usage sum in the
+# background Sessions system chart (root-span sums everywhere else).
 _SESSION_MEMBER_USAGE_FILTER_COLUMNS = frozenset({"total_cost", "total_tokens"})
+# Only ``read_exact_session_system_graph`` runs the member usage pass; every
+# other caller of ``_session_aggregate_source_sql`` keeps root-span totals.
 # A statement carrying the member usage pass is bounded by two registered
 # runtime settings (tfc/settings/runtime_setting_specs.py):
 # - ``EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ`` (default 250,000,000) is its
@@ -3048,15 +3051,21 @@ _SESSION_MEMBER_USAGE_FILTER_COLUMNS = frozenset({"total_cost", "total_tokens"})
 #   strictly below ``GRAPH_BACKGROUND_WALL_MS``) caps its server execution
 #   time: each such statement is sent min(remaining wall, this cap).
 # At most one such statement runs at a time per project and snapshot window
-# (``_session_member_slot``), across all metrics and filters.
+# (``_session_member_slot``), across all metrics and filters of that chart.
 # Slack added to the execution cap for the single-flight slot's timeout, so the
 # slot outlives the statement it guards but a crashed holder frees it soon.
 _SESSION_MEMBER_SLOT_MARGIN_SECONDS = 30
 _SESSION_MEMBER_SLOT_PREFIX = "exact-graph:session-member-usage:v1:"
 
 
-def _session_filters_need_member_usage(filters: list[dict[str, Any]]) -> bool:
-    """Whether a post-aggregate filter selects on a member usage sum."""
+def _session_system_graph_filters_need_member_usage(
+    filters: list[dict[str, Any]],
+) -> bool:
+    """Whether a Sessions system chart filter selects on a member usage sum.
+
+    For ``session_system_graph_needs_member_usage`` only: membership callers
+    keep root-span totals and never consult it.
+    """
 
     return any(
         not _is_raw_attribute_filter(item)
@@ -3066,19 +3075,22 @@ def _session_filters_need_member_usage(filters: list[dict[str, Any]]) -> bool:
     )
 
 
-def session_graph_needs_member_usage(
+def session_system_graph_needs_member_usage(
     *, metric_id: str | None, filters: list[dict[str, Any]]
 ) -> bool:
-    """Whether the Sessions statement for this chart carries the member pass.
+    """Whether a Sessions SYSTEM chart's statement carries the member pass.
 
-    True for a cost or token chart, and for any chart filtered on a session's
-    total cost or total tokens. The source builder, the graph reader and the
-    inline gate all decide with this one predicate.
+    True for a cost or token chart, and for any system chart filtered on a
+    session's total cost or total tokens. Only the system chart path uses it:
+    ``read_exact_session_system_graph`` (which then takes the slot and caps)
+    and the inline gate in ``session_graph`` (which declines such a chart).
+    The Sessions eval and annotation charts never call it; their membership
+    keeps the root-span totals.
     """
 
     if str(metric_id or "") in _SESSION_MEMBER_USAGE_METRICS:
         return True
-    return _session_filters_need_member_usage(filters)
+    return _session_system_graph_filters_need_member_usage(filters)
 
 
 def _session_member_rows_to_read_cap() -> int:
@@ -3659,15 +3671,18 @@ def _session_aggregate_source_sql(
     partition's dates so a session can never be split at an output-bucket
     boundary.
 
-    ``member_usage`` adds the member usage pass (``_session_member_usage_sql``)
-    and with it ``session_total_cost``, ``session_total_tokens``,
-    ``session_prompt_tokens`` and ``session_completion_tokens``: the billable
-    usage of every live member span's latest version, as the Sessions list
-    sums it. A total_cost/total_tokens filter turns it on by itself. Without
-    it those four columns are absent rather than root-only sums, so no caller
-    can read an undercounted cost or token total; membership-only callers
-    (``_session_trace_membership_sql``, latency and count charts) skip the
-    extra ``spans FINAL`` pass.
+    ``member_usage`` switches ``session_total_cost``, ``session_total_tokens``,
+    ``session_prompt_tokens`` and ``session_completion_tokens`` (and a
+    total_cost/total_tokens filter on them) to the member usage pass
+    (``_session_member_usage_sql``): the billable usage of every live member
+    span's latest version, as the Sessions list sums it. Only the background
+    Sessions system chart (``read_exact_session_system_graph``) turns it on;
+    it holds that pass's single-flight slot and server caps. Every other
+    caller - the membership used by the Sessions eval and annotation charts
+    (``_session_trace_membership_sql``), some of which run on the request
+    path - leaves it off and keeps the root-span totals: the four columns are
+    root-span sums and a usage filter is a HAVING on them, exactly as before
+    the member pass existed. A filter therefore never adds the member pass.
 
     ``lean_graph_source`` (the Sessions graph statement) returns the same
     rows with fewer ``spans FINAL`` passes. The candidate ids are read once,
@@ -3972,13 +3987,13 @@ def _session_aggregate_source_sql(
         if anchor_by_session_start
         else ""
     )
-    # A total_cost/total_tokens filter selects on a member usage sum, so it
-    # turns the member pass on whatever the caller asked for.
-    needs_member_usage = member_usage or _session_filters_need_member_usage(filters)
-    # With the member pass, the HAVING on cost/tokens (and every other
-    # aggregate filter, to keep one clause) applies after the usage join.
+    # Only the caller decides. A total_cost/total_tokens filter never turns the
+    # member pass on here: membership filters keep the root-span totals, and
+    # only the background Sessions chart (which asks for it) counts member
+    # spans. With the member pass, the aggregate filters (all of them, to
+    # keep one clause) apply after the usage join.
     root_having_clauses = [anchor_having] if anchor_having else []
-    if having_clause and not needs_member_usage:
+    if having_clause and not member_usage:
         root_having_clauses.append(having_clause)
     having_fragment = (
         "HAVING " + " AND ".join(root_having_clauses) if root_having_clauses else ""
@@ -3996,15 +4011,25 @@ def _session_aggregate_source_sql(
         else ""
     )
     # Root spans alone define membership, start/end/duration, latency, trace
-    # count and error flags. Cost and token sums are not computed here: roots
-    # alone undercount them, so only the member pass below exposes them.
+    # count and error flags. With the member pass, cost and token sums come
+    # from it (roots alone undercount them). Without it, they are root-span
+    # sums, unchanged, so a usage filter keeps its root-span meaning.
+    root_usage_select = (
+        ""
+        if member_usage
+        else """
+        sum(rs.total_tokens) AS session_total_tokens,
+        sum(rs.prompt_tokens) AS session_prompt_tokens,
+        sum(rs.completion_tokens) AS session_completion_tokens,
+        sum(rs.cost) AS session_total_cost,"""
+    )
     root_aggregate = f"""
     SELECT
         {resolved_session_id} AS session_id,
         min(rs.start_time) AS session_start,
         max(if(rs.end_time < rs.start_time, rs.start_time, rs.end_time))
             AS session_end,
-        avg(rs.latency_ms) AS session_avg_latency,
+        avg(rs.latency_ms) AS session_avg_latency,{root_usage_select}
         uniqExact(rs.trace_id) AS session_traces,
         max(toUInt8(upper(rs.status) IN ('ERROR', 'ERRORED', 'FAILED')))
             AS session_has_error,
@@ -4021,7 +4046,7 @@ def _session_aggregate_source_sql(
     {having_fragment}
     """
     session_select = root_aggregate
-    if needs_member_usage:
+    if member_usage:
         member_usage_ctes, session_select = _session_member_usage_sql(
             root_aggregate=root_aggregate,
             root_datetime_fragment=root_datetime_fragment,
@@ -4224,6 +4249,11 @@ def _session_trace_membership_sql(
     selector first evaluates the complete candidate session, then returns the
     original candidate traces belonging to selected sessions.  Returning the
     filtered aggregate's trace array would incorrectly drop such siblings.
+
+    The Sessions eval and annotation charts use this membership, some of
+    them on the request path. It keeps the root-span totals: a total_cost or
+    total_tokens filter is a HAVING on root-span sums, never the member usage
+    pass, which only the background Sessions system chart runs.
     """
 
     source, params = _session_aggregate_source_sql(
@@ -4234,6 +4264,7 @@ def _session_trace_membership_sql(
         include_trace_ids=False,
         candidate_trace_ids_sql=candidate_trace_ids_sql,
         candidate_trace_ids_param=candidate_trace_ids_param,
+        member_usage=False,
     )
     if candidate_trace_ids_sql:
         candidate_clause = (
@@ -5549,7 +5580,7 @@ def read_exact_session_system_graph(
     }.get(metric_id)
     if session_value is None:
         raise ValueError("Unsupported session system metric")
-    member_usage = session_graph_needs_member_usage(
+    member_usage = session_system_graph_needs_member_usage(
         metric_id=metric_id, filters=filters
     )
     # Only an executor that accepts the keyword gets the caps (the worker's
@@ -5755,7 +5786,7 @@ __all__ = [
     "read_exact_session_system_graph",
     "read_exact_system_graph",
     "read_exact_user_system_graph",
-    "session_graph_needs_member_usage",
     "session_graph_reads_lean_roots",
     "session_graph_root_estimate_sql",
+    "session_system_graph_needs_member_usage",
 ]
