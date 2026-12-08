@@ -540,14 +540,8 @@ def _touch(session: RlSession) -> RlSession:
 
 
 def _open(trial: Trial, evaluation: RlEvaluation, playable) -> RlSession:
-    """The trial's session: the one kept from a wait for capacity, else a new one."""
-    session = trial.session
-    if (
-        session is not None
-        and session.state == RlSession.State.OPEN
-        and session.expires_at > timezone.now()
-    ):
-        return session
+    """A new session for this attempt. A claimed trial never carries one: every wait and retry
+    hands the trial back with its session cleared."""
     try:
         session = rl_sessions.open_session_for(
             playable,

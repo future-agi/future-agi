@@ -323,7 +323,8 @@ class _EvaluationView(_TrainerView):
     def handle_exception(self, exc):
         response = super().handle_exception(exc)
         if isinstance(exc, HostedHarnessError):
-            # A daily cap names when a place frees up; a target's lifetime cap never frees.
+            # A daily cap names when a place frees up; a target's lifetime cap never frees, so
+            # the default Retry-After _TrainerView puts on every 429 is taken off it.
             for name, value in exc.headers().items():
                 response[name] = value
             if exc.code == "evaluation_target_cap" and response.has_header(

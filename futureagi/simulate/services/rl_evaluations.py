@@ -315,7 +315,9 @@ def start_evaluation(
             "evaluation_too_large",
             f"test tasks x trials must not exceed {limit}; ask for fewer trials.",
         )
-    if mode == HOSTED_AGENT and target.lock is None:
+    # Checked before anything is written, so a hosted_agent evaluation never commits without one.
+    hosted_lock = target.lock if mode == HOSTED_AGENT else None
+    if mode == HOSTED_AGENT and hosted_lock is None:
         raise _refuse(
             "environment_not_found",
             "A locked environment is required.",
@@ -392,14 +394,8 @@ def start_evaluation(
             from simulate.services.rl_test_trials import begin
 
             begin(evaluation, target.test_keys, target.unserved)
-    if mode == HOSTED_AGENT:
-        if target.lock is None:
-            raise _refuse(
-                "environment_not_found",
-                "A locked environment is required.",
-                404,
-            )
-        _launch_hosted(request, evaluation, target.lock)
+    if hosted_lock is not None:
+        _launch_hosted(request, evaluation, hosted_lock)
     return evaluation, True
 
 
