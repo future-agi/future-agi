@@ -724,12 +724,10 @@ const AddProviderDialog = ({
   useEffect(() => {
     if (!open || !isEditMode || !provider) return;
     if (apiKey.trim()) return;
-    // System One is never probed, here or by the key effect.
     if (
       isAwsAuth ||
       isVertexAuth ||
       requiresDeploymentIds ||
-      isSystemOne ||
       provider.name === "vertex"
     )
       return;
@@ -742,6 +740,18 @@ const AddProviderDialog = ({
     if (
       comparablePathPrefix(apiPathPrefix, apiFormat) !==
       comparablePathPrefix(savedDestination.current?.apiPathPrefix, apiFormat)
+    )
+      return;
+    // Nor at a new base URL or API format, which move the key as a new prefix
+    // does, nor in a format without the prefix field (System One is never
+    // probed). A by-name fetch lists at the saved base URL and format, so it
+    // would show their models under the new ones.
+    const saved = savedDestination.current;
+    if (
+      !saved ||
+      apiFormat !== "openai" ||
+      apiFormat !== saved.apiFormat ||
+      comparableBaseUrl(baseUrl) !== comparableBaseUrl(saved.baseUrl)
     )
       return;
 
@@ -773,7 +783,8 @@ const AddProviderDialog = ({
     isVertexAuth,
     requiresDeploymentIds,
     // The key effect clears the flag whenever it runs with a blank key, so
-    // this one runs on all of its deps too, after it, and holds again.
+    // this one runs on all of its deps too, after it, and holds again while
+    // the refetch is still due.
     baseUrl,
     apiFormat,
   ]);
