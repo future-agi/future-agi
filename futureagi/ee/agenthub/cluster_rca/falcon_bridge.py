@@ -79,8 +79,8 @@ def _resolve_cluster(
 
 
 def _access_has_ended(
-    access_ended: Optional[threading.Event],
-    access_refused: Optional[AccessRefused],
+    access_ended: threading.Event | None,
+    access_refused: AccessRefused | None,
 ) -> bool:
     """Whether the run may no longer store its result.
 
@@ -111,8 +111,8 @@ def _persist_synthesis(
     error_count_at_run: int,
     trace: list[dict] | None,
     *,
-    access_ended: Optional[threading.Event] = None,
-    access_refused: Optional[AccessRefused] = None,
+    access_ended: threading.Event | None = None,
+    access_refused: AccessRefused | None = None,
 ) -> bool:
     """Cache the synthesis + investigation trail onto the cluster row (the
     headline card reads the synthesis; the Analyze tab replays the trail).
@@ -163,8 +163,8 @@ def persist_run_result(
     error_count_at_run: int,
     trace: list[dict] | None,
     *,
-    access_ended: Optional[threading.Event] = None,
-    access_refused: Optional[AccessRefused] = None,
+    access_ended: threading.Event | None = None,
+    access_refused: AccessRefused | None = None,
 ) -> bool:
     """The post-run persist step, lifted out of ``run_agent`` so a test can
     drive the same call the worker thread makes rather than reaching for the
@@ -196,8 +196,8 @@ def persist_result_if_diagnosis(
     error_count_at_run: int,
     trace: list[dict] | None,
     *,
-    access_ended: Optional[threading.Event] = None,
-    access_refused: Optional[AccessRefused] = None,
+    access_ended: threading.Event | None = None,
+    access_refused: AccessRefused | None = None,
 ) -> bool:
     """Store a run's synthesis unless the run never reasoned one out.
 
@@ -242,7 +242,7 @@ def _bill_cost_from_thread(
     organization: Any,
     cost_usd: float,
     *,
-    source_id: Optional[str] = None,
+    source_id: str | None = None,
     stopped: bool = False,
 ) -> None:
     """Emit the AI-credit usage event for a cluster-analysis run's spend.
@@ -398,10 +398,10 @@ async def run_cluster_rca(
     stop_event = threading.Event()
     access_ended = threading.Event()
     _task = asyncio.current_task()
-    access_refused: Optional[AccessRefused] = getattr(
+    access_refused: AccessRefused | None = getattr(
         _task, "_run_access_refused", None
     )
-    source_id: Optional[str] = getattr(_task, "_run_source_id", None)
+    source_id: str | None = getattr(_task, "_run_source_id", None)
     if _task is not None:
         _task._rca_stop_event = stop_event
         _task._rca_access_ended = access_ended  # type: ignore[attr-defined]
@@ -443,7 +443,7 @@ async def run_cluster_rca(
         # ids, then hop onto the loop thread-safely for live streaming. A step
         # (``tool_call``) then waits for its start frame's check.
         nonlocal call_counter, open_call_id
-        step_checked: Optional[threading.Event] = None
+        step_checked: threading.Event | None = None
         if event_type == "reasoning":
             _rsn = payload.get("reasoning") or payload.get("content")
             if _rsn:

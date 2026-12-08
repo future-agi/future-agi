@@ -2,7 +2,7 @@ import asyncio
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any
+from typing import Any, cast
 from urllib.parse import parse_qs
 
 import structlog
@@ -662,7 +662,7 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             [
                 User.objects.filter(pk=self.user.pk),
                 OrganizationMembership._base_manager.filter(
-                    user=self.user, organization_id=self.organization_id
+                    user=self.user, organization_id=cast(str, self.organization_id)
                 ),
             ]
         )
@@ -916,7 +916,7 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         result = None
         save_task = None
         usage_task = None
-        pending_updates = {}
+        pending_updates: dict[str, Any] = {}
 
         async def bill_once(turn):
             nonlocal usage_task
@@ -1389,7 +1389,10 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         )
         try:
             validate_saml_credential(
-                token_row, str(user.id), now=timezone.now(), transport="websocket"
+                dict(token_row) if token_row is not None else None,
+                str(user.id),
+                now=timezone.now(),
+                transport="websocket",
             )
         except SamlCredentialInvalid:
             return False
