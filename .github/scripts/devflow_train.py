@@ -858,6 +858,8 @@ def member_view(node: dict, required: list, train_login: str | None = None) -> d
             reviews, author, assigned_reviewer(node), node.get("_permissions") or {}
         ),
         "checks": check_states(head_contexts(node), required),
+        # attach_checks read them (needs_checks); else they read as missing.
+        "checks_read": "_check_runs" in node,
         "checks_done_at": checks_done_at(head_contexts(node), required),
         "rollup_state": rollup_state(node),
         # Both sides of a rename (GitHub.attach_rename_sources).
@@ -2286,6 +2288,8 @@ def rollup_view(node: dict, cfg: Config, required: list) -> dict | None:
         },
         "app_approved": bool(cfg.approver) and "bot:" + cfg.approver in approvals,
         "checks": check_states(head_contexts(node), required),
+        # attach_checks read them (needs_checks); else they read as missing.
+        "checks_read": "_check_runs" in node,
         "failed_at": failed_at(head_contexts(node), required),
         "rollup_state": rollup_state(node),
         "removals": len(removals),
@@ -2464,6 +2468,18 @@ def plan(
             )
             m["labels"] = m["labels"] - {RED_LABEL}
         reason = exclusion(m, cfg, reserved, dev_sha)
+        if (
+            isinstance(reason, str)
+            and reason.startswith(CHECKS_NOT_GREEN)
+            and not m.get("checks_read", True)
+            and m["rollup_state"] == "SUCCESS"
+        ):
+            # needs_checks skipped the read because a later rule holds it
+            # (a release-please file, a solo marker): name that rule, not
+            # "missing" checks. Only a holding reason; never an Alone one.
+            behind = exclusion({**m, "checks": dict.fromkeys(m["checks"], "success")}, cfg, reserved, dev_sha)
+            if behind is not None and not isinstance(behind, Alone):
+                reason = behind
         if m["number"] in held:
             reason = f"held: base red (rollup #{held[m['number']]})"
         clash = migration_clash(m, claims)
