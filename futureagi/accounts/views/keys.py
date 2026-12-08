@@ -200,7 +200,7 @@ class SecretKeyAPIViewSet(ViewSet):
                 .filter(deleted=False)
                 .exclude(type__in=("ingest", "platform_emit"))
                 .select_related("user", "minted_by")
-                .order_by(order_by)
+                .order_by(order_by, "id")
             )
 
             if search:
