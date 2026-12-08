@@ -148,11 +148,11 @@ const ACTION_ITEMS = [
     icon: "solar:pen-new-square-linear",
     spanTypes: ["llm"],
   },
-  // {
-  //   id: "playground",
-  //   label: "Iterate in agent playground",
-  //   icon: "solar:gamepad-linear",
-  // },
+  {
+    id: "playground",
+    label: "Iterate in agent playground",
+    icon: "solar:gamepad-linear",
+  },
   { id: "tags", label: "Add Tags", icon: "solar:tag-linear" },
   { id: "annotate", label: "Annotate", icon: "solar:chat-round-line-linear" },
   {
@@ -1208,7 +1208,12 @@ const TraceDetailDrawerV2 = ({
         }
         case "playground":
           if (traceId) {
-            createGraphFromTrace({ trace_id: traceId });
+            // A trace id can be held by several projects: build from this
+            // drawer's copy, as its detail read is pinned.
+            createGraphFromTrace({
+              trace_id: traceId,
+              ...(projectId && { project_id: projectId }),
+            });
           }
           break;
         case "tags":

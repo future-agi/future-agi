@@ -952,6 +952,43 @@ class TestSimulationAnalyticsView:
         assert eval_averages["avg_fluency"] == 0.85
 
     @pytest.mark.parametrize(
+        ("output_type", "outputs", "expected"),
+        [
+            ("Pass/Fail", (None, "Not applicable"), None),
+            ("score", (None, "Not applicable"), None),
+            ("Pass/Fail", ("Passed", "Not applicable", "Failed"), 50.0),
+            ("score", (0.5, None, 1.0), 75.0),
+            ("Pass/Fail", ("Failed", "Failed"), 0.0),
+        ],
+    )
+    def test_eval_average_counts_only_graded_results(
+        self, sdk_client, test_execution, scenario, output_type, outputs, expected
+    ):
+        for output in outputs:
+            CallExecution.objects.create(
+                test_execution=test_execution,
+                scenario=scenario,
+                status="completed",
+                eval_outputs={
+                    "eval-1": {
+                        "name": "Accuracy",
+                        "output_type": output_type,
+                        "output": output,
+                    },
+                },
+            )
+
+        response = sdk_client.get(
+            ANALYTICS_URL, {"execution_id": str(test_execution.id)}
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        average = response.json()["result"]["eval_averages"]["avg_accuracy"]
+        assert average == expected
+        if expected is not None:
+            assert isinstance(average, float)
+
+    @pytest.mark.parametrize(
         ("eval_rows", "expected_json"),
         [
             (
@@ -1043,7 +1080,7 @@ class TestSimulationAnalyticsView:
                     ("eval-shared", "Tone", "score", None, None, 0),
                     ("eval-other", "Accuracy", "score", 82.5, None, 0),
                 ],
-                '{"avg_tone":0,"avg_accuracy":82.5}',
+                '{"avg_tone":null,"avg_accuracy":82.5}',
             ),
             (
                 [
@@ -1760,6 +1797,84 @@ class TestAdditionalCoverage:
         assert "eval_explanation_summary" in result
         assert result["eval_explanation_summary"] == {"summary": "test summary data"}
         assert result["eval_explanation_summary_status"] == "completed"
+
+    @pytest.mark.parametrize(
+        ("summary_status", "requested"),
+        [
+            ("pending", False),
+            ("running", True),
+            ("completed", True),
+            ("failed", True),
+        ],
+    )
+    @pytest.mark.parametrize(
+        "url", [RUNS_URL, ANALYTICS_URL], ids=["runs", "analytics"]
+    )
+    def test_summary_says_whether_anyone_asked_for_it(
+        self, sdk_client, test_execution, call_execution, url, summary_status, requested
+    ):
+        """A run's summary is made only when a person asks for it in the app.
+        "pending" means nobody has asked since the run last changed, so a
+        script waiting on it would wait forever; the answer says so."""
+        test_execution.eval_explanation_summary_status = summary_status
+        # A job that is alive: asked for just now.
+        test_execution.eval_explanation_summary_last_updated = timezone.now()
+        test_execution.save(
+            update_fields=[
+                "eval_explanation_summary_status",
+                "eval_explanation_summary_last_updated",
+            ]
+        )
+        with (
+            patch(
+                "sdk.views.analytics._get_eval_configs_with_template"
+            ) as mock_configs,
+            patch("sdk.views.analytics._get_completed_call_executions"),
+            patch("sdk.views.analytics._build_template_statistics"),
+            patch(
+                "sdk.views.analytics._calculate_final_template_summaries",
+                return_value=[],
+            ),
+        ):
+            mock_configs.return_value = MagicMock(
+                filter=MagicMock(return_value=MagicMock())
+            )
+            response = sdk_client.get(
+                url, {"execution_id": str(test_execution.id), "summary": "true"}
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        assert result["eval_explanation_summary_status"] == summary_status
+        assert result["eval_explanation_summary_requested"] is requested
+
+    def test_a_script_can_ask_for_the_summary_with_its_api_keys(
+        self, sdk_client, test_execution
+    ):
+        """No SDK method starts the summary; a script with the SDK's API keys
+        asks for it through the same refresh route the app's button calls."""
+        test_execution.eval_explanation_summary_status = "pending"
+        test_execution.save(update_fields=["eval_explanation_summary_status"])
+        with patch(
+            "simulate.tasks.eval_summary_tasks.run_eval_summary_task.apply_async"
+        ) as queued:
+            response = sdk_client.post(
+                f"/simulate/test-executions/{test_execution.id}"
+                "/eval-explanation-summary/refresh/",
+                {},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        test_execution.refresh_from_db()
+        # The job is handed the press's stamp, the one it claims by.
+        queued.assert_called_once_with(
+            args=(
+                str(test_execution.id),
+                test_execution.eval_explanation_summary_last_updated.isoformat(),
+            )
+        )
+        assert test_execution.eval_explanation_summary_status == "running"
 
     def test_pagination_page_2_returns_different_data(
         self, sdk_client, run_test, scenario, db
