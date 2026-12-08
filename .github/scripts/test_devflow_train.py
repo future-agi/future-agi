@@ -2028,6 +2028,12 @@ class RedHandling(unittest.TestCase):
             "red",
             "the echoed step script names the group with $failed, not a number",
         )
+        # A dead service fails the retry too: infra in the tail keeps the re-run.
+        reset = "2026-12-07T19:21:59.0000000Z read tcp 10.1.0.4:443: connection reset by peer\n"
+        self.assertEqual(
+            train.classify_failure(self.shard_logs(self.SHARD_HEAD + self.RETRY + self.TAIL + reset), sigs),
+            "red",
+        )
         # The infra signatures still read only the tail.
         rate = "2026-12-07T19:10:00.0000000Z Error response from daemon: toomanyrequests: rate limit\n"
         self.assertEqual(train.classify_failure([rate + self.TAIL], sigs), "red")
@@ -4136,6 +4142,14 @@ class StuckQueue(unittest.TestCase):
         ):
             train.execute(self.plan(95), live, {})
         self.assertTrue(any("stuck alert #6449 not posted" in c.args[0] for c in printed.call_args_list))
+        # A broken HTTP answer is not an OSError: it must not stop the loop either.
+        live = train.Live("o/r", FakeGitHub({}), FakeGitHub({}), cfg())
+        with (
+            mock.patch.dict(os.environ, self.SLACK),
+            mock.patch.object(train, "post_slack", side_effect=train.http.client.IncompleteRead(b"")),
+            mock.patch("builtins.print"),
+        ):
+            train.execute(self.plan(95), live, {})
 
     def test_the_queue_query_reads_the_group_commit(self):
         self.assertIn("headCommit { oid committedDate }", train.queue_query())

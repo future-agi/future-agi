@@ -1142,19 +1142,25 @@ def retry_failed(log: str) -> bool:
 
 def classify_failure(logs: list, signatures: list) -> str:
     """'test' if a failed job's full log shows its failed tests failed again
-    on the in-job retry (retry_failed): the same head repeats that red, whatever
-    else failed (a derived job such as the terminal inventory goes red with
-    the shard). Else 'infra' only if there are failed jobs and every one is
-    infra: its last LOG_TAIL_LINES lines match rate_limit, or an infra class
-    and no permanent entry (a 429 also matches the permanent 4xx rule, so
-    rate_limit wins). Else 'red'."""
-    if any(retry_failed(log) for log in logs):
+    on the in-job retry (retry_failed) and its tail matches no infra
+    signature (a dead service fails the retry too): the same head repeats
+    that red, whatever else failed (a derived job such as the terminal
+    inventory goes red with the shard). Else 'infra' only if there are
+    failed jobs and every one is infra: its last LOG_TAIL_LINES lines match
+    rate_limit, or an infra class and no permanent entry (a 429 also matches
+    the permanent 4xx rule, so rate_limit wins). Else 'red'."""
+    tails = [
+        {cls for _, cls, rx in signatures if rx.search("\n".join(log.splitlines()[-LOG_TAIL_LINES:]))}
+        for log in logs
+    ]
+    if any(
+        retry_failed(log) and not classes & (INFRA_CLASSES | {"rate_limit"})
+        for log, classes in zip(logs, tails)
+    ):
         return "test"
     if not logs:
         return "red"
-    for log in logs:
-        tail = "\n".join(log.splitlines()[-LOG_TAIL_LINES:])
-        classes = {cls for _, cls, rx in signatures if rx.search(tail)}
+    for classes in tails:
         if "rate_limit" in classes:
             continue
         if not (classes & INFRA_CLASSES) or "permanent" in classes:
@@ -3001,7 +3007,7 @@ class Live:
                     f" for its checks since its group commit `{(entry['oid'] or '')[:12]}`."
                     f" A run may have failed to start. https://github.com/{self.repo}/pull/{entry['pr']}",
                 )
-            except (OSError, ValueError) as err:
+            except (*WRITE_ERRORS, ValueError) as err:
                 print(f"::warning::stuck alert #{entry['pr']} not posted: {err}", flush=True)
 
     def label(self, pr: int, name: str):
