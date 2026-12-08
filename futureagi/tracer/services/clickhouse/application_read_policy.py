@@ -18,12 +18,12 @@ from contextvars import ContextVar
 _application_read = ContextVar("application_analytics_read", default=False)
 # A statement whose caller explicitly asked for a server execution cap
 # (``AnalyticsQueryService.execute_ch_query(server_execution_cap_ms=...)``).
-_application_read_execution_cap_ms = ContextVar(
+_application_read_execution_cap_ms: ContextVar[int | None] = ContextVar(
     "application_read_execution_cap_ms", default=None
 )
 # A statement whose caller explicitly asked for a server row-read cap
 # (``AnalyticsQueryService.execute_ch_query(server_rows_to_read_cap=...)``).
-_application_read_rows_to_read_cap = ContextVar(
+_application_read_rows_to_read_cap: ContextVar[int | None] = ContextVar(
     "application_read_rows_to_read_cap", default=None
 )
 

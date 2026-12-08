@@ -3093,10 +3093,21 @@ def session_system_graph_needs_member_usage(
     return _session_system_graph_filters_need_member_usage(filters)
 
 
+def _registered_int_setting(name: str) -> int:
+    """Read one registered runtime numeric setting at call time.
+
+    Settings import parsed and range-checked it (``runtime_setting_specs``),
+    so it is always present; reading it by name lets ``override_settings``
+    apply.
+    """
+
+    return int(getattr(settings, name))
+
+
 def _session_member_rows_to_read_cap() -> int:
     """``max_rows_to_read`` of a statement carrying the member usage pass."""
 
-    return int(settings.EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ)
+    return _registered_int_setting("EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ")
 
 
 def _session_member_execution_cap_ms() -> int:
@@ -3108,7 +3119,7 @@ def _session_member_execution_cap_ms() -> int:
     ``read_exact_session_system_graph``).
     """
 
-    return int(settings.EXACT_GRAPH_SESSION_MEMBER_MAX_EXECUTION_MS)
+    return _registered_int_setting("EXACT_GRAPH_SESSION_MEMBER_MAX_EXECUTION_MS")
 
 
 def _session_member_slot_seconds() -> int:
@@ -4044,7 +4055,7 @@ def _session_aggregate_source_sql(
     {session_id_fragment}
     GROUP BY session_id
     {having_fragment}
-    """
+    """  # noqa: S608 - code-built fragments; every value is a bound parameter
     session_select = root_aggregate
     if member_usage:
         member_usage_ctes, session_select = _session_member_usage_sql(
@@ -4132,7 +4143,7 @@ def _session_member_usage_sql(
               AND snapshot_members.is_deleted = 0
               AND snapshot_members.trace_session_id !=
                   toUUID('00000000-0000-0000-0000-000000000000')
-    """
+    """  # noqa: S608 - code-built fragments; every value is a bound parameter
     coverage = usage_coverage_sql(
         attrs=member_attrs, prefix="member_rs.", include_summary=True
     )
@@ -4194,7 +4205,7 @@ def _session_member_usage_sql(
             sum(usage_completion_tokens) AS member_completion_tokens
         FROM session_member_trace_usage
         GROUP BY member_session_id
-    )"""
+    )"""  # noqa: S608 - code-built fragments; every value is a bound parameter
     passthrough = ""
     if include_messages:
         passthrough += (
@@ -4224,14 +4235,14 @@ def _session_member_usage_sql(
     FROM ({root_aggregate}) AS root_sessions
     LEFT JOIN session_member_usage AS member_usage
       ON root_sessions.session_id = member_usage.member_session_id
-    """
+    """  # noqa: S608 - code-built fragments; every value is a bound parameter
     if not having_clause:
         return member_usage_ctes, joined
     return member_usage_ctes, f"""
     SELECT *
     FROM ({joined}) AS session_member_usage_rows_filtered
     WHERE {having_clause}
-    """
+    """  # noqa: S608 - code-built fragments; every value is a bound parameter
 
 
 def _session_trace_membership_sql(

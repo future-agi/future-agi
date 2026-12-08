@@ -238,11 +238,18 @@ def test_member_usage_is_joined_onto_the_root_aggregate_by_session_id():
         assert column in compact, column
 
 
+# The member pass's own relation and alias names, matched as whole
+# identifiers: the trace membership statement has its own, unrelated
+# ``candidate_member_*`` names (``candidate_member_ts_survivor_map``, ...).
 _MEMBER_PASS_MARKERS = (
-    "session_member_usage",
     "member_physical_session_ids",
+    "member_session_remap_candidate_array",
     "member_ts_survivor_map",
+    "member_ts_remap",
+    "session_member_usage_rows",
     "session_member_trace_usage",
+    "session_member_usage",
+    "member_usage_present",
 )
 _ROOT_USAGE_SUMS = (
     "sum(rs.total_tokens) AS session_total_tokens",
@@ -258,7 +265,7 @@ _USAGE_FILTER_COLUMNS = {
 
 def _assert_root_only(sql):
     for marker in _MEMBER_PASS_MARKERS:
-        assert marker not in sql, marker
+        assert not re.search(rf"\b{marker}\b", sql), marker
     for root_sum in _ROOT_USAGE_SUMS:
         assert root_sum in sql, root_sum
 
@@ -957,10 +964,14 @@ def test_a_slot_timeout_must_be_a_positive_int(timeout):
 # ---------------------------------------------------------------------------
 
 
-def _run_worker(monkeypatch, outcome):
+def _run_worker(monkeypatch, outcome, *, start="started"):
     from tracer.tasks import exact_aggregation
 
     finished, published = [], []
+    # The worker first promotes and admits its claim; "started" reaches the
+    # read, "deferred" and anything else return before it.
+    monkeypatch.setattr(exact_aggregation, "start_exact_refresh", lambda *_: start)
+    # The lease-renewal thread renews through this between reads.
     monkeypatch.setattr(exact_aggregation, "activate_exact_refresh", lambda *_: True)
     monkeypatch.setattr(exact_aggregation, "refresh_claim_is_current", lambda *_: True)
     monkeypatch.setattr(
@@ -1015,3 +1026,37 @@ def test_a_real_failure_still_fails_the_refresh(monkeypatch):
 
     assert published == []
     assert finished == [False]
+
+
+def test_a_successful_read_publishes_and_finishes_succeeded(monkeypatch):
+    worker, finished, published = _run_worker(monkeypatch, {"data": []})
+
+    worker(
+        namespace="observe-session-system-graph",
+        identity={"project_id": PROJECT},
+        refresh_token="token",
+    )
+
+    assert len(published) == 1
+    assert finished == [True]
+
+
+@pytest.mark.parametrize(
+    ("start", "expected"),
+    [("deferred", [True]), ("not_current", [False]), ("error", [False])],
+)
+def test_an_unstarted_refresh_never_reads(monkeypatch, start, expected):
+    # Busy and deferred both release without a failed state; a claim that is
+    # not current or failed to start keeps the existing failed path.
+    worker, finished, published = _run_worker(
+        monkeypatch, AssertionError("must not read"), start=start
+    )
+
+    worker(
+        namespace="observe-session-system-graph",
+        identity={"project_id": PROJECT},
+        refresh_token="token",
+    )
+
+    assert published == []
+    assert finished == expected
