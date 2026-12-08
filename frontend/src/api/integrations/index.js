@@ -119,7 +119,11 @@ export const useGitHubConnection = (options = {}) =>
     ...options,
   });
 
-export const useSourceRepositories = (connectionId, query, options = {}) =>
+export const useSourceRepositories = (
+  connectionId,
+  query,
+  { enabled = true, ...options } = {},
+) =>
   useQuery({
     queryKey: [
       ...integrationKeys.all,
@@ -132,14 +136,18 @@ export const useSourceRepositories = (connectionId, query, options = {}) =>
         params: { q: query },
       }),
     select: (response) => response.data?.result?.repositories ?? [],
-    enabled: !!connectionId && (options.enabled ?? true),
+    enabled: !!connectionId && enabled,
     staleTime: 1000 * 60,
     retry: retryUnlessGone,
     refetchOnWindowFocus: false,
     ...options,
   });
 
-export const useSourceBranches = (connectionId, repositoryId, options = {}) =>
+export const useSourceBranches = (
+  connectionId,
+  repositoryId,
+  { enabled = true, ...options } = {},
+) =>
   useQuery({
     queryKey: [
       ...integrationKeys.all,
@@ -152,7 +160,7 @@ export const useSourceBranches = (connectionId, repositoryId, options = {}) =>
         endpoints.integrations.connections.branches(connectionId, repositoryId),
       ),
     select: (response) => response.data?.result?.branches ?? [],
-    enabled: !!connectionId && !!repositoryId && (options.enabled ?? true),
+    enabled: !!connectionId && !!repositoryId && enabled,
     staleTime: 1000 * 60,
     retry: retryUnlessGone,
     refetchOnWindowFocus: false,

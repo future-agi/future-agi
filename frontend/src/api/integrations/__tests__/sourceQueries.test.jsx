@@ -25,6 +25,7 @@ vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 import {
   integrationKeys,
   useDeleteConnection,
+  useSourceBranches,
   useSourceRepositories,
 } from "../index";
 
@@ -80,6 +81,28 @@ describe("GitHub source queries", () => {
     await act(async () => {
       window.dispatchEvent(new Event("focus"));
       document.dispatchEvent(new Event("visibilitychange"));
+    });
+
+    expect(mocks.get).not.toHaveBeenCalled();
+  });
+
+  it("waits while the connection is refreshing", () => {
+    mocks.get.mockResolvedValue({ data: {} });
+    const { Wrapper } = setup();
+
+    renderHook(() => useSourceRepositories(OLD_ID, "", { enabled: false }), {
+      wrapper: Wrapper,
+    });
+
+    expect(mocks.get).not.toHaveBeenCalled();
+  });
+
+  it("does not load branches before a repository is picked", () => {
+    mocks.get.mockResolvedValue({ data: {} });
+    const { Wrapper } = setup();
+
+    renderHook(() => useSourceBranches(LIVE_ID, undefined, { enabled: true }), {
+      wrapper: Wrapper,
     });
 
     expect(mocks.get).not.toHaveBeenCalled();
