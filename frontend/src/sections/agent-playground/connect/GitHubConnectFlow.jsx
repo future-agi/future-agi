@@ -629,7 +629,7 @@ export default function GitHubConnectFlow({
   const scanError = scanFailed?.key === sourceKey ? scanFailed.detail : null;
 
   const subfolderError =
-    manual && !isValidSubfolder(subfolder)
+    scanCurrent && manual && !isValidSubfolder(subfolder)
       ? "Enter a path inside the repository, like agents/support."
       : null;
   const chosenFolder = normalizeSubfolder(

@@ -417,7 +417,17 @@ describe("code build entry selection", () => {
     expect(soleScannedEntry(nestedScan, parentAgent, "github")).toBeNull();
   });
 
-  it("refuses two agents sharing the same subfolder, repo root, or uploaded archive", () => {
+  it("refuses a subfolder when another scanned agent has an entry under it without a subfolder", () => {
+    const billing = { name: "billing", subfolder: "agents/billing", entry: "agents/billing/agent.py" };
+    const scan = foundScan([
+      { name: "other", subfolder: "", entry: "agents/billing/run.py" },
+      billing,
+    ]);
+
+    expect(soleScannedEntry(scan, billing, "github")).toBeNull();
+  });
+
+  it("refuses two agents sharing the same subfolder or uploaded archive", () => {
     const sameFolder = foundScan([
       { name: "a", subfolder: "agents/billing", entry: "agents/billing/a.py" },
       { name: "b", subfolder: "agents/billing", entry: "agents/billing/b.py" },
