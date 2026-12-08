@@ -5,16 +5,20 @@ from datetime import datetime, timedelta
 from unittest.mock import patch
 
 import pytest
+from django.contrib.auth.hashers import check_password
 from django.contrib.auth.tokens import (
     PasswordResetTokenGenerator,
     default_token_generator,
 )
+from django.core.cache import cache
 from django.utils import timezone
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 from rest_framework import status
 
+from accounts.authentication import decrypt_message
 from accounts.models import User
+from accounts.models.auth_token import AuthToken
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.utils import build_invite_accept_link
 from accounts.views.signup import account_activation_token
@@ -136,19 +140,67 @@ class TestInviteLinkWindow:
         invitee.refresh_from_db()
         assert invitee.is_active is False
 
-    def test_reset_and_activation_tokens_keep_their_window(self, invitee):
-        from accounts.invite_tokens import invite_token_generator
+    def test_an_issued_reset_link_keeps_its_two_day_window(self, api_client, user):
+        cache.delete_many(["rate_limit_127.0.0.1", "rate_limit_requests_127.0.0.1"])
+        with (
+            patch("accounts.views.signup.is_oss", return_value=False),
+            patch("accounts.views.signup.track_mixpanel_event"),
+            patch("accounts.views.signup.email_helper") as mail,
+        ):
+            issued = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": user.email},
+                format="json",
+            )
+        assert issued.status_code == status.HTTP_200_OK, issued.content
+        sent = mail.call_args[0][2]
+        url = f"/accounts/password-reset-confirm/{sent['uid']}/{sent['token']}/"
+        reset_row_id = decrypt_message(sent["token"])["id"]
 
-        with _minted_days_ago(2):
-            recent_reset = default_token_generator.make_token(invitee)
-            recent_activation = account_activation_token.make_token(invitee)
+        # Past two days, though still inside an invite's window.
+        AuthToken.objects.filter(id=reset_row_id).update(
+            last_used_at=timezone.now() - timedelta(days=2, hours=1)
+        )
+        late = api_client.post(url, ACCEPT_BODY, format="json")
+
+        assert late.status_code == status.HTTP_403_FORBIDDEN, late.content
+        assert late.json()["message"] == "Token has expired."
+        assert AuthToken.objects.get(id=reset_row_id).is_active is True
+        user.refresh_from_db()
+        assert check_password("testpassword123", user.password)
+
+        AuthToken.objects.filter(id=reset_row_id).update(
+            last_used_at=timezone.now() - timedelta(days=1, hours=23)
+        )
+        in_time = api_client.post(url, ACCEPT_BODY, format="json")
+
+        assert in_time.status_code == status.HTTP_200_OK, in_time.content
+        user.refresh_from_db()
+        assert check_password(ACCEPT_BODY["new_password"], user.password)
+
+    def test_an_activation_link_keeps_its_window(self, api_client, db):
+        cache.clear()
+        signup = User.objects.create_user(
+            email="window-signup@futureagi.com",
+            password="testpassword123",
+            name="Window Signup",
+            is_active=False,
+        )
+        uid = urlsafe_base64_encode(force_bytes(signup.pk))
+        # Five days is past the activation window, though inside an invite's.
         with _minted_days_ago(5):
-            old_reset = default_token_generator.make_token(invitee)
-            old_activation = account_activation_token.make_token(invitee)
+            expired = account_activation_token.make_token(signup)
+        with _minted_days_ago(2):
+            recent = account_activation_token.make_token(signup)
 
-        assert default_token_generator.check_token(invitee, recent_reset)
-        assert account_activation_token.check_token(invitee, recent_activation)
-        assert not default_token_generator.check_token(invitee, old_reset)
-        assert not account_activation_token.check_token(invitee, old_activation)
-        # The same 5-day-old token still opens an invite.
-        assert invite_token_generator.check_token(invitee, old_reset)
+        late = api_client.get(f"/accounts/activate/{uid}/{expired}/")
+
+        assert late.status_code == status.HTTP_400_BAD_REQUEST
+        signup.refresh_from_db()
+        assert signup.is_active is False
+
+        in_time = api_client.get(f"/accounts/activate/{uid}/{recent}/")
+
+        assert in_time.status_code == status.HTTP_200_OK
+        signup.refresh_from_db()
+        assert signup.is_active is True
