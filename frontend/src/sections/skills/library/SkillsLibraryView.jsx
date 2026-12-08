@@ -32,8 +32,10 @@ import { DataTable, DataTablePagination } from "src/components/data-table";
 import ContentSkeleton from "src/components/content-skeleton";
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
+import FilterTrigger from "src/components/filter/FilterTrigger";
 import { dsSize } from "src/theme/ds-tokens";
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
+import { typography } from "src/theme/typography";
 import { usePreviewState } from "src/sections/skills/components/SkillsStatePreview";
 import {
   FRONTMATTER_KEY_PATTERN,
@@ -45,7 +47,8 @@ import {
 import NewSkillDialog from "./NewSkillDialog";
 import ImportSkillsDialog from "./ImportSkillsDialog";
 import LibraryEmptyState from "./LibraryEmptyState";
-import LibraryEvidenceFilters, { evidenceParams } from "./LibraryEvidenceFilters";
+import LibraryEvidenceFilters from "./LibraryEvidenceFilters";
+import { EVIDENCE_URL_PARAMS, evidenceParams } from "./libraryEvidence";
 import SkillRowMenu from "./SkillRowMenu";
 import { LibraryLoadsCell } from "../runtime/LinkedLoadsCell";
 import { LOADED_7_DAYS } from "../runtime/runtimeCopy";
@@ -64,19 +67,55 @@ const countFrontmatterTerms = (search) =>
     FRONTMATTER_KEY_PATTERN.test(key),
   ).length;
 
-function ContentHit({ skill }) {
-  const hit = skill.contentMatches?.[0];
-  return hit ? <Typography className="ph-no-capture" variant="s3" sx={{ gridColumn: 1, overflowWrap: 'anywhere' }}>
-    {hit.path} (v{hit.version}): {hit.snippet}
-  </Typography> : null;
-}
-ContentHit.propTypes = { skill: PropTypes.object.isRequired };
+// A file-text match takes up to two s3 lines under the description in the table.
+const MATCH_LINES = 2;
+const MATCH_ROW_HEIGHT =
+  ROW_HEIGHT.twoLine + MATCH_LINES * parseInt(typography.s3.lineHeight, 10);
 
-// File-text search can leave out a whole skill; the notice gives the count only.
+// A file-text search row's match: the file, its version and the masked
+// snippet, rendered as plain text. ph-no-capture keeps the file text out of
+// PostHog autocapture and replay.
+function ContentMatch({ skill, wrap = false }) {
+  const match = skill.contentMatches?.[0];
+  if (!match) return null;
+  return (
+    <Typography
+      className="ph-no-capture"
+      variant="s3"
+      sx={
+        wrap
+          ? { gridColumn: 1, overflowWrap: "anywhere" }
+          : {
+              display: "-webkit-box",
+              WebkitBoxOrient: "vertical",
+              WebkitLineClamp: MATCH_LINES,
+              overflow: "hidden",
+              overflowWrap: "anywhere",
+            }
+      }
+    >
+      {`${match.path} (v${match.version}): ${match.snippet}`}
+    </Typography>
+  );
+}
+ContentMatch.propTypes = {
+  skill: PropTypes.object.isRequired,
+  wrap: PropTypes.bool,
+};
+
+// File-text search leaves out a skill whose files can't be searched safely.
+// The notice gives the count only, never a file or a reason.
 const contentWithheldNotice = (count) =>
   count === 1
     ? "1 skill could not be searched by file content."
     : `${count} skills could not be searched by file content.`;
+
+// The API's answer when a search would read more than it allows.
+const TOO_BROAD_CODES = [
+  "content_search_too_large",
+  "runtime_read_too_large",
+  "runtime_read_budget_exceeded",
+];
 
 // Below sm each skill is a stacked card: name and menu, description, then one quiet facts line.
 function SkillCard({ skill, onOpen, traces = false }) {
@@ -131,7 +170,7 @@ function SkillCard({ skill, onOpen, traces = false }) {
       >
         {skill.description}
       </Typography>
-      <ContentHit skill={skill} />
+      <ContentMatch skill={skill} wrap />
       <Typography
         variant="s3"
         color="text.secondary"
@@ -177,6 +216,8 @@ SkillCard.propTypes = {
   traces: PropTypes.bool,
 };
 
+// Another workspace or user starts a fresh library: the file-text search, which
+// lives only in memory, and any open dialog never carry over to the new scope.
 export default function SkillsLibraryView() {
   const { canWrite, scopeKey } = useSkillsAccess();
   return <ScopedLibrary key={scopeKey} canWrite={canWrite} />;
@@ -189,6 +230,7 @@ function ScopedLibrary({ canWrite }) {
   const [params, setParams] = useSearchParams();
   const [newTemplate, setNewTemplate] = useState(null);
   const frontmatterOpId = useId();
+  const moreFiltersId = useId();
   const location = useLocation();
   // Returning from draft preservation reopens the same retained migration review.
   const [reopenPlanIds] = useState(() => {
@@ -249,10 +291,14 @@ function ScopedLibrary({ canWrite }) {
   const pageSize = [10, 25, 50, 100].includes(requestedPageSize)
     ? requestedPageSize
     : LIMITS.DEFAULT_PAGE_SIZE;
+  // The applied file-text phrase. Kept out of the URL on purpose.
   const [content, setContent] = useState("");
-  const evidence = evidenceParams(params, traces, content);
-  const [showEvidence, setShowEvidence] = useState(() => Object.keys(evidence).length > 0);
-  const rowHeight = evidence.contentSearch ? ROW_HEIGHT.twoLine * 2 : ROW_HEIGHT.twoLine;
+  const evidence = evidenceParams(params, { traces, content });
+  const evidenceCount = Object.keys(evidence).length;
+  // A link that carries evidence filters opens with them showing.
+  const [moreFiltersOpen, setMoreFiltersOpen] = useState(evidenceCount > 0);
+  // The agent last picked in More filters, so its name survives closing the row.
+  const [chosenAgent, setChosenAgent] = useState(null);
   const query = useSkillsList({
     ...evidence,
     search,
@@ -319,9 +365,14 @@ function ScopedLibrary({ canWrite }) {
   const contentWithheld = previewState
     ? 0
     : query.data?.contentSearchWithheld || 0;
+  const tooBroad = failed && TOO_BROAD_CODES.includes(errorData?.code);
+  const rowHeight = rows.some((skill) => skill.contentMatches?.length)
+    ? MATCH_ROW_HEIGHT
+    : ROW_HEIGHT.twoLine;
   const filtered =
     previewState === "filtered-empty" ||
-    Boolean(search || tag || label || frontmatterKey || Object.keys(evidence).length);
+    Boolean(search || tag || label || frontmatterKey) ||
+    evidenceCount > 0;
   const firstRun = !loading && !failed && stats?.total === 0 && !filtered;
   // This page supplies suggestions, not an exhaustive workspace tag inventory.
   const tagSuggestions = [
@@ -344,12 +395,17 @@ function ScopedLibrary({ canWrite }) {
   };
   const clearFilters = () => {
     setContent("");
-    setShowEvidence(false);
+    setChosenAgent(null);
+    setMoreFiltersOpen(false);
     changeParams({
-      search: null, tag: null, label: null, state: null,
-      frontmatter_key: null, frontmatter_op: null, frontmatter_value: null,
-      latest_test_failed: null, no_runtime_load_days: null,
-      regressed_after_last_label_move: null, used_by_agent_id: null,
+      search: null,
+      tag: null,
+      label: null,
+      frontmatter_key: null,
+      frontmatter_op: null,
+      frontmatter_value: null,
+      state: null,
+      ...Object.fromEntries(EVIDENCE_URL_PARAMS.map((key) => [key, null])),
     });
   };
   // The name travels with the link so the detail page can keep its breadcrumb if it can't load.
@@ -382,7 +438,7 @@ function ScopedLibrary({ canWrite }) {
           <Typography variant="s3" color="text.secondary" noWrap>
             {skill.description}
           </Typography>
-          <ContentHit skill={skill} />
+          <ContentMatch skill={skill} />
         </Stack>
       ),
     },
@@ -686,19 +742,45 @@ function ScopedLibrary({ canWrite }) {
             <MenuItem value="created:desc">Newest first</MenuItem>
             <MenuItem value="created:asc">Oldest first</MenuItem>
           </TextField>
-          <Button aria-expanded={showEvidence} onClick={() => setShowEvidence(!showEvidence)}>
-            Evidence{Object.keys(evidence).length ? ` (${Object.keys(evidence).length})` : ""}
-          </Button>
+          {/* The row it opens sits below the toolbar, not in a popover. */}
+          <FilterTrigger
+            label="More filters"
+            count={evidenceCount}
+            open={moreFiltersOpen}
+            aria-haspopup={false}
+            aria-controls={moreFiltersOpen ? moreFiltersId : undefined}
+            aria-label={
+              evidenceCount
+                ? `More filters, ${evidenceCount} applied`
+                : "More filters"
+            }
+            onClick={() => setMoreFiltersOpen((open) => !open)}
+          />
+          {/* The empty states carry their own Clear filters. */}
           {filtered && (rows.length > 0 || failed) && (
-            <Button onClick={clearFilters}>Clear filters</Button>
+            <Button size="small" onClick={clearFilters}>
+              Clear filters
+            </Button>
           )}
         </ListToolbar>
       )}
-      {!firstRun && showEvidence && (
-        <LibraryEvidenceFilters params={params} traces={traces} change={changeParams}
-          content={content} apply={(text) => { setContent(text); changeParams({}); }} />
+      {!firstRun && moreFiltersOpen && (
+        <LibraryEvidenceFilters
+          id={moreFiltersId}
+          params={params}
+          traces={traces}
+          content={content}
+          chosenAgent={chosenAgent}
+          onChange={changeParams}
+          onChooseAgent={setChosenAgent}
+          onSearchContent={(text) => {
+            setContent(text);
+            // A new phrase starts from the first page.
+            changeParams({});
+          }}
+        />
       )}
-      {/* Above the results, so it explains an empty search too. */}
+      {/* Above the results, so it also explains a search with no matches. */}
       {!loading && !failed && contentWithheld > 0 && (
         <Typography variant="s3" color="text.secondary" role="status">
           {contentWithheldNotice(contentWithheld)}
@@ -722,10 +804,14 @@ function ScopedLibrary({ canWrite }) {
         />
       ) : failed ? (
         <ErrorState
-          title="Couldn't load skills."
-          detail={['content_search_too_large', 'runtime_read_too_large', 'runtime_read_budget_exceeded'].includes(errorData?.code)
-            ? 'Narrow the search with a name, tag, or agent, then try again.'
-            : 'Your library is still saved. Try loading it again.'}
+          title={
+            tooBroad ? "This search is too broad." : "Couldn't load skills."
+          }
+          detail={
+            tooBroad
+              ? "Narrow it with a name, tag, label or agent, then try again."
+              : "Your library is still saved. Try loading it again."
+          }
           onRetry={() => {
             changeParams({ state: null }, false);
             query.refetch();
@@ -778,9 +864,7 @@ function ScopedLibrary({ canWrite }) {
           ) : (
             <Box
               sx={{
-                height:
-                  rows.length * rowHeight +
-                  TABLE_HEADER_HEIGHT.default,
+                height: rows.length * rowHeight + TABLE_HEADER_HEIGHT.default,
                 "& .MuiDataGrid-row:last-child .MuiDataGrid-cell": {
                   borderBottom: 0,
                 },

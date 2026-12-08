@@ -29,6 +29,10 @@ export const LIMITS = Object.freeze({
   MAX_FRONTMATTER_KEY: 128,
   MAX_FRONTMATTER_VALUE: 200,
   MAX_FRONTMATTER_TERMS: 5,
+  // Library evidence filters: limits.MIN/MAX_CONTENT_QUERY and the no-loads window.
+  MIN_CONTENT_QUERY: 3,
+  MAX_CONTENT_QUERY: 128,
+  MAX_NO_LOAD_DAYS: 30,
   MAX_NOTE: 2000,
   MAX_ZIP_BYTES: 10 * 1024 * 1024,
   MAX_ZIP_ENTRIES: 1000,

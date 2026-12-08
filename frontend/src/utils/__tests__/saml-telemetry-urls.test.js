@@ -267,6 +267,40 @@ describe("known Sentry protocol URL fields", () => {
     expect(crumb.data.url).toBe(url);
   });
 
+  it.each([
+    ["an encoded string", "%63ontent_search=synthetic-private-phrase&page=2"],
+    ["key/value pairs", [["Content_Search", "synthetic-private-phrase"]]],
+    ["a dictionary", { content_search: "synthetic-private-phrase", page: "2" }],
+  ])("drops a standalone file-search query given as %s", (_, query) => {
+    const event = { request: { url: "/model-hub/skills/", query_string: query } };
+    expect(scrubSamlTelemetryEvent(event).request).toEqual({
+      url: "/model-hub/skills/",
+    });
+  });
+
+  it("keeps an ordinary standalone query", () => {
+    const span = { data: { "http.query": "page=2&search=policy" } };
+    expect(scrubSamlSpan(span)).toEqual(span);
+  });
+
+  it("removes file searches from breadcrumb messages", () => {
+    const marker = "synthetic-private-phrase";
+    expect(
+      scrubSamlBreadcrumb({
+        category: "console",
+        message: `GET /model-hub/skills/?content_search=${marker}&page=2`,
+      }).message,
+    ).toBe("GET /model-hub/skills/?page=2");
+    expect(
+      scrubSamlBreadcrumb({
+        category: "console",
+        message: `Request failed for /model-hub/skills/?content_search=${marker}`,
+      }).message,
+    ).toBe("[Filtered protocol URL]");
+    const ordinary = { category: "console", message: "Loaded 3 skills" };
+    expect(scrubSamlBreadcrumb(ordinary).message).toBe(ordinary.message);
+  });
+
   it("covers actual event/transaction/performance fields without mutating input", () => {
     const event = {
       type: "transaction",

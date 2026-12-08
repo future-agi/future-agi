@@ -132,10 +132,27 @@ export const mapSkill = (value) =>
           : {}),
       }
     : null;
-export const mapSkillLibraryRow = (value) => ({
-  ...mapSkill(value),
-  ...(value.content_matches ? { contentMatches: value.content_matches.slice(0, 1).map(({ path, version, snippet }) => ({ path, version, snippet })) } : {}),
-});
+// A library row from a file-text search carries one match: the file, its
+// version and a masked snippet. Nothing else from the match is kept.
+export const mapSkillLibraryRow = (value) => {
+  const [match] = Array.isArray(value.content_matches)
+    ? value.content_matches
+    : [];
+  return {
+    ...mapSkill(value),
+    ...(match
+      ? {
+          contentMatches: [
+            {
+              path: match.path,
+              version: match.version,
+              snippet: match.snippet,
+            },
+          ],
+        }
+      : {}),
+  };
+};
 export const mapPage = (value, mapper) => ({
   results: (value.results || []).map(mapper),
   count: value.count,
@@ -153,7 +170,8 @@ export const mapPage = (value, mapper) => ({
       }
     : {}),
 });
-// With content_search the server counts skills it could not search by file text.
+// With content_search the server also counts the skills it could not search
+// by file text; without it the field is absent.
 export const mapSkillLibraryPage = (value) => ({
   ...mapPage(value, mapSkillLibraryRow),
   ...(Number.isInteger(value.content_search_withheld)

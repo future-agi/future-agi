@@ -61,10 +61,15 @@ export function skillsAccess({ scope, organization, workspace }) {
  * Presentation-only role signal for Skills screens: hide create destinations
  * and explain disabled record actions for viewers. The server remains the
  * authority on every request; this never grants anything.
+ * scopeKey names the Skills scope (organization, workspace and user), for a
+ * view that must start fresh when any of them changes.
  */
 export function useSkillsAccess() {
   const access = useSkillV11Scope();
   const organization = useOrganization();
   const workspace = useWorkspace();
-  return { ...skillsAccess({ scope: access.scope, organization, workspace }), scopeKey: access.identity };
+  return {
+    ...skillsAccess({ scope: access.scope, organization, workspace }),
+    scopeKey: access.identity,
+  };
 }

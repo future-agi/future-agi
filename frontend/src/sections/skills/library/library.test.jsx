@@ -12,13 +12,15 @@ import { setSkillTracesOverride } from "../runtime/skillTracesFlag";
 const api = vi.hoisted(() => ({
   isViewer: false, canAdmin: true, restoreReady: false, canArchive: true, list: vi.fn(), templates: vi.fn(), create: vi.fn(), archive: vi.fn(),
   assistEnabled: true, canMove: true, preview: vi.fn(), importSkills: vi.fn(), download: vi.fn(), refetch: vi.fn(), limits: vi.fn(),
+  agents: vi.fn(), scopeKey: "scope-a",
 }));
+const AGENT_ID = "00000000-1111-2222-3333-444444444444";
 vi.mock("src/api/skills/runtime", () => ({ useLibraryRuntime: () => ({ data: { rows: [] }, isPending: false, isError: false, fetchStatus: 'idle' }) }));
 vi.mock("src/api/skills", () => ({
   // The generated contract decides whether the archive confirm promises a way back.
   archivedSkillsReady: () => api.restoreReady,
   useSkillsList: api.list,
-  useLibraryAgents: () => ({ data: [{ id: '00000000-1111-2222-3333-444444444444', name: 'Reader' }] }),
+  useLibraryAgents: (...args) => api.agents(...args),
   useSkill: () => ({ data: { ...skill, labels: skill.labels.map((label) => ({ ...label, canMove: api.canMove })), protectedLabelNames: ["production"], permissions: { canArchive: api.canArchive, canManageLabelProtection: api.canMove }, releaseRevision: 3 } }),
   useSkillTemplates: api.templates,
   useCreateSkill: () => ({ mutateAsync: api.create, isPending: false }),
@@ -29,7 +31,7 @@ vi.mock("src/api/skills", () => ({
   downloadSkillsZip: api.download,
   getSkillErrorCode: (error) => error.code,
 }));
-vi.mock("../utils/access", () => ({ useSkillsAccess: () => ({ ready: true, isViewer: api.isViewer, canWrite: !api.isViewer, canAdmin: api.canAdmin }) }));
+vi.mock("../utils/access", () => ({ useSkillsAccess: () => ({ ready: true, isViewer: api.isViewer, canWrite: !api.isViewer, canAdmin: api.canAdmin, scopeKey: api.scopeKey }) }));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 // CTX5 rewrites the restore dialog's own copy in parallel, so this lane tests the view against a stand-in.
 // The stand-in runs the real operation hook, so the retained key and retry behave as they do in the dialog.
@@ -73,7 +75,11 @@ const bundle = (key, status = "new", warnings = 0, errors = 0) => ({
 beforeEach(() => {
   vi.clearAllMocks();
   api.isViewer = false; api.canAdmin = true; api.restoreReady = false; api.canArchive = true;
-  api.canMove = true; api.assistEnabled = true;
+  api.canMove = true; api.assistEnabled = true; api.scopeKey = "scope-a";
+  // Like the real hook: no suggestions until the list opens.
+  api.agents.mockImplementation((_search, enabled) => ({
+    data: enabled ? [{ id: AGENT_ID, name: "Reader" }] : undefined, isFetching: false, isError: false,
+  }));
   api.list.mockReturnValue(listResult());
   api.templates.mockReturnValue({ data: templates, isPending: false, isError: false, refetch: vi.fn() });
   api.create.mockResolvedValue({ id: "created-1", permissions: { canRunTests: true } });
@@ -375,33 +381,127 @@ describe("Skills library", () => {
     expect(api.list.mock.lastCall[0]).toMatchObject({ frontmatterOp: op, frontmatterValue: 'Ops' });
   });
 
-  it('applies evidence before paging without putting file text in the location', () => {
-    vi.stubEnv('VITE_SKILL_CONTENT_SEARCH', 'on');
-    setSkillTracesOverride(true);
-    try {
+  describe("more filters", () => {
+    const openMoreFilters = () =>
+      fireEvent.click(screen.getByRole("button", { name: "More filters" }));
+    const searchFiles = (value) => {
+      fireEvent.change(screen.getByRole("textbox", { name: "Search file text" }), { target: { value } });
+      fireEvent.click(screen.getByRole("button", { name: "Search files" }));
+    };
+    afterEach(() => {
+      vi.unstubAllEnvs();
+      setSkillTracesOverride(null);
+    });
+
+    it("applies every evidence filter from page 1 and keeps file text out of the URL", () => {
+      vi.stubEnv("VITE_SKILL_CONTENT_SEARCH", "on");
+      setSkillTracesOverride(true);
       api.list.mockReturnValue(listResult({ results: [], count: 0 }));
-      renderLibrary('?page=3&sort=name&page_size=50');
-      fireEvent.click(screen.getByRole('button', { name: 'Evidence' }));
-      const field = screen.getByLabelText('Search file text');
-      fireEvent.change(field, { target: { value: 'ab' } });
-      expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
-      fireEvent.change(field, { target: { value: 'handoff' } });
-      fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
-      fireEvent.click(screen.getByLabelText('Latest test run failed'));
-      fireEvent.click(screen.getByLabelText('Regressed after last label move'));
-      const days = screen.getByRole('spinbutton');
-      fireEvent.change(days, { target: { value: '31' } });
-      expect(api.list.mock.lastCall[0]).not.toHaveProperty('noRuntimeLoadDays');
-      fireEvent.change(days, { target: { value: '7' } });
-      fireEvent.keyDown(screen.getByRole('combobox', { name: 'Used by agent' }), { key: 'ArrowDown' });
-      fireEvent.click(screen.getByRole('option', { name: 'Reader' }));
-      expect(api.list.mock.lastCall[0]).toMatchObject({ contentSearch: 'handoff', latestTestFailed: true,
-        regressedAfterLastLabelMove: true, noRuntimeLoadDays: 7, usedByAgentId: '00000000-1111-2222-3333-444444444444', page: 1 });
+      renderLibrary("?page=3&sort=name&page_size=50");
+      const trigger = screen.getByRole("button", { name: "More filters" });
+      expect(trigger).toHaveAttribute("aria-expanded", "false");
+      fireEvent.click(trigger);
+      expect(trigger).toHaveAttribute("aria-expanded", "true");
+      expect(screen.getByRole("group", { name: "More filters" })).toHaveAttribute("id", trigger.getAttribute("aria-controls"));
+
+      const field = screen.getByRole("textbox", { name: "Search file text" });
+      fireEvent.change(field, { target: { value: "ab" } });
+      expect(field).toHaveAttribute("aria-invalid", "true");
+      expect(screen.getByText("Enter 3–128 characters without control characters.")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Search files" })).toBeDisabled();
+      searchFiles(" handoff ");
+      expect(api.list.mock.lastCall[0]).toMatchObject({ contentSearch: "handoff", page: 1 });
+      // The applied phrase, trimmed, is not offered again.
+      expect(screen.getByRole("button", { name: "Search files" })).toBeDisabled();
+
+      fireEvent.click(screen.getByRole("checkbox", { name: "Latest test run failed" }));
+      fireEvent.click(screen.getByRole("checkbox", { name: "Worse after the last label move" }));
+      const days = screen.getByRole("spinbutton", { name: "No loads recorded (days)" });
+      fireEvent.change(days, { target: { value: "31" } });
+      expect(api.list.mock.lastCall[0]).not.toHaveProperty("noRuntimeLoadDays");
+      expect(screen.getByText("Enter 1–30 days.")).toBeInTheDocument();
+      fireEvent.change(days, { target: { value: "7" } });
+      fireEvent.keyDown(screen.getByRole("combobox", { name: "Used by agent" }), { key: "ArrowDown" });
+      fireEvent.click(screen.getByRole("option", { name: "Reader" }));
+      expect(api.list.mock.lastCall[0]).toMatchObject({
+        contentSearch: "handoff", latestTestFailed: true, regressedAfterLastLabelMove: true,
+        noRuntimeLoadDays: 7, usedByAgentId: AGENT_ID, page: 1,
+      });
+      expect(trigger).toHaveAccessibleName("More filters, 5 applied");
       expect(window.location.search).not.toMatch(/handoff|content_search/);
-      fireEvent.click(screen.getByRole('button', { name: /Clear filters/i }));
-      expect(window.location.search).toBe('?sort=name&page_size=50');
-      expect(api.list.mock.lastCall[0]).not.toHaveProperty('contentSearch');
-    } finally { vi.unstubAllEnvs(); setSkillTracesOverride(null); }
+
+      fireEvent.click(screen.getByRole("button", { name: /Clear filters/i }));
+      expect(window.location.search).toBe("?sort=name&page_size=50");
+      expect(api.list.mock.lastCall[0]).not.toHaveProperty("contentSearch");
+      expect(screen.queryByRole("group", { name: "More filters" })).not.toBeInTheDocument();
+    });
+
+    it("drops the file-text search when the workspace or user changes", () => {
+      vi.stubEnv("VITE_SKILL_CONTENT_SEARCH", "on");
+      const view = renderLibrary();
+      openMoreFilters();
+      searchFiles("handoff");
+      expect(api.list.mock.lastCall[0]).toMatchObject({ contentSearch: "handoff" });
+      api.scopeKey = "scope-b";
+      view.rerender(<SkillsLibraryView />);
+      expect(api.list.mock.lastCall[0]).not.toHaveProperty("contentSearch");
+      expect(screen.queryByRole("textbox", { name: "Search file text" })).not.toBeInTheDocument();
+    });
+
+    it("clears the file-text search when it is submitted empty", () => {
+      vi.stubEnv("VITE_SKILL_CONTENT_SEARCH", "on");
+      renderLibrary();
+      openMoreFilters();
+      searchFiles("handoff");
+      expect(api.list.mock.lastCall[0]).toMatchObject({ contentSearch: "handoff" });
+      searchFiles("   ");
+      expect(api.list.mock.lastCall[0]).not.toHaveProperty("contentSearch");
+    });
+
+    it("offers file-text search only when the build turns it on", () => {
+      renderLibrary();
+      openMoreFilters();
+      expect(screen.getByRole("combobox", { name: "Used by agent" })).toBeInTheDocument();
+      expect(screen.queryByRole("search", { name: "File text" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("textbox", { name: "Search file text" })).not.toBeInTheDocument();
+    });
+
+    it("asks for agent suggestions only once the list opens", () => {
+      renderLibrary();
+      openMoreFilters();
+      expect(api.agents).toHaveBeenLastCalledWith("", false);
+      fireEvent.keyDown(screen.getByRole("combobox", { name: "Used by agent" }), { key: "ArrowDown" });
+      expect(api.agents).toHaveBeenLastCalledWith("", true);
+    });
+
+    it("opens with a linked agent filter showing, sends it and names it once suggestions load", () => {
+      renderLibrary(`?used_by_agent_id=${AGENT_ID}`);
+      expect(api.list.mock.lastCall[0]).toMatchObject({ usedByAgentId: AGENT_ID });
+      expect(screen.getByRole("button", { name: "More filters, 1 applied" })).toHaveAttribute("aria-expanded", "true");
+      const picker = screen.getByRole("combobox", { name: "Used by agent" });
+      expect(picker).toHaveValue(AGENT_ID);
+      fireEvent.keyDown(picker, { key: "ArrowDown" });
+      expect(picker).toHaveValue("Reader");
+    });
+
+    it("keeps a picked agent's name when the row is closed and opened again", () => {
+      renderLibrary();
+      openMoreFilters();
+      fireEvent.keyDown(screen.getByRole("combobox", { name: "Used by agent" }), { key: "ArrowDown" });
+      fireEvent.click(screen.getByRole("option", { name: "Reader" }));
+      const trigger = screen.getByRole("button", { name: "More filters, 1 applied" });
+      fireEvent.click(trigger);
+      expect(screen.queryByRole("combobox", { name: "Used by agent" })).not.toBeInTheDocument();
+      fireEvent.click(trigger);
+      expect(screen.getByRole("combobox", { name: "Used by agent" })).toHaveValue("Reader");
+      expect(api.list.mock.lastCall[0]).toMatchObject({ usedByAgentId: AGENT_ID });
+    });
+
+    it("does not send a malformed agent id", () => {
+      renderLibrary("?used_by_agent_id=not-an-id");
+      expect(api.list.mock.lastCall[0]).not.toHaveProperty("usedByAgentId");
+      expect(screen.getByRole("button", { name: "More filters" })).toHaveAttribute("aria-expanded", "false");
+    });
   });
 
   it('ignores runtime deep links when tracing controls are off', () => {
@@ -424,8 +524,11 @@ describe("Skills library", () => {
       listResult({ results: [], count: 0, contentSearchWithheld: 2 }),
     );
     renderLibrary();
-    const notice = "2 skills could not be searched by file content.";
-    expect(screen.getByText(notice)).toBeInTheDocument();
+    const notice = screen.getByText("2 skills could not be searched by file content.");
+    expect(notice).toHaveAttribute("role", "status");
+    // Above the empty result, which it helps explain.
+    const empty = screen.getByText("No skills match these filters.");
+    expect(notice.compareDocumentPosition(empty) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("says when one skill was left out of file-text search", () => {
@@ -445,12 +548,18 @@ describe("Skills library", () => {
     ).not.toBeInTheDocument();
   });
 
-  it('shows narrowing advice instead of an empty library on overflow', () => {
-    api.list.mockReturnValue({ ...listResult(), isError: true, error: { code: 'content_search_too_large', statusCode: 503 } });
-    renderLibrary();
-    expect(screen.getByText(/Narrow the search/)).toBeInTheDocument();
-    expect(screen.queryByText('No skills match these filters.')).not.toBeInTheDocument();
-  });
+  it.each(["content_search_too_large", "runtime_read_too_large", "runtime_read_budget_exceeded"])(
+    "asks to narrow a search the API calls too broad (%s)",
+    (code) => {
+      api.list.mockReturnValue({ ...listResult(), isError: true, error: { code, statusCode: 503 } });
+      renderLibrary();
+      expect(screen.getByText("This search is too broad.")).toBeInTheDocument();
+      expect(screen.getByText("Narrow it with a name, tag, label or agent, then try again.")).toBeInTheDocument();
+      expect(screen.queryByText("Couldn't load skills.")).not.toBeInTheDocument();
+      expect(screen.queryByText("No skills match these filters.")).not.toBeInTheDocument();
+      expect(screen.queryByText(/could not be searched by file content/)).not.toBeInTheDocument();
+    },
+  );
 
   it("disables the value for is set and sends no value", () => {
     renderLibrary("?frontmatter_key=review&frontmatter_value=old");

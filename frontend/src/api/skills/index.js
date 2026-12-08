@@ -1,7 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { saveAs } from "file-saver";
 import axios, { endpoints as apiEndpoints } from "src/utils/axios";
-import { buildConnectedAgentsParams, mapConnectedAgent } from "src/api/agents/connectedAgents";
+import {
+  buildConnectedAgentsParams,
+  mapConnectedAgent,
+} from "src/api/agents/connectedAgents";
 import { apiPath, isContractedApiPath } from "src/api/contracts/api-surface";
 import { endpoints } from "./endpoints";
 import { skillsKeys } from "./keys";
@@ -92,6 +95,7 @@ function useSkillsQuery(queryKey, url, mapper, params, enabled = true) {
 }
 
 // Frontmatter params travel only with a key; the server rejects an op or value alone.
+// Evidence params travel only when set: the server rejects an empty one.
 const listParams = ({
   frontmatterKey,
   frontmatterOp,
@@ -107,7 +111,9 @@ const listParams = ({
   ...(contentSearch ? { content_search: contentSearch } : {}),
   ...(latestTestFailed ? { latest_test_failed: true } : {}),
   ...(noRuntimeLoadDays ? { no_runtime_load_days: noRuntimeLoadDays } : {}),
-  ...(regressedAfterLastLabelMove ? { regressed_after_last_label_move: true } : {}),
+  ...(regressedAfterLastLabelMove
+    ? { regressed_after_last_label_move: true }
+    : {}),
   ...(usedByAgentId ? { used_by_agent_id: usedByAgentId } : {}),
   ...(frontmatterKey
     ? {
@@ -126,12 +132,24 @@ export function useSkillsList(params = {}) {
     listParams(params),
   );
 }
+// Suggestions for the library's "Used by agent" filter: the first 25 agents
+// whose name matches. Read under the Skills scope, so a workspace or user
+// switch drops the previous scope's agents instead of showing them.
 export function useLibraryAgents(search, enabled) {
-  const params = buildConnectedAgentsParams({ page: 0, pageSize: 25, search });
+  const params = buildConnectedAgentsParams({
+    page: 0,
+    pageSize: 25,
+    search,
+  });
   return useSkillV11Query({
-    parts: ["library-agents", params], params, enabled,
+    parts: ["library-agents", params],
+    params,
+    enabled,
     load: async (config) => {
-      const { data } = await axios.get(apiEndpoints.agentDefinitions.list, config);
+      const { data } = await axios.get(
+        apiEndpoints.agentDefinitions.list,
+        config,
+      );
       return (data.results || []).map(mapConnectedAgent);
     },
   });

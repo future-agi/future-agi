@@ -87,6 +87,8 @@ describe('queries', () => {
     const { result } = renderHook(() => api.useSkillsList({ page: 2, pageSize: 50, search: 'policy' }), { wrapper });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data.pageSize).toBe(50);
+    // Only a file-text search reports skills it could not search.
+    expect(result.current.data).not.toHaveProperty('contentSearchWithheld');
     expect(axios.get).toHaveBeenCalledWith('/model-hub/skills/', { params: { page: 2, page_size: 50, search: 'policy' }, signal: expect.any(AbortSignal), headers });
   });
   it('sends frontmatter filters in snake case only with a key', async () => {
@@ -101,11 +103,14 @@ describe('queries', () => {
     await waitFor(() => expect(keyless.result.current.isSuccess).toBe(true));
     expect(axios.get).toHaveBeenLastCalledWith('/model-hub/skills/', { params: { page: 1 }, signal: expect.any(AbortSignal), headers });
   });
-  it('maps evidence on list rows and sends validated wire params', async () => {
+  it('keeps one match per row with only its file, version and snippet, and the withheld count', async () => {
     const match = { path: 'guide.md', version: 1, snippet: 'Match in file' };
     axios.get.mockResolvedValue(
       envelope({
-        results: [{ id: "id", content_matches: [match] }],
+        results: [
+          { id: 'id', content_matches: [{ ...match, offset: 42 }, { path: 'other.md', version: 1, snippet: 'Second' }] },
+          { id: 'plain' },
+        ],
         content_search_withheld: 2,
       }),
     );
@@ -114,6 +119,7 @@ describe('queries', () => {
       regressedAfterLastLabelMove: true, noRuntimeLoadDays: 3, usedByAgentId: id }), { wrapper });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data.results[0].contentMatches).toEqual([match]);
+    expect(result.current.data.results[1]).not.toHaveProperty('contentMatches');
     expect(result.current.data.contentSearchWithheld).toBe(2);
     expect(axios.get.mock.lastCall[1]).toMatchObject({ headers, params: { content_search: 'handoff',
       latest_test_failed: true, regressed_after_last_label_move: true, no_runtime_load_days: 3, used_by_agent_id: id } });
