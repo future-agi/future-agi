@@ -622,12 +622,13 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 )
             # The class and status only: an HTTP error's text carries the
             # request URL, and the Gemini listing sends the key in its query.
-            status = getattr(getattr(e, "response", None), "status_code", None)
+            response = getattr(e, "response", None)
+            status = getattr(response, "status_code", None)
             logger.warning(
                 "fetch_models_error", error_type=type(e).__name__, status_code=status
             )
             if status in (401, 403) or (
-                status == 400 and _google_key_rejected(e.response)
+                status == 400 and _google_key_rejected(response)
             ):
                 return self._gm.custom_error_response(
                     502,
