@@ -603,6 +603,32 @@ def apply_installation_event(*, installation_id: str, action: str) -> None:
     )
 
 
+def uninstall_installation(installation_id: str) -> None:
+    try:
+        response = _send(
+            "delete",
+            f"{API_URL}/app/installations/{installation_id}",
+            headers=_headers(_app_jwt()),
+        )
+    except GitHubAppError:
+        logger.warning("github_installation_not_uninstalled", exc_info=True)
+        return
+    if response.status_code not in (204, 404):
+        logger.warning(
+            "github_installation_not_uninstalled", status_code=response.status_code
+        )
+        return
+    forget_repositories(installation_id)
+
+
+def release_installation(installation_id: str) -> None:
+    still_used = IntegrationConnection.no_workspace_objects.filter(
+        platform=IntegrationPlatform.GITHUB, external_project_name=installation_id
+    ).exists()
+    if not still_used:
+        uninstall_installation(installation_id)
+
+
 def _installation_repositories(installation_id: str) -> list[Repository]:
     key = _repositories_key(installation_id)
     cached: list[Repository] | None = cache.get(key)
