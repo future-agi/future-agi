@@ -53,12 +53,19 @@ concurrency:
   # Pull requests: one active run per PR, cancel stale. Push to dev: one group,
   # a newer push cancels the run before it, because the newest dev commit holds
   # every earlier merge and every landing was already tested in the merge
-  # queue. Merge queue and push to main: per-SHA, never cancelled (a cancelled
-  # queue run fails the required check; main runs gate releases).
+  # queue. Push to main: per-SHA, never cancelled (main runs gate releases).
+  # Merge queue: one group per queue ref, and one entry never cancels another
+  # (a cancelled queue run fails the required check).
   # Only the independent cache publisher (e2e-cache.yml) coalesces pending
   # pushes.
   group: e2e-ci-${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && 'dev-push' || github.event_name == 'push' && github.sha || github.ref }}-${{ github.workflow == 'Retarget proof' && github.run_id || 'candidate' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
+  # A pull request that re-enters the merge queue on the same base keeps its
+  # queue ref (gh-readonly-queue/<branch>/pr-<n>-<base sha>) but gets a new
+  # commit: its first run supersedes the stale commit's run instead of waiting
+  # behind it. A manual re-run (attempt 2+) never cancels, but it joins the same
+  # group and can displace a run still pending there, so never re-run a
+  # merge-group run by hand.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'merge_group' && github.run_attempt == '1') }}
 
 env:
   # The suite runs as this many matrix legs per stack, split by measured time
