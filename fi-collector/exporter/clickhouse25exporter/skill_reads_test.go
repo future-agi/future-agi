@@ -46,6 +46,13 @@ func TestSkillReadRows(t *testing.T) {
 		t.Fatalf("rows=%d, err=%v", len(rows), err)
 	}
 	const prefix = "fi.external.skill_read."
+	// The one catalogue identity a verified-load filter would accept (filters.py
+	// with_verified_loads): skill id, version id and digest must all match.
+	catalogue := [3]string{
+		"22222222-2222-4222-8222-222222222222",
+		"11111111-1111-4111-8111-111111111111",
+		strings.Repeat("9", 64),
+	}
 	for i, row := range rows {
 		c := cases[i]
 		attrs := row["attrs_string"].(map[string]string)
@@ -60,7 +67,8 @@ func TestSkillReadRows(t *testing.T) {
 			want[prefix+"name"] = c.Skill
 			want[prefix+"tool"] = c.Tool
 		}
-		verified := row["name"] == "skill.load" && attrs["fi.skill.version_id"] != ""
+		identity := [3]string{attrs["fi.skill.id"], attrs["fi.skill.version_id"], attrs["fi.skill.digest"]}
+		verified := row["name"] == "skill.load" && identity == catalogue
 		if row["name"] != c.Name || verified != c.Verified || !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: name=%v verified=%t marker=%v want %v", c.Name, row["name"], verified, got, want)
 		}

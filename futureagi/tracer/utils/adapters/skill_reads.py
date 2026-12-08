@@ -168,7 +168,11 @@ def langfuse_skill_read(
     observation_type = attributes.get("langfuse.observation.type")
     if not isinstance(observation_type, str) or observation_type.lower() != "tool":
         return {}
-    level = attributes.get("langfuse.observation.level") or "DEFAULT"
+    # Absent, null or empty means DEFAULT; any other non-string level is refused,
+    # the same rule as the collector (fi-collector/pkg/adapter/skill_reads.go).
+    level = attributes.get("langfuse.observation.level")
+    if level is None or level == "":
+        level = "DEFAULT"
     if not isinstance(level, str) or level.upper() not in _MARKABLE_LEVELS:
         return {}
     if not _has_output(attributes.get("langfuse.observation.output")):

@@ -121,7 +121,9 @@ func DeriveSkillRead(span ptrace.Span, out map[string]string) {
 		if !strings.EqualFold(readString(attrs, "langfuse.observation.type"), "tool") {
 			return
 		}
-		if level, ok := attrs.Get("langfuse.observation.level"); ok {
+		// Absent, null or empty means DEFAULT; any other non-string level is refused,
+		// the same rule as futureagi/tracer/utils/adapters/skill_reads.py.
+		if level, ok := attrs.Get("langfuse.observation.level"); ok && level.Type() != pcommon.ValueTypeEmpty {
 			if level.Type() != pcommon.ValueTypeStr {
 				return
 			}
