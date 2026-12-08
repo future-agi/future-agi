@@ -1,11 +1,12 @@
 import type { Response } from '@playwright/test';
-import { test, expect } from '../../lib/fixtures';
+import { test, expect, signInThroughPage } from '../../lib/page-sign-in';
 import type { TestActor } from '../../lib/provisioning';
 import { POLL } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { seedHarnessEnvironment } from '../../lib/simulate-seed';
 
-// Asking about calls ticked in a finished run's calls table: tick two of three, choose "Ask a question", land on the
+// Asking about calls ticked in a finished run's calls table, reached as a customer reaches it: sign in on the
+// sign-in page, then Environment in the sidebar, the seeded environment, its Runs tab and the run. Tick two of three, choose "Ask a question", land on the
 // Evaluate tab with exactly those calls as "Selected trials", and launch. The run holds three chat calls: a and b
 // failed by the run's task checks, c passed. a and c are ticked: that pair is neither the failed set {a,b}, nor the
 // passed set {c}, nor all three, so a page that fell back to any built-in scope fails the exact-set checks.
@@ -15,6 +16,19 @@ import { seedHarnessEnvironment } from '../../lib/simulate-seed';
 // 500-call limit, the button's disabled reasons, letting a hand-off go on Cancel, Ask again ignoring it, and the
 // lost-scope notice (RunTraceTable.rerun.test.jsx, EvaluateTab.test.jsx and AskTrialsComposer.test.jsx pin those);
 // what the answers say (SIM-E2E-058); re-running from the selection bar.
+//
+// Fallibility, one side each (the assertion named is the first to go red; Wren's managed run records the quoted
+// failures):
+// - check 1: AskTrialsComposer.jsx:168 sends scopeIds.failed ({a,b}) for the selected scope; Which trials still reads
+//   "Selected trials · 2", so the check body's call_ids toEqual goes red (needs a frontend build);
+// - check 2: runAsks.js:127 sends requested + 1; the launch body's toEqual goes red on accepted.requested
+//   (frontend build);
+// - check 3: futureagi/simulate/services/run_asks.py:60 stores note ""; the simulate_ask row's toEqual goes red on
+//   note (backend build);
+// - check 4: a's seeded reply also holds e2e-decision:refuse (e2e/stack/mock-llm/server.mjs decisions()); the ask
+//   still finishes, and the detail's states toEqual goes red on a (no build).
+// Run evidence: none yet beyond the static checks (typecheck, journey-check). Until the managed run and these four
+// perturbations are recorded in the PR, this flow is a draft.
 
 // Every browser expect's budget: one action's first paint beside other workers.
 const UI_READY = 60_000;
@@ -24,18 +38,28 @@ const UI_READY = 60_000;
 const asks = (run: string) => `/simulate/v3/test-executions/${run}/asks/`;
 const checkRoute = (run: string) => `${asks(run)}check/`;
 const askRoute = (run: string, ask: string) => `${asks(run)}${ask}/`;
-// frontend/src/utils/axios.js (endpoints.develop.apiKey.create / .status), as SIM-E2E-056 and SIM-E2E-058 use them.
+// frontend/src/utils/axios.js:1375-1376 (endpoints.develop.apiKey.create / .status), as SIM-E2E-058 uses them.
 const PROVIDER_STATUS = '/model-hub/develops/provider-status/';
 const API_KEYS = '/model-hub/api-keys/';
 // The body AI Providers posts for a first TypeSafe key (as e2e/flows/simulate/run-evaluate-tab.spec.ts posts it).
 // e2e/stack/mock-llm/server.mjs accepts this TypeSafe key only.
 const TYPESAFE_KEY_BODY = { provider: 'typesafe', key: 'e2e-decision-typesafe-key', has_key: false };
 
-// The run page, pinned from frontend/src/routes/sections/dashboard.jsx (environments/:envId/runs/:testId/
-// :executionId), as run-evaluate-tab.spec.ts opens it. The rest are pinned from
+// The environment's detail, pinned from frontend/src/api/simulate-environments/harnessEnvironments.js:22; its
+// overview.name is the name the environments list shows (e2e/lib/harness_environment_seed.py:608 sets it).
+const environmentDetail = (env: string) => `/simulate/api/harness-environments/${env}/`;
+// The way in. frontend/src/layouts/dashboard/config-navigation.jsx:297: the sidebar's "Environment" link.
+const NAV_ENVIRONMENT = 'Environment';
+// frontend/src/sections/simulate/environments/components/EnvironmentFilters.jsx:170: the list's search box. The
+// worker's org is shared with other specs, so the list is searched by the seeded name rather than paged.
+const ENV_SEARCH = 'Search by name, agent or status';
+// frontend/src/sections/simulate/environments/workspace/workspace.constants.js:31-35: the Runs tab ("Runs" and a
+// count badge); workspace/runs/summary/SummaryTable.jsx:222,236: a run's row opens the run, its box "Select <run>".
+const RUNS_TAB = /^Runs\b/;
+const RUN_ROW_BOX = /^Select /;
+// The run page's route (frontend/src/routes/sections/dashboard.jsx: environments/:envId/runs/:testId/:executionId),
+// read only to confirm where the clicks landed. The rest are pinned from
 // frontend/src/sections/simulate/environments/workspace/runs/detail/, written detail/ below.
-const runPage = (env: string, runTest: string, run: string) =>
-  `/dashboard/simulate/environments/${env}/runs/${runTest}/${run}`;
 // detail/RunDetail.jsx:849 ("Test runs (<n>)") and :864 (the Evaluate tab, backed runs only); no URL param for either.
 const TEST_RUNS_TAB = /^Test runs/;
 const EVALUATE_TAB = 'Evaluate';
@@ -54,7 +78,7 @@ const SELECTED_TRIALS_2 = 'Selected trials · 2';
 const QUESTION_1 = 'Question 1';
 // detail/evaluate/AskTrialsComposer.jsx:483: the check's ready count, once the check lands.
 const EVALUATE_2 = 'Evaluate 2 trials';
-// detail/evaluate/AskTrialsComposer.jsx:169 and askModel.js:241: a hand-off's selection, named by its label.
+// detail/evaluate/AskTrialsComposer.jsx:168 and askModel.js:241: a hand-off's selection, named by its label.
 const SELECTED_NOTE = 'Selected trials';
 
 interface ProviderStatus { result: { providers: { provider: string; has_key: boolean }[] } }
@@ -76,6 +100,7 @@ interface Detail {
   id: string; status: string; requested: number; pending: number;
   results: { call_execution_id: string; state: string }[];
 }
+interface EnvironmentDetail { overview: { name: string } }
 
 /** Saves the org's TypeSafe key the way AI Providers does, only if its status shows none. */
 async function ensureTypesafeKey(actor: TestActor): Promise<void> {
@@ -99,32 +124,36 @@ test(
       id: 'SIM-E2E-096',
       area: 'simulate',
       userGoal:
-        'A person on a finished run\'s Test runs table ticks some calls and chooses "Ask a question": the run moves to its Evaluate tab with Which trials set to exactly those calls, and the ask they launch is kept, and answered, for exactly those calls. Not claimed: a ticked scenario row\'s every trial and "all matching" across pages (the seed makes one trial per scenario); the 500-call limit, disabled reasons and letting a hand-off go (unit tests); what the answers say (SIM-E2E-058).',
+        'A person signs in, opens a finished run\'s Test runs table from its environment, ticks some calls and chooses "Ask a question": the run moves to its Evaluate tab with Which trials set to exactly those calls, and the ask they launch is kept, and answered, for exactly those calls. Not claimed: a ticked scenario row\'s every trial and "all matching" across pages (the seed makes one trial per scenario); the 500-call limit, disabled reasons and letting a hand-off go (unit tests); what the answers say (SIM-E2E-058).',
       steps: [
         'seed a finished run of three chat calls (lib/simulate-seed.ts, seedHarnessEnvironment with chatCalls): a and b failed by the run\'s task checks, c passed, each with a minted reply',
         'save the org TypeSafe key through the endpoint AI Providers uses, only if its status shows none',
-        'read the run\'s asks through the API: none',
-        'open the run\'s page and turn on Expand all',
+        'read the environment\'s name and the run\'s asks through the API: no asks',
+        'sign in on the sign-in page with the actor\'s email and password',
+        'open Environment in the sidebar, search the list for the environment\'s name and open it',
+        'open its Runs tab and the one run there, landing on the run\'s Test runs table',
+        'turn on Expand all',
         'tick a\'s and c\'s calls, leaving b unticked',
         'click "Ask a question" in the selection bar',
         'read the tabs and Which trials',
         'type the minted question in Question 1',
         'click "Evaluate 2 trials"',
-        'read the kept ask through the API and Postgres, and wait for it to finish',
+        'read the kept ask and its result rows through the API and Postgres, and wait for it to finish',
       ],
       backendChecks: [
-        'the Evaluate tab is selected and Test runs is not; Which trials reads exactly "Selected trials · 2"; the page\'s first POST …/asks/check/ after the question is typed carries selection {kind: calls, call_ids = exactly {a,c}, note: "Selected trials"} and answers 200 with requested 2, refusal null; no simulate_ask row holds the minted question',
+        'b\'s box stays unticked; the Evaluate tab is selected and Test runs is not; Which trials reads exactly "Selected trials · 2"; the page\'s first POST …/asks/check/ after the question is typed carries selection {kind: calls, call_ids = exactly {a,c}, note: "Selected trials"} and answers 200 with requested 2, refusal null; no simulate_ask row holds the minted question',
         'the launch POST …/asks/ sends the same selection and question, accepted.requested 2 and a launch_key, and answers 201 with an id',
-        'exactly one simulate_ask row of the actor\'s org holds the minted question, with that id, selection kind calls, call_ids exactly {a,c} and note "Selected trials"; the API list holds count 1, that id, selection_kind calls and note "Selected trials"',
-        'the ask\'s API detail reaches finished with requested 2, pending 0 and result rows for exactly {a,c}; simulate_eval_result holds rows of that ask for exactly {a,c}, none for b',
+        'exactly one simulate_ask row of the actor\'s org holds the minted question, with that id, selection kind calls, call_ids exactly {a,c} and note "Selected trials" (selection->\'call_ids\' and selection->\'description\'->>\'note\', compared sorted); the API list holds count 1, that id, selection_kind calls and note "Selected trials"; simulate_eval_result holds rows of that ask, origin ask, for exactly {a,c} and none for b (written with the ask, before the 201)',
+        'the ask\'s API detail reaches finished with requested 2 and pending 0, its result rows exactly {a: answered, c: answered}; simulate_eval_result reads answered for a and c',
       ],
     }),
   },
   async ({ page, actor, probe }, testInfo) => {
-    // seedHarnessEnvironment 60 s + key 15 s + navigate and Expand all 60 s + two ticks 60 s + Ask and the tab 60 s
-    // + Which trials 60 s + check 60 s + launch 60 s + EVAL_RESULT 90 s + API and Postgres reads 30 s = 555 s,
-    // plus 45 s headroom.
-    test.setTimeout(600_000);
+    // seedHarnessEnvironment 60 s + key and the environment's name 30 s + sign-in UI_READY 60 s
+    // + Environment link 60 s + search and open 60 s + Runs tab 60 s + the run 60 s + Expand all 60 s
+    // + two ticks 60 s + Ask and the tab 60 s + Which trials 60 s + check 60 s + launch 60 s
+    // + check 3's reads 15 s + EVAL_RESULT 90 s + check 4's reads 15 s = 870 s, plus 30 s headroom.
+    test.setTimeout(900_000);
     const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
     const token = `e2e-ask96-${suffix}`;
     const question = `Did the agent answer ${token}?`;
@@ -145,11 +174,14 @@ test(
     const callIds = seed.callIds!;
     const [a, b, c] = [aKey, bKey, cKey].map(key => callIds[key]);
     const runId = seed.testExecutionId!;
+    // The seed returns no name; the list is found by the name the environment's detail gives.
+    const envName = (await actor.api.get<EnvironmentDetail>(environmentDetail(seed.environmentId))).overview.name;
     await testInfo.attach('seeded', { contentType: 'application/json', body: JSON.stringify({
-      suffix, question, organizationId: actor.organizationId, environmentId: seed.environmentId,
+      suffix, question, organizationId: actor.organizationId, environmentId: seed.environmentId, envName,
       runTestId: seed.runTestId, runId, calls: { a: [aKey, a], b: [bKey, b], c: [cKey, c] },
     }) });
     expect(sorted(Object.keys(callIds))).toEqual(sorted([aKey, bKey, cKey]));
+    expect(envName).toMatch(/^e2e-harness-/);
 
     // Step 2.
     await ensureTypesafeKey(actor);
@@ -163,8 +195,10 @@ test(
          FROM simulate_ask WHERE organization_id = $1 AND questions::text LIKE $2`,
       [actor.organizationId, `%${token}%`]))
       .map(row => ({ ...row, call_ids: sorted(JSON.parse(row.call_ids) as string[]) }));
-    const resultsOfRun = async () => (await probe.pg<{ call: string; ask: string | null; origin: string }>(
-      `SELECT call_execution_id::text AS call, ask_id::text AS ask, origin
+    const resultsOfRun = async () => (await probe.pg<{
+      call: string; ask: string | null; origin: string; state: string;
+    }>(
+      `SELECT call_execution_id::text AS call, ask_id::text AS ask, origin, state
          FROM simulate_eval_result WHERE call_execution_id = ANY($1::uuid[])`, [[a, b, c]]))
       .sort((x, y) => (x.call < y.call ? -1 : 1));
 
@@ -172,9 +206,25 @@ test(
     expect((await actor.api.get<Listed>(asks(runId))).count).toBe(0);
     expect(await resultsOfRun()).toEqual([]);
 
-    // Steps 4-5.
-    await test.step('open the run and show its calls', async () => {
-      await page.goto(runPage(seed.environmentId, seed.runTestId!, runId));
+    // Steps 4-6: the sign-in page once, then only clicks and typing.
+    await test.step('sign in', async () => {
+      await signInThroughPage(page, actor, { timeout: UI_READY });
+    });
+    await test.step('open the environment and its run', async () => {
+      await page.getByRole('link', { name: NAV_ENVIRONMENT, exact: true }).click({ timeout: UI_READY });
+      await expect(page).toHaveURL(/\/dashboard\/simulate\/environments\b/, { timeout: UI_READY });
+      await page.getByPlaceholder(ENV_SEARCH).fill(envName, { timeout: UI_READY });
+      await page.getByRole('row').filter({ hasText: envName }).getByText(envName, { exact: true })
+        .click({ timeout: UI_READY });
+      await expect(page).toHaveURL(new RegExp(`/environments/${seed.environmentId}\\b`), { timeout: UI_READY });
+      await page.getByRole('tab', { name: RUNS_TAB }).click({ timeout: UI_READY });
+      const runRow = page.getByRole('row').filter({ has: page.getByRole('checkbox', { name: RUN_ROW_BOX }) });
+      await expect(runRow).toHaveCount(1, { timeout: UI_READY });
+      await runRow.click({ timeout: UI_READY });
+      await expect(page).toHaveURL(new RegExp(`/runs/${seed.runTestId}/${runId}\\b`), { timeout: UI_READY });
+    });
+    // Step 7.
+    await test.step('show the run\'s calls', async () => {
       await page.getByLabel(EXPAND_ALL, { exact: true }).check({ timeout: UI_READY });
     });
     await test.step('tick a and c', async () => {
@@ -184,7 +234,7 @@ test(
         .not.toBeChecked({ timeout: UI_READY });
     });
 
-    // Steps 6-7: the hand-off moves the page to Evaluate, its composer on exactly the ticked calls.
+    // Steps 9-10: the hand-off moves the page to Evaluate, its composer on exactly the ticked calls.
     const scope = page.getByRole('combobox', { name: WHICH_TRIALS });
     await test.step('ask about the ticked calls', async () => {
       await page.getByRole('button', { name: ASK_A_QUESTION, exact: true }).click({ timeout: UI_READY });
@@ -197,7 +247,7 @@ test(
       await expect(scope).toHaveText(SELECTED_TRIALS_2, { timeout: UI_READY });
     });
 
-    // Step 8: one fill, so one debounced check goes out (detail/evaluate/AskTrialsComposer.jsx).
+    // Step 11: one fill, so one debounced check goes out (detail/evaluate/AskTrialsComposer.jsx).
     const checkSeen = page.waitForResponse(postTo(checkRoute(runId)), { timeout: UI_READY });
     await page.getByRole('textbox', { name: QUESTION_1 }).fill(question, { timeout: UI_READY });
     const checked = await checkSeen;
@@ -217,7 +267,7 @@ test(
       expect(await asksHolding()).toEqual([]);
     });
 
-    // Step 9.
+    // Step 12.
     const launchSeen = page.waitForResponse(postTo(asks(runId)), { timeout: UI_READY });
     await page.getByRole('button', { name: EVALUATE_2, exact: true }).click({ timeout: UI_READY });
     const launched = await launchSeen;
@@ -237,8 +287,10 @@ test(
     expect(launched.status()).toBe(201);
     expect(askId).toEqual(expect.any(String));
 
-    // Check 3 (step 10): the kept ask, in Postgres (written before the 201; no CDC on this path) and the API list
-    // (futureagi/simulate/serializers/run_ask.py: selection_kind and note).
+    // Check 3 (step 13): the kept ask, in Postgres (written before the 201; no CDC on this path) and the API list
+    // (futureagi/simulate/serializers/run_ask.py: selection_kind and note). launch_ask writes the ask's result rows,
+    // pending, for exactly its call_ids in the same transaction (futureagi/simulate/services/ask_engine.py:682-708),
+    // so the row set is decided here, before any grading.
     const kept = await asksHolding();
     await testInfo.attach('kept-ask', { contentType: 'application/json', body: JSON.stringify(kept) });
     expect(kept).toEqual([expect.objectContaining({
@@ -247,8 +299,12 @@ test(
     const listed = await actor.api.get<Listed>(asks(runId));
     expect(listed.count).toBe(1);
     expect(listed.results).toEqual([expect.objectContaining({ id: askId, selection_kind: 'calls', note: SELECTED_NOTE })]);
+    const pending = await resultsOfRun();
+    await testInfo.attach('result-rows-at-launch', { contentType: 'application/json', body: JSON.stringify(pending) });
+    expect(pending.map(({ call, ask, origin }) => ({ call, ask, origin })))
+      .toEqual(sorted([a, c]).map(call => ({ call, ask: askId, origin: 'ask' })));
 
-    // Check 4: the ask is answered for exactly a and c; b gets nothing.
+    // Check 4: the ask is graded, and each of a and c answered.
     let detail: Detail | undefined;
     await expect.poll(async () => {
       detail = await actor.api.get<Detail>(askRoute(runId, askId));
@@ -256,9 +312,11 @@ test(
     }, POLL.EVAL_RESULT).toBe('finished/0');
     await testInfo.attach('detail', { contentType: 'application/json', body: JSON.stringify(detail) });
     expect(detail!).toMatchObject({ id: askId, status: 'finished', requested: 2, pending: 0 });
-    expect(sorted(detail!.results.map(row => row.call_execution_id))).toEqual(sorted([a, c]));
+    expect(detail!.results.map(row => ({ call: row.call_execution_id, state: row.state }))
+      .sort((x, y) => (x.call < y.call ? -1 : 1)))
+      .toEqual(sorted([a, c]).map(call => ({ call, state: 'answered' })));
     const results = await resultsOfRun();
     await testInfo.attach('eval-results', { contentType: 'application/json', body: JSON.stringify(results) });
-    expect(results).toEqual(sorted([a, c]).map(call => ({ call, ask: askId, origin: 'ask' })));
+    expect(results).toEqual(sorted([a, c]).map(call => ({ call, ask: askId, origin: 'ask', state: 'answered' })));
   },
 );
