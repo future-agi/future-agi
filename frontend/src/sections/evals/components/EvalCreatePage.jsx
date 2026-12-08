@@ -1,5 +1,4 @@
 import {
-  Alert,
   Box,
   Breadcrumbs,
   Button,
@@ -17,6 +16,7 @@ import { SegmentedTabs } from "src/components/tabs/tabs";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Iconify from "src/components/iconify";
+import EmptyState from "src/components/empty-state";
 import axios, { endpoints } from "src/utils/axios";
 import { useNavigate, useParams } from "react-router";
 import { useSnackbar } from "notistack";
@@ -211,16 +211,30 @@ const withoutJevFields = (payload) => {
   );
 };
 
+// The form creates and autosaves a draft as soon as it mounts, so a role that
+// can't edit evals never reaches it.
 const EvalCreatePage = () => {
   const { role, loading } = useAuthContext();
+  const navigate = useNavigate();
   if (loading) return null;
   const canEditEvals =
     RolePermission.EVALS[PERMISSIONS.EDIT_CREATE_DELETE_EVALS][role];
   if (canEditEvals !== true) {
     return (
-      <Alert severity="info">
-        You don&apos;t have permission to create or edit evaluations.
-      </Alert>
+      <EmptyState
+        icon="solar:lock-keyhole-linear"
+        title="You can't create evaluations"
+        description="You don't have permission to create or edit evaluations."
+        action={
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={() => navigate("/dashboard/evaluations")}
+          >
+            Back to evaluations
+          </Button>
+        }
+      />
     );
   }
   return <EvalCreateForm />;

@@ -145,6 +145,12 @@ vi.mock("src/components/resizablePanels/ResizablePanels", () => ({
 }));
 
 describe("EvalCreatePage permissions", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.axiosPost.mockResolvedValue({ data: {} });
+    mocks.axiosGet.mockResolvedValue({ data: {} });
+  });
+
   it.each(["Viewer", "workspace_viewer"])(
     "shows a permission message without creating a draft for %s",
     (role) => {
@@ -152,12 +158,60 @@ describe("EvalCreatePage permissions", () => {
       mocks.useAuthContext.mockReturnValue({ role });
       render(<EvalCreatePage />);
 
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        "You don't have permission to create or edit evaluations.",
-      );
+      expect(
+        screen.getByText(
+          "You don't have permission to create or edit evaluations.",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Save Evaluation" }),
+      ).not.toBeInTheDocument();
       expect(mocks.axiosPost).not.toHaveBeenCalled();
     },
   );
+
+  it("does not open an existing draft for a viewer", () => {
+    mocks.useParams.mockReturnValue({ draftId: "draft-1" });
+    mocks.useAuthContext.mockReturnValue({ role: "Viewer" });
+    render(<EvalCreatePage />);
+
+    expect(
+      screen.getByText(
+        "You don't have permission to create or edit evaluations.",
+      ),
+    ).toBeInTheDocument();
+    expect(mocks.axiosGet).not.toHaveBeenCalled();
+  });
+
+  it("takes a viewer back to the evaluations list", async () => {
+    const user = userEvent.setup();
+    mocks.useParams.mockReturnValue({});
+    mocks.useAuthContext.mockReturnValue({ role: "Viewer" });
+    render(<EvalCreatePage />);
+
+    await user.click(
+      screen.getByRole("button", { name: "Back to evaluations" }),
+    );
+    expect(mocks.navigate).toHaveBeenCalledWith("/dashboard/evaluations");
+  });
+
+  it("creates a draft for a role that can edit evaluations", async () => {
+    mocks.useParams.mockReturnValue({});
+    mocks.useAuthContext.mockReturnValue({ role: "Member" });
+    render(<EvalCreatePage />);
+
+    await waitFor(() =>
+      expect(mocks.axiosPost).toHaveBeenCalledWith(
+        "/evals/",
+        expect.objectContaining({ is_draft: true }),
+      ),
+    );
+    expect(
+      screen.queryByText(
+        "You don't have permission to create or edit evaluations.",
+      ),
+    ).not.toBeInTheDocument();
+  });
 });
 
 describe("Unit: EvalCreatePage custom tags", () => {
