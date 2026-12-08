@@ -10,12 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/futureagi/agentcc-gateway/internal/cache"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
-	cacheplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cache"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/providers/cohere"
 	"github.com/futureagi/agentcc-gateway/internal/providers/testhttp"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 )
@@ -275,21 +274,22 @@ func TestCachedCohereResponseDoesNotBypassSingleCallRefusal(t *testing.T) {
 	}))
 	t.Cleanup(up.Close)
 	const model = "command-a-03-2025"
-	srv, _ := newResponsesBridgeServerWith(t, bridgeServerOptions{
-		plugins: []pipeline.Plugin{cacheplugin.NewFromStore(cache.NewStore(8), time.Minute)},
-		configure: func(cfg *config.Config) {
-			cfg.Providers["cohere"] = config.ProviderConfig{APIFormat: "cohere", BaseURL: "http://cohere.internal", APIKey: "fake", Models: []string{model}, DialContext: up.DialContext}
-		},
-	})
+	p, err := cohere.New("cohere", config.ProviderConfig{BaseURL: "http://cohere.internal", APIKey: "fake", DialContext: up.DialContext})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, _ := newCachedResponsesBridgeServer(t)
+	srv.registry.RegisterProvider("cohere", p, []string{model})
+	headers := map[string]string{"Authorization": "Bearer " + cachedBridgeKey}
 	const required = `"tool_choice":"required",`
-	for range 2 { // Fill the cache, then prove that the permissive request hits it.
-		w := postBridgeChat(t, srv, chatToolBody(model, false, required), nil)
-		if w.Code != http.StatusOK || calls.Load() != 1 {
-			t.Fatalf("unrestricted request: status=%d upstream calls=%d", w.Code, calls.Load())
+	for _, wantCache := range []string{"miss", "hit_exact"} {
+		w := postBridgeChat(t, srv, chatToolBody(model, false, required), headers)
+		if got := w.Header().Get("x-agentcc-cache"); w.Code != http.StatusOK || got != wantCache || calls.Load() != 1 {
+			t.Fatalf("unrestricted request: status=%d cache=%q (want %q) upstream calls=%d", w.Code, got, wantCache, calls.Load())
 		}
 	}
 	limited := chatToolBody(model, false, required+`"parallel_tool_calls":false,`)
-	w := postBridgeChat(t, srv, limited, nil)
+	w := postBridgeChat(t, srv, limited, headers)
 	var resp models.ErrorResponse
 	if w.Code != http.StatusBadRequest || json.Unmarshal(w.Body.Bytes(), &resp) != nil || resp.Error.Code != "unsupported_tool_policy" || calls.Load() != 1 {
 		t.Fatalf("restricted request: status=%d upstream calls=%d body=%s", w.Code, calls.Load(), w.Body.String())
