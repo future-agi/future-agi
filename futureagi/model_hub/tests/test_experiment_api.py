@@ -3313,6 +3313,10 @@ class TestExperimentReferencedObjectsOrganizationScope:
     @pytest.fixture
     def legacy_graph_version(self, organization, user):
         version = self._graph_version(organization, None, user, "Legacy Agent")
+        # Saving can fill the workspace from the current request context; a
+        # legacy agent has none, so clear it without running save signals.
+        Graph.no_workspace_objects.filter(pk=version.graph_id).update(workspace=None)
+        version.graph.refresh_from_db()
         assert version.graph.workspace_id is None
         return version
 
