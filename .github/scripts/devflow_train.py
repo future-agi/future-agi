@@ -3019,6 +3019,10 @@ def members_query(numbers: list) -> str:
 
 
 DEQUEUE = "mutation($id: ID!) { dequeuePullRequest(input: {id: $id}) { clientMutationId } }"
+# GraphQL error text for a dequeue of a pull request that is not queued and
+# an enqueue of one that is (Live.close, Live.enqueue): both mean done.
+NOT_QUEUED = re.compile(r"not in (?:a|the) merge queue", re.IGNORECASE)
+ALREADY_QUEUED = re.compile(r"already (?:in (?:a|the) merge queue|queued|enqueued)", re.IGNORECASE)
 
 
 # A call that fails transiently is sent again this many times in all, after
@@ -4123,12 +4127,18 @@ class Live:
     def enqueue(self, rollup: dict):
         """Into the merge queue at the head the person approved and the checks
         passed on. Never auto-merge: with no queue that merges directly."""
-        self.app.graphql(
-            "mutation($id: ID!, $head: GitObjectID!) { enqueuePullRequest(input: "
-            "{pullRequestId: $id, expectedHeadOid: $head}) { clientMutationId } }",
-            id=rollup["id"],
-            head=rollup["head_sha"],
-        )
+        try:
+            self.app.graphql(
+                "mutation($id: ID!, $head: GitObjectID!) { enqueuePullRequest(input: "
+                "{pullRequestId: $id, expectedHeadOid: $head}) { clientMutationId } }",
+                id=rollup["id"],
+                head=rollup["head_sha"],
+            )
+        except RuntimeError as err:
+            # An earlier enqueue that timed out after GitHub took it: done.
+            if not ALREADY_QUEUED.search(str(err)):
+                raise
+            print(f"::warning title=train enqueue::already in the queue: {err}", flush=True)
 
     def conflict(self, m: dict, base_sha: str):
         """train:conflict, and one marker comment per pull request (edited
@@ -4327,7 +4337,14 @@ class Live:
 
     def close(self, rollup: dict, why: str):
         if rollup["in_queue"]:
-            self.app.graphql(DEQUEUE, id=rollup["id"])
+            try:
+                self.app.graphql(DEQUEUE, id=rollup["id"])
+            except RuntimeError as err:
+                # It landed or left the queue since the tick read it: the
+                # close goes on (comment, close, branch, runs).
+                if not NOT_QUEUED.search(str(err)):
+                    raise
+                print(f"::warning title=train close #{rollup['number']}::already out of the queue: {err}", flush=True)
         self.app.call(
             "POST",
             f"repos/{self.repo}/issues/{rollup['number']}/comments",
