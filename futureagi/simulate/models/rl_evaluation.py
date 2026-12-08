@@ -152,6 +152,9 @@ class RlEvaluationTrial(BaseModel):
     )
     reward = models.FloatField(null=True, blank=True)
     ungraded_code = models.CharField(max_length=32, blank=True, default="")
+    # When the checkpoint was first sent this trial's test prompt. Once any trial of an
+    # evaluation has one, the evaluation keeps its place under the caps whatever happens next.
+    checkpoint_asked_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = "simulate_rl_evaluation_trial"

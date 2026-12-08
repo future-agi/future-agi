@@ -203,19 +203,30 @@ def _counted(queryset):
         ~Q(stop_reason="evaluation_timeout")
         & Q(graded__lt=F("total") * (min_coverage / 100.0))
     )
+    from simulate.models import RlEvaluationTrial
+
+    # Once the checkpoint was sent a test prompt it has seen the test split, so the place is
+    # kept whatever failed afterwards: no output it sends can buy a free re-run.
+    checkpoint_asked = RlEvaluationTrial.no_workspace_objects.filter(
+        evaluation_id=OuterRef("pk"), checkpoint_asked_at__isnull=False
+    )
     platform_failed = (
         Q(state=RlEvaluation.State.FAILED)
         & insufficient_coverage
         & ~Q(ungraded_by__has_any_keys=_TRAINER_SIDE_CODES)
         & ~Q(stop_reason__in=[*_TRAINER_SIDE_CODES, "out_of_credits"])
+        & ~Exists(checkpoint_asked)
     )
     # A policy_only evaluation that timed out before any trial started (the org's test places were
     # full, or admissions were closed): its checkpoint saw nothing, so the place comes back.
-    from simulate.models import RlEvaluationTrial
-
     started_trial = RlEvaluationTrial.no_workspace_objects.filter(
         evaluation_id=OuterRef("pk")
-    ).filter(Q(claimed_at__isnull=False) | Q(attempts__gt=0) | Q(session__isnull=False))
+    ).filter(
+        Q(claimed_at__isnull=False)
+        | Q(attempts__gt=0)
+        | Q(session__isnull=False)
+        | Q(checkpoint_asked_at__isnull=False)
+    )
     never_played = Q(
         state=RlEvaluation.State.FAILED, mode=RlEvaluation.Mode.POLICY_ONLY
     ) & ~Exists(started_trial)

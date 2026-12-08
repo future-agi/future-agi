@@ -1145,9 +1145,11 @@ def test_trial_cut_off_by_deadline_is_ungraded_evaluation_timeout(
     assert (trial.state, trial.ungraded_code) == ("ungraded", "evaluation_timeout")
 
 
-def test_mid_run_429_waits_instead_of_failing_trial(
+def test_mid_run_429_before_any_customer_turn_waits_instead_of_failing_trial(
     trainer, lock, provider, checkpoint, kicked, monkeypatch
 ):
+    # No simulated customer, so nothing billable has run: the trial waits for the checkpoint.
+    SANDBOX["speaks"] = False
     monkeypatch.setattr(rl_test_trials, "CHECKPOINT_RETRY_SECONDS", 0)
     evaluation = _evaluation(_start(trainer))
     trial = _claim(evaluation)[0]
@@ -1169,6 +1171,45 @@ def test_mid_run_429_waits_instead_of_failing_trial(
     trial.refresh_from_db()
     assert (trial.state, trial.attempts, trial.session_id) == ("pending", 0, None)
     assert abs((trial.not_before - before).total_seconds() - 12) < 5
+
+
+def test_a_busy_checkpoint_after_the_customer_spoke_ends_the_episode_as_its_fault(
+    trainer, lock, provider, checkpoint, kicked, monkeypatch
+):
+    # Waiting would replay the episode with a second, unbilled customer turn, so a 429 once the
+    # customer spoke ends the trial as the checkpoint's, charged once by the terminal call.
+    monkeypatch.setattr(rl_test_trials, "CHECKPOINT_RETRY_SECONDS", 0)
+    checkpoint.script = [
+        _call({"name": "say", "arguments": '{"message": "Hello"}'}),
+        {"content": None},
+        {"content": None},
+    ]
+    orig_post = checkpoint.post
+
+    def _busy_after_first_turn(url, json=None, headers=None, **kwargs):
+        resp = orig_post(url, json=json, headers=headers, **kwargs)
+        if (json or {}).get("max_tokens") != 1 and len(checkpoint.seen) > 1:
+            resp.status_code = 429
+            resp.headers = {"Retry-After": "12"}
+        return resp
+
+    monkeypatch.setattr(checkpoint, "post", _busy_after_first_turn)
+    evaluation = _evaluation(_start(trainer))
+    trial = _claim(evaluation)[0]
+
+    rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+
+    trial.refresh_from_db()
+    assert (trial.state, trial.ungraded_code, trial.attempts) == (
+        "ungraded",
+        "checkpoint_busy",
+        0,
+    )
+    assert [call["name"] for call in provider.server.calls] == [
+        "say",
+        "end_conversation",
+    ]
+    assert trial.checkpoint_asked_at is not None
 
 
 def test_play_trial_settles_before_close_and_logs_close_error(
@@ -1498,9 +1539,11 @@ def test_slow_drip_headers_abort_at_total_deadline_and_close_socket(
     assert closed_by_client.is_set()
 
 
-def test_partly_graded_with_platform_failures_finalizes_failed_refunds_cap_and_allows_retry(
+def test_partly_graded_with_platform_failures_keeps_the_place_once_the_checkpoint_was_asked(
     trainer, lock, provider, checkpoint, kicked, settings
 ):
+    # The checkpoint already saw test prompts and the graded part shows a score, so however the
+    # rest failed the place is kept: no free re-run of the same checkpoint.
     from simulate.services.rl_evaluations import _counted
 
     settings.RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT = 90
@@ -1510,6 +1553,7 @@ def test_partly_graded_with_platform_failures_finalizes_failed_refunds_cap_and_a
 
     rows = list(evaluation.trial_rows.order_by("trial_index", "task"))
     assert len(rows) >= 2
+    evaluation.trial_rows.update(checkpoint_asked_at=timezone.now())
     rows[0].state = "graded"
     rows[0].reward = 1.0
     rows[0].save(update_fields=["state", "reward"])
@@ -1523,11 +1567,34 @@ def test_partly_graded_with_platform_failures_finalizes_failed_refunds_cap_and_a
     assert evaluation.state == "failed"
     assert evaluation.stop_reason == "sandbox_failed"
     assert evaluation.graded == 1
-    assert _counted(RlEvaluation.no_workspace_objects.all()).count() == 0
+    assert _counted(RlEvaluation.no_workspace_objects.all()).count() == 1
 
+    settings.RL_TEST_EVALUATIONS_PER_TARGET = 1
     retry_res = _start(trainer, {"trials": 2, "checkpoint_id": "ckpt-partly-pf"})
-    assert retry_res.status_code == 202
-    assert retry_res.json()["evaluation_id"] != str(evaluation.id)
+    assert (retry_res.status_code, retry_res.json()["error"]) == (
+        429,
+        "evaluation_target_cap",
+    )
+
+
+def test_platform_failures_before_the_checkpoint_was_asked_give_the_place_back(
+    trainer, lock, provider, checkpoint, kicked
+):
+    from simulate.services.rl_evaluations import _counted
+
+    evaluation = _evaluation(_start(trainer, {"checkpoint_id": "ckpt-never-asked"}))
+    evaluation.trial_rows.update(
+        state="ungraded",
+        ungraded_code="sandbox_failed",
+        attempts=2,
+        claimed_at=timezone.now(),
+    )
+
+    rl_evaluations.advance_one(evaluation.id)
+    evaluation.refresh_from_db()
+
+    assert evaluation.state == "failed"
+    assert _counted(RlEvaluation.no_workspace_objects.all()).count() == 0
 
 
 def test_all_checkpoint_faults_finalize_failed_with_checkpoint_stop_reason_and_keep_cap(

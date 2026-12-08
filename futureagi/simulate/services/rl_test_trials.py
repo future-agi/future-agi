@@ -625,6 +625,16 @@ def _finished(answer: dict[str, Any] | None) -> bool:
     )
 
 
+def _mark_checkpoint_asked(trial: Trial) -> None:
+    """Record, once, that the checkpoint was sent this trial's test prompt: from then on the
+    evaluation's place under the caps is never given back."""
+    if trial.checkpoint_asked_at is None:
+        trial.checkpoint_asked_at = timezone.now()
+        Trial.no_workspace_objects.filter(
+            id=trial.id, checkpoint_asked_at__isnull=True
+        ).update(checkpoint_asked_at=trial.checkpoint_asked_at)
+
+
 def _message_parts(message: dict[str, Any]) -> tuple[Any, list[dict[str, Any]]]:
     """The content and tool calls of a checkpoint message, or ``checkpoint_bad_output`` when its
     shape is not a chat completion's: the trainer's side, never a platform failure."""
@@ -1112,8 +1122,16 @@ def _play(
                 episode.call(terminal, {})
             raise _Ungraded("evaluation_timeout")
         episode.session = _touch(episode.session)
+        _mark_checkpoint_asked(trial)
         try:
-            message = _ask(evaluation, key, trial, messages, tools)
+            try:
+                message = _ask(evaluation, key, trial, messages, tools)
+            except _Wait:
+                if not customer_spoke:
+                    raise
+                # Busy after the customer spoke: waiting would replay the episode with a second
+                # customer turn, so it ends here as the checkpoint's, charged once.
+                raise _CheckpointFault("checkpoint_busy") from None
             content, tool_calls = _message_parts(message)
         except _CheckpointFault as fault:
             if customer_spoke:
