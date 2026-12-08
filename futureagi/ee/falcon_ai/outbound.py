@@ -7,13 +7,18 @@ self-hosted install that runs its MCP servers on a private network can allow
 private addresses with ``FALCON_MCP_ALLOW_PRIVATE_URLS``; loopback and
 link-local addresses stay refused either way.
 
-The JSON-RPC replies of a connector's server are read with ``read_body`` or
-``aread_body``, which stop at ``MAX_RESPONSE_BYTES``. Those requests ask for
-an unencoded reply, and a reply sent with a content encoding is refused before
-any of it is read: one compressed chunk could expand past any limit before it
-is counted. ``status_of`` checks a URL's status without reading any body.
+The JSON-RPC replies of a connector's server, and the replies of its OAuth
+metadata, registration and token endpoints (``get_json`` and ``post_json``),
+are read with ``read_body`` or ``aread_body``, which stop at
+``MAX_RESPONSE_BYTES``. Those requests ask for an unencoded reply, and a reply
+sent with a content encoding is refused before any of it is read: one
+compressed chunk could expand past any limit before it is counted.
+``status_of`` checks a URL's status without reading any body. ``status_of``
+and ``get_json`` follow at most ``MAX_REDIRECTS`` redirects themselves and
+never read a redirect's body.
 """
 
+import json
 import os
 import re
 
@@ -65,14 +70,15 @@ HEADER_NOT_ALLOWED = (
     "Authorization or another API key header."
 )
 
-# The most one response body from a connector's server may hold. Bodies are
-# read as sent, never decoded; a longer one is refused and not read further.
+# The most one response body from a connector's server or its OAuth endpoints
+# may hold. Bodies are read as sent, never decoded; a longer one is refused and
+# not read further.
 MAX_RESPONSE_BYTES = 25 * 1024 * 1024
 
 # Content-Encoding values under which a body is read as sent.
 _UNENCODED = frozenset({"", "identity"})
 
-# Redirects ``status_of`` follows before it gives up.
+# Redirects ``status_of`` and ``get_json`` follow before they give up.
 MAX_REDIRECTS = 5
 
 RESPONSE_TOO_LARGE = "The MCP server's answer was too large to read."
@@ -131,10 +137,31 @@ def async_client(timeout: float) -> httpx.AsyncClient:
 
 
 def redirecting_client(timeout: float) -> httpx.Client:
-    """For OAuth metadata discovery, which may redirect; each hop is checked."""
+    """A client that follows redirects, each hop checked. OAuth metadata
+    discovery uses ``get_json``, which follows them without reading their
+    bodies."""
     return pinned_client(
         allow_private=private_targets_allowed(), follow_redirects=True, timeout=timeout
     )
+
+
+def _send_following_redirects(
+    http: httpx.Client, request: httpx.Request
+) -> httpx.Response:
+    """Send ``request`` and follow at most ``MAX_REDIRECTS`` redirects.
+
+    Automatic redirects would read each intermediate body, even in streaming
+    mode. Each redirect response is closed unread here and the next request is
+    sent on the same pinned client. The final response is returned open, with
+    none of its body read; the caller closes it.
+    """
+    for _ in range(MAX_REDIRECTS + 1):
+        response = http.send(request, stream=True, follow_redirects=False)
+        if response.next_request is None:
+            return response
+        request = response.next_request
+        response.close()
+    raise httpx.TooManyRedirects("Too many connector redirects.", request=request)
 
 
 def status_of(url: str, *, timeout: float) -> int:
@@ -145,17 +172,45 @@ def status_of(url: str, *, timeout: float) -> int:
             url,
             headers={"Accept": "text/event-stream", "Accept-Encoding": "identity"},
         )
-        for _ in range(MAX_REDIRECTS + 1):
-            # Automatic redirects would read each intermediate body, even in
-            # streaming mode. Send the prepared next request on the pinned client.
-            response = http.send(request, stream=True, follow_redirects=False)
-            try:
-                if response.next_request is None:
-                    return response.status_code
-                request = response.next_request
-            finally:
-                response.close()
-        raise httpx.TooManyRedirects("Too many connector redirects.", request=request)
+        response = _send_following_redirects(http, request)
+        response.close()
+        return response.status_code
+
+
+def get_json(url: str, *, timeout: float):
+    """The decoded JSON body of a GET to ``url``, or ``None`` if the final
+    status is not 200.
+
+    Redirects are followed as ``status_of`` follows them. Only the body of a
+    200 reply is read, with ``read_body``; no other body is read.
+    """
+    with client(timeout) as http:
+        request = http.build_request(
+            "GET", url, headers={"Accept-Encoding": "identity"}
+        )
+        response = _send_following_redirects(http, request)
+        try:
+            if response.status_code != 200:
+                return None
+            body = read_body(response)
+        finally:
+            response.close()
+    return json.loads(body)
+
+
+def post_json(url: str, *, timeout: float, headers=None, **request):
+    """The decoded JSON body of a POST to ``url``.
+
+    ``request`` holds the body (``json=`` or ``data=``). Redirects are not
+    followed. A status other than 2xx raises ``httpx.HTTPStatusError`` before
+    any of the body is read; a 2xx body is read with ``read_body``.
+    """
+    headers = {**(headers or {}), "Accept-Encoding": "identity"}
+    with client(timeout) as http:
+        with http.stream("POST", url, headers=headers, **request) as response:
+            response.raise_for_status()
+            body = read_body(response)
+    return json.loads(body)
 
 
 def _check_body_headers(response: httpx.Response, limit: int) -> None:

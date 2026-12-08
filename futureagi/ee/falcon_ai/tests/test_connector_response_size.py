@@ -3,11 +3,13 @@ refused and the rest of it is not read, on the sync and the async path."""
 
 import json
 import uuid
+from datetime import timedelta
 from types import SimpleNamespace
 
 import httpx
 import pytest
 from asgiref.sync import async_to_sync
+from django.utils import timezone
 
 from ee.falcon_ai import oauth_client, outbound
 from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
@@ -19,6 +21,29 @@ SSE = {"content-type": "text/event-stream"}
 SESSION = {**JSON, "mcp-session-id": "session-1"}
 LIMIT = 256
 CHUNK = 16
+
+AUTH_ORIGIN = "https://auth.example.com"
+METADATA_PATH = "/.well-known/oauth-authorization-server"
+MOVED_METADATA_PATH = "/oauth/metadata"
+METADATA = {
+    "issuer": AUTH_ORIGIN,
+    "authorization_endpoint": f"{AUTH_ORIGIN}/authorize",
+    "token_endpoint": f"{AUTH_ORIGIN}/token",
+    "registration_endpoint": f"{AUTH_ORIGIN}/register",
+}
+STATE = "synthetic-state"
+
+# Replies that are refused: the headers marking each one, the message refusing
+# it, and the most chunks the client may pull from its body before it stops.
+REFUSED = {
+    "past_the_limit": ({}, outbound.RESPONSE_TOO_LARGE, LIMIT // CHUNK + 1),
+    "declared_past_the_limit": (
+        {"content-length": str(LIMIT + 1)},
+        outbound.RESPONSE_TOO_LARGE,
+        0,
+    ),
+    "encoded": ({"content-encoding": "gzip"}, outbound.RESPONSE_ENCODED, 0),
+}
 
 
 class Body(httpx.SyncByteStream, httpx.AsyncByteStream):
@@ -74,11 +99,12 @@ def _call(mode, connector):
 @pytest.fixture
 def server(monkeypatch):
     """Answers each request with ``server.handler(request)`` and keeps the
-    request bodies; the response limit is ``LIMIT``."""
+    JSON request bodies; the response limit is ``LIMIT``."""
     state = SimpleNamespace(handler=None, requests=[])
 
     def handle(request):
-        state.requests.append(json.loads(request.content or b"{}"))
+        if request.headers.get("content-type", "").startswith("application/json"):
+            state.requests.append(json.loads(request.content))
         return state.handler(request)
 
     transport = httpx.MockTransport(handle)
@@ -282,3 +308,189 @@ def test_status_probe_stops_at_the_redirect_limit(server):
 
     assert len(bodies) == outbound.MAX_REDIRECTS + 1
     assert all(body.pulled == 0 for body in bodies)
+
+
+class OAuthServer:
+    """The connector's server and its authorization server.
+
+    The connector's server answers the status probe with 401 and serves its
+    OAuth metadata after one redirect. ``refuse`` names the reply ("metadata",
+    "register" or "token") that is sent as ``REFUSED[kind]`` instead. The
+    bodies of the probe, the redirect and the refused reply are counted.
+    """
+
+    def __init__(self, refuse=None, kind="past_the_limit"):
+        self.refuse = refuse
+        self.kind = kind
+        self.probe_body = _endless()
+        self.redirect_body = _endless()
+        self.refused_body = _endless()
+        self.paths = []
+        self.encodings = set()
+
+    def __call__(self, request):
+        path = request.url.path
+        self.paths.append(path)
+        self.encodings.add(request.headers.get("accept-encoding"))
+        if path == "/mcp":
+            return httpx.Response(401, stream=self.probe_body)
+        if path == METADATA_PATH:
+            return httpx.Response(
+                302,
+                headers={"location": MOVED_METADATA_PATH},
+                stream=self.redirect_body,
+            )
+        if path == MOVED_METADATA_PATH:
+            step, reply = "metadata", METADATA
+        elif path == "/register":
+            step, reply = "register", {"client_id": "synthetic-client"}
+        elif path == "/token":
+            step, reply = "token", {"access_token": "synthetic-access"}
+        else:
+            return httpx.Response(404)
+        if step == self.refuse:
+            headers = {**JSON, **REFUSED[self.kind][0]}
+            return httpx.Response(200, headers=headers, stream=self.refused_body)
+        return httpx.Response(200, json=reply)
+
+
+def _saved_connector(user, workspace, **fields):
+    return MCPConnector.objects.create(
+        organization=workspace.organization,
+        workspace=workspace,
+        name="Docs",
+        server_url=SERVER_URL,
+        created_by=user,
+        **fields,
+    )
+
+
+def _authenticate(auth_client, connector):
+    return auth_client.post(
+        f"/falcon-ai/mcp-connectors/{connector.id}/authenticate/",
+        {},
+        format="json",
+    )
+
+
+@pytest.mark.django_db
+def test_authenticate_reads_oauth_replies_but_no_redirect_body(
+    server,
+    auth_client,
+    user,
+    workspace,
+):
+    assert len(json.dumps(METADATA)) <= LIMIT
+    connector = _saved_connector(user, workspace)
+    oauth = OAuthServer()
+    server.handler = oauth
+
+    response = _authenticate(auth_client, connector)
+
+    assert response.status_code == 200, response.content
+    url = response.json()["authorization_url"]
+    assert url.startswith(f"{AUTH_ORIGIN}/authorize?")
+    assert oauth.paths == ["/mcp", METADATA_PATH, MOVED_METADATA_PATH, "/register"]
+    assert oauth.encodings == {"identity"}
+    assert oauth.probe_body.pulled == oauth.redirect_body.pulled == 0
+    connector.refresh_from_db()
+    assert connector.oauth_server_metadata == METADATA
+    assert connector.oauth_client_id == "synthetic-client"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("kind", sorted(REFUSED))
+@pytest.mark.parametrize("step", ["metadata", "register"])
+def test_authenticate_refuses_an_oversized_or_encoded_oauth_reply(
+    server,
+    auth_client,
+    user,
+    workspace,
+    step,
+    kind,
+):
+    connector = _saved_connector(user, workspace)
+    oauth = OAuthServer(refuse=step, kind=kind)
+    server.handler = oauth
+
+    response = _authenticate(auth_client, connector)
+
+    _, message, most_pulled = REFUSED[kind]
+    assert response.status_code == 502, response.content
+    assert message in response.content.decode()
+    assert "authorization_url" not in response.json()
+    assert oauth.refused_body.pulled <= most_pulled
+    assert oauth.redirect_body.pulled == 0
+    connector.refresh_from_db()
+    assert connector.oauth_client_id == ""
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("kind", sorted(REFUSED))
+def test_oauth_callback_refuses_an_oversized_or_encoded_token_reply(
+    server,
+    auth_client,
+    user,
+    workspace,
+    kind,
+):
+    connector = _saved_connector(
+        user,
+        workspace,
+        auth_type="oauth",
+        oauth_server_metadata=METADATA,
+        oauth_client_id="synthetic-client",
+        oauth_code_verifier="synthetic-verifier",
+        oauth_state=STATE,
+    )
+    oauth = OAuthServer(refuse="token", kind=kind)
+    server.handler = oauth
+
+    response = auth_client.get(
+        f"/falcon-ai/mcp-connectors/{connector.id}/oauth/callback/",
+        {"code": "synthetic-code", "state": STATE},
+    )
+
+    _, message, most_pulled = REFUSED[kind]
+    assert response.status_code == 502
+    assert oauth.paths == ["/token"]
+    assert oauth.encodings == {"identity"}
+    assert oauth.refused_body.pulled <= most_pulled
+    connector.refresh_from_db()
+    assert connector.last_error == message
+    assert connector.oauth_access_token == ""
+    assert connector.oauth_state == STATE
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("kind", sorted(REFUSED))
+def test_token_refresh_refuses_an_oversized_or_encoded_reply(
+    server,
+    user,
+    workspace,
+    kind,
+):
+    stored_access = oauth_client._encode_token("synthetic-stored-access")
+    connector = _saved_connector(
+        user,
+        workspace,
+        auth_type="oauth",
+        oauth_server_metadata=METADATA,
+        oauth_client_id="synthetic-client",
+        oauth_access_token=stored_access,
+        oauth_refresh_token=oauth_client._encode_token("synthetic-refresh"),
+        oauth_token_expires_at=timezone.now() - timedelta(minutes=5),
+    )
+    oauth = OAuthServer(refuse="token", kind=kind)
+    server.handler = oauth
+
+    with pytest.raises(RuntimeError) as refused:
+        oauth_client.get_valid_access_token(connector)
+
+    _, message, most_pulled = REFUSED[kind]
+    assert message in str(refused.value)
+    assert oauth.paths == ["/token"]
+    assert oauth.encodings == {"identity"}
+    assert oauth.refused_body.pulled <= most_pulled
+    connector.refresh_from_db()
+    assert connector.oauth_access_token == stored_access
