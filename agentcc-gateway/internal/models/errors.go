@@ -63,6 +63,11 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("%s: %s", e.Code, e.Message)
 }
 
+// ErrorTypeAttr identifies a failure in a warning without formatting its message.
+func ErrorTypeAttr(err error) slog.Attr {
+	return slog.String("error_type", fmt.Sprintf("%T", err))
+}
+
 // LoggedError is the text a log, span or audit event records for err. A
 // decision vendor's error text can quote the content being judged back, so a
 // decision call's API error is recorded as its code and status only
