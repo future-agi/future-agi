@@ -29,8 +29,11 @@ from accounts.services.api_key_user import (
 )
 from accounts.services.key_acting import (
     KEY_SELECTOR_DENIED,
+    KeyActing,
     clear_key_acting,
     get_key_acting,
+    reset_key_acting,
+    set_key_acting,
 )
 from accounts.tests._api_key_tenant import SYSTEM_KEY_CASES, system_key_tenant
 from accounts.tests.test_rbac_regressions import _jwt_client, _make_workspace_user
@@ -528,3 +531,33 @@ def test_a_system_key_still_reaches_key_management():
     response = _send(_key_client(key), "get", SECRET_KEYS)
 
     assert response.status_code == status.HTTP_200_OK, response.data
+
+
+def test_the_acting_level_names_one_user_in_one_organization(organization, user):
+    own = _workspace(organization, user, "Acting workspace")
+    second = _workspace(organization, user, "Second workspace")
+    member = _member(organization, own, prefix="acting")
+    colleague = _member(organization, own, prefix="colleague")
+    _remove(member, organization)
+    _remove(colleague, organization)
+    elsewhere, elsewhere_workspace = _owner_elsewhere(user)
+    rows = (_memberships(member), _memberships(colleague))
+
+    token = set_key_acting(KeyActing(member.pk, organization.pk, Level.MEMBER, own.pk))
+    try:
+        assert member.get_membership_level(organization) == Level.MEMBER
+        assert member.can_access_workspace(own) is True
+        assert member.can_access_workspace(second) is False
+        assert member.has_global_workspace_access(organization) is False
+        assert member.get_membership_level(elsewhere) is None
+        assert member.can_access_workspace(elsewhere_workspace) is False
+        assert colleague.get_membership_level(organization) is None
+        assert colleague.can_access_workspace(own) is False
+        assert colleague.get_workspace_role(own) is None
+        assert user.get_membership_level(elsewhere) == Level.OWNER
+    finally:
+        reset_key_acting(token)
+
+    assert member.get_membership_level(organization) is None
+    assert member.can_access_workspace(own) is False
+    assert (_memberships(member), _memberships(colleague)) == rows
