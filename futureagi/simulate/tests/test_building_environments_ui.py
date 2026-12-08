@@ -19,6 +19,8 @@ from simulate.models import (
 )
 from simulate.services.harness_environment import (
     _agent as overview_agent,
+)
+from simulate.services.harness_environment import (
     _agents_by_metadata_definition,
     _agents_by_version,
     _metadata_agent_definition_id,
@@ -90,7 +92,9 @@ def test_metadata_agent_id_extractors_handle_all_supported_keys_and_bad_values()
     )
     assert _metadata_agent_version_id(job) is None
     assert _metadata_agent_definition_id(job) == definition_id
-    assert _metadata_agent_definition_id(HostedHarnessJob(id=uuid4(), payload={})) is None
+    assert (
+        _metadata_agent_definition_id(HostedHarnessJob(id=uuid4(), payload={})) is None
+    )
 
 
 def test_row_agent_resolves_metadata_version_and_definition_with_org_isolation():
