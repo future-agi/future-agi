@@ -318,7 +318,7 @@ export default function CustomizeTheCopy({ jobId, job, chat }) {
                 }
               >
                 {canRecover
-                  ? "The build timed out. Your saved design is available. Continue resumes from that checkpoint and reruns validation."
+                  ? "The build did not finish. Continue restores your last saved design and reruns validation. Changes made after that save are not included."
                   : "The builder paused on a question nobody answered. Continue picks up where it left off and asks it again."}
               </Alert>
             )}

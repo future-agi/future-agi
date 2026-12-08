@@ -2736,10 +2736,13 @@ def customization_launch_for(job: HostedHarnessJob) -> AdaptationLaunch | None:
         "customization_resume_object_key"
     )
     if resume_key and parked is None:
-        from simulate.services.harness_designs import _without_terminal_state
+        from simulate.services.harness_designs import restorable_design_checkpoint
 
         uploads = [
-            (DESIGN_CHECKPOINT_PATH, _without_terminal_state(_download(resume_key))),
+            (
+                DESIGN_CHECKPOINT_PATH,
+                restorable_design_checkpoint(_download(resume_key)),
+            ),
             *uploads,
         ]
         prepare_command = (

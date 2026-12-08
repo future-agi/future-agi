@@ -251,7 +251,7 @@ describe("Validation progress and timeout recovery", () => {
       ),
     );
     expect(
-      screen.getByText(/Your saved design is available/),
+      screen.getByText(/Continue restores your last saved design/),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     await waitFor(() =>
