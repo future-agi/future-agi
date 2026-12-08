@@ -12538,10 +12538,11 @@ export const HealthListResponse = zod.object({
 
 /**
  * The request passes through the same middleware and the same default
-authentication classes as the sign-up POST. It then probes, with fixed
-values only, what sign-in depends on: the cache, the database and token
-encryption. No credentials, no reCAPTCHA, no user lookup, no database
-writes, and the view itself writes nothing to the cache.
+authentication classes as the sign-up POST. It checks that the cache
+returns this request's freshly written marker, that the database answers
+and is neither a standby in recovery nor read-only, and that token
+encryption works. No credentials, no reCAPTCHA, no user lookup and no
+database writes.
 
 Returns 200 with the ``auth-stack-ok`` marker when every probe passes,
 and 503 with a fixed body when any fails. Which probe failed is logged,
