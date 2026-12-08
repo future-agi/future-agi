@@ -183,9 +183,10 @@ func TestChatCompletion_ToolStrictOnTheWire(t *testing.T) {
 			wantMode:   "VALIDATED",
 		},
 		{
-			name:      "no schema to validate",
+			name:      "strict zero-argument function",
 			tools:     `{"type":"function","function":{"name":"a","strict":true}}`,
 			wantDecls: 1,
+			wantMode:  "VALIDATED",
 		},
 		{
 			name:      "mixed strict and omitted",
@@ -239,6 +240,35 @@ func TestChatCompletion_ToolStrictOnTheWire(t *testing.T) {
 	}
 }
 
+func TestSelectedStrictDeclarationsOnTheWire(t *testing.T) {
+	const enum = `{"type":"object","properties":{"city":{"type":"string","enum":["Paris"]}},"required":["city"]}`
+	const lookup = `{"type":"function","function":{"name":"lookup","strict":true,"parameters":` + enum + `}}`
+	const lookupDecl = `{"name":"lookup","parametersJsonSchema":` + enum + `}`
+	const restricted = lookup + `,{"type":"function","function":{"name":"archive","strict":true,"parameters":{"const":7}}}`
+	for _, tc := range []struct {
+		name, tools, choice, wantMode, wantDecls string
+	}{
+		{"zero arguments beside enum", lookup + `,{"type":"function","function":{"name":"ping","strict":true}}`, "", "VALIDATED", lookupDecl + `,{"name":"ping"}`},
+		{"lossless array items", `{"type":"function","function":{"name":"collect","strict":true,"parameters":{"type":"object","properties":{"values":{"type":"array"}},"required":["values"]}}}`, "", "VALIDATED",
+			`{"name":"collect","parametersJsonSchema":{"type":"object","properties":{"values":{"type":"array","items":{}}},"required":["values"]}}`},
+		{"named choice", restricted, `,"tool_choice":{"type":"function","function":{"name":"lookup"}}`, "ANY", lookupDecl},
+		{"equivalent allowed subset", restricted, `,"tool_choice":{"type":"allowed_tools","allowed_tools":{"mode":"required","tools":[{"type":"function","name":"lookup"}]}}`, "ANY", lookupDecl},
+	} {
+		sent := requestSentFor(t, `{"model":"gemini-3.6-flash","messages":[{"role":"user","content":"hi"}],"tools":[`+tc.tools+`]`+tc.choice+`}`)
+		var got, want any
+		if err := json.Unmarshal(sent["tools"], &got); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(`[{"functionDeclarations":[`+tc.wantDecls+`]}]`), &want); err != nil {
+			t.Fatal(err)
+		}
+		var config geminiToolConfig
+		if !jsonEqual(got, want) || json.Unmarshal(sent["toolConfig"], &config) != nil || config.FunctionCallingConfig == nil || config.FunctionCallingConfig.Mode != tc.wantMode {
+			t.Errorf("%s: declarations %s, toolConfig %s; want [%s] in %s mode", tc.name, sent["tools"], sent["toolConfig"], tc.wantDecls, tc.wantMode)
+		}
+	}
+}
+
 // A tool the provider cannot serve is refused rather than dropped. Dropping it
 // is how a caller pays for an answer that could not use the capability it
 // asked for.
@@ -251,6 +281,7 @@ func TestChatCompletion_UnsupportedToolIsRefused(t *testing.T) {
 		{"a legacy assistants type that also names a function", `[{"type":"retrieval","function":{"name":"r"}}]`, "unsupported_tool"},
 		{"strict referenced enum", `[{"type":"function","function":{"name":"lookup","strict":true,"parameters":{"type":"object","properties":{"city":{"$ref":"#/$defs/city"}},"required":["city"],"$defs":{"city":{"type":"string","enum":["Paris"]}}}}}]`, "unsupported_tool_schema"},
 		{"strict const", `[{"type":"function","function":{"name":"lookup","strict":true,"parameters":{"type":"object","properties":{"n":{"type":"integer","const":7}},"required":["n"]}}}]`, "unsupported_tool_schema"},
+		{"strict tuple constraint", `[{"type":"function","function":{"name":"lookup","strict":true,"parameters":{"type":"object","properties":{"args":{"type":"array","items":{},"prefixItems":[{"const":7}]}},"required":["args"]}}}]`, "unsupported_tool_schema"},
 	}
 
 	for _, tc := range tests {

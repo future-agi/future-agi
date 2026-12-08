@@ -344,6 +344,18 @@ func TestTranslateRequest_ValidatedGeminiFunctionWithNoArguments(t *testing.T) {
 	if tool.Name != "first" || !tool.Strict || !reflect.DeepEqual(tool.Schema, want) {
 		t.Fatalf("expected a strict zero-argument tool, got %s", ar.Tools[0])
 	}
+	explicitNull := strings.Replace(body, `"name":"first"`, `"name":"first","parameters":null`, 1)
+	withNull, _, err := geminitrans.New().RequestToCanonical([]byte(explicitNull))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(req.Tools, withNull.Tools) {
+		t.Fatal("null and omitted parameters produced different canonical declarations")
+	}
+	other, err := translateRequest(withNull)
+	if err != nil || !reflect.DeepEqual(ar.Tools, other.Tools) {
+		t.Fatalf("null and omitted parameters must send the same strict tool: %v", err)
+	}
 }
 
 func TestTranslateRequest_ToolStrictForwarded(t *testing.T) {

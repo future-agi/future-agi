@@ -159,11 +159,16 @@ func TestGenAIValidatedToolsOverResponses(t *testing.T) {
 	const schema = `{"type":"object","properties":{"city":{"type":"string","enum":["PARIS"]}},"required":["city"],"additionalProperties":false}`
 	const typed = `{"type":"OBJECT","properties":{"city":{"type":"STRING","enum":["PARIS"]}},"required":["city"],"additionalProperties":false}`
 	for _, tc := range []struct {
-		name, declaration, extraTool string
+		name, declaration, extraTool, wantSchema string
 	}{
-		{"JSON Schema", `"parametersJsonSchema":` + schema, ""},
-		{"native types", `"parameters":` + typed, ""},
-		{"server tool", `"parametersJsonSchema":` + schema, `,{"googleSearch":{}}`},
+		{"JSON Schema", `"parametersJsonSchema":` + schema, "", schema},
+		{"native types", `"parameters":` + typed, "", schema},
+		{"null native parameters beside JSON Schema", `"parameters":null,"parametersJsonSchema":` + schema, "", schema},
+		{"server tool", `"parametersJsonSchema":` + schema, `,{"googleSearch":{}}`, schema},
+		{"required nullable string", `"parameters":{"type":"OBJECT","properties":{"city":{"type":"STRING","nullable":true}},"required":["city"],"additionalProperties":false}`, "",
+			`{"type":"object","properties":{"city":{"anyOf":[{"type":"string"},{"type":"null"}]}},"required":["city"],"additionalProperties":false}`},
+		{"native alternatives", `"parameters":{"type":"OBJECT","properties":{"city":{"any_of":[{"type":"STRING"},{"type":"INTEGER"}]}},"required":["city"],"additionalProperties":false}`, "",
+			`{"type":"object","properties":{"city":{"anyOf":[{"type":"string"},{"type":"integer"}]}},"required":["city"],"additionalProperties":false}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, upstream := newResponsesBridgeServer(t)
@@ -190,11 +195,11 @@ func TestGenAIValidatedToolsOverResponses(t *testing.T) {
 				t.Fatal(err)
 			}
 			var want map[string]any
-			if err := json.Unmarshal([]byte(schema), &want); err != nil {
+			if err := json.Unmarshal([]byte(tc.wantSchema), &want); err != nil {
 				t.Fatal(err)
 			}
 			if len(sent.Tools) != 1 || sent.Tools[0].Name != "get_weather" || !sent.Tools[0].Strict || !reflect.DeepEqual(sent.Tools[0].Parameters, want) {
-				t.Fatalf("Responses tools = %+v, want strict get_weather with schema %s", sent.Tools, schema)
+				t.Fatalf("Responses tools = %+v, want strict get_weather with schema %s", sent.Tools, tc.wantSchema)
 			}
 		})
 	}

@@ -95,12 +95,12 @@ func GeminiToolPolicyWarning(req *ChatCompletionRequest) (params, names []string
 		}
 	}
 	// Gemini's AUTO (including the default) can be upgraded to VALIDATED
-	// only for a set of strict functions with schemas. ANY enforces schemas
+	// only for an all-strict set, including zero-argument functions. ANY enforces schemas
 	// already, and NONE allows no call.
 	auto := len(req.ToolChoice) == 0 || strings.TrimSpace(string(req.ToolChoice)) == "null" || choice == "auto" || (allowed != nil && allowed.Mode == "auto")
 	var notValidated, droppedStrict bool
 	for _, tool := range tools {
-		if tool.IsFunction() && (tool.Function.Strict == nil || !*tool.Function.Strict || len(tool.Function.Parameters) == 0) {
+		if tool.IsFunction() && (tool.Function.Strict == nil || !*tool.Function.Strict) {
 			notValidated = true
 			break
 		}

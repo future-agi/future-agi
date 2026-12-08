@@ -497,12 +497,8 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 
 	gr.GenerationConfig = gc
 
-	// The provider validates the restriction before translation.
-	allowed, _ := models.ParseAllowedToolsChoice(req.ToolChoice)
+	// Preflight has already selected and checked the callable declarations.
 	tools := req.Tools
-	if allowed != nil {
-		tools, _ = allowed.Filter(tools)
-	}
 
 	// Translate tools. A tool Gemini runs itself goes in its own entry of the
 	// tools array, beside the entry holding the caller's functions.
@@ -514,10 +510,8 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 			if t.IsFunction() {
 				params := t.Function.Parameters
 				if t.Function.Strict != nil && *t.Function.Strict {
-					// Preflight checked that this schema can be sent unchanged.
-					if len(params) > 0 {
-						strictDecls++
-					}
+					// Omitted parameters is Gemini's zero-argument declaration.
+					strictDecls++
 				} else {
 					params = normalizeToolSchema(params)
 				}
@@ -545,13 +539,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 	}
 
 	// Translate tool_choice → toolConfig.functionCallingConfig.
-	if allowed != nil {
-		mode := "AUTO"
-		if allowed.Mode == "required" {
-			mode = "ANY"
-		}
-		gr.ToolConfig = &geminiToolConfig{FunctionCallingConfig: &geminiFunctionCallingConfig{Mode: mode}}
-	} else if len(req.ToolChoice) > 0 {
+	if len(req.ToolChoice) > 0 {
 		if tc := translateToolChoice(req.ToolChoice); tc != nil {
 			gr.ToolConfig = &geminiToolConfig{FunctionCallingConfig: tc}
 		}
@@ -1159,7 +1147,7 @@ func translateToolChoice(raw json.RawMessage) *geminiFunctionCallingConfig {
 			Name string `json:"name"`
 		} `json:"function"`
 	}
-	if err := json.Unmarshal(raw, &obj); err == nil && obj.Function.Name != "" {
+	if err := json.Unmarshal(raw, &obj); err == nil && obj.Type == "function" && obj.Function.Name != "" {
 		// ANY mode with allowedFunctionNames restricts to the named function.
 		return &geminiFunctionCallingConfig{
 			Mode:                 "ANY",
