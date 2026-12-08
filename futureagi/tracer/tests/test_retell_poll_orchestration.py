@@ -9,11 +9,13 @@ test seam in contract §7.
 
 from __future__ import annotations
 
+import copy
 import itertools
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 import requests
@@ -21,6 +23,7 @@ from django.db.models import Q
 from structlog.testing import capture_logs
 
 from tracer.models.observability_provider import ProviderChoices
+from tracer.services import observability_providers as providers
 from tracer.services.observability_providers import (
     RetellConfigurationError,
     RetellCursorRejected,
@@ -106,6 +109,7 @@ class _FakeRow:
     id: object
     poll_state: dict = field(default_factory=dict)
     last_fetched_at: datetime | None = None
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     enabled: bool = True
     provider: str = ProviderChoices.RETELL
     deleted: bool = (
@@ -159,9 +163,14 @@ class _FakeQuerySet:
             rows = [r for r in rows if _q_matches(r, cond)]
         return _FakeQuerySet(rows)
 
-    def values_list(self, field_name, flat=False):
-        values = (getattr(r, field_name) for r in self.rows)
-        return _FakeValuesList(values if flat else ((v,) for v in values))
+    def values_list(self, *fields, flat=False):
+        def value(row, name):
+            if name == "poll_state__retell_started_at":
+                return row.poll_state.get("retell_started_at")
+            return getattr(row, name)
+
+        values = (tuple(value(r, name) for name in fields) for r in self.rows)
+        return _FakeValuesList((row[0] for row in values) if flat else values)
 
     def update(self, **kwargs):
         for r in self.rows:
@@ -397,15 +406,37 @@ def test_read_retell_state_deep_copies():
 # --------------------------------------------------------------------------
 
 
-def test_backoff_gate_skips_run_before_backoff_until(fake_table, monkeypatch):
+@pytest.mark.parametrize(
+    ("counters", "level", "active", "count"),
+    [
+        ({}, "warning", "total_page_failures", 0),
+        ({"total_failures": 3}, "error", "backoff_failures", 3),
+        ({"total_failures": 1, "page_changed": 2}, "warning", "backoff_failures", 1),
+        ({"total_failures": 3, "page_changed": 3}, "error", "backoff_failures", 3),
+        ({"total_failures": 3, "bootstrap_stuck": 1}, "error", "backoff_failures", 3),
+        (
+            {"total_page_failures": 0, "total_failures": 3, "bootstrap_stuck": 1},
+            "warning",
+            "bootstrap_stuck",
+            1,
+        ),
+        (
+            {"total_page_failures": 1, "bootstrap_stuck": 3},
+            "warning",
+            "total_page_failures",
+            1,
+        ),
+    ],
+)
+def test_backoff_gate_skips_run_before_backoff_until(
+    fake_table, monkeypatch, counters, level, active, count
+):
     pid = uuid.uuid4()
     now = _dt(2026, 1, 1, 12, 0, 0)
     until = now + timedelta(minutes=5)
     row = _FakeRow(
         id=pid,
-        poll_state={
-            "retell": {"bootstrapped": True, "backoff_until": until.isoformat()}
-        },
+        poll_state={"retell": {"backoff_until": until.isoformat(), **counters}},
     )
     fake_table[pid] = row
     provider = _retell_provider(row)
@@ -416,8 +447,102 @@ def test_backoff_gate_skips_run_before_backoff_until(fake_table, monkeypatch):
         lambda *a, **k: pytest.fail("must not fetch"),
     )
 
-    result = op._poll_retell_provider(provider)
+    with capture_logs() as cap:
+        result = op._poll_retell_provider(provider)
     assert result == op.StoreOutcome(0, 0, 0)
+    [notice] = cap
+    assert notice == {
+        "event": "retell_poll_backoff",
+        "log_level": level,
+        "provider_id": str(pid),
+        "until": until.isoformat(),
+        active: count,
+    }
+    assert row.poll_state["retell"] == {"backoff_until": until.isoformat(), **counters}
+
+
+def test_failed_retry_keeps_ambiguous_legacy_backoff_at_error(fake_table, monkeypatch):
+    pid = uuid.uuid4()
+    now = _dt(2026, 1, 1, 12)
+    row = fake_table[pid] = _FakeRow(
+        id=pid,
+        poll_state={
+            "retell": {
+                "bootstrap_stuck": 1,
+                "total_failures": 3,
+                "backoff_until": now.isoformat(),
+            }
+        },
+    )
+    _freeze_now(monkeypatch, now)
+    fetch = Mock(return_value=_page(_calls(1)))
+    monkeypatch.setattr(op.ObservabilityService, "fetch_retell_page", fetch)
+    store = _store_each(stored=0, export_failed=1)
+    monkeypatch.setattr(op, "process_and_store_logs", store)
+
+    until = (now + op._backoff_delay(4)).isoformat()
+    notice = {
+        "event": "retell_poll_backoff",
+        "log_level": "error",
+        "provider_id": str(pid),
+        "until": until,
+        "backoff_failures": 4,
+    }
+    with capture_logs() as retry:
+        assert op._poll_retell_provider(_retell_provider(row)) is None
+    assert notice in retry
+    state = row.poll_state["retell"]
+    assert state["total_failures"] == 4
+    assert state["bootstrap_stuck"] == 1
+    assert state["backoff_until"] == until
+    with capture_logs() as waiting:
+        skipped = op._poll_retell_provider(_retell_provider(row))
+    assert skipped == op.StoreOutcome(0, 0, 0)
+    assert waiting == [notice]
+    fetch.assert_called_once()
+
+
+def test_restart_does_not_turn_a_legacy_total_into_store_failures(
+    fake_table, monkeypatch
+):
+    pid = uuid.uuid4()
+    now = _dt(2026, 1, 1, 12)
+    row = fake_table[pid] = _FakeRow(
+        id=pid,
+        poll_state={
+            "retell": {
+                "page_changed": 3,
+                "total_failures": 3,
+                "backoff_until": now.isoformat(),
+            }
+        },
+    )
+    _freeze_now(monkeypatch, now)
+    monkeypatch.setattr(op.ObservabilityService, "fetch_retell_page", _reject_all)
+    assert op._poll_retell_provider(_retell_provider(row)) is None
+    state = row.poll_state["retell"]
+    assert "page_changed" not in state and state["total_failures"] == 3
+
+    fetch = Mock(return_value=_page(_calls(1)))
+    monkeypatch.setattr(op.ObservabilityService, "fetch_retell_page", fetch)
+    monkeypatch.setattr(
+        op, "process_and_store_logs", _store_each(stored=0, export_failed=1)
+    )
+    with capture_logs() as cap:
+        assert op._poll_retell_provider(_retell_provider(row)) is None
+
+    fetch.assert_called_once()
+    assert not [e for e in cap if e["event"] == "retell_store_incomplete"]
+    assert {
+        "event": "retell_poll_backoff",
+        "log_level": "error",
+        "provider_id": str(pid),
+        "until": (now + op._backoff_delay(4)).isoformat(),
+        "backoff_failures": 4,
+    } in cap
+    state = row.poll_state["retell"]
+    assert state["total_failures"] == 4
+    assert "total_page_failures" not in state
 
 
 def test_backoff_expired_proceeds(fake_table, monkeypatch):
@@ -987,6 +1112,7 @@ def test_bootstrap_stuck_keeps_the_window_backs_off_and_never_advances(
     assert "bootstrapped" not in state
     assert fake_table[pid].last_fetched_at is None  # watermark untouched
     assert state["bootstrap_stuck"] == 1
+    assert state["total_page_failures"] == 0
     assert op._parse(state["backoff_until"]) == now + op._backoff_delay(1)
     window = state["window"]
     assert op._parse(window["end"]) == frozen_end  # the SAME frozen end is kept
@@ -1004,27 +1130,36 @@ def test_bootstrap_stuck_keeps_the_window_backs_off_and_never_advances(
     assert not [e for e in cap if e["event"] == "retell_window_stuck"]
 
 
-def test_run_inside_the_bootstrap_stuck_backoff_is_skipped(fake_table, monkeypatch):
-    # v1.15 B6: the escalating backoff is what keeps a broken bootstrap from
-    # spinning; the ordinary backoff gate has to honour it.
-    pid = uuid.uuid4()
-    now = _dt(2026, 1, 1, 12, 0, 0)
-    fake_table[pid] = _FakeRow(id=pid, poll_state={})
-    _drive_bootstrap_to_stuck(fake_table, monkeypatch, pid, now)
-
-    fetches = []
+def _assert_repeated_backoff(row, monkeypatch, counter):
+    saved = copy.deepcopy(row.poll_state)
     monkeypatch.setattr(
         op.ObservabilityService,
         "fetch_retell_page",
-        lambda *a, **k: fetches.append(1) or _page(),
+        lambda *a, **kw: pytest.fail("must not fetch during backoff"),
     )
-    _freeze_now(monkeypatch, now + timedelta(minutes=1))
     with capture_logs() as cap:
-        result = op._poll_retell_provider(_retell_provider(fake_table[pid]))
-
+        result = op._poll_retell_provider(_retell_provider(row))
     assert result == op.StoreOutcome(0, 0, 0)
-    assert fetches == []
-    assert [e["event"] for e in cap] == ["retell_poll_backoff"]
+    assert cap == [
+        {
+            "event": "retell_poll_backoff",
+            "log_level": "error",
+            "provider_id": str(row.id),
+            "until": saved["retell"]["backoff_until"],
+            counter: 3,
+        }
+    ]
+    assert row.poll_state == saved
+
+
+def test_run_inside_the_bootstrap_stuck_backoff_is_skipped(fake_table, monkeypatch):
+    pid = uuid.uuid4()
+    now = _dt(2026, 1, 1, 12)
+    row = fake_table[pid] = _FakeRow(id=pid)
+    for _ in range(3):
+        _drive_bootstrap_to_stuck(fake_table, monkeypatch, pid, now)
+        now = op._parse(row.poll_state["retell"]["backoff_until"])
+    _assert_repeated_backoff(row, monkeypatch, "bootstrap_stuck")
 
 
 def test_bootstrap_resumes_after_the_backoff_and_completes_with_the_original_end(
@@ -1859,6 +1994,7 @@ def test_a_third_page_change_in_a_row_backs_off_with_an_error_event(
     assert stored == []  # the run stops at the mismatch instead of re-storing
     state = fake_table[pid].poll_state["retell"]
     assert state["page_changed"] == 3
+    assert state["total_page_failures"] == 0
     assert state["total_failures"] == 1
     assert state["backoff_until"] == (now + op._backoff_delay(1)).isoformat()
     assert state["window"]["progress"] == 0
@@ -1874,6 +2010,7 @@ def test_a_third_page_change_in_a_row_backs_off_with_an_error_event(
         }
     ]
     assert not [e for e in cap if e["event"] == "retell_page_changed"]
+    _assert_repeated_backoff(row, monkeypatch, "page_changed")
 
 
 def test_a_completed_page_clears_the_page_changed_counter(fake_table, monkeypatch):
@@ -3657,27 +3794,37 @@ def test_windowed_total_failure_backs_off_doubles_and_caps_then_clears_on_succes
         op, "process_and_store_logs", lambda *a, **k: op.StoreOutcome(0, 0, 1)
     )
 
-    provider = _retell_provider(fake_table[pid])
-    op._poll_retell_provider(provider)
-    assert fake_table[pid].poll_state["retell"]["total_failures"] == 1
-    first_backoff = op._parse(fake_table[pid].poll_state["retell"]["backoff_until"])
+    for attempt, level in enumerate(("warning", "warning", "error"), start=1):
+        _freeze_now(monkeypatch, now)
+        with capture_logs() as cap:
+            assert op._poll_retell_provider(_retell_provider(row)) is None
+        [failure] = [e for e in cap if e["event"] == "retell_store_incomplete"]
+        assert (failure["failed_runs"], failure["log_level"]) == (attempt, level)
+        state = row.poll_state["retell"]
+        assert state["total_failures"] == state["total_page_failures"] == attempt
+        until = op._parse(state["backoff_until"])
+        assert until == now + timedelta(minutes=10 * 2 ** (attempt - 1))
 
-    # simulate backoff expiring, run again while still failing
-    _freeze_now(monkeypatch, first_backoff + timedelta(seconds=1))
-    provider = _retell_provider(fake_table[pid])
-    op._poll_retell_provider(provider)
-    assert fake_table[pid].poll_state["retell"]["total_failures"] == 2
+        with capture_logs() as cap:
+            skipped = op._poll_retell_provider(_retell_provider(row))
+        assert skipped == op.StoreOutcome(0, 0, 0)
+        [notice] = cap
+        assert (notice["event"], notice["log_level"]) == ("retell_poll_backoff", level)
+        assert notice["total_page_failures"] == attempt
+        assert row.poll_state["retell"]["total_failures"] == attempt
+        assert row.poll_state["retell"]["total_page_failures"] == attempt
+        assert row.poll_state["retell"]["backoff_until"] == until.isoformat()
+        now = until
 
-    # now succeed: total_failures / backoff_until must clear
+    # A successful retry clears the delay and the consecutive-page count.
     monkeypatch.setattr(
         op, "process_and_store_logs", lambda *a, **k: op.StoreOutcome(1, 0, 0)
     )
-    second_backoff = op._parse(fake_table[pid].poll_state["retell"]["backoff_until"])
-    _freeze_now(monkeypatch, second_backoff + timedelta(seconds=1))
-    provider = _retell_provider(fake_table[pid])
-    op._poll_retell_provider(provider)
-    assert "total_failures" not in fake_table[pid].poll_state["retell"]
-    assert "backoff_until" not in fake_table[pid].poll_state["retell"]
+    _freeze_now(monkeypatch, now)
+    assert op._poll_retell_provider(_retell_provider(row)) == op.StoreOutcome(1, 0, 0)
+    assert "total_failures" not in row.poll_state["retell"]
+    assert "total_page_failures" not in row.poll_state["retell"]
+    assert "backoff_until" not in row.poll_state["retell"]
 
 
 def test_backoff_never_overflows_after_many_failures():
@@ -3775,6 +3922,108 @@ def test_scheduled_no_args_fans_out_over_enabled_providers_only(
         assert end_time is None
 
 
+def test_scheduled_watermark_age_uses_strict_threshold_and_reset_grace(
+    fake_table, monkeypatch
+):
+    now = _dt(2026, 1, 1, 12)
+    cutoff = now - timedelta(hours=6)
+    overdue = cutoff - timedelta(microseconds=1)
+    old = now - timedelta(days=7)
+    for pid, watermark, created, started in [
+        ("at-limit", cutoff, old, None),
+        ("past-limit", overdue, old, None),
+        ("new", None, now, None),
+        ("missing", None, old, None),
+        ("recent-reset", None, old, now),
+        ("reset-at-limit", None, old, cutoff),
+        ("reset-past-limit", None, old, overdue),
+        ("re-enabled", old, old, now),
+    ]:
+        fake_table[pid] = _FakeRow(
+            id=pid,
+            last_fetched_at=watermark,
+            created_at=created,
+            poll_state={"retell_started_at": started.isoformat()} if started else {},
+        )
+    fake_table["disabled"] = _FakeRow(id="disabled", enabled=False, created_at=old)
+    fake_table["deleted"] = _FakeRow(id="deleted", deleted=True, created_at=old)
+    fake_table["other"] = _FakeRow(
+        id="other", provider=ProviderChoices.BLAND, created_at=old
+    )
+    _freeze_now(monkeypatch, now)
+    dispatch = Mock()
+    monkeypatch.setattr(op, "fetch_logs_for_provider", dispatch)
+
+    with capture_logs() as cap:
+        op.fetch_observability_logs._original_func()
+
+    assert {call.args[0] for call in dispatch.call_args_list} == set(fake_table) - {
+        "disabled",
+        "deleted",
+    }
+    alerts = [e for e in cap if e["event"] == "retell_watermark_stale"]
+    assert sorted(
+        (e["provider_id"], e["age_seconds"], e["watermark_missing"]) for e in alerts
+    ) == [
+        ("missing", 7 * 24 * 3600, True),
+        ("past-limit", 21600, False),
+        ("reset-past-limit", 21600, True),
+    ]
+
+
+def test_fan_out_observes_activation_after_activity_start(fake_table, monkeypatch):
+    start = _dt(2026, 1, 1, 12)
+    pid = uuid.uuid4()
+    row = fake_table[pid] = _FakeRow(id=pid, created_at=start - timedelta(days=7))
+    clock = start
+    monkeypatch.setattr(op.timezone, "now", lambda: clock)
+    values_list = _FakeQuerySet.values_list
+
+    def read_after_activation(query, *fields):
+        nonlocal clock
+        clock += timedelta(seconds=1)
+        row.poll_state = {"retell_started_at": clock.isoformat()}
+        return values_list(query, *fields)
+
+    monkeypatch.setattr(_FakeQuerySet, "values_list", read_after_activation)
+    dispatch = Mock()
+    monkeypatch.setattr(op, "fetch_logs_for_provider", dispatch)
+    with capture_logs() as logs:
+        op.fetch_observability_logs._original_func()
+    assert not any(e["event"] == "retell_watermark_stale" for e in logs)
+    dispatch.assert_called_once_with(
+        pid,
+        scheduled=True,
+        start_time=None,
+        end_time=None,
+        deadline=start + op.RETELL_ACTIVITY_BUDGET,
+    )
+
+
+def test_fan_out_reads_watermark_age_from_primary(fake_table, monkeypatch):
+    now = _dt(2026, 1, 1, 12)
+    old = now - timedelta(days=7)
+    pid = uuid.uuid4()
+    fake_table[pid] = _FakeRow(
+        id=pid, created_at=old, poll_state={"retell_started_at": now.isoformat()}
+    )
+    lagging = _FakeRow(id=pid, created_at=old, last_fetched_at=old)
+    monkeypatch.setattr(
+        op.ObservabilityProvider.objects,
+        "filter",
+        lambda *a, **k: _FakeQuerySet([lagging]).filter(*a, **k),
+    )
+    _freeze_now(monkeypatch, now)
+    dispatch = Mock()
+    monkeypatch.setattr(op, "fetch_logs_for_provider", dispatch)
+
+    with capture_logs() as cap:
+        op.fetch_observability_logs._original_func()
+
+    assert not [e for e in cap if e["event"] == "retell_watermark_stale"]
+    assert [call.args[0] for call in dispatch.call_args_list] == [pid]
+
+
 def test_fan_out_shuffles_dispatch_order_for_fairness(fake_table, monkeypatch):
     # F1(d)/N1: `random.shuffle` over the materialised provider-id list means
     # a starved tail rotates between firings instead of the same providers
@@ -3817,15 +4066,22 @@ def test_fan_out_skips_remaining_providers_after_deadline_and_logs_once(
     )  # keep insertion order so the assertion below is readable
 
     now = _dt(2026, 1, 1, 12, 0, 0)
+    stale = now - timedelta(days=7)
+    fake_table[p1].created_at = fake_table[p2].created_at = now
+    fake_table[p3].last_fetched_at = fake_table[p3].created_at = stale
     clock = {"t": now}
     monkeypatch.setattr(op.timezone, "now", lambda: clock["t"])
 
     dispatched = []
     deadlines = []
+    alerts_at_dispatch = []
 
     def fake_dispatch(provider_id, *, scheduled, start_time, end_time, deadline=None):
         dispatched.append(provider_id)
         deadlines.append(deadline)
+        alerts_at_dispatch.extend(
+            e for e in cap if e["event"] == "retell_watermark_stale"
+        )
         # Simulate the first provider's run alone consuming the whole
         # activity budget — exactly the scenario F1 protects against.
         clock["t"] = clock["t"] + op.RETELL_ACTIVITY_BUDGET + timedelta(minutes=1)
@@ -3836,6 +4092,15 @@ def test_fan_out_skips_remaining_providers_after_deadline_and_logs_once(
     with capture_logs() as cap:
         op.fetch_observability_logs._original_func()
 
+    assert alerts_at_dispatch == [
+        {
+            "event": "retell_watermark_stale",
+            "log_level": "error",
+            "provider_id": str(p3),
+            "age_seconds": 7 * 24 * 3600,
+            "watermark_missing": False,
+        }
+    ]
     assert dispatched == [p1]  # only the first provider ran before the deadline passed
     # R3 M1: the deadline actually travels down the wire — dropping the
     # `deadline=deadline` kwarg in the fan-out would silently revert to
@@ -3903,6 +4168,101 @@ def _http_error(status_code, *, with_response=True):
     if with_response:
         exc.response = SimpleNamespace(status_code=status_code)
     return exc
+
+
+@pytest.fixture
+def overdue_row(fake_table, monkeypatch):
+    now = _dt(2026, 1, 1, 12)
+    old = now - timedelta(days=7)
+    pid = uuid.uuid4()
+    row = fake_table[pid] = _FakeRow(
+        id=pid,
+        created_at=old,
+        last_fetched_at=old,
+        poll_state={"retell": {"bootstrapped": True}},
+    )
+    _freeze_now(monkeypatch, now)
+    return row
+
+
+def _scheduled_stale_outcome(row, event, level):
+    watermark = row.last_fetched_at
+    with capture_logs() as cap:
+        op.fetch_observability_logs._original_func()
+    assert [e for e in cap if e["event"] == "retell_watermark_stale"] == [
+        {
+            "event": "retell_watermark_stale",
+            "log_level": "error",
+            "provider_id": str(row.id),
+            "age_seconds": 7 * 24 * 3600,
+            "watermark_missing": False,
+        }
+    ]
+    assert row.last_fetched_at == watermark
+    [outcome] = [e for e in cap if e["event"] == event]
+    assert outcome["log_level"] == level
+    assert outcome["provider_id"] == str(row.id)
+    return outcome
+
+
+@pytest.mark.parametrize("status", [401, 403, 429, 503])
+def test_stale_watermark_reported_when_http_fails(overdue_row, monkeypatch, status):
+    response = requests.Response()
+    response.status_code = status
+    post = Mock(return_value=response)
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(providers, "_sleep", lambda delay: None)
+    monkeypatch.setattr(
+        op.ObservabilityService, "_resolve_retell_key", lambda row: ("fixture", "agent")
+    )
+    auth = status in (401, 403)
+    event = "retell_auth_failed" if auth else "provider_log_fetch_failed"
+    outcome = _scheduled_stale_outcome(overdue_row, event, "error")
+    assert outcome["status_code"] == status
+    assert post.call_count == (1 if auth else providers.RETELL_MAX_ATTEMPTS)
+
+
+def test_stale_watermark_reported_on_configuration_error(overdue_row, monkeypatch):
+    monkeypatch.setattr(
+        op.ObservabilityService,
+        "_resolve_retell_key",
+        Mock(side_effect=RetellConfigurationError("invalid setting")),
+    )
+    _scheduled_stale_outcome(overdue_row, "retell_configuration_error", "error")
+
+
+def test_stale_watermark_on_total_failure_and_backoff(overdue_row, monkeypatch):
+    overdue_row.poll_state["retell"].update(total_failures=2, total_page_failures=2)
+    fetch = Mock(return_value=_page(_calls(1)))
+    monkeypatch.setattr(op.ObservabilityService, "fetch_retell_page", fetch)
+    monkeypatch.setattr(
+        op, "process_and_store_logs", _store_each(stored=0, export_failed=1)
+    )
+    failure = _scheduled_stale_outcome(overdue_row, "retell_store_incomplete", "error")
+    assert failure["failed_runs"] == 3
+    saved = copy.deepcopy(overdue_row.poll_state)
+    notice = _scheduled_stale_outcome(overdue_row, "retell_poll_backoff", "error")
+    assert notice["total_page_failures"] == 3
+    assert overdue_row.poll_state == saved
+    fetch.assert_called_once()
+
+
+def test_stale_watermark_reported_on_checkpoint_conflict(overdue_row, monkeypatch):
+    monkeypatch.setattr(
+        op.ObservabilityService, "fetch_retell_page", Mock(return_value=_page())
+    )
+
+    def competing_checkpoint(qs, **fields):
+        assert qs.rows == [overdue_row] and "poll_state" in fields
+        overdue_row.poll_state = {
+            "retell": {"bootstrapped": True, "one_page_streak": 2}
+        }
+        return 0
+
+    monkeypatch.setattr(_FakeQuerySet, "update", competing_checkpoint)
+    _scheduled_stale_outcome(
+        overdue_row, "provider_poll_state_write_conflict", "warning"
+    )
 
 
 def test_http_401_logs_retell_auth_failed(fake_table, monkeypatch):
