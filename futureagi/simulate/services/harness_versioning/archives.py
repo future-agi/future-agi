@@ -126,10 +126,14 @@ def _member_path(name: str) -> str:
 def read_archive(
     body: bytes,
     *,
-    max_inflated_bytes: int = MAX_ARCHIVE_INFLATED_BYTES,
+    max_inflated_bytes: int | None = None,
     forbidden_roots: tuple[str, ...] = (),
 ) -> dict[str, bytes]:
     """Every regular file in a tar.gz, after the workspace member rules and size caps."""
+    # Read the cap at call time so settings and tests that change it apply.
+    cap = (
+        MAX_ARCHIVE_INFLATED_BYTES if max_inflated_bytes is None else max_inflated_bytes
+    )
     files: dict[str, bytes] = {}
     inflated = 0
     try:
@@ -142,7 +146,7 @@ def read_archive(
                 if len(files) >= MAX_ARCHIVE_FILES:
                     raise _too_large()
                 inflated += member.size
-                if inflated > max_inflated_bytes:
+                if inflated > cap:
                     raise _too_large()
                 source = archive.extractfile(member)
                 files[path] = source.read() if source is not None else b""
