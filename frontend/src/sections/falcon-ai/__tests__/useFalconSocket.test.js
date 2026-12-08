@@ -114,6 +114,46 @@ describe("useFalconSocket event routing", () => {
     expect(state.messages[0].error).toBe("Usage limit exceeded");
   });
 
+  it("keeps the partial text and flags a reply that could not be completed", () => {
+    const error =
+      "The response could not be completed. Any text shown is partial. Please retry.";
+    useFalconStore.setState({
+      currentConversationId: "current",
+      messages: [{ id: "placeholder", role: "assistant", content: "" }],
+      isStreaming: true,
+      streamingMessageId: "placeholder",
+    });
+    renderHook(() => useFalconSocket());
+
+    lastWsInstance.onmessage({
+      data: JSON.stringify({
+        type: "text_delta",
+        data: {
+          conversation_id: "current",
+          message_id: "server-message",
+          delta: "I found",
+        },
+      }),
+    });
+    lastWsInstance.onmessage({
+      data: JSON.stringify({
+        type: "error",
+        data: { conversation_id: "current", error },
+      }),
+    });
+
+    const state = useFalconStore.getState();
+    expect(state.isStreaming).toBe(false);
+    expect(state.streamingMessageId).toBeNull();
+    expect(state.messages).toHaveLength(1);
+    expect(state.messages[0]).toMatchObject({
+      id: "server-message",
+      content: "I found",
+      blocks: [{ type: "text", content: "I found" }],
+      error,
+    });
+  });
+
   it.each([undefined, "server-message"])(
     "shows the backend model message with message_id=%s",
     (messageId) => {
